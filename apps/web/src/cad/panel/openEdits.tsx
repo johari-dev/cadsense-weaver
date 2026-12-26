@@ -1,7 +1,7 @@
 import { T } from "gt-react";
 import { useRef, useState } from "react";
 
-import type { UpdateDraft } from "../edit/cadEditing";
+import type { RunEdit, UpdateDraft } from "../edit/cadEditing";
 
 const frame = () => new Promise<void>((resolve) => setTimeout(resolve, 16));
 /** A field closes in a moment once its text is saved. */
@@ -9,10 +9,19 @@ const FRAMES_TO_CLOSE = 30;
 /** In milliseconds. Whoever clicked is told then that nothing was sent. */
 const MOST_TO_WAIT = 15_000;
 
+/** An edit that has begun. Once given up, nobody waits for it, and what it still saves goes nowhere unseen. */
+interface RunningEdit {
+  isGivenUp: boolean;
+}
+
 interface Edits {
   /** How many fields have text that is not saved. */
   typing: number;
   last: Promise<unknown>;
+  /** Those that are not through. One can have something to read before it is saved. */
+  readonly running: Set<RunningEdit>;
+  /** How many were refused, such as an undo. */
+  refused: number;
   /** The revisions that the user's saves here made. */
   readonly saved: Set<number>;
 }
@@ -27,23 +36,54 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
   const editsHere = () => {
     const known = all.current.get(threadKey);
     if (known) return known;
-    const edits: Edits = { typing: 0, last: Promise.resolve(), saved: new Set() };
+    const edits: Edits = {
+      typing: 0,
+      last: Promise.resolve(),
+      running: new Set(),
+      refused: 0,
+      saved: new Set(),
+    };
     all.current.set(threadKey, edits);
     return edits;
   };
+  const saverOf =
+    (edits: Edits, edit: RunningEdit): UpdateDraft =>
+    (input) => {
+      const saving = updateDraft(input).then((result) => {
+        if (result._tag === "Success" && !edit.isGivenUp) edits.saved.add(result.value.revision);
+        return result;
+      });
+      if (!edit.isGivenUp) edits.last = saving;
+      return saving;
+    };
   const [stoppedIn, setStoppedIn] = useState<string | null>(null);
   return {
     /** The last click on Send here sent nothing, because of an open edit. */
     isStopped: stoppedIn === threadKey,
+    /** For a save that is an edit by itself. */
     updateDraft: ((input) => {
       const edits = editsHere();
-      const saving = updateDraft(input).then((result) => {
-        if (result._tag === "Success") edits.saved.add(result.value.revision);
-        return result;
-      });
-      edits.last = saving;
-      return saving;
+      const edit = { isGivenUp: false };
+      edits.running.add(edit);
+      return saverOf(edits, edit)(input).finally(() => edits.running.delete(edit));
     }) satisfies UpdateDraft,
+    /** For an edit that does more than save, from its beginning. `run` answers with why it was not saved, or null. */
+    runEdit: ((run) => {
+      const edits = editsHere();
+      const edit = { isGivenUp: false };
+      edits.running.add(edit);
+      const running = run(saverOf(edits, edit));
+      void running
+        .then(
+          (problem) => problem !== null,
+          () => true,
+        )
+        .then((isRefused) => {
+          edits.running.delete(edit);
+          if (isRefused && !edit.isGivenUp) edits.refused += 1;
+        });
+      return running;
+    }) satisfies RunEdit,
     /** For a field while it has text that is not saved. Call what it returns once that is over. */
     startTyping: () => {
       const edits = editsHere();
@@ -58,6 +98,7 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
      */
     settle: async (shown: number, page: Document) => {
       const edits = editsHere();
+      const { refused } = edits;
       setStoppedIn(null);
       let hasGoneOn = false;
       const goOn = () => void (hasGoneOn = true);
@@ -72,14 +113,27 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
         saving = edits.last;
         let isDone = false;
         void saving.finally(() => (isDone = true));
-        while (!isDone && !hasGoneOn && !isLate()) await frame();
+        while ((!isDone || edits.running.size > 0) && !hasGoneOn && !isLate()) await frame();
         // The next click need not wait for it again. It sends what is on screen then.
-        if (!isDone && isLate()) edits.last = saving = Promise.resolve();
+        if (isLate()) {
+          for (const edit of edits.running) edit.isGivenUp = true;
+          edits.running.clear();
+          // An edit can have begun to save since this round started, so not only when this one is not through.
+          edits.last = saving = Promise.resolve();
+        }
         await frame();
       } while (saving !== edits.last && !hasGoneOn && !isLate());
       for (let nth = 0; edits.typing > 0 && nth < FRAMES_TO_CLOSE; nth += 1) await frame();
       for (const event of events) page.removeEventListener(event, goOn, true);
-      if (hasGoneOn || isLate() || saving !== edits.last || edits.typing > 0) {
+      if (
+        hasGoneOn ||
+        isLate() ||
+        saving !== edits.last ||
+        edits.running.size > 0 ||
+        edits.typing > 0 ||
+        // What it was to take out or put in is not what goes to Onshape then.
+        edits.refused !== refused
+      ) {
         setStoppedIn(threadKey);
         return null;
       }

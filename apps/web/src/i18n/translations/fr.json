@@ -4339,7 +4339,10 @@
   "f25315c0fa93b677": "Quelqu'un a enregistré dans Onshape juste avant la fusion. Là où vous avez modifié la même chose, une seule version a été gardée. Vérifiez le résultat dans Onshape.",
   "e9fab2b7f815e2c4": [
     "Quelqu'un a enregistré dans Onshape juste avant la fusion, et celle-ci a peut-être écrasé ses modifications sur : ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "Pour récupérer quelque chose de son travail, ouvrez « Versions et historique » dans Onshape. L'entrée juste avant la fusion contient le document tel que cette personne l'a laissé. Si la fusion y figure deux fois, regardez avant la première.",
@@ -4550,6 +4553,17 @@
   "be60331bb28ef2a7": "Nouvelle pièce",
   "484c26a6d6198f32": ["Dans ", ["group"], "."],
   "8a87998706dbd7fd": "D'un autre document, à une version fixe. Modifiable uniquement là-bas.",
+  "ffcf0a1f302836c4": ["Ses dimensions n'ont pas pu être lues. ", ["reason"]],
+  "a803e169bd51feed": [
+    ["name"],
+    " a encore des étapes à annuler. Ouvrez cette pièce pour la modifier."
+  ],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " a des modifications qui ne sont pas dans Onshape. Envoyez-les d'abord pour modifier cette pièce ici."
+  ],
+  "9073d6f8546ef5b2": "Ouverture",
+  "8ec70e4dfcb51478": "Ouvrir la pièce",
   "2507cf0af260dd99": ["Ouvrir ", ["name"], " et abandonner vos modifications ?"],
   "0c87aaf6fa40ce5a": "Votre nouvelle pièce n'existe que sur cet ordinateur. Elle sera perdue avec tout son contenu.",
   "b62c056f0808978c": [
@@ -4570,8 +4584,9 @@
     ]
   ],
   "b705a1e6ead13b86": "Sa position est définie dans Onshape.",
-  "1f40c29145ca5402": "Ouverture",
-  "5e40b66f7fcd5a6d": "Ouvrir la pièce",
+  "259b96d6c84311ec": "Lecture de ses dimensions",
+  "73a482f2b8d7ae8f": "Une autre pièce a été ouverte à sa place. Cliquez de nouveau sur celle-ci pour la modifier.",
+  "e69b47eace7b5e2a": "Ouvrir la pièce pour travailler sur ses faces",
   "0856e7e2cfcf77fc": ["Aller à ", ["name"]],
   "efc2a6d700f1e004": ["Synchroniser ", ["name"]],
   "f4757084a77b0221": "Pour la garder dans l'assemblage, ouvrez-la depuis l'espace de travail de l'assemblage et placez-la de nouveau.",
@@ -4907,7 +4922,10 @@
     [
       "count",
       "plural",
-      { "one": ["Liée à ", ["count"], " pièce"], "other": ["Liée à ", ["count"], " pièces"] }
+      {
+        "one": ["Liée à ", ["count"], " pièce"],
+        "other": ["Liée à ", ["count"], " pièces"]
+      }
     ]
   ],
   "b817d92a79191143": "Onshape n'a pas dit si toutes ces contraintes fonctionnent.",
@@ -8088,6 +8106,7 @@
   "fd456475fa59e481": ["Aussi disponible dans ", ["name"]],
   "8228afa006fc1962": ["Aussi disponible dans ", ["names"], " et ", ["name"]],
   "aba29e77e52bca46": "Supprimer",
+  "4ce1a5caa80e57fa": "Cette pièce n'a aucune fonction à modifier.",
   "069c84d48bb8efc7": "Ce Part Studio n'a pas de variables.",
   "6a2d7c0594301600": "Cette pièce définit sa propre valeur.",
   "f0a116feca124895": "Peut changer avec vos nouvelles dimensions.",

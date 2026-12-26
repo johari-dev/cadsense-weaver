@@ -4310,7 +4310,10 @@
   "f25315c0fa93b677": "Någon sparade i Onshape precis före sammanslagningen. Där ni båda ändrade samma sak behölls bara en version. Granska resultatet i Onshape.",
   "e9fab2b7f815e2c4": [
     "Någon sparade i Onshape precis före sammanslagningen, och den kan ha skrivit över ändringarna i: ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "För att få tillbaka något av det, öppna Versioner och historik i Onshape. Posten precis före sammanslagningen har dokumentet som personen lämnade det. Om sammanslagningen finns där två gånger, titta före den första.",
@@ -4521,6 +4524,17 @@
   "be60331bb28ef2a7": "Ny del",
   "484c26a6d6198f32": ["I ", ["group"], "."],
   "8a87998706dbd7fd": "Från ett annat dokument, i en fast version. Den kan bara ändras där.",
+  "ffcf0a1f302836c4": ["Måtten kunde inte läsas. ", ["reason"]],
+  "a803e169bd51feed": [
+    ["name"],
+    " har fortfarande steg att ångra. Öppna den här delen för att ändra den."
+  ],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " har ändringar som inte finns i Onshape. Skicka dem först för att ändra den här delen här."
+  ],
+  "9073d6f8546ef5b2": "Öppnar",
+  "8ec70e4dfcb51478": "Öppna delen",
   "2507cf0af260dd99": ["Öppna ", ["name"], " och kasta dina ändringar?"],
   "0c87aaf6fa40ce5a": "Din nya del finns bara på den här datorn. Den går förlorad med allt i den.",
   "b62c056f0808978c": [
@@ -4541,8 +4555,9 @@
     ]
   ],
   "b705a1e6ead13b86": "Dess plats bestäms i Onshape.",
-  "1f40c29145ca5402": "Öppnar",
-  "5e40b66f7fcd5a6d": "Öppna delen",
+  "259b96d6c84311ec": "Läser måtten",
+  "73a482f2b8d7ae8f": "En annan del öppnades i stället. Klicka på den här igen för att ändra den.",
+  "e69b47eace7b5e2a": "Öppna delen för att arbeta på dess ytor",
   "0856e7e2cfcf77fc": ["Gå till ", ["name"]],
   "efc2a6d700f1e004": ["Synka ", ["name"]],
   "f4757084a77b0221": "Öppna den från sammanställningens arbetsyta och placera den igen för att behålla den i sammanställningen.",
@@ -8017,6 +8032,7 @@
   "fd456475fa59e481": ["Finns också i ", ["name"]],
   "8228afa006fc1962": ["Finns också i ", ["names"], " och ", ["name"]],
   "aba29e77e52bca46": "Ta bort",
+  "4ce1a5caa80e57fa": "Den här delen har inga funktioner att ändra.",
   "069c84d48bb8efc7": "Den här Part Studion har inga variabler.",
   "6a2d7c0594301600": "Den här delen anger sitt eget värde.",
   "f0a116feca124895": "Kan ändras med dina nya mått.",
