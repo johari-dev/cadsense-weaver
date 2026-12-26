@@ -1,7 +1,7 @@
 import {
+  isOrchestrationV2WorkActive,
   type MessageId,
   type OrchestrationV2Run,
-  type OrchestrationV2ThreadShell,
   OrchestrationV2RunStatus,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -10,7 +10,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import {
+  type ProjectionRecordFilter,
+  ProjectionStoreV2,
+} from "../../orchestration-v2/ProjectionStore.ts";
 import { ACTIVE_RUN_STATUSES } from "../../orchestration-v2/ThreadManagementService.ts";
 
 /** The run that this one only goes on with, after a restart or a usage limit, or because the user said so. */
@@ -23,12 +26,14 @@ const continuedRun = (run: OrchestrationV2Run) =>
 const RECENT_RUNS = 50;
 /** All but those that still wait for their turn. */
 const BEGUN = OrchestrationV2RunStatus.literals.filter((status) => status !== "queued");
+/** A subagent that has not ended. */
+const WORKING = ["pending", "running", "waiting"] as const;
 
 interface Requests {
   /**
    * The message that the running work is for: the last one that its agent has read. Not the newest one,
-   * which can still be waiting for its turn. A subagent in the background works for the message it was
-   * started for, also after that one's run. Null while nothing works, or when it cannot be found out.
+   * which can still be waiting for its turn. A subagent that works on after that is for the message that it
+   * was started for. Null while nothing works, or when it cannot be found out.
    */
   readonly current: (threadId: ThreadId) => Effect.Effect<MessageId | null>;
   /**
@@ -101,24 +106,39 @@ export const layer = Layer.effect(
         run = before;
       }
     });
-    /** The run whose subagents still work after it. Undefined when those of several do, because nobody knows which one asks. */
-    const runBehind = Effect.fnUntraced(function* (
+    /**
+     * The message that the subagents were started for which worked at `time`, without a run. Null when that
+     * is more than one message, because nobody knows which of them made an edit.
+     */
+    const messageOfSubagents = Effect.fnUntraced(function* (
       threadId: ThreadId,
-      shell: OrchestrationV2ThreadShell | null,
+      filter: Pick<ProjectionRecordFilter, "subagentStatuses" | "subagentRunIds">,
+      time = Infinity,
     ) {
-      const runIds = new Set(
-        shell?.pendingBackgroundTasks?.flatMap((task) =>
-          task.kind === "subagent" ? [task.runId] : [],
-        ),
-      );
-      const [runId] = runIds;
-      return runIds.size === 1 && runId ? yield* store.getRun(threadId, runId) : undefined;
+      const { subagents } = yield* store.getThreadRecords(threadId, ["subagents"], filter);
+      const messages = new Set<MessageId | null>();
+      for (const { origin, runId, status, startedAt, completedAt } of subagents) {
+        // One of the app has a thread of its own, and so a part of its own.
+        if (origin === "app_owned" || startedAt === null) continue;
+        const began = DateTime.toEpochMillis(startedAt);
+        const isWorking =
+          completedAt === null
+            ? isOrchestrationV2WorkActive(status)
+            : DateTime.toEpochMillis(completedAt) >= time;
+        if (began > time || !isWorking) continue;
+        const run = runId && (yield* store.getRun(threadId, runId));
+        messages.add(
+          run && run.status !== "rolled_back" ? yield* messageOf(threadId, run, began) : null,
+        );
+      }
+      const [only = null] = messages;
+      return messages.size === 1 ? only : null;
     });
     const current = Effect.fn("CadRequests.current")(function* (threadId: ThreadId) {
       const shell = yield* store.getThreadShell(threadId);
-      const run = shell?.activeRunId
-        ? yield* store.getRun(threadId, shell.activeRunId)
-        : yield* runBehind(threadId, shell);
+      if (!shell?.activeRunId)
+        return yield* messageOfSubagents(threadId, { subagentStatuses: WORKING });
+      const run = yield* store.getRun(threadId, shell.activeRunId);
       return run === undefined ? null : yield* messageOf(threadId, run);
     }, orNobody);
     const at = Effect.fn("CadRequests.at")(function* (threadId: ThreadId, time: number) {
@@ -134,7 +154,7 @@ export const layer = Layer.effect(
         recent.runs.length < RECENT_RUNS || recent.runs.some(began)
           ? recent
           : yield* store.getThreadRecords(threadId, ["runs"], { runStatuses: BEGUN });
-      const ran = runs
+      const running = runs
         .filter(
           (run) =>
             began(run) &&
@@ -142,12 +162,13 @@ export const layer = Layer.effect(
         )
         .toSorted((a, b) => a.ordinal - b.ordinal)
         .at(-1);
-      const behind = ran
-        ? undefined
-        : yield* runBehind(threadId, yield* store.getThreadShell(threadId));
-      // One that began only after the file was saved has nothing to do with it.
-      const running = ran ?? (behind && began(behind) ? behind : undefined);
-      return running === undefined ? null : yield* messageOf(threadId, running, time);
+      return running === undefined
+        ? yield* messageOfSubagents(
+            threadId,
+            { subagentRunIds: runs.filter(began).map(({ id }) => id) },
+            time,
+          )
+        : yield* messageOf(threadId, running, time);
     }, orNobody);
     const textOf = (threadId: ThreadId, messageId: MessageId) =>
       store.getMessagesById(threadId, [messageId]).pipe(

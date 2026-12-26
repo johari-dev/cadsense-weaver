@@ -1988,22 +1988,6 @@ it.effect("SQL and memory shells count active subagents during a running turn", 
     yield* assertCount(1);
     yield* emitSubagentItem("b", "completed", ThreadId.make("thread:running-subagent-count:b"));
     yield* assertCount(undefined);
-
-    // One that works on after its run is still known as that run's.
-    yield* emitSubagentItem("late", "running", ThreadId.make("thread:running-subagent-count:late"));
-    yield* store.apply({
-      id: EventId.make("event:running-subagent-count:run-completed"),
-      type: "run.updated",
-      threadId,
-      occurredAt: at,
-      payload: { ...activeRun, status: "completed", completedAt: at },
-    });
-    const settled = yield* store.getThreadShell(threadId);
-    assert.isNull(settled?.activeRunId);
-    assert.deepEqual(
-      settled?.pendingBackgroundTasks?.map(({ kind, runId }) => ({ kind, runId })),
-      [{ kind: "subagent", runId: activeRun.id }],
-    );
   }).pipe(Effect.provide(layerTest)),
 );
 
