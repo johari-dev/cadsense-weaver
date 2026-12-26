@@ -8,9 +8,10 @@ import {
   wholes,
   type QueryEnv,
 } from "../geometry/Query.ts";
-import { flatNormal, type Entity } from "../geometry/Model.ts";
+import { flatNormal, type Entity, type EntityAttribute } from "../geometry/Model.ts";
 import type { Vec2, Vec3 } from "../geometry/Sketch.ts";
 import type { Oc } from "../geometry/occt.ts";
+import { UNKNOWN_WAY } from "../runtime/Errors.ts";
 import type { BuiltinCall } from "../runtime/Interpreter.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
@@ -55,6 +56,15 @@ export const normalized = (v: Vec3): Vec3 => {
   return [v[0] / length, v[1] / length, v[2] / length];
 };
 
+/** An attribute's value, unless it isn't known which it has in Onshape. */
+export const readAttribute = (call: BuiltinCall, { value, unsure }: EntityAttribute): FsValue =>
+  unsure ? call.unsupported(UNKNOWN_WAY) : value;
+
+/** Stops where positions on `face` might count from another side in Onshape. */
+export function needPositions(call: BuiltinCall, model: ModelContext, face: Entity) {
+  if (!model.knowsPositions(face)) call.unsupported(UNKNOWN_WAY);
+}
+
 /** A `Query` that names one entity. */
 export const transient = (call: BuiltinCall, entity: Entity) =>
   stdTagged(call, "query.fs", "Query", [
@@ -69,6 +79,8 @@ const queryEnv = (call: BuiltinCall, model: ModelContext, oc: Oc): QueryEnv => (
   unsupported: call.unsupported,
   locate: (id) => model.locate(id),
   named: (id) => model.named(id),
+  oriented: (edge, inPick) => model.oriented(edge, inPick),
+  frameOf: (connector) => model.frameOf(connector),
   picked: (pick, found, key = pick) => {
     if (!model.picked(key, found))
       // The message goes with its feature, so it leaves the feature's id out.

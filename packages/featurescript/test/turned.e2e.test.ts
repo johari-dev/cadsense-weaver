@@ -88,7 +88,7 @@ describe("parts turned about a rod", () => {
   it("stops at the axis of a rod that moved itself", () => {
     const over = [...parts, turned("Over", "Rod", drawn, "180 deg")];
     expect(middles(rebuild(over))[0]).toEqual([0, 80, -10]);
-    const unknown = /Which way Onshape takes the axis/;
+    const unknown = /Which way Onshape takes an edge or axis/;
     expect(rebuild([...over, turned("Once", "Ramp", wall, "90 deg")]).why).toMatch(unknown);
     // Turned over by a pattern that repeats the turn of another rod, for the rod next to it.
     const nearest = "qClosestTo(qAllSolidBodies(), vector(-20, 0, 20) * millimeter)";
@@ -240,7 +240,7 @@ describe("parts turned about a rod", () => {
     expect(middles(inner)[1]).toEqual([0, 30, 5]);
     expect(middles(about(false, "qLargest"))[1]).toEqual([0, -30, 5]);
     // Not recorded.
-    expect(about(true, "qSmallest").why).toMatch(/Which way Onshape takes the axis/);
+    expect(about(true, "qSmallest").why).toMatch(/Which way Onshape takes an edge or axis/);
     // Nor for one bore of two tubes, end to end, that were extruded away from each other.
     const lower = extrude("Low", "10 mm");
     const joined = [
@@ -261,7 +261,7 @@ describe("parts turned about a rod", () => {
     ];
     for (const which of ["qSmallest", "qLargest"])
       expect(rebuild([...joined, turned("Once", "Ramp", wallOf(which), "90 deg")]).why).toMatch(
-        /Which way Onshape takes the axis/,
+        /Which way Onshape takes an edge or axis/,
       );
   });
 

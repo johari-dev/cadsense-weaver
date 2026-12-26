@@ -590,6 +590,12 @@ export const SKETCH_BUILTINS = {
     const before = model.geometry.entities;
     model.geometry = addSketch(oc, model.geometry, target, solved);
     recordOwnerPlane(oc, model, before, target.plane);
+    // How Onshape runs an arc drawn clockwise isn't known.
+    model.noteUnknownWays(
+      [...model.geometry.entities.values()]
+        .filter(({ id, type, sketch }) => type === "EDGE" && sketch?.clockwise && !before.has(id))
+        .map(({ id }) => id),
+    );
     target.solved = true;
     return undefined;
   },

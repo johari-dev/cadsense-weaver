@@ -2,11 +2,11 @@
 import * as NodeFS from "node:fs";
 import { featureDisplay } from "./builtins/display.ts";
 import { createBuiltins } from "./builtins/index.ts";
-import type { Entity, GeometryState } from "./geometry/Model.ts";
+import { updateEntities, type Entity, type GeometryState } from "./geometry/Model.ts";
 import { loadOcct, wasmMemoryBytes, type Oc } from "./geometry/occt.ts";
 import { addConnectors } from "./geometry/Connectors.ts";
 import { importStep } from "./geometry/Step.ts";
-import { PartStudio } from "./replay/PartStudio.ts";
+import { forked, PartStudio } from "./replay/PartStudio.ts";
 import {
   featureListModule,
   pickText,
@@ -14,11 +14,12 @@ import {
   type SketchReferences,
 } from "./replay/FeatureList.ts";
 import { dialogOf, type Dialog } from "./replay/SinglePicks.ts";
-import { FsFault, FsThrow, type FsFrame } from "./runtime/Errors.ts";
+import { FsFault, FsThrow, UNKNOWN_WAY, type FsFrame } from "./runtime/Errors.ts";
 import { Interpreter } from "./runtime/Interpreter.ts";
 import { ModelContext } from "./runtime/ModelContext.ts";
 import { ModuleLoader, STD_PREFIX, type ModuleInstance } from "./runtime/Modules.ts";
 import { formatValue, FsBuiltin, FsMap, untag, type FsValue } from "./runtime/Value.ts";
+import { sameResult, turnings } from "./runtime/ways.ts";
 import { formatDiagnostic, locate } from "./syntax/Diagnostic.ts";
 import { parseExpression } from "./syntax/Parser.ts";
 import { sourceFile } from "./syntax/Source.ts";
@@ -136,6 +137,8 @@ export interface FeatureStep {
    * Without one the step runs as `Feature1`, `Feature2`, ...
    */
   readonly id?: string;
+  /** It runs std's own feature, whose code reads each edge for itself (see `turnings`). */
+  readonly isStd?: boolean;
 }
 
 const modelOf = (context: FsValue) => (untag(context) as FsBuiltin<ModelContext>).native;
@@ -297,14 +300,17 @@ export class FeatureScriptRuntime {
     const noticesStart = this.interpreter.notices.length;
     const id = this.callStd("context.fs", "makeId", [step.id ?? `Feature${index + 1}`]);
     let fault: RunFault | null = null;
-    try {
-      const feature = this.interpreter.topLevelValue(step.module, step.feature);
+    const start = model.exact ? forked(context) : null;
+    const run = (on: FsValue) =>
       this.interpreter.callFunction(
-        feature,
+        this.interpreter.topLevelValue(step.module, step.feature),
         step.id === undefined
-          ? [context, id, step.definition ?? FsMap.empty]
-          : [context, this.callStd("context.fs", "newId")],
+          ? [on, id, step.definition ?? FsMap.empty]
+          : [on, this.callStd("context.fs", "newId")],
       );
+    try {
+      run(context);
+      if (start && model.waysAsked.size) this.checkWays(context, start, id, run, step.isStd);
     } catch (error) {
       if (error instanceof FsFault)
         fault = { reason: error.reason, message: error.message, stack: error.fsStack };
@@ -354,6 +360,79 @@ export class FeatureScriptRuntime {
           stack: notice.stack,
         })),
     };
+  }
+
+  /**
+   * Stops a feature that asked which way something runs that only Onshape's kernel knows, unless it
+   * comes out the same from `start` with any of them taken the other way round.
+   */
+  private checkWays(
+    context: FsValue,
+    start: FsValue,
+    id: FsValue,
+    run: (context: FsValue) => FsValue,
+    isStd = false,
+  ) {
+    const model = modelOf(context);
+    const [consoleEnd, noticesEnd] = [
+      this.interpreter.console.length,
+      this.interpreter.notices.length,
+    ];
+    const stop = (): never => {
+      throw new FsFault("unsupported-builtin", UNKNOWN_WAY, []);
+    };
+    const outcome = (one: ModelContext) => untag(one.status(id).getField("statusType"));
+    // Taken the other way round, it may ask about others, which then have to be tried as well.
+    const asked = new Map<string, boolean>();
+    const note = (one: ModelContext) => {
+      for (const [id, inPick] of one.waysAsked)
+        asked.set(id, inPick || !isStd || asked.get(id) === true);
+    };
+    note(model);
+    /** What it comes to with some of them turned round; null when that's something else. */
+    const comesTo = (turned: ReadonlySet<string>) => {
+      const again = forked(start);
+      const other = modelOf(again);
+      other.turned = turned;
+      try {
+        run(again);
+        note(other);
+        return outcome(other) === outcome(model)
+          ? sameResult(model.oc!, modelOf(start), model, other)
+          : null;
+      } catch (error) {
+        if (!(error instanceof FsFault || error instanceof FsThrow)) throw error;
+        return null;
+      } finally {
+        this.interpreter.console.length = consoleEnd;
+        this.interpreter.notices.length = noticesEnd;
+      }
+    };
+    const tried = new Set<string>();
+    const nameOf = (turned: ReadonlySet<string>) => [...turned].toSorted().join();
+    for (;;) {
+      const sets = turnings(asked);
+      if (!sets) return stop();
+      const next = sets.find((turned) => !tried.has(nameOf(turned)));
+      if (!next) break;
+      tried.add(nameOf(next));
+      const same = comesTo(next);
+      // A connector may have two ways to point, but no more.
+      if (!same || (same.frames.size && asked.size > 1)) return stop();
+      model.noteUnknownWays(same.turned);
+      model.noteUnsureOperations(same.operations);
+      model.noteUnsureFaces(same.faces);
+      model.geometry = updateEntities(model.geometry, [...same.frames.keys()], (entity) => ({
+        ...entity,
+        frame: { ...entity.frame!, other: same.frames.get(entity.id)! },
+      }));
+      model.geometry = updateEntities(model.geometry, [...same.notes.keys()], (entity) => ({
+        ...entity,
+        attributes: entity.attributes.map((attribute, i) =>
+          same.notes.get(entity.id)!.includes(i) ? { ...attribute, unsure: true } : attribute,
+        ),
+      }));
+    }
   }
 
   /**

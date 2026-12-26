@@ -1,4 +1,4 @@
-import { emptyGeometry, type Entity, type GeometryState } from "../geometry/Model.ts";
+import { emptyGeometry, type Entity, type Frame, type GeometryState } from "../geometry/Model.ts";
 import type { Oc, Shape, ShapeSet } from "../geometry/occt.ts";
 import type { SketchPlane } from "../geometry/Sketch.ts";
 import type { NamedOperations } from "../geometry/Query.ts";
@@ -19,6 +19,12 @@ export interface ContextState {
   readonly operations: ReadonlyMap<string, OperationRecord>;
   /** The feature pattern instances now running, outermost first. */
   readonly patternInstances: readonly PatternInstance[];
+  /** Curves by themselves whose way isn't known, as they were made of a part's edges. */
+  readonly unknownWays: ReadonlySet<string>;
+  /** Faces on which a position could count from the other side, like the wall of a full turn. */
+  readonly unsureFaces: ReadonlySet<string>;
+  /** Operations, by `keyOf` their id, whose definition hangs on the way of an edge. */
+  readonly unsureOperations: ReadonlySet<string>;
   /** The ids of everything that was moved after it was made. */
   readonly moved: ReadonlySet<string>;
   /** Each solved sketch's plane, and the shapes of what it drew. */
@@ -156,6 +162,9 @@ export class ModelContext {
     modifiedBy: new Map(),
     operations: new Map(),
     patternInstances: [],
+    unknownWays: new Set(),
+    unsureFaces: new Set(),
+    unsureOperations: new Set(),
     moved: new Set(),
     sketches: [],
   };
@@ -181,6 +190,14 @@ export class ModelContext {
   exact = false;
   /** Picks of the replayed feature now running that have found something (see `picked`). */
   private readonly found = new Set<string>();
+  /**
+   * What the running feature asked the way of, though Onshape's isn't known: edges of parts,
+   * surfaces and sketch regions, and round axes. {@link turned} are the ones taken the other way
+   * round this time, to see if the feature comes out the same (see `checkWays`). True for what a pick
+   * asked.
+   */
+  readonly waysAsked = new Map<string, boolean>();
+  turned: ReadonlySet<string> = new Set();
   /** Id of the most recently started top-level feature. */
   lastActiveId: FsValue = [];
   /** Feature, subfeature and sketch ids by the order they first started, for `valuesSortedById`. */
@@ -294,6 +311,25 @@ export class ModelContext {
   operation(id: readonly string[]): OperationRecord | undefined {
     return this.state.operations.get(keyOf(id));
   }
+  /** All operations that ran, by `keyOf` their id. */
+  get operations(): ReadonlyMap<string, OperationRecord> {
+    return this.state.operations;
+  }
+  /** Every solved sketch, in the order they were drawn. */
+  get sketches(): ContextState["sketches"] {
+    return this.state.sketches;
+  }
+  /** Whether an operation got something that hangs on the way of an edge, like a full turn's axis. */
+  isUnsureOperation(id: readonly string[]): boolean {
+    return this.state.unsureOperations.has(keyOf(id));
+  }
+  noteUnsureOperations(keys: readonly string[]) {
+    if (keys.length)
+      this.state = {
+        ...this.state,
+        unsureOperations: new Set([...this.state.unsureOperations, ...keys]),
+      };
+  }
   /** Notes that `bodies` and all they have are moved, by a pattern's instance too. */
   noteMoved(bodies: readonly Entity[]) {
     const ids = new Set(bodies.map(({ id }) => id));
@@ -327,6 +363,66 @@ export class ModelContext {
     }
     return false;
   }
+  /**
+   * Whether to take something the other way round, whose way Onshape's kernel decides. `inPick` says a
+   * feature's pick asks, where a query can make anything hang on several at once.
+   */
+  isTurned(id: string, inPick = false): boolean {
+    if (this.exact) this.waysAsked.set(id, inPick || this.waysAsked.get(id) === true);
+    return this.turned.has(id);
+  }
+  /**
+   * An edge's shape, running the way to take it. Only a curve by itself is known to run the way it
+   * was made, but for an arc drawn clockwise; any other goes the way its kernel has it, and
+   * OpenCascade's isn't Onshape's.
+   */
+  oriented(edge: Entity, inPick = false): Shape {
+    return !this.knowsWay(edge) && this.isTurned(edge.id, inPick)
+      ? edge.shape.Reversed()
+      : edge.shape;
+  }
+  knowsWay({ id, bodyType }: Entity): boolean {
+    if (bodyType !== "WIRE") return false;
+    // A copy runs like what it's a copy of.
+    return !this.comesFrom(id, this.state.unknownWays);
+  }
+  /** Whether positions on a face, as fractions of it, are known to count from where Onshape's do. */
+  knowsPositions({ id }: Entity): boolean {
+    return !this.exact || !this.comesFrom(id, this.state.unsureFaces);
+  }
+  noteUnsureFaces(ids: readonly string[]) {
+    if (ids.length)
+      this.state = { ...this.state, unsureFaces: new Set([...this.state.unsureFaces, ...ids]) };
+  }
+  /** Whether `id`, or anything it's a copy or piece of, is among `some`. */
+  private comesFrom(id: string, some: ReadonlySet<string>): boolean {
+    if (some.size === 0) return false;
+    const from = new Set([id]);
+    for (const one of from)
+      for (const source of this.geometry.lineage.get(one) ?? []) from.add(source);
+    return [...from].some((one) => some.has(one));
+  }
+  /** A mate connector's axes: with their other way, if it's on an edge that could run either way. */
+  frameOf({ body, frame }: Entity): Frame | undefined {
+    return frame?.other && this.isTurned(body) ? { ...frame, ...frame.other } : frame;
+  }
+  /** Notes curves that run either way, going by the edges they were made of. */
+  noteUnknownWays(ids: readonly string[]) {
+    if (ids.length)
+      this.state = {
+        ...this.state,
+        unknownWays: new Set([...this.state.unknownWays, ...ids]),
+      };
+  }
+  /** The same for all curves of the new `bodies`, unless every edge they come `from` is known. */
+  noteMadeOf(bodies: readonly string[], from: readonly Entity[] = []) {
+    if (from.length && from.every((edge) => this.knowsWay(edge))) return;
+    this.noteUnknownWays(
+      [...this.geometry.entities.values()]
+        .filter(({ type, body }) => type === "EDGE" && bodies.includes(body))
+        .map(({ id }) => id),
+    );
+  }
   /** Leaves the instance `id` and any inside it. */
   leavePatternInstance(id: readonly string[]) {
     const at = this.patternInstances.findIndex((instance) => sameId(instance.id, id));
@@ -344,6 +440,7 @@ export class ModelContext {
   /** Starts another replayed feature, whose picks haven't found anything yet. */
   startPicks() {
     this.found.clear();
+    this.waysAsked.clear();
   }
   /**
    * Whether a replayed feature's pick may be used as it is: it finds something, or it did when this
@@ -515,6 +612,11 @@ export class ModelContext {
         ]),
       ),
     };
+  }
+
+  /** Name to `{ value, description }`, of query variables. */
+  queryVariables(): FsMap {
+    return this.state.queryVariables;
   }
 
   /** Name to value. */
