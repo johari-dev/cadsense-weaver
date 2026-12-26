@@ -4,7 +4,7 @@ import { ProjectId, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -133,8 +133,10 @@ it("E4 takes the part along to another project, or to none", async () => {
 it("E9 discarding it can be undone", async () => {
   await using app = await openEmptyChat("draft-discarded");
   await app.openPart();
-  await row.hover();
-  await page.getByRole("button", { name: "Discard draft" }).click();
+  await expect.element(row).toBeVisible();
+  // With the key, because the button shows up under the pointer only while the list stands still.
+  (page.getByRole("button", { name: "Discard draft" }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
   await expect.element(row).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.element(row).toHaveAccessibleName(/^Gearbox plate, Unsent draft/);
