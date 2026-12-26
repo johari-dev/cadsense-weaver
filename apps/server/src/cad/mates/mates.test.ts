@@ -1,0 +1,463 @@
+import { assert, it } from "@effect/vitest";
+import {
+  CadAssembly,
+  OnshapeDocumentId,
+  OnshapeElementId,
+  OnshapeSignedOutError,
+  OnshapeTooLargeError,
+  OnshapeUserId,
+  OnshapeWorkspaceId,
+} from "@t3tools/contracts";
+import { pieceId } from "@t3tools/shared/cadAssembly";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import { readAssembly } from "../assembly/readAssembly.ts";
+import { holdsOf, mateId } from "./holds.ts";
+
+// Nobody has recorded a mate on real Onshape for Weaver. The answers are in the shape of Onshape's public API
+// description, and of published samples where that says nothing. The failures (A1 to H7) are in the lane's list.
+
+const decodeAssembly = Schema.decodeEffect(CadAssembly);
+const id = (digit: string) => digit.repeat(24);
+const [DOCUMENT, NOW, ROBOT, MODULE, PLATE] = ["d", "1", "a", "b", "4"].map(id) as [
+  string,
+  string,
+  string,
+  string,
+  string,
+];
+type Json = Record<string, unknown>;
+const from = (elementId: string) => ({
+  documentId: DOCUMENT,
+  documentMicroversion: NOW,
+  elementId,
+  configuration: "default",
+  fullConfiguration: "default",
+});
+const part = (name: string, more: Json = {}) => ({
+  id: name,
+  name: `${name} <1>`,
+  type: "Part",
+  suppressed: false,
+  partId: "JHD",
+  ...from(PLATE),
+  ...more,
+});
+const module = (name: string, more: Json = {}) => ({
+  ...part(name, more),
+  type: "Assembly",
+  ...from(MODULE),
+});
+const UNMOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const at = (path: string, transform: ReadonlyArray<number> = UNMOVED, more: Json = {}) => ({
+  path: path.split(" "),
+  transform,
+  hidden: false,
+  fixed: false,
+  ...more,
+});
+const CS = { xAxis: [1, 0, 0], yAxis: [0, 1, 0], zAxis: [0, 0, 1], origin: [0, 0, 0] };
+/** `sides` are paths in the assembly that has the mate, empty for its own origin. */
+const mate = (name: string, mateType: string, sides: ReadonlyArray<string>, more: Json = {}) => ({
+  id: name,
+  featureType: "mate",
+  suppressed: false,
+  status: "OK",
+  featureData: {
+    name,
+    mateType,
+    matedEntities: sides.map((path) => ({
+      matedOccurrence: path === "" ? [] : path.split(" "),
+      matedCS: CS,
+    })),
+  },
+  ...more,
+});
+const group = (name: string, members: ReadonlyArray<string>, more: Json = {}) => ({
+  id: name,
+  featureType: "mateGroup",
+  suppressed: false,
+  status: "OK",
+  featureData: { name, occurrences: members.map((path) => ({ occurrence: path.split(" ") })) },
+  ...more,
+});
+
+interface Robot {
+  readonly instances: ReadonlyArray<Json>;
+  readonly occurrences: ReadonlyArray<Json>;
+  readonly features?: unknown;
+  readonly patterns?: unknown;
+  /** What is in each copy of the module. */
+  readonly inside?: Json;
+}
+const readWith = (answer: (hasMates: boolean) => Effect.Effect<unknown, OnshapeTooLargeError>) =>
+  readAssembly({
+    bridge: {
+      call: ({ path, query }) =>
+        (path.endsWith("/elements")
+          ? Effect.succeed([{ id: ROBOT, name: "Practice robot" }])
+          : answer(query?.["includeMateFeatures"] === "true")
+        ).pipe(Effect.map((body) => ({ status: 200, headers: {}, body }))),
+      session: Stream.fail(new OnshapeSignedOutError()).pipe(Stream.orDie),
+    },
+    tab: {
+      documentId: OnshapeDocumentId.make(DOCUMENT),
+      workspaceId: OnshapeWorkspaceId.make(id("9")),
+      elementId: OnshapeElementId.make(ROBOT),
+    },
+    accountId: OnshapeUserId.make(id("c")),
+  }).pipe(Effect.map(({ assembly }) => assembly));
+const definitionOf = ({ instances, occurrences, inside, ...lists }: Robot) => ({
+  rootAssembly: { ...from(ROBOT), features: [], patterns: [], instances, occurrences, ...lists },
+  subAssemblies: inside ? [{ ...from(MODULE), features: [], patterns: [], ...inside }] : [],
+  parts: [],
+});
+const read = Effect.fnUntraced(function* (robot: Robot) {
+  const { pieces, mates } = yield* readWith(() => Effect.succeed(definitionOf(robot)));
+  assert.isDefined(mates);
+  const holds = holdsOf({ pieces, mates: mates! });
+  const ids = (some: ReadonlyArray<{ readonly path: ReadonlyArray<string> }>) =>
+    some.map(({ path }) => pieceId(path));
+  return {
+    mates: mates!,
+    holds,
+    unnamed: ids(holds.unnamed),
+    unsure: ids(holds.unsure),
+    /** Of several parts only. */
+    bodies: holds.bodies.filter(({ parts }) => parts.length > 1).map(({ parts }) => ids(parts)),
+    grounding: (path: string) => holds.groundingOf(path.split(" ")),
+  };
+});
+/** Parts at the top that are where they were drawn. */
+const loose = (...names: ReadonlyArray<string>) => ({
+  instances: names.map((name) => part(name)),
+  occurrences: names.map((name) => at(name)),
+});
+
+it.effect("A1 A2 G8 tells what is held from what is not", () =>
+  Effect.gen(function* () {
+    const parts = loose("Frame", "Plate", "Arm", "Bolt", "Nut", "Old", "Off", "Air1", "Air2");
+    const { bodies, unnamed, unsure, holds, grounding } = yield* read({
+      instances: parts.instances,
+      occurrences: parts.occurrences.with(0, at("Frame", UNMOVED, { fixed: true })),
+      features: [
+        mate("Fastened 1", "FASTENED", ["Plate", "Frame"]),
+        mate("Pivot", "REVOLUTE", ["Arm", "Plate"]),
+        group("Group 1", ["Bolt", "Arm"]),
+        mate("Broken", "FASTENED", ["Old", "Frame"], { status: "ERROR" }),
+        mate("Resting", "FASTENED", ["Off", "Frame"], { suppressed: true }),
+        mate("In the air", "FASTENED", ["Air1", "Air2"]),
+      ],
+    });
+    assert.deepEqual(bodies, [
+      ["Frame", "Plate"],
+      ["Arm", "Bolt"],
+      ["Air1", "Air2"],
+    ]);
+    assert.deepEqual(unnamed, ["Nut", "Old", "Off"]);
+    assert.deepEqual(unsure, []);
+    assert.deepEqual(["Frame", "Plate", "Bolt", "Air1", "Nut"].map(grounding), [
+      "fixed",
+      "leads-to-fixed",
+      "leads-to-fixed",
+      "none-found",
+      "none-found",
+    ]);
+    const [joint] = holds.joints;
+    assert.lengthOf(holds.joints, 1);
+    assert.deepEqual(
+      joint?.bodies.map((body) => body?.parts.length),
+      [2, 2],
+    );
+  }),
+);
+
+it.effect("G9 says of a mate that it is off and that it is broken", () =>
+  Effect.gen(function* () {
+    const { mates } = yield* read({
+      ...loose("A", "B"),
+      features: [mate("M", "FASTENED", ["A", "B"], { suppressed: true, status: "ERROR" })],
+    });
+    assert.include(mates.features[0], { isOff: true, state: "broken" });
+  }),
+);
+
+it.effect(
+  "A5 F1 puts an axis where it is on the robot, with its sign, in a turned module too",
+  () =>
+    Effect.gen(function* () {
+      // A quarter turn to the left, 100 mm along X. The shaft in it is 20 mm along the module's own X.
+      const turned = [0, -1, 0, 0.1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+      const shaft = [0, -1, 0, 0.1, 1, 0, 0, 0.02, 0, 0, 1, 0, 0, 0, 0, 1];
+      const pivot = mate("Pivot", "REVOLUTE", ["Shaft", ""]);
+      const along = { ...CS, xAxis: [0, 0, 1], yAxis: [0, 1, 0], zAxis: [-1, 0, 0] };
+      pivot.featureData.matedEntities[0]!.matedCS = { ...along, origin: [0.005, 0, 0.03] };
+      const { mates } = yield* read({
+        instances: [module("Left")],
+        occurrences: [at("Left", turned), at("Left Shaft", shaft)],
+        inside: { instances: [part("Shaft")], features: [pivot] },
+      });
+      const [feature] = mates.features;
+      if (feature?._tag !== "mate") return assert.fail("It is a mate.");
+      const [onShaft, onModule] = feature.ends;
+      assert.deepEqual(onShaft.path, ["Left", "Shaft"]);
+      assert.deepEqual(onShaft.frame, { at: [0.1, 0.025, 0.03], x: [0, 0, 1], z: [0, -1, 0] });
+      // The module's own origin, and not the robot's.
+      assert.deepEqual(onModule.path, ["Left"]);
+      assert.deepEqual(onModule.frame?.at, [0.1, 0, 0]);
+    }),
+);
+
+it.effect("A6 G7 keeps the mates of two copies of a module apart, though they share ids", () =>
+  Effect.gen(function* () {
+    const names = ["Plate", "Shaft"];
+    const { mates, bodies, unnamed } = yield* read({
+      instances: [module("Left"), module("Right")],
+      occurrences: ["Left", "Right"].flatMap((one) => [
+        at(one),
+        ...names.map((name) => at(`${one} ${name}`)),
+      ]),
+      features: [
+        {
+          id: "Gear",
+          featureType: "mateRelation",
+          suppressed: false,
+          status: "OK",
+          featureData: {
+            name: "Gear 1",
+            relationType: "GEAR",
+            relationRatio: 0.5,
+            reverseDirection: true,
+            mates: ["Left", "Right"].map((one) => ({ featureId: "M", occurrence: [one] })),
+          },
+        },
+        mate("Across", "SLIDER", ["Left Shaft", "Right Plate"]),
+      ],
+      inside: {
+        instances: names.map((name) => part(name)),
+        features: [mate("M", "FASTENED", names)],
+      },
+    });
+    assert.deepEqual(mates.features.map(mateId), ["Gear", "Across", "Left M", "Right M"]);
+    assert.deepEqual(bodies, [
+      ["Left Plate", "Left Shaft"],
+      ["Right Plate", "Right Shaft"],
+    ]);
+    const [gear] = mates.features;
+    if (gear?._tag !== "relation") return assert.fail("It is a relation.");
+    assert.deepEqual(gear.mates.map(mateId), ["Left M", "Right M"]);
+    assert.include(gear, { kind: "gear", ratio: 0.5, isReversed: true, length: null });
+    // A mate names something in each of them, so neither hangs in the air.
+    assert.deepEqual(unnamed, []);
+  }),
+);
+
+it.effect(
+  "A9 what is fixed in a module is not fixed in the robot, and a loose module counts once",
+  () =>
+    Effect.gen(function* () {
+      const { mates, unnamed, grounding } = yield* read({
+        instances: [module("Left")],
+        occurrences: [at("Left"), at("Left Plate", UNMOVED, { fixed: true }), at("Left Shaft")],
+        inside: { instances: [part("Plate"), part("Shaft")] },
+      });
+      assert.deepEqual(mates.fixed, []);
+      assert.deepEqual(unnamed, ["Left"]);
+      assert.strictEqual(grounding("Left Plate"), "none-found");
+    }),
+);
+
+it.effect("A7 A8 keeps a mate to the origin and one to a sketch that is not listed", () =>
+  Effect.gen(function* () {
+    const { unnamed, grounding, mates } = yield* read({
+      ...loose("Frame", "Plate"),
+      features: [
+        mate("To origin", "FASTENED", ["Frame", ""]),
+        mate("To sketch", "FASTENED", ["Plate", "Sketch"]),
+      ],
+    });
+    assert.deepEqual(unnamed, []);
+    assert.strictEqual(grounding("Frame"), "leads-to-fixed");
+    assert.strictEqual(grounding("Plate"), "none-found");
+    const [, toSketch] = mates.features;
+    assert.isNull(toSketch?._tag === "mate" ? toSketch.ends[1].frame : undefined);
+  }),
+);
+
+it.effect(
+  "A1 H2 says of copies of a pattern that nobody knows what holds them, for every seed",
+  () =>
+    Effect.gen(function* () {
+      const { mates, unnamed, unsure, bodies } = yield* read({
+        ...loose("Bolt", "Nut", "Bolt2", "Nut2"),
+        patterns: [
+          {
+            id: "P",
+            name: "Linear 1",
+            suppressed: false,
+            status: "OK",
+            type: "LINEAR",
+            seedToPatternInstances: { Bolt: ["Bolt2"], Nut: ["Nut2"] },
+          },
+        ],
+      });
+      assert.deepEqual(unnamed, ["Bolt", "Nut"]);
+      assert.deepEqual(unsure, ["Bolt2", "Nut2"]);
+      assert.deepEqual(bodies, []);
+      assert.deepEqual(
+        mates.patterns[0]?.from.map(({ seed }) => seed),
+        [["Bolt"], ["Nut"]],
+      );
+    }),
+);
+
+it.effect("A12 B4 one odd feature costs neither the robot nor the others", () =>
+  Effect.gen(function* () {
+    const tangent = {
+      ...mate("Tangent 1", "", ["Roller", "Cam"]),
+      featureType: "geometryMate",
+    };
+    const known = yield* read({
+      ...loose("A", "B", "C", "D", "Roller", "Cam"),
+      features: [
+        tangent,
+        mate("Magnetic 1", "MAGNETIC", ["C", "D"]),
+        mate("M", "FASTENED", ["A", "B"]),
+      ],
+    });
+    assert.deepEqual(
+      known.mates.features.map(({ _tag }) => _tag),
+      ["other", "other", "mate"],
+    );
+    assert.deepEqual(known.unnamed, []);
+    assert.deepEqual(known.mates.notKnown.owners, []);
+    assert.deepEqual(known.bodies, [["A", "B"]]);
+    // Of these nobody can say what they name, so it could be any part.
+    for (const odd of [null, { id: "X" }, { ...tangent, featureData: { name: "?" } }]) {
+      const { unnamed, unsure, bodies } = yield* read({
+        ...loose("A", "B", "C"),
+        features: [odd, mate("M", "FASTENED", ["A", "B"])],
+      });
+      assert.deepEqual([unnamed, unsure, bodies], [[], ["C"], [["A", "B"]]]);
+    }
+  }),
+);
+
+it.effect("H1 what Onshape did not say is not known, and never none", () =>
+  Effect.gen(function* () {
+    for (const lists of [{ features: undefined }, { features: "none" }, { patterns: null }]) {
+      const { unnamed, unsure } = yield* read({ ...loose("A"), ...lists });
+      assert.deepEqual([unnamed, unsure], [[], ["A"]]);
+    }
+    const { fixed: _, ...unsaid } = at("B");
+    const { unnamed, unsure, mates } = yield* read({
+      instances: [part("A"), part("B"), part("C")],
+      occurrences: [at("A"), unsaid, { ...at("C"), transform: null }],
+    });
+    assert.deepEqual([unnamed, unsure], [["A"], ["B", "C"]]);
+    assert.deepEqual(mates.notKnown.fixed, [["B"]]);
+    // Only in the module of which it did not say.
+    const inModule = yield* read({
+      instances: [module("Left"), part("A")],
+      occurrences: [at("Left"), at("Left Plate"), at("A")],
+      features: [mate("M", "FASTENED", ["Left", ""])],
+      inside: { instances: [part("Plate"), part("Shaft")], features: undefined },
+    });
+    assert.deepEqual(inModule.mates.notKnown.owners, [["Left"]]);
+    assert.deepEqual(inModule.unnamed, ["A"]);
+  }),
+);
+
+it.effect("H3 F2 carries a doubt about a mate into what rests on it", () =>
+  Effect.gen(function* () {
+    const { status: _, ...unsaid } = mate("Unsaid", "FASTENED", ["Plate", "Frame"]);
+    const robot = {
+      ...loose("Frame", "Plate", "Arm"),
+      features: [
+        mate("To origin", "FASTENED", ["Frame", ""]),
+        unsaid,
+        mate("Pivot", "REVOLUTE", ["Arm", "Plate"]),
+      ],
+    };
+    const { holds, grounding, mates } = yield* read(robot);
+    assert.strictEqual(mates.features[1]?.state, "unknown");
+    assert.deepEqual(["Frame", "Plate", "Arm"].map(grounding), [
+      "leads-to-fixed",
+      "unconfirmed",
+      "unconfirmed",
+    ]);
+    assert.deepEqual(holds.bodyOf(["Plate"])?.unconfirmed.map(mateId), ["Unsaid"]);
+    // Its part can say what the mate does not.
+    const [frame, , arm] = robot.occurrences;
+    const plate = at("Plate", UNMOVED, { mateStatuses: { Unsaid: "ERROR" } });
+    const told = yield* read({ ...robot, occurrences: [frame!, plate, arm!] });
+    assert.strictEqual(told.mates.features[1]?.state, "broken");
+    assert.strictEqual(told.grounding("Plate"), "none-found");
+  }),
+);
+
+it.effect("A2 a mate to a switched-off part holds nothing", () =>
+  Effect.gen(function* () {
+    const { bodies, unnamed } = yield* read({
+      instances: [part("A"), part("Off", { suppressed: true })],
+      occurrences: [at("A")],
+      features: [mate("M", "FASTENED", ["A", "Off"])],
+    });
+    assert.deepEqual([bodies, unnamed], [[], ["A"]]);
+  }),
+);
+
+it.effect(
+  "A10 B1 B3 asks once, and keeps the robot when the answer with its mates is too large",
+  () =>
+    Effect.gen(function* () {
+      const asked: Array<boolean> = [];
+      const definition = definitionOf(loose("A"));
+      const whole = yield* readWith((hasMates) => {
+        asked.push(hasMates);
+        return Effect.succeed(definition);
+      });
+      assert.deepEqual(asked, [true]);
+      assert.deepEqual(yield* decodeAssembly(whole), whole);
+      const without = yield* readWith((hasMates) =>
+        hasMates
+          ? Effect.fail(new OnshapeTooLargeError({ limitBytes: 1 }))
+          : Effect.succeed(definition),
+      );
+      assert.lengthOf(without.pieces, 1);
+      // Not an empty list, which would say that there are none.
+      assert.isFalse("mates" in without);
+    }),
+);
+
+it.effect("B2 reads a robot of 744 parts in modules with thousands of mates quickly", () =>
+  Effect.gen(function* () {
+    const inside = Array.from({ length: 185 }, (_, one) => `P${one}`);
+    const modules = ["M1", "M2", "M3", "M4"];
+    const robot = yield* read({
+      instances: [part("Frame"), ...modules.map((one) => module(one))],
+      occurrences: [
+        at("Frame", UNMOVED, { fixed: true }),
+        ...modules.flatMap((one) => [at(one), ...inside.map((name) => at(`${one} ${name}`))]),
+      ],
+      features: modules.map((one) => mate(`On ${one}`, "FASTENED", [`${one} P0`, "Frame"])),
+      inside: {
+        instances: inside.map((name) => part(name)),
+        features: inside
+          .slice(1)
+          .flatMap((name, before) =>
+            Array.from({ length: 4 }, (_, nth) =>
+              mate(`${name} ${nth}`.replace(" ", "-"), "FASTENED", [name, inside[before]!]),
+            ),
+          ),
+      },
+    });
+    assert.deepEqual(
+      robot.bodies.map((body) => body.length),
+      [741],
+    );
+    assert.strictEqual(robot.grounding("M4 P184"), "leads-to-fixed");
+  }),
+);
