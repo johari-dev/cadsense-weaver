@@ -362,6 +362,7 @@ const connect = Effect.fn("connect")(function* (
             saveMilestone: () => Effect.die("unused"),
             readMilestone: () => Effect.die("unused"),
             milestoneDraft: () => Effect.die("unused"),
+            whileRestorable: () => Effect.die("unused"),
             restoreMilestone: () => Effect.die("unused"),
             sketchText: () => Effect.die("unused"),
             status: () => Stream.die("unused"),

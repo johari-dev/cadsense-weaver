@@ -82,6 +82,9 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
   );
   const now = yield* mirror.readDraft({ threadId });
   const hasShape = Option.exists(result, ({ modelId }) => modelId !== null);
+  // One that the panel keeps from before the last sync. An agent would take it for the part as it is.
+  if (hasShape && !canRestore && !(yield* mirror.milestoneDraft(input)).canRestore)
+    return { milestone, draft, now, shape: null, reason: CadLocalRebuilds.OLDER_BASE };
   // Then the shape, the milestone and the draft can each go by other tables. One that was of an older
   // base all along has no shape, and the rebuild says why.
   if ((canRestore || hasShape) && now.manifest?.syncedAt !== draft.manifest?.syncedAt)

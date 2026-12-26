@@ -109,22 +109,24 @@ function RequestLine(props: {
           }
         />
       )}
-      <SharedTooltipTrigger
-        label={show}
-        render={
-          <Button
-            size="xs-multiline"
-            variant={isShown ? "secondary" : "ghost-muted"}
-            className="pointer-coarse:min-h-11"
-            aria-label={show}
-            aria-pressed={isShown}
-            onClick={() => lookBack(threadRef, before.milestoneId, text)}
-          >
-            <HistoryIcon aria-hidden />
-            <span className="hidden pointer-coarse:inline">{show}</span>
-          </Button>
-        }
-      />
+      {request.hasNoShape ? null : (
+        <SharedTooltipTrigger
+          label={show}
+          render={
+            <Button
+              size="xs-multiline"
+              variant={isShown ? "secondary" : "ghost-muted"}
+              className="pointer-coarse:min-h-11"
+              aria-label={show}
+              aria-pressed={isShown}
+              onClick={() => lookBack(threadRef, before.milestoneId, text)}
+            >
+              <HistoryIcon aria-hidden />
+              <span className="hidden pointer-coarse:inline">{show}</span>
+            </Button>
+          }
+        />
+      )}
       {!isGone ? null : (
         <Button
           size="xs"
