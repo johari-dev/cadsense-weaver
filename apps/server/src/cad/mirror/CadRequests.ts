@@ -22,11 +22,14 @@ const continuedRun = (run: OrchestrationV2Run) =>
 const RECENT_RUNS = 50;
 /** All but those that still wait for their turn. */
 const BEGUN = OrchestrationV2RunStatus.literals.filter((status) => status !== "queued");
+/** A subagent that has not ended. */
+const WORKING = ["pending", "running", "waiting"] as const;
 
 interface Requests {
   /**
    * The message that the running work is for: the last one that its agent has read. Not the newest one,
-   * which can still be waiting for its turn. Null while nothing runs, or when it cannot be found out.
+   * which can still be waiting for its turn. A subagent that works on after that is for the message that it
+   * was started for. Null while nothing works, or when it cannot be found out.
    */
   readonly current: (threadId: ThreadId) => Effect.Effect<MessageId | null>;
   /**
@@ -99,9 +102,32 @@ export const layer = Layer.effect(
         run = before;
       }
     });
+    /**
+     * The message that the subagents were started for which work on without a run. Null when that is more
+     * than one message, because nobody knows which of them makes an edit.
+     */
+    const messageOfSubagents = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const { subagents } = yield* store.getThreadRecords(threadId, ["subagents"], {
+        subagentStatuses: WORKING,
+      });
+      const messages = new Set<MessageId | null>();
+      for (const { origin, runId, startedAt } of subagents) {
+        // One of the app has a thread of its own, and so a part of its own.
+        if (origin === "app_owned") continue;
+        const run = runId && (yield* store.getRun(threadId, runId));
+        messages.add(
+          run && startedAt !== null && run.status !== "rolled_back"
+            ? yield* messageOf(threadId, run, DateTime.toEpochMillis(startedAt))
+            : null,
+        );
+      }
+      const [only = null] = messages;
+      return messages.size === 1 ? only : null;
+    });
     const current = Effect.fn("CadRequests.current")(function* (threadId: ThreadId) {
       const shell = yield* store.getThreadShell(threadId);
-      const run = shell?.activeRunId ? yield* store.getRun(threadId, shell.activeRunId) : undefined;
+      if (!shell?.activeRunId) return yield* messageOfSubagents(threadId);
+      const run = yield* store.getRun(threadId, shell.activeRunId);
       return run === undefined ? null : yield* messageOf(threadId, run);
     }, orNobody);
     const at = Effect.fn("CadRequests.at")(function* (threadId: ThreadId, time: number) {

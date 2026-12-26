@@ -84,7 +84,7 @@ function inferred(
     const position = surface.Plane().Position();
     const normal = planeFacing(surface.Plane());
     return {
-      origin: xyz(props.CentreOfMass()),
+      origin: props.center,
       x: xyz(position.XDirection()),
       z: isReversed(entity.shape) ? scaled(normal, -1) : normal,
     };
