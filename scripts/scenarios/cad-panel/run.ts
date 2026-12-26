@@ -2266,6 +2266,7 @@ chapter("The whole robot", async () => {
   const { robot } = onshape;
   const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
   const loading = () => panel().getByRole("progressbar", { name: "Loading parts" });
+  const sizes = () => panel().getByRole("region", { name: "Features and variables" });
   const row = (name: string | RegExp) => parts().getByRole("button", { name, exact: true });
   const open = async () => {
     await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
@@ -2361,9 +2362,17 @@ chapter("The whole robot", async () => {
     await row(/^Drive motor/).click();
     await sees("4 × Drive motor");
   });
-  await step("The bracket opens from the robot", async () => {
+  await step("A click on the bracket brings its sizes", async (page) => {
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
+    await sizes().waitFor();
+    await button("Variables", sizes()).click();
+    await sizes().getByLabel("#width Value").waitFor();
+    await seesRobotSource();
+    await seesLiveModel(page);
+    return [check("The list of parts", await parts().count(), 1)];
+  });
+  await step("The bracket opens from the robot", async () => {
     await button("Open part").click();
     await button("14 features").waitFor();
     await panel()
@@ -2456,6 +2465,19 @@ chapter("The whole robot", async () => {
     await seesLiveModel(page);
     await button("Back to Practice robot").click();
     await seesLiveModel(page);
+  });
+  await step("Its sizes can be changed right in the assembly", async (page) => {
+    await parts().getByRole("searchbox").fill("bracket");
+    await row("Bracket <1>").click();
+    await button("Variables", sizes()).click();
+    const field = sizes().getByLabel("#width Value");
+    await field.fill("94 mm");
+    await field.press("Enter");
+    await untilDraft("width", 94);
+    await seesLiveModel(page);
+    await button(/^Undo/, sizes()).click();
+    await untilDraft("width", 90);
+    return [check("Changes", await panel().getByRole("img", { name: "1 change" }).count(), 1)];
   });
   await step("Asking about a part puts it in the chat box", async () => {
     await parts().getByRole("searchbox").fill("arm plate");
@@ -2744,6 +2766,15 @@ chapter("A new part for the robot", async () => {
       page,
       new RegExp(`^The app told me: .*revision \\d+, ${NEW_FEATURES} features`),
     );
+    // When its context is shortened, it hears again what the user wrote: at once, and with the next message.
+    await sendMessage("Keep 12 mm free at the edge. Shorten your context, then look at the part");
+    await agentSaid(
+      page,
+      /^Weaver reminded me: [^]*Build written-bracket\.json[^]*Keep 12 mm free/,
+    );
+    await sendMessage("Now, what were you told?");
+    await agentSaid(page, /^The app told me: [^]*Keep 12 mm free[^]*revision \d+/);
+    await page.getByText("Now, what were you told?", { exact: true }).waitFor();
     await page.getByText("What were you told?", { exact: true }).waitFor();
     // The user has another name for it, and the color stays.
     await button(`${NEW_FEATURES + 1} changes`).click();

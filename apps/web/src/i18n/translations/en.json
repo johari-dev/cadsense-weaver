@@ -4269,7 +4269,10 @@
   "f25315c0fa93b677": "Someone saved to Onshape just before the merge. Where you both changed the same thing, only one version was kept. Look it over in Onshape.",
   "e9fab2b7f815e2c4": [
     "Someone saved to Onshape just before the merge, and this may have overwritten their changes to: ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "To get something of theirs back, open Versions and history in Onshape. The entry right before your merge has the document as they left it. If your merge is there twice, look before the first one.",
@@ -4480,6 +4483,14 @@
   "be60331bb28ef2a7": "New part",
   "484c26a6d6198f32": ["In ", ["group"], "."],
   "8a87998706dbd7fd": "From another document, at a fixed version. It can only be changed there.",
+  "ffcf0a1f302836c4": ["Its sizes could not be read. ", ["reason"]],
+  "a803e169bd51feed": [["name"], " still has steps to undo. Open this part to change it."],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " has changes that are not in Onshape. Send them first to change this part here."
+  ],
+  "9073d6f8546ef5b2": "Opening",
+  "8ec70e4dfcb51478": "Open part",
   "2507cf0af260dd99": ["Open ", ["name"], " and drop your changes?"],
   "0c87aaf6fa40ce5a": "Your new part is only on this computer. It is lost with everything in it.",
   "b62c056f0808978c": [
@@ -4500,8 +4511,9 @@
     ]
   ],
   "b705a1e6ead13b86": "Its place is set in Onshape.",
-  "1f40c29145ca5402": "Opening",
-  "5e40b66f7fcd5a6d": "Open part",
+  "259b96d6c84311ec": "Reading its sizes",
+  "73a482f2b8d7ae8f": "Another part was opened in its place. Click this one again to change it.",
+  "e69b47eace7b5e2a": "Open part, to work on its faces",
   "0856e7e2cfcf77fc": ["Go to ", ["name"]],
   "efc2a6d700f1e004": ["Sync ", ["name"]],
   "f4757084a77b0221": "To keep it in the assembly, open it from the assembly's own workspace and place it again.",
@@ -4826,7 +4838,10 @@
     [
       "count",
       "plural",
-      { "one": ["Held with ", ["count"], " part"], "other": ["Held with ", ["count"], " parts"] }
+      {
+        "one": ["Held with ", ["count"], " part"],
+        "other": ["Held with ", ["count"], " parts"]
+      }
     ]
   ],
   "b817d92a79191143": "Onshape did not say whether every one of these mates works.",
@@ -7962,6 +7977,7 @@
   "fd456475fa59e481": ["Also available in ", ["name"]],
   "8228afa006fc1962": ["Also available in ", ["names"], " and ", ["name"]],
   "aba29e77e52bca46": "Delete",
+  "4ce1a5caa80e57fa": "This part has no features to change.",
   "069c84d48bb8efc7": "This Part Studio has no variables.",
   "6a2d7c0594301600": "This part sets its own.",
   "f0a116feca124895": "May change with your new sizes.",

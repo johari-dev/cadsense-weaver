@@ -4338,7 +4338,10 @@
   "f25315c0fa93b677": "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert. Wo ihr beide dasselbe geändert habt, blieb nur eine Version erhalten. Sieh es dir in Onshape an.",
   "e9fab2b7f815e2c4": [
     "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert, und dabei wurden diese Änderungen vielleicht überschrieben: ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "Um etwas davon zurückzuholen, öffne in Onshape „Versionen und Verlauf“. Der Eintrag direkt vor dem Zusammenführen enthält das Dokument, wie es vorher war. Falls das Zusammenführen dort zweimal steht, nimm den Eintrag vor dem ersten.",
@@ -4549,6 +4552,17 @@
   "be60331bb28ef2a7": "Neues Teil",
   "484c26a6d6198f32": ["In ", ["group"], "."],
   "8a87998706dbd7fd": "Aus einem anderen Dokument, in einer festen Version. Es kann nur dort geändert werden.",
+  "ffcf0a1f302836c4": ["Die Maße konnten nicht gelesen werden. ", ["reason"]],
+  "a803e169bd51feed": [
+    ["name"],
+    " hat noch Schritte zum Rückgängigmachen. Öffne dieses Teil, um es zu ändern."
+  ],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " hat Änderungen, die nicht in Onshape sind. Sende sie zuerst, um dieses Teil hier zu ändern."
+  ],
+  "9073d6f8546ef5b2": "Wird geöffnet",
+  "8ec70e4dfcb51478": "Teil öffnen",
   "2507cf0af260dd99": [["name"], " öffnen und deine Änderungen verwerfen?"],
   "0c87aaf6fa40ce5a": "Dein neues Teil gibt es nur auf diesem Computer. Es geht mit allem darin verloren.",
   "b62c056f0808978c": [
@@ -4569,8 +4583,9 @@
     ]
   ],
   "b705a1e6ead13b86": "Seine Position wird in Onshape festgelegt.",
-  "1f40c29145ca5402": "Wird geöffnet",
-  "5e40b66f7fcd5a6d": "Teil öffnen",
+  "259b96d6c84311ec": "Maße werden gelesen",
+  "73a482f2b8d7ae8f": "An seiner Stelle wurde ein anderes Teil geöffnet. Klicke dieses noch einmal an, um es zu ändern.",
+  "e69b47eace7b5e2a": "Teil öffnen, um an seinen Flächen zu arbeiten",
   "0856e7e2cfcf77fc": ["Zu ", ["name"], " gehen"],
   "efc2a6d700f1e004": [["name"], " synchronisieren"],
   "f4757084a77b0221": "Öffne es aus dem Arbeitsbereich der Baugruppe und platziere es noch einmal, um es in der Baugruppe zu behalten.",
@@ -8066,6 +8081,7 @@
   "fd456475fa59e481": ["Auch verfügbar in ", ["name"]],
   "8228afa006fc1962": ["Auch verfügbar in ", ["names"], " und ", ["name"]],
   "aba29e77e52bca46": "Löschen",
+  "4ce1a5caa80e57fa": "Dieses Teil hat keine Features, die man ändern kann.",
   "069c84d48bb8efc7": "Dieses Part Studio hat keine Variablen.",
   "6a2d7c0594301600": "Dieses Teil legt den Wert selbst fest.",
   "f0a116feca124895": "Kann sich mit deinen neuen Maßen ändern.",

@@ -44,6 +44,7 @@ import { heldSketches, looseSketches } from "./sketches.ts";
 import { lengthsBefore } from "./sketchDimensions.ts";
 import { readSteps, type StepEdit } from "./steps.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
+import * as UserWords from "./userWords.ts";
 
 const FEATURES_PER_PAGE = 60;
 const MAX_LINES = 60;
@@ -291,6 +292,18 @@ interface Told {
   readonly changes: ReadonlyArray<string>;
 }
 
+/** Adds what the user wrote before the context was shortened, if this agent has not got it with a message. */
+const withUserWords = Effect.fn("CadToolkit.withUserWords")(function* <A extends object, E, R>(
+  answering: Effect.Effect<A, E, R>,
+) {
+  const answer = yield* answering;
+  const words = yield* UserWords.UserWords;
+  const userSaid = yield* words
+    .within(yield* threadId)
+    .pipe(Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.succeed(null) }));
+  return userSaid === null ? answer : { ...answer, userSaid };
+});
+
 const handlersWith = (
   told: Map<string, Told>,
 ): McpToolAccess.Handlers<Toolkit.Tools<typeof CadToolkit>> => ({
@@ -374,7 +387,7 @@ const handlersWith = (
         nextCursor: end < lines.length ? end : null,
         ...(warnings.length === 0 ? {} : { warning: warnings.join(" ") }),
       };
-    }),
+    }).pipe(withUserWords),
   ),
   cad_edit: McpToolAccess.actsAsCaller(
     ({ revision, edits: written, steps }) =>
@@ -551,7 +564,7 @@ const handlersWith = (
             ),
           ),
         );
-      }),
+      }).pipe(withUserWords),
     // From the first moment, because agents ask for the result in the same one.
     (call) =>
       Effect.gen(function* () {
@@ -622,7 +635,7 @@ const handlersWith = (
         parts: bounded(bodies.length === 0 ? [] : [...lost, ...parts]),
         ...(notChecked.length > 0 && { notChecked }),
       };
-    }),
+    }).pipe(withUserWords),
   ),
   cad_milestone: McpToolAccess.actsAsCaller(({ revision, name }) =>
     Effect.gen(function* () {

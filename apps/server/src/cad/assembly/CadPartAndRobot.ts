@@ -19,6 +19,7 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
 import * as CadMirror from "../mirror/CadMirror.ts";
+import type { OnlyInPlaceOf } from "../mirror/CadMirror.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { standsAlone } from "../variableUsers.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
@@ -52,7 +53,11 @@ export class CadPartAndRobot extends Context.Service<
     readonly openRobot: (input: CadOpenAssemblyInput) => Effect.Effect<void, CadError>;
     readonly syncRobot: CadAssemblies.CadAssemblies["Service"]["sync"];
     /** As in `CadMirror`, and otherwise like `openRobot`. */
-    readonly openPart: (input: CadImportInput) => Effect.Effect<void, CadError>;
+    readonly openPart: (
+      input: CadImportInput,
+      /** With `onlyOver`, what holds the placed parts still while the part is replaced. */
+      during?: OnlyInPlaceOf["during"],
+    ) => Effect.Effect<void, CadError>;
     readonly syncPart: CadMirror.CadMirror["Service"]["sync"];
     /**
      * Brings the robot up to a merge that made this `source`, as main has it now, if that is on it. Without the
@@ -342,6 +347,16 @@ const make = Effect.gen(function* () {
 
   const compareBoth = andThenRefresh(() => Effect.void);
   const syncRobot = andThenRefresh(assemblies.sync);
+  const openPart = Effect.fn("CadPartAndRobot.openPart")(function* (
+    input: CadImportInput,
+    during: OnlyInPlaceOf["during"] = (replace) => replace,
+  ) {
+    const read = ({ onlyOver, ...input }: CadImportInput) =>
+      Effect.asVoid(
+        mirror.importPartStudio(input, onlyOver && { revision: onlyOver.draft, during }),
+      );
+    yield* unlessTaken(andThenRefresh(read))(input);
+  });
   /** The last `followMerge` of each thread. */
   const following = new Map<ThreadId, Fiber.Fiber<void>>();
   const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
@@ -431,7 +446,7 @@ const make = Effect.gen(function* () {
     settled,
     openRobot,
     syncRobot,
-    openPart: unlessTaken(andThenRefresh((input) => Effect.asVoid(mirror.importPartStudio(input)))),
+    openPart,
     syncPart: andThenRefresh(mirror.sync),
     followMerge,
     partLag,
