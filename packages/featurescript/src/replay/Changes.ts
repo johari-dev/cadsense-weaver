@@ -292,52 +292,55 @@ function read(
     // An import brings parts of another document. Any other that says nothing may use anything.
     const isSilent = uses?.size === 0 && feature.featureType !== "importDerived";
     const model = rebuild.models[index]!;
-    const { entities, continued } = model.geometry;
-    /** The parts it works on, with all that they were before: one that was cut in two is both halves. */
+    const { entities, continued, lineage } = model.geometry;
+    /** The parts it works on, with all they came from: one that was cut in two, or the one that was copied. */
     const parts = new Set<string>();
     const cameFrom = (body: string) => {
       if (parts.has(body)) return;
       parts.add(body);
-      for (const earlier of continued.get(body) ?? []) cameFrom(earlier);
+      for (const earlier of [...(continued.get(body) ?? []), ...(lineage.get(body) ?? [])])
+        cameFrom(earlier);
     };
-    /** All that can be seen from what one of its inputs finds. */
-    const seenFrom = (found: Iterable<Entity>) => {
-      const given = new Set<Entity>();
-      const whole = new Set<string>();
-      const edges = new ShapeSet<true>(rebuild.oc!);
-      for (const entity of found) {
-        given.add(entity);
-        const body = entities.get(entity.body);
-        if (body && isPart(body)) whole.add(body.id);
-        // A region is where its edges are, and those are not all of the sketch's.
-        else if (entity.type === "FACE")
-          for (const edge of subShapes(rebuild.oc!, entity.shape, "EDGE")) edges.set(edge, true);
-      }
-      for (const body of whole) cameFrom(body);
-      const all = [...entities.values()].filter(
-        (one) =>
-          given.has(one) || whole.has(one.body) || (one.type === "EDGE" && edges.has(one.shape)),
+    const of = Map.groupBy(entities.values(), ({ body }) => body);
+    const edges = new ShapeSet<Entity>(rebuild.oc!);
+    for (const one of entities.values()) if (one.type === "EDGE") edges.set(one.shape, one);
+    /** Just what one input finds: a face with its outline, a body with all of it, a connector's axes. */
+    const exactly = (entity: Entity) => {
+      const body = entities.get(entity.body);
+      const more =
+        entity.type === "BODY"
+          ? of.get(entity.id)!
+          : entity.type === "FACE"
+            ? subShapes(rebuild.oc!, entity.shape, "EDGE").flatMap((edge) => edges.get(edge) ?? [])
+            : [];
+      return [print(entity), body?.frame ? print(body) : "", lines(more.map(print))];
+    };
+    /** That, and the whole of each part it's on. */
+    const seenFrom = (found: readonly Entity[]) => {
+      const whole = new Set(
+        found.flatMap((entity) => {
+          const body = entities.get(entity.body);
+          return body && isPart(body) ? [body.id] : [];
+        }),
       );
-      return [[...given].map(print), lines(all.map(print))];
+      for (const body of whole) cameFrom(body);
+      return [found.map(exactly), [...whole].map((body) => lines(of.get(body)!.map(print)))];
     };
     const madeBy = (makers: ReadonlySet<string>) =>
       [...entities.values()].filter(({ createdBy, alsoCreatedBy = [] }) =>
         [createdBy, ...alsoCreatedBy].some(([maker]) => maker !== undefined && makers.has(maker)),
       );
     // One by one, since it matters which input finds what.
-    const seen =
-      uses === null || isSilent
-        ? [seenFrom(entities.values())]
-        : [
-            seenFrom(madeBy(new Set(features))),
-            ...picks.map((pick) =>
-              seenFrom(
-                rebuild.find(index, pick!)?.map((one) => entities.get(one)!) ??
-                  // Of one that finds nothing certain, all that the features it names have made.
-                  madeBy(new Set(namedIn(pick!, ids))),
-              ),
-            ),
-          ];
+    const bodies = [...entities.values()].filter(({ type }) => type === "BODY");
+    const seen = [
+      seenFrom(uses === null || isSilent ? bodies : madeBy(new Set(features))),
+      ...picks.map((pick) => {
+        if (pick === null) return "";
+        const found = rebuild.find(index, pick)?.map((one) => entities.get(one)!);
+        // Of one that finds nothing certain, all that the features it names have made.
+        return seenFrom(found ?? madeBy(new Set(namedIn(pick, ids))));
+      }),
+    ];
     const reads = (name: string) =>
       uses === null || isSilent || new RegExp(`#${RegExp.escape(name)}(?!\\w)`).test(text);
     const variables = variablesOf(model);
@@ -378,14 +381,24 @@ const variablesOf = (model: Model) =>
       .map(([name, value]) => [String(name), keyOf(value)] as const),
   );
 
-/** What a feature made or changed. */
+/** What a feature made or changed, and which feature each of it is by: two can change places. */
 const did = (before: Model, after: Model, print: Print) => {
-  const [had, has] = [variablesOf(before), variablesOf(after)];
+  const values = variablesOf(after);
+  // One that is set to the value it had is set all the same.
+  const set = after
+    .variablesWithDescriptions()
+    .entries()
+    .flatMap(([name, entry]) =>
+      before.variablesWithDescriptions().get(name) === entry
+        ? []
+        : [`${String(name)}=${values.get(String(name))}`],
+    );
   const [old, now] = [before.geometry.entities, after.geometry.entities];
+  const said = (one: Entity) => `${one.createdBy.join(".")} ${print(one)}`;
   return lines([
-    ...[...has].flatMap(([name, value]) => (had.get(name) === value ? [] : [`${name}=${value}`])),
-    ...[...now.values()].flatMap((one) => (old.get(one.id) === one ? [] : [`+${print(one)}`])),
-    ...[...old.values()].flatMap((one) => (now.has(one.id) ? [] : [`-${print(one)}`])),
+    ...set,
+    ...[...now.values()].flatMap((one) => (old.get(one.id) === one ? [] : [`+${said(one)}`])),
+    ...[...old.values()].flatMap((one) => (now.has(one.id) ? [] : [`-${said(one)}`])),
   ]);
 };
 

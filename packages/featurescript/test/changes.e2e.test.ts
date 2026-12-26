@@ -429,4 +429,104 @@ describe("what a change made different", () => {
     ];
     expect(compared(connector(false), connector(true)).features).toEqual(["Mate", "X"]);
   });
+
+  it("sees two that exchange their places, though all of it together looks the same", () => {
+    const cap = (id: string) => `qCapEntity(makeId("${id}"), CapType.END, EntityType.FACE)`;
+    const boss = (id: string, x: number) => [
+      feature(`${id}Sketch`, "newSketch", [written("sketchPlane", cap("Disc"))], {
+        btType: "BTMSketch-151",
+        entities: [circle("round", [x, 0], 3)],
+        constraints: [],
+      }),
+      feature(id, "extrude", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "ADD"),
+        regionsOf(`${id}Sketch`),
+        choice("endBound", "BoundingType", "BLIND"),
+        amount("depth", "5 mm"),
+        flag("defaultScope", false),
+        written("booleanScope", bodyOf("Disc")),
+      ]),
+    ];
+    const pair = (x: number) => [
+      sketch("One", circle("one", [0, 0], 20)),
+      extrude("Disc", "One", "5 mm"),
+      ...boss("Left", -x),
+      ...boss("Right", x),
+      custom("X", written("face", cap("Left"))),
+    ];
+    const swapped = compared(pair(10), pair(-10));
+    expect(swapped.features).toEqual(["LeftSketch", "Left", "RightSketch", "Right", "X"]);
+    expect(swapped.made).toEqual([]);
+  });
+
+  it("follows what may have been done to a part to a copy of it", () => {
+    const copied = (wide: string) => [
+      sketch("One", circle("one", [20, 0], 5)),
+      extrude("Rod_1", "One", "10 mm"),
+      custom("First", written("part", bodyOf("Rod_1")), amount("wide", wide)),
+      sketch("Lines", line("up", [0, 0], [0, 9])),
+      feature("Around", "circularPattern", [
+        choice("patternType", "PatternType", "PART"),
+        written("entities", bodyOf("Rod_1")),
+        picks("axis", curve("Lines", "up")),
+        amount("angle", "180 deg"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+        flag("equalSpace", false),
+      ]),
+      custom("Second", written("part", bodyOf("Around"))),
+    ];
+    expect(compared(copied("1 mm"), copied("2 mm")).features).toEqual(["First", "Second"]);
+  });
+
+  it("looks at each pick, also beside one that finds anything", () => {
+    const lines = (first: string, second: string) => [
+      sketch("One", line(first, [0, 0], [0, 9]), line(second, [20, 0], [20, 9])),
+      custom("X", picks("at", curve("One", "a")), written("rest", "qEverything(EntityType.BODY)")),
+    ];
+    expect(compared(lines("a", "b"), lines("b", "a")).features).toEqual(["One", "X"]);
+  });
+
+  it("sees what a picked body of any kind is", () => {
+    const wire = (length: number) => [
+      sketch("One", line("only", [0, 0], [0, length])),
+      custom("X", written("body", bodyOf("One"))),
+    ];
+    expect(compared(wire(9), wire(18)).features).toEqual(["One", "X"]);
+    const plane = (offset: string) => [
+      feature("Plane", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        written("entities", 'qCreatedBy(makeId("Top"), EntityType.FACE)'),
+        amount("offset", offset),
+        flag("oppositeDirection", false),
+      ]),
+      custom("X", written("body", bodyOf("Plane"))),
+    ];
+    expect(compared(plane("1 mm"), plane("2 mm")).features).toEqual(["Plane", "X"]);
+  });
+
+  it("sees a mate connector's axes by its vertex, too", () => {
+    const connector = (flipped: boolean) => [
+      ...sizes("10 mm"),
+      ...rods,
+      feature("Mate", "mateConnector", [
+        choice("originType", "OriginCreationType", "ON_ENTITY"),
+        written("originQuery", 'qCapEntity(makeId("Rod_1"), CapType.END, EntityType.FACE)'),
+        choice("entityInferenceType", "EntityInferenceType", "CENTROID"),
+        flag("flipPrimary", flipped),
+        written("ownerPart", bodyOf("Rod_1")),
+      ]),
+      custom("X", written("at", 'qCreatedBy(makeId("Mate"), EntityType.VERTEX)')),
+    ];
+    expect(compared(connector(false), connector(true)).features).toEqual(["Mate", "X"]);
+  });
+
+  it("counts a variable that is set again to what it was", () => {
+    const again = (a: string) => [
+      size("a", a),
+      size("b", "#a"),
+      { ...size("b", "#a * 1"), featureId: "V_again" },
+    ];
+    expect(compared(again("1 mm"), again("2 mm")).features).toEqual(["V_a", "V_b", "V_again"]);
+  });
 });
