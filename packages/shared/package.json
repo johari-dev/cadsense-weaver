@@ -108,6 +108,10 @@
       "types": "./src/cadAssembly.ts",
       "import": "./src/cadAssembly.ts"
     },
+    "./cadHolds": {
+      "types": "./src/cadHolds.ts",
+      "import": "./src/cadHolds.ts"
+    },
     "./cadNames": {
       "types": "./src/cadNames.ts",
       "import": "./src/cadNames.ts"
