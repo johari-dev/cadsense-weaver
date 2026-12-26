@@ -48,7 +48,7 @@ function useOnshapeSignIn() {
     status,
     detail: detail(),
     note: canSignIn
-      ? gt`Cadsense Weaver works through your own Onshape session, so it can only open what you can. You sign in on Onshape's page in a separate browser profile on this computer, and agents cannot open that profile. Nothing changes in Onshape until you click Apply.`
+      ? gt`Cadsense Weaver works through your own Onshape session, so it can only open what you can. You sign in on Onshape's page in a separate browser profile on this computer, and agents cannot open that profile. Nothing changes in Onshape until you click Send.`
       : null,
     signInButton: canSignIn ? (
       <Button size="sm" variant="outline" onClick={() => void signIn()}>

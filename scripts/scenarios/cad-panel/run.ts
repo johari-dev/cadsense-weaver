@@ -224,14 +224,14 @@ const sendMessage = async (text: string) => {
 /** The agent changes a size, which is the quickest way to a draft with one change. */
 const draftSize = async (name: "width" | "thk" | "plate_width", size: string) => {
   await sendMessage(`Set #${name} to ${size}`);
-  await button("Apply").waitFor();
+  await button("Send to Onshape").waitFor();
 };
-const apply = () => button("Apply").click();
+const sendDraft = () => button("Send to Onshape").click();
 const confirm = (name: string | RegExp) => button(name, dialog()).click();
 const backToDraft = async () => {
   await button("Back to draft").click();
   await confirm("Delete branch");
-  await button("Apply").waitFor();
+  await button("Send to Onshape").waitFor();
 };
 const mergeOpened = async () => {
   await button("Merge 1 change").click();
@@ -420,9 +420,9 @@ chapter("The ordinary way", async () => {
     await sees("2 changes");
   });
   const landing = Promise.withResolvers<void>();
-  await step("Apply works on a temporary branch", async () => {
+  await step("Send works on a temporary branch", async () => {
     onshape.fake.interfere({ on: isUpdate, before: Effect.promise(() => landing.promise) });
-    await apply();
+    await sendDraft();
     await card("Checking in Onshape").waitFor();
   });
   let rebuilt = 0;
@@ -491,7 +491,7 @@ chapter("Two threads", async () => {
     await draftSize("width", "130 mm");
     await showThread("First thread");
     await button("14 features").waitFor();
-    return [check("Changes in the first thread", await button("Apply").count(), 0)];
+    return [check("Changes in the first thread", await button("Send to Onshape").count(), 0)];
   });
 });
 
@@ -553,7 +553,7 @@ chapter("A new hole", async () => {
     await form.getByLabel("Across, from the origin").waitFor();
     await button("Add hole", form).click();
     await form.waitFor({ state: "detached" });
-    await button("Apply").waitFor();
+    await button("Send to Onshape").waitFor();
   };
   const readyAndChecked = async (page: Page) => {
     await card("Ready to merge").waitFor();
@@ -562,7 +562,7 @@ chapter("A new hole", async () => {
   await step("Open the bracket", () => openBracket("A new hole"));
   await step("A hole that lands where the user clicked gets no warning", async (page) => {
     await addHole(page);
-    await apply();
+    await sendDraft();
     await readyAndChecked(page);
     // The check runs once the model is live.
     await page.waitForTimeout(1_000);
@@ -572,11 +572,11 @@ chapter("A new hole", async () => {
   await step("Back to the draft", async () => {
     await button("Discard").click();
     await confirm("Delete branch");
-    await button("Apply").waitFor();
+    await button("Send to Onshape").waitFor();
   });
   await step("The same hole, sealed inside the part, is named before the merge", async (page) => {
     onshape.sealHoles(true);
-    await apply();
+    await sendDraft();
     await readyAndChecked(page);
     // This computer cannot build a hole that hangs on a click, so there is no preview to compare with.
     await sees("Weaver could not compare Onshape's shape with one from this computer.");
@@ -589,7 +589,7 @@ chapter("A new hole", async () => {
     await confirm("Delete branch");
     onshape.sealHoles(false);
     onshape.refuseScripts(true);
-    await apply();
+    await sendDraft();
     await card("Ready to merge").waitFor();
     await sees("Weaver could not check where the new holes landed");
     return [check("Warnings", await panel().getByText(WARNING).count(), 0)];
@@ -619,7 +619,7 @@ chapter("Onshape builds something else", async () => {
   await step("A hole that nobody asked for is named, and orange on the model", async (page) => {
     await draftSize("width", "90 mm");
     onshape.addHole(true);
-    await apply();
+    await sendDraft();
     await card(ANOTHER_SHAPE).waitFor();
     check("Ready to merge", await card("Ready to merge").count(), 0);
     await sees("The part on the temporary branch differs from the preview in one place.");
@@ -660,7 +660,7 @@ chapter("Onshape builds something else", async () => {
     await button("Discard").click();
     await confirm("Delete branch");
     onshape.addHole(false);
-    await apply();
+    await sendDraft();
     await card("Ready to merge").waitFor();
     await sees("Onshape built the same shape as this computer did.");
     return [check("It is marked", (await orangeOnModel(page)).count > 20, false)];
@@ -669,11 +669,11 @@ chapter("Onshape builds something else", async () => {
     await button("Discard").click();
     await confirm("Delete branch");
     await draftSize("width", "92 mm");
-    // Apply is there from the change before, and Weaver refuses to send a draft that nobody has seen yet.
+    // Send is there from the change before, and Weaver refuses to send a draft that nobody has seen yet.
     await untilWidth(page, 92);
     await agentSaid(page, "I set #width to 92 mm");
     onshape.addHole(true);
-    await apply();
+    await sendDraft();
     await card(ANOTHER_SHAPE).waitFor();
     // The stand-in would drill it in main too, where other chapters do not expect it.
     onshape.addHole(false);
@@ -689,7 +689,7 @@ chapter("A feature that does not rebuild", async () => {
   await step("The failed feature is named, and main is untouched", async () => {
     await draftSize("width", "999 mm");
     const before = onshape.mainSize("width");
-    await apply();
+    await sendDraft();
     await card("#width does not work in Onshape").waitFor();
     return [check("Main's width", onshape.mainSize("width"), before)];
   });
@@ -710,14 +710,14 @@ chapter("A conflict", async () => {
   await step("Both sides changed the same size", async () => {
     await draftSize("width", "110 mm");
     onshape.editMain("width", "120 mm");
-    await apply();
+    await sendDraft();
     await card("1 conflict with Onshape").waitFor();
     return [check("Main's width", onshape.mainSize("width"), 120)];
   });
   await step("Back to the draft", async () => {
     await button("Back to draft").click();
     await confirm(/Go back|Delete branch/);
-    await button("Apply").waitFor();
+    await button("Send to Onshape").waitFor();
   });
   await step("Sync asks before it drops the change", async () => {
     await button(/^1 change/).click();
@@ -726,7 +726,7 @@ chapter("A conflict", async () => {
   });
   await step("Synced, with their size", async () => {
     await confirm("Drop changes and sync");
-    await button("Apply").waitFor({ state: "detached" });
+    await button("Send to Onshape").waitFor({ state: "detached" });
     await untilDraft("width", 120);
     return ["The draft's width: 120"];
   });
@@ -734,11 +734,11 @@ chapter("A conflict", async () => {
 
 chapter("Signed out midway", async () => {
   await step("Open the bracket", () => openBracket("Signed out"));
-  await step("Onshape ends the sign-in, and Apply says so", async () => {
+  await step("Onshape ends the sign-in, and Send says so", async () => {
     await draftSize("width", "90 mm");
     onshape.sitDown(undefined);
     onshape.site.revokeAll();
-    await apply();
+    await sendDraft();
     await sees("You are signed out of Onshape.");
     return [check("Branches", onshape.fake.branches().length, 0)];
   });
@@ -748,8 +748,8 @@ chapter("Signed out midway", async () => {
       .getByRole("button", { name: "Sign in to Onshape" })
       .waitFor({ state: "detached" });
   });
-  await step("Apply goes on", async () => {
-    await button(/^(Apply|Try again)$/)
+  await step("Sending continues", async () => {
+    await button(/^(Send to Onshape|Try again)$/)
       .first()
       .click();
     await card("Ready to merge").waitFor();
@@ -757,7 +757,7 @@ chapter("Signed out midway", async () => {
   await step("Discard", async () => {
     await button("Discard").click();
     await confirm("Delete branch");
-    await button("Apply").waitFor();
+    await button("Send to Onshape").waitFor();
     return [check("Branches", onshape.fake.branches().length, 0)];
   });
 });
@@ -801,8 +801,8 @@ chapter("A dropped connection", async () => {
   await step("The answer to a change is lost", async () => {
     await draftSize("width", "95 mm");
     lostAnswer(isUpdate);
-    await apply();
-    await card("Lost contact while applying").waitFor();
+    await sendDraft();
+    await card("Lost contact while sending").waitFor();
     return rememberCutOffBranch();
   });
   await step("Going on starts over on a new branch with the change in it", async (page) => {
@@ -886,16 +886,16 @@ chapter("Every write sent twice: add", async () => {
     await editDraft(page, addFillet("Root fillet"));
     const from = onshape.fake.events.length;
     onshape.repeatWrite(isAdd);
-    await apply();
+    await sendDraft();
     await card("The temporary branch was edited").waitFor();
     return [
       check("Times it was added", times(from, "add a feature"), 2),
       check("In main", namesIn(onshape.fake.main()).includes("Second fillet"), false),
     ];
   });
-  await step("Back to the draft, and Apply works", async () => {
+  await step("Back to the draft, and Send works", async () => {
     await backToDraft();
-    await apply();
+    await sendDraft();
     await card("Ready to merge").waitFor();
     return [check("Branches", onshape.fake.branches().length, 1)];
   });
@@ -907,7 +907,7 @@ chapter("Every write sent twice: update", async () => {
     await draftSize("width", "101 mm");
     const from = onshape.fake.events.length;
     onshape.repeatWrite(isUpdate);
-    await apply();
+    await sendDraft();
     return [await cardAfterTwo(from, "update a feature", "Ready to merge")];
   });
   await step("Merged", async () => {
@@ -927,7 +927,7 @@ chapter("Every write sent twice: delete a feature", async () => {
     }));
     const from = onshape.fake.events.length;
     onshape.repeatWrite(isDeleteFeature);
-    await apply();
+    await sendDraft();
     const said = await cardAfterTwo(from, "delete a feature", "Ready to merge");
     const [branch] = onshape.fake.branches();
     return [
@@ -944,7 +944,7 @@ chapter("Every write sent twice: move the rollback bar", async () => {
     await editDraft(page, addFillet("Boss"));
     const from = onshape.fake.events.length;
     onshape.repeatWrite((call) => call.path.endsWith("/features/rollback"));
-    await apply();
+    await sendDraft();
     const seen = await cardAfterTwo(from, "move the rollback bar", "Ready to merge");
     const [branch] = onshape.fake.branches();
     const names = namesIn(branch!);
@@ -959,7 +959,7 @@ chapter("Every write sent twice: move the rollback bar", async () => {
 
 const mergeTwice = async (size: string, between?: () => void) => {
   await draftSize("width", size);
-  await apply();
+  await sendDraft();
   await card("Ready to merge").waitFor();
   const from = onshape.fake.events.length;
   onshape.repeatWrite(isMerge, between);
@@ -998,13 +998,13 @@ chapter("Every write sent twice: delete the branch", async () => {
   await step("Open the bracket", () => openBracket("Delete branch twice"));
   await step("Discard finds the branch already gone", async () => {
     await draftSize("width", "106 mm");
-    await apply();
+    await sendDraft();
     await card("Ready to merge").waitFor();
     const from = onshape.fake.events.length;
     onshape.repeatWrite(isDeleteBranch);
     await button("Discard").click();
     await confirm("Delete branch");
-    await button("Apply").waitFor();
+    await button("Send to Onshape").waitFor();
     return [
       check("Times it was sent", times(from, "delete workspace"), 2),
       check("Branches", onshape.fake.branches().length, 0),
@@ -1017,33 +1017,33 @@ chapter("Every write sent twice: make the branch", async () => {
   await step("Onshape has two branches", async () => {
     await draftSize("width", "125 mm");
     onshape.repeatWrite(isCreateBranch);
-    await apply();
+    await sendDraft();
     await card("Ready to merge").waitFor();
     return [check("Branches", onshape.fake.branches().length, 2)];
   });
   await step("Discard leaves none behind", async () => {
     await button("Discard").click();
     await confirm("Delete branch");
-    await button("Apply").waitFor();
+    await button("Send to Onshape").waitFor();
     return [check("Branches", onshape.fake.branches().length, 0)];
   });
 });
 
-chapter("A restart during Apply", async () => {
+chapter("A restart during a send", async () => {
   await step("Open the bracket", () => openBracket("Restart"));
   await step("The app dies while a change is on its way", async () => {
     await draftSize("width", "85 mm");
     let isOnItsWay = false;
     const arrive = Effect.sync(() => void (isOnItsWay = true));
     onshape.fake.interfere({ on: isUpdate, before: Effect.andThen(arrive, Effect.never) });
-    await apply();
+    await sendDraft();
     await until("the change to arrive", () => isOnItsWay);
     await running.kill();
     running = await start();
     await running.page.getByText("Restart").first().waitFor({ timeout: STARTUP_MS });
     await showThread("Restart");
     await bringBackCadPanel();
-    await card("Lost contact while applying").waitFor();
+    await card("Lost contact while sending").waitFor();
     return rememberCutOffBranch();
   });
   await step("The local copy and its model are still there", async (page) => {
@@ -1065,7 +1065,7 @@ chapter("A restart during Apply", async () => {
   await step("Discard", async () => {
     await button("Discard").click();
     await confirm("Delete branch");
-    await button("Apply").waitFor();
+    await button("Send to Onshape").waitFor();
     return [check("Branches", onshape.fake.branches().length, 0)];
   });
 });
@@ -1075,7 +1075,7 @@ chapter("Refused reads", async () => {
   await step("Onshape limits the check, and the changes stay on the branch", async () => {
     await draftSize("width", "105 mm");
     onshape.fake.interfere({ on: isListRead, answer: { status: 429, body: {} } });
-    await apply();
+    await sendDraft();
     await card("The changes could not be checked").waitFor();
   });
   await step("Trying again goes on from the check", async () => {
@@ -1100,7 +1100,7 @@ chapter("Refused reads", async () => {
   await step("The second try deletes it", async () => {
     await button("Try again").click();
     await confirm("Delete branch");
-    await button("Apply").waitFor();
+    await button("Send to Onshape").waitFor();
     return [check("Branches", onshape.fake.branches().length, 0)];
   });
 });
@@ -1109,11 +1109,11 @@ chapter("An old window", async () => {
   await step("Open the bracket", () => openBracket("An old window"));
   await step("Merge asks first", async () => {
     await draftSize("width", "115 mm");
-    await apply();
+    await sendDraft();
     await card("Ready to merge").waitFor();
     await mergeOpened();
   });
-  await step("Another window discards it and applies something else", async (page) => {
+  await step("Another window discards it and sends something else", async (page) => {
     const threadId = await currentThread(page);
     const width = onshape.mainSize("width");
     const refusal = await ask(page, (client) =>
@@ -1272,7 +1272,7 @@ const circleBore = async (page: Page) => {
 };
 const sendTo = async (link: string) => {
   await panel().getByLabel("Onshape Part Studio link").fill(link);
-  await button("Send").click();
+  await button("Send to Onshape").click();
 };
 const writesTo = (document: typeof onshape.fake) =>
   document.calls.filter(({ method }) => method !== "GET").length;
@@ -1477,7 +1477,7 @@ chapter("Milestones", async () => {
   await step("Discarded, and the milestones stay", async () => {
     await button("Discard").click();
     await confirm("Delete branch");
-    await button("Apply").waitFor();
+    await button("Send to Onshape").waitFor();
     return [
       check("Branches", first.branches().length, 0),
       check("In main", namesIn(first.main()), []),
@@ -1702,7 +1702,7 @@ chapter("An agent's hole", async () => {
   await step("Open the bracket", () => openBracket("An agent's hole"));
   await step("A hole dimensioned from the bore passes the check", async (page) => {
     await editDraft(page, ...agentHole);
-    await apply();
+    await sendDraft();
     await card("Ready to merge").waitFor();
     await seesLiveModel(page);
     const branch = onshape.fake.branches()[0]!;
@@ -1740,7 +1740,7 @@ chapter("An assembly loses a part", async () => {
       });
       return { _tag: "delete-feature", featureId };
     });
-    await apply();
+    await sendDraft();
     const ready = card("Ready to merge");
     await ready.getByText("Gearbox loses a part.").waitFor();
     await ready.getByText("Its 2 copies in Gearbox stay there without a part.").waitFor();
@@ -1781,9 +1781,9 @@ chapter("A size that parts share", async () => {
   });
   await step("Undo and redo", async () => {
     await button("Undo: #plate_width = 100 mm").click();
-    await button("Apply").waitFor({ state: "detached" });
+    await button("Send to Onshape").waitFor({ state: "detached" });
     await button("Redo: #plate_width = 100 mm").click();
-    await button("Apply").waitFor();
+    await button("Send to Onshape").waitFor();
     await until("the field to follow", async () => (await width().inputValue()) === "100 mm");
   });
   await step("The change is listed with its table", async () => {
@@ -1795,7 +1795,7 @@ chapter("A size that parts share", async () => {
   });
   await step("Before the merge, the card says what else changes", async (page) => {
     await panel().getByRole("button", { name: "Close", exact: true }).click();
-    await apply();
+    await sendDraft();
     const ready = card("Ready to merge");
     await ready.getByText(/Also changes Side plate\./).waitFor();
     await ready.getByText(/Not checked: Gearbox\./).waitFor();
@@ -1819,14 +1819,14 @@ chapter("A size that parts share", async () => {
     await running.page
       .getByText(/^I set #plate_width to 200 mm in the draft\..*also available in Side plate/)
       .waitFor();
-    await apply();
+    await sendDraft();
     await card("Side plate would break in Onshape").waitFor();
     return [check("Main's width", shared.width(), 100)];
   });
   await step("Somebody else changes the same size", async () => {
     await backToDraft();
     shared.editWidth("90 mm");
-    await apply();
+    await sendDraft();
     const conflict = card("1 conflict with Onshape");
     await conflict
       .getByText("#plate_width in Sizes is 200 mm here and 90 mm in Onshape.")
@@ -2069,9 +2069,9 @@ chapter("New parts on the robot", async () => {
     await button("Undo placing").click();
     await sees("2 new parts, not in Onshape.");
   });
-  await step("One Apply sends the change and both parts to a temporary branch", async () => {
+  await step("One click sends the change and both parts to a temporary branch", async () => {
     const before = robot.placed();
-    await apply();
+    await sendDraft();
     await ready().waitFor();
     await ready().getByText("The 2 new parts are where you placed them.").waitFor();
     // The panel is too narrow here for the card and the list side by side.
@@ -2110,7 +2110,7 @@ chapter("New parts on the robot", async () => {
       await page.getByText("I placed them.").nth(1).waitFor({ timeout: 60_000 });
       await sees("1 new part, not in Onshape.");
       robot.moveBattery();
-      await apply();
+      await sendDraft();
       await ready().getByText("The new part is loose. Hold it with mates in Onshape.").waitFor();
       await ready()
         .getByText(
@@ -2374,7 +2374,7 @@ chapter("A bought part on the robot", async () => {
     return [check("Calls to Onshape since", onshape.asked() - before, 0)];
   });
   await step("Both go into Onshape at that version with one merge", async (page) => {
-    await apply();
+    await sendDraft();
     await ready().getByText("The 2 new parts are where you placed them.").waitFor();
     await button("Merge 2 new parts").click();
     await confirm("Merge 2 new parts");

@@ -419,7 +419,7 @@ const open = async (readOnly = false) => {
   return { server, viewer, screen, [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
 };
 
-it("promises nothing after Apply when the server sees no change", async () => {
+it("promises nothing after sending when the server sees no change", async () => {
   await using panel = await open();
   const { screen, server, viewer } = panel;
   server.seesNoChange = true;
@@ -442,7 +442,9 @@ it("types a size on the clicked face, keeps its unit and marks the shape as old"
   expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("9.5 mm");
   await expect.element(panel.screen.getByText("Before: 8 mm")).toBeVisible();
   await expect
-    .element(panel.screen.getByText("The model still shows the old shape. It updates after Apply."))
+    .element(
+      panel.screen.getByText("The model still shows the old shape. It updates after you send."),
+    )
     .toBeVisible();
   expect(panel.viewer.selected).toEqual(["JUC"]);
 });
@@ -1153,7 +1155,7 @@ it("adds a hole where the face was clicked, as one step, once nothing is missing
   // The list shows it, because the model cannot yet.
   await expect.element(panel.screen.getByRole("button", { name: /^Hole 1 ⌀/ })).toHaveFocus();
   await expect
-    .element(panel.screen.getByText("Not on the model yet. It appears after Apply."))
+    .element(panel.screen.getByText("Not on the model yet. It appears after you send."))
     .toBeVisible();
   await expect
     .element(panel.screen.getByRole("button", { name: "Undo: Add Hole 1" }))
@@ -1433,7 +1435,7 @@ it("knows a new hole by a click on the rebuilt model, before and after the next 
   await expect.element(wrong).not.toBeInTheDocument();
 });
 
-it("shows what Apply found wrong on the feature itself, until the draft changes", async () => {
+it("shows what Onshape found wrong on the feature itself, until the draft changes", async () => {
   const server = new StandInServer();
   const viewer = new StandInViewer();
   await page.viewport(900, 700);
@@ -2116,7 +2118,7 @@ it("edits sizes on this computer's shape, and lets none of its ids out", async (
   await viewer.clickFace([BORE]);
 
   await expect
-    .element(screen.getByText(/appears after Apply|updates after Apply/))
+    .element(screen.getByText(/appears after you send|updates after you send/))
     .not.toBeInTheDocument();
   await screen.getByRole("textbox", { name: "Bore Diameter" }).fill("9 mm");
   await userEvent.keyboard("{Enter}");
@@ -2562,7 +2564,7 @@ it("P1 P2 saves a shared size to its table, and undo and redo follow", async () 
     .element(screen.getByRole("region", { name: "Sizes" }))
     .toMatchTextContent(/#span\s*Before: 80 mm/);
   await expect
-    .element(screen.getByText("The model still shows the old shape. It updates after Apply."))
+    .element(screen.getByText("The model still shows the old shape. It updates after you send."))
     .toBeVisible();
 
   await act(() => server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm")));

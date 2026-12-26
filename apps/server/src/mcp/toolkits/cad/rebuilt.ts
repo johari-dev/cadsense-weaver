@@ -46,7 +46,7 @@ const describeRebuild = (
       return modelId !== null || features.length === 0
         ? [
             "The whole draft was rebuilt on this computer.",
-            "Only Onshape's own rebuild, after the user applies or sends it, counts.",
+            "Only Onshape's own rebuild, after the user sends it, counts.",
           ]
         : ["The whole draft was rebuilt on this computer, but it makes no solid yet."];
     }
