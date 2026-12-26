@@ -245,6 +245,8 @@ async function setUp(options: { readonly limit?: number } = {}) {
   const broken = { viewer: false, refusal: null as CadViewerFailure | null, downloads: 0 };
   const models = new Map<string, Color>();
   const downloads: Array<string> = [];
+  /** The threads that the server was asked for a model of. */
+  const reads: Array<string> = [];
   let holdDownloads: Promise<void> = Promise.resolve();
   let answersAtOnce = false;
   const createStore = () =>
@@ -255,6 +257,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
         return fake.viewer;
       },
       readModel: async ({ threadId }, source) => {
+        reads.push(threadId);
         if (!answersAtOnce) await frame();
         const color = models.get(source._tag === "batch" ? `${threadId}:batch` : threadId);
         if (!color) return null;
@@ -303,6 +306,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
     broken,
     viewers,
     downloads,
+    reads,
     uploading: async (modelId: string) => {
       while (!viewers.at(-1)?.uploads.has(modelId)) await frame();
     },
@@ -344,7 +348,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
         },
       };
     },
-    show: (source: CadModelSource, revision = "1") => show(source, revision),
+    show: (source: CadShownSource, revision = "1") => show(source, revision),
     /** As long as a button is held. */
     lookAt: (source: CadModelSource) => show(source, "1", true),
     /** The color of the thread's thumbnail. */
@@ -541,9 +545,51 @@ it("G5 G7 G9 leaves the view alone of the same model, of a robot, and where nobo
   await changeStills(({ isWhole: _isWhole, ...still }) => still);
   app.models.set("a", "green");
   expect(await visit(synced, "2")).toEqual({ modelId: "green", camera: view(0) });
-  await visit(robot, "1");
+  await visit(robot, "green");
   app.models.set("a", "blue");
-  expect(await visit(robot, "2")).toEqual({ modelId: "blue", camera: view(0) });
+  expect(await visit(robot, "blue")).toEqual({ modelId: "blue", camera: view(0) });
+});
+
+it("shows no newer assembly before the panel has heard of it", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a", robot, "red");
+  await app.until("live");
+  // The server has the next one but one by now, and its status is still on the way.
+  app.models.set("a", "blue");
+  app.states.length = 0;
+  app.show(robot, "green");
+  await app.saved();
+  expect(app.states).not.toContain("live");
+  expect(app.seen()).toBe("red");
+  expect(app.downloads).toEqual(["red"]);
+  app.show(robot, "blue");
+  await app.until("live");
+  expect(app.seen()).toBe("blue");
+});
+
+it("asks again for an assembly that the server comes back to, and says the same meanwhile", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a", robot, "red");
+  await app.until("live");
+  await app.saved();
+  // Somebody places a part elsewhere and takes it back. The panel only hears of the end, which it knows already.
+  app.models.set("a", "blue");
+  app.open("a", robot, "red");
+  const before = app.reads.length;
+  /** What the panel says in each frame. It draws only the last of what it is told at once. */
+  const said = new Set<CadModelState["phase"] | undefined>();
+  while (app.reads.length <= before + 2) {
+    await frame();
+    said.add(app.states.at(-1));
+  }
+  expect(said).toEqual(new Set(["still"]));
+  expect(app.seen()).toBe("red");
+  expect(app.downloads).not.toContain("blue");
+  app.models.set("a", "red");
+  await expect.poll(() => app.states.at(-1), { timeout: 10_000 }).toBe("live");
+  expect(app.seen()).toBe("red");
 });
 
 it("keeps stills across a restart and lines them up after a resize", async () => {

@@ -173,6 +173,7 @@ const setup = Effect.gen(function* () {
       }),
     shapeOf: () => Effect.succeed(world.model),
     loadShape: unused,
+    expectShape: unused,
     read: () =>
       Effect.sync(() => {
         world.onRead();
