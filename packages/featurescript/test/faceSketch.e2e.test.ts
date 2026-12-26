@@ -230,6 +230,12 @@ describe("sketches on a face", () => {
       amount("instanceCount", "2"),
     ]);
     expect(rebuild([...triangle, points, along]).why).toMatch(/Which way Onshape takes/);
+    // Nor through a sketch in between, whose region has the part's outline.
+    const onHost = sketch("Points", 'qCreatedBy(makeId("Host"), EntityType.FACE)', [
+      point("a", 10, 10),
+    ]);
+    const host = sketch("Host", blockTop, [point("b", 5, 5)]);
+    expect(rebuild([...triangle, host, onHost, along]).why).toMatch(/Which way Onshape takes/);
     // A sketch on a region of another sketch.
     const nested = [
       sketch("Region", blockTop, rectangle("r", 10, 10, 40, 20)),
