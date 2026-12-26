@@ -2742,7 +2742,7 @@ const make = Effect.gen(function* () {
         if (lostParts.length === 0 && isComplete && goesOn(job)) {
           yield* Fiber.interrupt(askedShape);
           // An earlier branch's can still be there.
-          yield* dropShape(job);
+          yield* dropModel(job);
           return yield* job.set({
             ...withState(job.saved, { _tag: "ready-to-merge", ...found }),
             checked: { microversionId, features: now.features, ...found },
