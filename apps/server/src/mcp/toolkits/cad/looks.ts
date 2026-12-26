@@ -38,6 +38,8 @@ interface Meant {
 }
 interface Refused {
   readonly wanted: Wanted;
+  /** As in `Meant`, if it was known which part is meant. */
+  readonly was?: Meant["was"];
   readonly why: string;
 }
 
@@ -148,7 +150,7 @@ const setOn = (looks: Looks, meant: ReadonlyArray<Meant>, bodies: Bodies) => {
   let next = looks;
   for (const one of meant) {
     const body = findNow(one, bodies);
-    if (typeof body === "string") refused.push({ wanted: one.wanted, why: body });
+    if (typeof body === "string") refused.push({ wanted: one.wanted, was: one.was, why: body });
     else next = withLook(next, one.wanted, body, bodies);
   }
   return { looks: next, refused };
@@ -193,18 +195,17 @@ export const looksWith = (
   bodies: Bodies,
 ) => setOn(partLooks, meant, bodies);
 
-/** Whether the part has just that name and color already, from before, so that nothing is missing. */
+/** Whether the very part that is meant has just that name and color already, so that nothing is missing. */
 export const isSetAlready = (
   { partLooks = [] }: CadDraft,
   bodies: Bodies,
-  { wanted: { featureId, number, name, color } }: Refused,
+  { was, wanted: { name, color } }: Refused,
 ) => {
-  if (number === undefined && madeBy(bodies, featureId).length > 1) return false;
-  const own = partLooks.find(
-    (one) => one.madeBy === featureId && one.nth === (number ?? 1) - 1 && bodyFor(one, bodies),
-  );
+  // By what it was, not by its number, which another part can have by now.
+  const meant = was && bodyFor(was, bodies);
+  const own = meant && partLooks.find((one) => bodyFor(one, bodies) === meant);
   return (
-    own !== undefined &&
+    !!own &&
     (name === undefined || own.name === name.trim()) &&
     (color === undefined || (own.color && hexOf(own.color)) === color.toLowerCase())
   );
@@ -233,7 +234,7 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
   const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
   const none = (why: string) => ({
     revision,
-    refused: meant.map(({ wanted }): Refused => ({ wanted, why })),
+    refused: meant.map(({ wanted, was }): Refused => ({ wanted, was, why })),
     /** None when the shape is not known. */
     bodies: [] as Bodies,
     looks: null,
@@ -272,7 +273,9 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
   }).pipe(Effect.catch((error) => Effect.succeed(failed(error))));
   const ready =
     (yield* inTime(looking, waitMs.forShape)) ??
-    none("This computer is still building the shape. Name it once cad_check lists it.");
+    none(
+      "The shape was not built yet when it was time to name its parts. Use set_part once `parts` or cad_check lists it.",
+    );
   const { looks, bodies, refused } = ready;
   if (looks === null || refused.length === meant.length) return ready;
   const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
@@ -314,7 +317,8 @@ export const lookLines = (
   ];
 };
 
-const inMm = (meters: number) => Number((meters * 1000).toPrecision(4));
+/** Finer than that is only what calculating leaves over. */
+const inMm = (meters: number) => Number((meters * 1000).toFixed(4));
 /** How large a body is and where: the box around what is drawn, so round sides come out a little smaller. */
 const sizeLine = ({ min, max }: DraftBody["box"]) =>
   `${max.map((to, axis) => inMm(to - min[axis]!)).join(" x ")} mm along X, Y, Z, from ${min.map(inMm).join(", ")}`;

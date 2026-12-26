@@ -440,6 +440,7 @@ const handlersWith = (
             "Saving takes very long on this computer, and nobody knows yet whether this edit is saved. Use cad_read before you send it again.",
           );
         // The edit is saved, so nothing after this may look like a failed edit, not even a defect.
+        let savedRevision = drawn.revision;
         return yield* Effect.gen(function* () {
           const named =
             looks !== null || meant.length === 0
@@ -448,6 +449,7 @@ const handlersWith = (
                   forShape: yield* left(NAMED_BY_MS),
                   forAll: yield* left(ANSWERED_BY_MS),
                 });
+          savedRevision = named.revision;
           const allRefused = [...refused, ...named.refused];
           const notNamed = bounded(notNamedLines(allRefused));
           const after = yield* inTime(readDraft.pipe(Effect.orElseSucceed(() => null)), 4_000);
@@ -485,9 +487,11 @@ const handlersWith = (
               drawing.bodiesIn({ threadId: thread, result }).pipe(Effect.orElseSucceed(() => null)),
               Math.min(3_000, yield* left(ANSWERED_BY_MS)),
             ));
-          // Those that were named, if it takes too long now.
-          const seen = made ?? named.bodies;
-          const { parts, lost } = partLines(after, seen, made !== null);
+          const isOnlyNames = looks !== null;
+          // Names alone can be for parts as Onshape had them, which are not what came of this edit.
+          const cameOut = made ?? (isOnlyNames ? [] : named.bodies);
+          const seen = isOnlyNames ? named.bodies : cameOut;
+          const { parts, lost } = partLines(after, cameOut, made !== null);
           const changes = bounded([...lookLines(after, seen), ...changeLines(after)]);
           told.set(yield* session, { revision: named.revision, changes });
           const sketches = [
@@ -502,7 +506,7 @@ const handlersWith = (
             rebuilt: bounded(rebuilt),
             parts: bounded([
               // Without any, nobody knows where the names go.
-              ...(seen.length === 0 ? [] : lost),
+              ...(cameOut.length === 0 ? [] : lost),
               ...parts.slice(0, MAX_PARTS_TOLD),
               ...(parts.length > MAX_PARTS_TOLD
                 ? [`${parts.length - MAX_PARTS_TOLD} more. cad_check lists more of them.`]
@@ -516,7 +520,7 @@ const handlersWith = (
           Effect.catchDefect((defect) =>
             Effect.logWarning("Could not tell what an edit came to.", { defect }).pipe(
               Effect.as({
-                revision: drawn.revision,
+                revision: savedRevision,
                 changes: [],
                 problems: [],
                 warning:
@@ -547,15 +551,16 @@ const handlersWith = (
         Math.max(0, REBUILT_BY_MS - spentMs),
       );
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-      // The rebuild is done by now, or took too long, which the lines above say.
-      const bodies = yield* drawing
-        .bodiesAt({ threadId: yield* threadId, draftRevision: draft.revision })
-        .pipe(
-          Effect.timeout("5 seconds"),
-          Effect.orElseSucceed(() => []),
-        );
-      // Where this computer built nothing, they are as Onshape had them at the last sync.
       const areOfDraft = result !== null && result.modelId !== null;
+      const bodies = yield* (
+        areOfDraft
+          ? drawing.bodiesIn({ threadId: yield* threadId, result })
+          : // Where this computer built nothing, as Onshape had them at the last sync, so without their sizes.
+            drawing.bodiesAt({ threadId: yield* threadId, draftRevision: draft.revision })
+      ).pipe(
+        Effect.timeout("5 seconds"),
+        Effect.orElseSucceed(() => []),
+      );
       const { parts, lost } = partLines(draft, bodies, areOfDraft);
       const notChecked = [
         ...(early === null ? [] : [early]),
