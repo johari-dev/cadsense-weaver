@@ -113,6 +113,8 @@ export interface CadEditLayerProps {
   readonly shows: "synced" | "batch" | CadLocalResult;
   /** False while there is no model to use it on. */
   readonly toolbar: boolean;
+  /** A part with nothing in it yet, not even a variable to list. */
+  readonly isBlank: boolean;
   /** Where this says things, at the bottom of the model. Null until the panel is there. */
   readonly wordsPlace: HTMLElement | null;
   /** Measure, section, explode and views, placed in the toolbar. */
@@ -350,6 +352,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   };
   /** Why a tool cannot be used on the shape on screen, null when it can. */
   const refusalOf = (kind: FeatureToolKind) => {
+    if (readOnly) return gt`Nothing can be added until this send is over.`;
+    if (viewer === null) return gt`There is no shape to use this on yet.`;
     // Its ids are not the draft's, and what they name can be made by a feature further down.
     if (shows === "batch")
       return gt`This shape is on a temporary branch, so nothing can be added to it. Choose another shape first.`;
@@ -1061,19 +1065,21 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         />
       ) : (
         <InModelHeader at="start">
-          <HeaderButton
-            icon={ListTreeIcon}
-            label={gt`${plural(
-              { count: featureCount },
-              {
-                one: part`${{ count: featureCount }} feature`,
-                other: part`${{ count: featureCount }} features`,
-              },
-            )}`}
-            onClick={() => setCardOpen(true)}
-          >
-            <span>{featureCount}</span>
-          </HeaderButton>
+          {props.isBlank ? null : (
+            <HeaderButton
+              icon={ListTreeIcon}
+              label={gt`${plural(
+                { count: featureCount },
+                {
+                  one: part`${{ count: featureCount }} feature`,
+                  other: part`${{ count: featureCount }} features`,
+                },
+              )}`}
+              onClick={() => setCardOpen(true)}
+            >
+              <span>{featureCount}</span>
+            </HeaderButton>
+          )}
         </InModelHeader>
       )}
 
@@ -1101,8 +1107,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             <ToolButton
               key={kind}
               active={tool?.kind === kind}
-              disabled={readOnly || viewer === null}
-              isOff={refusalOf(kind) !== null}
+              whyOff={refusalOf(kind)}
               icon={icon}
               label={m(TOOL_NAMES[kind])}
               onClick={() => chooseTool(kind)}
@@ -1161,7 +1166,7 @@ function ToolButton(props: {
   readonly active: boolean;
   readonly disabled?: boolean;
   /** Does not work now, but can be pressed to learn why. */
-  readonly isOff?: boolean;
+  readonly whyOff?: string | null;
   readonly icon: LucideIcon;
   readonly label: string;
   readonly onClick: () => void;
@@ -1172,7 +1177,7 @@ function ToolButton(props: {
       <TooltipTrigger
         render={
           <Button
-            aria-disabled={props.isOff || undefined}
+            aria-disabled={props.whyOff ? true : undefined}
             aria-label={props.label}
             aria-pressed={props.active}
             data-pressed={props.active ? "" : undefined}
@@ -1185,7 +1190,12 @@ function ToolButton(props: {
       >
         <Icon />
       </TooltipTrigger>
-      <TooltipPopup side="right">{props.label}</TooltipPopup>
+      <TooltipPopup side="right">
+        {props.label}
+        {props.whyOff ? (
+          <span className="block max-w-56 text-pretty text-muted-foreground">{props.whyOff}</span>
+        ) : null}
+      </TooltipPopup>
     </Tooltip>
   );
 }

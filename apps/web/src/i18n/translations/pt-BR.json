@@ -4735,6 +4735,7 @@
   "a28dff6e4d10f8e1": "Entendi",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
+  "b2e58d249f1f2596": ["Sincronizado ", ["time"], ". Clique para sincronizar de novo"],
   "6fa2967345a7e558": ["Abrindo ", ["name"]],
   "2c8d0f5b208b8112": "Aparece por inteiro quando todas as peças estiverem aqui.",
   "6c7a041009211754": "Carregando peças",
@@ -8217,7 +8218,6 @@
   "c97f58c893793b82": "Este computador ainda não gerou o rascunho mais recente, então isto não aparecerá na prévia. Aguarde um momento ou pressione Enter para adicionar mesmo assim.",
   "750a20bc517cb9e4": "Esta face ainda não pode ser usada em uma forma deste computador. Escolha a face plana inicial ou final da extrusão com que a peça começou. Se a face também estiver em Principal, escolha Principal, clique nela lá e escolha a ferramenta de novo.",
   "0638c3d9493eae9b": "A configuração define parte deste recurso. Altere isso no Onshape.",
-  "f6670a564a193815": "Do Onshape",
   "d90c48ca35069c18": "As restrições de montagem não são verificadas",
   "7a7e8c7de220ab35": [
     [
@@ -8238,5 +8238,7 @@
   "b35fcc852e4093d2": "De antes da última sincronização, só para ver",
   "ed9187c660c2eb41": "Verificando seu espaço de trabalho principal",
   "ef44faa0cefa5a2c": "Atualizando o painel",
-  "abe6076992deafa5": "Esta forma está em uma ramificação temporária, então nada pode ser adicionado a ela. Escolha outra forma primeiro."
+  "abe6076992deafa5": "Esta forma está em uma ramificação temporária, então nada pode ser adicionado a ela. Escolha outra forma primeiro.",
+  "a75ef400a26e60d9": "Ainda não há uma forma em que usar isto.",
+  "52319068da5b6268": "Nada pode ser adicionado até que este envio termine."
 }

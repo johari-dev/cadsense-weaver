@@ -681,8 +681,13 @@ function OpenedRobot(props: {
             onClose={closeList}
           />
         ) : null}
+        <InModelHeader at="end">
+          {/* Before the changes and Send, whichever of them comes first. */}
+          <div className="order-first">
+            <SyncRobot status={status} actions={actions} isUpdating={isFollowing} />
+          </div>
+        </InModelHeader>
         <InModelHeader at="start">
-          <SyncRobot status={status} actions={actions} isUpdating={isFollowing} />
           <div aria-live="polite" className={cn("flex items-center", PARTS_VISIBILITY)}>
             <PartsCount
               {...counts}
@@ -798,7 +803,10 @@ function SyncRobot(props: {
   const time = synced.status === "relative" ? synced.label : null;
   const isBusy = actions.pending !== null;
   const label = time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`;
-  const tooltip = useTooltipWithAccount(actions.threadRef, label);
+  const tooltip = useTooltipWithAccount(
+    actions.threadRef,
+    time === null ? label : gt`Synced ${{ time }}. Click to sync again`,
+  );
   return (
     <HeaderButton
       icon={RefreshCwIcon}
@@ -906,7 +914,7 @@ function RobotLabel(props: { readonly status: CadAssemblyStatus; readonly phase:
     );
   }
   if (phase !== "live") return null;
-  const source = gt`From Onshape`;
+  const source = gt`Onshape Main`;
   const label = `${source}. ${gt`Mates are not checked`}`;
   const isBefore = status.robot !== null && status.robot.revision !== status.revision;
   return (

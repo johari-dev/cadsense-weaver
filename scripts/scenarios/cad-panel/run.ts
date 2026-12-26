@@ -1566,7 +1566,7 @@ const writtenBracket = () => {
   );
 };
 const seesRobotSource = () =>
-  panel().getByRole("img", { name: "From Onshape. Mates are not checked", exact: true }).waitFor();
+  panel().getByRole("img", { name: "Onshape Main. Mates are not checked", exact: true }).waitFor();
 const newPartsBadge = (count: number) =>
   button(
     `${count} new ${count === 1 ? "part" : "parts"}, only on this computer. Fit isn't checked.`,
@@ -1575,7 +1575,10 @@ const NEW_FEATURES = 13;
 /** Waits until this computer's own shape of the draft is on screen. */
 const seesLocalShape = async (page: Page) => {
   await panel()
-    .getByRole("button", { name: /^Now, from this computer$/, pressed: true })
+    .getByRole("button", {
+      name: /^Now, from this computer\. Not checked by Onshape$/,
+      pressed: true,
+    })
     .waitFor();
   await panel()
     .getByRole("img", { name: "Local only. Not checked by Onshape", exact: true })
