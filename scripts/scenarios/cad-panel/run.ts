@@ -1497,17 +1497,22 @@ chapter("Milestones", async () => {
   await step("Holding the button, or B, shows the other one of the two", async (page) => {
     const isWide = async () => (await widthOnScreen(page)) > wide - 2;
     const wide = await widthOnScreen(page);
+    const isThen = () => sees("Before “Set #width to 80 mm”, on this computer");
+    // As a whole, because the other label ends with these words.
+    const isNow = () => sees(/^On this computer/);
     await button("Hold to see now").hover();
     await page.mouse.down();
-    await until("the shape as it is now", async () => !(await isWide()));
-    await sees(/^On this computer/);
-    const held = await widthOnScreen(page);
+    await isNow();
     await page.mouse.up();
-    await until("the shape from before again", isWide);
+    await isThen();
+    // Measured with the key, because measuring takes the mouse out of the way, to where the window has it.
     await page.keyboard.down("b");
-    await until("the shape as it is now, with the key", async () => !(await isWide()));
+    await isNow();
+    await until("the shape as it is now", async () => !(await isWide()));
+    const held = await widthOnScreen(page);
     await page.keyboard.up("b");
-    await until("the shape from before after the key", isWide);
+    await isThen();
+    await until("the shape from before again", isWide);
     return [
       check("Narrower while it is held", held < wide - 2, true),
       check("The draft's width", await sizeInDraft(page, "#width"), 80),
