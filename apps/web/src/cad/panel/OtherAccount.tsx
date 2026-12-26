@@ -42,7 +42,12 @@ export function OtherAccount(
     <>
       <p className="text-muted-foreground">{gt`Signed in as ${{ name: wrong.name }}`}</p>
       {changeAccount === null ? null : (
-        <Button size="xs" disabled={isChanging} onClick={() => void change(changeAccount)}>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={isChanging}
+          onClick={() => void change(changeAccount)}
+        >
           <T>Switch account</T>
         </Button>
       )}

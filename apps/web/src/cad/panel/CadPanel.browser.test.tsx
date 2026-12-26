@@ -2236,7 +2236,7 @@ it("goes on with the same link after signing in with another account", async () 
   cad.calls.length = 0;
   await act(() => signingIn.resolve(otherUser));
   await vi.waitFor(() =>
-    expect(cad.calls).toMatchObject([{ method: "openAssembly", input: { url: PRIVATE_LINK } }]),
+    expect(cad.calls).toMatchObject([{ method: "import", input: { url: PRIVATE_LINK } }]),
   );
   expect(change).toHaveBeenCalledOnce();
 });
@@ -2274,7 +2274,10 @@ it("offers another account instead of a new try that can only fail", async () =>
   using _slots = fillSlots();
   const [expected, actual] = [otherUser.accountId, OnshapeUserId.make("4".repeat(24))];
   const error = new OnshapeWrongAccountError({ expected, actual });
-  const batch = batchOf({ _tag: "failed", failure: { _tag: "onshape", error } });
+  const batch = batchOf({
+    _tag: "failed",
+    failure: { _tag: "onshape", error, during: "applying" },
+  });
   using cad = installFakeCad({ draft: draftOf(CHANGES, batch.plan.draftRevision), batch });
   Object.assign(cadPanelSlots, { changeAccount: async () => true });
   await using _app = await openPanel(WIDE);
