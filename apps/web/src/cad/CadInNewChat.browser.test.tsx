@@ -17,11 +17,9 @@ import {
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { readProject } from "~/state/entities";
 import { CHANGES, draftOf, installFakeCad, rebuiltHere } from "../../test/fakeCad";
 import {
   answerRpc,
@@ -43,12 +41,16 @@ installFakeSocket();
 
 const Model = ({ facts, children }: CadModelSlotProps) => children("live", null, facts, null);
 const SCRATCH = ProjectId.make("project-scratch");
+const GEARBOX = ProjectId.make("project-gearbox");
 
 async function openEmptyChat(name: string) {
   const stack = new AsyncDisposableStack();
   stack.use(
     installFakeEnvironment([threadWithHistory("thread-before", 1)], {
-      extraProjects: [{ id: SCRATCH, title: "scratch" }],
+      extraProjects: [
+        { id: SCRATCH, title: "scratch" },
+        { id: GEARBOX, title: "Gearbox plate" },
+      ],
       scratchWorkspaceRoot: "/workspace/scratch",
     }),
   );
@@ -197,6 +199,9 @@ it("E3 a new part counts before anything is in it", async () => {
   await using app = await openEmptyChat("draft-new-part");
   const nothing = { baseFeatures: [], workingFeatures: [], manifest: null };
   await act(() => app.cad.set({ draft: { ...draftOf([], 1), ...nothing } }));
+  await expect
+    .element(page.getByRole("heading", { name: "What should change on New part?" }))
+    .toBeVisible();
   await expect.element(row).toHaveAccessibleName(/^CAD part, Unsent draft/);
 });
 
@@ -216,10 +221,20 @@ it("E4 takes the part along to another project, or to none", async () => {
   await using app = await openEmptyChat("draft-moves");
   await app.openPart();
   await expect.element(panel).toBeVisible();
-  // As the menu of projects below the question does.
-  const scratch = readProject(scopeProjectRef(ENVIRONMENT_ID, SCRATCH))!;
-  await act(() => void moveDraftToProject(app.draftId, scratch));
+  await act(() => useComposerDraftStore.getState().setPrompt(app.draftId, "Make it lighter"));
+  const pick = async (from: string, to: string) => {
+    await page.getByRole("combobox", { name: from }).click();
+    await page.getByRole("option", { name: to }).click();
+  };
+  await pick("render", "Gearbox plate");
+  await expect.poll(() => app.session()?.projectId).toBe(GEARBOX);
+  await pick("Gearbox plate", "render");
+  await expect.poll(() => app.session()?.projectId).toBe(PROJECT_ID);
+  await page.getByRole("button", { name: "or start without a project" }).click();
   await expect.poll(() => app.session()?.projectId).toBe(SCRATCH);
+  expect(useComposerDraftStore.getState().getComposerDraft(app.draftId)?.prompt).toBe(
+    "Make it lighter",
+  );
   expect(app.isOpen()).toBe(true);
   expect(app.session()).toMatchObject({
     threadId: app.threadId,
@@ -280,7 +295,6 @@ it("N1 asks about the CAD that is open, and in which project only if that has an
     .element(page.getByRole("heading", { name: "What should change on Gearbox plate?" }))
     .toBeVisible();
   await expect.element(page.getByRole("combobox", { name: "render" })).toBeVisible();
-  await expect.element(page.getByText("or start without a project")).not.toBeInTheDocument();
   await page.screenshot({ path: "__screenshots__/cad-panel/new-chat-question.png" });
 });
 
