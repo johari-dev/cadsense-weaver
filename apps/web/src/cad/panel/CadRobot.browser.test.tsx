@@ -736,6 +736,44 @@ it("R5.25 says that the robot is from before the last sync, also with new parts 
   await expect.element(badge(2)).toBeVisible();
 });
 
+it("R5.26 says that what is drawn is not confirmed, and gives no numbers until it is", async () => {
+  const world = robot();
+  await using app = await openRobot({ assembly: world });
+  const [measure, section] = ["Measure", "Section"].map((name) =>
+    page.getByRole("button", { name, exact: true }),
+  );
+  const note = page.getByText("Not confirmed by Onshape yet");
+  await measure!.click();
+  await expect.element(measure!).toHaveAttribute("aria-pressed", "true");
+  await expect.element(note).not.toBeInTheDocument();
+  // Another sync shows the next one at once, while Onshape is still asked, and may end without an answer.
+  const drawn = {
+    ...world.status.robot!,
+    isWhole: false,
+    isUnconfirmed: true,
+    missing: ["bumper"],
+  };
+  for (const isLoading of [true, false]) {
+    const status = {
+      ...world.status,
+      shapes: ["ready", "waiting", "ready"] as const,
+      isLoading,
+      robot: drawn,
+    };
+    await act(() => app.cad.set({ assembly: { ...world, status } }));
+    await expect.element(note).toBeVisible();
+    await expect.element(measure!).toBeDisabled();
+    await expect.element(measure!).toHaveAttribute("aria-pressed", "false");
+    await expect.element(section!).toBeDisabled();
+    // An older shape can be what lacks it.
+    expect(page.getByText(/gave no shape/).elements()).toEqual([]);
+  }
+  await act(() => app.cad.set({ assembly: world }));
+  await expect.element(note).not.toBeInTheDocument();
+  await expect.element(measure!).toBeEnabled();
+  await expect.element(section!).toBeEnabled();
+});
+
 it("R5.4 R5.5 a list from before a sync gets no states of the new one, nor keeps what is gone", async () => {
   const before = robot();
   await using app = await openRobot({ assembly: before });
