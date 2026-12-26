@@ -211,10 +211,15 @@ it.effect("offers the assemblies and Part Studios of a document without a tab", 
   Effect.gen(function* () {
     const { onshape, read, refusal } = makeWorld();
     const tabs = [
-      { url: linkTo(ROBOT), name: "Whole robot", kind: "assembly" },
-      { url: linkTo(PLATE), name: "Side plate", kind: "part-studio" },
+      { url: linkTo(ROBOT), name: "Whole robot", kind: "assembly" as const },
+      { url: linkTo(PLATE), name: "Side plate", kind: "part-studio" as const },
     ];
-    const document = { _tag: "document", name: "Practice robot", isViewOnly: false, tabs };
+    const document = {
+      _tag: "document" as const,
+      name: "Practice robot",
+      isViewOnly: false,
+      tabs,
+    };
     assert.deepStrictEqual(yield* read(`${SITE}/${DOCUMENT}`), document);
     assert.deepStrictEqual(yield* read(`${SITE}/${DOCUMENT}/w/${MAIN}`), document);
 
