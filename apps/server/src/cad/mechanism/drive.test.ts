@@ -4,6 +4,7 @@ import { expect, it } from "@effect/vitest";
 import {
   type CadAssembly,
   type CadAssemblyStatus,
+  CadRequestError,
   OnshapeFeature,
   OnshapeVersionId,
   EnvironmentId,
@@ -128,6 +129,8 @@ const setup = Effect.gen(function* () {
     revision: 1,
     missing: [] as string[],
     onRead: () => {},
+    unavailable: () => false,
+    brokenDraft: false,
     assembly,
     tab: ref.microversionId as OnshapeMicroversionId | null,
     model: "first",
@@ -157,30 +160,32 @@ const setup = Effect.gen(function* () {
         return { assembly: world.assembly, revision: world.revision };
       }),
     status: () =>
-      Stream.sync((): CadAssemblyStatus => ({
-        ref: world.assembly.ref,
-        name: "Bench",
-        revision: world.revision,
-        url: "local",
-        syncedAt: "2026-01-01T00:00:00.000Z",
-        shapes: world.assembly.sources.map(() => "ready"),
-        isDrawingBroken: false,
-        isLoading: false,
-        stoppedBy: null,
-        robot:
-          !world.assembly.pieces.length && !world.drawn.length
-            ? null
-            : {
-                revision: world.revision,
-                modelId: "bench",
-                isWhole: true,
-                placed: world.drawn.map((placedId) => ({
-                  placedId,
-                  own: assembly.pieces[0]!.transform!,
-                })),
-                missing: world.missing,
-              },
-      })),
+      world.unavailable()
+        ? Stream.fail(new CadRequestError({ reason: "no-assembly" }))
+        : Stream.sync((): CadAssemblyStatus => ({
+            ref: world.assembly.ref,
+            name: "Bench",
+            revision: world.revision,
+            url: "local",
+            syncedAt: "2026-01-01T00:00:00.000Z",
+            shapes: world.assembly.sources.map(() => "ready"),
+            isDrawingBroken: false,
+            isLoading: false,
+            stoppedBy: null,
+            robot:
+              !world.assembly.pieces.length && !world.drawn.length
+                ? null
+                : {
+                    revision: world.revision,
+                    modelId: "bench",
+                    isWhole: true,
+                    placed: world.drawn.map((placedId) => ({
+                      placedId,
+                      own: assembly.pieces[0]!.transform!,
+                    })),
+                    missing: world.missing,
+                  },
+          })),
   });
   const app = McpHttpServer.layerCadDriveToolkit.pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -189,7 +194,15 @@ const setup = Effect.gen(function* () {
     Layer.provideMerge(CadPlacedParts.layer),
     Layer.provide(robot),
     Layer.provide(CadLocalRebuilds.layer),
-    Layer.provide(Layer.succeed(CadMirror.CadMirror)(draft.mirror)),
+    Layer.provide(
+      Layer.succeed(CadMirror.CadMirror)({
+        ...draft.mirror,
+        readDraft: (input) =>
+          world.brokenDraft
+            ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
+            : draft.mirror.readDraft(input),
+      }),
+    ),
     Layer.provide(CadModels.layer),
     Layer.provide(AssetSigner.layer),
     Layer.provide(ServerSecretStore.layer),
@@ -469,6 +482,12 @@ it.live("checks a local-only robot against the actual draft rebuild and placemen
     const accepted = yield* drives.accept({ ...thread, revision: pending.revision });
     expect(accepted.state).toBe("confirmed");
     expect(accepted.unlistedParts).toBe(59);
+    world.brokenDraft = true;
+    const broken = yield* inspect();
+    expect(broken.review).toMatchObject({ confirmed: ["input"], reinspect: ["roller"] });
+    expect(broken.local?.parts[1]).toMatchObject({ id: output, available: false });
+    world.brokenDraft = false;
+    expect((yield* inspect()).state).toBe("confirmed");
     const movedSpare = yield* places.edit(
       {
         ...thread,
@@ -509,5 +528,20 @@ it.live("checks a local-only robot against the actual draft rebuild and placemen
       )).isError,
     ).toBe(true);
     expect(draft.calls).toHaveLength(before);
+  }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
+it.effect("says that the proposal was saved when the robot becomes unavailable after writing", () =>
+  Effect.gen(function* () {
+    const { world, start } = yield* setup;
+    const app = yield* start;
+    const { revision } = yield* read().pipe(Effect.provide(app));
+    let checks = 0;
+    // First snapshot, before writing, then after the atomic rename.
+    world.unavailable = () => ++checks === 3;
+    const result = yield* call({ revision, proposal }).pipe(Effect.provide(app));
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("The drive study was saved");
+    expect((yield* read().pipe(Effect.provide(app))).proposal).toEqual(proposal);
   }).pipe(Effect.scoped, Effect.provide(base)),
 );
