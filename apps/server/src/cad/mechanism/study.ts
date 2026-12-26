@@ -43,7 +43,7 @@ export const STROKE_UNKNOWN = "Usable stroke is unknown. No motion was simulated
 export const POSITION_NOTE =
   "Report only the gap between the two named bounding boxes in this position. Boxes may be oversized. Treat closerBox as a warning among listed parts only. Neither overlap nor a missing warning establishes contact or clearance. Never infer travel, stops or gaps in other positions.";
 export const GRIP_NOTE =
-  "Describe tread directions. Any effect on the ball requires an explicit assumption about grip and slip.";
+  "Where surfaces grip and move something, describe their directions. Any effect on what they touch requires an explicit assumption about grip and slip.";
 
 const NamedPart = Schema.Struct({ id: Note, name: Schema.String });
 export const PositionGap = Schema.Struct({

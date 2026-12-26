@@ -63,7 +63,7 @@ const HoldTo = Schema.Union([
   Schema.Struct({ nothing: Schema.String.annotate({ description: "Why it is to stay loose." }) }),
 ]).annotate({
   description:
-    "The id of the one part in the assembly that it stays with, right where it is placed. Look which part it touches or is bolted to, and say which one you took. If you are not sure, ask the user.",
+    "The id of the one part in the assembly, not one inside a group, that it stays with, right where it is placed. Look which part it touches or is bolted to, and say which one you took. If you are not sure, ask the user.",
 });
 const HoldingEdit = Schema.Union([
   Schema.Struct({ ...Place.fields, hold_to: HoldTo }),

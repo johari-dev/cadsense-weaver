@@ -257,7 +257,7 @@ const make = Effect.gen(function* () {
         );
       if (state === "stale")
         notes.push(
-          "Inspect the groups of review.reinspect in the assembly and submit an updated proposal before checking.",
+          "Reinspect the parts of each drive group in review.reinspect, then submit an updated proposal before checking.",
         );
       const end = localCursor + PAGE_SIZE;
       return {
