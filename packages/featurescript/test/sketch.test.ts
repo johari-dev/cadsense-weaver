@@ -2436,8 +2436,9 @@ describe("sketch entities", () => {
   it("cuts the region of a spline that swings far past its points", () => {
     // Review round 9: the region sheet was sized from the entities' points, but a fit spline
     // swings past them. Through (0, 0) and (10, 0) mm and leaving the start at 10 m along y, it
-    // reaches 1.48 m up where the sheet reached 1.04 m, and its region silently vanished. Closed
-    // by a line, the region is 1000 mm2 per meter of start derivative.
+    // reaches 1.9 m up where the sheet reached 1.04 m, and its region silently vanished. Without
+    // curvature at the end it arrives at half that derivative, downwards, so y = d (t - 1.5 t^2 +
+    // 0.5 t^3) and x = 15 t^2 - 5 t^3 mm: closed by a line, 1250 mm2 per meter of d.
     for (const d of [1, 10, 20]) {
       const r = run(
         [
@@ -2451,7 +2452,7 @@ describe("sketch entities", () => {
       );
       expect(r.status, r.fault ?? r.exceptions).toBe("OK");
       expect(r.number("regions"), `${d} m`).toBe(1);
-      expect(r.number("area"), `${d} m`).toBeCloseTo(1000 * d, 3);
+      expect(r.number("area"), `${d} m`).toBeCloseTo(1250 * d, 3);
     }
   });
 
@@ -2526,14 +2527,18 @@ describe("sketch entities", () => {
   });
 
   it("stops on std's internal spline entities and on constraints it can't solve for these curves", () => {
-    for (const builtin of [
-      "skSpline",
-      "skSplineSegment",
-      "skInterpolatedSpline",
-      "skInterpolatedSplineSegment",
-    ]) {
+    for (const builtin of ["skInterpolatedSpline", "skInterpolatedSplineSegment"]) {
       const r = run(sketch([`${builtin}(sketch, "s", {});`]));
       expect(r.fault, builtin).toMatch(new RegExp(builtin));
+    }
+    // These are placed by an initial guess, and are nothing without one.
+    for (const builtin of ["skSpline", "skSplineSegment"]) {
+      const spline = `${builtin}(sketch, "s", {});`;
+      expect(run(sketch([spline])).statusEnum, builtin).toBe("SKETCH_INPUT_INVALID");
+      const guessed = run(
+        sketch([spline, 'skSetInitialGuess(sketch, { "s" : [0, 0, 1, 2, 0, 0, 1, 1] });']),
+      );
+      expect(guessed.fault, builtin).toMatch(/initial guess for s isn't written the way/);
     }
     const onBezier = run(
       sketch([
