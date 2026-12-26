@@ -420,7 +420,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             )
           }
           shapes={shapes}
-          shown={source._tag}
+          // What the user has chosen. The label over the model says what they see while they hold a button.
+          shown={!isFlipped ? source._tag : isMilestoneChosen ? "milestone" : wanted._tag}
           seen={onScreen && { shape: onScreen.facts.source._tag, isCurrent: onScreen.isCurrent }}
           onShow={showShape}
         />

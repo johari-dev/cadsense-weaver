@@ -981,6 +981,9 @@ it.each([
     await expect.element(label).toMatchTextContent(/^On this computer/);
     await expect.element(hold).toMatchTextContent(/^Hold to see now/);
     await expect.element(hold).toHaveAttribute("aria-pressed", "true");
+    // In the row, the choice stays what it was.
+    await expect.element(gears).toHaveAttribute("aria-pressed", "true");
+    await expect.element(now).toHaveAttribute("aria-pressed", "false");
     // Only to look at, or the tools would come and go with the finger.
     await expect.element(button("Add hole")).not.toBeInTheDocument();
     await expect.element(button("Apply")).not.toBeInTheDocument();
@@ -999,6 +1002,8 @@ it.each([
     await expect
       .element(page.getByRole("status").filter({ hasText: /^Gears, on this computer/ }))
       .toBeVisible();
+    await expect.element(gears).toHaveAttribute("aria-pressed", "false");
+    await expect.element(now).toHaveAttribute("aria-pressed", "true");
     await letGo("b");
     await expect.poll(app.model, SLOW).toBe("local");
     // Whoever cannot hold a pointer down has the keys on the button itself.
