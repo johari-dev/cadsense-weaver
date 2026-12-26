@@ -9,6 +9,7 @@ import {
 } from "../geometry/Model.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
+  fromList,
   planeFacing,
   curveKind,
   seamEdges,
