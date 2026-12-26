@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import { type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -144,7 +144,7 @@ export interface LookedAtMilestone {
   /** The user wants to see it, and has not gone to another shape since. */
   readonly isWanted: boolean;
   /** Shows the other one of it and the draft while it is held. Null while there are not two to show. */
-  readonly hold: { readonly isHeld: boolean; readonly onHold: (isHeld: boolean) => void } | null;
+  readonly hold: ComponentProps<typeof CadHoldToSee> | null;
 }
 
 /** What has changed since a milestone, and the way back to it. */
@@ -318,7 +318,7 @@ export function CompareMilestone(props: {
             )}
           </Button>
         )}
-        {hold === null ? null : <CadHoldToSee {...hold} isVersionShown={isShown} />}
+        {hold === null ? null : <CadHoldToSee {...hold} />}
         <Button size="xs" variant="ghost-muted" onClick={props.onClose}>
           <T>Close</T>
         </Button>

@@ -200,6 +200,7 @@ export function RobotSend(props: {
           threadRef={threadRef}
           copy={copy}
           syncing={props.syncing}
+          isHeld={false}
           showsMilestone={false}
           isAsking
           onAsk={() => link.ask()}

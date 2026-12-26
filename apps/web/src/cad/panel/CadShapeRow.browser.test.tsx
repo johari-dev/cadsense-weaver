@@ -11,7 +11,9 @@ import {
   OnshapeElementId,
   OnshapeFeatureId,
   MessageId,
+  type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -107,15 +109,21 @@ interface Opening {
   readonly width: number;
   readonly theme: "dark" | "light";
   readonly on: typeof thread;
+  readonly keybindings?: ResolvedKeybindingsConfig;
 }
 
 async function openPanel(
   world: Partial<CadWorld>,
-  { width = 760, theme = "dark", on = thread }: Partial<Opening> = {},
+  { width = 760, theme = "dark", on = thread, keybindings }: Partial<Opening> = {},
 ) {
   const ref = scopeThreadRef(ENVIRONMENT_ID, on.id);
   const stack = new AsyncDisposableStack();
-  stack.use(installFakeEnvironment(on === thread ? [thread, stuckThread] : [on]));
+  stack.use(
+    installFakeEnvironment(
+      on === thread ? [thread, stuckThread] : [on],
+      keybindings && { keybindings },
+    ),
+  );
   const cad = stack.use(installFakeCad(world));
   const files = new Map<string, { readonly relativeUrl: string; readonly byteLength: number }>();
   for (const [name, color] of Object.entries(COLORS)) {
@@ -1048,6 +1056,41 @@ it("H1 H2 B lets go with the window, and is a letter wherever somebody types", a
   await expect.element(hold).toHaveAttribute("aria-pressed", "false");
 });
 
+it("H1 H8 the last one that lets go ends it, and a new branch does not turn it around", async () => {
+  await using app = await openPanel(compared);
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  const pointer = (type: string, pointerId: number) =>
+    act(() => {
+      hold.element().dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId }));
+    });
+  await hold.hover();
+  await pointer("pointerdown", 1);
+  await press("b");
+  await letGo("b");
+  await expect.element(hold).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(app.model, SLOW).toBe("local");
+  await act(() => app.cad.set({ batch: ready }));
+  await expect.element(branch).toHaveAttribute("aria-pressed", "true");
+  await expect.element(hold).toMatchTextContent(/^Hold to see now/);
+  expect(app.model()).toBe("local");
+  await pointer("pointerup", 1);
+  await expect.element(hold).toMatchTextContent(/^Hold to see before/);
+  await expect.poll(app.model, SLOW).toBe("batch");
+});
+
+it("H2 B stays with whatever the user has given it to", async () => {
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "b", command: "commandPalette.toggle" },
+  ]);
+  await using app = await openPanel(compared, { keybindings });
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await press("b");
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  expect(app.model()).toBe("milestone");
+});
+
 it("H4 there is no button without two shapes to show", async () => {
   await using app = await openPanel({ ...compared, milestoneShapes: {} });
   await gears.click();
@@ -1064,6 +1107,12 @@ it("H4 there is no button without two shapes to show", async () => {
   await act(() => app.cad.set(rebuilt({ ...rebuiltHere(30), modelId: null })));
   await expect.element(hold).not.toBeInTheDocument();
   await expect.poll(app.model, SLOW).toBe("milestone");
+  // Nor has Onshape a shape of a part that is still empty there.
+  await act(() =>
+    app.cad.set({ draft: { ...draftOf([], 31), baseFeatures: [], workingFeatures: [] } }),
+  );
+  await expect.element(comparison).toBeVisible();
+  await expect.element(hold).not.toBeInTheDocument();
 });
 
 it.each([380, 760])("keeps a cut from the draft to a milestone, %i px", async (width) => {
@@ -1605,6 +1654,11 @@ it("never seems to send the milestone on screen to Onshape", async () => {
   await ask.click();
   const link = page.getByRole("textbox", { name: "Onshape Part Studio link" });
   await link.fill("https://cad.onshape.com/documents/d/w/w/e/e");
+  await expect.element(button("Send")).toBeEnabled();
+  // Nor while it is only held.
+  await press("b");
+  await expect.element(button("Send")).toBeDisabled();
+  await letGo("b");
   await expect.element(button("Send")).toBeEnabled();
   await gears.click();
   await expect.element(gears).toHaveAttribute("aria-pressed", "true");

@@ -181,7 +181,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly isWanted: boolean;
   } | null>(null);
   /** For as long as the user holds the button for it, the panel shows the other one of the two. */
-  const [isFlipped, setFlipped] = useState(false);
+  const [flippedTo, setFlippedTo] = useState<"version" | "now" | null>(null);
+  const isFlipped = flippedTo !== null;
   const requests = useEnvironmentQueryData(cadEnvironment.requests(target)) ?? NO_REQUESTS;
   const asked = useLookBack(threadRef, (now) => now.asked);
   /** The last wish from the chat that the panel has taken over. */
@@ -337,11 +338,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       lookingAt?.isWanted === true &&
       (branch === null || lookingAt.branch === branch);
     // The draft as it is now, and nothing else that the row offers.
-    const now = find(hasChanges ? "local" : "synced");
+    const now = hasChanges
+      ? find("local")
+      : // Of a part that is still empty in Onshape there is nothing to see.
+        copy.onshape?.canMove === true
+        ? undefined
+        : find("synced");
     const canFlip = milestoneSource !== null && milestoneShape.isLatest && now !== undefined;
     // Whatever it was held for is gone, and must not come back with the next one.
-    if (isFlipped && !canFlip) setFlipped(false);
-    const isMilestoneShown = isFlipped && canFlip ? !isMilestoneChosen : isMilestoneChosen;
+    if (isFlipped && !canFlip) setFlippedTo(null);
+    const isMilestoneShown = isFlipped && canFlip ? flippedTo === "version" : isMilestoneChosen;
     const draftSource = isFlipped && canFlip ? now : wanted;
     const source = isHeld ? held.source : isMilestoneShown ? milestoneSource! : draftSource;
     const result = isHeld
@@ -401,7 +407,19 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                   milestone,
                   ...milestoneShape,
                   isShown: isMilestoneChosen,
-                  hold: canFlip ? { isHeld: isFlipped, onHold: setFlipped } : null,
+                  hold: canFlip
+                    ? {
+                        shows: flippedTo ?? (isMilestoneChosen ? "now" : "version"),
+                        isHeld: isFlipped,
+                        onHold: (isHeld) => {
+                          // Also for the key, or the agent could take the panel elsewhere meanwhile.
+                          if (isHeld) onTouch();
+                          // What it shows stays the same until it is let go, also if a branch comes up.
+                          const other = isMilestoneChosen ? "now" : "version";
+                          setFlippedTo((last) => (isHeld ? (last ?? other) : null));
+                        },
+                      }
+                    : null,
                   isOnScreen: onScreen?.facts.milestone?.milestoneId === milestone.milestoneId,
                   isWanted: lookingAt?.isWanted === true,
                 }
@@ -492,6 +510,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             copy={copy}
             syncing={syncing}
             // Not for as long as the other one is held, or the form would come and go with it.
+            isHeld={isFlipped}
             showsMilestone={isMilestoneChosen || (!isFlipped && onScreen?.facts.milestone != null)}
             isAsking={link.isAsking}
             onAsk={() => link.ask()}
