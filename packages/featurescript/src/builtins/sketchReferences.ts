@@ -111,7 +111,8 @@ function piecesOf(oc: Oc, edge: Shape) {
  * Whether a sketch's curve, given as its edge, lies all along `entity` dropped straight onto the plane,
  * and nowhere past its ends; the curve may be only part of it. Both are cut where a piece of either
  * ends. Two pieces of degree d that aren't one curve meet in at most d^2 places (Bezout), so one more
- * than that is looked at along each. False where that can't be told.
+ * than that is looked at along each, on the curve and on the edge. False where that can't be told, such
+ * as on an edge that crosses or retraces itself as the sketch sees it.
  */
 export function follows(
   oc: Oc,
@@ -159,20 +160,39 @@ export function follows(
   const way = turns ? (isAhead ? 1 : -1) : Math.sign(end - start);
   const gone = (t: number) => (turns && way < 0 ? (turn - ahead(t)) % turn : way * ahead(t));
   if (gone(middle) > length) return false;
-  const cuts = [0, length, ...[...seen, ...other.knots, other.first].map(gone)]
-    .filter((at) => at >= 0 && at <= length)
-    .toSorted((a, b) => a - b);
+  // Both ends in one place on the edge, or as good as: then it isn't known which way round.
+  if (length < 1e-6 * turn) return false;
   const looks = Math.max(own.degree, other.degree) ** 2 + 1;
-  return cuts.slice(1).every((to, i) => {
-    const from = cuts[i]!;
-    if (to - from < 1e-9 * turn) return true;
-    return Array.from({ length: looks }, (_, k) => from + ((to - from) * (k + 0.5)) / looks).every(
-      (far) => {
-        const t = start + way * far;
-        const wrapped = turns ? other.first + ((((t - other.first) % turn) + turn) % turn) : t;
-        return seenOn(own, other.at(wrapped)) !== null;
-      },
-    );
+  /** Places inside each piece between `cuts`, in order. */
+  const between = (cuts: readonly number[], size: number) => {
+    const sorted = cuts.toSorted((a, b) => a - b);
+    return sorted.slice(1).flatMap((to, i) => {
+      const from = sorted[i]!;
+      return to - from < 1e-9 * size
+        ? []
+        : Array.from({ length: looks }, (_, k) => from + ((to - from) * (k + 0.5)) / looks);
+    });
+  };
+  const outside = [...other.knots, other.first].filter((t) => gone(t) > 0 && gone(t) < length);
+  const outsideOnOwn = outside.map((t) => seenOn(own, other.at(t)));
+  if (outsideOnOwn.some((t) => t === null)) return false;
+
+  // Along the curve, the edge is always there, and the way along it only goes on.
+  let reached = 0;
+  const cutsOfOwn = [own.first, own.last, ...own.knots, ...outsideOnOwn.filter((t) => t !== null)];
+  for (const t of between(cutsOfOwn, own.last - own.first)) {
+    const there = seenOn(other, own.at(t));
+    if (there === null || gone(there) <= reached || gone(there) >= length) return false;
+    reached = gone(there);
+  }
+  // Along the edge, the curve is always there.
+  const cutsOfOther = [0, length, ...[...seen, ...outside].map(gone)].filter(
+    (at) => at >= 0 && at <= length,
+  );
+  return between(cutsOfOther, turn).every((far) => {
+    const t = start + way * far;
+    const wrapped = turns ? other.first + ((((t - other.first) % turn) + turn) % turn) : t;
+    return seenOn(own, other.at(wrapped)) !== null;
   });
 }
 

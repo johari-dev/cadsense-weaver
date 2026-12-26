@@ -7,6 +7,7 @@ import {
   GEOMETRIC_CONSTRAINT_TYPES,
   edgeOf,
   isFree,
+  MOST_DEGREE,
   PATTERN_TYPES,
   Sketch,
   withGuess,
@@ -765,10 +766,14 @@ export const SKETCH_BUILTINS = {
     startParameter: optional(call, value, "startParameter", 0),
     endParameter: optional(call, value, "endParameter", 0),
   })),
-  skBezier: sketchEntity((call, value) => ({
-    kind: "bezier",
-    poles: points(call, value, "points"),
-  })),
+  skBezier: sketchEntity((call, value) => {
+    const poles = points(call, value, "points");
+    return poles.length > MOST_DEGREE + 1
+      ? call.unsupported(
+          `A Bézier curve of degree ${poles.length - 1} can't be drawn here, only ones up to ${MOST_DEGREE}.`,
+        )
+      : { kind: "bezier", poles };
+  }),
   skConicSegment: sketchEntity((call, value) => {
     for (const field of ["lowParameter", "highParameter"])
       if (value.getField(field) !== undefined)

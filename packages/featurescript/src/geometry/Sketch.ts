@@ -385,7 +385,12 @@ function splineGuess(entity: SketchSpline, guess: readonly number[]): SketchSpli
   // Else it starts or ends off its control points, which no recorded one does.
   const clamped =
     knots.slice(1, degree).every((knot) => knot === first) &&
-    knots.slice(count + 1, -1).every((knot) => knot === last);
+    knots.slice(count + 1, -1).every((knot) => knot === last) &&
+    // No more of them at an end than that takes.
+    knots[degree + 1]! > first &&
+    knots[count - 1]! < last;
+  if (degree > MOST_DEGREE)
+    return `${entity.id} is a spline of degree ${degree}, and only ones up to ${MOST_DEGREE} can be drawn here.`;
   if (closes === 1 && !(count > 2 && same(pole(0), pole(count - 1))))
     return `${entity.id} is a closed spline whose ends aren't in one place.`;
   if (!rises || !isTrimmed || !whole || !clamped || !(from >= first && from < to && to <= last))
@@ -396,6 +401,9 @@ function splineGuess(entity: SketchSpline, guess: readonly number[]): SketchSpli
     return `${entity.id} is an open spline that ends where it starts, which is not supported locally yet.`;
   return spline;
 }
+
+/** The highest degree the kernel draws a curve of. */
+export const MOST_DEGREE = 25;
 
 /** How messages name an entity's kind, e.g. "a Bézier curve". */
 export function describe(entity: SketchEntity): string {

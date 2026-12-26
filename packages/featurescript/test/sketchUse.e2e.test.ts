@@ -11,6 +11,7 @@ import {
   line,
   picks,
   regionsOf,
+  made,
   TOP,
   written,
 } from "./featureJson.ts";
@@ -23,6 +24,7 @@ import { solidVolumes } from "./partStudio.ts";
  * space, where the two are never in one place; or a constraint moves the taken curve off its edge.
  */
 
+const FRONT = made("DUMMY", "FACE", "Front/planeOp");
 type Entity = NonNullable<FeatureJson["entities"]>[number];
 type Constraint = NonNullable<FeatureJson["constraints"]>[number];
 type Spot = [number, number];
@@ -169,7 +171,10 @@ describe("curves taken over from outside", () => {
   /** Whether the sketch that takes over is built; nothing closes it. */
   const isTaken = (given: Entity, taken: Entity, more?: readonly Constraint[]) => {
     const { run } = built(given, [taken], more);
-    return run.features.find(({ featureId }) => featureId === "Taken")!.status === "OK";
+    const { status, fault } = run.features.find(({ featureId }) => featureId === "Taken")!;
+    // Refused for this, and not because something else went wrong.
+    if (status !== "OK") expect(fault?.message).toMatch(/isn't where it was drawn/);
+    return status === "OK";
   };
 
   it("finds what changed on a short piece of a long edge", () => {
@@ -205,6 +210,51 @@ describe("curves taken over from outside", () => {
     expect(isTaken(oval("given", [6, 361]), oval("taken", [10, 350]))).toBe(true);
     expect(isTaken(oval("given", [6, 361]), oval("taken"))).toBe(false);
     expect(isTaken(oval("given", [6, 361]), oval("taken", [300, 380]))).toBe(false);
+  });
+
+  it("stops where the curve leaves the edge, or only its ends lie on it", () => {
+    // The curve swings back past where the edge starts, in line with it to less than the eye sees.
+    const swings = cubic("taken", [
+      [0, 0],
+      [-10, 0.00015],
+      [20, 0],
+      [30, 0],
+    ]);
+    const straight = cubic("given", [
+      [0, 0],
+      [10, 0],
+      [20, 0],
+      [30, 0],
+    ]);
+    expect(isTaken(straight, swings)).toBe(false);
+    // All but a hair of an ellipse, whose ends are as good as one place on half of it.
+    expect(isTaken(oval("given", [0, 180]), oval("taken", [0.0005, 359.9995]))).toBe(false);
+  });
+
+  it("stops at an edge that the sketch sees run back on itself", () => {
+    // Seen from the front, the closed curve on the ground is a line there and back.
+    const poles: Spot[] = [
+      [-20, 0],
+      [-10, 0],
+      [10, 0],
+      [20, 0],
+      [20, 20],
+      [-20, 20],
+      [-20, 0],
+    ];
+    const loop = (id: string): Entity => {
+      const { geometry } = cubic(id, poles, [0.5, 0.5, 0.5]);
+      return { ...circle(id, [0, 0], 1), geometry: { ...geometry!, isPeriodic: true } };
+    };
+    const onFront = (plane: typeof TOP) =>
+      runtime.partStudio().rebuild({
+        features: [
+          sketch("Given", picks("sketchPlane", plane), [loop("given")]),
+          sketch("Taken", picks("sketchPlane", TOP), [loop("taken")], use()),
+        ],
+      }).features.at(-1)!;
+    expect(onFront(TOP).status, onFront(TOP).fault?.message).toBe("OK");
+    expect(onFront(FRONT).fault?.message).toMatch(/isn't where it was drawn/);
   });
 
   it("looks at where an ellipse's part ends up, not at where it was drawn", () => {
