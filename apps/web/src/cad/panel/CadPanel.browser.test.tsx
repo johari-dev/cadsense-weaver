@@ -239,7 +239,7 @@ const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], s
   "pick-missing": "pick it again",
   "other-app": "This version cannot continue it.",
   "too-few-bar-moves": "send fewer new features between others at a time",
-  "assembly-missing": "open another robot",
+  "assembly-missing": "open another assembly",
   "placed-part-gone": "Onshape no longer has the part that",
   "placed-part-unclear": "and does not guess",
   "already-placed": "An earlier send may have put it there",
