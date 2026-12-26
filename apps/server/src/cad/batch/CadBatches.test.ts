@@ -7910,7 +7910,7 @@ tableScenario("U1 V12 main shows a lost merge, and what else to look at cannot b
   }),
 );
 
-scenario("U3 what somebody puts into a temporary branch is not in main for it", (world) =>
+scenario("U1 what somebody puts into a temporary branch is not in main for it", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
     world.change(addLast(extrude("new-pocket", "Pocket", "Sketch", "2 mm")));
