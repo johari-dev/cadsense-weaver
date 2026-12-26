@@ -4524,7 +4524,7 @@
   "0856e7e2cfcf77fc": ["Go to ", ["name"]],
   "f5249b8515931c8c": "Your part was sent to another document than the robot's. Discard that beside the part, then send it from here.",
   "87b633905aebaa42": "Your part's last changes are still open. Finish them beside the part first.",
-  "c666570d3f8f6f49": "The new parts have changed since this send. Finish it above, then send them again.",
+  "d51bd7d003017ff4": "Finish the last send first, then send these.",
   "9d94144bb6f481c2": [
     [
       "count",

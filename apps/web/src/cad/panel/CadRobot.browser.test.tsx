@@ -1972,7 +1972,7 @@ it("W10 keeps the button beside the last send when new parts came after it", asy
   await act(() => app.cad.set({ placing: { ...world.placing, revision: 8, parts: more } }));
   await expect.element(page.getByText("3 new parts", { exact: true })).toBeVisible();
   await expect.element(send).toBeDisabled();
-  await expect.element(send).toHaveAccessibleDescription(/^The new parts have changed since/);
+  await expect.element(send).toHaveAccessibleDescription(/^Finish the last send first/);
   await shot("robot-send-after-send");
 
   // The first two are in Onshape now, and the open part has caught up.

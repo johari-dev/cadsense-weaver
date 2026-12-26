@@ -4556,7 +4556,7 @@
   "0856e7e2cfcf77fc": ["Gå till ", ["name"]],
   "f5249b8515931c8c": "Din del skickades till ett annat dokument än robotens. Kasta det bredvid delen och skicka den sedan härifrån.",
   "87b633905aebaa42": "Din dels senaste ändringar är fortfarande öppna. Slutför dem först vid delen.",
-  "c666570d3f8f6f49": "De nya delarna har ändrats sedan den här sändningen. Avsluta den ovan och skicka dem sedan igen.",
+  "d51bd7d003017ff4": "Avsluta först den senaste sändningen och skicka sedan de här.",
   "9d94144bb6f481c2": [
     [
       "count",

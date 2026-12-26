@@ -228,7 +228,7 @@ export function RobotSend(props: {
       }
     : isBusyWithSend
       ? {
-          text: gt`The new parts have changed since this send. Finish it above, then send them again.`,
+          text: gt`Finish the last send first, then send these.`,
         }
       : stuck.length > 0
         ? {

@@ -4580,7 +4580,7 @@
   "0856e7e2cfcf77fc": ["Ir para ", ["name"]],
   "f5249b8515931c8c": "Sua peça foi enviada para um documento diferente do documento do robô. Descarte isso ao lado da peça e depois envie daqui.",
   "87b633905aebaa42": "As últimas alterações da sua peça ainda estão abertas. Conclua-as primeiro junto à peça.",
-  "c666570d3f8f6f49": "As peças novas mudaram desde este envio. Conclua-o acima e depois envie-as de novo.",
+  "d51bd7d003017ff4": "Conclua primeiro o último envio e depois envie estas.",
   "9d94144bb6f481c2": [
     [
       "count",

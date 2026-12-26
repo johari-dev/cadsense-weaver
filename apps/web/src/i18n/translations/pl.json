@@ -4845,7 +4845,7 @@
   "0856e7e2cfcf77fc": ["Przejdź do ", ["name"]],
   "f5249b8515931c8c": "Twoja część została wysłana do innego dokumentu niż dokument robota. Odrzuć to przy części, a potem wyślij ją stąd.",
   "87b633905aebaa42": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
-  "c666570d3f8f6f49": "Nowe części zmieniły się od tego wysłania. Dokończ je powyżej, a potem wyślij je ponownie.",
+  "d51bd7d003017ff4": "Najpierw dokończ ostatnie wysłanie, a potem wyślij te części.",
   "9d94144bb6f481c2": [
     [
       "count",

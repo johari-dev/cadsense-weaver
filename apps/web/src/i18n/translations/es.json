@@ -4559,7 +4559,7 @@
   "0856e7e2cfcf77fc": ["Ir a ", ["name"]],
   "f5249b8515931c8c": "Tu pieza se envió a un documento distinto del del robot. Descártalo junto a la pieza y luego envíala desde aquí.",
   "87b633905aebaa42": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
-  "c666570d3f8f6f49": "Las piezas nuevas han cambiado desde este envío. Termínalo arriba y luego vuelve a enviarlas.",
+  "d51bd7d003017ff4": "Termina primero el último envío y luego envía estas.",
   "9d94144bb6f481c2": [
     [
       "count",
