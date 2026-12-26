@@ -1328,16 +1328,12 @@ const make = Effect.gen(function* () {
   };
 
   /** One thread's saved batch, and the calls it may make. */
-  const jobFor = (threadId: ThreadId, ref: Ref, first: SavedBatch) => {
+  const jobFor = (threadId: ThreadId, ref: Ref, first: SavedBatch, file = fileOf(threadId)) => {
     const onshape = BatchOnshape.make({
       bridge,
       source: first.batch.plan.source,
       accountId: first.accountId,
     });
-    const file =
-      first.previewThread === undefined
-        ? fileOf(threadId)
-        : previewFile(first.batch.plan.source.documentId);
     let current = first;
     let shownAt = Number.NEGATIVE_INFINITY;
     /** Lets clients know now and then. Needs no save, because a crash undoes only what they saw of it. */
@@ -1361,6 +1357,7 @@ const make = Effect.gen(function* () {
     return {
       threadId,
       ref,
+      file,
       onshape,
       mainId: first.batch.plan.source.workspaceId,
       get saved() {
@@ -3768,8 +3765,9 @@ const make = Effect.gen(function* () {
   const lastUse = new Map<OnshapeDocumentId, number>();
   const readPreview = Effect.fn("CadBatches.readPreview")(function* (
     documentId: OnshapeDocumentId,
+    file = previewFile(documentId),
   ) {
-    const saved = yield* load(previewFile(documentId));
+    const saved = yield* load(file);
     if (!saved) return null;
     if (
       saved.previewThread === undefined ||
@@ -3782,6 +3780,7 @@ const make = Effect.gen(function* () {
       saved.previewThread,
       yield* SubscriptionRef.make<SavedBatch | null>(saved),
       saved,
+      file,
     );
   });
 
@@ -3793,14 +3792,7 @@ const make = Effect.gen(function* () {
       yield* adoptBranches(job);
     }
     const { batch, retiredBranches, versionAfter } = job.saved;
-    const { documentId } = batch.plan.source;
     const id = batch.branchWorkspaceId;
-    if (id && !isAllProven(job.saved) && versionAfter) {
-      const history = yield* verifyHistory(job, id).pipe(
-        Effect.catchIf(isForeignWork, () => Effect.succeed(null)),
-      );
-      if (history) job.remember(looked(job.saved, history));
-    }
     const branches = [
       ...retiredBranches,
       ...(id
@@ -3813,20 +3805,62 @@ const make = Effect.gen(function* () {
           ]
         : []),
     ];
+    let keep = false;
     for (const { workspaceId, microversionId, isProven } of branches) {
-      if (!isProven || !microversionId || workspaceId === job.mainId) continue;
+      if (workspaceId === job.mainId) continue;
+      if (!isProven && id === workspaceId && versionAfter) {
+        const history = yield* verifyHistory(job, id).pipe(
+          Effect.catchIf(isForeignWork, () => Effect.succeed(null)),
+          Effect.catchIf(
+            (error) =>
+              isStopped(error) && error.failure._tag === "rejected" && error.failure.status === 404,
+            () => Effect.succeed(null),
+          ),
+        );
+        if (history) job.remember(looked(job.saved, history));
+      }
       const current = yield* job.onshape.microversion(workspaceId).pipe(
         Effect.catchIf(
           (error) => BatchOnshape.isRejected(error) && error.status === 404,
           () => Effect.succeed(null),
         ),
       );
-      if (current === microversionId) yield* job.onshape.deleteBranch(workspaceId);
+      if (current === null) continue;
+      if (current !== microversionId) {
+        keep = true;
+        continue;
+      }
+      if (isProven || (id === workspaceId && isAllProven(job.saved)))
+        yield* job.onshape.deleteBranch(workspaceId);
+      else keep = true;
     }
-    const file = previewFile(documentId);
-    yield* fs.remove(recordsOf(file), { force: true });
-    yield* fs.remove(file, { force: true });
-    lastUse.delete(documentId);
+    // An edit we cannot attribute to Weaver ends automatic cleanup. Preserve the evidence,
+    // but do not keep asking Onshape about a workspace someone else is using.
+    if (keep) yield* movePreview(job, "unverified");
+    else {
+      yield* fs.remove(recordsOf(job.file), { force: true });
+      yield* fs.remove(job.file, { force: true });
+    }
+    if (job.file === previewFile(batch.plan.source.documentId))
+      lastUse.delete(batch.plan.source.documentId);
+  });
+
+  /** Collapse the step log before moving the file. A different account may still preview this document. */
+  const movePreview = Effect.fn("CadBatches.movePreview")(function* (
+    job: Job,
+    kind: "pending" | "unverified",
+  ) {
+    const {
+      batchId,
+      plan: {
+        source: { documentId },
+      },
+    } = job.saved.batch;
+    yield* job.set(job.saved);
+    yield* fs.rename(
+      job.file,
+      path.join(previewsDir, documentId + "." + encodeURIComponent(batchId) + "." + kind + ".json"),
+    );
   });
 
   // Lost connections leave the file for the next pass. After a restart no chat has claimed it
@@ -3834,15 +3868,21 @@ const make = Effect.gen(function* () {
   const sweep = Effect.gen(function* () {
     if (!(yield* fs.exists(previewsDir))) return;
     for (const name of yield* fs.readDirectory(previewsDir)) {
-      const id = name.slice(0, -5);
-      if (!name.endsWith(".json") || !isDocumentId(id)) continue;
+      const [id] = name.split(".");
+      const pending = name.endsWith(".pending.json");
+      if (!isDocumentId(id) || (!pending && name !== id + ".json")) continue;
       yield* previews
         .withLock(
           id,
           Effect.gen(function* () {
             const last = lastUse.get(id);
-            if (last !== undefined && (yield* Clock.currentTimeMillis) - last < 10 * 60_000) return;
-            const job = yield* readPreview(id);
+            if (
+              !pending &&
+              last !== undefined &&
+              (yield* Clock.currentTimeMillis) - last < 10 * 60_000
+            )
+              return;
+            const job = yield* readPreview(id, path.join(previewsDir, name));
             if (job) yield* retirePreview(job);
           }),
         )
@@ -3852,7 +3892,6 @@ const make = Effect.gen(function* () {
   yield* sweep.pipe(
     logOnly("Could not read CAD previews"),
     Effect.repeat(Schedule.spaced("1 minute")),
-
     Effect.forkScoped,
   );
 
@@ -3909,14 +3948,27 @@ const make = Effect.gen(function* () {
         lastUse.set(documentId, yield* Clock.currentTimeMillis);
         return previewResult(old.saved);
       }
-      yield* retirePreview(old);
+      yield* retirePreview(old).pipe(Effect.catch(() => movePreview(old, "pending")));
       if ((yield* mirror.readDraft({ threadId })).revision !== current.revision) return null;
     }
     const next = withState(
-      { ...part, previewThread: threadId },
+      {
+        ...part,
+        previewThread: threadId,
+        ...(sent &&
+          isSamePart(sent.batch.plan.source, part.batch.plan.source) && {
+            earlierFeatureIds: partFeatureIds(sent),
+            ...(sent.madeFor && { madeFor: sent.madeFor }),
+          }),
+      },
       { _tag: "applying", appliedOperations: 0 },
     );
-    const job = jobFor(threadId, yield* SubscriptionRef.make<SavedBatch | null>(null), next);
+    const job = jobFor(
+      threadId,
+      yield* SubscriptionRef.make<SavedBatch | null>(null),
+      next,
+      previewFile(documentId),
+    );
     yield* job.set(next);
     yield* settle(job, applyBatch(job, 0));
     lastUse.set(documentId, yield* Clock.currentTimeMillis);

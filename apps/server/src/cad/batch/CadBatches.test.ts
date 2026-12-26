@@ -421,10 +421,14 @@ const startWorld = Effect.fn("startWorld")(function* (
     return Effect.void;
   });
   const local = yield* SubscriptionRef.make<CadLocalRebuild>({ rebuilding: null, result: null });
+  let signedIn = accountId;
+  const accounts = new Set([accountId]);
   const bridge: OnshapeBridge.OnshapeBridge["Service"] = {
     call: (call) =>
       Effect.suspend(() => {
         if (isDead()) return Effect.never;
+        if (signedIn !== accountId && call.accountId !== signedIn)
+          return Effect.fail(new OnshapeSignedOutError());
         const isElsewhere = call.path.includes(places.elsewhere.documentId);
         return (isElsewhere ? elsewhere : onshape).call(call);
       }),
@@ -866,6 +870,12 @@ const startWorld = Effect.fn("startWorld")(function* (
     landed,
     rested,
     previewDeletes,
+    accounts,
+    switchAccount: () => {
+      signedIn = OnshapeUserId.make("7".repeat(24));
+      accounts.add(signedIn);
+      draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
+    },
     watch: () => batches().watchDraft({ threadId }),
     built: (complete = false) =>
       SubscriptionRef.set(local, {
@@ -1226,7 +1236,7 @@ const checkInvariants = (world: World) => {
   const names = [onshape, elsewhere].flatMap((each) => summary(each.main().studio.features));
   assert.strictEqual(new Set(names).size, names.length, "R9: a feature landed twice");
   assert.isTrue(
-    calls.every((call) => call.accountId === accountId),
+    calls.every((call) => call.accountId !== undefined && world.accounts.has(call.accountId)),
     "M9: a call went out without the account",
   );
 };
@@ -5375,6 +5385,64 @@ scenario(
       world.change(setValue("Boss", "depth", "7 mm"));
       yield* world.built();
       assert.strictEqual((yield* previewed(world))._tag, "ready");
+    }),
+);
+
+scenario(
+  "Preview: after a merge a newer draft still based on the old main never doubles an addition",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(addLast(extrude("added", "New boss", "Sketch", "3 mm")));
+      yield* applyAndSettle(world);
+      world.change(setValue("Boss", "depth", "9 mm"));
+      yield* world.merge;
+      yield* world.landed;
+      yield* world.refreshed;
+      yield* world.built();
+      assert.notStrictEqual((yield* previewed(world))._tag, "ready");
+      assert.strictEqual(world.onshape.calls.filter(isAdd).length, 1);
+    }),
+);
+
+scenario(
+  "Preview: a previous account's inaccessible branch does not block the new account",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      const first = onshape.branches()[0]!;
+      world.switchAccount();
+      world.change(setValue("Boss", "depth", "7 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      assert.isDefined(onshape.workspace(first.id));
+      assert.strictEqual(onshape.branches().length, 2);
+    }),
+);
+
+scenario(
+  "Preview: restart after a write and a hand-deleted branch leaves the next draft free",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const waiting = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isHistoryRead,
+        before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      const running = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      yield* Fiber.interrupt(running);
+      onshape.removeWorkspace(onshape.branches()[0]!.id);
+      yield* world.restart;
+      world.change(setValue("Boss", "depth", "7 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      assert.strictEqual(onshape.branches().length, 1);
     }),
 );
 
