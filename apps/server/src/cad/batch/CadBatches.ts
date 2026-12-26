@@ -136,6 +136,7 @@ import {
   toSend,
 } from "./featureDiff.ts";
 import { whyAsk } from "./whyAsk.ts";
+import { partIdentities } from "../readGeometry.ts";
 
 /**
  * Sends a thread's draft to a temporary Onshape branch, checks it, then merges or discards it.
@@ -810,6 +811,28 @@ const branchesOf = ({ batch, checked, retiredBranches }: SavedBatch) => [
         },
       ]),
 ];
+
+/** Why the merge that the user has agreed to waits for them after all, null when it does not. */
+const whyAskAfter = (
+  saved: SavedBatch,
+  { isResynced, rebuilds }: NonNullable<SavedBatch["agreed"]>,
+  checked: Extract<CadBatchState, { readonly _tag: "ready-to-merge" }>,
+) => {
+  const { batch, mergeSentAt, baseFeatures } = saved;
+  const { plan, mayBeInMain, checkedAgainst } = batch;
+  const fromOnshape = new Set(idsOf(baseFeatures));
+  const found = whyAsk(plan, checked, {
+    isBranchOwn: saved.ownVersions !== undefined && isAllProven(saved),
+    isMainNewer: isResynced === true || checkedAgainst !== plan.source.microversionId,
+    hasNewHole: addedHoles(batch).length > 0,
+    namesOldPart: (plan.partLooks ?? []).some(({ madeBy }) => fromOnshape.has(madeBy)),
+  });
+  const isInDoubt = mayBeInMain === true || mergeSentAt !== null;
+  // The mildest one, which the user answers with one more click, so it has to be the only one.
+  if (found !== null && !(found === "others-changed" && isInDoubt)) return found;
+  if (isInDoubt) return "earlier-merge" as const;
+  return rebuilds > 1 ? ("main-keeps-moving" as const) : null;
+};
 
 const withoutYes = ({ agreed: _, ...saved }: SavedBatch): SavedBatch => saved;
 
@@ -1861,6 +1884,54 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** Which parts the branch has, null when Onshape does not say. */
+  const readIdentities = (
+    { saved: { batch, accountId } }: Job,
+    microversionId: OnshapeMicroversionId,
+  ) => {
+    const { documentId, elementId } = batch.plan.source;
+    return bridge
+      .call({
+        route: "read",
+        method: "GET",
+        path: `/parts/d/${documentId}/m/${microversionId}/e/${elementId}`,
+        accountId,
+      })
+      .pipe(
+        Effect.map(({ status, body }) =>
+          status === 200 ? partIdentities(body, elementId, microversionId) : null,
+        ),
+        Effect.timeout("10 seconds"),
+        Effect.catch((error) =>
+          Effect.logWarning("Onshape did not list the parts of a branch.", { error }).pipe(
+            Effect.as(null),
+          ),
+        ),
+      );
+  };
+
+  /**
+   * What `compareShape` says whatever Onshape has built, null when that depends on it. Null as well when parts are
+   * placed or named, which needs the shape for more than the comparison.
+   */
+  const whyIncomparable = ({ threadId, saved }: Job) => {
+    const { batch, workingFeatures } = saved;
+    const { source, operations, variableChanges = [], partLooks = [], placed } = batch.plan;
+    const isOnlyThePart =
+      operations.length + variableChanges.length > 0 &&
+      partLooks.length === 0 &&
+      placed === undefined;
+    // On a newer main the comparison has more to say, and the user is asked anyway.
+    return isOnlyThePart && batch.checkedAgainst === source.microversionId
+      ? rebuilds.whyNotCompared({
+          threadId,
+          base: source,
+          draft: { workingFeatures, operations, variableChanges },
+          isOnNewerMain: false,
+        })
+      : Effect.succeed(null);
+  };
+
   /**
    * Whether Onshape built what the user saw here before they sent it. It takes nothing more from Onshape,
    * and stands in nobody's way: without an answer, the user is told that nobody compared them. Undefined when
@@ -2576,6 +2647,7 @@ const make = Effect.gen(function* () {
     // Beside the features, because each of these can take as long. Nobody looks at them before the features are judged.
     const askedShape = yield* Effect.forkChild(readShape(job, branchId, microversionId));
     const askedOthers = yield* Effect.forkChild(readOthers(job, branchId, microversionId));
+    const askedComparable = yield* Effect.forkChild(whyIncomparable(job));
     const now = alreadyRead?.now ?? (yield* readBranchFeatures(job, branchId));
 
     const { saved } = job;
@@ -2609,6 +2681,42 @@ const make = Effect.gen(function* () {
     });
     const warnings = [...doubts, ...others.values()];
     const alsoChanges = yield* checkOthers(job, branchId, Fiber.join(askedOthers));
+    const lookForLostParts = (
+      version: OnshapeMicroversionId,
+      branchParts: Parameters<typeof checkAssemblies>[0]["branchParts"],
+    ) =>
+      checkAssemblies({
+        bridge,
+        source: saved.batch.plan.source,
+        accountId: saved.accountId,
+        branchId,
+        microversionId: version,
+        branchParts: branchParts ?? null,
+        checkedAgainst: saved.batch.checkedAgainst,
+      });
+    // The shape is for the comparison and for the user's eyes. When neither is going to happen, the merge does not
+    // wait for it: that takes as long as all the rest in a large part.
+    const incomparable = yield* Fiber.join(askedComparable);
+    if (incomparable !== null) {
+      const problems = warnings.map((problem) => withPlace(problem, incomparable));
+      const found = { problems, shape: incomparable, ...(alsoChanges && { alsoChanges }) };
+      const goesOn = ({ saved }: Job) =>
+        saved.agreed !== undefined &&
+        whyAskAfter(saved, saved.agreed, { _tag: "ready-to-merge", ...found }) === null;
+      if (goesOn(job)) {
+        const parts = yield* readIdentities(job, microversionId);
+        const { lostParts, isComplete } = yield* lookForLostParts(microversionId, parts);
+        if (lostParts.length === 0 && isComplete && goesOn(job)) {
+          yield* Fiber.interrupt(askedShape);
+          // An earlier branch's can still be there.
+          yield* dropShape(job);
+          return yield* job.set({
+            ...withState(job.saved, { _tag: "ready-to-merge", ...found }),
+            checked: { microversionId, features: now.features, ...found },
+          });
+        }
+      }
+    }
     const readingShape = yield* Effect.forkChild(
       saveShape(job, branchId, microversionId, now.features, Fiber.join(askedShape)),
     );
@@ -2630,22 +2738,13 @@ const make = Effect.gen(function* () {
       modelId: named === null ? modelId : named.modelId,
     });
     const checkedVersion = inserted?.microversionId ?? namedVersion;
-    const { accountId, batch } = job.saved;
     // Placing and naming parts give the branch another version, and take no part away. Somebody else could.
     const hasSameParts = checkedVersion === microversionId || isAllProven(job.saved);
     // After the shape, because a refusal can stop every later read, and the shape matters more.
     const assemblies: CadAssemblyCheck =
       operations.length + variableChanges.length === 0 && hasSameParts
         ? { lostParts: [], isComplete: true }
-        : yield* checkAssemblies({
-            bridge,
-            source: batch.plan.source,
-            accountId,
-            branchId,
-            microversionId: checkedVersion,
-            branchParts: hasSameParts ? (model?.identities ?? null) : null,
-            checkedAgainst: batch.checkedAgainst,
-          });
+        : yield* lookForLostParts(checkedVersion, hasSameParts ? model?.identities : null);
     // The user can look at it before they merge.
     const drawn = yield* Fiber.join(readingShape);
     const shownModel = named?.modelId ?? drawn?.modelId ?? null;
@@ -4127,41 +4226,26 @@ const make = Effect.gen(function* () {
   )(
     function* (input: CadBatchInput) {
       const { saved } = yield* jobOf(input);
-      const { batch, agreed, checked, mergeSentAt, baseFeatures } = saved;
-      const { state, plan, mayBeInMain } = batch;
+      const { batch, agreed, checked } = saved;
+      const { state } = batch;
       if (agreed === undefined || state._tag !== "ready-to-merge" || checked === null) return;
-      const fromOnshape = new Set(idsOf(baseFeatures));
-      const found = whyAsk(plan, state, {
-        isBranchOwn: saved.ownVersions !== undefined && isAllProven(saved),
-        isMainNewer:
-          agreed.isResynced === true || batch.checkedAgainst !== plan.source.microversionId,
-        hasNewHole: addedHoles(batch).length > 0,
-        namesOldPart: (plan.partLooks ?? []).some(({ madeBy }) => fromOnshape.has(madeBy)),
-      });
-      const isInDoubt = mayBeInMain === true || mergeSentAt !== null;
       const reason =
-        // The mildest one, which the user answers with one more click, so it has to be the only one.
-        found !== null && !(found === "others-changed" && isInDoubt)
-          ? found
-          : isInDoubt
-            ? "earlier-merge"
-            : agreed.rebuilds > 1
-              ? "main-keeps-moving"
-              : yield* mergeNow({ ...input, checkedBranch: checked.microversionId }).pipe(
-                  Effect.as("unknown" as const),
-                  Effect.tapError((error) =>
-                    Effect.logWarning("A CAD batch waits, because its merge could not begin", {
-                      error,
-                    }),
-                  ),
-                  Effect.catch((error) =>
-                    Effect.succeed(
-                      error._tag === "CadRequestError" && error.reason === "places-changed"
-                        ? error.reason
-                        : ("unknown" as const),
-                    ),
-                  ),
-                );
+        whyAskAfter(saved, agreed, state) ??
+        (yield* mergeNow({ ...input, checkedBranch: checked.microversionId }).pipe(
+          Effect.as("unknown" as const),
+          Effect.tapError((error) =>
+            Effect.logWarning("A CAD batch waits, because its merge could not begin", {
+              error,
+            }),
+          ),
+          Effect.catch((error) =>
+            Effect.succeed(
+              error._tag === "CadRequestError" && error.reason === "places-changed"
+                ? error.reason
+                : ("unknown" as const),
+            ),
+          ),
+        ));
       const job = yield* jobOf(input);
       // Else it goes on, or the user has taken back the yes meanwhile and needs no reason.
       if (job.saved.agreed === undefined || job.saved.batch.state._tag !== "ready-to-merge") return;

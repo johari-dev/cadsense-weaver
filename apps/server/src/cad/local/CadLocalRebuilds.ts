@@ -11,6 +11,7 @@ import {
   CadRequestError,
   type CadMilestoneId,
   type CadModelBase,
+  type CadPartStudioRef,
   type CadReadMilestoneInput,
   type CadShapeCheck,
   type CadThreadInput,
@@ -47,6 +48,8 @@ import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
 
+type NotCompared = Extract<CadShapeCheck, { readonly _tag: "not-compared" }>;
+
 /**
  * Rebuilds each thread's draft on this computer. Never contacts Onshape and never changes the draft.
  * What it says is about this computer only: see `CadLocalResult`.
@@ -79,6 +82,13 @@ export class CadLocalRebuilds extends Context.Service<
       /** Onshape's shape of it. `partIds` are all that it lists, also those it may not have drawn. */
       readonly onshape: { readonly modelId: string; readonly partIds: ReadonlyArray<string> };
     }) => Effect.Effect<CadShapeCheck>;
+    /**
+     * Whether `compareSent` can say anything about a shape of Onshape, without having one: null, or its answer
+     * whatever the shape turns out to be, such as for a part that already comes out differently here.
+     */
+    readonly whyNotCompared: (
+      input: Omit<Parameters<CadLocalRebuilds["Service"]["compareSent"]>[0], "onshape">,
+    ) => Effect.Effect<NotCompared | null>;
   }
 >()("t3/cad/local/CadLocalRebuilds") {}
 
@@ -685,69 +695,98 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }),
     );
 
-  const notCompared = (
-    reason: Extract<CadShapeCheck, { readonly _tag: "not-compared" }>["reason"],
-  ): CadShapeCheck => ({ _tag: "not-compared", reason });
+  const notCompared = (reason: NotCompared["reason"]): NotCompared => ({
+    _tag: "not-compared",
+    reason,
+  });
+
+  /** What a comparison starts from, or why there can be none. */
+  const findSent = Effect.fnUntraced(function* ({
+    threadId,
+    base: sentFrom,
+    draft: sent,
+    isOnNewerMain,
+  }: Parameters<CadLocalRebuilds["Service"]["whyNotCompared"]>[0]) {
+    const now = yield* mirror.readDraft({ threadId });
+    const source = now.manifest?.source ?? null;
+    if (
+      source?.elementId !== sentFrom.elementId ||
+      source.microversionId !== sentFrom.microversionId
+    )
+      return notCompared("copy-changed");
+    // The new version can have other values in the Variable Studios, and nobody has read those.
+    if (isOnNewerMain && now.variableTables.some((table) => table.variableStudioReference))
+      return notCompared("newer-main");
+    return { _tag: "found" as const, draft: { ...now, ...sent }, source };
+  });
+  /** The unedited part, judged. Its own path, because the live rebuild and a milestone write to theirs at any time. */
+  const judgeSent = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    { draft, source }: { readonly draft: CadDraft; readonly source: CadPartStudioRef },
+  ) {
+    const entry = yield* entryOf(threadId);
+    const base = yield* baseOf(threadId, entry, draft, yield* models.shapesOf(threadId, source));
+    const modelPath = `${entry.modelPath}.sent`;
+    yield* judgeBase(threadId, modelPath, base);
+    return { base, modelPath, isSame: base.comparison?.result === "same" };
+  });
+  const inTime = <A, E>(compare: Effect.Effect<A, E, FileSystem.FileSystem>) =>
+    compare.pipe(
+      Effect.timeoutOrElse({
+        duration: COMPARE_TIMEOUT,
+        orElse: () => Effect.succeed(notCompared("out-of-time")),
+      }),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.logWarning("Could not compare what Onshape built with the draft.", {
+            cause,
+          }).pipe(Effect.as(notCompared("not-built-here"))),
+      ),
+      // Only interruption is left, but its type still names the errors handled above.
+      Effect.orDie,
+    );
+
+  const whyNotCompared: CadLocalRebuilds["Service"]["whyNotCompared"] = Effect.fn(
+    "CadLocalRebuilds.whyNotCompared",
+  )(function* (input) {
+    const found = yield* findSent(input);
+    if (found._tag !== "found") return found;
+    const { isSame } = yield* judgeSent(input.threadId, found);
+    return isSame ? null : notCompared("not-built-here");
+  }, inTime);
 
   const compareSent: CadLocalRebuilds["Service"]["compareSent"] = Effect.fn(
     "CadLocalRebuilds.compareSent",
-  )(
-    function* ({ threadId, base: sentFrom, draft: sent, isOnNewerMain, onshape }) {
-      const now = yield* mirror.readDraft({ threadId });
-      const source = now.manifest?.source ?? null;
-      if (
-        source?.elementId !== sentFrom.elementId ||
-        source.microversionId !== sentFrom.microversionId
-      )
-        return notCompared("copy-changed");
-      // The new version can have other values in the Variable Studios, and nobody has read those.
-      if (isOnNewerMain && now.variableTables.some((table) => table.variableStudioReference))
-        return notCompared("newer-main");
-      const onshapePath = cadModelPath(path, stateDir, onshape.modelId);
-      const { parts } = yield* readModelHeader(onshapePath);
-      const drawn = new Set(parts.map(({ partId }) => partId));
-      // Without a list, nobody knows whether there are more.
-      if (onshape.partIds.length === 0 || onshape.partIds.some((partId) => !drawn.has(partId)))
-        return notCompared("no-shape");
-      const draft = { ...now, ...sent };
-      const entry = yield* entryOf(threadId);
-      const base = yield* baseOf(threadId, entry, draft, yield* models.shapesOf(threadId, source));
-      // Its own, because the live rebuild and a milestone write to theirs at any time.
-      const modelPath = `${entry.modelPath}.sent`;
-      yield* judgeBase(threadId, modelPath, base);
-      if (base.comparison?.result !== "same") return notCompared("not-built-here");
-      const { threadId: _, ...request } = toBuild(threadId, modelPath, base.request, draft);
-      const built = yield* builder.build({
-        ...request,
-        draft: threadId,
-        looks: [],
-        onshape: { path: onshapePath, asksWhere: true },
-      });
-      if (built.type === "ended")
-        return notCompared(built.reason === "out-of-time" ? "out-of-time" : "not-built-here");
-      const { comparison } = built;
-      if (comparison.result === "same") return { _tag: "same" as const };
-      return (
-        (comparison.result === "differs" && comparison.places) || notCompared("not-built-here")
-      );
-    },
-    Effect.timeoutOrElse({
-      duration: COMPARE_TIMEOUT,
-      orElse: () => Effect.succeed(notCompared("out-of-time")),
-    }),
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.catchCauseIf(
-      (cause) => !Cause.hasInterruptsOnly(cause),
-      (cause) =>
-        Effect.logWarning("Could not compare what Onshape built with the draft.", { cause }).pipe(
-          Effect.as(notCompared("not-built-here")),
-        ),
-    ),
-    // Only interruption is left, but its type still names the errors handled above.
-    Effect.orDie,
-  );
+  )(function* ({ onshape, ...input }) {
+    const { threadId } = input;
+    const found = yield* findSent(input);
+    if (found._tag !== "found") return found;
+    const { draft } = found;
+    const onshapePath = cadModelPath(path, stateDir, onshape.modelId);
+    const { parts } = yield* readModelHeader(onshapePath);
+    const drawn = new Set(parts.map(({ partId }) => partId));
+    // Without a list, nobody knows whether there are more.
+    if (onshape.partIds.length === 0 || onshape.partIds.some((partId) => !drawn.has(partId)))
+      return notCompared("no-shape");
+    const { base, modelPath, isSame } = yield* judgeSent(threadId, found);
+    if (!isSame) return notCompared("not-built-here");
+    const { threadId: _, ...request } = toBuild(threadId, modelPath, base.request, draft);
+    const built = yield* builder.build({
+      ...request,
+      draft: threadId,
+      looks: [],
+      onshape: { path: onshapePath, asksWhere: true },
+    });
+    if (built.type === "ended")
+      return notCompared(built.reason === "out-of-time" ? "out-of-time" : "not-built-here");
+    const { comparison } = built;
+    if (comparison.result === "same") return { _tag: "same" as const };
+    return (comparison.result === "differs" && comparison.places) || notCompared("not-built-here");
+  }, inTime);
 
-  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone, compareSent });
+  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone, compareSent, whyNotCompared });
 });
 
 export const layerWith = (options: LocalBuilder.LocalBuilderOptions) =>
