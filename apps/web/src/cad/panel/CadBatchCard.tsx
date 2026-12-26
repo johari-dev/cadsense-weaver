@@ -46,6 +46,7 @@ import {
   problemCauses,
   problemName,
 } from "./cadStage";
+import { type OpenEdits, OpenEditNote } from "./openEdits";
 import { differs, ShapeAgrees, ShapeDifference, useLargestPlace } from "./CadShapeCheck";
 import { CadSyncButton, type SyncQuestion } from "./CadSyncButton";
 import { OpenOnshapeButton, OpenTabInOnshape } from "./OpenOnshapeButton";
@@ -62,6 +63,8 @@ interface BatchCardProps {
   readonly actions: CadActions;
   readonly onDismiss: () => void;
   readonly onAskBeforeSync: (question: SyncQuestion) => void;
+  /** What is typed in the part beside this card. */
+  readonly openEdits?: OpenEdits;
   /** Discards the batch as the user confirmed it, and then asks where else the part should go if wanted. */
   readonly onDiscard: (asked: CadBatch, asksForLink: boolean) => Promise<void>;
   /** There are edits to the working files that are not in the draft. */
@@ -313,6 +316,7 @@ function Card(props: {
           </p>
         ) : null}
         {props.children}
+        {"mergedInto" in batch.state && batch.agreed ? <SendNotes {...batch.agreed} /> : null}
       </div>
       {props.buttons ? (
         <div className="flex flex-wrap items-center gap-1.5">{props.buttons}</div>
@@ -775,9 +779,10 @@ function WhyItWaits({
       case "placed-part":
         return gt`This waits for you because a new part may look different in Onshape.`;
       case "look":
-        return gt`This waits for you because a name or a color found no part.`;
+        return gt`Weaver could not verify all the names and colors.`;
       case "other-tabs":
-        return gt`This waits for you because it also changes other tabs, which Weaver does not show.`;
+        // AlsoChanges names the affected tabs and the problem below.
+        return null;
       case "branch":
         return gt`This waits for you because somebody else may have worked on the temporary branch.`;
       case "earlier-merge":
@@ -838,6 +843,7 @@ function ReadyToMerge(
         props.assemblies?.lostParts.length ||
         props.assemblies?.isComplete === false ||
         props.alsoChanges?.notChecked.length ||
+        props.alsoChanges?.warnings?.length ||
         props.placed?.maybeDifferent.length ||
         props.placed?.changedSinceSync.length ||
         props.placed?.held?.moved.length ||
@@ -1091,7 +1097,7 @@ function useListed() {
 }
 
 /** The other Part Studios that change with the merge, because they use the same Variable Studio. */
-function AlsoChanges({ partStudios, notChecked }: CadOtherTabs) {
+function AlsoChanges({ partStudios, notChecked, warnings = [], assemblies = [] }: CadOtherTabs) {
   const gt = useGT();
   const listed = useListed();
   return (
@@ -1099,8 +1105,15 @@ function AlsoChanges({ partStudios, notChecked }: CadOtherTabs) {
       <span className="font-medium text-foreground">
         {gt`Also changes ${{ names: listed(partStudios) }}.`}
       </span>{" "}
-      <T>That caused no new errors there, but Weaver does not show it.</T>
+      {warnings.length ? (
+        <span className="text-warning-foreground">{gt`New warnings in ${{ names: listed(warnings) }}.`}</span>
+      ) : (
+        <T>That caused no new errors there, but Weaver does not show it.</T>
+      )}
       {notChecked.length === 0 ? null : <> {gt`Not checked: ${{ names: listed(notChecked) }}.`}</>}
+      {assemblies.length ? (
+        <> {gt`Weaver did not check ${{ names: listed(assemblies) }} in detail.`}</>
+      ) : null}
     </p>
   );
 }
@@ -1161,6 +1174,8 @@ function MergeButton(
   const gt = useGT();
   /** The batch as it was when the question was asked, which is what the user answers for. */
   const [asked, setAsked] = useState(batch);
+  /** Something was saved after the click, which can be known before the draft that has it is here. */
+  const [isOutdated, setOutdated] = useState(false);
   const [open, setOpen] = useState(false);
   const { operations, variableChanges = [], partLooks: wanted = [] } = batch.plan;
   const { missing = [] } = (batch.state._tag === "ready-to-merge" && batch.state.looks) || {};
@@ -1202,15 +1217,29 @@ function MergeButton(
         size="xs"
         variant={isAnotherShape ? "outline" : "default"}
         disabled={!props.canMerge || actions.pending !== null}
-        onClick={() => {
-          if (isAnswered) return void actions.merge(batch);
-          setAsked(batch);
-          setOpen(true);
+        onClick={(event) => {
+          const ask = (isOutdated: boolean) => {
+            setAsked(batch);
+            setOutdated(isOutdated);
+            setOpen(true);
+          };
+          const goOn = () => (isAnswered ? void actions.merge(batch) : ask(false));
+          if (draft === null || props.openEdits === undefined) return goOn();
+          // A size can still be on its way from the field that this click has left. It is not in what was checked, so
+          // the user hears of it before the merge.
+          void props.openEdits
+            .settle(draft.revision, event.currentTarget.ownerDocument)
+            .then((revision) => {
+              if (revision === null) return;
+              if (revision === draft.revision) goOn();
+              else ask(true);
+            });
         }}
       >
         <GitMergeIcon aria-hidden />
         {isAnotherShape ? gt`Merge anyway` : label}
       </Button>
+      {props.openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
       <CadConfirm
         open={open}
         onOpenChange={setOpen}
@@ -1221,7 +1250,7 @@ function MergeButton(
             <T>They will get the shape that Onshape built, which differs from your preview.</T>
           ) : null,
           batch.mayBeInMain ? <MayBeInMain /> : null,
-          hasNewerChanges(batch, draft) ? <NewerLeftOut /> : null,
+          isOutdated || hasNewerChanges(batch, draft) ? <NewerLeftOut /> : null,
         ]}
         confirmLabel={label}
         confirmIcon={GitMergeIcon}
@@ -1258,7 +1287,15 @@ function ResumeButton(props: BatchCardProps & { readonly label: string }) {
     <Button
       size="xs"
       disabled={actions.pending !== null}
-      onClick={() => void actions.resume(batch.plan.draftRevision, batch.plan.placed)}
+      onClick={async (event) => {
+        // An undo can still be on its way, and then this is not what the user wants to send any more.
+        const revision = await (props.openEdits?.settle(
+          draft.revision,
+          event.currentTarget.ownerDocument,
+        ) ?? draft.revision);
+        if (revision === batch.plan.draftRevision)
+          void actions.resume(batch.plan.draftRevision, batch.plan.placed);
+      }}
     >
       {props.label}
     </Button>
@@ -1749,8 +1786,8 @@ const isAllInMain = (batch: CadBatch) =>
 /** What goes in, or went in, as in the button's count. */
 function usePlanSummary() {
   const gt = useGT();
-  return ({ plan }: CadBatch) => {
-    const changes = changeCount(plan);
+  return ({ plan, agreed }: CadBatch) => {
+    const changes = changeCount(plan) - (agreed?.missingLooks?.length ?? 0);
     const parts = plan.placed?.count ?? 0;
     return [
       changes === 0
@@ -1823,13 +1860,32 @@ function GoingOn({ batch, draft, actions, notices }: BatchCardProps) {
   );
 }
 
+/** The branch check is still worth reporting if someone saved to main during the merge. */
+function SendNotes({ alsoChanges, missingLooks }: NonNullable<CadBatch["agreed"]>) {
+  const gt = useGT();
+  const listed = useListed();
+  return (
+    <>
+      {alsoChanges ? (
+        <p>{gt`Also updated ${{ names: listed(alsoChanges.partStudios) }}.`}</p>
+      ) : null}
+      {alsoChanges?.assemblies?.length ? (
+        <p>{gt`Weaver did not check ${{ names: listed(alsoChanges.assemblies) }} in detail.`}</p>
+      ) : null}
+      {missingLooks?.length ? (
+        <p className="text-warning-foreground">{gt`Skipped names or colors for ${{ names: listed(missingLooks) }}.`}</p>
+      ) : null}
+    </>
+  );
+}
+
 /** Where one click has brought it, and what it passed over on the way. */
 function InMain(props: BatchCardProps) {
   const { batch, draft, notices } = props;
   const gt = useGT();
   const summary = usePlanSummary()(batch);
   const { documentId, workspaceId, elementId } = batch.plan.placed?.on ?? batch.plan.source;
-  const stillFailing = batch.agreed?.stillFailing ?? 0;
+  const { stillFailing = 0 } = batch.agreed ?? {};
   return (
     <Card
       tone="success"
@@ -1853,7 +1909,7 @@ function InMain(props: BatchCardProps) {
         </>
       }
     >
-      <p className="font-medium text-foreground">{summary}</p>
+      {summary ? <p className="font-medium text-foreground">{summary}</p> : null}
       {batch.agreed?.isShapeUnsure ? (
         <p>
           <T>
@@ -2023,7 +2079,9 @@ export function CadBatchCard(props: BatchCardProps) {
           buttons={<AfterMergeButtons {...props} />}
         >
           <p>
-            {isMixedMerge(batch) ? (
+            {batch.agreed?.alsoChanges ? (
+              <T>Your changes caused no new errors in this Part Studio.</T>
+            ) : isMixedMerge(batch) ? (
               <T>
                 There are no new errors in this Part Studio after the merge. Other tabs were not
                 checked.

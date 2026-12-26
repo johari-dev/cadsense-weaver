@@ -2545,8 +2545,7 @@
   "9eb2967f4680b7f4": "This waits for you because a feature has a problem.",
   "c90b292e33268213": "This waits for you because something else in the assembly changed.",
   "88b830a73c704a40": "This waits for you because a new part may look different in Onshape.",
-  "f184884dca4a9698": "This waits for you because a name or a color found no part.",
-  "8a73d062c30c28bd": "This waits for you because it also changes other tabs, which Weaver does not show.",
+  "125f735e8d42100d": "Weaver could not verify all the names and colors.",
   "5741fa0c068c10ab": "This waits for you because somebody else may have worked on the temporary branch.",
   "90ace12df0126b96": "This waits for you because nobody knows what became of an earlier merge.",
   "a44f8200ea6f8dfd": "This waits for you because others keep changing the document while Weaver checks.",
@@ -2604,7 +2603,9 @@
     ". A merge leaves it out."
   ],
   "8596753f9284469c": ["Also changes ", ["names"], "."],
+  "bd01f6a77b886c34": ["New warnings in ", ["names"], "."],
   "b602abfc34b8c215": ["Not checked: ", ["names"], "."],
+  "48f0b657fe0af4e5": ["Weaver did not check ", ["names"], " in detail."],
   "c43ae77689b329eb": [["assembly"], " loses a part."],
   "e992fe44772d3680": "These changes leave copies in assemblies without a part.",
   "10b3aab1494055a6": "a part without a name",
@@ -2948,6 +2949,7 @@
       }
     ]
   ],
+  "7510dc5e4c8ddc99": "Sending once the CAD is open",
   "1f7eedafdb6423d7": "Sending message",
   "25c5ce0cd564a6eb": [["option"], " On"],
   "e124560813bfaf77": [["option"], " Off"],
@@ -2977,6 +2979,8 @@
   "9054f861ada4acbf": ["Sending, ", ["sent"], " of ", ["total"]],
   "09a06c1aad2f09ef": "Sending to Onshape",
   "2a10d75ff2e63d92": "Send to Onshape and merge",
+  "7f5e6f6a1148e0cd": ["Also updated ", ["names"], "."],
+  "fdae19521427e771": ["Skipped names or colors for ", ["names"], "."],
   "adbcb90b1ff997c2": [
     [
       "count",
@@ -4263,7 +4267,10 @@
   "f25315c0fa93b677": "Someone saved to Onshape just before the merge. Where you both changed the same thing, only one version was kept. Look it over in Onshape.",
   "e9fab2b7f815e2c4": [
     "Someone saved to Onshape just before the merge, and this may have overwritten their changes to: ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "To get something of theirs back, open Versions and history in Onshape. The entry right before your merge has the document as they left it. If your merge is there twice, look before the first one.",
@@ -4474,6 +4481,14 @@
   "be60331bb28ef2a7": "New part",
   "484c26a6d6198f32": ["In ", ["group"], "."],
   "8a87998706dbd7fd": "From another document, at a fixed version. It can only be changed there.",
+  "ffcf0a1f302836c4": ["Its sizes could not be read. ", ["reason"]],
+  "a803e169bd51feed": [["name"], " still has steps to undo. Open this part to change it."],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " has changes that are not in Onshape. Send them first to change this part here."
+  ],
+  "9073d6f8546ef5b2": "Opening",
+  "8ec70e4dfcb51478": "Open part",
   "2507cf0af260dd99": ["Open ", ["name"], " and drop your changes?"],
   "0c87aaf6fa40ce5a": "Your new part is only on this computer. It is lost with everything in it.",
   "b62c056f0808978c": [
@@ -4494,8 +4509,9 @@
     ]
   ],
   "b705a1e6ead13b86": "Its place is set in Onshape.",
-  "1f40c29145ca5402": "Opening",
-  "5e40b66f7fcd5a6d": "Open part",
+  "259b96d6c84311ec": "Reading its sizes",
+  "73a482f2b8d7ae8f": "Another part was opened in its place. Click this one again to change it.",
+  "e69b47eace7b5e2a": "Open part, to work on its faces",
   "0856e7e2cfcf77fc": ["Go to ", ["name"]],
   "efc2a6d700f1e004": ["Sync ", ["name"]],
   "f4757084a77b0221": "To keep it in the assembly, open it from the assembly's own workspace and place it again.",
@@ -4839,7 +4855,10 @@
     [
       "count",
       "plural",
-      { "one": ["Held with ", ["count"], " part"], "other": ["Held with ", ["count"], " parts"] }
+      {
+        "one": ["Held with ", ["count"], " part"],
+        "other": ["Held with ", ["count"], " parts"]
+      }
     ]
   ],
   "b817d92a79191143": "Onshape did not say whether every one of these mates works.",
@@ -4883,6 +4902,7 @@
   "26b505531753470b": "Open a Part Studio in this thread first.",
   "7706c6c8066799f4": "This part is only on this computer. It is not in Onshape yet.",
   "71044d3530edb4e1": "This part already belongs to a Part Studio in Onshape.",
+  "0a887117e35c2fd9": "This chat has a CAD by now, which stays. The link was not opened.",
   "618565bc477744cc": "The draft has changes that this would drop.",
   "e8abd55ae337cb96": "The draft changed a moment ago. Check the changes and try again.",
   "197c19b16bd8486d": "This edit is for a feature the draft no longer has.",
@@ -7875,6 +7895,12 @@
   "7617d40445b3d64c": "Use the same right panel width in every thread",
   "1774ab1bf4f8947d": "Shared panel width",
   "9d55c447b94c16b5": "Model tools",
+  "127a1409cd27494f": "The link opens beside this chat",
+  "0668e57f3fdc0c10": "An Onshape link",
+  "9f99b24cca0f3059": "Hide this. The link stays.",
+  "4a48bee4cdb7a769": "Keep it as text",
+  "2d0a65a3a914e82f": "Open beside this chat",
+  "2c9b54aa2eb84af9": "Open in a new project",
   "962ebe2c3cf5aa8c": ["Made by ", ["name"], ", which the draft deletes"],
   "7ac83c5d3de4625e": [["names"], " and ", ["count"], " more"],
   "54cc409f4767ddae": ["Delete ", ["name"], "?"],
@@ -7968,6 +7994,7 @@
   "fd456475fa59e481": ["Also available in ", ["name"]],
   "8228afa006fc1962": ["Also available in ", ["names"], " and ", ["name"]],
   "aba29e77e52bca46": "Delete",
+  "4ce1a5caa80e57fa": "This part has no features to change.",
   "069c84d48bb8efc7": "This Part Studio has no variables.",
   "6a2d7c0594301600": "This part sets its own.",
   "f0a116feca124895": "May change with your new sizes.",
@@ -8191,5 +8218,8 @@
   "ef44faa0cefa5a2c": "Updating the panel",
   "abe6076992deafa5": "This shape is on a temporary branch, so nothing can be added to it. Choose another shape first.",
   "a75ef400a26e60d9": "There is no shape to use this on yet.",
-  "52319068da5b6268": "Nothing can be added until this send is over."
+  "52319068da5b6268": "Nothing can be added until this send is over.",
+  "5ce624b5f7b1f649": "No preview of changes for this part",
+  "c35722467ff7a304": "So you see the part without your changes.",
+  "5a1fe631be0350ce": "Your changes are kept. Sending them checks them in Onshape."
 }

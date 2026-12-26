@@ -648,6 +648,64 @@ chapter("A part before the first message", async () => {
   });
 });
 
+chapter("A link in a chat", async () => {
+  /** Into the message box, as one paste. The machine's own clipboard is not touched. */
+  const pasteInMessage = async (text: string) => {
+    const box = running.page.getByTestId("composer-editor");
+    await box.click();
+    await box.evaluate((element, pasted) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      const event = { clipboardData, bubbles: true, cancelable: true };
+      element.dispatchEvent(new ClipboardEvent("paste", event));
+    }, text);
+  };
+  /** Above the message box, and not in the panel. */
+  const offer = (name: string) => running.page.getByRole("button", { name, exact: true });
+  const beside = () => offer("Open beside this chat");
+  const inProject = () => offer("Open in a new project");
+  await step("Pasted into an empty chat and sent at once, the agent has the part", async (page) => {
+    onshape.fake.clearInterference();
+    onshape.sitDown("ada");
+    removeBranches(onshape.fake);
+    await openThread("Before the link");
+    await page.evaluate(() => void (location.hash = "#/"));
+    await page.getByRole("heading", { name: /^What should we work on/ }).waitFor();
+    await pasteInMessage(Onshape.PART_STUDIO_LINK);
+    await page.getByText("The link opens beside this chat").waitFor();
+    await page.keyboard.type(" Set #width to 93 mm");
+    await page.keyboard.press("Enter");
+    await until("the thread", () => page.evaluate(() => !location.hash.startsWith("#/draft/")));
+    await untilWidth(page, 93);
+    await agentSaid(page, "I set #width to 93 mm");
+    await panel().getByRole("button", { name: "1 change" }).waitFor();
+  });
+  await step("With a CAD, the chat offers only a new project, and keeps its own", async (page) => {
+    await pasteInMessage(Onshape.SHARED_LINK);
+    await inProject().waitFor();
+    const isOffered = await beside().count();
+    await inProject().click();
+    // The project of that document is there already, and gets another chat.
+    await page.locator('section[aria-label="CAD: Shared bracket"]').waitFor();
+    await page.goBack();
+    await panel().getByRole("button", { name: "1 change" }).waitFor();
+    const message = await page.getByTestId("composer-editor").innerText();
+    await page.keyboard.press("Escape");
+    return [
+      check("Offers to open beside it", isOffered, 0),
+      check("The message", message.trim(), Onshape.SHARED_LINK),
+    ];
+  });
+  await step("A chat with messages opens it beside when asked to", async (page) => {
+    await showThread("Before the link");
+    await pasteInMessage(Onshape.SHARED_LINK);
+    await inProject().waitFor();
+    await beside().click();
+    await page.locator('section[aria-label="CAD: Shared bracket"]').waitFor();
+    await inProject().waitFor({ state: "detached" });
+  });
+});
+
 chapter("Two threads", async () => {
   await step("The first thread has a picked face", async (page) => {
     await openBracket("First thread");
@@ -2161,25 +2219,19 @@ chapter("A size that parts share", async () => {
     await change.getByText("Sizes").waitFor();
     await button("1 change").click();
   });
-  await step("Before the merge, the card says what else changes", async (page) => {
-    await panel().getByRole("button", { name: "Close", exact: true }).click();
-    await sendDraft();
-    const ready = card("Ready to merge");
-    await ready.getByText(/Also changes Side plate\./).waitFor();
-    await ready.getByText(/Not checked: Gearbox\./).waitFor();
-    await seesLiveModel(page);
-    return [check("Main's width", shared.width(), 80)];
-  });
-  await step("The question before the merge lists it", async () => {
-    await mergeOpened();
-    await dialog().getByText("#plate_width").waitFor();
-  });
-  await step("Merged", async () => {
-    await confirm("Merge 1 change");
-    await card("Merged").waitFor();
-    await until("the branch to be deleted", () => shared.fake.branches().length === 0);
-    return [check("Main's width", shared.width(), 100)];
-  });
+  await step(
+    "One click updates both parts and says which assembly still needs a look",
+    async (page) => {
+      await panel().getByRole("button", { name: "Close", exact: true }).click();
+      await sendAndMerge();
+      const done = card("In Onshape's main");
+      await done.getByText("Also updated Side plate.").waitFor();
+      await done.getByText("Weaver did not check Gearbox in detail.").waitFor();
+      await seesLiveModel(page);
+      await until("the branch to be deleted", () => shared.fake.branches().length === 0);
+      return [check("Main's width", shared.width(), 100)];
+    },
+  );
   await step("An agent sets the next one, too wide for the other part", async (page) => {
     await button("Done").click();
     await draftSize("plate_width", "200 mm");
@@ -2214,6 +2266,7 @@ chapter("The whole robot", async () => {
   const { robot } = onshape;
   const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
   const loading = () => panel().getByRole("progressbar", { name: "Loading parts" });
+  const sizes = () => panel().getByRole("region", { name: "Features and variables" });
   const row = (name: string | RegExp) => parts().getByRole("button", { name, exact: true });
   const open = async () => {
     await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
@@ -2309,9 +2362,17 @@ chapter("The whole robot", async () => {
     await row(/^Drive motor/).click();
     await sees("4 × Drive motor");
   });
-  await step("The bracket opens from the robot", async () => {
+  await step("A click on the bracket brings its sizes", async (page) => {
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
+    await sizes().waitFor();
+    await button("Variables", sizes()).click();
+    await sizes().getByLabel("#width Value").waitFor();
+    await seesRobotSource();
+    await seesLiveModel(page);
+    return [check("The list of parts", await parts().count(), 1)];
+  });
+  await step("The bracket opens from the robot", async () => {
     await button("Open part").click();
     await button("14 features").waitFor();
     await panel()
@@ -2404,6 +2465,19 @@ chapter("The whole robot", async () => {
     await seesLiveModel(page);
     await button("Back to Practice robot").click();
     await seesLiveModel(page);
+  });
+  await step("Its sizes can be changed right in the assembly", async (page) => {
+    await parts().getByRole("searchbox").fill("bracket");
+    await row("Bracket <1>").click();
+    await button("Variables", sizes()).click();
+    const field = sizes().getByLabel("#width Value");
+    await field.fill("94 mm");
+    await field.press("Enter");
+    await untilDraft("width", 94);
+    await seesLiveModel(page);
+    await button(/^Undo/, sizes()).click();
+    await untilDraft("width", 90);
+    return [check("Changes", await panel().getByRole("img", { name: "1 change" }).count(), 1)];
   });
   await step("Asking about a part puts it in the chat box", async () => {
     await parts().getByRole("searchbox").fill("arm plate");
@@ -2686,6 +2760,22 @@ chapter("A new part for the robot", async () => {
     await seesLocalShape(page);
     await sendMessage("Name the part Gusset, color #6b7075");
     await agentSaid(page, /^The part is "Gusset"; .*#6b7075; .* mm along X, Y, Z, from .*\.$/);
+    // The agent knows the part without asking, and the user sees only their own words.
+    await sendMessage("What were you told?");
+    await agentSaid(
+      page,
+      new RegExp(`^The app told me: .*revision \\d+, ${NEW_FEATURES} features`),
+    );
+    // When its context is shortened, it hears again what the user wrote: at once, and with the next message.
+    await sendMessage("Keep 12 mm free at the edge. Shorten your context, then look at the part");
+    await agentSaid(
+      page,
+      /^Weaver reminded me: [^]*Build written-bracket\.json[^]*Keep 12 mm free/,
+    );
+    await sendMessage("Now, what were you told?");
+    await agentSaid(page, /^The app told me: [^]*Keep 12 mm free[^]*revision \d+/);
+    await page.getByText("Now, what were you told?", { exact: true }).waitFor();
+    await page.getByText("What were you told?", { exact: true }).waitFor();
     // The user has another name for it, and the color stays.
     await button(`${NEW_FEATURES + 1} changes`).click();
     await button("Rename Gusset").click();

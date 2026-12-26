@@ -14,6 +14,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
@@ -40,6 +41,7 @@ import { useQuietThreadShellSelector } from "../../state/entities";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { endLink, type OpeningLink, stopLink, takeLink, useOpeningLink } from "../chatLinks";
 import { valueChanges } from "../edit/sharedSizes";
 import { NO_MODEL } from "../edit/useBatchChecks";
 import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
@@ -92,7 +94,13 @@ import {
 } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type OpenEdits, OpenEditNote, useOpenEdits } from "./openEdits";
-import { type CadActions, type SendWay, useCadActions } from "./useCadActions";
+import {
+  type CadActions,
+  type SendWay,
+  useCadActions,
+  useEndsMerge,
+  useIsMerging,
+} from "./useCadActions";
 
 interface CadPanelProps {
   readonly threadRef: ScopedThreadRef;
@@ -112,9 +120,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild(target));
   // They are only in the row of shapes, and each edit makes the server read them again.
   const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
-  const historySince =
-    useEnvironmentQuery(localCopy.data?.copy ? cadEnvironment.draft(target) : null).data
-      ?.historySince ?? null;
+  const draft =
+    useEnvironmentQuery(localCopy.data?.copy ? cadEnvironment.draft(target) : null).data ?? null;
+  const historySince = draft?.historySince ?? null;
   const pieces = useEnvironmentQuery(
     assembly === null ? null : cadEnvironment.assemblyPieces(target),
   ).data;
@@ -127,7 +135,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const milestonesQuery = useEnvironmentQuery(
     rebuildQuery.data === null ? null : cadEnvironment.milestones(target),
   );
-  const [isMerging, setMerging] = useState(false);
+  useEndsMerge(threadRef, batchQuery.isSuccess ? batchQuery.data : undefined);
+  const isMerging = useIsMerging(threadRef);
   /** The shape the user picked, and the branch there was then. */
   const [picked, setPicked] = useState<{
     readonly threadKey: string;
@@ -294,6 +303,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           copy={copy}
           syncing={syncing}
           link={link}
+          openEdits={openEdits}
+          onStay={() => robotOrPart.keep({ view: "robot" })}
           onShowPart={() => choose("part")}
         />
       );
@@ -448,6 +459,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           }
           onLookAt={lookAt}
           isMerging={isMerging}
+          // Also one that was put away: that takes nothing back from Onshape.
+          // Until the draft is there, nobody knows whether a merged one was read into it.
+          isSent={
+            batch !== null &&
+            batch.plan.draftRevision >= copy.draftRevision &&
+            (draft === null || shownBatch(batch, draft, null) !== null)
+          }
           milestonesProblem={
             milestonesQuery.error === null ? null : (
               <div className="flex flex-wrap items-center gap-2 px-1">
@@ -504,7 +522,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onScreen={visibleShape}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? showShape : null}
-            onMerging={setMerging}
             newOnRobot={
               assembly !== null && newOnRobot > 0 && canSendWith(copy, assembly) ? placing : null
             }
@@ -661,7 +678,43 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
   };
   const gt = useGT();
   const messages = useMessages();
-  const newPart = <NewPart actions={actions} syncing={props.syncing} onStart={stopGoingOn} />;
+  const fromChat = useOpeningLink(props.threadRef);
+  /** Pasted into the chat, and not begun with yet. */
+  const waiting = fromChat?.stop === null ? fromChat : null;
+  const isBusy = props.syncing || actions.pending !== null;
+  // Into the field, so that whatever is said about it is said of what stands there.
+  if (waiting !== null && !isBusy && url !== waiting.url) setUrl(waiting.url);
+  const isDue = session.data?._tag === "signed-in" && !isBusy && url === waiting?.url;
+  // Goes on when this form is gone, because an assembly that loads is on screen already.
+  const openFromChat = async (link: OpeningLink) => {
+    if (!takeLink(props.threadRef, link, actions.stopOpening)) return;
+    const result = await actions.open(link.url, true);
+    const isStopped = isAtomCommandInterrupted(result);
+    endLink(
+      props.threadRef,
+      link,
+      result._tag === "Success" ? "open" : isStopped ? "stopped" : "failed",
+    );
+  };
+  const onFromChat = useEffectEvent((link: OpeningLink, opens: boolean) => {
+    // It is the last thing the user has asked for.
+    stopGoingOn();
+    if (opens) void openFromChat(link);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the link comes from the message box, outside this tree, and goes on once somebody has signed in
+  useEffect(() => {
+    if (waiting !== null) onFromChat(waiting, isDue);
+  }, [isDue, waiting]);
+  const newPart = (
+    <NewPart
+      actions={actions}
+      syncing={props.syncing}
+      onStart={() => {
+        stopGoingOn();
+        stopLink(props.threadRef);
+      }}
+    />
+  );
   if (session.data === null) {
     return session.error === null ? (
       <Centered title={gt`Loading`} />
@@ -680,8 +733,14 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
     case "signed-out":
       return (
         <Centered
-          title={gt`Sign in to open a Part Studio`}
-          text={gt`You sign in on Onshape's own page, in a separate browser profile that agents cannot open.`}
+          title={
+            waiting === null ? gt`Sign in to open a Part Studio` : gt`Sign in to Onshape to open it`
+          }
+          text={
+            waiting === null
+              ? gt`You sign in on Onshape's own page, in a separate browser profile that agents cannot open.`
+              : gt`On Onshape's own page. Agents cannot get into that window. Then it goes on by itself.`
+          }
         >
           <SignInButton />
           {newPart}
@@ -761,7 +820,15 @@ function ImportForm(props: {
       </form>
       <ActionFailure id={errorId} actions={actions} onSwitchAccount={props.onSwitchAccount} />
       {actions.pending === "import" ? (
-        <Button size="xs" variant="outline" onClick={actions.stopOpening}>
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            // Also when it has just come: nothing that waits for it may go on after this.
+            stopLink(props.threadRef);
+            actions.stopOpening();
+          }}
+        >
           <T>Cancel</T>
         </Button>
       ) : null}
@@ -811,7 +878,6 @@ function OpenedPartStudio(props: {
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (isHeld: boolean) => void;
   readonly openEdits: OpenEdits;
-  readonly onMerging: (isMerging: boolean) => void;
   /** The new parts on the robot, to send with this part. Null without any that can go together with it. */
   readonly newOnRobot: CadPlacing | null;
   /** The robot the part is open beside, null without one or while it is not known. */
@@ -861,13 +927,7 @@ function OpenedPartStudio(props: {
   /** Which names were not saved. The list can close with their fields in it, also when a batch takes its place. */
   const [lostNames, setLostNames] = useState<ReadonlyArray<string>>([]);
   const askBeforeSync = (question: SyncQuestion) => setAsked({ question, isOpen: true });
-  const { onMerging } = props;
-  const isMerging = actions.pending === "merge";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the row of shapes is beside the model and must not change the draft under a merge, whose state comes from the server only later
-  useEffect(() => {
-    onMerging(isMerging);
-    return () => onMerging(false);
-  }, [isMerging, onMerging]);
+  const isMerging = useIsMerging(threadRef);
   const isGone = (props.milestone !== null || props.isFlipped) && phase === "empty";
   const reportGone = useEffectEvent(props.onGone);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the store learns that the server no longer has the shape, when it asks for the file
@@ -1094,6 +1154,7 @@ function OpenedPartStudio(props: {
         }
         onDismiss={() => setDismissed(dismissalOf(batch))}
         onAskBeforeSync={askBeforeSync}
+        openEdits={openEdits}
       />
     );
 
@@ -1178,6 +1239,7 @@ function OpenedPartStudio(props: {
           onShowNow={props.onShowNow}
           updateDraft={openEdits.updateDraft}
           onTyping={openEdits.startTyping}
+          runEdit={openEdits.runEdit}
         />
       )}
       {viewer !== null && draft !== null && toolbar && measuring ? (

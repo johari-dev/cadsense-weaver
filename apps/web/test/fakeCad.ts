@@ -282,6 +282,11 @@ export interface CadWorld {
   readonly bought: ReadonlyArray<CadBoughtPart> | null;
   /** The list of them cannot be read, or not any more. */
   readonly isPlacingUnreadable: boolean;
+  /**
+   * The thread whose last send cannot be read. Only that one: the app still listens for the threads of earlier
+   * tests, and an error would end that for good.
+   */
+  readonly batchUnreadableIn: ThreadId | null;
 }
 
 interface PlacingEdits {
@@ -370,6 +375,7 @@ const EMPTY: CadWorld = {
   placing: null,
   bought: null,
   isPlacingUnreadable: false,
+  batchUnreadableIn: null,
 };
 // Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
 const world = Effect.runSync(SubscriptionRef.make(EMPTY));
@@ -387,6 +393,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let placingEdits = 0;
   let placingAnswers = Promise.resolve();
   let draftAnswers = Promise.resolve();
+  let importAnswers = Promise.resolve();
+  let mergeAnswers = Promise.resolve();
+  let versionAnswers = Promise.resolve();
+  const importsLeft: Array<string> = [];
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
   const pick = <A>(select: (state: CadWorld) => A) =>
@@ -633,7 +643,16 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
             }));
       }),
     ),
-    answerRpc(CAD_WS_METHODS.subscribeBatch, () => pick(({ batch }) => batch)),
+    answerRpc(CAD_WS_METHODS.subscribeBatch, ({ threadId }: CadThreadInput) =>
+      pick((state) => state).pipe(
+        Stream.mapEffect(({ batch, batchUnreadableIn }) =>
+          batchUnreadableIn === threadId
+            ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
+            : Effect.succeed(batch),
+        ),
+        Stream.changes,
+      ),
+    ),
     answerRpc(CAD_WS_METHODS.subscribeLocalRebuild, () =>
       // All tests share the world, and one without rebuilds must not end what another thread still follows.
       Stream.unwrap(
@@ -651,7 +670,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     ),
     answerRpc(CAD_WS_METHODS.readHistory, () => Effect.sync(() => versions.toReversed())),
     answerRpc(CAD_WS_METHODS.readDraftVersion, ({ revision }: CadReadDraftVersionInput) =>
-      Effect.sync(() => versions.find((version) => version.revision === revision)).pipe(
+      Effect.promise(() => versionAnswers).pipe(
+        Effect.map(() => versions.find((version) => version.revision === revision)),
         Effect.filterOrFail(
           (version) => version !== undefined,
           () => new CadRequestError({ reason: "unknown-version" }),
@@ -660,10 +680,12 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     ),
     answerRpc(
       CAD_WS_METHODS.updateDraft,
-      ({ revision, operations, partLooks }: CadUpdateDraftInput) =>
+      ({ revision, operations, partLooks, variableChanges }: CadUpdateDraftInput) =>
         Effect.gen(function* () {
           const { draft } = yield* SubscriptionRef.get(world);
           if (draft?.revision !== revision || refusesSaves) {
+            const until = savesAnswered;
+            if (until !== null) yield* Effect.promise(() => until);
             return yield* new CadRequestError({ reason: "draft-changed" });
           }
           const workingFeatures = applyOperations(draft.workingFeatures, operations);
@@ -677,6 +699,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
             workingFeatures,
             operations: draftOperations(draft.baseFeatures, workingFeatures),
             ...(looks && { partLooks: looks }),
+            ...(variableChanges && { variableChanges }),
           };
           if (versions.length === 0) versions.push(versionOf(draft, null));
           versions.push(versionOf(next, revision));
@@ -761,7 +784,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         }),
     ),
     answerRpc(CAD_WS_METHODS.importPartStudio, (input: CadImportInput) =>
-      work({ method: "import", input }, Effect.void),
+      work(
+        { method: "import", input },
+        Effect.promise(() => importAnswers),
+      ).pipe(Effect.onInterrupt(() => Effect.sync(() => void importsLeft.push(input.url)))),
     ),
     answerRpc(CAD_WS_METHODS.startPart, (input: CadStartPartInput) =>
       work({ method: "startPart", input }, Effect.void),
@@ -798,7 +824,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       ),
     ),
     answerRpc(CAD_WS_METHODS.merge, (input: CadMergeInput) =>
-      work({ method: "merge", input }, currentBatch),
+      Effect.andThen(
+        Effect.promise(() => mergeAnswers),
+        work({ method: "merge", input }, currentBatch),
+      ),
     ),
     answerRpc(CAD_WS_METHODS.checkMerge, (input: CadBatchInput) =>
       work({ method: "checkMerge", input }, currentBatch),
@@ -849,6 +878,20 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     placingEdits: () => placingEdits,
     /** Edits of the placed parts get their answers only once `until` is over. */
     /** The draft is on its way for so long, while the rest is there. */
+    /** Earlier versions of the draft are on their way for so long. */
+    holdVersions: (until: Promise<void>) => {
+      versionAnswers = until;
+    },
+    /** Merges are on their way for so long. */
+    holdMerges: (until: Promise<void>) => {
+      mergeAnswers = until;
+    },
+    /** Parts are on their way for so long. */
+    holdImports: (until: Promise<void>) => {
+      importAnswers = until;
+    },
+    /** The links of those that nobody waited for any more. */
+    importsLeft,
     holdDrafts: (until: Promise<void>) => {
       draftAnswers = until;
     },

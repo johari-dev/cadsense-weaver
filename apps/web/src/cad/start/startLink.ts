@@ -26,6 +26,15 @@ export const asOnshapeLink = (text: string) => {
     : null;
 };
 
+/** The links to Onshape documents in a longer text, without what stands around them in a sentence. */
+export const onshapeLinksIn = (text: string) =>
+  /onshape\.com\//i.test(text)
+    ? text.split(/[\s<>"'`()[\]]+/).flatMap((word) => {
+        const link = word.slice(Math.max(0, word.search(/https?:\/\//i)));
+        return asOnshapeLink(link.replace(/[.,;:!?]+$/, "")) ?? [];
+      })
+    : [];
+
 /** Opens a link on the first screen, from anywhere else in the app. */
 export function useOpenStartLink() {
   const router = useRouter();

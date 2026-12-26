@@ -78,6 +78,8 @@ export function CadShapeRow(props: {
   readonly milestonesProblem: ReactNode;
   /** The user has pressed Merge, and the batch does not say so yet. */
   readonly isMerging: boolean;
+  /** All changes went to Onshape, or are on the way, and are not merged and read into the part yet. */
+  readonly isSent: boolean;
   readonly shapes: ReadonlyArray<CadModelSource>;
   readonly shown: CadShape;
   readonly seen: Seen;
@@ -85,7 +87,7 @@ export function CadShapeRow(props: {
 }) {
   const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes, shown } = props;
   const gt = useGT();
-  const news = useLocalNews(copy, rebuild, shapes, shown, props.seen);
+  const news = useLocalNews(copy, batch, rebuild, shapes, shown, props.seen);
   const milestoneName = useMilestoneName();
   const [folded, setFolded] = useShapesFolded();
   /** Milestones whose saved previews leave features out. */
@@ -219,10 +221,13 @@ export function CadShapeRow(props: {
   // A merge that is under way says nothing about whether the two agree.
   const isReady = batch?.state._tag === "ready-to-merge";
   const isAnother = isReady && differs(batch.state.shape);
-  const isIncomplete = rebuild.result !== null && rebuild.result.stop !== null;
+  const isWithoutPreview = rebuild.result?.originalStop !== undefined;
+  const isIncomplete = rebuild.result !== null && rebuild.result.stop !== null && !isWithoutPreview;
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
-  const shownNews = !isDraftShown || (isOpen && !folded) ? null : news;
+  // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
+  const isOnshapesTurn = isWithoutPreview && props.isSent;
+  const shownNews = !isDraftShown || isOnshapesTurn || (isOpen && !folded) ? null : news;
   // Warnings, forms and comparisons need their own space below the model.
   const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
   /** The buttons beside the shapes stand level with their words, which are the first line of the card. */
@@ -562,6 +567,7 @@ interface LocalNews {
 /** What the user must know about the draft on this computer that no picture says. */
 function useLocalNews(
   copy: LocalCopy,
+  batch: CadBatch | null,
   { result }: CadLocalRebuild,
   shapes: ReadonlyArray<CadModelSource>,
   shown: CadShape,
@@ -570,6 +576,36 @@ function useLocalNews(
   const gt = useGT();
   const messages = useMessages();
   if (copy.operationCount === 0) return null;
+  // No change to such a part can be shown here. So it is said once, and stays as it is while more are made.
+  const originalStop = result?.originalStop;
+  if (originalStop !== undefined) {
+    const { stop } = result!;
+    // Its text ends with why the original has no shape. An older draft's can be gone by now.
+    // One that was not compared was built to its end, so only the original has a stop.
+    const isDraftsOwn =
+      stop !== null &&
+      stop.reason !== "not-compared" &&
+      result!.draftRevision === copy.draftRevision &&
+      (stop.featureId !== originalStop.featureId || stop.reason !== originalStop.reason);
+    return {
+      title: gt`No preview of changes for this part`,
+      text: [
+        isDraftsOwn
+          ? stopText(stop, messages)
+          : originalStop.unbuildable === undefined
+            ? originalStop.message
+            : gt`Weaver cannot build “${{ name: originalStop.unbuildable }}” on this computer yet.`,
+        shown === "synced" && seen?.shape === "synced" && seen.isCurrent
+          ? gt`So you see the part without your changes.`
+          : null,
+        // What becomes of them beside a batch is for its card to say.
+        batch === null ? gt`Your changes are kept. Sending them checks them in Onshape.` : null,
+      ]
+        .filter((each) => each !== null)
+        .join(" "),
+      isProblem: false,
+    };
+  }
   if (result === null || (result.modelId === null && result.draftRevision !== copy.draftRevision)) {
     return { title: gt`Building the shape with your changes`, text: null, isProblem: false };
   }

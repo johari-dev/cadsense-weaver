@@ -22,6 +22,7 @@ import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
+import { stopLink } from "../chatLinks";
 import { usePanelKeys } from "../panelKeys";
 import {
   CAMERA_MOVED_BY_USER,
@@ -52,24 +53,26 @@ import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadOpenAnother } from "./CadOpenAnother";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
-import { hasBranches, isOfOtherPart, mayHaveLanded } from "./cadStage";
+import { hasBranches, isFromSameBase, isOfOtherPart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
+import { isOpenHere, linkOf, PartSizes, useLoadPicked } from "./CadPartInRobot";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { canSendWith, isOfRobot, needsLinkFor, RobotSend } from "./CadRobotSend";
 import type { InUse } from "./followAgent";
 import type { LinkQuestion } from "./linkQuestion";
+import type { OpenEdits } from "./openEdits";
 import { DriveTool, useDrivePanel } from "./CadDrivePanel";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
 import { noteRobotView, robotViewOf } from "./robotOrPart";
-import { countParts, noteOf, pickedPart, shapelessParts } from "./robotRows";
+import { countParts, noteOf, pickedPart, shapelessParts, studioOf } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { OtherAccount } from "./OtherAccount";
 import { SignInButton } from "./SignInButton";
 import { type CadModelFailure, type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
-import { type CadActions, useCadActions } from "./useCadActions";
+import { type CadActions, useCadActions, useIsMerging } from "./useCadActions";
 
 const SHOWN = { _tag: "assembly" } as const;
 const NO_ROBOT = "none";
@@ -97,6 +100,9 @@ export function CadRobot(props: {
   /** Whether that part is being read from Onshape. */
   readonly syncing: boolean;
   readonly link: LinkQuestion;
+  readonly openEdits: OpenEdits;
+  /** Keeps the assembly on screen, also once a part is open beside it. */
+  readonly onStay: () => void;
   readonly onShowPart: () => void;
 }) {
   const { threadRef, status, copy, onShowPart } = props;
@@ -149,6 +155,8 @@ export function CadRobot(props: {
             copy={copy}
             syncing={props.syncing}
             link={props.link}
+            openEdits={props.openEdits}
+            onStay={props.onStay}
             onShowPart={onShowPart}
           />
         )}
@@ -157,9 +165,10 @@ export function CadRobot(props: {
   );
 }
 
-// Keep both the list and its toggle out of the way of a full-width send card.
+// Keep both the list and its toggle out of the way of a full-width send card. A part's sizes share the room with it.
 // The header and canvas share the outer container, including the tool rail.
-const PARTS_VISIBILITY = "@max-[46rem]/model:group-has-[[data-robot-send]_section]/model:hidden";
+const PARTS_VISIBILITY =
+  "@max-[46rem]/model:group-has-[[data-robot-send]_section:not([data-part-sizes]_*)]/model:hidden";
 const IN_USE = "[data-cad-in-use]";
 
 /** Everything that floats over the robot. */
@@ -177,6 +186,9 @@ function OpenedRobot(props: {
   /** Whether that part is being read from Onshape. */
   readonly syncing: boolean;
   readonly link: LinkQuestion;
+  readonly openEdits: OpenEdits;
+  /** Keeps the assembly on screen, also once a part is open beside it. */
+  readonly onStay: () => void;
   readonly onShowPart: () => void;
 }) {
   const { status, assembly, phase, viewer, isListCurrent, copy, onShowPart } = props;
@@ -200,6 +212,8 @@ function OpenedRobot(props: {
   /** The ids of the parts that are lit up. */
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
   const [clicked, setClicked] = useState<ClickedPart | null>(null);
+  const [clicks, setClicks] = useState(0);
+  const isMerging = useIsMerging(props.threadRef);
   /** Else parts on screen can turn out to have another size, so nothing may go by them. */
   const isConfirmed = status.robot?.isUnconfirmed !== true;
   const [wantsToMeasure, setMeasuring] = useState(false);
@@ -433,10 +447,68 @@ function OpenedRobot(props: {
     }
     return true;
   });
+  const picked = pickedPart(assembly, lit);
+  const studio = picked && studioOf(assembly, picked.piece);
+  const isPickedOpen = isOpenHere(copy, studio);
+  /** Something of the open part would be lost or left behind if another one took its place. */
+  const holdsOpenPart =
+    copy !== null &&
+    (copy.onshape === null || copy.operationCount > 0 || copy.workingFilesProblem !== null);
+  /** Something of the last send is still to be done, or to be decided, with the part it is of. */
+  const isSending =
+    batch !== null &&
+    batch.state._tag !== "discarded" &&
+    (isMerging ||
+      Boolean(batch.finishing) ||
+      !(
+        batch.state._tag === "merged" ||
+        (["merged-broken", "merged-unverified"].includes(batch.state._tag) && !hasBranches(batch))
+      ) ||
+      (copy?.onshape != null && isFromSameBase(batch, copy.onshape.source)));
+  const canLoad =
+    session?._tag === "signed-in" &&
+    !holdsOpenPart &&
+    batchQuery.isSuccess &&
+    !isSending &&
+    newParts.isKnown &&
+    // Copies of the open part, which are drawn from its draft.
+    !newParts.parts.some(({ part }) => part._tag === "draft");
+  /** The click that brought this part here. Without another one it is not brought back, or two windows would go on for ever. */
+  const click = studio && `${clicks} ${linkOf(studio)}`;
+  const [servedClick, setServedClick] = useState<string | null>(null);
+  if (isPickedOpen && servedClick !== click) setServedClick(click);
+  const isReplaced = click !== null && !isPickedOpen && servedClick === click;
+  /**
+   * The click whose part the user then asked to open. A read for it could still start when that is done and not
+   * yet known here, and would keep them at the assembly.
+   */
+  const [openedClick, setOpenedClick] = useState<string | null>(null);
+  const wantsSizes = !isPickedOpen && !isReplaced && openedClick !== click;
+  const loading = useLoadPicked(props.threadRef, {
+    url: studio !== null && wantsSizes && canLoad ? linkOf(studio) : null,
+    openUrl: copy?.onshape ? linkOf(copy.onshape.source) : null,
+    draft: copy?.draftRevision ?? null,
+    placing: newParts.placing,
+    onStart: props.onStay,
+  });
+  /** The part whose sizes the user has closed, which come back with the next one. */
+  const [closedFor, setClosedFor] = useState<string | null>(null);
+  if (closedFor !== null && closedFor !== studio?.elementId) setClosedFor(null);
+  const showsSizes = isPickedOpen && closedFor === null;
+  const [sizesHost, setSizesHost] = useState<HTMLElement | null>(null);
+  const [wordsPlace, setWordsPlace] = useState<HTMLElement | null>(null);
+  const openSizes = (isOpen: boolean) => setClosedFor(isOpen ? null : (studio?.elementId ?? null));
   usePanelKeys({
-    undo: () => void newParts.step("undo"),
-    redo: () => void newParts.step("redo"),
+    // With a part's sizes open, they are of that part.
+    undo: () => {
+      if (!showsSizes) void newParts.step("undo");
+    },
+    redo: () => {
+      if (!showsSizes) void newParts.step("redo");
+    },
     escape: () => {
+      // An open row of the sizes closes first, and then the part is let go of.
+      if (sizesHost?.querySelector('[data-feature][aria-expanded="true"]')) return false;
       if (isHolding) setHolding(null);
       else if (hasPick) letGo();
       // Without a robot it only waits to go on.
@@ -459,6 +531,7 @@ function OpenedRobot(props: {
     const stop = viewer.onSelect((pick) => {
       // The viewer has lit up what was clicked already.
       if (takeHold(pick === null ? [] : [pick.partId], "model")) return showLit();
+      setClicks((count) => count + 1);
       setPickedBoughtId(null);
       setSelected(pick === null ? [] : [pick.partId]);
       setClicked(pick && { ids: [pick.partId] });
@@ -526,7 +599,6 @@ function OpenedRobot(props: {
     if (clicked && "newParts" in clicked) setClicked(null);
     setListOpen(false);
   };
-  const picked = pickedPart(assembly, lit);
   /** Parts that were taken back, or sent, and are in the robot's file until it is made anew. */
   const isGoneDrawn = drawnNew.length < drawn.size;
   // The robot from before stays for as long as the next one loads, with the new parts it had then. One that is
@@ -567,6 +639,7 @@ function OpenedRobot(props: {
           <T>Click one or two faces or edges. Curves are approximate.</T>
         </p>
       ) : null}
+      <div ref={setWordsPlace} className="contents" />
       {picked === null ? null : (
         <PickedPartCard
           threadRef={props.threadRef}
@@ -576,7 +649,14 @@ function OpenedRobot(props: {
           copy={copy}
           actions={actions}
           isSignedIn={session?._tag !== "signed-out"}
-          onOpen={(url, name) => void opening.open(url, name)}
+          loading={loading}
+          isReplaced={isReplaced}
+          // Of another part, which has to go first.
+          waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}
+          onOpen={(url, name) => {
+            setOpenedClick(click);
+            void opening.open(url, name);
+          }}
           onShowPart={onShowPart}
           onPoint={setPointed}
         />
@@ -716,6 +796,19 @@ function OpenedRobot(props: {
       {move !== null && viewer !== null && !measuring ? (
         <MoveArrows key={move.id} viewer={viewer} move={move} />
       ) : null}
+      {isPickedOpen && copy !== null && studio !== null ? (
+        <PartSizes
+          threadRef={props.threadRef}
+          copy={copy}
+          studio={studio}
+          robot={assembly}
+          batch={batch}
+          openEdits={props.openEdits}
+          isMerging={isMerging}
+          card={{ isOpen: showsSizes, onOpen: openSizes, host: sizesHost }}
+          wordsPlace={wordsPlace}
+        />
+      ) : null}
       <div className="absolute inset-x-2.5 ml-(--cad-rail) top-2.5 bottom-2.5 flex items-start justify-between gap-1.5 @max-2xl:flex-col-reverse @max-2xl:justify-end">
         {isListOpen ? (
           <CadPartsList
@@ -744,6 +837,7 @@ function OpenedRobot(props: {
             }}
             onSelect={(ids) => {
               if (takeHold(ids, "list")) return;
+              setClicks((count) => count + 1);
               setPickedBoughtId(null);
               setSelected(ids);
               setClicked(null);
@@ -774,7 +868,7 @@ function OpenedRobot(props: {
           </div>
           <span
             aria-live="polite"
-            className="hidden @max-[46rem]/model:group-has-[[data-robot-send]_section]/model:flex"
+            className="hidden @max-[46rem]/model:group-has-[[data-robot-send]_section:not([data-part-sizes]_*)]/model:flex"
           >
             <PartsCount {...counts} />
           </span>
@@ -794,8 +888,11 @@ function OpenedRobot(props: {
             robotNow={status}
             needsLink={needsLink}
             link={props.link}
+            openEdits={props.openEdits}
+            showsSizes={isPickedOpen}
             showsChanges={marked.length > 0 && marked.length === changed.length}
           />
+          <div ref={setSizesHost} data-part-sizes className="contents" />
         </div>
       </div>
       <div
@@ -924,7 +1021,11 @@ function FirstLoad(props: { readonly status: CadAssemblyStatus; readonly actions
         size="xs"
         variant="outline"
         disabled={actions.pending !== null}
-        onClick={() => void actions.cancelAssembly(status)}
+        onClick={() => {
+          // Also when it has just come: no message that waits for it may go after this.
+          stopLink(actions.threadRef);
+          void actions.cancelAssembly(status);
+        }}
       >
         <T>Cancel</T>
       </Button>

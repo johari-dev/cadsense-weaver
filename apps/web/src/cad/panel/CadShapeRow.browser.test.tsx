@@ -446,6 +446,135 @@ it("says what this computer cannot show, and why", async () => {
 
 const merge = { mergedInto: SYNCED, microversionId: MOVED, unchecked: false };
 
+/** Of a part that this computer cannot rebuild, whatever is changed. The draft stops there as well. */
+const withoutPreview = (revision: number, fields: Partial<CadLocalResult> = {}) => {
+  const stop = {
+    ...rebuiltHere(revision, "outline").stop!,
+    unbuildable: "Timing belt",
+    noShapeWhy: "This computer could not rebuild the original part completely.",
+  };
+  return rebuiltHere(revision, "outline", { modelId: null, stop, originalStop: stop, ...fields });
+};
+
+it("says once that a part has no preview, and nothing more for each change", async () => {
+  await using app = await openPanel({
+    draft: draftOf(CHANGES, 2),
+    ...rebuilt(withoutPreview(2)),
+  });
+  const title = app.panel.getByText("No preview of changes for this part");
+  await expect.element(title, SLOW).toBeVisible();
+  const status = title.element().closest("[role=status]")!;
+  await expect
+    .poll(() => status.textContent)
+    .toContain(
+      "Weaver cannot build “Timing belt” on this computer yet. So you see the part without your changes. Your changes are kept. Sending them checks them in Onshape.",
+    );
+  await expect.element(label).toHaveTextContent("Onshape MainWithout your changes");
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-no-preview.png" });
+  // It is no problem of the change, so nothing here has the color of one.
+  expect(status.querySelector(".text-warning-foreground")).toBeNull();
+  expect(now.element().querySelector(".bg-warning")).toBeNull();
+  const said: Array<string | null> = [];
+  const observer = new MutationObserver(() => said.push(status.textContent));
+  observer.observe(status, { childList: true, characterData: true, subtree: true });
+  // The next changes are being built, and come out the same.
+  for (const revision of [3, 4]) {
+    const next = { draft: draftOf(CHANGES, revision) };
+    await act(() => app.cad.set({ ...next, ...rebuilt(withoutPreview(revision - 1), revision) }));
+    await act(() => app.cad.set({ ...next, ...rebuilt(withoutPreview(revision)) }));
+  }
+  observer.disconnect();
+  expect(said).toEqual([]);
+  expect(status.isConnected).toBe(true);
+});
+
+it("still warns of a feature that failed in a part without a preview", async () => {
+  const failedAt = (message: string) => {
+    const featureId = OnshapeFeatureId.make("bolts");
+    const features = rebuiltHere(3, "bolts").features.map((one) =>
+      one.featureId === featureId ? ({ ...one, status: "ERROR" } as const) : one,
+    );
+    return { features, stop: { featureId, reason: "failed", message } } as const;
+  };
+  const tooLarge = failedAt("The hole is larger than the plate.");
+  const { originalStop: _, ...result } = withoutPreview(3, tooLarge);
+  await using app = await openPanel({ draft, ...rebuilt(result) });
+  const title = app.panel.getByText("This computer cannot show your changes");
+  await expect.element(title, SLOW).toBeVisible();
+  await expect.element(app.panel).toMatchTextContent(/The hole is larger than the plate\./);
+  await expect.element(app.panel).not.toMatchTextContent(/No preview of changes/);
+});
+
+it("names what stops the draft, too, in a part without a preview, for as long as it is so", async () => {
+  const why = "This computer does not rebuild the original part as Onshape does.";
+  const originalStop = { featureId: null, reason: "differs-from-onshape", message: why } as const;
+  const stop = { ...rebuiltHere(3, "bolts").stop!, unbuildable: "Bolt holes", noShapeWhy: why };
+  const { features } = rebuiltHere(3, "bolts");
+  const unbuildable = rebuilt(withoutPreview(3, { features, stop, originalStop }));
+  await using app = await openPanel({ draft, ...unbuildable });
+  const said = app.panel.getByText(/Weaver cannot build “Bolt holes” on this computer yet\./);
+  await expect.element(said, SLOW).toBeVisible();
+  await expect.element(app.panel).toMatchTextContent(/yet\. This computer does not rebuild/);
+  await expect.element(app.panel.getByText("No preview of changes for this part")).toBeVisible();
+  // The next change can have taken that feature out. The original stays what it is.
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...unbuildable }));
+  await expect.element(said).not.toBeInTheDocument();
+  await expect.element(app.panel.getByText(new RegExp(`^${why}`))).toBeVisible();
+  const late = "This took too long to build on this computer, so it was stopped.";
+  const ended = { featureId: null, reason: "out-of-time", message: `${late} ${why}` } as const;
+  await act(() => app.cad.set(rebuilt(withoutPreview(4, { features, stop: ended, originalStop }))));
+  await expect.element(app.panel.getByText(new RegExp(`^${late}`))).toBeVisible();
+  // The original ends there, too, and that is the reason to give.
+  await act(() =>
+    app.cad.set(rebuilt(withoutPreview(4, { features, stop: ended, originalStop: ended }))),
+  );
+  await expect.element(app.panel.getByText(new RegExp(`^${late}`))).toBeVisible();
+  // The draft is without the feature that stops the original, and was built to its end.
+  const { originalStop: belt } = withoutPreview(4);
+  const rest = {
+    featureId: null,
+    reason: "not-compared",
+    message: "It was not compared.",
+  } as const;
+  const { features: all } = rebuiltHere(4);
+  await act(() =>
+    app.cad.set(
+      rebuilt(withoutPreview(4, { features: all, leftOut: [], stop: rest, originalStop: belt! })),
+    ),
+  );
+  await expect
+    .element(app.panel.getByText(/^Weaver cannot build “Timing belt” on this computer yet\./))
+    .toBeVisible();
+});
+
+it("says nothing of a missing preview once Onshape has the changes", async () => {
+  await using app = await openPanel({ draft, ...rebuilt(withoutPreview(3)) });
+  const title = app.panel.getByText("No preview of changes for this part");
+  await expect.element(title, SLOW).toBeVisible();
+  for (const state of [
+    { _tag: "checking" },
+    { _tag: "failed", failure: { _tag: "rebuild-failed", problems: [problem()] } },
+    { _tag: "ready-to-merge", problems: [] },
+    { _tag: "merged", ...merge },
+  ] satisfies ReadonlyArray<CadBatchState>) {
+    await act(() => app.cad.set({ batch: batchOf(state) }));
+    await expect.element(title).not.toBeInTheDocument();
+    await main.click();
+    await expect.element(main).toHaveAttribute("aria-pressed", "true");
+    await expect.element(title).not.toBeInTheDocument();
+  }
+  // What was changed after it was sent is only here.
+  const newer = { draft: draftOf(CHANGES, 4), ...rebuilt(withoutPreview(4)) };
+  await act(() =>
+    app.cad.set({ ...newer, batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }),
+  );
+  await main.click();
+  await expect.element(title).toBeVisible();
+  // Without it the changes are only here again.
+  await act(() => app.cad.set({ batch: null }));
+  await expect.element(title).toBeVisible();
+});
+
 it("says what is shown instead only while that is on screen", async () => {
   await using app = await openPanel({ draft, batch: ready, ...rebuilt(untrusted(3)) });
   const instead = app.panel.getByText(/So you see the part as it is in Onshape/);

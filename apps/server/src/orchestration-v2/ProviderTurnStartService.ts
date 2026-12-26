@@ -93,6 +93,8 @@ import {
   SERVER_FAILURE_INTERRUPT_NOTE,
   restartCancelledBackgroundWorkNote,
 } from "./RestartBackgroundNote.ts";
+import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
+import * as TurnNotes from "./TurnNotes.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -401,6 +403,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const turnNotes = yield* Effect.serviceOption(TurnNotes.TurnNotes);
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -3053,9 +3056,22 @@ export const layer: Layer.Layer<
               }),
         ),
       );
+      // Notes only save the agent some work. So they go with nothing but words of the user's, and no budget, handoff or
+      // resume above counts on them.
+      const hasNotes =
+        !manualResume &&
+        !slashCommand &&
+        userText !== "" &&
+        // The agent has that already, so its adapter sends nothing.
+        !isBufferedProviderNotification(message);
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+        : hasNotes && Option.isSome(turnNotes)
+          ? TurnNotes.sessionWith(
+              session,
+              turnNotes.value.of({ threadId: run.threadId, runId: run.id }),
+            )
+          : session;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

@@ -135,6 +135,10 @@ interface CardProps {
   readonly onSelect: (featureId: OnshapeFeatureId | null) => void;
   readonly onRestore: (revision: number) => void;
   readonly onClose: () => void;
+  /** Undo and redo, where there is no toolbar for them. */
+  readonly steps?: ReactNode;
+  /** In a column of the panel, not over the corner of the model. */
+  readonly isInColumn?: boolean;
   readonly renderSize: (feature: OnshapeFeature, size: FeatureSize) => ReactNode;
   /** The field for one row of a table. */
   readonly renderShared: (
@@ -151,7 +155,12 @@ export function CadFeatureCard(props: CardProps) {
   return (
     <section
       aria-label={gt`Features and variables`}
-      className="pointer-events-auto absolute top-2.5 left-2.5 ml-(--cad-rail) flex max-h-[calc(100%-7rem-var(--cad-row,0px))] w-74 @max-2xl:z-10 max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl"
+      className={cn(
+        "pointer-events-auto flex w-74 flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl",
+        props.isInColumn
+          ? "min-h-40 max-w-full shrink"
+          : "absolute top-2.5 left-2.5 ml-(--cad-rail) max-h-[calc(100%-7rem-var(--cad-row,0px))] max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] @max-2xl:z-10",
+      )}
     >
       <div className="flex items-center gap-1 border-b px-2 py-1.5 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11">
         <ToggleGroup
@@ -176,6 +185,7 @@ export function CadFeatureCard(props: CardProps) {
           ))}
         </ToggleGroup>
         <span className="flex-1" />
+        {props.steps}
         <IconButton icon={XIcon} label={gt`Close`} onClick={props.onClose} />
       </div>
       <div className="min-h-0 overflow-y-auto overscroll-contain">
@@ -191,6 +201,12 @@ function Features(props: CardProps) {
   const gt = useGT();
   const addedLabel = gt`Added`;
   const base = new Map(props.draft.baseFeatures.map((feature) => [feature.featureId, feature]));
+  if (props.isInColumn && props.draft.workingFeatures.length === 0)
+    return (
+      <p className="px-2.5 py-3 text-muted-foreground text-xs">
+        <T>This part has no features to change.</T>
+      </p>
+    );
   return (
     <ul>
       {props.draft.workingFeatures.map((feature) => {

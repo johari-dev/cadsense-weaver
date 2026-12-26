@@ -131,6 +131,10 @@ export interface CadEditViewer {
 export type UpdateDraft = (
   input: CadUpdateDraftInput,
 ) => Promise<AtomCommandResult<CadUpdateDraftResult, unknown>>;
+/** Runs one edit, which saves with what it is given. Answers with why it was not saved, null when it was. */
+export type RunEdit = (
+  run: (updateDraft: UpdateDraft) => Promise<string | null>,
+) => Promise<string | null>;
 
 /** What one version of the draft holds. */
 type Content = Pick<CadDraftVersion, "workingFeatures" | "variableChanges" | "partLooks">;

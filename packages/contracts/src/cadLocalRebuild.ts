@@ -74,6 +74,12 @@ export const CadLocalResult = Schema.Struct({
   /** Null when all of them were built. One that had failed in Onshape too may be an `ERROR` even then. */
   stop: Schema.NullOr(CadLocalStop),
   /**
+   * Why no change to this part has a shape here: this computer does not rebuild it as it was synced.
+   * Absent when the next rebuild may well have a shape, and when a feature of the draft failed by itself:
+   * that is something to do about, and `stop` tells of it.
+   */
+  originalStop: Schema.optionalKey(CadLocalStop),
+  /**
    * The draft's changes that were not built, so no shape can show them. A deleted feature has no place
    * in the draft, so its place before the edits counts: it is one of them when a feature that stood
    * before it is still in the draft and was not built.

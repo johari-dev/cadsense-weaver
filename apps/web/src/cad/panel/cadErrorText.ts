@@ -118,6 +118,8 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(msg("This part is only on this computer. It is not in Onshape yet."));
     case "already-in-onshape":
       return resolve(msg("This part already belongs to a Part Studio in Onshape."));
+    case "has-a-cad":
+      return resolve(msg("This chat has a CAD by now, which stays. The link was not opened."));
     case "draft-has-edits":
       return resolve(msg("The draft has changes that this would drop."));
     case "draft-changed":

@@ -12,13 +12,46 @@ import {
   CadRequestError,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { create } from "zustand";
 
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cadEnvironment } from "./cadEnvironment";
+
+/** By thread, the send whose merge was asked for. Outlives the view that asked, which can close meanwhile. */
+const useAskedMerges = create<Readonly<Record<string, CadBatch | undefined>>>(() => ({}));
+/** So long the news of a merge may come after the answer to it. Both come from the same server. */
+const NEWS_BY_MS = 5_000;
+const forgetMerge = (key: string, asked: CadBatch) =>
+  useAskedMerges.setState((now) => (now[key] === asked ? { [key]: undefined } : now));
+/** The same send can be ready once more on another branch, because main had moved. */
+const isAsAsked = (asked: CadBatch, now: CadBatch | null) =>
+  now?.batchId === asked.batchId &&
+  now.state._tag === asked.state._tag &&
+  now.checkedBranch === asked.checkedBranch &&
+  now.branchWorkspaceId === asked.branchWorkspaceId;
+/** The draft must not change under a merge, whose state comes from the server only later. */
+export const useIsMerging = (threadRef: ScopedThreadRef) => {
+  const key = scopedThreadKey(threadRef);
+  return useAskedMerges((now) => now[key] !== undefined);
+};
+/**
+ * For the panel, once. From the first news of that send its own state says what may change, and an answer to the
+ * request can stay away for good. `batch` is undefined until it is known.
+ */
+export function useEndsMerge(threadRef: ScopedThreadRef, batch: CadBatch | null | undefined) {
+  const key = scopedThreadKey(threadRef);
+  const asked = useAskedMerges((now) => now[key]);
+  const isEnded = asked !== undefined && batch !== undefined && !isAsAsked(asked, batch);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- kept outside React for all views, and only the server's news of the send ends it
+  useEffect(() => {
+    if (isEnded) forgetMerge(key, asked);
+  }, [isEnded, key, asked]);
+}
 
 export type CadAction =
   | "import"
@@ -102,6 +135,20 @@ export function useCadActions(
     },
   });
 
+  const whileMerging = async <E>(
+    asked: CadBatch,
+    request: Promise<AtomCommandResult<CadBatch, E>>,
+  ) => {
+    const key = scopedThreadKey(threadRef);
+    useAskedMerges.setState({ [key]: asked });
+    const result = await request;
+    // The answer can be here before that news, and then the news ends it.
+    const isUnderWay = result._tag === "Success" && !isAsAsked(asked, result.value);
+    // Not only then: by the time this window looks again, all can be as at the click.
+    if (isUnderWay) setTimeout(forgetMerge, NEWS_BY_MS, key, asked);
+    else forgetMerge(key, asked);
+    return result;
+  };
   const run = async <Result extends AtomCommandResult<unknown, unknown>>(
     action: CadAction,
     call: Promise<Result>,
@@ -135,8 +182,11 @@ export function useCadActions(
     threadRef,
     pending: state.pending,
     failed: stillApplies ? failed : null,
-    /** Opens whatever the link leads to: an assembly, or else a Part Studio. */
-    open: (url: string) => {
+    /**
+     * Opens whatever the link leads to in a thread without a CAD: an assembly, or else a Part Studio. With
+     * `untilShown`, an assembly is only open once there is something to show, and `stopOpening` ends it until then.
+     */
+    open: (url: string, untilShown = false) => {
       const { signal } = (opening.current = new AbortController());
       const openEither = async () => {
         const link = await readLink({ environmentId, input: { url } }, { signal });
@@ -145,8 +195,14 @@ export function useCadActions(
           const reason = link.value._tag === "version" ? "saved-version" : "no-tab";
           return AsyncResult.failure(Cause.fail(new CadRequestError({ reason })));
         }
-        const input = { environmentId, input: { threadId, url: link.value.url } };
-        const opened = await openAssembly(input, { signal });
+        const input = {
+          environmentId,
+          input: { threadId, url: link.value.url, onlyIfEmpty: true },
+        };
+        const opened = await openAssembly(
+          untilShown ? { ...input, input: { ...input.input, untilShown } } : input,
+          { signal },
+        );
         return isRefusedFor(opened, "not-an-assembly")
           ? importPartStudio(input, { signal })
           : opened;
@@ -221,10 +277,13 @@ export function useCadActions(
         }),
       ),
     /** Merges the checked branch of the batch as the user confirmed it, and no other. */
-    merge: ({ batchId, checkedBranch }: CadBatch) =>
-      checkedBranch === null
-        ? undefined
-        : run("merge", merge({ environmentId, input: { threadId, batchId, checkedBranch } })),
+    merge: (batch: CadBatch) => {
+      const { batchId, checkedBranch } = batch;
+      if (checkedBranch === null) return;
+      const input = { threadId, batchId, checkedBranch };
+      // A copy, so that a second click on the same send has a lock of its own.
+      return run("merge", whileMerging({ ...batch }, merge({ environmentId, input })));
+    },
     /** Only finds out what became of a merge. */
     checkMerge: (batchId: CadBatchId) =>
       run("check", checkMerge({ environmentId, input: { threadId, batchId } })),

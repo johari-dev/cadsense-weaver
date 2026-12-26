@@ -456,6 +456,7 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       yield* world.edit(mine, [thickness("20 mm")]);
       const result = yield* world.rebuild();
       assert.deepInclude(result.stop, { featureId: null, reason: "differs-from-onshape" });
+      assert.deepEqual(result.originalStop, result.stop!);
       assert.isNull(result.modelId);
       assert.notProperty(result, "syncedFaces");
       assert.isFalse(world.saved.has(mine));
@@ -466,11 +467,28 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       yield* world.edit(mine, [addLast(stopAt, bracket.at(-1)!.featureId)]);
       const stopped = yield* world.rebuild();
       assert.deepInclude(stopped.stop, { featureId: stopAt.featureId, reason: "not-supported" });
+      // The draft's own feature is not why the original has no shape.
+      assert.deepEqual(stopped.originalStop, result.originalStop);
       assert.match(stopped.stop!.message, /does not rebuild the original part as Onshape does/);
       // People get this without what the engine said before it.
       assert.match(stopped.stop!.noShapeWhy!, /^This computer does not rebuild the original part/);
       assert.isNull(stopped.modelId);
       assert.deepEqual(changesOf(stopped), ["added Someone's feature"]);
+
+      // One that fails by itself is told of, because the user can do something about it.
+      const base = recorded.features.find(({ name }) => name === "Base")!;
+      const nothing = decodeFeature({
+        ...base,
+        featureId: "mine-2",
+        name: "Of nothing",
+        parameters: base.parameters.map((one) =>
+          one.parameterId === "entities" ? { ...one, queries: [] } : one,
+        ),
+      });
+      yield* world.edit(mine, [addLast(nothing, bracket.at(-1)!.featureId)]);
+      const failed = yield* world.rebuild();
+      assert.deepInclude(failed.stop, { featureId: nothing.featureId, reason: "failed" });
+      assert.notProperty(failed, "originalStop");
     }),
   ),
 );
@@ -887,9 +905,17 @@ it.live(
         const stuck = custom("stuck");
         const world = yield* startWorld([[mine, [...plate, stuck]]], { puppet: true });
         const file = yield* world.onshapeHasText("");
-        for (const size of ["20 mm", "25 mm", "30 mm"]) {
+        for (const [size, isInVain] of [
+          ["20 mm", false],
+          ["25 mm", true],
+          ["30 mm", true],
+        ] as const) {
           yield* world.edit(mine, [thickness(size)]);
-          const { stop, modelId, leftOut } = yield* world.rebuild();
+          const { stop, originalStop, modelId, leftOut } = yield* world.rebuild();
+          assert.strictEqual(originalStop?.featureId, isInVain ? stuck.featureId : undefined);
+          // It says what happened there, and not only that nothing could be compared.
+          if (isInVain)
+            assert.match(originalStop!.message, /^This took too long .* could not rebuild/);
           assert.deepInclude(stop, { featureId: stuck.featureId, reason: "out-of-time" });
           assert.match(stop!.message, /could not rebuild the original part completely/);
           // What was built is still said, without a shape of it.
@@ -1069,6 +1095,8 @@ it.live("W3 shows nothing when the comparison itself fails, and tries it again",
       const file = yield* world.onshapeHasText("not a model");
       const failed = yield* world.rebuild();
       assert.deepInclude(failed.stop, { featureId: null, reason: "not-compared" });
+      // The next one may have a shape.
+      assert.notProperty(failed, "originalStop");
       assert.isNull(failed.modelId);
 
       yield* fs.writeFile(file, Buffer.from(world.saved.get(other)!.bytes, "base64"));

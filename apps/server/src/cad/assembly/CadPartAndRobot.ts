@@ -1,12 +1,16 @@
-import type {
-  CadError,
-  CadLocalError,
-  CadPartStudioRef,
-  CadImportInput,
-  CadThreadInput,
-  ThreadId,
+import {
+  type CadError,
+  type CadLocalError,
+  type CadPartStudioRef,
+  type CadImportInput,
+  type CadOpenAssemblyInput,
+  CadRequestError,
+  type CadThreadInput,
+  type ThreadId,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -15,6 +19,7 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
 import * as CadMirror from "../mirror/CadMirror.ts";
+import type { OnlyInPlaceOf } from "../mirror/CadMirror.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { standsAlone } from "../variableUsers.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
@@ -41,18 +46,29 @@ const AGENT_WAIT = "15 seconds";
 export class CadPartAndRobot extends Context.Service<
   CadPartAndRobot,
   {
-    /** As in `CadAssemblies`. Then goes on to bring the open part up to date, without the caller waiting. */
-    readonly openRobot: CadAssemblies.CadAssemblies["Service"]["open"];
+    /**
+     * As in `CadAssemblies`, with `onlyIfEmpty` never in the place of anything, and with `untilShown` until it
+     * is there. Then goes on to bring the open part up to date, without the caller waiting.
+     */
+    readonly openRobot: (input: CadOpenAssemblyInput) => Effect.Effect<void, CadError>;
     readonly syncRobot: CadAssemblies.CadAssemblies["Service"]["sync"];
-    /** As in `CadMirror`. Then goes on to bring the robot up to date, such as after a merge. */
-    readonly openPart: (input: CadImportInput) => Effect.Effect<void, CadError>;
+    /** As in `CadMirror`, and otherwise like `openRobot`. */
+    readonly openPart: (
+      input: CadImportInput,
+      /** With `onlyOver`, what holds the placed parts still while the part is replaced. */
+      during?: OnlyInPlaceOf["during"],
+    ) => Effect.Effect<void, CadError>;
     readonly syncPart: CadMirror.CadMirror["Service"]["sync"];
     /**
-     * For a merge that was not read into the open part, such as one with newer work. Brings the robot up to
-     * `source`, as main has it now, if that is on it. Without the caller waiting.
+     * Brings the robot up to a merge that made this `source`, as main has it now, if that is on it. Without the
+     * caller waiting. `isPartNext` when `syncPart` comes right after it, which then compares the two. Otherwise
+     * the merge was not read into the open part, such as one with newer work.
      */
     readonly followMerge: (
-      input: CadThreadInput & { readonly source: CadPartStudioRef },
+      input: CadThreadInput & {
+        readonly source: CadPartStudioRef;
+        readonly isPartNext?: boolean;
+      },
     ) => Effect.Effect<void>;
     /** Returns once what `followMerge` or a sync has set off is through, also if it failed. */
     readonly settled: (input: CadThreadInput) => Effect.Effect<void>;
@@ -78,6 +94,7 @@ const isOn = (
   { documentId, workspaceId, elementId }: Omit<CadPartStudioRef, "microversionId">,
 ) => documentId === ref.documentId && workspaceId === ref.workspaceId && tabs.has(elementId);
 
+const taken = new CadRequestError({ reason: "has-a-cad" });
 const NOTHING: Lags = { part: null, robot: null };
 /** Each time only if Onshape or the other one has changed meanwhile, so this ends long before. */
 const MAX_ROUNDS = 5;
@@ -97,6 +114,7 @@ const make = Effect.gen(function* () {
       readonly isTold: boolean;
       readonly studio: Omit<CadPartStudioRef, "microversionId">;
       readonly unknown: { readonly part: boolean; readonly robot: boolean };
+      readonly robotRevision: number;
     } | null,
     CadLocalError
   > {
@@ -123,7 +141,7 @@ const make = Effect.gen(function* () {
     // but the robot shows nothing but shapes.
     const isTold = isChanged || older === "robot";
     const unknown = { part: tabVersion === undefined, robot: onRobot === null };
-    return { older, isTold, studio, unknown };
+    return { older, isTold, studio, unknown, robotRevision: robot.revision };
   });
 
   /** Reads the open part again. Says why it could not, null when it could. */
@@ -139,8 +157,8 @@ const make = Effect.gen(function* () {
       ),
     );
   /** Keeps what is placed on the robot, and the robot from before until the new one is here. */
-  const readRobot = (threadId: ThreadId) =>
-    assemblies.sync({ threadId }).pipe(
+  const readRobot = (threadId: ThreadId, seen: number) =>
+    assemblies.sync({ threadId, seen }).pipe(
       Effect.as(null),
       Effect.catch((error) =>
         Effect.logWarning("Could not bring a CAD robot up to its part.", { error }).pipe(
@@ -171,7 +189,8 @@ const make = Effect.gen(function* () {
           continue;
         }
         const part = found.older === "part" ? yield* readPart(threadId, found.studio) : null;
-        const robot = found.older === "robot" ? yield* readRobot(threadId) : null;
+        const robot =
+          found.older === "robot" ? yield* readRobot(threadId, found.robotRevision) : null;
         if (part !== null || robot !== null) return found.isTold ? { part, robot } : NOTHING;
       }
       // The last round can have done it.
@@ -264,18 +283,99 @@ const make = Effect.gen(function* () {
         }),
       );
 
+  const emptyLock = yield* KeyedLock.make<ThreadId>();
+  /** Whether the thread has neither a part nor a robot, also none that is still being read. */
+  const isEmpty = Effect.fnUntraced(function* (threadId: ThreadId) {
+    if ((yield* assemblies.readFrom({ threadId })) !== null) return false;
+    return yield* mirror.readDraft({ threadId }).pipe(
+      Effect.as(false),
+      Effect.catchIf(
+        (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
+        () => Effect.succeed(true),
+      ),
+    );
+  });
+  /** One after the other for a thread, so that of two links that found it empty only the first one opens. */
+  const unlessTaken =
+    <Input extends CadThreadInput & { readonly onlyIfEmpty?: boolean }>(
+      open: (input: Input) => Effect.Effect<void, CadError>,
+    ) =>
+    (input: Input): Effect.Effect<void, CadError> =>
+      input.onlyIfEmpty === true
+        ? isEmpty(input.threadId).pipe(
+            Effect.flatMap((isFree) => (isFree ? open(input) : Effect.fail(taken))),
+            (effect) => emptyLock.withLock(input.threadId, effect),
+          )
+        : open(input);
+
+  /** Until this very assembly has something to show. Fails when it will not. */
+  const shown = (threadId: ThreadId, revision: number) =>
+    assemblies.status({ threadId }).pipe(
+      Stream.filter(
+        (now) => now?.revision !== revision || now.robot !== null || now.isLoading === false,
+      ),
+      Stream.runHead,
+      Effect.flatMap((ended): Effect.Effect<void, CadError> => {
+        const now = Option.getOrNull(ended);
+        if (now?.revision !== revision)
+          return Effect.fail(new CadRequestError({ reason: "no-assembly" }));
+        if (now.robot !== null) return Effect.void;
+        return Effect.fail(now.stoppedBy ?? new CadRequestError({ reason: "no-model" }));
+      }),
+    );
+  const openRobot = (input: CadOpenAssemblyInput): Effect.Effect<void, CadError> =>
+    Effect.suspend(() => {
+      let own: number | null = null;
+      const open = unlessTaken(
+        andThenRefresh((one: CadOpenAssemblyInput) =>
+          assemblies.open(one, (revision) => {
+            own = revision;
+          }),
+        ),
+      )(input);
+      if (input.untilShown !== true) return open;
+      const { threadId } = input;
+      return open.pipe(
+        Effect.andThen(Effect.suspend(() => (own === null ? Effect.void : shown(threadId, own)))),
+        Effect.onInterrupt(() =>
+          own === null
+            ? Effect.void
+            : assemblies.cancel({ threadId, revision: own }).pipe(Effect.ignore({ log: true })),
+        ),
+      );
+    });
+
+  const compareBoth = andThenRefresh(() => Effect.void);
   const syncRobot = andThenRefresh(assemblies.sync);
+  const openPart = Effect.fn("CadPartAndRobot.openPart")(function* (
+    input: CadImportInput,
+    during: OnlyInPlaceOf["during"] = (replace) => replace,
+  ) {
+    const read = ({ onlyOver, ...input }: CadImportInput) =>
+      Effect.asVoid(
+        mirror.importPartStudio(input, onlyOver && { revision: onlyOver.draft, during }),
+      );
+    yield* unlessTaken(andThenRefresh(read))(input);
+  });
   /** The last `followMerge` of each thread. */
   const following = new Map<ThreadId, Fiber.Fiber<void>>();
   const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
     "CadPartAndRobot.followMerge",
-  )(function* ({ threadId, source }) {
-    const fiber = yield* assemblies.readFrom({ threadId }).pipe(
-      Effect.flatMap((robot) =>
-        robot !== null && isOn(robot, source) && robot.ref.microversionId !== source.microversionId
-          ? syncRobot({ threadId })
-          : Effect.void,
-      ),
+  )(function* ({ threadId, source, isPartNext = false }) {
+    const mergedBy = DateTime.formatIso(yield* DateTime.now);
+    const follow = Effect.gen(function* () {
+      for (let round = 0; round < MAX_ROUNDS; round += 1) {
+        const robot = yield* assemblies.readFrom({ threadId });
+        if (robot === null || !isOn(robot, source)) return;
+        const hasIt =
+          robot.ref.microversionId === source.microversionId || robot.askedAt > mergedBy;
+        if (hasIt) break;
+        // Somebody else can have read it since, from before the merge or after it.
+        yield* assemblies.sync({ threadId, seen: robot.revision });
+      }
+      if (!isPartNext) yield* compareBoth({ threadId });
+    });
+    const fiber = yield* follow.pipe(
       Effect.catch((error) =>
         Effect.logWarning("Could not bring a CAD robot up to a merge.", { error }),
       ),
@@ -344,9 +444,9 @@ const make = Effect.gen(function* () {
 
   return CadPartAndRobot.of({
     settled,
-    openRobot: andThenRefresh(assemblies.open),
+    openRobot,
     syncRobot,
-    openPart: andThenRefresh((input) => Effect.asVoid(mirror.importPartStudio(input))),
+    openPart,
     syncPart: andThenRefresh(mirror.sync),
     followMerge,
     partLag,

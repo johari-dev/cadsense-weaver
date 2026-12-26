@@ -3,10 +3,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type CadOperation,
+  CadRequestError,
   OnshapeBlockedError,
   type OnshapeCall,
   type OnshapeError,
+  OnshapeDocumentId,
   OnshapeElementId,
+  OnshapeWorkspaceId,
   OnshapeFeature,
   OnshapeMicroversionId,
   OnshapeUnavailableError,
@@ -214,11 +217,25 @@ const passTime = <A, E>(work: Effect.Effect<A, E>) =>
 
 const makeWorld = Effect.gen(function* () {
   const { onshape, bridge } = makeOnshape();
+  /** What comes between a look at the part and what is done about it. */
+  const hooks = { afterLook: (): Effect.Effect<void> => Effect.void };
   const context = yield* Layer.build(
     CadPlacedSends.layer.pipe(
       Layer.provide(CadPlacedDrawing.layer),
       Layer.provide(CadPlacedParts.layer),
-      Layer.provideMerge(CadPartAndRobot.layer),
+      Layer.provideMerge(
+        CadPartAndRobot.layer.pipe(
+          Layer.provide(
+            Layer.effect(CadMirror.CadMirror)(
+              Effect.map(CadMirror.CadMirror, (real) => ({
+                ...real,
+                readDraft: (input) =>
+                  real.readDraft(input).pipe(Effect.onExit(() => Effect.suspend(hooks.afterLook))),
+              })),
+            ),
+          ),
+        ),
+      ),
       Layer.provideMerge(CadAssemblies.layer),
       Layer.provide(CadLocalRebuilds.layer),
       Layer.provideMerge(
@@ -254,7 +271,9 @@ const makeWorld = Effect.gen(function* () {
   );
   return {
     onshape,
+    hooks,
     mirror,
+    assemblies,
     together,
     /** As a send does it once its new parts are in Onshape. */
     refreshForSend: assemblies.read({ threadId }).pipe(
@@ -1059,6 +1078,197 @@ scenario("H the robot follows a merge that newer work kept out of the part", (wo
   }),
 );
 
+scenario(
+  "H the robot is here before a merge has been read into the part, and each is read once",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      onshape.calls.length = 0;
+      const { revision, manifest } = yield* world.draft;
+      const { microversionId: _old, ...studio } = manifest!.source;
+      const source = { ...studio, microversionId: OnshapeMicroversionId.make(onshape.now) };
+      // The part's list is slow, as after a change to a large part.
+      const released = yield* Deferred.make<void>();
+      const isPartsList = (path: string) =>
+        path.startsWith("/partstudios/") && path.includes(PLATE) && path.endsWith("/features");
+      onshape.before = (path) => (isPartsList(path) ? Deferred.await(released) : Effect.void);
+      yield* together.followMerge({ threadId, source, isPartNext: true });
+      const syncing = yield* Effect.forkChild(
+        together.syncPart({ threadId, discardRevision: revision }),
+      );
+      yield* together.robotStatus({ threadId }).pipe(
+        Stream.filter((now) => (now?.ref.microversionId as string) === onshape.now),
+        Stream.runHead,
+        passTime,
+      );
+      assert.strictEqual((yield* world.draft).revision, revision, "the part still waits");
+      yield* Deferred.succeed(released, undefined);
+      yield* passTime(Fiber.join(syncing));
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(
+        (yield* world.draft).manifest!.source.microversionId,
+        source.microversionId,
+      );
+      assert.isNull(yield* world.robotLag);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        1,
+      );
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => isPartsList(path)),
+        1,
+      );
+    }),
+);
+
+scenario(
+  "H the part is through before the robot after a merge, and the robot is still read once",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      onshape.calls.length = 0;
+      const { revision, manifest } = yield* world.draft;
+      const { microversionId: _old, ...studio } = manifest!.source;
+      const source = { ...studio, microversionId: OnshapeMicroversionId.make(onshape.now) };
+      const released = yield* Deferred.make<void>();
+      onshape.before = (path) =>
+        path.startsWith("/assemblies/") ? Deferred.await(released) : Effect.void;
+      yield* together.followMerge({ threadId, source, isPartNext: true });
+      yield* passTime(together.syncPart({ threadId, discardRevision: revision }));
+      assert.strictEqual(
+        (yield* world.draft).manifest!.source.microversionId,
+        source.microversionId,
+      );
+      // Long enough for whoever finds the robot older to ask for it.
+      yield* passTime(Effect.repeat(world.status, { times: 5 }));
+      yield* Deferred.succeed(released, undefined);
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(yield* world.robotShows, onshape.now);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        1,
+      );
+    }),
+);
+
+/** Holds the robot's next answers, each until it is let go. They are of the document as it was when it was asked. */
+const holdRobots = Effect.fnUntraced(function* ({ onshape }: World, count: number) {
+  const gates = yield* Effect.all(Array.from({ length: count }, () => Deferred.make<void>()));
+  let at = 0;
+  onshape.after = (path) => {
+    if (!path.startsWith("/assemblies/")) return Effect.void;
+    const gate = gates[at++];
+    return gate === undefined ? Effect.void : Deferred.await(gate);
+  };
+  return gates;
+});
+const mergedAs = Effect.fnUntraced(function* (world: World) {
+  const { revision, manifest } = yield* world.draft;
+  const { microversionId: _old, ...studio } = manifest!.source;
+  const microversionId = OnshapeMicroversionId.make(world.onshape.now);
+  return { revision, source: { ...studio, microversionId } };
+});
+
+scenario(
+  "H two merges, one right after the other, are each followed by one read of the robot",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      onshape.calls.length = 0;
+      const [first, second] = yield* holdRobots(world, 2);
+      const one = yield* mergedAs(world);
+      yield* together.followMerge({ threadId, source: one.source, isPartNext: true });
+      yield* passTime(together.syncPart({ threadId, discardRevision: one.revision }));
+      onshape.save(PLATE);
+      const two = yield* mergedAs(world);
+      yield* together.followMerge({ threadId, source: two.source, isPartNext: true });
+      yield* passTime(together.syncPart({ threadId, discardRevision: two.revision }));
+      yield* Deferred.succeed(first!, undefined);
+      yield* passTime(Effect.repeat(world.status, { times: 5 }));
+      yield* Deferred.succeed(second!, undefined);
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(yield* world.robotShows, onshape.now);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        2,
+      );
+    }),
+);
+
+scenario(
+  "H a merge that is told of twice, because the part has newer work, is followed once",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      onshape.calls.length = 0;
+      const [first] = yield* holdRobots(world, 1);
+      const { source } = yield* mergedAs(world);
+      yield* together.followMerge({ threadId, source, isPartNext: true });
+      yield* together.followMerge({ threadId, source });
+      yield* passTime(Effect.repeat(world.status, { times: 5 }));
+      yield* Deferred.succeed(first!, undefined);
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(yield* world.robotShows, onshape.now);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        1,
+      );
+    }),
+);
+
+scenario(
+  "H a part without newer work follows a merge that its sync refused, and so does the robot",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      const { revision, source } = yield* mergedAs(world);
+      onshape.calls.length = 0;
+      yield* together.followMerge({ threadId, source, isPartNext: true });
+      // It was opened again meanwhile, so this is another revision than the one that was sent.
+      const refused = together.syncPart({ threadId, discardRevision: revision - 1 });
+      assert.strictEqual((yield* Effect.flip(refused))._tag, "CadRequestError");
+      yield* together.followMerge({ threadId, source });
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(
+        (yield* world.draft).manifest!.source.microversionId,
+        source.microversionId,
+      );
+      assert.strictEqual(yield* world.robotShows, onshape.now);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        1,
+      );
+    }),
+);
+
+scenario("H a click on Sync that already read the merge is not followed by another read", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* shortenInOnshape(world);
+    onshape.calls.length = 0;
+    const [first] = yield* holdRobots(world, 1);
+    const { source } = yield* mergedAs(world);
+    const clicked = yield* Effect.forkChild(together.syncRobot({ threadId }));
+    yield* passTime(Effect.repeat(world.status, { times: 5 }));
+    yield* TestClock.adjust("1 second");
+    yield* together.followMerge({ threadId, source, isPartNext: true });
+    yield* passTime(Effect.repeat(world.status, { times: 5 }));
+    yield* Deferred.succeed(first!, undefined);
+    yield* passTime(Fiber.join(clicked));
+    yield* together.settled({ threadId }).pipe(passTime);
+    assert.strictEqual(yield* world.robotShows, onshape.now);
+    assert.lengthOf(
+      onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+      1,
+    );
+  }),
+);
+
 scenario("H nothing is read when the part has not changed, or is not on the robot", (world) =>
   Effect.gen(function* () {
     const { onshape, together } = world;
@@ -1124,4 +1334,236 @@ scenario(
       );
       assert.deepEqual(yield* world.heel, { variable: "77 mm", feature: "77" });
     }),
+);
+
+const SEEN = {
+  on: {
+    documentId: OnshapeDocumentId.make(DOCUMENT),
+    workspaceId: OnshapeWorkspaceId.make(WORKSPACE),
+    elementId: OnshapeElementId.make(ROBOT),
+  },
+  revision: 0,
+};
+// The other E's are of the panel. E2: a part that was only clicked takes the place of one with work, or of another one.
+scenario("E2 a part that was only clicked takes no place that nobody has seen", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    const click = (tab: string, draft: number | null) =>
+      together.openPart({ threadId, url: linkTo(tab), onlyOver: { draft, placing: SEEN } });
+    const isOpen = Effect.map(world.draft, ({ manifest }) => manifest?.source.elementId as string);
+    // The sizes do not wait for the shape.
+    const released = yield* Deferred.make<void>();
+    onshape.before = (path) => (path.endsWith("/gltf") ? Deferred.await(released) : Effect.void);
+    yield* click(PLATE, null);
+    assert.deepEqual(yield* world.heel, OLD);
+    yield* Deferred.succeed(released, undefined);
+
+    const { revision } = yield* world.draft;
+    for (const seen of [null, revision - 1])
+      assert.deepInclude(yield* Effect.flip(click(ARM, seen)), { reason: "draft-changed" });
+    assert.strictEqual(yield* isOpen, PLATE);
+    yield* world.edit(95);
+    const edited = yield* world.draft;
+    const refused = yield* Effect.flip(click(ARM, edited.revision));
+    assert.deepInclude(refused, { reason: "draft-has-edits" });
+    // Steps to undo are work too.
+    yield* world.edit(110);
+    const undone = yield* world.draft;
+    assert.deepInclude(yield* Effect.flip(click(ARM, undone.revision)), {
+      reason: "draft-has-edits",
+    });
+    assert.deepEqual(yield* world.draft, undone);
+  }),
+);
+
+scenario("E2 a part without work makes room for the next one that is clicked", (world) =>
+  Effect.gen(function* () {
+    yield* world.open(PLATE);
+    const { revision } = yield* world.draft;
+    const onlyOver = { draft: revision, placing: SEEN };
+    const next = { threadId, url: linkTo(ARM), onlyOver };
+    // What is placed changes while it is read, such as a copy of the open part that comes back.
+    const refused = yield* Effect.flip(
+      world.together.openPart(next, () => new CadRequestError({ reason: "places-changed" })),
+    );
+    assert.deepInclude(refused, { reason: "places-changed" });
+    assert.strictEqual((yield* world.draft).manifest?.source.elementId as string, PLATE);
+    yield* world.together.openPart(next);
+    assert.strictEqual((yield* world.draft).manifest?.source.elementId as string, ARM);
+  }),
+);
+
+// E: a link that was meant for an empty thread takes the place of what the thread has by then.
+const intoEmpty = ({ together }: World, tab: string) => {
+  const input = { threadId, url: linkTo(tab), onlyIfEmpty: true };
+  return (tab === ROBOT ? together.openRobot(input) : together.openPart(input)).pipe(
+    Effect.as("open" as const),
+    Effect.catchTags({ CadRequestError: ({ reason }) => Effect.succeed(reason) }),
+  );
+};
+
+scenario("E a link for an empty thread leaves a part or a robot alone, and asks nothing", (world) =>
+  Effect.gen(function* () {
+    yield* world.open(PLATE);
+    world.onshape.calls.length = 0;
+    assert.equal(yield* intoEmpty(world, ARM), "has-a-cad");
+    assert.equal(yield* intoEmpty(world, ROBOT), "has-a-cad");
+    assert.lengthOf(world.onshape.calls, 0);
+    assert.deepEqual(yield* world.heel, OLD);
+    // Whoever chooses another part in the panel still gets it.
+    yield* world.open(ARM);
+    assert.deepEqual(yield* world.heel, { variable: "50 mm", feature: "50" });
+  }),
+);
+
+scenario("E of two links that are read at the same time only the first one opens", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    onshape.before = (path) =>
+      path.includes(PLATE) && path.endsWith("/features")
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
+        : Effect.void;
+    const first = yield* Effect.forkChild(intoEmpty(world, PLATE));
+    yield* Deferred.await(reached);
+    const second = yield* Effect.forkChild(intoEmpty(world, ARM));
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(released, undefined);
+    assert.equal(yield* Fiber.join(first), "open");
+    assert.equal(yield* Fiber.join(second), "has-a-cad");
+    assert.deepEqual(yield* world.heel, OLD);
+  }),
+);
+
+scenario("E one that was given up does not keep the next one waiting", (world) =>
+  Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
+    world.onshape.before = (path) =>
+      path.includes(PLATE)
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never))
+        : Effect.void;
+    const first = yield* Effect.forkChild(intoEmpty(world, PLATE));
+    yield* Deferred.await(reached);
+    yield* Fiber.interrupt(first);
+    assert.equal(yield* intoEmpty(world, ARM), "open");
+  }),
+);
+
+scenario("E a new part that is begun after the look is not replaced", (world) =>
+  Effect.gen(function* () {
+    const { hooks, mirror } = world;
+    hooks.afterLook = () => {
+      hooks.afterLook = () => Effect.void;
+      return mirror.startPart({ threadId }, "user").pipe(Effect.orDie, Effect.asVoid);
+    };
+    assert.equal(yield* intoEmpty(world, ARM), "has-a-cad");
+    assert.lengthOf((yield* world.draft).workingFeatures, 0);
+  }),
+);
+
+/** As the chat opens it. `reached` is when Onshape is asked for the first shape, which comes once `released`. */
+const openShown = Effect.fnUntraced(function* ({ onshape, together }: World) {
+  const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+  onshape.before = (path) =>
+    path.endsWith("/gltf")
+      ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
+      : Effect.void;
+  const input = { threadId, url: linkTo(ROBOT), onlyIfEmpty: true, untilShown: true };
+  const opening = yield* together
+    .openRobot(input)
+    .pipe(
+      Effect.as("shown" as const),
+      Effect.catchTags({ CadRequestError: ({ reason }) => Effect.succeed(reason) }),
+      Effect.forkChild,
+    );
+  return { reached, released, opening };
+});
+
+// S: whoever waits for a robot hears of another one, too early, or never; whoever gives up leaves it there.
+scenario("S answers once the robot is there, also with a part begun meanwhile", (world) =>
+  Effect.gen(function* () {
+    const { reached, released, opening } = yield* openShown(world);
+    yield* Deferred.await(reached);
+    yield* world.mirror.startPart({ threadId }, "user");
+    yield* TestClock.adjust("1 second");
+    assert.isUndefined(opening.pollUnsafe());
+    yield* Deferred.succeed(released, undefined);
+    assert.equal(yield* passTime(Fiber.join(opening)), "shown");
+    assert.isOk((yield* world.robotStatus)?.robot);
+  }),
+);
+
+scenario("S says so when the robot is cancelled, or Onshape ends it", (world) =>
+  Effect.gen(function* () {
+    const { reached, opening } = yield* openShown(world);
+    yield* Deferred.await(reached);
+    const { revision } = yield* world.assemblies.read({ threadId });
+    yield* world.assemblies.cancel({ threadId, revision });
+    assert.equal(yield* passTime(Fiber.join(opening)), "no-assembly");
+
+    world.onshape.before = () => Effect.void;
+    world.onshape.fails = (path) =>
+      path.endsWith("/gltf") ? new OnshapeBlockedError({ reason: "limited" }) : null;
+    const input = { threadId, url: linkTo(ROBOT), onlyIfEmpty: true, untilShown: true };
+    const error = yield* passTime(Effect.flip(world.together.openRobot(input)));
+    assert.equal(error._tag, "OnshapeBlockedError");
+  }),
+);
+
+scenario("S giving up takes this robot away, and no other one", (world) =>
+  Effect.gen(function* () {
+    const { reached, opening } = yield* openShown(world);
+    yield* Deferred.await(reached);
+    yield* Fiber.interrupt(opening);
+    assert.isUndefined(yield* world.robotShows);
+
+    // Somebody else's is on its way. Whoever is refused because of it cannot take it away.
+    const other = yield* openShown(world);
+    yield* Deferred.await(other.reached);
+    const input = { threadId, url: linkTo(ROBOT), onlyIfEmpty: true, untilShown: true };
+    const refused = yield* Effect.flip(world.together.openRobot(input));
+    assert.equal(refused.message, new CadRequestError({ reason: "has-a-cad" }).message);
+    yield* Deferred.succeed(other.released, undefined);
+    assert.equal(yield* passTime(Fiber.join(other.opening)), "shown");
+  }),
+);
+
+scenario("S giving up while it is being saved takes it away as well", (world) =>
+  Effect.gen(function* () {
+    const { fs } = world;
+    const [saving, goOn] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    // The last step of the save. Nobody has heard of the robot by then.
+    const { rename } = fs;
+    yield* Effect.addFinalizer(() => Effect.sync(() => Object.assign(fs, { rename })));
+    Object.assign(fs, {
+      rename: (from: string, to: string) =>
+        (to.includes("threads")
+          ? Deferred.succeed(saving, undefined).pipe(Effect.andThen(Deferred.await(goOn)))
+          : Effect.void
+        ).pipe(Effect.andThen(rename(from, to))),
+    });
+    const { opening } = yield* openShown(world);
+    yield* Deferred.await(saving);
+    const stopping = yield* Effect.forkChild(Fiber.interrupt(opening));
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(goOn, undefined);
+    yield* Fiber.join(stopping);
+    assert.isUndefined(yield* world.robotShows);
+  }),
+);
+
+scenario("E opening a part ends with its shape, like any other opening by the user", (world) =>
+  Effect.gen(function* () {
+    const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    world.onshape.before = (path) =>
+      path.endsWith("/gltf")
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
+        : Effect.void;
+    const opening = yield* Effect.forkChild(intoEmpty(world, PLATE));
+    yield* Deferred.await(reached);
+    yield* TestClock.adjust("1 second");
+    assert.isUndefined(opening.pollUnsafe());
+    yield* Deferred.succeed(released, undefined);
+    assert.equal(yield* Fiber.join(opening), "open");
+  }),
 );
