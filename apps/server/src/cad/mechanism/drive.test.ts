@@ -777,6 +777,45 @@ it.effect("keeps a proposed 1,278 mm stroke tied to the parts compared, even aft
   }).pipe(Effect.scoped, Effect.provide(base)),
 );
 
+it.effect("keeps older CAD limits with no comparison in history, never in a new check", () =>
+  Effect.gen(function* () {
+    const { start } = yield* setup;
+    const app = yield* start;
+    const { revision } = yield* read().pipe(Effect.provide(app));
+    const limits = { unit: "deg", min: 0, max: 90, source: assumed };
+    const pending = yield* read({
+      revision,
+      proposal: { ...proposal, groups: [motor, { ...shaft, limits }] },
+    }).pipe(Effect.provide(app));
+    const args = { revision: pending.revision, output: "roller" };
+    const fs = yield* FileSystem.FileSystem;
+    const folder = (yield* ServerConfig.ServerConfig).stateDir + "/cad-assemblies/drives";
+    const file = folder + "/" + (yield* fs.readDirectory(folder))[0];
+    // A scenario with no comparison has the same pieces-only fingerprint as the old record.
+    const old = (yield* fs.readFileString(file)).replace('"status":"estimated",', "");
+    yield* fs.writeFileString(file, old);
+    const scenario = yield* check(args).pipe(Effect.provide(app));
+    expect(scenario.path[1]?.limits?.status).toBe("estimated");
+    expect.soft(scenario.unknowns.join(" ")).toContain("No parts compared");
+    const oldCad = old.replace(
+      JSON.stringify(assumed),
+      JSON.stringify({ ...assumed, kind: "cad" }),
+    );
+    yield* fs.writeFileString(file, oldCad);
+    const restarted = yield* start;
+    const stale = yield* read().pipe(Effect.provide(restarted));
+    expect(stale.state).toBe("stale");
+    expect(stale.review.reinspect).toEqual(["roller"]);
+    expect(stale.history?.proposal?.groups[1]?.limits).toMatchObject({
+      max: 90,
+      status: "estimated",
+      source: { kind: "cad" },
+    });
+    expect((yield* call(args).pipe(Effect.provide(restarted))).isError).toBe(true);
+    expect(yield* fs.readFileString(file)).toBe(oldCad);
+  }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
 it.effect("composes absolute stage travel once and checks stroke and force limits", () =>
   Effect.gen(function* () {
     const { start } = yield* setup;

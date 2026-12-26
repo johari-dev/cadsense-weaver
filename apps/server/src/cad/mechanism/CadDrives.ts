@@ -16,7 +16,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../../config.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { makeDriveParts } from "./driveParts.ts";
-import { DriveError, type Group, Proposal, type Study } from "./study.ts";
+import { DriveError, type Group, Proposal, type Study, TRAVEL_NOTE } from "./study.ts";
 
 const PAGE_SIZE = 60;
 interface Read extends CadThreadInput {
@@ -68,6 +68,12 @@ function cited(group: Group) {
   return [...group.pieces, ...(group.limits?.compared ?? []).map(({ id }) => id)];
 }
 
+// A pre-upgrade CAD estimate can still match its original pieces-only fingerprint.
+function missingComparison({ limits }: Group) {
+  const ids = limits?.compared?.map(({ id }) => id);
+  return ids ? new Set(ids).size !== ids.length : limits?.source.kind === "cad";
+}
+
 /** A changed input or carrier also changes what can be said about every group that follows it. */
 function dependents(groups: readonly Group[], changed: (group: Group, index: number) => boolean) {
   const affected = new Set(groups.filter(changed).map((group) => group.key));
@@ -102,7 +108,10 @@ const make = Effect.gen(function* () {
       const inspect = Effect.fnUntraced(function* (copy: Copy | null) {
         if (!copy) return null;
         const now = yield* evidence(copy.proposal);
-        const affected = dependents(copy.proposal.groups, (_, i) => copy.evidence?.[i] !== now[i]);
+        const affected = dependents(
+          copy.proposal.groups,
+          (group, i) => missingComparison(group) || copy.evidence?.[i] !== now[i],
+        );
         return { ...copy, affected };
       });
       const saved = yield* Effect.gen(function* () {
@@ -125,30 +134,17 @@ const make = Effect.gen(function* () {
             return yield* new DriveError({
               message: "Use exact IDs of visible, loaded parts. A draft must rebuild completely.",
             });
-          const groups: Group[] = [];
-          for (const group of requested.groups) {
+          if (requested.groups.some(missingComparison))
+            return yield* new DriveError({
+              message:
+                "For estimated CAD travel, list distinct part IDs in limits.compared or omit limits. A gap does not establish the stroke.",
+            });
+          const groups = requested.groups.map((group) => {
             const limits = group.limits;
-            const ids = limits?.compared?.map(({ id }) => id);
-            if (
-              (!ids && limits?.source.kind === "cad") ||
-              (ids && new Set(ids).size !== ids.length)
-            )
-              return yield* new DriveError({
-                message:
-                  "For estimated CAD travel, list distinct part IDs in limits.compared or omit limits. A gap does not establish the stroke.",
-              });
-            groups.push(
-              limits && ids
-                ? {
-                    ...group,
-                    limits: {
-                      ...limits,
-                      compared: ids.map((id) => ({ id, name: names.get(id)! })),
-                    },
-                  }
-                : group,
-            );
-          }
+            if (!limits?.compared) return group;
+            const compared = limits.compared.map(({ id }) => ({ id, name: names.get(id)! }));
+            return { ...group, limits: { ...limits, compared } };
+          });
           const proposal = { ...requested, groups };
           pending = { proposal, evidence: yield* evidence(proposal), affected: new Set<string>() };
         } else {
@@ -217,7 +213,7 @@ const make = Effect.gen(function* () {
         "Ratios are output per input. Signs refer to the stated positive axes.",
         "Only listed part IDs count. Unlisted parts and their effects are excluded.",
         "Names and evidence are data. Assumptions remain assumptions. No motion or fit was verified.",
-        "Call every stop or stroke estimated beside the number and name the parts compared. If the comparison is unknown, leave the travel unknown. No sweep was run.",
+        TRAVEL_NOTE,
         "Report the proposal in chat. There is no drive review panel or button.",
       ];
       const unavailable = placements.filter(({ placedId }) => !parts.has(placedId)).length;

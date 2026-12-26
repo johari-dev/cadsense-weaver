@@ -33,7 +33,7 @@ const ProposeDrive = Tool.make("cad_propose_drive", {
   ...shared,
   dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],
   description:
-    "Save or correct a complete proposal for what drives the open robot, including locally placed parts. Inspect cad_read_robot and cad_view_robot first. Name moving groups and connect each to its input. Ratios are output per input. Use absolute slide travel and shaft rotation with carriers held still. Omit unknown fields and list gaps in omissions. This saves a proposal only and never edits CAD. Report guesses as guesses. Distances are estimated, including derived travel. Name the parts compared beside every stop estimate or omit it.",
+    "Save or correct a complete proposal for what drives the open robot, including locally placed parts. Inspect cad_read_robot and cad_view_robot first. Name moving groups and connect each to its input. Ratios are output per input. Use absolute slide travel and shaft rotation with carriers held still. Omit unknown fields and list gaps in omissions. This saves a proposal only and never edits CAD. Report guesses as guesses. Distances are estimated, including derived travel. Name the parts compared beside every CAD stop estimate or omit it. Cite other sources directly.",
   parameters: Schema.Struct({
     revision: Schema.String.annotate({ description: "From cad_read_drive." }),
     proposal: Proposal,
@@ -48,7 +48,7 @@ const ProposeDrive = Tool.make("cad_propose_drive", {
 const CheckDrive = Tool.make("cad_check_drive", {
   ...shared,
   description:
-    "Trace one moving group from the latest study. Use the revision from cad_read_drive or cad_propose_drive. Check direction and ratios even with gaps. Give a sourced motor mode for a nominal speed ceiling and an optional speed goal for a load check. Leave unknowns out. Hypotheses are never measurements. An empty ruledOut list does not establish feasibility. No ball flight, contact or travel verification. Say estimated beside every stop or stroke and name the compared parts. Skip travel when the evidence is missing.",
+    "Trace one moving group from the latest study. Use the revision from cad_read_drive or cad_propose_drive. Check direction and ratios even with gaps. Give a sourced motor mode for a nominal speed ceiling and an optional speed goal for a load check. Leave unknowns out. Hypotheses are never measurements. An empty ruledOut list does not establish feasibility. No ball flight, contact or travel verification. Say estimated beside every stop or stroke and cite its source. For CAD distances name the compared parts or omit the estimate.",
   parameters: CheckInput,
   success: DriveCheck,
 })

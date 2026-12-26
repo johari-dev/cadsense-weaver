@@ -40,6 +40,9 @@ const Drive = Schema.Union([
   }),
 ]);
 
+export const TRAVEL_NOTE =
+  "Label stops and derived travel estimated beside each number. For CAD distances name the parts compared or leave travel unknown. Cite other sources directly. No sweep was run. A projecting part can stop motion earlier.";
+
 export const Group = Schema.Struct({
   key: Key,
   kind: Schema.Literals(["fixed", "shaft", "slide", "motor"]),
