@@ -1,5 +1,6 @@
 // The server's CAD side for panel scenarios: it answers the real RPCs from one state a test sets,
 // and records every call that would reach Onshape.
+import type { EnvironmentRpcInput } from "@t3tools/client-runtime/rpc";
 import {
   CAD_WS_METHODS,
   type CadApplyInput,
@@ -374,6 +375,7 @@ const world = Effect.runSync(SubscriptionRef.make(EMPTY));
 export function installFakeCad(initial: Partial<CadWorld> = {}) {
   Effect.runSync(SubscriptionRef.set(world, { ...EMPTY, ...initial }));
   const calls: OnshapeWork[] = [];
+  const reviews: Array<EnvironmentRpcInput<typeof CAD_WS_METHODS.reviewDrive>> = [];
   let refusal: CadError | CadLocalError | null = null;
   let losesAnswers = false;
   let refusesSaves = false;
@@ -521,6 +523,13 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
             ? state.drive
             : null,
         ),
+    ),
+    answerRpc(
+      CAD_WS_METHODS.reviewDrive,
+      (input: EnvironmentRpcInput<typeof CAD_WS_METHODS.reviewDrive>) =>
+        Effect.sync(() => {
+          reviews.push(input);
+        }),
     ),
     answerRpc(CAD_WS_METHODS.subscribePlacing, () =>
       pick((state) => state).pipe(
@@ -808,6 +817,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   return {
     /** Everything the panel asked for beyond edits to the draft, oldest first. */
     calls,
+    reviews,
     /** Milestones asked to be rebuilt, and those whose rebuild was given up. */
     milestonesBuilding,
     milestonesLeft,
