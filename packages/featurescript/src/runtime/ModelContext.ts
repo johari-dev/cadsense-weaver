@@ -529,6 +529,12 @@ export class ModelContext {
   hasVariable(name: string) {
     return this.state.variables.getField(name) !== undefined;
   }
+  /** Forgets a variable, so that reading it fails. */
+  unset(name: string) {
+    if (this.state.variables.getField(name) === undefined) return;
+    const variables = this.state.variables.set(name, undefined);
+    this.state = { ...this.state, variables };
+  }
   setVariable(name: string, value: FsValue, description: FsValue) {
     this.state = {
       ...this.state,

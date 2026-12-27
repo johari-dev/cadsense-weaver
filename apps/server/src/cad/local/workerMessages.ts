@@ -1,6 +1,6 @@
 import type { CadNamedFace, OnshapeFeatureId } from "@t3tools/contracts";
 
-import type { BuiltDraft, DraftToBuild } from "./buildDraft.ts";
+import type { BuiltDraft, BuiltPartly, DraftToBuild } from "./buildDraft.ts";
 import type { Differs } from "./differingPlaces.ts";
 
 /** One line of JSON to the worker on stdin. It takes one at a time. */
@@ -19,6 +19,13 @@ export interface BuildRequest extends Omit<DraftToBuild, "references"> {
     /** Every place where they differ is wanted, and not only that they do. */
     readonly asksWhere?: true;
   } | null;
+  /**
+   * For a part that this computer does not rebuild as Onshape has it: the features before the draft, and
+   * Onshape's shape of them. The draft is then built part by part, and nothing is compared.
+   */
+  readonly original?: Pick<BuildRequest, "features" | "variables" | "mayFail" | "sketchText"> & {
+    readonly onshapePath: string;
+  };
 }
 
 /** The shape against Onshape's. Only one that was built and drawn to its end is compared. */
@@ -53,6 +60,8 @@ export type BuildAnswer =
       /** The SHA-256 of the file at `modelPath`, null when there is none. */
       readonly modelId: string | null;
       readonly comparison: Comparison;
+      /** Only for a request with an `original`, and null when none of its parts is known here. */
+      readonly partly?: Omit<BuiltPartly, "file"> | null;
       /** What the engine holds. It never gives any back, so the server replaces the worker. */
       readonly memoryBytes: number;
     } & Omit<BuiltDraft, "model">);

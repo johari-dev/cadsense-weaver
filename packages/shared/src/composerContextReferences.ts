@@ -364,9 +364,18 @@ function escapeAttribute(value: string): string {
 
 function localShapeLines({ localShape }: CadContextRecord): ReadonlyArray<string> {
   if (localShape === undefined) return [];
-  const { draftRevision, isOlder, missing } = localShape;
+  const { draftRevision, isOlder, missing, inParts } = localShape;
+  const others = inParts === undefined ? 0 : inParts.doubtful - inParts.names.length;
   return [
-    `shape: rebuilt on the user's computer from draft revision ${draftRevision}, not checked by Onshape`,
+    inParts === undefined
+      ? `shape: rebuilt on the user's computer from draft revision ${draftRevision}, not checked by Onshape`
+      : `shape: Onshape's last one, with only some parts rebuilt on the user's computer from draft revision ${draftRevision}, not checked by Onshape`,
+    ...(inParts !== undefined && inParts.doubtful > 0
+      ? [
+          `may be out of date in it: ${inParts.names.map(quotedName).join(", ")}${others > 0 ? ` and ${others} more` : ""}`,
+        ]
+      : []),
+    ...(inParts?.missesParts ? ["another part that the draft makes is not in this shape"] : []),
     ...(isOlder ? ["The draft had later edits that this shape does not show."] : []),
     ...(missing > 0 ? [`not in this shape: ${missing} of the draft's features`] : []),
   ];

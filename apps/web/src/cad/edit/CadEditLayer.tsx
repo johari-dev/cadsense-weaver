@@ -1245,7 +1245,7 @@ function LocalNote(props: {
   /** The draft has changed since. */
   readonly isOlder: boolean;
 }) {
-  const { features, leftOut } = props.result;
+  const { features, leftOut } = props.result.partly ?? props.result;
   const { featureId } = props.feature;
   const built = features.find((each) => each.featureId === featureId);
   if (built === undefined || props.isOlder) {

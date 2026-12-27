@@ -8317,6 +8317,26 @@
   "5ce624b5f7b1f649": "Sin vista previa de los cambios de esta pieza",
   "c35722467ff7a304": "Por eso ves la pieza sin tus cambios.",
   "5a1fe631be0350ce": "Tus cambios se conservan. Al enviarlos se comprueban en Onshape.",
+  "9bed2e42144cccc5": [
+    "Se muestran como antes de tus cambios: ",
+    ["names"],
+    " y ",
+    ["count"],
+    " más."
+  ],
+  "7f82bf3ff3ec8601": ["Se muestran como antes de tus cambios: ", ["names"], "."],
+  "3feb3116800873f0": "Algunos de tus cambios no se muestran",
+  "38a593840ccc8ebb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pieza puede estar desactualizada"],
+        "other": [["count"], " piezas pueden estar desactualizadas"]
+      }
+    ]
+  ],
+  "c5e293804b6df582": "Al enviar tus cambios se comprueban en Onshape.",
   "0af7f2aa07a7e954": "Configura un agente para enviar un mensaje",
   "795a33e189ecbd90": ["¿Qué debería cambiar en ", { "i": 1, "v": "v" }, "?"],
   "ebf64faa4e2faaed": "Abrir otro CAD",

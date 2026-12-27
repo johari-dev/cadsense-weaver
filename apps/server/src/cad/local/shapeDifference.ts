@@ -441,6 +441,7 @@ const makePairing = <A>(items: ReadonlyArray<A>, fits: (item: A, one: A) => bool
     findTwin: (one: A) => place(one, new Set()),
     /** Whether nothing holds it by now. */
     isFree: (item: A) => !holders.has(item),
+    holders: holders as ReadonlyMap<A, A>,
   };
 };
 
@@ -862,6 +863,20 @@ export const compareParts = (
     .filter((one) => isLike(one, first))
     .flatMap((one) => surfaces(one, first) ?? []);
   return say(found, different.theirs.length);
+};
+
+/** For each of our parts that is the same as one of Onshape's, that one. */
+export const twinsOf = (
+  ours: ReadonlyArray<Part>,
+  theirs: ReadonlyArray<Part>,
+): ReadonlyMap<Part, Part> => {
+  const { findTwin, holders } = makePairing(
+    ours,
+    (one, other) =>
+      isSameKind(one, other) && hasSameFaces(one, other) && surfaceDifference(one, other) === null,
+  );
+  for (const part of theirs) findTwin(part);
+  return holders;
 };
 
 /**
