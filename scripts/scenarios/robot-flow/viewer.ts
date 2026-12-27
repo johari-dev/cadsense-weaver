@@ -25,6 +25,7 @@ type Frame =
       assembly: boolean;
       status: string;
       picked: boolean;
+      selected: ReadonlyArray<string>;
       bounds: number[];
     };
 
@@ -38,6 +39,7 @@ export async function watchViewer(page: Page, receive: (frame: Frame & { at: num
       ).robotFrame({ ...frame, at: Date.now() });
     };
     const workers = new WeakMap<Worker, string>();
+    let selected: ReadonlyArray<string> = [];
     const original = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (
       this: Worker,
@@ -71,6 +73,7 @@ export async function watchViewer(page: Page, receive: (frame: Frame & { at: num
         workers.set(this, message.input.modelId);
         report({ event: "show", modelId: message.input.modelId });
       }
+      if (message?.type === "select" && workers.has(this)) selected = message.ids;
       Reflect.apply(original, this, [message, ...rest]);
     };
     let previous = "";
@@ -90,10 +93,12 @@ export async function watchViewer(page: Page, receive: (frame: Frame & { at: num
         .filter((one) => one.checkVisibility())
         .map((one) => one.innerText)
         .join(" ");
+      const robot = root?.querySelector("[data-robot-send]");
       const state = {
         live: !!box?.width,
-        assembly: !!root?.querySelector("[data-robot-send]"),
-        picked: !!root?.querySelector('[data-cad-in-use="picked"]'),
+        assembly: !!robot,
+        picked: !!robot?.closest('[data-cad-in-use="picked"]'),
+        selected,
         status,
         bounds: box ? [box.x, box.y, box.width, box.height] : [],
       };

@@ -3,6 +3,8 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { ThreadId } from "@t3tools/contracts";
+import { pieceId } from "@t3tools/shared/cadAssembly";
+import { projectPoint } from "../../../apps/web/src/cad/viewer/cadCamera.ts";
 import { watchViewer } from "./viewer.ts";
 import { ask } from "../cad-panel/app.ts";
 
@@ -12,10 +14,17 @@ interface Input {
   readonly prompt: string;
   readonly part: string;
   readonly size: string;
+  readonly tops: ReadonlyArray<readonly [number, number]>;
   readonly restore: string;
   readonly before: number;
   readonly after: number;
-  readonly read: () => { value: number; merges: number; previews: number; refreshes: number };
+  readonly read: () => {
+    value: number;
+    main: string;
+    merges: number;
+    previews: number;
+    refreshes: number;
+  };
   readonly out: string;
   readonly startedAt: number;
 }
@@ -54,11 +63,16 @@ export async function playRobot(input: Input) {
   let base = 0;
   let parts = 0;
   let positions = 0;
-  let expectHeight: "raised" | "base" | null = null;
+  let targetHeight: "raised" | "base" | null = null;
+  let reached = false;
   let camera = "";
-  let settled = 0;
+  let fitting = false;
+  let fits = false;
+  let draws = 0;
   let live = false;
   let picked = false;
+  let selected: ReadonlyArray<string> = [];
+  let chosen = "";
   let keepPick = false;
   await watchViewer(page, (frame) => {
     const { at, ...state } = frame;
@@ -66,29 +80,42 @@ export async function playRobot(input: Input) {
       join(out, "events.jsonl"),
       JSON.stringify({ ms: at - startedAt, ...state }) + "\n",
     );
-    if (frame.event === "settled") settled++;
+    if (frame.event === "settled") fitting = false;
     if (frame.event === "drawn") {
+      draws++;
       top = frame.top;
+      fits = input.tops.every(([x, y]) => {
+        const at = projectPoint(frame.camera, [x, y, top], frame.width, frame.height);
+        return at && at.x >= 0 && at.y >= 0 && at.x <= frame.width && at.y <= frame.height;
+      });
       parts = frame.parts;
       if (!watching) camera = JSON.stringify(frame.camera);
       else {
         if (parts < positions) problems.add("The assembly was replaced by a part or lost pieces");
-        if (JSON.stringify(frame.camera) !== camera) problems.add("Camera changed during the edit");
-        if (expectHeight === "raised" && top < base + 0.5) problems.add("The old shape returned");
-        if (expectHeight === "base" && Math.abs(top - base) > 0.001)
-          problems.add("The raised shape returned");
+        const matches = targetHeight === "raised" ? top > base + 0.5 : Math.abs(top - base) < 0.001;
+        if (targetHeight && matches && !reached) {
+          reached = true;
+          // The taller assembly may need one fit when it first arrives.
+          fitting = targetHeight === "raised";
+        }
+        if (reached && !matches) problems.add("The previous shape returned");
+        if (fitting) camera = JSON.stringify(frame.camera);
+        else if (JSON.stringify(frame.camera) !== camera)
+          problems.add("Camera changed during the edit");
       }
     }
     if (frame.event === "screen") {
       live = frame.live && frame.assembly;
       last = frame.status;
       picked = frame.picked;
+      selected = frame.selected;
       if (!watching) return;
       if (!frame.live) problems.add("The live canvas disappeared");
       if (!frame.assembly) problems.add("The assembly panel disappeared");
       if (/Loading the (model|newest model)|no model to show/i.test(last))
         problems.add("The panel went back to loading");
-      if (keepPick && !picked) problems.add("The selected part was lost");
+      if (keepPick && (!picked || !selected.includes(chosen)))
+        problems.add("The selected part was lost");
     }
     if (watching && (frame.event === "blank" || frame.event === "lost"))
       problems.add("The viewer went blank");
@@ -104,22 +131,12 @@ export async function playRobot(input: Input) {
       throw new Error("Expected a robot-sized assembly");
     if (read().value !== before) throw new Error("Unexpected initial dimension");
     await wait("the assembled model", () => parts >= 350 && top > 0, 15);
-    // Leave room for the taller model and the sizes panel. A fit to the initial model
-    // would have to change as soon as the edit grows past the edge of the viewport.
     const list = panel.getByRole("region", { name: "Parts", exact: true });
     const count = panel.getByRole("button", { name: /^(Parts|\d+ parts\b)/ }).first();
     if (await list.isVisible()) {
       await count.click();
       await list.waitFor({ state: "hidden" });
     }
-    const box = await panel.locator('canvas[style*="touch-action: none"]').first().boundingBox();
-    if (!box) throw new Error("The model has no canvas");
-    const initialCamera = camera;
-    const atRest = settled;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.6);
-    await page.mouse.wheel(0, 505);
-    await wait("zoom to finish", () => camera !== initialCamera && settled > atRest, 20);
-    await page.mouse.move(100, 100);
     base = top;
     positions = parts;
     await shot("base");
@@ -156,6 +173,7 @@ export async function playRobot(input: Input) {
       await wait(
         "the exact assembly",
         async () =>
+          fits &&
           parts >= positions &&
           (first ? top > base + 0.5 : Math.abs(top - base) < 0.001) &&
           !(await main.isVisible()) &&
@@ -164,7 +182,7 @@ export async function playRobot(input: Input) {
           ) &&
           (await send.isEnabled()),
       );
-      expectHeight = first ? "raised" : "base";
+      fitting = false;
       await shot(name("exact"));
       if (read().value !== was || read().merges !== turn - 1)
         throw new Error("Main changed before Send");
@@ -191,28 +209,42 @@ export async function playRobot(input: Input) {
     const composer = page.getByTestId("composer-editor");
     await composer.click();
     await page.keyboard.type(prompt);
+    targetHeight = "raised";
     trace("Enter");
     await composer.press("Enter");
     await cycle(1);
-    await count.click();
+    if (!(await list.isVisible())) await count.click();
     await list.getByRole("searchbox").fill(part);
-    await list.getByRole("button").filter({ hasText: part }).first().click();
+    const row = list.getByRole("button").filter({ hasText: part }).first();
+    const label = (await row.locator("span").first().innerText()).trim();
+    const piece = assembly.pieces.find(
+      (piece) => piece.name === label || piece.name.replace(/ <\d+>$/, "") === label,
+    );
+    if (!piece) throw new Error("Part row has no matching assembly piece");
+    chosen = pieceId(piece.path);
+    await row.click();
     const sizes = panel.getByRole("region", { name: "Features and variables" });
     await sizes.getByRole("button", { name: /^All sizes/ }).click();
     await sizes.getByRole("searchbox").fill("#" + input.size);
     const value = sizes.getByLabel("#" + input.size + " Value");
     await value.waitFor();
-    if (!picked) problems.add("The part was not selected");
+    await wait("the selected part in the viewer", () => picked && selected.includes(chosen), 10);
     keepPick = true;
     await shot("sizes");
     await value.fill(input.restore);
-    expectHeight = null;
+    targetHeight = "base";
+    reached = false;
     trace("return-Enter");
     await value.press("Enter");
     await cycle(2);
-    keepPick = false;
     await panel.getByRole("button", { name: "Back to Parts" }).click();
     await list.waitFor();
+    if (
+      (await row.locator("span").first().innerText()).trim() !== label ||
+      (await row.getAttribute("aria-pressed")) !== "true"
+    )
+      problems.add("The chosen part was no longer selected in Parts");
+    keepPick = false;
     await page.keyboard.press("Escape");
     await list.waitFor({ state: "hidden" });
     await shot("finished");
@@ -220,23 +252,29 @@ export async function playRobot(input: Input) {
     const toggle = page.getByRole("button", { name: "Toggle right panel" });
     await toggle.click();
     await panel.waitFor({ state: "hidden" });
+    await wait("the closed viewer", () => !live, 10);
+    const beforeReopen = draws;
     await toggle.click();
     await main.waitFor();
     await wait(
-      "the reopened assembly",
-      () => live && parts >= positions && Math.abs(top - base) < 0.001,
+      "the redrawn assembly",
+      () => live && draws > beforeReopen && parts >= positions && Math.abs(top - base) < 0.001,
       30,
     );
+    const current = await ask(page, (client) => client["cad.readAssembly"]({ threadId }));
+    trace("reopened-assembly", { main: current.assembly.ref.microversionId });
     await shot("reopened");
     const reopened = await ask(page, (client) => client["cad.readDraft"]({ threadId }));
     if (
+      current.assembly.ref.microversionId !== read().main ||
+      current.assembly.ref.microversionId === assembly.ref.microversionId ||
       reopened.variableChanges.length !== 0 ||
       read().value !== before ||
       read().previews !== 2 ||
       read().merges !== 2
     )
       problems.add("The second merge did not survive reopening");
-    if (problems.size) throw new Error([...problems].join(", "));
+    return problems;
   } catch (cause) {
     trace("failure", { reason: String(cause), status: last, ...read() });
     await page.screenshot({ path: join(out, "failure.png") });

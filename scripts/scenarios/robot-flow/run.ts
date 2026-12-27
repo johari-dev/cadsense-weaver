@@ -30,6 +30,7 @@ const port = await new Promise<number>((resolve, reject) => {
   });
   server.once("error", reject);
 });
+let problems: Set<string>;
 const seen = new Set<string>();
 let refreshes = 0;
 let merges = 0;
@@ -104,10 +105,14 @@ try {
     const video = await record(out);
     startedAt = video.startedAt;
     try {
-      await playRobot({
+      problems = await playRobot({
         page,
         link: ROBOT_LINK,
         part: lift.part,
+        tops: [
+          [-0.21, -0.05],
+          [0.21, -0.05],
+        ],
         size: lift.size,
         restore: "900 mm",
         prompt: "Raise the lift to 1500 mm",
@@ -117,6 +122,7 @@ try {
         startedAt,
         read: () => ({
           value: robot.height(),
+          main: robot.fake.main().microversion,
           merges: robot.fake.calls.filter(isMerge).length,
           previews: robot.fake.calls.filter(isCreateBranch).length,
           refreshes,
@@ -144,4 +150,9 @@ try {
 }
 if (lists < 2 || shapes < 2)
   throw new Error("The run did not exercise the delayed feature and geometry reads");
-await checkFrames(out);
+try {
+  await checkFrames(out);
+} catch (error) {
+  problems.add(String(error));
+}
+if (problems.size) throw new Error([...problems].join(", "));

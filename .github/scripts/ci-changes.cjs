@@ -31,9 +31,8 @@ const EXTRA_OWNERS = [
 ];
 // The robot runs in the built desktop, against the same local service as the panel scenario.
 const ROBOT_FLOW = [
-  /^apps\/(web|server)\/src\/(cad|.*\/cad)/i,
-  /^apps\/desktop\/src\/onshape\//,
-  /^packages\/(featurescript\/|(contracts|shared)\/src\/cad)/,
+  /^apps\/(web|server|desktop)\/src\/(.*\/)?(cad|onshape)/i,
+  /^packages\/(featurescript\/|(contracts|shared)\/src\/(desktop)?(cad|onshape))/i,
   /^scripts\/scenarios\/((app|shell)\.ts$|cad-panel\/|robot-flow\/)/,
   /^\.github\/(scripts\/ci-changes\.cjs|workflows\/ci\.yml)$/,
 ];
