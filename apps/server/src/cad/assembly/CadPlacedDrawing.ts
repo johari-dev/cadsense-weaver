@@ -57,7 +57,11 @@ export class CadPlacedDrawing extends Context.Service<
     readonly mateTargets: (
       input: CadThreadInput & { readonly id: string; readonly revision?: number },
     ) => Effect.Effect<
-      { readonly name: string; readonly targets: ReadonlyArray<MateTarget> } | null,
+      {
+        readonly name: string;
+        readonly hasEdges: boolean;
+        readonly targets: ReadonlyArray<MateTarget>;
+      } | null,
       CadLocalError
     >;
     /**
@@ -250,7 +254,7 @@ const make = Effect.gen(function* () {
       const transform = own.has(id) ? combined(place, own.get(id)!) : part.transform;
       return [{ part: { ...part, transform }, place, mesh: model.header.meshes[part.mesh]! }];
     });
-    return { model, revision, pieces };
+    return { model, revision, pieces, parts };
   });
 
   const whereabouts: CadPlacedDrawing["Service"]["whereabouts"] = Effect.fn(
@@ -265,17 +269,6 @@ const make = Effect.gen(function* () {
         ...boxAt(part.transform, mesh.bounds),
       })) ?? []
     );
-  }, Effect.scoped);
-
-  const mateTargets: CadPlacedDrawing["Service"]["mateTargets"] = Effect.fn(
-    "CadPlacedDrawing.mateTargets",
-  )(function* ({ threadId, id, revision }) {
-    const drawn = yield* currentDrawing(threadId, [id]);
-    if (!drawn || (revision !== undefined && revision !== drawn.revision)) return null;
-    const [piece] = drawn.pieces;
-    if (!piece) return null;
-    const shape = yield* readMesh(drawn.model, piece.mesh).pipe(Effect.catch(storageFailed));
-    return { name: piece.part.name, targets: targetsOf(shape, piece.part) };
   }, Effect.scoped);
 
   /** Null without an open part, and when it could not be tried. */
@@ -307,6 +300,42 @@ const make = Effect.gen(function* () {
       return yield* new CadRequestError({ reason: "draft-changed" });
     return draft;
   });
+
+  const mateTargets: CadPlacedDrawing["Service"]["mateTargets"] = Effect.fn(
+    "CadPlacedDrawing.mateTargets",
+  )(function* ({ threadId, id, revision }) {
+    const drawn = yield* currentDrawing(threadId, [id]);
+    if (!drawn || (revision !== undefined && revision !== drawn.revision)) return null;
+    const [piece] = drawn.pieces;
+    if (!piece) return null;
+    let { model } = drawn;
+    let { part } = piece;
+    // Without an open panel the assembled file can still have a previous rebuild. Resolve a draft
+    // copy from the current body, with exactly the placement the drawing uses, or give no targets.
+    const copy = drawn.parts.find((one) => one.placedId === id);
+    if (copy && isOfDraft(copy)) {
+      const result = yield* rebuilt(threadId);
+      const draft = yield* bodiesOf(threadId, result);
+      if (!draft?.isWhole || (result && result.draftRevision !== draft.revision)) return null;
+      const [found] = yield* foundIn(threadId, [copy], draft);
+      if (!found) return null;
+      model = yield* openModel(cadModelPath(path, stateDir, draft.modelId)).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.catch(storageFailed),
+      );
+      const body = model.header.parts.find((one) => one.partId === found.partId);
+      if (!body) return null;
+      part = { ...body, transform: combined(copy.place, body.transform) };
+    }
+    const shape = yield* readMesh(model, model.header.meshes[part.mesh]!).pipe(
+      Effect.catch(storageFailed),
+    );
+    return {
+      name: piece.part.name,
+      hasEdges: part.edgeIds.length > 0 && part.edgeIds.every(Boolean),
+      targets: targetsOf(shape, part),
+    };
+  }, Effect.scoped);
 
   const bodiesAt: CadPlacedDrawing["Service"]["bodiesAt"] = ({ threadId, draftRevision }) =>
     drawnAt(threadId, draftRevision).pipe(Effect.map((draft) => draft?.bodies ?? []));

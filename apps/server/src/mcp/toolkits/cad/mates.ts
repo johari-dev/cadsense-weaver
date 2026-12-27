@@ -462,6 +462,8 @@ export const layer = McpToolAccess.toLayer(CadMatesToolkit, {
         const id = of[0]!;
         const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
         const drawn = yield* drawing.mateTargets({ threadId, id, revision }).pipe(
+          Effect.timeoutOption("20 seconds"),
+          Effect.map(Option.getOrNull),
           Effect.catchIf(
             (error) => error._tag === "CadRequestError" && error.reason === "no-model",
             () => Effect.succeed(null),
@@ -506,7 +508,10 @@ export const layer = McpToolAccess.toLayer(CadMatesToolkit, {
           notes: [
             ...older,
             ...(mates ? [] : [NOT_READ]),
-            "Geometry is approximate. Face and edge numbers apply only to this drawing. Only connectors of confirmed active mates are listed.",
+            ...(drawn.hasEdges
+              ? []
+              : ["Some edge data is unavailable, so holes and shafts may be missing."]),
+            "Geometry is approximate. Existing pieces use their synced shape. New draft copies use the current rebuild. Face and edge numbers apply only to that shape. Only connectors of confirmed active mates are listed.",
           ],
         };
       }

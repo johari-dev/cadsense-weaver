@@ -163,7 +163,8 @@ export function mateTargets(mesh: Mesh, part: CadPart): ReadonlyArray<MateTarget
     const ring = circle(mesh.edgePoints, start, end);
     if (!ring) return [];
     let found: ReturnType<typeof wall> = null;
-    for (const face of curved) {
+    // A surface has no material side, so its normal cannot identify a bore.
+    for (const face of part.isSolid === false ? [] : curved) {
       const match = wall(mesh, face, ring, budget);
       if (budget.points < 0) {
         found = null;
