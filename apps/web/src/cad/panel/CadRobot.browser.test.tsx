@@ -5092,7 +5092,7 @@ it("marks only changed occurrences until three seconds after the whole robot arr
   await act(() => useLate.setState({ late: drawing.modelId }));
   await act(() => app.cad.set({ rebuild: { ...rebuild, result, drawing } }));
   await act(() => vi.advanceTimersByTime(4_000));
-  expect(app.asked.focus?.marked).toEqual(marked);
+  expect(app.asked.models.at(-1)).toBe(drawing.modelId);
   await act(() => useLate.setState({ late: null }));
   await act(() => vi.advanceTimersByTime(2_900));
   expect(app.asked.focus?.marked).toEqual(marked);
