@@ -27,7 +27,9 @@ export type MatePreview = typeof MatePreview.Type;
 
 /** Pick codes are good for the shape and pose that were described, never just a face number. */
 export function mateChoices(assembly: CadAssembly, id: string, geometry: MateGeometry) {
-  const { mates, pieces } = assembly;
+  const { pieces } = assembly;
+  // Onshape's saved frames belong to the synced body, never its replacement in the draft.
+  const mates = geometry.draft?.replaced ? undefined : assembly.mates;
   const connectors = mates
     ? holdsOf({ pieces, mates }).active.flatMap((feature) =>
         feature._tag !== "mate" || feature.state !== "ok"
@@ -54,6 +56,8 @@ export function mateChoices(assembly: CadAssembly, id: string, geometry: MateGeo
         assembly.ref,
         id,
         geometry.modelId,
+        geometry.draft,
+        geometry.placingRevision,
         geometry.place,
         geometry.transform,
         choices,
@@ -102,6 +106,12 @@ export function previewMate(
   fixed: MateGeometry,
 ) {
   const { move, onto, kind, offsetMm = 0, flip = false, rangeMm } = request;
+  if (
+    moving.modelId !== fixed.modelId ||
+    moving.draft?.draftRevision !== fixed.draft?.draftRevision ||
+    moving.draft?.exact !== fixed.draft?.exact
+  )
+    return "changed";
   if (move.id === onto.id) return "same";
   if (!canMove(assembly, placing, move.id)) return "held";
   const from = mateChoices(assembly, move.id, moving);
