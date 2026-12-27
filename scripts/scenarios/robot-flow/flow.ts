@@ -137,6 +137,7 @@ export async function playRobot(input: Input) {
         if (!watching) return;
         if (!frame.live) problems.add("The live canvas disappeared");
         if (!frame.assembly) problems.add("The assembly panel disappeared");
+        if (/Loading parts/i.test(last)) problems.add("The parts progress bar returned");
         if (/Loading the (model|newest model)|no model to show/i.test(last))
           problems.add("The panel went back to loading");
         if (keepPick && (!picked || !selected.includes(chosen)))
@@ -334,8 +335,10 @@ export async function playRobot(input: Input) {
       await wait("the merge", () => read().merges >= turn);
       await shot(name("merge"));
       await result.waitFor({ timeout: 120_000 });
-      trace(name("result"), { seconds: [...ticks] });
-      if (ticks.size < 2) problems.add("The send timer did not advance");
+      const seconds = [...ticks];
+      trace(name("result"), { seconds });
+      if (seconds.length < 2 || seconds.some((tick, i) => i > 0 && tick < seconds[i - 1]!))
+        problems.add("The send timer did not advance");
       if (first) {
         await result.click();
         await wait(
