@@ -33,6 +33,7 @@ import { importParts } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import recordedEdges from "../models/fixtures/repeated-part-edges.json" with { type: "json" };
 import * as CadModels from "../models/CadModels.ts";
 import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
@@ -82,21 +83,42 @@ const makeWorld = Effect.gen(function* () {
   const { mirror, editAsUser, drawAsUser, syncFeatures } = yield* importParts(
     new Map([[threadId, []]]),
   );
-  const onshape = { now: id("1"), length: 0.2, isEmpty: false, calls: 0 };
-  const shape = () =>
-    syntheticTessellation([
+  const onshape = {
+    now: id("1"),
+    length: 0.2,
+    isEmpty: false,
+    calls: 0,
+    recorded: null as Uint8Array | null,
+    shaft: false,
+  };
+  const shape = () => {
+    const result = syntheticTessellation([
       {
         id: "PART",
         size: [onshape.length, 0.05, 0.01],
-        holes: 0,
-        segments: 8,
+        holes: 1,
+        segments: 12,
         position: [0, 0, 0],
       },
     ]);
+    if (onshape.shaft) {
+      for (const facet of result.faces.bodies[0]!.faces[6]!.facets)
+        for (const normal of facet.normals) {
+          normal.x *= -1;
+          normal.y *= -1;
+        }
+    }
+    return result;
+  };
   const answer = (path: string) => {
     const place = { documentId: DOCUMENT, documentMicroversion: onshape.now };
     if (path.startsWith("/assemblies/")) {
-      const piece = { type: "Part", suppressed: false, partId: "PART", elementId: PLATE };
+      const piece = {
+        type: "Part",
+        suppressed: false,
+        partId: onshape.recorded ? "JSD" : "PART",
+        elementId: PLATE,
+      };
       const instances = [{ ...place, ...piece, id: "Own", name: "Plate <1>" }];
       const occurrences = [
         { path: ["Own"], transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
@@ -110,9 +132,13 @@ const makeWorld = Effect.gen(function* () {
     }
     if (path.endsWith("/elements")) return { body: [{ id: ROBOT, name: "Practice robot" }] };
     if (path.endsWith("/gltf") && onshape.isEmpty) return { status: 400, body: {} };
-    if (path.endsWith("/gltf")) return { bytes: syntheticGlb(shape().faces) };
+    if (path.endsWith("/gltf")) return { bytes: onshape.recorded ?? syntheticGlb(shape().faces) };
     if (path.endsWith("/tessellatededges"))
-      return { bytes: new TextEncoder().encode(JSON.stringify(shape().edges)) };
+      return {
+        bytes: new TextEncoder().encode(
+          JSON.stringify(onshape.recorded ? recordedEdges : shape().edges),
+        ),
+      };
     return { body: [] };
   };
   const layerBridge = Layer.succeed(OnshapeBridge.OnshapeBridge)({
@@ -622,6 +648,112 @@ live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off th
     expect((yield* placed.read({ threadId })).parts).toEqual([]);
     expect(yield* sends.areAsTaken({ threadId, on, parts })).toBe(false);
     yield* Fiber.join(synced);
+  }),
+);
+
+live("mate targets follow the selected copy, even when the drawing file has not moved", (world) =>
+  Effect.gen(function* () {
+    const drawing = yield* world.start;
+    const placedId = yield* world.place("Brace", plate());
+    yield* drawing.draw({ threadId });
+    yield* world.robotWhen(has(placedId));
+    const calls = world.onshape.calls;
+    const targets = (id: string) => drawing.mateTargets({ threadId, id });
+    const original = yield* targets("Own");
+    expect(original?.targets.filter((one) => one.kind === "flat")).toHaveLength(6);
+    const rims = original!.targets.filter((one) => one.kind !== "flat");
+    expect(rims.map((one) => one.kind)).toEqual(["hole", "hole"]);
+    expect(rims[0]!.radius).toBeCloseTo(0.0125, 7);
+    expect(rims.map(({ at }) => at.map((n) => Math.round(n * 1e3)))).toEqual([
+      [-20, 5, 5],
+      [-20, 5, -5],
+    ]);
+    // Both rims run in the same direction. The wall determines which way is out.
+    expect(rims.map(({ z }) => z[2])).toEqual([expect.closeTo(1), expect.closeTo(-1)]);
+    const { on, revision } = yield* world.placed.read({ threadId });
+    const place = [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0.4, 0, 0, 1];
+    yield* world.placed.edit(
+      { threadId, on, revision, edits: [{ _tag: "move", placedId, place }] },
+      "user",
+    );
+    const copy = yield* targets(placedId);
+    const rim = copy!.targets.find((one) => one.kind === "hole")!;
+    expect(rim.at.map((n) => Math.round(n * 1e3))).toEqual([405, 5, 20]);
+    expect(rim.z[0]).toBeCloseTo(1, 6);
+    const largest = copy!.targets.find((one) => one.kind === "flat")!;
+    expect(largest.area).toBeCloseTo(0.01, 7);
+    expect(largest.at[0]).toBeCloseTo(0.405, 7);
+    expect(largest.z[0]).toBeCloseTo(1, 6);
+    expect(yield* targets("Plate <1>")).toBeNull();
+    world.gate.isBehind = true;
+    expect(yield* targets("Own")).toBeNull();
+    world.gate.isBehind = false;
+    world.gate.isConfirming = true;
+    expect(yield* targets(placedId)).toBeNull();
+    expect(world.onshape.calls).toBe(calls);
+  }),
+);
+
+live(
+  "mate targets use the recorded mirror image, skip open fillet arcs and keep both hole ends",
+  (world) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      world.onshape.recorded = yield* fs.readFile(
+        `${import.meta.dirname}/../models/fixtures/repeated-part.glb`,
+      );
+      world.onshape.now = id("2");
+      yield* world.assemblies.sync({ threadId });
+      const drawing = yield* world.start;
+      yield* world.robotWhen((robot) => !robot.isUnconfirmed);
+      const found = yield* drawing.mateTargets({ threadId, id: "Own" });
+      const rims = found!.targets.filter((one) => one.kind !== "flat");
+      expect(rims).toHaveLength(2);
+      for (const rim of rims) {
+        expect(rim.kind).toBe("hole");
+        expect(rim.radius).toBeCloseTo(0.0015, 7);
+        expect(rim.at[0]).toBeCloseTo(-0.024, 7);
+        expect(rim.at[1]).toBeCloseTo(0.008, 7);
+        expect(rim.z[2]).toBeCloseTo(rim.at[2]! > 0.003 ? 1 : -1, 6);
+      }
+    }),
+);
+
+live("mate targets distinguish an outer shaft wall from a bore of the same diameter", (world) =>
+  Effect.gen(function* () {
+    world.onshape.shaft = true;
+    world.onshape.now = id("2");
+    yield* world.assemblies.sync({ threadId });
+    const drawing = yield* world.start;
+    yield* world.robotWhen((robot) => !robot.isUnconfirmed);
+    const found = yield* drawing.mateTargets({ threadId, id: "Own" });
+    expect(found!.targets.map(({ kind }) => kind)).toEqual([
+      "shaft",
+      "shaft",
+      ...Array(6).fill("flat"),
+    ]);
+  }),
+);
+
+live("mate targets never use a previous draft when no panel follows the drawing", (world) =>
+  Effect.gen(function* () {
+    yield* world.drawAsUser(threadId, bracket);
+    const placedId = yield* world.place("Brace", brace);
+    const drawing = yield* world.start;
+    yield* drawing.draw({ threadId });
+    yield* world.robotWhen(has(placedId));
+    const query = drawing.mateTargets({ threadId, id: placedId });
+    const before = yield* query;
+    expect(before?.targets.length).toBeGreaterThan(0);
+    yield* world.editAsUser(threadId, [thickness("20 mm")]);
+    const after = yield* query;
+    expect(after?.targets.length).toBeGreaterThan(0);
+    expect(after?.targets).not.toEqual(before?.targets);
+    yield* world.editAsUser(
+      threadId,
+      bracket.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
+    );
+    expect(yield* query).toBeNull();
   }),
 );
 

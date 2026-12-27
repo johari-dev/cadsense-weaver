@@ -197,6 +197,7 @@ const connect = Effect.fn("connect")(function* (
             Layer.succeed(CadModels.CadModels)({
               read: () => Effect.die("unused"),
               save: () => Effect.die("unused"),
+              keepPreview: () => Effect.die("unused"),
               lookBatch: () => Effect.die("unused"),
               dropBatch: () => Effect.void,
               dropSynced: () => Effect.void,
@@ -258,6 +259,7 @@ const connect = Effect.fn("connect")(function* (
             result.modelId === null || isShapeLost ? Effect.succeed([]) : bodiesNow(input),
           bodies: () => Effect.die("unused"),
           inDraft: () => Effect.die("unused"),
+          mateTargets: () => Effect.die("unused"),
           whereabouts: () => Effect.die("unused"),
           draw: () => Effect.die("unused"),
           follow: () => Stream.die("unused"),

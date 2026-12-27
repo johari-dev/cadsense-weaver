@@ -71,6 +71,20 @@ const compare = (
     ? { result: "same" }
     : { result: "same", names: namesInOnshape(model, theirs, namedFaces) };
 };
+const modelIdOf = (model: Uint8Array) =>
+  NodeCrypto.createHash("sha256").update(model).digest("hex");
+
+const savedPreview = ({ onshape }: BuildRequest) => {
+  if (!onshape?.asksWhere || !onshape.preview) return null;
+  try {
+    const model = NodeFS.readFileSync(onshape.preview.path);
+    return modelIdOf(model) === onshape.preview.modelId ? model : null;
+  } catch {
+    // A newer preview or a sync can retire the file while this request is in the queue.
+    return null;
+  }
+};
+
 send({ type: "ready" });
 
 // Ends with stdin, so it never outlives the server.
@@ -80,7 +94,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
   const save = (model: Uint8Array | null) => {
     if (model === null) return null;
     NodeFS.writeFileSync(request.modelPath, model, { flush: true });
-    return NodeCrypto.createHash("sha256").update(model).digest("hex");
+    return modelIdOf(model);
   };
   if (request.original !== undefined) {
     const { onshapePath, ...original } = request.original;
@@ -103,6 +117,21 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       modelId: save(file),
       comparison: { result: "not-compared" },
       partly: partly && (rest as Omit<typeof partly, "file">),
+      memoryBytes: runtime.memoryBytes(),
+    });
+    continue;
+  }
+  const preview = savedPreview(request);
+  if (preview !== null) {
+    send({
+      type: "built",
+      id,
+      features: [],
+      stop: null,
+      namedFaces: [],
+      reused: request.features.length,
+      modelId: null,
+      comparison: compare(request, { model: preview, stop: null, namedFaces: [] }),
       memoryBytes: runtime.memoryBytes(),
     });
     continue;
