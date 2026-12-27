@@ -2,6 +2,9 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { CadModelHeader } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { boxAt } from "../../../apps/server/src/cad/assembly/draftBodies.ts";
 import { isCreateBranch, isMerge } from "../../../apps/server/src/cad/batch/FakeOnshape.testkit.ts";
 import {
   addProject,
@@ -22,6 +25,22 @@ const out = NodePath.resolve(values.out ?? ".cadsense-weaver/robot-flow");
 NodeFS.mkdirSync(out, { recursive: true });
 const folder = makeTemporaryFolder();
 const home = prepareHome(folder);
+const decodeHeader = Schema.decodeUnknownSync(Schema.fromJsonString(CadModelHeader));
+// The cross tube can move even if the renderer still has the old plate meshes.
+// Read the actual drawn file and check each plate against the underside of the tube.
+function liftTogether(modelId: string) {
+  const bytes = NodeFS.readFileSync(
+    NodePath.join(home.data, "userdata/cad-models", modelId + ".cadm"),
+  );
+  const { parts, meshes } = decodeHeader(bytes.toString("utf8", 8, 8 + bytes.readUInt32LE(4)));
+  const box = (id: string) => {
+    const part = parts.find((one) => one.partId === id);
+    if (!part) throw new Error("Missing lift occurrence " + id);
+    return boxAt(part.transform, meshes[part.mesh]!.bounds);
+  };
+  const tube = box("G2 P4");
+  return ["G2 P5", "G2 P6"].every((id) => Math.abs(box(id).max[2]! - tube.min[2]!) < 0.001);
+}
 let problems: Set<string>;
 const seen = new Set<string>();
 let refreshes = 0;
@@ -128,6 +147,7 @@ try {
         after: lift.after,
         // The plates start at 100 mm. A separate 30 mm tube rides on their ends.
         topAt: (height) => (100 + height + 30) / 1000,
+        liftTogether,
         out,
         startedAt,
         read: () => ({

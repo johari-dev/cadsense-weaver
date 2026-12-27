@@ -25,6 +25,7 @@ interface Input {
   readonly before: number;
   readonly after: number;
   readonly topAt: (height: number) => number;
+  readonly liftTogether: (modelId: string) => boolean;
   readonly read: () => {
     value: number;
     main: string;
@@ -82,6 +83,7 @@ export async function playRobot(input: Input) {
   let fitting = false;
   let fits = false;
   let draws = 0;
+  let lastModel = "";
   let live = false;
   let picked = false;
   let selected: ReadonlyArray<string> = [];
@@ -100,6 +102,15 @@ export async function playRobot(input: Input) {
       }
       if (frame.event === "drawn") {
         draws++;
+        if (frame.modelId !== lastModel) {
+          lastModel = frame.modelId;
+          try {
+            if (!input.liftTogether(frame.modelId))
+              problems.add("The lift plates and cross tube came apart");
+          } catch (error) {
+            problems.add(String(error));
+          }
+        }
         top = frame.top;
         fits = input.tops.every(([x, y]) => {
           const at = projectPoint(frame.camera, [x, y, top], frame.width, frame.height);
