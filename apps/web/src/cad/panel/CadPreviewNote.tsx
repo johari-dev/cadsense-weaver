@@ -15,8 +15,11 @@ export function CadPreviewNote({
   readonly draft?: CadDraft | null;
 }) {
   const gt = useGT();
-  if (!preview || preview._tag === "building")
-    return <Waiting estimate={preview?.estimateSeconds} size={draft ? changedSize(draft) : null} />;
+  if (!preview || preview._tag === "building") {
+    // The estimate covers the Onshape preview, excluding time spent rebuilding locally.
+    const estimate = preview?.estimateSeconds;
+    return <Waiting key={estimate} estimate={estimate} size={draft ? changedSize(draft) : null} />;
+  }
   if (preview._tag === "ready") return null;
   if (preview._tag === "failed") {
     const first = preview.problems.find(isNewFailure) ?? preview.problems[0];

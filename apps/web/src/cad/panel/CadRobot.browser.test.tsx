@@ -5615,6 +5615,39 @@ it("clears the selection on Escape even while the replacement downloads", async 
   expect(app.asked.lit).toEqual([]);
 });
 
+it("starts the countdown when the exact shape estimate arrives after a local rebuild", async () => {
+  await using app = await openRobot({
+    assembly: robot(),
+    rebuild: { rebuilding: null, result: null },
+  });
+  await expect.element(robotSource).toBeVisible();
+  using _timers = fakeTimers();
+  await act(() =>
+    app.cad.set({ draft: partOf("4", 302), rebuild: { rebuilding: 302, result: null } }),
+  );
+  const waiting = page.getByText(/Exact shape is coming/);
+  await expect.element(waiting).toBeVisible();
+  await act(() => vi.advanceTimersByTime(30_000));
+  await expect.element(waiting).toBeVisible();
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        rebuilding: null,
+        result: rebuiltHere(302),
+        preview: { _tag: "building", draftRevision: 302, estimateSeconds: 41 },
+      },
+    }),
+  );
+  const countdown = page.getByText(/Exact shape in about/);
+  await expect.element(countdown).toBeVisible();
+  expect(countdown.element().textContent).toBe("Exact shape in about 41 s");
+  await act(() => vi.advanceTimersByTime(40_000));
+  expect(countdown.element().textContent).toBe("Exact shape in about 1 s");
+  await act(() => vi.advanceTimersByTime(1000));
+  await expect.element(waiting).toBeVisible();
+  await expect.element(countdown).not.toBeInTheDocument();
+});
+
 it("keeps the same selected occurrence as its local and exact drawings arrive", async () => {
   const assembly = robot();
   const baseModelId = assembly.status.robot!.modelId;

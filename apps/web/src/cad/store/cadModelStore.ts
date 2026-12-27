@@ -40,7 +40,7 @@ export type CadModelState =
       readonly select?: (ids: readonly string[]) => void;
     }
   /** The picture is this model, and cannot be turned yet. */
-  | { readonly phase: "still" }
+  | { readonly phase: "still"; readonly modelId: string }
   | { readonly phase: "live"; readonly viewer: CadViewer; readonly modelId: string }
   /** The server has no such model. */
   | { readonly phase: "empty" }
@@ -316,7 +316,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
           host.append(next.picture);
         }
       }
-      if (next !== null) onState({ phase: "still" });
+      if (next !== null) onState({ phase: "still", modelId: next.modelId });
     };
     const forgetDrawn = () => {
       drawn?.stopCapturing();
@@ -382,7 +382,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (isAheadOf(request, file)) return runLater(signal);
       const hasStill = last?.modelId === file.modelId;
       if (live === null) {
-        const current = hasStill ? last : null;
+        const current = still?.modelId === file.modelId ? still : hasStill ? last : null;
         if (current !== still) setStill(current);
         if (current === null) waitForNext();
       }
@@ -478,6 +478,14 @@ export function createCadModelStore(input: CadModelStoreInput) {
       const key = stillKey(thread, asked.source);
       const answer = known.get(key);
       const isAnswered = answer?.version === versionOf(asked.source, asked.revision);
+      // A preview can become Main while the saved image is still covering its download.
+      // The new source has a different cache key even when it names the same file.
+      if (
+        still &&
+        still.modelId === asked.modelId &&
+        (!isAnswered || answer.modelId === still.modelId)
+      )
+        return setStill(still);
       const pending = capturing.get(key);
       const recent = pending ? null : stills.peek(key);
       const isCurrent = isAnswered && recent !== null && answer.modelId === recent.modelId;

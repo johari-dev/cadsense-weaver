@@ -399,10 +399,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         (batch.state._tag === "ready-to-merge" && batch.agreed) ||
         batch.state._tag === "merging" ||
         (batch.state._tag === "merged-unverified" && !batch.state.unchecked));
-    const visibleSend = sending && onScreen?.isCurrent ? onScreen.facts.source : null;
+    const visibleSend = sending && onScreen?.isCurrent ? before : null;
+    // Undo can restore a shared size at a later revision. Send only adopts the
+    // preview's batch after matching the edits, including every shared value.
     const samePreview =
       batch &&
       visibleSend?._tag === "local" &&
+      visibleSend.draftRevision <= batch.plan.draftRevision &&
       visibleSend.preview?.batchId === batch.batchId &&
       (!batch.checkedModelId || visibleSend.modelId === batch.checkedModelId);
     const newest = find("local");
@@ -411,10 +414,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const retained =
       !newer &&
       ((visibleSend?._tag === "batch" && visibleSend.batchId === batch?.batchId) ||
+        samePreview ||
         (visibleSend?._tag === "local" &&
-          visibleSend.draftRevision === batch?.plan.draftRevision &&
-          (!visibleSend.preview || samePreview) &&
-          (!newest || samePreview)))
+          !visibleSend.preview &&
+          !newest &&
+          visibleSend.draftRevision === batch?.plan.draftRevision))
         ? visibleSend
         : undefined;
     // A background send must not switch the tool under the cursor to a read-only branch.

@@ -209,7 +209,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   const state: CadModelState =
     reported?.request === request ||
     (reported?.thread === thread &&
-      reported.state.phase === "live" &&
+      (reported.state.phase === "live" || reported.state.phase === "still") &&
       reported.state.modelId === props.modelId)
       ? reported.state
       : { phase: "loading", onScreen: null };
