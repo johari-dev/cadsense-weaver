@@ -3257,7 +3257,7 @@ const make = Effect.gen(function* () {
   ) {
     const seen: Array<{ tab: Job; main: BatchOnshape.BranchFeatures }> = [];
     for (const tab of otherJobs(job)) {
-      const main = yield* tab.onshape.features(job.mainId);
+      const main = yield* tab.onshape.features(job.mainId).pipe(BatchOnshape.refusedMeansBlocked);
       if (
         main.microversionId !== version ||
         !main.isRolledToEnd ||

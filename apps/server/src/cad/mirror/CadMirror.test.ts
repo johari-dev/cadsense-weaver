@@ -584,7 +584,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           {
             revision,
             during: (replace) => replace,
-            keepTabs: true,
+            picked: true,
           },
         );
       const first = yield* world.import();
@@ -620,6 +620,40 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     }),
   );
 
+  // A late reply must not clear a newer edit. A verified refresh at the exact click
+  // revision must clear all sent tabs, even when the selected one has no feature edits.
+  it.effect("refreshes only the exact document that was sent", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      const first = yield* world.import();
+      const a = yield* world.update(first, update(renamed(sketch, "Left")));
+      const second = yield* world.mirror.importPartStudio(
+        { threadId, url: URL.replace(ELEMENT, OTHER_TAB) },
+        { revision: a.revision, during: (replace) => replace, picked: true },
+      );
+      expect((yield* world.draft).otherParts?.[0]?.count).toBe(1);
+      const last = yield* world.setValues(second, change("width", "65 mm"));
+      const all = world.mirror.readDocument({ threadId });
+      expect((yield* all).map((t) => t.variableChanges)).toEqual([
+        [change("width", "65 mm")],
+        [change("width", "65 mm")],
+      ]);
+      world.onshape.edit(base);
+      const refresh = (discardRevision: number) =>
+        world.mirror.sync({
+          threadId,
+          discardRevision,
+          expectedMicroversionId: world.onshape.microversion,
+        });
+      expect(yield* Effect.flip(refresh(second))).toEqual(requestError("draft-changed"));
+      expect(yield* all).toHaveLength(2);
+      yield* refresh(last.revision);
+      expect(yield* all).toHaveLength(1);
+      expect((yield* world.draft).variableChanges).toEqual([]);
+    }),
+  );
+
   it.effect("never parks work in another workspace or when the placement guard fails", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
@@ -631,7 +665,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           { threadId, url },
           {
             revision,
-            keepTabs: true,
+            picked: true,
             during: (replace) => (blocked ? requestError("places-changed") : replace),
           },
         );

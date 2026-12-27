@@ -13337,7 +13337,7 @@ const waits = Effect.fn("waits")(function* (
 
 // The same feature ids occur in both tabs. No partial merge, even on a late refusal,
 // no second write of a shared row, no second branch or merge, no lost tab on restart.
-for (const mode of ["one click", "restart", "refuse second tab"] as const)
+for (const mode of ["one click", "restart", "lost answer", "refuse second tab"] as const)
   tableScenario(`document Send: ${mode}`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
@@ -13349,9 +13349,14 @@ for (const mode of ["one click", "restart", "refuse second tab"] as const)
           on: (call) => isUpdate(call) && call.path.includes(SIDE),
           answer: { status: 400 },
         });
-      if (mode === "restart") {
+      if (mode === "restart" || mode === "lost answer") {
         const ready = yield* applyAndSettle(world);
         assert.strictEqual(ready.state._tag, "ready-to-merge", describeState(ready.state));
+        if (mode === "lost answer") {
+          onshape.interfere({ on: isMerge, lose: "answer" });
+          yield* world.merge;
+          yield* world.settled;
+        }
         yield* world.restart;
         yield* world.merge;
       } else yield* world.sendAll;
@@ -13371,6 +13376,21 @@ for (const mode of ["one click", "restart", "refuse second tab"] as const)
       } else assert.deepEqual(sizesIn(world), newSizes);
     }),
   );
+
+// Selecting an unchanged tab must neither hide the work nor require a second click.
+tableScenario("document Send: only the other tab changed", (world) =>
+  Effect.gen(function* () {
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    yield* world.sendAll;
+    const end = yield* world.rested;
+    assert.strictEqual(end.state._tag, "merged", describeState(end.state));
+    const { onshape } = world;
+    assert.lengthOf(onshape.calls.filter(isUpdate), 1);
+    assert.lengthOf(onshape.calls.filter(isMerge), 1);
+    assert.strictEqual(valueOf(onshape.main().studio.features[3], "radius"), "3 mm");
+    assert.strictEqual(valueOf(onshape.main().tabs[SIDE]?.features[3], "radius"), "7 mm");
+  }),
+);
 
 // A shared value must not need a second click just because it is shared. A new problem, a
 // hidden feature, a lost part or an incomplete check must still prevent an unattended merge.
