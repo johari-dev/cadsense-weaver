@@ -3348,21 +3348,26 @@ chapter("One click into main", async () => {
         }),
       ),
     });
-    onshape.slowDown(400);
+    const details = button("In Onshape", card("In Onshape"));
     const heard = await watchWords(
       page,
       /Merged, not checked yet|Check what happened|from before the merge|Delete the temporary branch|Checking your main workspace|Updating the panel/,
     );
+    onshape.slowDown(400);
     landing.resolve();
-    await heard.until("Checking your main workspace");
-    checkSeen.resolve();
-    await isInMain();
-    const details = button("In Onshape", card("In Onshape"));
-    await details.click();
-    await sees("1 change");
-    await until("the branch to be deleted", () => onshape.fake.branches().length === 0);
-    await card("In Onshape").getByText("Updating the panel").waitFor({ state: "detached" });
-    onshape.slowDown(0);
+    try {
+      // The receipt appears on the merge reply. Only its expanded details show the remaining work.
+      await isInMain();
+      await details.click();
+      await heard.until("Checking your main workspace");
+      checkSeen.resolve();
+      await sees("1 change");
+      await until("the branch to be deleted", () => onshape.fake.branches().length === 0);
+      await card("In Onshape").getByText("Updating the panel").waitFor({ state: "detached" });
+    } finally {
+      checkSeen.resolve();
+      onshape.slowDown(0);
+    }
     const notCompared = await panel().getByText("Weaver could not compare the shapes").count();
     await details.click();
     return [
