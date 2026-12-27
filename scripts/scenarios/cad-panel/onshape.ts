@@ -498,8 +498,12 @@ export const start = async (options: {
       const look = looks.get(`${documentId} ${pinned}`);
       const answer = (value: unknown) => site.json(response, 200, value, headers);
       if (itsRobot !== undefined && request.method === "GET" && path.startsWith("/assemblies/")) {
-        const workspaceId = /\/w\/([0-9a-f]{24})\//.exec(path)?.[1] ?? "";
-        const workspace = fake.workspace(OnshapeWorkspaceId.make(workspaceId));
+        const workspaceId = /\/w\/([0-9a-f]{24})\//.exec(path)?.[1];
+        const workspace = workspaceId
+          ? fake.workspace(OnshapeWorkspaceId.make(workspaceId))
+          : pinned
+            ? fake.atVersion(pinned)
+            : undefined;
         if (workspace === undefined)
           return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
         const placed = workspace.robots[ROBOT_TAB.id] ?? [];
