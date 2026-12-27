@@ -1,7 +1,6 @@
 import type {
   CadDraft,
   CadDraftVersionSummary,
-  CadVariableChange,
   CadVariableStudio,
   OnshapeFeature,
   OnshapeFeatureId,
@@ -46,7 +45,7 @@ import { type FeatureSize, sizesOf, variablesOf } from "./cadFeatures";
 import { featureIcon } from "./featureIcon";
 import { CadStepName } from "./CadStepName";
 import { SIZE_SYMBOLS } from "./CadSizeField";
-import { sharedSizes, valueChanges } from "./sharedSizes";
+import { sharedSizes } from "./sharedSizes";
 
 const TABS = [
   { id: "features", label: msg("Features"), icon: ListTreeIcon },
@@ -121,10 +120,6 @@ interface CardProps {
   readonly draft: CadDraft;
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
   readonly versions: VersionCache;
-  /** The features of the model on screen. */
-  readonly modelFeatures: ReadonlyArray<OnshapeFeature>;
-  /** The new values for Variable Studios that it has. */
-  readonly modelValues: ReadonlyArray<CadVariableChange>;
   readonly readVersion: ReadVersion;
   readonly readOnly: boolean;
   readonly selectedId: string | null;
@@ -392,16 +387,6 @@ function Variables(props: CardProps) {
     return table.variableStudioReference && (elementId === null || !isEditable.has(elementId));
   });
   const features = new Map(draft.workingFeatures.map((feature) => [feature.featureId, feature]));
-  const synced = new Map(
-    variablesOf({ ...draft, workingFeatures: props.modelFeatures }).map((variable) => [
-      variable.featureId,
-      variable.expression,
-    ]),
-  );
-  const isChanged =
-    own.some(
-      ({ featureId, expression }) => featureId !== null && synced.get(featureId) !== expression,
-    ) || valueChanges(draft.variableStudios, draft.variableChanges, props.modelValues).length > 0;
   if (own.length + fixed.length + draft.variableStudios.length === 0) {
     return (
       <p className="px-2.5 py-3 text-muted-foreground text-xs">
@@ -487,11 +472,6 @@ function Variables(props: CardProps) {
           </VariableGroup>
         );
       })}
-      {isChanged ? (
-        <p className="px-2.5 pb-2 text-muted-foreground text-xs leading-snug">
-          <T>The model still shows the old shape. It updates after you send.</T>
-        </p>
-      ) : null}
     </>
   );
 }

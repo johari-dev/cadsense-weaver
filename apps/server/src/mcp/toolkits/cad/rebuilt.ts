@@ -42,9 +42,9 @@ const namesOf = (parts: ReadonlyArray<{ readonly name: string }>) => {
   const more = parts.length - MAX_NAMES;
   return parts.length === 0 ? "none" : `${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 };
-/** What the user looks at when only some solids of the part are built here. No tool reads that shape. */
+/** The initial local drawing. A preview can replace it in the panel without changing this result. */
 const seenByUser = ({ made, doubtful, missesParts }: NonNullable<CadLocalResult["partly"]>) =>
-  `The user sees Onshape's last shape with some parts new. May be out of date: ${namesOf(doubtful)}. New, not checked by Onshape: ${namesOf(made)}.${missesParts ? " Another part that the draft makes is not shown." : ""}`;
+  `The user sees the local drawing first, then an exact preview if available. In the local drawing, some parts keep their last synced shape. May be out of date: ${namesOf(doubtful)}. New, not checked by Onshape: ${namesOf(made)}.${missesParts ? " Another part that the draft makes is not shown." : ""}`;
 
 /**
  * What a rebuild on this computer says, for an agent, in lines short enough to be shown whole. The
@@ -64,7 +64,7 @@ const describeRebuild = (
       return modelId !== null || features.length === 0
         ? [
             "The whole draft was rebuilt on this computer.",
-            "Only Onshape's own rebuild, after the user sends it, counts.",
+            "Only Onshape's own rebuild can confirm the result.",
           ]
         : ["The whole draft was rebuilt on this computer, but it makes no solid yet."];
     }

@@ -4968,3 +4968,36 @@ it.each([
   await vi.waitFor(() => expect(coveredButtons(within)).toEqual([]));
   await shot(`robot-mates-crowded-send-${width}-${height}`);
 });
+
+it("keeps the same selected occurrence as its local and exact drawings arrive", async () => {
+  const assembly = robot();
+  const baseModelId = assembly.status.robot!.modelId;
+  const draft = partOf("4", 302);
+  const drawing = { baseModelId, draftRevision: 302, modelId: "partial robot", exact: false };
+  const result = rebuiltHere(302);
+  const rebuild = { result, rebuilding: null, drawing };
+  await using app = await openRobot({ assembly, draft, rebuild });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("partial robot");
+  await app.click("arm p1");
+  const lit = [...app.asked.lit];
+  expect(lit).toContain("arm p1");
+  const ready = { ...drawing, exact: true, modelId: "exact robot" };
+  await act(() => app.cad.set({ rebuild: { ...rebuild, drawing: ready } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  expect(app.asked.lit).toEqual(lit);
+  await act(() => app.cad.set({ draft: partOf("4", 303) }));
+  await expect.element(page.getByText("Without your latest changes")).toBeVisible();
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        rebuilding: null,
+        result: rebuiltHere(303),
+        preview: { _tag: "building", draftRevision: 303, estimateSeconds: 40 },
+      },
+    }),
+  );
+  await expect.element(page.getByText(/Exact shape in about/)).toBeVisible();
+  await expect.element(page.getByText(/Without your latest changes/)).toBeVisible();
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+});

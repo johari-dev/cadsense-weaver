@@ -6,6 +6,7 @@ import {
   type CadDraft,
   type CadLocalCopyStatus,
   type CadLocalResult,
+  type CadLocalRebuild,
   type CadMilestone,
   type CadMilestoneId,
   type CadModelSource,
@@ -117,7 +118,19 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const messages = useMessages();
   const localCopy = useEnvironmentQuery(cadEnvironment.localCopy(target));
   const batchQuery = useEnvironmentQuery(cadEnvironment.batch(target));
-  const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild(target));
+  const panelRebuild = useEnvironmentQuery(
+    visible ? cadEnvironment.preview({ environmentId, input: { threadId, preview: true } }) : null,
+  );
+  // Read-only sessions can still build and inspect the local model.
+  const needsLocal = visible && panelRebuild.error !== null;
+  const localRebuild = useEnvironmentQuery(needsLocal ? cadEnvironment.localRebuild(target) : null);
+  const active = needsLocal ? localRebuild : panelRebuild;
+  // The panel slides away with the drawing it had when it was closed.
+  const [last, setLast] = useState({ threadId, environmentId, data: active.data });
+  const sameThread = last.threadId === threadId && last.environmentId === environmentId;
+  if (!sameThread || (visible && active.data !== last.data))
+    setLast({ threadId, environmentId, data: active.data });
+  const rebuildQuery = !visible && sameThread ? { ...active, data: last.data } : active;
   // They are only in the row of shapes, and each edit makes the server read them again.
   const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
   const draft =
@@ -204,6 +217,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   /** For as long as the user holds the button for it, the panel shows the other one of the two. */
   const [flippedTo, setFlippedTo] = useState<"version" | "now" | null>(null);
   const isFlipped = flippedTo !== null;
+  const [missingPreview, setMissingPreview] = useState<{ id: CadBatchId; retry: boolean } | null>(
+    null,
+  );
   /** Which of Onshape's shapes turned out to have nothing to see when it was held. */
   const [emptyNow, setEmptyNow] = useState<string | null>(null);
   const requests = useEnvironmentQueryData(cadEnvironment.requests(target)) ?? NO_REQUESTS;
@@ -239,7 +255,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     lookingAt?.isWanted === true,
   );
   /** What can be seen, as the model says. While a shape loads, that is still the one before it. */
-  const [seen, setSeen] = useState<(SeenShape & { readonly threadKey: string }) | null>(null);
+  const base = JSON.stringify([partNow?.onshape?.source, historySince]);
+  const [seen, setSeen] = useState<
+    (SeenShape & { readonly threadKey: string; readonly base: string }) | null
+  >(null);
   const onScreen = seen?.threadKey === threadKey ? seen : null;
   const shownId = (visible && onScreen?.facts.milestone?.milestoneId) || null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat says beside the message which one is on screen
@@ -300,6 +319,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           threadRef={threadRef}
           visible={visible}
           status={robot}
+          rebuild={rebuildQuery.data}
           copy={copy}
           syncing={syncing}
           link={link}
@@ -315,16 +335,34 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     /** Not of changes that a sync has discarded, whose result can stay until the next one is done. */
     const isOfDraft = (made: CadLocalResult | null | undefined) =>
       made != null && (historySince === null || made.draftRevision >= historySince);
-    const rebuild = rebuildQuery.data && {
-      ...rebuildQuery.data,
-      result: isOfDraft(rebuildQuery.data.result) ? rebuildQuery.data.result : null,
+    const answer = rebuildQuery.data;
+    const expired =
+      answer?.preview?._tag === "ready" && answer.preview.batchId === missingPreview?.id;
+    const rebuild: CadLocalRebuild | null = answer && {
+      ...answer,
+      ...((expired || (needsLocal && answer.result?.stop)) && {
+        preview: {
+          _tag: "unavailable",
+          reason: "unknown",
+          draftRevision: answer.result?.draftRevision ?? copy.draftRevision,
+        },
+      }),
+      result: isOfDraft(answer.result) ? answer.result : null,
     };
     const hasChanges = copy.operationCount > 0;
     // Null also means no batch, so only a first answer says which model to open on.
     const isBatchKnown = batchQuery.isSuccess || batchQuery.error !== null;
     const isRebuildKnown = !hasChanges || rebuild !== null || rebuildQuery.error !== null;
     if (!isBatchKnown || !isRebuildKnown) return <Centered title={gt`Loading`} />;
-    const shapes = shapesOf(copy, batch, rebuild);
+    const before = onScreen?.base === base ? onScreen.facts.source : undefined;
+    const shapes = shapesOf(
+      copy,
+      batch,
+      rebuild,
+      before?._tag === "local" && before.preview?.batchId !== missingPreview?.id
+        ? before
+        : undefined,
+    );
     const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
     const branch = hasBranch ? `${batch?.batchId} ${batch?.checkedBranch}` : null;
     const find = (shape: CadShape) => shapes.find(({ _tag }) => _tag === shape);
@@ -480,8 +518,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           shapes={shapes}
           // What the user has chosen. The label over the model says what they see while they hold a button.
           shown={!isFlipped ? source._tag : isMilestoneChosen ? "milestone" : wanted._tag}
-          seen={onScreen && { shape: onScreen.facts.source._tag, isCurrent: onScreen.isCurrent }}
+          seen={onScreen && { source: onScreen.facts.source, isCurrent: onScreen.isCurrent }}
           onShow={showShape}
+          retryPreview={
+            expired && missingPreview?.retry
+              ? () => {
+                  setMissingPreview(null);
+                  showShape("local");
+                }
+              : null
+          }
         />
       ) : null;
     const model = (
@@ -510,7 +556,12 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             isFlipped={isFlipped}
             isMilestoneChosen={isMilestoneChosen}
             hasRow={row !== null}
+            nowPreviewId={now?._tag === "local" ? now.preview?.batchId : undefined}
             localResult={result}
+            previewing={
+              rebuild?.preview?._tag === "building" &&
+              rebuild.preview.draftRevision === copy.draftRevision
+            }
             lastRebuild={rebuild?.result ?? null}
             canBuild={rebuild !== null}
             onShowNow={
@@ -520,7 +571,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             }
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
-            onSee={(next) => setSeen(next && { ...next, threadKey })}
+            onSee={(next) => setSeen(next && { ...next, threadKey, base })}
             onCompare={hasBranch && row === null ? showShape : null}
             newOnRobot={
               assembly !== null && newOnRobot > 0 && canSendWith(copy, assembly) ? placing : null
@@ -531,6 +582,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             leavesCopies={leavesCopies}
             onGone={() => {
               if (source._tag === "synced") setEmptyNow(mainRevision ?? null);
+              if (source._tag === "local" && source.preview) {
+                setMissingPreview({ id: source.preview.batchId, retry: phase === "failed" });
+                setHeld(null);
+              }
               // A newer rebuild of the draft has taken the place of this one, and comes by itself.
               if (source._tag !== "milestone") return;
               // It can take minutes, so the hold ends here and does not bring it up in the middle of something.
@@ -857,9 +912,11 @@ function OpenedPartStudio(props: {
   readonly source: CadModelSource;
   /** The row of shapes is there, so a label says which one is on screen. */
   readonly hasRow: boolean;
+  readonly nowPreviewId: CadBatchId | undefined;
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
-  /** The draft's last one, whatever is on screen. */
+  readonly previewing: boolean;
+  /** The draft’s last one, whatever is on screen. */
   readonly lastRebuild: CadLocalResult | null;
   /** False for a server that does not rebuild drafts. */
   readonly canBuild: boolean;
@@ -925,7 +982,10 @@ function OpenedPartStudio(props: {
   const [lostNames, setLostNames] = useState<ReadonlyArray<string>>([]);
   const askBeforeSync = (question: SyncQuestion) => setAsked({ question, isOpen: true });
   const isMerging = useIsMerging(threadRef);
-  const isGone = (props.milestone !== null || props.isFlipped) && phase === "empty";
+  const isPreview = source._tag === "local" && !!source.preview;
+  const isGone =
+    ((props.milestone !== null || props.isFlipped) && phase === "empty") ||
+    (isPreview && (phase === "empty" || phase === "failed"));
   const reportGone = useEffectEvent(props.onGone);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the store learns that the server no longer has the shape, when it asks for the file
   useEffect(() => {
@@ -977,7 +1037,7 @@ function OpenedPartStudio(props: {
     props.isFlipped || source._tag === "milestone"
       ? null
       : source._tag === "local"
-        ? props.localResult
+        ? (source.preview ?? props.localResult)
         : source._tag;
   const batch = shownBatch(latest, draft, dismissed);
   const isOther = batch !== null && !!copy && isOfOtherPart(batch, copy);
@@ -1048,16 +1108,18 @@ function OpenedPartStudio(props: {
   const [wordsPlace, setWordsPlace] = useState<HTMLDivElement | null>(null);
   const notes = (
     <>
-      <ModelNote
-        threadRef={threadRef}
-        phase={phase}
-        failure={props.failure}
-        source={source}
-        partsWithoutShape={copy?.partsWithoutShape ?? 0}
-        isUnbuilt={isUnbuilt}
-        isBlank={isBlank}
-        isInOnshape={props.syncedAt !== null}
-      />
+      {isPreview && (isGone || phase === "loading") ? null : (
+        <ModelNote
+          threadRef={threadRef}
+          phase={phase}
+          failure={props.failure}
+          source={source}
+          partsWithoutShape={copy?.partsWithoutShape ?? 0}
+          isUnbuilt={isUnbuilt}
+          isBlank={isBlank}
+          isInOnshape={props.syncedAt !== null}
+        />
+      )}
       {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
         <p role="alert" className={CAD_NOTE_CLASS}>
           {batch === null || isOther ? (
@@ -1246,6 +1308,7 @@ function OpenedPartStudio(props: {
         {copy && labelled !== null ? (
           <CadShapeLabel
             shown={labelled.source}
+            isPreviewing={props.previewing}
             copy={copy}
             result={labelled.localResult}
             milestone={labelled.milestone}
@@ -1255,7 +1318,13 @@ function OpenedPartStudio(props: {
               // Then it has to say which one is on screen, and to keep its place, or the model would jump.
               !props.isComparing &&
               labelled.milestone === null &&
-              labelled.source._tag === source._tag
+              labelled.source._tag === source._tag &&
+              (source._tag !== "local" ||
+                (labelled.source._tag === "local" &&
+                  source.modelId === labelled.source.modelId &&
+                  source.preview?.batchId === labelled.source.preview?.batchId &&
+                  source.preview?.batchId === props.nowPreviewId &&
+                  source.draftRevision === labelled.source.draftRevision))
             }
           />
         ) : null}

@@ -40,6 +40,7 @@ import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
+import { CadPreviewNote } from "./CadPreviewNote";
 import { differs } from "./CadShapeCheck";
 import { stopText } from "./cadErrorText";
 import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
@@ -55,7 +56,7 @@ import { cadPanelSlots, type CadPictureSlotProps } from "./slots";
 type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
 /** What is on screen, and whether that is what was chosen last, or still loads. Null for nothing. */
-type Seen = { readonly shape: CadShape; readonly isCurrent: boolean } | null;
+type Seen = { readonly source: CadModelSource; readonly isCurrent: boolean } | null;
 
 /** Whether the user has folded the row of shapes away, in every chat. */
 export const useShapesFolded = () =>
@@ -84,6 +85,7 @@ export function CadShapeRow(props: {
   readonly shown: CadShape;
   readonly seen: Seen;
   readonly onShow: (shape: CadShape) => void;
+  readonly retryPreview: (() => void) | null;
 }) {
   const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes, shown } = props;
   const gt = useGT();
@@ -172,11 +174,15 @@ export function CadShapeRow(props: {
     }
   });
 
+  const now = shapes.find((shape) => shape._tag === "local");
+  const isExact = !!now?.preview;
+  const waitingForExact =
+    isExact &&
+    shown === "local" &&
+    (props.seen?.source._tag !== "local" ||
+      props.seen.source.preview?.batchId !== now.preview?.batchId);
   /** The newest finished rebuild is of an older draft. */
-  const isBehind =
-    copy.operationCount > 0 &&
-    rebuild.result !== null &&
-    rebuild.result.draftRevision !== copy.draftRevision;
+  const isBehind = now !== undefined && now.draftRevision !== copy.draftRevision;
 
   // While a tool holds this computer's shape, the newest rebuild may have none, and Now is off.
   // The draft from before a message has no tile at all.
@@ -193,16 +199,25 @@ export function CadShapeRow(props: {
     badge?: ReactNode,
   ) => {
     const source = shapes.find(({ _tag }) => _tag === shape);
+    const retry = shape === "local" ? props.retryPreview : null;
     return (
       <Version
-        name={name}
-        icon={shape === "local" ? LaptopIcon : shape === "synced" ? CloudIcon : GitBranchIcon}
-        aria-label={label}
-        aria-pressed={shape === shown}
+        name={retry ? gt`Try again` : name}
+        icon={
+          shape === "local"
+            ? isExact
+              ? CloudIcon
+              : LaptopIcon
+            : shape === "synced"
+              ? CloudIcon
+              : GitBranchIcon
+        }
+        aria-label={retry ? gt`Try again` : label}
+        aria-pressed={!retry && shape === shown && !(shape === "local" && waitingForExact)}
         // One stop for the Tab key, because there can be a hundred milestones. Arrows do the rest.
         tabIndex={shape === tabStop ? 0 : -1}
-        disabled={source === undefined}
-        onClick={() => props.onShow(shape)}
+        disabled={!retry && source === undefined}
+        onClick={retry ?? (() => props.onShow(shape))}
         picture={
           source && {
             threadRef: props.threadRef,
@@ -226,12 +241,21 @@ export function CadShapeRow(props: {
     partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts;
   const isWithoutPreview = rebuild.result?.originalStop !== undefined && partly === undefined;
   const isIncomplete =
-    rebuild.result !== null && rebuild.result.stop !== null && !isWithoutPreview && !isAllShown;
+    !rebuild.preview &&
+    rebuild.result !== null &&
+    rebuild.result.stop !== null &&
+    !isWithoutPreview &&
+    !isAllShown;
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
-  const isOnshapesTurn = isWithoutPreview && props.isSent;
-  const shownNews = !isDraftShown || isOnshapesTurn || (isOpen && !folded) ? null : news;
+  const isOnshapesTurn = (isWithoutPreview || !!rebuild.preview) && props.isSent;
+  const shownNews =
+    !isDraftShown || isOnshapesTurn || (isOpen && !folded)
+      ? null
+      : waitingForExact && !props.seen?.isCurrent
+        ? { title: <CadPreviewNote />, isProblem: false, text: null }
+        : news;
   // Warnings, forms and comparisons need their own space below the model.
   const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
   /** The buttons beside the shapes stand level with their words, which are the first line of the card. */
@@ -311,14 +335,18 @@ export function CadShapeRow(props: {
               {version(
                 "local",
                 gt`Now`,
-                [
-                  gt`Now, from this computer`,
-                  isBehind ? gt`Without your latest changes` : null,
-                  isIncomplete ? gt`Incomplete` : null,
-                  gt`Not checked by Onshape`,
-                ]
-                  .filter((each) => each !== null)
-                  .join(". "),
+                isExact
+                  ? isBehind
+                    ? [gt`Now, from Onshape`, gt`Without your latest changes`].join(". ")
+                    : gt`Now, from Onshape`
+                  : [
+                      gt`Now, from this computer`,
+                      isBehind ? gt`Without your latest changes` : null,
+                      isIncomplete ? gt`Incomplete` : null,
+                      gt`Not checked by Onshape`,
+                    ]
+                      .filter((each) => each !== null)
+                      .join(". "),
                 isIncomplete ? (
                   <TileMark icon={TriangleAlertIcon} className="bg-warning text-black" />
                 ) : null,
@@ -563,7 +591,7 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
 }
 
 interface LocalNews {
-  readonly title: string;
+  readonly title: ReactNode;
   readonly text: string | null;
   readonly isProblem: boolean;
 }
@@ -572,7 +600,7 @@ interface LocalNews {
 function useLocalNews(
   copy: LocalCopy,
   batch: CadBatch | null,
-  { result }: CadLocalRebuild,
+  { result, preview }: CadLocalRebuild,
   shapes: ReadonlyArray<CadModelSource>,
   shown: CadShape,
   seen: Seen,
@@ -580,6 +608,16 @@ function useLocalNews(
   const gt = useGT();
   const messages = useMessages();
   if (copy.operationCount === 0) return null;
+  if (preview?.draftRevision === copy.draftRevision) {
+    if (preview._tag === "ready") return null;
+    return {
+      title: <CadPreviewNote key={preview.draftRevision} preview={preview} />,
+      text: null,
+      isProblem: preview._tag === "failed",
+    };
+  }
+  if (preview && preview.draftRevision < copy.draftRevision)
+    return { title: <CadPreviewNote key={copy.draftRevision} />, text: null, isProblem: false };
   // No change to such a part can be shown here. So it is said once, and stays as it is while more are made.
   const originalStop = result?.originalStop;
   if (originalStop !== undefined && result?.partly === undefined) {
@@ -599,7 +637,7 @@ function useLocalNews(
           : originalStop.unbuildable === undefined
             ? originalStop.message
             : gt`Weaver cannot build “${{ name: originalStop.unbuildable }}” on this computer yet.`,
-        shown === "synced" && seen?.shape === "synced" && seen.isCurrent
+        shown === "synced" && seen?.source._tag === "synced" && seen.isCurrent
           ? gt`So you see the part without your changes.`
           : null,
         // What becomes of them beside a batch is for its card to say.
@@ -612,7 +650,7 @@ function useLocalNews(
   }
   const hasShape = Boolean(result?.modelId ?? result?.partly);
   if (result === null || (!hasShape && result.draftRevision !== copy.draftRevision)) {
-    return { title: gt`Building the shape with your changes`, text: null, isProblem: false };
+    return { title: <CadPreviewNote key={copy.draftRevision} />, text: null, isProblem: false };
   }
   const { stop } = result;
   const hasModel = result.modelId !== null;
@@ -681,7 +719,7 @@ function useLocalNews(
         ? seen === null
           ? gt`So there is no shape to show.`
           : null
-        : shown === "synced" && seen?.shape === "synced" && seen.isCurrent
+        : shown === "synced" && seen?.source._tag === "synced" && seen.isCurrent
           ? gt`So you see the part as it is in Onshape, without your changes.`
           : null;
   const hint = stop.reason === "failed" ? null : gt`Onshape may still build what is missing here.`;
@@ -706,6 +744,7 @@ function useLocalNews(
 /** Says above the model where the shape on screen comes from and what it leaves out. */
 export function CadShapeLabel(props: {
   readonly shown: CadModelSource;
+  readonly isPreviewing: boolean;
   readonly copy: LocalCopy;
   /** The rebuild that made this computer's shape on screen. */
   readonly result: CadLocalResult | null;
@@ -717,7 +756,8 @@ export function CadShapeLabel(props: {
   const milestoneName = useMilestoneName();
   const gt = useGT();
   const isDraft = shown._tag === "local";
-  const isLocal = isDraft || shown._tag === "milestone";
+  const isExact = isDraft && !!shown.preview;
+  const isLocal = (isDraft && !isExact) || shown._tag === "milestone";
   const Icon =
     milestone !== null
       ? FlagIcon
@@ -730,28 +770,30 @@ export function CadShapeLabel(props: {
   const count =
     isLocal && result !== null ? (result.partly?.leftOut ?? missingFeatures(result)).length : 0;
   const isOlder = isDraft && shown.draftRevision !== copy.draftRevision;
-  const leavesOut = [
-    shown._tag === "synced" && copy.operationCount > 0 ? gt`Without your changes` : null,
-    isOlder ? gt`Without your latest changes` : null,
-    doubtful === 0
-      ? null
-      : gt`${plural(
-          { count: doubtful },
-          {
-            one: part`${{ count: doubtful }} part may be out of date`,
-            other: part`${{ count: doubtful }} parts may be out of date`,
-          },
-        )}`,
-    count === 0
-      ? null
-      : gt`${plural(
-          { count },
-          {
-            one: part`${{ count }} feature not shown`,
-            other: part`${{ count }} features not shown`,
-          },
-        )}`,
-  ].filter((each) => each !== null);
+  const leavesOut =
+    props.isPreviewing && !milestone && !isOlder
+      ? []
+      : [
+          isOlder ? gt`Without your latest changes` : null,
+          doubtful === 0
+            ? null
+            : gt`${plural(
+                { count: doubtful },
+                {
+                  one: part`${{ count: doubtful }} part may be out of date`,
+                  other: part`${{ count: doubtful }} parts may be out of date`,
+                },
+              )}`,
+          count === 0
+            ? null
+            : gt`${plural(
+                { count },
+                {
+                  one: part`${{ count }} feature not shown`,
+                  other: part`${{ count }} features not shown`,
+                },
+              )}`,
+        ].filter((each) => each !== null);
   // The shape of a message can be Onshape's own of that time, so an old one is said to be no more than old.
   const isOld = milestone?.canRestore === false;
   const source =
@@ -759,11 +801,13 @@ export function CadShapeLabel(props: {
       ? isOld
         ? milestoneName(milestone)
         : gt`${{ name: milestoneName(milestone) }} · Local only`
-      : isLocal
-        ? gt`Local only`
-        : shown._tag === "batch"
-          ? gt`Onshape · Temporary branch`
-          : gt`Onshape Main`;
+      : isExact
+        ? gt`Onshape preview`
+        : isLocal
+          ? gt`Local only`
+          : shown._tag === "batch"
+            ? gt`Onshape · Temporary branch`
+            : gt`Onshape Main`;
   const detail = isOld
     ? gt`From before the last sync, to look at only`
     : isLocal
