@@ -184,7 +184,18 @@ const runTurn = async (threadId, turnId, input) => {
       ? /^on (?:a )?(?:face|cut) .*: middle ([-\d., ]+); reaches .*$/m.exec(prompt)
       : null;
     const long = /write for (\d+) seconds/i.exec(prompt);
-    if (prompt === "What width do we have now?") {
+    if (prompt === "Raise the lift to 1500 mm") {
+      const revision = /Assembly revision ([\w.-]+)/.exec(input)?.[1];
+      if (!revision) throw new Error("Missing assembly revision");
+      const note = (event) => NodeFSP.appendFile(NodePath.join(folders.get(threadId), "edit.jsonl"), JSON.stringify({event, at: Date.now()}) + "\n");
+      await note("cad_edit start");
+      const { changes } = await use("cad_edit", {
+        revision,
+        edits: [{action: "set_variable", name: "liftHeight", expression: "1500 mm"}],
+      });
+      await note("cad_edit reply");
+      await say(changes.join("\n"));
+    } else if (prompt === "What width do we have now?") {
       const note = input.split("\n\nUser message:\n")[0];
       const width = /^#plate_width = (\d+ mm)/m.exec(note)?.[1];
       const changed = /Since your last turn: ([^.]+)/.exec(note)?.[1];

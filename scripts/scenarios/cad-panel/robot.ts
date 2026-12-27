@@ -30,6 +30,9 @@ const [ALU, DARK, RED, GREEN, BLUE, STEEL]: ReadonlyArray<Point> = [
   [150, 158, 170],
 ] as const;
 /** What each Part Studio makes, by its tab. Lengths in meters. */
+const HARDWARE = [
+  "Washer", "Spacer", "Roller", "Bushing", "Shaft", "Nut", "Collar", "Bearing", "Hub",
+];
 const SHAPES: Readonly<Record<string, Shape>> = {
   [id("b1")]: { name: "Frame rail", size: [0.64, 0.05, 0.05], radius: 0.004, color: ALU! },
   [id("b2")]: {
@@ -64,6 +67,15 @@ const SHAPES: Readonly<Record<string, Shape>> = {
     color: STEEL!,
   },
 };
+const HARDWARE_SHAPES: Readonly<Record<string, Shape>> = Object.fromEntries(
+  HARDWARE.map((name, n) => {
+    const diameter = 0.012 + n * 0.0006;
+    return [id(`f${n}`), {
+      name, size: [diameter, diameter, 0.003 + n * 0.001], radius: diameter / 2,
+      hole: 0.003, color: n % 2 ? STEEL! : DARK!,
+    } satisfies Shape];
+  }),
+);
 /** Where a teammate would copy it from: the shop's workspace, which can change any time. */
 export const GAS_SPRING_LINK = `https://cad.onshape.com/documents/${SHOP.documentId}/w/${id("4")}/e/${id("c9")}`;
 /** What the shop's document has. */
@@ -91,7 +103,7 @@ const NO_SUCH_LEVEL = {
   status: 404,
 };
 const tabOf = (name: string) =>
-  Object.entries({ ...SHAPES, ...BOUGHT }).find(([, shape]) => shape.name === name)![0];
+  Object.entries({ ...SHAPES, ...HARDWARE_SHAPES, ...BOUGHT }).find(([, shape]) => shape.name === name)![0];
 
 const CORNER_STEPS = 12;
 /** What Onshape would say about the faces and edges of a shape. */
@@ -207,7 +219,7 @@ interface Piece {
   readonly place: ReadonlyArray<number>;
 }
 /** Of the robot, by the group it is in. `bolts` is how many small parts it has beside those. */
-const piecesOf = (bolts: number): Readonly<Record<string, ReadonlyArray<Piece>>> => {
+const piecesOf = (bolts: number, lift: boolean): Readonly<Record<string, ReadonlyArray<Piece>>> => {
   const sides = [-1, 1] as const;
   const lean = (0.42 * Math.PI) / 2;
   const [cos, sin] = [Math.cos(lean), Math.sin(lean)];
@@ -241,7 +253,7 @@ const piecesOf = (bolts: number): Readonly<Record<string, ReadonlyArray<Piece>>>
       ...[0.13, 0.33, 0.56].map((z) => ({ name: "Cross tube", place: placed([0, -0.15, z]) })),
       ...sides.map((side) => ({
         name: "Bracket",
-        place: placed([side * 0.21, -0.05, 0.2], ...UPRIGHT),
+        place: placed([side * 0.21, -0.05, lift ? 0.14 : 0.2], ...UPRIGHT),
       })),
     ],
     Arm: sides.map((side) => ({
@@ -254,11 +266,11 @@ const piecesOf = (bolts: number): Readonly<Record<string, ReadonlyArray<Piece>>>
     })),
     Electronics: [{ name: "Battery", place: placed([0, 0.13, 0.14]) }],
     Bolts: Array.from({ length: bolts }, (_, at) => ({
-      name: "Bolt",
+      name: lift ? (HARDWARE[at % 10] ?? "Bolt") : "Bolt",
       place: placed([
         ((at % 32) - 15.5) * 0.019,
         (Math.floor(at / 32) % 2 === 0 ? -1 : 1) * (0.275 + Math.floor(at / 64) * 0.012),
-        0.085,
+        lift ? 0.1 + Math.floor(at / 64) * 0.015 : 0.085,
       ]),
     })),
   };
@@ -271,11 +283,12 @@ export interface RobotBracket {
   readonly partId: string;
 }
 
-export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true) => {
+export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true, lift = false) => {
+  const shapes = lift ? { ...SHAPES, ...HARDWARE_SHAPES } : SHAPES;
   let isBatteryMoved = false;
   let withheld: string | null = null;
   let isSlow = false;
-  const groups = Object.entries(piecesOf(bolts))
+  const groups = Object.entries(piecesOf(bolts, lift))
     .map(([group, pieces]) => {
       const on = pieces.filter(({ name }) => hasBracket || name !== "Bracket");
       return [group, on] as const;
@@ -316,7 +329,7 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true) 
         return {
           ...from,
           id: instance,
-          name: `${name} <${count}>`,
+          name: `${isBracket && lift ? "Lift plate" : name} <${count}>`,
           type: "Part",
           suppressed: false,
           partId: isBracket ? bracket.partId : PART,
@@ -363,7 +376,7 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true) 
     };
   };
 
-  const shapeOf = (tab: string) => SHAPES[tab] ?? BOUGHT[tab];
+  const shapeOf = (tab: string) => shapes[tab] ?? BOUGHT[tab];
   return {
     definition,
     /** Somebody moves the battery 90 mm to the front, in Onshape. */
@@ -371,7 +384,7 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true) 
     /** The tabs beside the bracket's. */
     tabs: [
       { ...ROBOT_TAB, elementType: "ASSEMBLY" },
-      ...Object.entries(SHAPES).map(([tab, { name }]) => ({
+      ...Object.entries(shapes).map(([tab, { name }]) => ({
         id: tab,
         name,
         elementType: "PARTSTUDIO",

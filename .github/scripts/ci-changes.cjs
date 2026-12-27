@@ -24,7 +24,15 @@ const EXTRA_OWNERS = [
     ["@t3tools/desktop"],
   ],
   // The CAD Scenario job plays these in it.
-  [/^scripts\/(e2e\.config\.ts$|scenarios\/((app|shell)\.ts$|cad-panel\/))/, ["@t3tools/desktop"]],
+  [/^scripts\/(e2e\.config\.ts$|scenarios\/((app|shell)\.ts$|(cad-panel|robot-flow)\/))/, ["@t3tools/desktop"]],
+];
+// The robot runs in the built desktop, against the same local service as the panel scenario.
+const ROBOT_FLOW = [
+  /^apps\/(web|server)\/src\/(cad|.*\/cad)/i,
+  /^apps\/desktop\/src\/onshape\//,
+  /^packages\/(featurescript\/|(contracts|shared)\/src\/cad)/,
+  /^scripts\/scenarios\/((app|shell)\.ts$|cad-panel\/|robot-flow\/)/,
+  /^\.github\/(scripts\/ci-changes\.cjs|workflows\/ci\.yml)$/,
 ];
 const RUST = /^native\/resource-monitor\//;
 
@@ -153,6 +161,7 @@ function decide(files, packages) {
     affected: [...affected].sort(),
     outputs: {
       build: has("@t3tools/desktop") || has("t3") || has("@t3tools/web"),
+      robot_flow: files === null || files.some((file) => ROBOT_FLOW.some((pattern) => pattern.test(file))),
       test_server: has("t3"),
       test_web: has("@t3tools/web"),
       test: testFilters.length > 0,
