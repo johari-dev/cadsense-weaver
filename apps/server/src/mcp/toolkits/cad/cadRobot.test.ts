@@ -330,6 +330,7 @@ const connect = Effect.fn("connect")(function* (
             studioFor: () => Effect.die("unused"),
             sync: () => Effect.die("An agent syncs nothing."),
             cancel: () => Effect.die("An agent cancels nothing."),
+            readThumbnail: () => Effect.die("unused"),
             readModel: () => Effect.die("unused"),
             drawWith: () => Effect.die("unused"),
             shapeOf: () => Effect.die("unused"),

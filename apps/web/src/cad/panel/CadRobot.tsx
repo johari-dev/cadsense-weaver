@@ -619,7 +619,7 @@ function OpenedRobot(props: {
   };
   if (isOpening)
     return (
-      <div ref={root} className="absolute inset-0">
+      <div ref={root} className="absolute inset-0 [container-type:size]">
         <FirstLoad status={status} actions={actions} />
       </div>
     );
@@ -1021,19 +1021,42 @@ const progressOf = ({ shapes }: CadAssemblyStatus) => ({
 function FirstLoad(props: { readonly status: CadAssemblyStatus; readonly actions: CadActions }) {
   const { status, actions } = props;
   const gt = useGT();
-  const { name } = status;
+  const { name, revision } = status;
+  const { environmentId, threadId } = actions.threadRef;
+  const { data } = useEnvironmentQuery(
+    cadEnvironment.assemblyThumbnail({ environmentId, input: { threadId, revision } }),
+  );
+  // Leave the progress and Cancel where they are if the response cannot be displayed.
+  const [shown, setShown] = useState<string | null>(null);
+  const picture = data && (
+    <img
+      src={data}
+      alt={name}
+      draggable={false}
+      hidden={shown !== data}
+      className="max-h-[min(300px,max(0px,100cqh-15rem))] max-w-full object-contain"
+      onLoad={({ currentTarget }) => {
+        if (currentTarget.naturalWidth === 300 && currentTarget.naturalHeight === 300)
+          setShown(data);
+      }}
+    />
+  );
   // All of it is here, and only the browser still loads it. There is nothing left to cancel.
-  if (status.robot !== null) return <Centered title={gt`Opening ${{ name }}`} />;
+  const inBrowser = status.robot !== null;
+  if (inBrowser && (!data || shown !== data)) return <Centered title={gt`Opening ${{ name }}`} />;
   return (
     <Centered
       title={gt`Opening ${{ name }}`}
       text={gt`It appears as a whole once every part is here.`}
     >
+      {picture}
       <LoadingTag status={status} />
+      {/* Reserve its space so the picture stays still until the first frame. */}
       <Button
         size="xs"
         variant="outline"
-        disabled={actions.pending !== null}
+        className={inBrowser ? "invisible" : undefined}
+        disabled={inBrowser || actions.pending !== null}
         onClick={() => {
           // Also when it has just come: no message that waits for it may go after this.
           stopLink(actions.threadRef);

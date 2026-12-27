@@ -73,6 +73,7 @@ export const CAD_WS_METHODS = {
   syncAssembly: "cad.syncAssembly",
   cancelAssembly: "cad.cancelAssembly",
   readAssembly: "cad.readAssembly",
+  readAssemblyThumbnail: "cad.readAssemblyThumbnail",
   readAssemblyModel: "cad.readAssemblyModel",
   subscribeAssembly: "cad.subscribeAssembly",
   subscribeDrive: "cad.subscribeDrive",
@@ -793,6 +794,13 @@ const CadReadAssemblyRpc = Rpc.make(CAD_WS_METHODS.readAssembly, {
   error: localError,
 });
 
+/** The small tab picture while opening, if Onshape has one. Never sent with progress updates. */
+const CadReadAssemblyThumbnailRpc = Rpc.make(CAD_WS_METHODS.readAssemblyThumbnail, {
+  payload: Schema.Struct({ ...CadThreadInput.fields, revision: NonNegativeInt }),
+  success: Schema.NullOr(Schema.String.check(Schema.isPattern(/^data:image\/(png|jpeg);base64,/))),
+  error: localError,
+});
+
 /** `CadAssemblyStatus.robot`, to draw, or `no-model`. Its parts are named by the ids of the pieces. */
 const CadReadAssemblyModelRpc = Rpc.make(CAD_WS_METHODS.readAssemblyModel, {
   payload: CadThreadInput,
@@ -906,6 +914,7 @@ export const CadAssemblyRpcGroup = RpcGroup.make(
   CadSyncAssemblyRpc,
   CadCancelAssemblyRpc,
   CadReadAssemblyRpc,
+  CadReadAssemblyThumbnailRpc,
   CadReadAssemblyModelRpc,
   CadSubscribeAssemblyRpc,
   CadSubscribeDriveRpc,

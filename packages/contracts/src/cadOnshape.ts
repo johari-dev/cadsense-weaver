@@ -25,7 +25,9 @@ export const OnshapeCall = Schema.Union([
     accountId: Schema.optionalKey(OnshapeUserId),
     method: Schema.Literal("GET"),
     /** Asks for the body as `bytes`, in this format. Absent, it arrives parsed, as `body`. */
-    accept: Schema.optionalKey(Schema.Literals(["application/json", "model/gltf-binary"])),
+    accept: Schema.optionalKey(
+      Schema.Literals(["application/json", "model/gltf-binary", "image/*"]),
+    ),
   }),
   /** The one read that Onshape takes as a POST: evaluating FeatureScript, which cannot change the model. */
   Schema.Struct({
