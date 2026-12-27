@@ -5337,7 +5337,11 @@ const make = Effect.gen(function* () {
         if (!early) yield* Effect.sleep("650 millis");
         // Wait for sign-in outside the workspace lock. Local pictures never wait for it.
         const session = Option.getOrNull(yield* Stream.runHead(bridge.session));
-        if (session?._tag === "signed-out") return unavailable;
+        if (session?._tag === "signed-out") {
+          // Undo can restore the same shared sizes without another sign-in.
+          const kept = yield* reopenPreview(threadId);
+          return kept?.draftRevision === draftRevision ? kept : unavailable;
+        }
         // Cancelling a listener must never interrupt a write between Onshape's reply and our
         // record of it. Queued jobs re-read the revision under the lock before doing anything.
         const running = yield* Effect.forkIn(
@@ -5444,11 +5448,14 @@ const make = Effect.gen(function* () {
         ? active
         : yield* load(pictureFile(threadId));
     if (!old?.picture || old.batch.state._tag !== "draft") return null;
-    return yield* keptPreview(
+    const kept = yield* keptPreview(
       threadId,
       yield* documentSnapshot(threadId, { ...draft, manifest }),
       old,
     );
+    if (kept && old === active)
+      lastUse.set(manifest.source.documentId, yield* Clock.currentTimeMillis);
+    return kept;
   });
 
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>

@@ -448,6 +448,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     result: null,
   });
   let signedIn = accountId;
+  let signedOut = false;
   const accounts = new Set([accountId]);
   const bridge: OnshapeBridge.OnshapeBridge["Service"] = {
     call: (call) =>
@@ -458,7 +459,9 @@ const startWorld = Effect.fn("startWorld")(function* (
         const isElsewhere = call.path.includes(places.elsewhere.documentId);
         return (isElsewhere ? elsewhere : onshape).call(call);
       }),
-    session: Stream.empty,
+    session: Stream.suspend(() =>
+      signedOut ? Stream.make({ _tag: "signed-out" } as const) : Stream.empty,
+    ),
   };
   const on = {
     documentId: OnshapeDocumentId.make(places.here.documentId),
@@ -1003,6 +1006,12 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
     watch: () => batches().watchDraft({ threadId }),
+    previewSignedOut: () => {
+      signedOut = true;
+      return batches()
+        .previewFor(threadId, draft.revision)
+        .pipe(Stream.runLast, Effect.map(Option.getOrThrow));
+    },
     rebuilding: (original?: "incomplete" | "unknown") =>
       SubscriptionRef.set(local, {
         rebuilding: draft.revision,
@@ -5878,6 +5887,29 @@ scenario("Preview: a deleted workspace is replaced on the next size edit", (worl
     assert.strictEqual((yield* previewed(world))._tag, "ready");
     assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
   }),
+);
+
+scenario(
+  "Preview: signed-out Undo can still use the picture for the same shared size",
+  (world) =>
+    Effect.gen(function* () {
+      world.changeVariable();
+      yield* world.built();
+      const shown = yield* previewed(world);
+      assert.strictEqual(shown._tag, "ready");
+      const calls = world.onshape.calls.length;
+      world.changeVariable("height", "24 mm");
+      assert.strictEqual((yield* world.previewSignedOut())?._tag, "unavailable");
+      world.undoVariable();
+      world.changeVariable();
+      assert.deepEqual(yield* world.previewSignedOut(), {
+        ...shown,
+        draftRevision: world.draft().revision,
+      });
+      assert.lengthOf(world.onshape.calls, calls);
+    }),
+  plate,
+  withSizes,
 );
 
 // Restoring the same table can have a newer revision. Reuse only for identical
