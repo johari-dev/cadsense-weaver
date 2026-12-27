@@ -398,6 +398,53 @@ describe("independent solids after an edit", () => {
     expect(bored[1] === block).toBe(false);
     expect(bored[2] === moved[2]).toBe(false);
   });
+
+  // A move of two bodies can lose one edit, keep the old direction or forget the
+  // moved faces. An untouched body should keep its identity through the move and copy.
+  it("keeps each unchanged transformed body with its history and the copies made from it", () => {
+    const studio = runtime.partStudio();
+    const build = (height: string, backwards: boolean) => {
+      const features = studioParts(height);
+      features.splice(
+        -1,
+        0,
+        feature("Move", "transform", [
+          written(
+            "entities",
+            'qUnion([qCreatedBy(makeId("Pin_2"), EntityType.BODY), qCreatedBy(makeId("Plate_2"), EntityType.BODY)])',
+          ),
+          choice("transformType", "TransformType", "TRANSLATION_DISTANCE"),
+          written("transformDirection", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+          amount("distance", "15 mm"),
+          flag("oppositeDirection", backwards),
+          flag("makeCopy", false),
+        ]),
+      );
+      const result = rebuild(studio, features);
+      expect(result.complete).toBe(true);
+      const fresh = runtime.partStudio().rebuild({ features });
+      const state = result.geometry!;
+      expect([...state.origins]).toEqual([...fresh.geometry!.origins]);
+      expect([...state.lineage]).toEqual([...fresh.geometry!.lineage]);
+      expect([...state.continued]).toEqual([...fresh.geometry!.continued]);
+      expect(tessellate(oc!, state)).toEqual(tessellate(oc!, fresh.geometry!));
+      const model = (untag(result.context) as FsBuiltin<ModelContext>).native;
+      const moved = (untag(fresh.context) as FsBuiltin<ModelContext>).native;
+      const entities = [...state.entities.values()];
+      expect(entities.map(({ id }) => model.wasMoved(id))).toEqual(
+        entities.map(({ id }) => moved.wasMoved(id)),
+      );
+      return entities.filter((entity) => entity.type === "BODY" && entity.bodyType === "SOLID");
+    };
+    const before = build("5 mm", false);
+    const taller = build("8 mm", false);
+    expect(taller).toHaveLength(3);
+    expect(taller[0] === before[0]).toBe(false);
+    expect(taller[1] === before[1]).toBe(true);
+    expect(taller[2] === before[2]).toBe(true);
+    const reversed = build("9 mm", true);
+    expect(reversed.every((body, index) => body !== taller[index])).toBe(true);
+  });
 });
 
 describe("rebuilding a Part Studio", () => {
