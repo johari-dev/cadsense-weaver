@@ -4153,12 +4153,12 @@ it("explains a part read only on the disabled Send button", async () => {
   await using app = await openRobot({ assembly: robot(), draft: partOf("4", 302), syncing: true });
   const reason = "Your part is being read from Onshape.";
   await expect.element(send).toBeDisabled();
-  await expect.element(page.getByText(reason)).not.toBeVisible();
+  await expect.element(page.getByText(reason)).not.toBeInTheDocument();
   await send.hover();
   await expect.element(page.getByRole("tooltip")).toMatchTextContent(reason);
   await act(() => app.cad.set({ syncing: false }));
   await expect.element(send).toBeEnabled();
-  await expect.element(page.getByText(reason)).not.toBeVisible();
+  await expect.element(page.getByText(reason)).not.toBeInTheDocument();
 });
 
 it("W1 W10 W11 sends new parts with no part open, and says what is missing in the robot's document", async () => {
