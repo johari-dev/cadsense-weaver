@@ -229,6 +229,14 @@ const UnsureInsert = Schema.Struct({
 const Single = Schema.Struct({
   /** Only in the document's separate preview file. Never accepted by a merge or discard. */
   previewThread: Schema.optionalKey(ThreadId),
+  /** A drawing alone never authorizes a merge. Only a completed Send fills checked. */
+  picture: Schema.optionalKey(
+    Schema.Struct({
+      microversionId: OnshapeMicroversionId,
+      modelId: Schema.String,
+      partIds: Schema.Array(Schema.String),
+    }),
+  ),
   formatVersion: Schema.Literals([1, 2]),
   /** Without what `published` works out from the rest. */
   batch: Schema.Struct(
@@ -1779,8 +1787,19 @@ const make = Effect.gen(function* () {
     // has worked on it since.
     const checkedAgainst =
       batch.branchWorkspaceId === null ? (current?.microversion ?? null) : batch.checkedAgainst;
+    // The workspace list confirms the new branch still points at the synced document.
+    // Its complete table was already read between two matching version reads at Sync.
+    const { tables } = job.saved;
+    const useSyncedTable =
+      job.saved.previewThread &&
+      !job.saved.siblings?.length &&
+      tables?.base.length === 1 &&
+      checkedAgainst === asMade &&
+      named.some((one) => one.id === id && one.microversion === asMade) &&
+      tables.base.every(hasAllExpressions);
     yield* job.set({
       ...job.saved,
+      ...(useSyncedTable && { tables: { ...tables, start: tables.base } }),
       creatingBranch: false,
       batch: { ...batch, branchWorkspaceId: id, checkedAgainst },
       retiredBranches: [
@@ -2116,7 +2135,7 @@ const make = Effect.gen(function* () {
         : listed && Effect.succeed(listed);
     return Effect.gen(function* () {
       const [spent, { shape, identities }] = yield* reads
-        .geometry(microversionId, parts)
+        .geometry(microversionId, parts, job.saved.previewThread !== undefined)
         .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
       // An earlier branch's shape may still be there if dropping it failed.
       if (shape === null) {
@@ -2946,23 +2965,40 @@ const make = Effect.gen(function* () {
     start: Features,
     alreadyRead: Effect.Success<ReturnType<typeof readBranch>> | null,
     sibling = false,
+    picture?: SavedBatch["picture"],
   ) {
     yield* job.setState({ _tag: "checking" });
-    const microversionId = alreadyRead?.microversionId ?? (yield* seeBranch(job, branchId));
+    const drawing =
+      job.saved.previewThread !== undefined &&
+      !job.saved.batch.plan.partLooks?.length &&
+      !job.saved.siblings?.some((tab) => tab.plan.partLooks?.length);
+    const microversionId =
+      alreadyRead?.microversionId ??
+      (drawing ? job.saved.versionAfter : null) ??
+      (yield* seeBranch(job, branchId));
+    // Both reads trigger the same rebuild. Ask for the faces immediately, pinned to our write.
+    const faces =
+      drawing && !sibling
+        ? yield* Effect.forkChild(saveShape(job, branchId, microversionId, []))
+        : null;
     // Beside the features, which can take a minute. Nobody looks at it before they are judged.
-    const askedUsers = sibling
-      ? null
-      : yield* Effect.forkChild(findUsers(job, branchId, microversionId));
+    const askedUsers =
+      sibling || drawing ? null : yield* Effect.forkChild(findUsers(job, branchId, microversionId));
     const now = alreadyRead?.now ?? (yield* readBranchFeatures(job, branchId));
 
     const { saved } = job;
-    if (saved.siblings?.length && now.microversionId !== microversionId)
+    if ((saved.siblings?.length || drawing || picture) && now.microversionId !== microversionId)
+      return yield* stopped("branch-changed");
+    if (picture && picture.microversionId !== microversionId)
       return yield* stopped("branch-changed");
     if (!now.isRolledToEnd && !saved.movedRollbackBar) return yield* stopped("rolled-back");
 
     // Settled first: whatever turns out not to be lost has to be stored as it was sent.
     const stillLost = yield* findLost(job, start, now.features);
-    const { foreign, historyRead, isAllOurs } = yield* askHistory(job, branchId, now);
+    const { foreign, historyRead, isAllOurs } =
+      drawing && isAllProven(saved) && saved.versionAfter === microversionId
+        ? { foreign: null, historyRead: null, isAllOurs: true }
+        : yield* askHistory(job, branchId, now);
     yield* verifyBranch(job, start, now, stillLost, isAllOurs);
     if (hasOtherWork(saved, microversionId)) return yield* stopped("branch-changed");
     if (foreign !== null) return yield* foreign;
@@ -2975,6 +3011,17 @@ const make = Effect.gen(function* () {
     if (problems.some(blocks)) {
       return yield* new BatchStopped({
         failure: { _tag: "rebuild-failed", problems: problemsIn(job, problems) },
+      });
+    }
+    if (drawing) {
+      if (!faces) return;
+      const model = yield* Fiber.join(faces);
+      if (!model) return yield* stopped("unexpected-result");
+      const { modelId, partIds } = model;
+      return yield* job.set({
+        ...withState(job.saved, { _tag: "draft" }),
+        firstSeen: microversionId,
+        picture: { modelId, partIds, microversionId },
       });
     }
     // One entry for each feature. The doubt is what is new, so it leads.
@@ -3006,7 +3053,7 @@ const make = Effect.gen(function* () {
     // The shape is for the comparison and for the user's eyes. When neither is going to happen, the merge does not
     // wait for it: that can take as long as all the rest. With a part gone, there is something to see.
     // Only the final document check can publish readiness, after comparing every edited tab.
-    const incomparable = saved.siblings?.length ? null : yield* whyIncomparable(job);
+    const incomparable = saved.siblings?.length || picture ? null : yield* whyIncomparable(job);
     const { batch } = saved;
     const { checkedAgainst } = batch;
     /** What was read for that, so that nothing is asked for twice when the shape is needed after all. */
@@ -3056,7 +3103,15 @@ const make = Effect.gen(function* () {
       }
     }
     const readingShape = yield* Effect.forkChild(
-      saveShape(job, branchId, microversionId, now.features, lists?.onBranch),
+      picture
+        ? readParts(job, microversionId, SHAPE_TIMEOUT).pipe(
+            Effect.map((listed) => ({
+              modelId: picture.modelId,
+              partIds: [...picture.partIds],
+              identities: listed?.identities ?? null,
+            })),
+          )
+        : saveShape(job, branchId, microversionId, now.features, lists?.onBranch),
     );
     const { operations, variableChanges = [], partLooks = [] } = saved.batch.plan;
     const isForPlacesOnly =
@@ -3526,7 +3581,7 @@ const make = Effect.gen(function* () {
     const isAllSent = !hasStepsLeft(job.saved);
     // First, because Onshape refuses a feature that needs a variable it does not know.
     yield* sendTables(job, branchId);
-    if (isResumed && isAllSent) {
+    if (isResumed && isAllSent && !job.saved.previewThread) {
       yield* job.setState({ _tag: "checking" });
       const read = yield* readBranch(job, branchId);
       if (read.now.isRolledToEnd) return yield* checkBranch(job, branchId, start, read);
@@ -4714,8 +4769,8 @@ const make = Effect.gen(function* () {
       !historyRead ||
       !provenWrites ||
       !isAllProven(old) ||
-      checked?.microversionId !== versionAfter ||
-      batch.state._tag !== "ready-to-merge" ||
+      (old.picture?.microversionId ?? checked?.microversionId) !== versionAfter ||
+      (old.picture ? batch.state._tag !== "draft" : batch.state._tag !== "ready-to-merge") ||
       old.retiredBranches.length ||
       old.accountId !== part.accountId ||
       old.apiVersion !== part.apiVersion ||
@@ -4777,18 +4832,24 @@ const make = Effect.gen(function* () {
     return id && id === update(part) ? next : null;
   };
 
-  const previewResult = ({ batch, checked }: SavedBatch): CadDraftPreview => {
+  const previewResult = ({ batch, checked, picture }: SavedBatch): CadDraftPreview => {
     const {
       batchId,
       state,
       plan: { draftRevision },
     } = batch;
-    if (state._tag === "ready-to-merge" && checked?.modelId)
+    const modelId =
+      state._tag === "draft"
+        ? picture?.modelId
+        : state._tag === "ready-to-merge"
+          ? checked?.modelId
+          : undefined;
+    if (modelId)
       return {
         _tag: "ready",
         draftRevision,
         batchId,
-        modelId: checked.modelId,
+        modelId,
         featureIds: batch.featureIds,
       };
     if (state._tag === "interrupted")
@@ -4830,7 +4891,7 @@ const make = Effect.gen(function* () {
           old.saved,
           withEarlierTabs(part, yield* SubscriptionRef.get(yield* open(threadId))),
         ) &&
-        old.saved.checked?.modelId
+        (old.saved.picture || old.saved.checked?.modelId)
       ) {
         lastUse.set(documentId, yield* Clock.currentTimeMillis);
         return previewResult(old.saved);
@@ -4944,13 +5005,16 @@ const make = Effect.gen(function* () {
     const { documentId } = plan.source;
     const job = yield* readPreview(documentId).pipe(Effect.orElseSucceed(() => null));
     if (!job || job.threadId !== threadId) return null;
-    const { previewThread: _, ...saved } = job.saved;
+    const { previewThread: _, picture, ...saved } = job.saved;
     const { batch, checked } = saved;
     const { branchWorkspaceId, batchId } = batch;
+    const shown = picture ?? checked;
     if (
-      !checked?.modelId ||
+      !shown?.modelId ||
       !branchWorkspaceId ||
-      batch.state._tag !== "ready-to-merge" ||
+      (picture
+        ? batch.state._tag !== "draft" || checked !== null || !saved.start
+        : batch.state._tag !== "ready-to-merge") ||
       !isOfThisApp(saved) ||
       !samePreviewInputs(saved, next) ||
       !isAllProven(saved) ||
@@ -4960,7 +5024,7 @@ const make = Effect.gen(function* () {
     const version = (id: OnshapeWorkspaceId) =>
       job.onshape.microversion(id).pipe(Effect.orElseSucceed(() => null));
     if (
-      (yield* version(branchWorkspaceId)) !== checked.microversionId ||
+      (yield* version(branchWorkspaceId)) !== shown.microversionId ||
       (yield* version(job.mainId)) !== batch.checkedAgainst
     )
       return null;
@@ -4971,16 +5035,41 @@ const make = Effect.gen(function* () {
       tabs.some((tab) => tab.revision < plan.draftRevision || tab.workingFilesProblem !== null)
     )
       return yield* requestError("draft-changed");
-    if (!(yield* models.keepPreview({ threadId, batchId, modelId: checked.modelId }))) return null;
+    if (!(yield* models.keepPreview({ threadId, batchId, modelId: shown.modelId }))) return null;
     const sent: SavedBatch = {
       ...next,
       ...saved,
-      batch: { ...batch, createdAt: next.batch.createdAt },
+      batch: {
+        ...batch,
+        createdAt: next.batch.createdAt,
+        state: picture ? { _tag: "checking" } : batch.state,
+      },
     };
+    const owned = jobFor(threadId, ref, sent);
+    const check = picture
+      ? settle(
+          owned,
+          Effect.gen(function* () {
+            // A table write replaces every row. Confirm even the unchanged rows against Main
+            // before accepting a picture made with the synced table.
+            if (saved.tables?.start) {
+              const main = yield* readTables(owned, owned.mainId).pipe(rejected("check"));
+              if (
+                main.length !== saved.tables.start.length ||
+                !saved.tables.start.every((table, index) => sameRows(table, main[index]!))
+              )
+                return yield* stopped("branch-changed");
+            }
+            for (const other of otherJobs(owned))
+              yield* checkBranch(other, branchWorkspaceId, other.saved.start!, null, true);
+            yield* checkBranch(owned, branchWorkspaceId, saved.start!, null, false, picture);
+          }),
+        )
+      : noteNewIds(threadId, sent);
     const answer = yield* startWork(
-      jobFor(threadId, ref, sent),
+      owned,
       sent,
-      noteNewIds(threadId, sent).pipe(Effect.andThen(mergeAsAgreed({ threadId, batchId }))),
+      check.pipe(Effect.andThen(mergeAsAgreed({ threadId, batchId }))),
     );
     lastUse.delete(documentId);
     yield* forgetPreview(job.file).pipe(logOnly("Could not remove the preview record after Send"));

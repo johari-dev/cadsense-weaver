@@ -5737,12 +5737,14 @@ scenario(
       if (shown._tag !== "ready") return assert.fail(shown._tag);
       const sent = yield* world.sendAll;
       assert.strictEqual(sent.batchId, shown.batchId);
+      assert.isNull(sent.checkedBranch);
       assert.strictEqual((yield* world.landed).state._tag, "merged");
       yield* world.refreshed;
       assert.deepEqual(sizesIn(world), newSizes);
       assert.strictEqual(world.onshape.calls.filter(isCreateBranch).length, 1);
       assert.strictEqual(world.onshape.calls.filter(isTableWrite).length, 1);
       assert.strictEqual(world.comparing.asked.length, 1);
+      assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
       assert.strictEqual(world.onshape.branches().length, 0);
     }),
   plate,
@@ -16262,6 +16264,11 @@ bigScenario("Preview: the picture starts while the feature states are still comi
   Effect.gen(function* () {
     const waiting = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
+    const drawing = yield* Deferred.make<void>();
+    world.onshape.interfere({
+      on: isFaces,
+      before: Effect.asVoid(Deferred.succeed(drawing, undefined)),
+    });
     world.onshape.interfere({
       on: isListRead,
       after: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
@@ -16270,11 +16277,10 @@ bigScenario("Preview: the picture starts while the feature states are still comi
     yield* world.built();
     const result = yield* Effect.forkScoped(previewed(world));
     yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
-    yield* Effect.sleep("50 millis");
-    const started = world.onshape.calls.some(isFaces);
+    const started = yield* Deferred.await(drawing).pipe(Effect.timeoutOption("2 seconds"));
     yield* Deferred.succeed(release, undefined);
     assert.strictEqual((yield* Fiber.join(result))._tag, "ready");
-    assert.isTrue(started);
+    assert.isTrue(Option.isSome(started));
   }),
 );
 

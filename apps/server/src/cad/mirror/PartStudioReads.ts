@@ -301,8 +301,10 @@ export const make = (
   const geometry = (
     microversionId: OnshapeMicroversionId,
     parts?: Parameters<typeof readGeometry>[0]["parts"],
+    preview = false,
   ) =>
     readGeometry({
+      preview,
       ...(parts && { parts }),
       bridge,
       accountId,
