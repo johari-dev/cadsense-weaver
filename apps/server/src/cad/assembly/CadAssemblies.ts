@@ -1036,6 +1036,12 @@ const make = Effect.gen(function* () {
       Effect.uninterruptible(replaceWith(input, request, order, accountId, read)),
     );
   });
+  const stopLoading = Effect.fnUntraced(function* (opened: Opened) {
+    if (opened.loading === null) return;
+    yield* Fiber.interrupt(opened.loading);
+    // A fork interrupted before it starts never installs the size read's finalizer.
+    yield* opened.sizesReady.open;
+  });
   const replaceWith = Effect.fnUntraced(function* (
     { threadId, url, openingId }: CadOpenAssemblyInput,
     request: Opening | undefined,
@@ -1082,7 +1088,7 @@ const make = Effect.gen(function* () {
         opened.drawing.withPermit,
       );
     }
-    if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
+    yield* stopLoading(opened);
     const among = surroundings && (yield* hashOf(surroundings));
 
     const before = opened.saved;
@@ -1201,7 +1207,7 @@ const make = Effect.gen(function* () {
       // First, so that nobody hears of an assembly that is no longer read and still there.
       Object.assign(opened, { saved: null, extra: NO_EXTRA, expected: null });
       yield* announce(threadId);
-      if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
+      yield* stopLoading(opened);
       yield* models.dropAssembly({ threadId }).pipe(Effect.ignore({ log: true }));
       yield* fileOf("threads", threadId).pipe(
         Effect.flatMap((filePath) => fs.remove(filePath, { force: true })),

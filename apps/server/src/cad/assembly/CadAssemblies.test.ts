@@ -28,6 +28,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -1073,6 +1074,24 @@ robotTest("a shared edit waits for the opening table once, independently of shap
     assert.isTrue((yield* statusOf(assemblies))?.isLoading);
     yield* builds.release;
   }),
+);
+
+robotTest("cancelling before the size request starts releases a waiting shared edit", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.withSizes = true;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT), openingId: "chat" });
+    const pending = yield* reasonOf(assemblies.read({ threadId, waitForSizes: true })).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    assert.isUndefined(pending.pollUnsafe());
+    yield* assemblies.cancel({ threadId, openingId: "chat" });
+    assert.isFalse(onshape.calls.some(({ path }) => path.endsWith("/variables")));
+    yield* Effect.yieldNow;
+    assert.isDefined(pending.pollUnsafe());
+    assert.strictEqual(yield* Fiber.join(pending), "no-assembly");
+  }).pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true)),
 );
 
 robotTest("a shared edit sees incomplete sizes when the opening table times out", (world) =>
