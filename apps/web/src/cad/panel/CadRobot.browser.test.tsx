@@ -5800,6 +5800,22 @@ const previewedRobot = () => {
   return { assembly, draft, batch, rebuild, loading };
 };
 
+it("explains a missing draft shape while signed out until the restored assembly is live", async () => {
+  const { assembly, draft, rebuild } = previewedRobot();
+  await using app = await openRobot({
+    assembly,
+    draft,
+    session: { _tag: "signed-out" },
+    rebuild: { rebuilding: draft.revision, result: null },
+  });
+  const missing = page.getByText(/Some changes may not be visible/);
+  await expect.element(missing).toBeVisible();
+  await expect.element(page.getByText(/Exact shape is coming/i)).not.toBeInTheDocument();
+  await act(() => app.cad.set({ rebuild }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe(rebuild.drawing.modelId);
+  await expect.element(missing).not.toBeInTheDocument();
+});
+
 it("marks only changed occurrences until three seconds after the whole robot arrives", async () => {
   const { draft, rebuild } = previewedRobot();
   const assembly = robot({}, [...PIECES, piece("hidden", "Hidden", PLATE, "hidden")]);

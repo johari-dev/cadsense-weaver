@@ -341,7 +341,8 @@ const startWorld = Effect.fn("startWorld")(function* (
           : fs.writeFileString(path, data, options),
     })),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
-  let shape: { readonly batchId: string; readonly microversionId: string } | null = null;
+  let shape: { readonly batchId: string; readonly microversionId: OnshapeMicroversionId } | null =
+    null;
   let beforeSyncReads = () => {};
   let failKeeping = false;
   let modelsFail: "fail" | "die" | false = false;
@@ -813,7 +814,16 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadModels.CadModels)({
-        read: () => Effect.fail(new CadRequestError({ reason: "no-model" })),
+        read: ({ source }) =>
+          source._tag === "batch" && shape?.batchId === source.batchId && displayedModel
+            ? Effect.succeed({
+                source,
+                microversionId: shape.microversionId,
+                modelId: displayedModel,
+                relativeUrl: "/model",
+                byteLength: 1,
+              })
+            : Effect.fail(new CadRequestError({ reason: "no-model" })),
         save: (input) =>
           Effect.suspend(() => {
             if (modelsFail === "die") return Effect.die(new Error("EBUSY: build folder"));

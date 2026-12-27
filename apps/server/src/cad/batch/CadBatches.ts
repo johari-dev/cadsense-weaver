@@ -5150,6 +5150,25 @@ const make = Effect.gen(function* () {
   const previewSeconds = new Map<string, number>();
   const partKey = ({ documentId, workspaceId, elementId }: CadPartStudioRef) =>
     [documentId, workspaceId, elementId].join("/");
+  const keptPreview = Effect.fnUntraced(function* (threadId: ThreadId, part: SavedBatch, old: Job) {
+    if (
+      old.threadId !== threadId ||
+      !samePreviewInputs(
+        old.saved,
+        withEarlierTabs(part, yield* SubscriptionRef.get(yield* open(threadId))),
+      )
+    )
+      return null;
+    const result = previewResult(old.saved);
+    if (result._tag !== "ready") return null;
+    const file = yield* models
+      .read({ threadId, source: { _tag: "batch", batchId: result.batchId } })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (file?.modelId !== result.modelId) return null;
+    lastUse.set(part.batch.plan.source.documentId, yield* Clock.currentTimeMillis);
+    return { ...result, draftRevision: part.batch.plan.draftRevision };
+  });
+
   const preview = Effect.fn("CadBatches.preview")(function* (threadId: ThreadId, part: SavedBatch) {
     const { documentId } = part.batch.plan.source;
     const current = yield* mirror.readDraft({ threadId });
@@ -5162,18 +5181,17 @@ const make = Effect.gen(function* () {
       return null;
     const old = yield* readPreview(documentId);
     let replacement: SavedBatch | null = null;
+    const kept = old && (yield* keptPreview(threadId, part, old));
+    if (kept) return kept;
+    // A signed-out attempt cannot build a picture and would displace the last usable one.
+    const session = Option.getOrNull(yield* Stream.runHead(bridge.session));
+    if (session?._tag === "signed-out")
+      return {
+        _tag: "unavailable",
+        reason: "unknown",
+        draftRevision: current.revision,
+      } satisfies CadDraftPreview;
     if (old) {
-      if (
-        old.threadId === threadId &&
-        samePreviewInputs(
-          old.saved,
-          withEarlierTabs(part, yield* SubscriptionRef.get(yield* open(threadId))),
-        ) &&
-        (old.saved.picture || old.saved.checked?.modelId)
-      ) {
-        lastUse.set(documentId, yield* Clock.currentTimeMillis);
-        return { ...previewResult(old.saved), draftRevision: current.revision };
-      }
       if (old.threadId === threadId) replacement = onPreviousBranch(old.saved, part);
       if (
         replacement &&
@@ -5398,10 +5416,38 @@ const make = Effect.gen(function* () {
     yield* Deferred.succeed(job.obsolete, undefined);
   });
 
+  // On reopening, read the kept picture before the local worker's typing delay.
+  const reopenPreview = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const draft = yield* mirror.readDraft({ threadId });
+    const { manifest } = draft;
+    if (
+      !manifest ||
+      draft.workingFilesProblem ||
+      misleadingProblem(draft.baseFeatures, draft.workingFeatures) !== null ||
+      (!draft.operations.length && !draft.variableChanges.length && !draft.partLooks?.length)
+    )
+      return null;
+    const { documentId } = manifest.source;
+    if (drawingNow.has(documentId)) return null;
+    return yield* previews.withLock(
+      documentId,
+      Effect.gen(function* () {
+        const old = yield* readPreview(documentId);
+        if (!old || old.threadId !== threadId || !isOfThisApp(old.saved)) return null;
+        return yield* keptPreview(
+          threadId,
+          yield* documentSnapshot(threadId, { ...draft, manifest }),
+          old,
+        );
+      }),
+    );
+  });
+
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const panel = yield* SubscriptionRef.make<CadDraftPreview | null>(null);
+        const kept = yield* reopenPreview(threadId).pipe(Effect.orElseSucceed(() => null));
+        const panel = yield* SubscriptionRef.make<CadDraftPreview | null>(kept);
         const watching = panels.get(threadId) ?? new Set<Panel>();
         panels.set(threadId, watching);
         watching.add(panel);
@@ -5478,6 +5524,8 @@ const make = Effect.gen(function* () {
         );
         return Stream.zipLatestAll(updates, pictures, SubscriptionRef.changes(panel)).pipe(
           Stream.map(([{ rebuilding, result }, preview, sent]) => {
+            if (kept && sent === kept && rebuilding === null && !result)
+              return { rebuilding: kept.draftRevision, result, preview: kept };
             const local = { rebuilding, result };
             const revision = rebuilding ?? result?.draftRevision;
             const shown =

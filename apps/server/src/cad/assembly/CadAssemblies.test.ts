@@ -2293,6 +2293,25 @@ robotTest("uses the solved preview positions for the edited studio and its neigh
     assert.deepEqual(yield* settled(assemblies), before);
     assert.deepEqual((yield* assemblies.read({ threadId })).assembly, assembly);
 
+    // The local revision can repeat. Only a preview checked against the reopened draft
+    // can identify its saved picture, and the solved positions come back with it.
+    const restarted = yield* world.start;
+    const lookup = { threadId, tab: draft.tab, baseModelId, draftRevision: 4 };
+    assert.isNull(yield* restarted.readDraftDrawing(lookup));
+    assert.isNull(
+      yield* restarted.readDraftDrawing({ ...draft, preview: OnshapeMicroversionId.make(id("5")) }),
+    );
+    assert.isNull(yield* restarted.readDraftDrawing({ ...draft, baseModelId: "another" }));
+    assert.isNull(yield* restarted.readDraftDrawing({ ...draft, draftRevision: 5 }));
+    assert.isNull(
+      yield* restarted.readDraftDrawing({
+        ...draft,
+        tab: { ...draft.tab, elementId: OnshapeElementId.make(MOTOR) },
+      }),
+    );
+    assert.deepEqual(yield* restarted.readDraftDrawing(draft), drawn);
+    assert.lengthOf(onshape.calls, calls + 1);
+
     // Placing a part changes the drawing, but not the positions solved for this preview.
     const extra = yield* extraOf(world, ["brace"]);
     const since = onshape.calls.length;

@@ -1390,6 +1390,7 @@ function OpenedRobot(props: {
             statusLine={statusLine}
             loading={modelLoading}
             pendingShape={
+              (session?._tag !== "signed-in" && phase !== "live") ||
               props.failure ||
               status.stoppedBy ||
               status.isDrawingBroken ||
