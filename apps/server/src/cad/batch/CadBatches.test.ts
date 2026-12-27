@@ -16411,6 +16411,45 @@ bigScenario("Preview: a shared edit draws once and leaves the other tabs to Send
   }),
 );
 
+// A preview in progress at the click should draw before a slow feature list.
+// Conversely, without a possible comparison, its slow mesh must not block Main.
+for (const slow of ["features", "shape"] as const) {
+  bigScenario(`Preview: joined Send with slow ${slow} lets the other finish`, (world) =>
+    Effect.gen(function* () {
+      const waiting = yield* Deferred.make<void>();
+      const pause = yield* Deferred.make<void>();
+      world.changeVariable();
+      world.comparing.before = NOT_HERE;
+      yield* world.built();
+      world.onshape.interfere({
+        on: slow === "shape" ? isFaces : isListRead,
+        before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(pause))),
+      });
+      const drawing = yield* Effect.forkScoped(
+        world.watch().pipe(
+          Stream.filter((item) => item.preview?._tag === "ready"),
+          Stream.runHead,
+        ),
+      );
+      yield* Deferred.await(waiting).pipe(Effect.timeout("3 seconds"));
+      const sent = yield* world.sendAll;
+      yield* Effect.gen(function* () {
+        if (slow === "shape") yield* world.landed;
+        else {
+          const shown = Option.getOrThrow(yield* Fiber.join(drawing)).preview;
+          if (shown?._tag !== "ready") return assert.fail("no early drawing");
+          assert.strictEqual(shown.batchId, sent.batchId);
+          assert.isFalse(world.onshape.calls.some(isMerge));
+        }
+      }).pipe(Effect.timeout("4 seconds"), Effect.ensuring(Deferred.succeed(pause, undefined)));
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+      assert.lengthOf(world.onshape.calls.filter(onBranch(world, isListRead)), 1);
+    }),
+  );
+}
+
 // When a panel is watching, Send can win the race with the worker. The shape
 // and the feature list can finish in either order. Neither may delay the other.
 for (const slow of ["features", "shape"] as const) {
