@@ -85,6 +85,7 @@ export function CadShapeRow(props: {
   readonly shown: CadShape;
   readonly seen: Seen;
   readonly onShow: (shape: CadShape) => void;
+  readonly retryPreview: (() => void) | null;
 }) {
   const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes, shown } = props;
   const gt = useGT();
@@ -181,10 +182,7 @@ export function CadShapeRow(props: {
     (props.seen?.source._tag !== "local" ||
       props.seen.source.preview?.batchId !== now.preview?.batchId);
   /** The newest finished rebuild is of an older draft. */
-  const isBehind =
-    copy.operationCount > 0 &&
-    rebuild.result !== null &&
-    rebuild.result.draftRevision !== copy.draftRevision;
+  const isBehind = now !== undefined && now.draftRevision !== copy.draftRevision;
 
   // While a tool holds this computer's shape, the newest rebuild may have none, and Now is off.
   // The draft from before a message has no tile at all.
@@ -201,9 +199,10 @@ export function CadShapeRow(props: {
     badge?: ReactNode,
   ) => {
     const source = shapes.find(({ _tag }) => _tag === shape);
+    const retry = shape === "local" ? props.retryPreview : null;
     return (
       <Version
-        name={name}
+        name={retry ? gt`Try again` : name}
         icon={
           shape === "local"
             ? isExact
@@ -213,12 +212,12 @@ export function CadShapeRow(props: {
               ? CloudIcon
               : GitBranchIcon
         }
-        aria-label={label}
-        aria-pressed={shape === shown && !(shape === "local" && waitingForExact)}
+        aria-label={retry ? gt`Try again` : label}
+        aria-pressed={!retry && shape === shown && !(shape === "local" && waitingForExact)}
         // One stop for the Tab key, because there can be a hundred milestones. Arrows do the rest.
         tabIndex={shape === tabStop ? 0 : -1}
-        disabled={source === undefined}
-        onClick={() => props.onShow(shape)}
+        disabled={!retry && source === undefined}
+        onClick={retry ?? (() => props.onShow(shape))}
         picture={
           source && {
             threadRef: props.threadRef,
@@ -337,7 +336,9 @@ export function CadShapeRow(props: {
                 "local",
                 gt`Now`,
                 isExact
-                  ? gt`Now, from Onshape`
+                  ? isBehind
+                    ? [gt`Now, from Onshape`, gt`Without your latest changes`].join(". ")
+                    : gt`Now, from Onshape`
                   : [
                       gt`Now, from this computer`,
                       isBehind ? gt`Without your latest changes` : null,
@@ -770,7 +771,7 @@ export function CadShapeLabel(props: {
     isLocal && result !== null ? (result.partly?.leftOut ?? missingFeatures(result)).length : 0;
   const isOlder = isDraft && shown.draftRevision !== copy.draftRevision;
   const leavesOut =
-    props.isPreviewing && !milestone
+    props.isPreviewing && !milestone && !isOlder
       ? []
       : [
           isOlder ? gt`Without your latest changes` : null,

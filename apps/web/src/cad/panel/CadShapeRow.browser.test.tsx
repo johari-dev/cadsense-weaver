@@ -145,10 +145,14 @@ async function openPanel(
   const synced = { isThere: true };
   /** Shapes on this computer that another rebuild has replaced. */
   const replaced = new Set<string>();
+  const inaccessible = new Set<string>();
   stack.use(
     answerRpc(CAD_WS_METHODS.readModel, ({ source, threadId }: CadReadModelInput) => {
       asked.push(source);
       if (threadId === stuckThread.id) return Effect.never;
+      if (source._tag === "batch" && inaccessible.has(source.batchId)) {
+        return Effect.fail(new CadRequestError({ reason: "no-access" }));
+      }
       if (
         ("modelId" in source && replaced.has(source.modelId)) ||
         (source._tag === "batch" && replaced.has(source.batchId))
@@ -201,6 +205,7 @@ async function openPanel(
     cad,
     asked,
     replaced,
+    inaccessible,
     waiting,
     synced,
     panel,
@@ -497,6 +502,21 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4) }));
   await expect.element(page.getByText("Without your latest changes").first()).toBeVisible();
   expect(app.model()).toBe("batch");
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        rebuilding: null,
+        result: withoutPreview(4),
+        preview: { ...preview, draftRevision: 4 },
+      },
+    }),
+  );
+  await expect.element(page.getByText(/Exact shape in about/)).toBeVisible();
+  await expect.element(page.getByText("Without your latest changes").first()).toBeVisible();
+  await expect
+    .element(row.getByRole("button", { name: /Now, from Onshape.*Without your latest changes/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(app.model()).toBe("batch");
   await act(() => useRightPanelStore.getState().close(ref));
   await expect.poll(app.cad.previewSubscriptions, SLOW).toBe(0);
 });
@@ -524,7 +544,7 @@ it("keeps a measurement and labels the local drawing until the exact download fi
   const exact = row.getByRole("button", { name: "Now, from Onshape" });
   await expect.element(exact).toHaveAttribute("aria-pressed", "false");
   await expect.element(measured).toBeInTheDocument();
-  await expect.element(label).toHaveTextContent("3 features not shown");
+  await expect.element(label).toHaveTextContent("Local only3 features not shown");
   await button("Measure").click();
   await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("batch");
   expect(app.model()).toBe("local");
@@ -532,25 +552,46 @@ it("keeps a measurement and labels the local drawing until the exact download fi
   download.resolve();
   await expect.poll(app.model, SLOW).toBe("batch");
   await expect.element(exact).toHaveAttribute("aria-pressed", "true");
+  // Do not step backwards to the incomplete local result of the very same revision.
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(result, 4) }));
+  await expect.element(page.getByText("Without your latest changes").first()).toBeVisible();
+  expect(app.model()).toBe("batch");
+  await act(() => app.cad.set(rebuilt(rebuiltHere(4, "bolts"))));
+  await expect.poll(app.model, SLOW).toBe("local");
 });
 
-it("returns to the local drawing if the exact file has disappeared", async () => {
-  const build = { result: rebuiltHere(3, "bolts"), rebuilding: null };
-  await using app = await openPanel({ draft, rebuild: build });
-  await expect.poll(app.model, SLOW).toBe("local");
-  app.replaced.add(ready.batchId);
-  const preview = {
-    _tag: "ready",
-    draftRevision: 3,
-    batchId: ready.batchId,
-    modelId: "gone",
-    featureIds: {},
-  } as const;
-  await act(() => app.cad.set({ rebuild: { ...build, preview } }));
-  await expect.element(page.getByText(/The exact shape is unavailable/), SLOW).toBeVisible();
-  await expect.poll(app.model, SLOW).toBe("local");
-  await expect.element(now).toHaveAttribute("aria-pressed", "true");
-});
+it.each(["missing", "inaccessible"] as const)(
+  "falls back if the exact file is %s",
+  async (problem) => {
+    const build = { result: rebuiltHere(3, "bolts"), rebuilding: null };
+    await using app = await openPanel({ draft, rebuild: build });
+    await expect.poll(app.model, SLOW).toBe("local");
+    const lost = problem === "missing" ? app.replaced : app.inaccessible;
+    lost.add(ready.batchId);
+    const preview = {
+      _tag: "ready",
+      draftRevision: 3,
+      batchId: ready.batchId,
+      modelId: "gone",
+      featureIds: {},
+    } as const;
+    await act(() => app.cad.set({ rebuild: { ...build, preview } }));
+    await expect.element(page.getByText(/The exact shape is unavailable/), SLOW).toBeVisible();
+    await expect.poll(app.model, SLOW).toBe("local");
+    const retry = row.getByRole("button", { name: "Try again" });
+    if (problem === "missing") {
+      await expect.element(now).toHaveAttribute("aria-pressed", "true");
+      await expect.element(retry).not.toBeInTheDocument();
+    } else {
+      lost.clear();
+      await retry.click();
+      await expect.poll(app.model, SLOW).toBe("batch");
+      await expect
+        .element(row.getByRole("button", { name: "Now, from Onshape" }))
+        .toHaveAttribute("aria-pressed", "true");
+    }
+  },
+);
 
 it("shows the feature refusal and the connection fallback in the same place", async () => {
   const build = { rebuilding: null, result: withoutPreview(3) };

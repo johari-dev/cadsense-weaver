@@ -154,6 +154,7 @@ type Selection =
   /** `featureId` is the maker being shown, null when nobody knows who made the face. */
   | {
       readonly from: "model";
+      readonly preview: boolean;
       readonly pick: CadEditPick;
       readonly featureId: string | null;
       /** A sync or a rebuild replaces the model, and with it the face. */
@@ -255,7 +256,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   // Face ids change with the model. Keep the selected feature without carrying over its old face.
   const selection: Selection | null = isThere
     ? lastSelection
-    : preview !== null &&
+    : (preview !== null ||
+          (local !== null && lastSelection?.from === "model" && lastSelection.preview)) &&
         lastSelection?.featureId &&
         draft.workingFeatures.some((f) => f.featureId === lastSelection.featureId)
       ? { from: "list", featureId: lastSelection.featureId }
@@ -518,7 +520,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     select(
       pick === null
         ? null
-        : { from: "model", pick, featureId: pick.featureIds?.[0] ?? null, modelVersion },
+        : {
+            from: "model",
+            preview: !!preview,
+            pick,
+            featureId: pick.featureIds?.[0] ?? null,
+            modelVersion,
+          },
     );
     if (local !== null && pick?.kind === "edge") void findBeside(pick);
   });

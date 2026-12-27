@@ -171,7 +171,10 @@ export function CadRobot(props: {
           gt`Showing the assembly as last synced.`
         )
       ) : (
-        <CadPreviewNote key={preview.draftRevision} preview={preview} />
+        <>
+          {older ? <>{gt`Without your latest changes`} · </> : null}
+          <CadPreviewNote key={preview.draftRevision} preview={preview} />
+        </>
       )
     ) : older ? (
       gt`Without your latest changes`

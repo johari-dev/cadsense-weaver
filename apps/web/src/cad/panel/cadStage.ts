@@ -152,6 +152,7 @@ export const shapesOf = (
   copy: LocalCopy,
   batch: CadBatch | null,
   rebuild: CadLocalRebuild | null,
+  previous?: CadModelSource,
 ): ReadonlyArray<CadModelSource> => {
   const { onshape } = copy;
   const shapes: CadModelSource[] =
@@ -182,6 +183,15 @@ export const shapesOf = (
       modelId: preview.modelId,
       preview,
     });
+  } else if (
+    copy.operationCount > 0 &&
+    previous?._tag === "local" &&
+    previous.preview &&
+    previous.draftRevision < copy.draftRevision &&
+    (!modelId || !local || local.draftRevision <= previous.draftRevision)
+  ) {
+    // The previous draft's exact shape is newer than or equal to its local one.
+    shapes.push(previous);
   } else if (copy.operationCount > 0 && local && modelId) {
     shapes.push({ _tag: "local", draftRevision: local.draftRevision, modelId });
   }

@@ -1063,6 +1063,12 @@ it("keeps a picked feature selected when its exact preview replaces the local mo
   await screen.rerender(<Panel server={server} viewer={viewer} shows={preview} />);
   await expect.element(bore).toBeVisible();
   expect(viewer.selected).toEqual([BORE]);
+  await viewer.clickFace([BORE]);
+  const local = rebuiltHere(server);
+  await screen.rerender(<Panel server={server} viewer={null} shows={local} />);
+  await screen.rerender(<Panel server={server} viewer={viewer} shows={local} />);
+  await expect.element(bore).toBeVisible();
+  expect(viewer.selected).toEqual([BORE]);
 });
 
 it("takes focus only for a click on the model", async () => {

@@ -4988,4 +4988,16 @@ it("keeps the same selected occurrence as its local and exact drawings arrive", 
   await act(() => app.cad.set({ draft: partOf("4", 303) }));
   await expect.element(page.getByText("Without your latest changes")).toBeVisible();
   expect(app.asked.models.at(-1)).toBe("exact robot");
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        rebuilding: null,
+        result: rebuiltHere(303),
+        preview: { _tag: "building", draftRevision: 303, estimateSeconds: 40 },
+      },
+    }),
+  );
+  await expect.element(page.getByText(/Exact shape in about/)).toBeVisible();
+  await expect.element(page.getByText(/Without your latest changes/)).toBeVisible();
+  expect(app.asked.models.at(-1)).toBe("exact robot");
 });

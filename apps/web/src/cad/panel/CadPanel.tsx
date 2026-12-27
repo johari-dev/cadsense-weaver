@@ -217,7 +217,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   /** For as long as the user holds the button for it, the panel shows the other one of the two. */
   const [flippedTo, setFlippedTo] = useState<"version" | "now" | null>(null);
   const isFlipped = flippedTo !== null;
-  const [missingPreview, setMissingPreview] = useState<CadBatchId | null>(null);
+  const [missingPreview, setMissingPreview] = useState<{ id: CadBatchId; retry: boolean } | null>(
+    null,
+  );
   /** Which of Onshape's shapes turned out to have nothing to see when it was held. */
   const [emptyNow, setEmptyNow] = useState<string | null>(null);
   const requests = useEnvironmentQueryData(cadEnvironment.requests(target)) ?? NO_REQUESTS;
@@ -334,7 +336,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isOfDraft = (made: CadLocalResult | null | undefined) =>
       made != null && (historySince === null || made.draftRevision >= historySince);
     const answer = rebuildQuery.data;
-    const expired = answer?.preview?._tag === "ready" && answer.preview.batchId === missingPreview;
+    const expired =
+      answer?.preview?._tag === "ready" && answer.preview.batchId === missingPreview?.id;
     const rebuild: CadLocalRebuild | null = answer && {
       ...answer,
       ...((expired || (needsLocal && answer.result?.stop)) && {
@@ -351,7 +354,15 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isBatchKnown = batchQuery.isSuccess || batchQuery.error !== null;
     const isRebuildKnown = !hasChanges || rebuild !== null || rebuildQuery.error !== null;
     if (!isBatchKnown || !isRebuildKnown) return <Centered title={gt`Loading`} />;
-    const shapes = shapesOf(copy, batch, rebuild);
+    const before = onScreen?.base === base ? onScreen.facts.source : undefined;
+    const shapes = shapesOf(
+      copy,
+      batch,
+      rebuild,
+      before?._tag === "local" && before.preview?.batchId !== missingPreview?.id
+        ? before
+        : undefined,
+    );
     const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
     const branch = hasBranch ? `${batch?.batchId} ${batch?.checkedBranch}` : null;
     const find = (shape: CadShape) => shapes.find(({ _tag }) => _tag === shape);
@@ -403,25 +414,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     if (isFlipped && !canFlip) setFlippedTo(null);
     const isMilestoneShown = isFlipped && canFlip ? flippedTo === "version" : isMilestoneChosen;
     const draftSource = isFlipped && canFlip ? now : wanted;
-    // Leave a visible preview in place while a newer change has no drawing of its own.
-    const before = onScreen?.facts.source;
-    const keepPrevious =
-      hasChanges &&
-      onScreen?.base === base &&
-      before?._tag === "local" &&
-      before.preview &&
-      before.preview.batchId !== missingPreview &&
-      before.draftRevision < copy.draftRevision &&
-      draftSource._tag === "synced" &&
-      !find("local") &&
-      !(isWanted && picked.shape === "synced");
-    const source = isHeld
-      ? held.source
-      : isMilestoneShown
-        ? milestoneSource!
-        : keepPrevious
-          ? before
-          : draftSource;
+    const source = isHeld ? held.source : isMilestoneShown ? milestoneSource! : draftSource;
     const result = isHeld
       ? held.result
       : isMilestoneShown
@@ -527,6 +520,14 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           shown={!isFlipped ? source._tag : isMilestoneChosen ? "milestone" : wanted._tag}
           seen={onScreen && { source: onScreen.facts.source, isCurrent: onScreen.isCurrent }}
           onShow={showShape}
+          retryPreview={
+            expired && missingPreview?.retry
+              ? () => {
+                  setMissingPreview(null);
+                  showShape("local");
+                }
+              : null
+          }
         />
       ) : null;
     const model = (
@@ -555,6 +556,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             isFlipped={isFlipped}
             isMilestoneChosen={isMilestoneChosen}
             hasRow={row !== null}
+            nowPreviewId={now?._tag === "local" ? now.preview?.batchId : undefined}
             localResult={result}
             previewing={
               rebuild?.preview?._tag === "building" &&
@@ -581,7 +583,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onGone={() => {
               if (source._tag === "synced") setEmptyNow(mainRevision ?? null);
               if (source._tag === "local" && source.preview) {
-                setMissingPreview(source.preview.batchId);
+                setMissingPreview({ id: source.preview.batchId, retry: phase === "failed" });
                 setHeld(null);
               }
               // A newer rebuild of the draft has taken the place of this one, and comes by itself.
@@ -910,6 +912,7 @@ function OpenedPartStudio(props: {
   readonly source: CadModelSource;
   /** The row of shapes is there, so a label says which one is on screen. */
   readonly hasRow: boolean;
+  readonly nowPreviewId: CadBatchId | undefined;
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
   readonly previewing: boolean;
@@ -1320,7 +1323,8 @@ function OpenedPartStudio(props: {
                 (labelled.source._tag === "local" &&
                   source.modelId === labelled.source.modelId &&
                   source.preview?.batchId === labelled.source.preview?.batchId &&
-                  source.draftRevision === copy.draftRevision))
+                  source.preview?.batchId === props.nowPreviewId &&
+                  source.draftRevision === labelled.source.draftRevision))
             }
           />
         ) : null}
