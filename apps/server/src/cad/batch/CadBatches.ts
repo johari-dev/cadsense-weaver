@@ -3165,8 +3165,8 @@ const make = Effect.gen(function* () {
     const changed = changedTables(job.saved);
     // Main has them all already.
     if (changed.length === 0) return yield* job.set({ ...job.saved, tables: sent });
-    // Values go first, so nothing has been written to the branch yet.
-    let versionAfter = job.saved.batch.checkedAgainst;
+    // Values go first. A preview can be replacing its own previous table on this branch.
+    let versionAfter = job.saved.versionAfter ?? job.saved.batch.checkedAgainst;
     const written: Array<OnshapeMicroversionId> = [];
     let isEachNamed = true;
     for (const [index, table] of changed.entries()) {
@@ -4543,6 +4543,65 @@ const make = Effect.gen(function* () {
     return { _tag: "unavailable", draftRevision, reason: "unknown" };
   };
 
+  /** A complete replacement of one table or one feature's parameters leaves nothing of
+   * the previous edit behind. Keep the original base and ownership proof, never the check,
+   * answers or model id. applyBatch checks the branch version again before the first write. */
+  const onPreviousBranch = (old: SavedBatch, part: SavedBatch): SavedBatch | null => {
+    const { batch, checked, start, versionAfter, ownVersions, historyRead, provenWrites } = old;
+    const { branchWorkspaceId, checkedAgainst, plan } = batch;
+    if (
+      !branchWorkspaceId ||
+      !start ||
+      !versionAfter ||
+      !ownVersions ||
+      !historyRead ||
+      !provenWrites ||
+      !isAllProven(old) ||
+      checked?.microversionId !== versionAfter ||
+      batch.state._tag !== "ready-to-merge" ||
+      old.retiredBranches.length ||
+      old.accountId !== part.accountId ||
+      old.apiVersion !== part.apiVersion ||
+      checkedAgainst !== plan.source.microversionId ||
+      !sameJson(plan.source, part.batch.plan.source) ||
+      !sameJson(old.baseFeatures, part.baseFeatures) ||
+      plan.partLooks?.length ||
+      part.batch.plan.partLooks?.length
+    )
+      return null;
+    const next = {
+      ...part,
+      start,
+      statuses: old.statuses,
+      versionAfter,
+      ownVersions,
+      historyRead,
+      provenWrites,
+      batch: { ...part.batch, branchWorkspaceId, checkedAgainst },
+    };
+    if (part.tables || old.tables) {
+      if (
+        !part.tables ||
+        old.tables?.start?.length !== 1 ||
+        !sameJson(old.tables.base, part.tables.base) ||
+        plan.operations.length ||
+        part.batch.plan.operations.length
+      )
+        return null;
+      const replacing = { ...next, tables: { ...part.tables, start: old.tables.start } };
+      return changedTables(replacing).length === 1 ? replacing : null;
+    }
+    const update = (saved: SavedBatch) => {
+      const { steps } = stepsOf(saved, start);
+      const [one] = steps;
+      return steps.length === 1 && one?._tag === "update" && changesOnlyParameters(one.from, one.to)
+        ? one.to.featureId
+        : null;
+    };
+    const id = update(old);
+    return id && id === update(part) ? next : null;
+  };
+
   const preview = Effect.fn("CadBatches.preview")(function* (threadId: ThreadId, part: SavedBatch) {
     const { documentId } = part.batch.plan.source;
     const current = yield* mirror.readDraft({ threadId });
@@ -4554,6 +4613,7 @@ const make = Effect.gen(function* () {
     )
       return null;
     const old = yield* readPreview(documentId);
+    let replacement: SavedBatch | null = null;
     if (old) {
       if (
         old.threadId === threadId &&
@@ -4566,7 +4626,15 @@ const make = Effect.gen(function* () {
         lastUse.set(documentId, yield* Clock.currentTimeMillis);
         return previewResult(old.saved);
       }
-      yield* retirePreview(old).pipe(Effect.catch(() => movePreview(old, "pending")));
+      if (old.threadId === threadId) replacement = onPreviousBranch(old.saved, part);
+      if (
+        replacement &&
+        (yield* old.onshape.microversion(old.mainId).pipe(Effect.orElseSucceed(() => null))) !==
+          replacement.batch.checkedAgainst
+      )
+        replacement = null;
+      if (!replacement)
+        yield* retirePreview(old).pipe(Effect.catch(() => movePreview(old, "pending")));
       if ((yield* mirror.readDraft({ threadId })).revision !== current.revision) return null;
     }
     // A Send can start while cleanup waits for Onshape. Use what it knows now.
@@ -4580,7 +4648,7 @@ const make = Effect.gen(function* () {
       return null;
     const next = withState(
       {
-        ...withEarlierTabs(part, sent),
+        ...withEarlierTabs(replacement ?? part, sent),
         previewThread: threadId,
       },
       { _tag: "applying", appliedOperations: 0 },

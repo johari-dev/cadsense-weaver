@@ -5484,6 +5484,60 @@ scenario(
     }),
 );
 
+// Reusing the workspace must not reuse an old answer, leave a reverted change behind,
+// write over another person's work, or drop the proof needed by Send and crash cleanup.
+scenario(
+  "Preview: repeated shared sizes rebuild on one branch and Send uses the last check",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.changeVariable("height", "24 mm");
+      yield* world.built();
+      const first = yield* previewed(world);
+      if (first._tag !== "ready") return assert.fail(first._tag);
+      world.sync();
+      world.changeVariable();
+      yield* world.built();
+      const last = yield* previewed(world);
+      if (last._tag !== "ready") return assert.fail(last._tag);
+      assert.notStrictEqual(last.batchId, first.batchId);
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 2);
+      assert.deepEqual(onshape.main().tables[SIZES], sizes);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(world.tryMerge(first.batchId))));
+      assert.strictEqual((yield* world.sendAll).batchId, last.batchId);
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* world.refreshed;
+      assert.deepEqual(sizesIn(world), newSizes);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 2);
+      assert.lengthOf(onshape.branches(), 0);
+    }),
+  plate,
+  withSizes,
+);
+
+scenario(
+  "Preview: a second size replaces the first on the same branch until the base changes",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      for (const depth of ["6 mm", "7 mm"]) {
+        world.change(setValue("Boss", "depth", depth));
+        yield* world.built();
+        assert.strictEqual((yield* previewed(world))._tag, "ready");
+        assert.strictEqual(valueOf(onshape.branches()[0]!.studio.features.at(-1), "depth"), depth);
+      }
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(onshape.calls.filter(isUpdate), 2);
+      world.syncOtherTab();
+      world.change(setValue("Boss", "depth", "8 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+      assert.lengthOf(onshape.calls.filter(isDeleteBranch), 1);
+    }),
+);
+
 scenario(
   "Preview: Send reuses the checked shared value and shape without writing it twice",
   (world) =>
@@ -5612,7 +5666,7 @@ scenario("Preview: Send publishes immediately while cleanup has the document loc
       on: isDeleteBranch,
       before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
     });
-    world.change(setValue("Boss", "depth", "7 mm"));
+    world.change(setValue("Fillet", "radius", "2 mm"));
     yield* world.built();
     const running = yield* Effect.forkScoped(previewed(world));
     yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
