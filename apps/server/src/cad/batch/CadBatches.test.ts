@@ -350,6 +350,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let faceMakers: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
   const clicks = { merge: 0, discard: 0 };
   let draft: CadDraft;
+  let sibling: CadDraft | undefined;
   /** Another document of the same user, empty. */
   const elsewhere = makeFakeOnshape([]);
   const places = {
@@ -736,6 +737,10 @@ const startWorld = Effect.fn("startWorld")(function* (
         milestones: () => Stream.empty,
         requests: () => Stream.empty,
         wentBackTo: () => Effect.succeed(null),
+        readDocument: () =>
+          Effect.sync(() =>
+            sibling ? [draft, { ...sibling, revision: draft.revision }] : [draft],
+          ),
         readDraft: () =>
           Effect.suspend(() =>
             isPartOpen
@@ -931,6 +936,21 @@ const startWorld = Effect.fn("startWorld")(function* (
     syncKeeping: Effect.suspend(() =>
       batches().sync({ threadId, keep: { revision: draft.revision } }),
     ),
+    editOther: (tab: string, change: Change) => {
+      onshape.addEditable(tab);
+      const manifest = draft.manifest!;
+      const source = { ...manifest.source, elementId: OnshapeElementId.make(tab) };
+      draft = {
+        ...draft,
+        revision: draft.revision + 1,
+        documentHistory: { undo: true, redo: false, undoPart: true },
+      };
+      sibling = {
+        ...draft,
+        manifest: { ...manifest, source, name: "Arm" },
+        workingFeatures: change(draft.baseFeatures),
+      };
+    },
     merges,
     placing,
     comparing,
@@ -13375,6 +13395,117 @@ const waits = Effect.fn("waits")(function* (
   return batch;
 });
 
+// The same feature ids occur in both tabs. No partial merge, even on a late refusal,
+// no second write of a shared row, no second branch or merge, no lost tab on restart.
+for (const mode of ["one click", "restart", "lost answer", "refuse second tab"] as const)
+  tableScenario(`document Send: ${mode}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.changeVariable();
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+      if (mode === "refuse second tab")
+        onshape.interfere({
+          on: (call) => isUpdate(call) && call.path.includes(SIDE),
+          answer: { status: 400 },
+        });
+      if (mode === "restart" || mode === "lost answer") {
+        const ready = yield* applyAndSettle(world);
+        assert.strictEqual(ready.state._tag, "ready-to-merge", describeState(ready.state));
+        if (mode === "lost answer") {
+          onshape.interfere({ on: isMerge, lose: "answer" });
+          yield* world.merge;
+          yield* world.settled;
+        }
+        yield* world.restart;
+        yield* world.merge;
+      } else yield* world.sendAll;
+      const end = yield* world.rested;
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+      assert.lengthOf(onshape.calls.filter(isUpdate), 2);
+      const main = onshape.main();
+      const failed = mode === "refuse second tab";
+      assert.strictEqual(end.state._tag, failed ? "failed" : "merged", describeState(end.state));
+      assert.lengthOf(onshape.calls.filter(isMerge), failed ? 0 : 1);
+      assert.strictEqual(valueOf(main.studio.features[3], "radius"), failed ? "3 mm" : "4 mm");
+      assert.strictEqual(valueOf(main.tabs[SIDE]?.features[3], "radius"), failed ? "3 mm" : "7 mm");
+      if (failed) {
+        if (end.state._tag !== "failed" || end.state.failure._tag !== "rebuild-failed")
+          return assert.fail(describeState(end.state));
+        assert.match(end.state.failure.problems[0]!.name, /^Arm \/ /);
+        assert.isNull(end.state.failure.problems[0]!.operationIndex);
+        assert.deepEqual(main.tables[SIZES], sizes);
+        assert.strictEqual(valueOf(world.draft().workingFeatures[3], "radius"), "4 mm");
+      } else assert.deepEqual(sizesIn(world), newSizes);
+    }),
+  );
+
+// A refusal must not identify an unrelated operation on the selected tab.
+tableScenario("document Send: a sibling rejection has no selected feature index", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    world.onshape.interfere({
+      on: (call) => isUpdate(call) && call.path.includes(SIDE),
+      answer: { status: 403 },
+    });
+    yield* world.sendAll;
+    const { state } = yield* waits(world, "failed");
+    if (state._tag !== "failed" || state.failure._tag !== "rejected")
+      return assert.fail(describeState(state));
+    assert.isNull(state.failure.operationIndex);
+  }),
+);
+
+// Selecting an unchanged tab must neither hide the work nor require a second click.
+tableScenario("document Send: only the other tab changed", (world) =>
+  Effect.gen(function* () {
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    yield* world.sendAll;
+    const end = yield* world.rested;
+    assert.strictEqual(end.state._tag, "merged", describeState(end.state));
+    const { onshape } = world;
+    assert.lengthOf(onshape.calls.filter(isUpdate), 1);
+    assert.lengthOf(onshape.calls.filter(isMerge), 1);
+    assert.strictEqual(valueOf(onshape.main().studio.features[3], "radius"), "3 mm");
+    assert.strictEqual(valueOf(onshape.main().tabs[SIDE]?.features[3], "radius"), "7 mm");
+  }),
+);
+
+// Main can move without ever receiving the sibling's new feature. A clean selected tab
+// then says nothing about whether the branch landed, even when discarding it.
+tableScenario("document Send: discard after an unrelated main change", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.editOther(SIDE, addLast(fillet("new-fillet", "Boss fillet", "Boss", "1 mm")));
+    const ready = yield* applyAndSettle(world);
+    assert.strictEqual(ready.state._tag, "ready-to-merge", describeState(ready.state));
+    onshape.editElsewhere(onshape.mainId);
+    assert.strictEqual((yield* world.discard).state._tag, "discarded");
+    assert.isEmpty(onshape.branches());
+    assert.isEmpty(onshape.calls.filter(isMerge));
+  }),
+);
+tableScenario("document Send: ask about a different shape in a hidden part", (world) =>
+  Effect.gen(function* () {
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    world.comparing.check = differsAt();
+    yield* world.sendAll;
+    yield* waits(world, "ready-to-merge", "shape-differs");
+    assert.isEmpty(world.onshape.calls.filter(isMerge));
+  }),
+);
+tableScenario("document Send: disclose a skipped comparison on another tab", (world) =>
+  Effect.gen(function* () {
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    world.comparing.check = { _tag: "not-compared", reason: "not-built-here" };
+    yield* world.sendAll;
+    const end = yield* world.rested;
+    assert.isTrue(end.agreed?.isShapeUnsure);
+  }),
+);
+
 // A shared value must not need a second click just because it is shared. A new problem, a
 // hidden feature, a lost part or an incomplete check must still prevent an unattended merge.
 tableScenario(
@@ -13606,6 +13737,30 @@ scenario(
 // The slow reads of a large part. None of them may keep the merge waiting for nothing, or let anything through.
 const isFaces = ({ path }: OnshapeCall) => path.endsWith("/gltf");
 const NOT_HERE = { _tag: "not-compared", reason: "not-built-here" } as const;
+
+// No single-tab shortcut can publish a partial document check or repeat the table scan.
+tableScenario("document Send: a known preview mismatch still checks both parts", (world) =>
+  Effect.gen(function* () {
+    // The same third tab is visible to both edited parts. Only one should look it up.
+    world.onshape.addStudio({ tab: COVER, name: "Cover", uses: [SIZES] });
+    world.changeVariable();
+    world.change(wider);
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    world.comparing.before = NOT_HERE;
+    yield* world.sendAll;
+    const end = yield* world.rested;
+    assert.strictEqual(end.state._tag, "merged", describeState(end.state));
+    assert.isUndefined(end.isUnseen);
+    assert.deepEqual(
+      world.comparing.asked.map(({ base }) => base.elementId),
+      [SIDE, end.plan.source.elementId],
+    );
+    assert.lengthOf(
+      world.onshape.calls.filter(({ path }) => path.includes(COVER) && path.endsWith("/variables")),
+      1,
+    );
+  }),
+);
 
 scenario(
   "one click: Q1 a merge doesn't wait for a shape that nothing can be compared with",

@@ -82,8 +82,12 @@ export const changeCount = ({
   operations,
   variableChanges = [],
   partLooks = [],
-}: Pick<CadPlan, "operations" | "variableChanges" | "partLooks">) =>
-  operations.length + variableChanges.length + partLooks.length;
+  otherParts = [],
+}: Pick<CadPlan, "operations" | "variableChanges" | "partLooks" | "otherParts">) =>
+  operations.length +
+  variableChanges.length +
+  partLooks.length +
+  otherParts.reduce((sum, tab) => sum + tab.count, 0);
 
 export interface LookChange extends CadPartLook {
   /** It was given before, and is not in the draft now. */

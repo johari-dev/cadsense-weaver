@@ -8766,6 +8766,28 @@
   "5ce624b5f7b1f649": "Brak podglądu zmian dla tej części",
   "c35722467ff7a304": "Dlatego widzisz część bez swoich zmian.",
   "5a1fe631be0350ce": "Twoje zmiany są zachowane. Po wysłaniu zostaną sprawdzone w Onshape.",
+  "9bed2e42144cccc5": [
+    "Pokazane jak przed Twoimi zmianami: ",
+    ["names"],
+    " i jeszcze ",
+    ["count"],
+    "."
+  ],
+  "7f82bf3ff3ec8601": ["Pokazane jak przed Twoimi zmianami: ", ["names"], "."],
+  "3feb3116800873f0": "Niektórych Twoich zmian nie widać",
+  "38a593840ccc8ebb": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " części mogą być nieaktualne"],
+        "many": [["count"], " części może być nieaktualnych"],
+        "one": [["count"], " część może być nieaktualna"],
+        "other": [["count"], " części może być nieaktualne"]
+      }
+    ]
+  ],
+  "c5e293804b6df582": "Po wysłaniu Twoje zmiany zostaną sprawdzone w Onshape.",
   "0af7f2aa07a7e954": "Skonfiguruj agenta, aby wysłać wiadomość",
   "795a33e189ecbd90": ["Co zmienić w ", { "i": 1, "v": "v" }, "?"],
   "ebf64faa4e2faaed": "Otwórz inny CAD",

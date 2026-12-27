@@ -573,6 +573,189 @@ const names = (features: ReadonlyArray<OnshapeFeature>) => features.map((feature
 const layerTest = Layer.merge(NodeServices.layer, Logger.layer([]));
 
 it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
+  // A switch must not overwrite a newer edit, mix feature ids, lose a version on restart,
+  // or fork a shared value. A step on a hidden tab must not undo a later, unrelated edit.
+  it.effect("keeps each assembly tab and one history through switches and a restart", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      const pick = (url: string, revision: number) =>
+        world.mirror.importPartStudio(
+          { threadId, url },
+          {
+            revision,
+            during: (replace) => replace,
+            picked: true,
+          },
+        );
+      const first = yield* world.import();
+      const a = yield* world.update(first, update(renamed(sketch, "Left")));
+      const shared = yield* world.setValues(a.revision, change("width", "65 mm"));
+      const other = URL.replace(ELEMENT, OTHER_TAB);
+      expect(yield* Effect.flip(pick(other, a.revision))).toEqual(requestError("draft-changed"));
+      const second = yield* pick(other, shared.revision);
+      expect((yield* world.draft).variableChanges).toEqual([change("width", "65 mm")]);
+      const b = yield* world.update(second, update(renamed(sketch, "Right")));
+      const back = yield* pick(URL, b.revision);
+      expect(yield* Effect.flip(world.update(second, update(sketch)))).toEqual(
+        requestError("draft-changed"),
+      );
+      const again = yield* world.restart;
+      const all = again.readDocument({ threadId });
+      const namesNow = Effect.map(all, (tabs) => tabs.map((tab) => tab.workingFeatures[1]?.name));
+      expect(yield* namesNow).toEqual(["Left", "Right"]);
+      const step = (revision: number, step: "undo" | "redo" | "undo-part") =>
+        again.updateDraft({ threadId, revision, operations: [], step }, "user");
+      const undo = yield* step(back, "undo");
+      expect(yield* namesNow).toEqual(["Left", sketch.name]);
+      const noValue = yield* step(undo.revision, "undo");
+      expect((yield* all).map((tab) => tab.variableChanges)).toEqual([[], []]);
+      const restored = yield* step(noValue.revision, "redo");
+      const both = yield* step(restored.revision, "redo");
+      expect(yield* namesNow).toEqual(["Left", "Right"]);
+      const justLeft = yield* step(both.revision, "undo-part");
+      expect((yield* all).map((tab) => tab.variableChanges)).toEqual([[], []]);
+      yield* step(justLeft.revision, "undo-part");
+      expect(yield* namesNow).toEqual([sketch.name, "Right"]);
+      expect(yield* Effect.flip(world.startPart())).toEqual(requestError("draft-has-edits"));
+    }),
+  );
+
+  // Syncing one tab must not replay the old base through document undo, overwrite a parked tab's
+  // version file, lose an interleaved step or move the placement identity to the wrong part.
+  it.effect("rebases the selected tab through document undo and redo after restart", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const pick = (url: string, revision: number) =>
+        world.mirror.importPartStudio(
+          { threadId, url },
+          { revision, during: (replace) => replace, picked: true },
+        );
+      const first = yield* world.import();
+      const left = yield* world.update(first, update(renamed(sketch, "Left")));
+      const other = URL.replace(ELEMENT, OTHER_TAB);
+      const second = yield* pick(other, left.revision);
+      const right = yield* world.update(second, update(renamed(sketch, "Right")));
+      const back = yield* pick(URL, right.revision);
+      const last = yield* world.update(back, update(renamed(fillet, "Round")));
+      const undone = yield* world.mirror.updateDraft(
+        { threadId, revision: last.revision, operations: [], step: "undo" },
+        "user",
+      );
+      world.onshape.edit(base.with(2, renamed(extrude, "From main")));
+      yield* world.mirror.sync({ threadId, keep: { revision: undone.revision } });
+      const again = yield* world.restart;
+      const all = again.readDocument({ threadId });
+      const step = (way: "undo" | "redo") =>
+        Effect.gen(function* () {
+          const { revision } = yield* again.readDraft({ threadId });
+          yield* again.updateDraft({ threadId, revision, operations: [], step: way }, "user");
+        });
+      const check = (a: string, b: string, round: string) =>
+        Effect.gen(function* () {
+          const [one, two] = yield* all;
+          expect(names(one!.workingFeatures)).toEqual([variable.name, a, "From main", round]);
+          expect(names(two!.workingFeatures)).toEqual([
+            variable.name,
+            b,
+            extrude.name,
+            fillet.name,
+          ]);
+          expect(one!.placementSince).toBe(first);
+          expect(two!.placementSince).toBeUndefined();
+        });
+      yield* check("Left", "Right", fillet.name);
+      yield* step("redo");
+      yield* check("Left", "Right", "Round");
+      yield* step("undo");
+      yield* step("undo");
+      yield* check("Left", sketch.name, fillet.name);
+      yield* step("undo");
+      yield* check(sketch.name, sketch.name, fillet.name);
+      yield* step("redo");
+      yield* step("redo");
+      yield* check("Left", "Right", fillet.name);
+    }),
+  );
+
+  // A late reply must not clear a newer edit. A verified refresh at the exact click
+  // revision must clear all sent tabs, even when the selected one has no feature edits.
+  it.effect("refreshes only the exact document that was sent", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      const first = yield* world.import();
+      const a = yield* world.update(first, update(renamed(sketch, "Left")));
+      const second = yield* world.mirror.importPartStudio(
+        { threadId, url: URL.replace(ELEMENT, OTHER_TAB) },
+        { revision: a.revision, during: (replace) => replace, picked: true },
+      );
+      expect((yield* world.draft).otherParts?.[0]?.count).toBe(1);
+      const last = yield* world.setValues(second, change("width", "65 mm"));
+      const all = world.mirror.readDocument({ threadId });
+      expect((yield* all).map((t) => t.variableChanges)).toEqual([
+        [change("width", "65 mm")],
+        [change("width", "65 mm")],
+      ]);
+      world.onshape.edit(base);
+      const refresh = (discardRevision: number) =>
+        world.mirror.sync({
+          threadId,
+          discardRevision,
+          expectedMicroversionId: world.onshape.microversion,
+        });
+      expect(yield* Effect.flip(refresh(second))).toEqual(requestError("draft-changed"));
+      expect(yield* all).toHaveLength(2);
+      yield* refresh(last.revision);
+      expect(yield* all).toHaveLength(1);
+      expect((yield* world.draft).variableChanges).toEqual([]);
+    }),
+  );
+
+  // A later edit from another part to the same row must be undone first.
+  it.effect("document drafts: do not offer independent undo across a shared row", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      const pick = (url: string, revision: number) =>
+        world.mirror.importPartStudio(
+          { threadId, url },
+          { revision, picked: true, during: (replace) => replace },
+        );
+      const first = yield* world.setValues(yield* world.import(), change("width", "65 mm"));
+      const other = yield* pick(URL.replace(ELEMENT, OTHER_TAB), first.revision);
+      const second = yield* world.setValues(other, change("width", "75 mm"));
+      const revision = yield* pick(URL, second.revision);
+      expect((yield* world.draft).documentHistory?.undoPart).toBe(false);
+      yield* world.mirror.updateDraft({ threadId, revision, operations: [], step: "undo" }, "user");
+      expect((yield* world.draft).documentHistory?.undoPart).toBe(true);
+      expect((yield* world.draft).variableChanges).toEqual([change("width", "65 mm")]);
+    }),
+  );
+
+  it.effect("never parks work in another workspace or when the placement guard fails", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const first = yield* world.import();
+      const { revision } = yield* world.update(first, update(renamed(sketch, "Keep")));
+      const other = URL.replace(ELEMENT, OTHER_TAB);
+      const pick = (url: string, blocked: boolean) =>
+        world.mirror.importPartStudio(
+          { threadId, url },
+          {
+            revision,
+            picked: true,
+            during: (replace) => (blocked ? requestError("places-changed") : replace),
+          },
+        );
+      expect(yield* Effect.flip(pick(other, true))).toEqual(requestError("places-changed"));
+      expect(yield* Effect.flip(pick(other.replace(WORKSPACE, "b".repeat(24)), false))).toEqual(
+        requestError("draft-has-edits"),
+      );
+      expect((yield* world.draft).revision).toBe(revision);
+    }),
+  );
+
   // Ways this can go wrong: something is asked of Onshape; edits are dropped unasked; an import that
   // is still running replaces the new part; undo leads back into the old one, or an older view of the
   // draft can write to the new one; the old model stays; a restart loses the part.
@@ -3938,6 +4121,66 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     milestoneId: Milestones.requestStateId(MessageId.make(message)),
   });
 
+  // Restore points from the same message must not overwrite each other. Confirmed discards
+  // apply to the whole revision, never just a shared row or the part on screen.
+  it.effect.each(["sync", "open", "restore"] as const)(
+    "document drafts: %s covers the right tabs",
+    (how) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { mirror, request } = world;
+        world.onshape.table = SIZES;
+        yield* world.import();
+        request.now = MessageId.make("both");
+        const revision = (yield* world.draft).revision;
+        const changed = yield* mirror.updateDraft(
+          { threadId, revision, operations: [update(renamed(sketch, "Left"))] },
+          "agent",
+        );
+        const shared = yield* world.setValues(changed.revision, change("width", "65 mm"));
+        const pick = (url: string, revision: number) =>
+          mirror.importPartStudio(
+            { threadId, url },
+            { revision, during: (replace) => replace, picked: true },
+          );
+        const picked = yield* pick(URL.replace(ELEMENT, OTHER_TAB), shared.revision);
+        const last = yield* mirror.updateDraft(
+          { threadId, revision: picked, operations: [update(renamed(sketch, "Right"))] },
+          "agent",
+        );
+        if (how === "restore") {
+          const here = Option.getOrThrow(yield* mirror.requests({ threadId }).pipe(Stream.runHead));
+          const back = yield* pick(URL, last.revision);
+          const there = Option.getOrThrow(
+            yield* mirror.requests({ threadId }).pipe(Stream.runHead),
+          );
+          expect(there).toHaveLength(1);
+          expect(there[0]?.before.milestoneId).not.toEqual(here[0]?.before.milestoneId);
+          const restored = yield* mirror.restoreMilestone({
+            threadId,
+            revision: back,
+            milestoneId: there[0]!.before.milestoneId,
+          });
+          expect((yield* mirror.readDocument({ threadId }))[1]?.workingFeatures[1]?.name).toBe(
+            "Right",
+          );
+          const away = yield* pick(URL.replace(ELEMENT, OTHER_TAB), restored.revision);
+          yield* pick(URL, away);
+          expect(yield* mirror.wentBackTo({ threadId })).toMatchObject({ _tag: "message" });
+          return;
+        }
+        if (how === "sync") yield* mirror.sync({ threadId, discardRevision: last.revision });
+        else
+          yield* mirror.importPartStudio({
+            threadId,
+            url: URL.replace(WORKSPACE, "b".repeat(24)),
+            discardRevision: last.revision,
+          });
+        expect(yield* mirror.readDocument({ threadId })).toHaveLength(1);
+        expect((yield* world.draft).documentHistory).toBeUndefined();
+      }),
+  );
+
   it.effect("Q1 keeps the draft once for each message, just before the agent's first edit", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
@@ -5233,6 +5476,36 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     ],
   });
   const isTextRead = ({ path }: OnshapeCall) => path.endsWith("/featurescriptrepresentation");
+
+  // A hidden comparison must still find the text used in the preview. A missed read
+  // must be retried on return, without fetching a sibling's text a second time.
+  it.effect("document drafts: retain each sketch source and recover missing text on return", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, onshape, fs } = world;
+      onshape.edit([...base, wordless("Pin")]);
+      yield* world.import();
+      const first = yield* mirror.sketchText({ threadId });
+      const source = (yield* world.draft).manifest!.source;
+      const pick = (url: string, revision: number) =>
+        mirror.importPartStudio(
+          { threadId, url },
+          { revision, during: (replace) => replace, picked: true },
+        );
+      const edit = yield* addFeature(mirror, "Left");
+      const picked = yield* pick(URL.replace(ELEMENT, OTHER_TAB), edit.revision);
+      const second = yield* mirror.sketchText({ threadId });
+      assert.include(yield* fs.readFileString(second!), OTHER_TAB);
+      assert.strictEqual(yield* mirror.sketchText({ threadId, source }), first);
+      yield* fs.remove(first!);
+      const other = yield* world.update(picked, update(renamed(sketch, "Second plate")));
+      yield* pick(URL, other.revision);
+      assert.strictEqual(yield* mirror.sketchText({ threadId }), first);
+      assert.include(yield* fs.readFileString(first!), ELEMENT);
+      assert.isTrue(yield* fs.exists(second!));
+      assert.lengthOf(onshape.calls.filter(isTextRead), 3);
+    }),
+  );
 
   it.effect(
     "asks for the text of sketch references only when one lacks it, last, once a sync",

@@ -1,0 +1,480 @@
+import { edgePoints } from "../builtins/faceEdit.ts";
+import { flatNormal, type Entity } from "../geometry/Model.ts";
+import {
+  curveKind,
+  ShapeSet,
+  subShapes,
+  surfaceKind,
+  xyz,
+  type Oc,
+  type Shape,
+} from "../geometry/occt.ts";
+import { readSavedPick, SavedPickError, type SavedValue } from "../geometry/SavedPick.ts";
+import { keyOf } from "../runtime/Value.ts";
+import {
+  queryText,
+  referenceKey,
+  type FeatureListJson,
+  type ParameterJson,
+  type SketchReferences,
+} from "./FeatureList.ts";
+import { namesSetBy, type Rebuild } from "./PartStudio.ts";
+
+/** A rebuild that left out what it couldn't build, with what it was given. */
+export interface Rebuilt {
+  readonly list: FeatureListJson;
+  readonly references?: SketchReferences;
+  readonly rebuild: Rebuild;
+}
+
+export interface Changes {
+  /**
+   * The features that did something else than before, by id: new and edited ones, those that found or
+   * left other geometry or variables, and those left out that may have.
+   */
+  readonly features: ReadonlySet<string>;
+  /** The solids and surfaces there were before that are no longer there as they were. */
+  readonly gone: ReadonlySet<string>;
+  /** Those there are now that weren't there as they are. */
+  readonly made: ReadonlySet<string>;
+  /**
+   * Which features each one refers to, by id, as they are now, or as they were for one that is gone or
+   * suppressed. The same goes for what follows here. Null for one that takes all parts there
+   * are, or refers to something that can't be read. Empty for one that says nothing of what it uses.
+   */
+  readonly uses: ReadonlyMap<string, ReadonlySet<string> | null>;
+  /**
+   * The same without the parts that a cut only cuts. What it does to one of those doesn't depend on the
+   * others. Of one for which `uses` is null, what can be read.
+   */
+  readonly shapedBy: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Which features each cut names the parts by that it cuts. Empty for all others. */
+  readonly targets: ReadonlyMap<string, ReadonlySet<string>>;
+  /** What made the parts that the inputs of each left-out feature are on, before or now. */
+  readonly on: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+type FeatureJson = FeatureListJson["features"][number];
+type Model = Rebuild["models"][number];
+type Print = (entity: Entity) => string;
+
+const rounded = (values: readonly number[]) =>
+  values.map((value) => (Math.round(value * 1e9) / 1e9 || 0).toString()).join(",");
+const lines = (texts: Iterable<string>) => [...texts].toSorted().join("\n");
+
+/** Tells entities by where they are and which way they go. Two alike are the same, wherever they came from. */
+const makePrints = (oc: Oc): Print => {
+  const known = new WeakMap<Entity, string>();
+  /** Its size and middle, which any change along a freeform one moves, also between the points looked at. */
+  const extentOf = (shape: Shape, kind: "Linear" | "Surface") => {
+    const properties = new oc.GProp_GProps();
+    if (kind === "Linear") oc.BRepGProp.LinearProperties(shape, properties, false, false);
+    else oc.BRepGProp.SurfaceProperties(shape, properties, false, false);
+    return `${properties.Mass().toPrecision(9)} ${rounded(xyz(properties.CentreOfMass()))}`;
+  };
+  const printed = ({ type, shape, frame }: Entity): string => {
+    switch (type) {
+      case "VERTEX":
+        return rounded(xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(shape))));
+      case "EDGE": {
+        const kind = curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(shape)));
+        const isPlain = kind === "Line" || kind === "Circle";
+        // An odd number of steps, so that no two of them are across from each other on a closed curve.
+        const count = kind === "Line" ? 2 : isPlain ? 8 : 100;
+        const points = edgePoints(oc, shape, count).map(rounded);
+        const extent = isPlain ? "" : extentOf(shape, "Linear");
+        return `${kind} ${points.join(";")} ${extent}`;
+      }
+      case "FACE": {
+        const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true);
+        const kind = surfaceKind(surface);
+        const side = String(shape.Orientation());
+        // The edges say where a flat one is. A round one can bulge between the same edges.
+        if (kind === "Plane") return `${kind} ${rounded(flatNormal(oc, shape) ?? [])}`;
+        const [u, v] = [surface.FirstUParameter(), surface.FirstVParameter()];
+        const [du, dv] = [surface.LastUParameter() - u, surface.LastVParameter() - v];
+        const points = [0.2, 0.5, 0.7].flatMap((a) =>
+          [0.2, 0.5, 0.7].map((b) => rounded(xyz(surface.Value(u + a * du, v + b * dv)))),
+        );
+        const isPlain = ["Cylinder", "Cone", "Sphere", "Torus"].includes(kind);
+        const extent = isPlain ? "" : extentOf(shape, "Surface");
+        return `${kind} ${side} ${points.join(";")} ${extent}`;
+      }
+      default:
+        // A mate connector's axes. Any other body is what its faces and edges are.
+        return frame
+          ? [frame, ...(frame.other ? [frame.other] : [])]
+              .flatMap(({ xAxis, zAxis }) => [xAxis, zAxis])
+              .concat([frame.origin])
+              .map(rounded)
+              .join(";")
+          : "";
+    }
+  };
+  return (entity) => {
+    const print =
+      known.get(entity) ??
+      `${entity.construction ? "construction " : ""}${entity.type} ${printed(entity)}`;
+    known.set(entity, print);
+    return print;
+  };
+};
+
+/** Whether it's a solid or a surface, and no sketch or plane. */
+export const isPart = ({ type, bodyType, construction, sketch }: Entity) =>
+  type === "BODY" &&
+  (bodyType === "SOLID" || bodyType === "SHEET") &&
+  !construction &&
+  sketch === null;
+
+/**
+ * What came out otherwise in `after` than in `before`, two rebuilds of one part by the same studio or by two.
+ * It's told by what each feature did, not by what it could depend on: one that uses a sketch of which only
+ * another line moved did the same again. Of a feature that was left out, only what it's given is known. So it
+ * counts as changed when any of that is another, or something else that was left out may have worked on it.
+ */
+export function changesBetween(before: Rebuilt, after: Rebuilt): Changes {
+  const { oc } = after.rebuild;
+  if (oc === null) throw new Error("Comparing two rebuilds needs geometry.");
+  const print = makePrints(oc);
+  const start = after.rebuild.models[0]!.geometry.entities;
+  const ids = new Set([
+    ...[before, after].flatMap(({ rebuild }) => rebuild.features.map((one) => one.featureId)),
+    ...[...start.values()].flatMap(({ createdBy: [id] }) => id ?? []),
+  ]);
+  // Short names for texts, so that one that holds those before it doesn't grow with every one.
+  const names = new Map<string, number>();
+  const nameOf = (text: string) => {
+    const name = names.get(text) ?? names.size;
+    names.set(text, name);
+    return name;
+  };
+  const [was, is] = [read(before, ids, print, nameOf), read(after, ids, print, nameOf)];
+
+  const features = new Set<string>();
+  is.features.forEach((one, index) => {
+    const at = was.at.get(one.id);
+    const old = at === undefined ? undefined : was.features[at]!;
+    if (at === undefined || !old || one.text !== old.text) return features.add(one.id);
+    if (one.isOut !== old.isOut) return features.add(one.id);
+    if (one.isOut) {
+      // What it does isn't seen, so neither is that something is made before it now and not after.
+      const earlier = is.features.slice(0, index).filter(({ id }) => was.at.has(id));
+      const wasEarlier = was.features.slice(0, at).filter(({ id }) => is.at.has(id));
+      const isInPlace =
+        earlier.length === wasEarlier.length && earlier.every(({ id }) => was.at.get(id)! < at);
+      return isInPlace && one.found === old.found ? undefined : features.add(one.id);
+    }
+    const [models, oldModels] = [after.rebuild.models, before.rebuild.models];
+    if (models[index + 1] === oldModels[at + 1]) return;
+    const run = after.rebuild.features[index]!;
+    const isSame =
+      run.status === before.rebuild.features[at]!.status &&
+      did(models[index]!, models[index + 1]!, print) ===
+        did(oldModels[at]!, oldModels[at + 1]!, print);
+    return isSame ? undefined : features.add(one.id);
+  });
+  for (const id of was.at.keys()) if (!is.at.has(id)) features.add(id);
+  const all = [...was.features.filter(({ id }) => !is.at.has(id)), ...is.features];
+
+  const [then, now] = [bodiesIn(before.rebuild, print), bodiesIn(after.rebuild, print)];
+  // Two can be alike. Then the one that was made in the same way is the same one.
+  for (const isTwin of [
+    (one: Body, other: Body) => one.shape === other.shape && one.way === other.way,
+    (one: Body, other: Body) => one.shape === other.shape,
+  ])
+    for (const [id, one] of then) {
+      const twin = [...now].find(([, other]) => isTwin(one, other));
+      if (!twin) continue;
+      then.delete(id);
+      now.delete(twin[0]);
+    }
+  return {
+    features,
+    gone: new Set(then.keys()),
+    made: new Set(now.keys()),
+    uses: new Map(all.map((one) => [one.id, one.uses])),
+    shapedBy: new Map(all.map((one) => [one.id, one.shapedBy])),
+    targets: new Map(all.map((one) => [one.id, one.targets])),
+    on: new Map(
+      all.map((one) => {
+        const old = was.features[was.at.get(one.id) ?? -1];
+        return [one.id, new Set([...one.on, ...(old?.on ?? [])])];
+      }),
+    ),
+  };
+}
+
+/** Everything a feature is given to find geometry with. A pick that can't be read is null. */
+function picksOf(
+  feature: FeatureJson,
+  references: SketchReferences | undefined,
+  ids: ReadonlySet<string>,
+) {
+  const picks: (string | null)[] = [];
+  /** The ones of `picks` that a cut only cuts. */
+  const cut = new Set<number>();
+  const isCut = feature.parameters.some(
+    (one) => one.parameterId === "operationType" && one.value === "REMOVE",
+  );
+  /** Features it's given as such: a pattern's, or one whose id a custom feature takes as a text. */
+  const given: string[] = [];
+  const visit = (
+    parameters: readonly ParameterJson[],
+    reference?: (id: string) => string | undefined,
+  ) => {
+    for (const parameter of parameters) {
+      const known = reference?.(parameter.parameterId);
+      const isTarget = isCut && !feature.namespace && parameter.parameterId === "booleanScope";
+      if (isTarget) for (const at of (parameter.queries ?? []).keys()) cut.add(picks.length + at);
+      if (known !== undefined) picks.push(known);
+      else picks.push(...(parameter.queries ?? []).map(queryText));
+      given.push(...(parameter.featureIds ?? []));
+      if (typeof parameter.value === "string" && parameter.enumName === undefined)
+        given.push(...[parameter.value].filter((value) => ids.has(value)));
+      for (const item of parameter.items ?? []) visit(item.parameters);
+    }
+  };
+  for (const one of [...(feature.subFeatures ?? []), feature]) {
+    visit(one.parameters);
+    for (const { parameters = [] } of one.entities ?? []) visit(parameters);
+    for (const { entityId, parameters } of one.constraints ?? [])
+      visit(parameters, (id) => references?.get(referenceKey(one.featureId, entityId, id)));
+  }
+  return { picks, given, cut };
+}
+
+/** Queries that find nothing but what the features named in them made. */
+const NAMING = new Set(
+  "qCreatedBy makeId makeQuery sketchEntityQuery qCompressed qSketchRegion qUnion qIntersection qSubtraction qOwnedByBody qOwnerBody qCapEntity qNonCapEntity qEntityFilter qBodyType qGeometry qContainsPoint qClosestTo qFarthestAlong qNthElement qLargest qSmallest qConstructionFilter qSketchFilter".split(
+    " ",
+  ),
+);
+/** The first part of each id in a saved pick, which is a feature's. */
+const idsIn = (pick: SavedValue): string[] => {
+  if (typeof pick !== "object") return [];
+  switch (pick.kind) {
+    case "parts":
+      return pick.parts.slice(0, 1);
+    case "array":
+      return pick.items.flatMap(idsIn);
+    case "map":
+      return [...pick.entries.values()].flatMap(idsIn);
+    case "tagged":
+      return idsIn(pick.value);
+  }
+};
+/** Which of `ids` a pick names. Null when it can find something else, too, or can't be read. */
+function namedIn(pick: string, ids: ReadonlySet<string>): readonly string[] | null {
+  for (const [, name] of pick.matchAll(/\b(q[A-Z]\w*|make\w+|sketchEntityQuery)\s*\(/g))
+    if (!NAMING.has(name!)) return null;
+  const found: string[] = [];
+  let isRead = true;
+  const rest = pick.replaceAll(/qCompressed\s*\([^"]*("(?:[^"\\]|\\.)*")/g, (_, packed: string) => {
+    try {
+      found.push(...idsIn(readSavedPick(JSON.parse(packed))));
+    } catch (error) {
+      if (!(error instanceof SavedPickError || error instanceof SyntaxError)) throw error;
+      isRead = false;
+    }
+    return "";
+  });
+  for (const [, text] of rest.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
+    // An operation's id begins with its feature's. Other texts, such as a sketch curve's name, aren't ids.
+    const id = [...ids].find((one) => text === one || text!.startsWith(`${one}.`));
+    if (id !== undefined) found.push(id);
+  }
+  // What it was made with can be deleted since. The rest still says which part it's on.
+  const known = found.filter((id) => ids.has(id));
+  return isRead && known.length > 0 ? known : null;
+}
+
+/** What the comparison needs of a feature. */
+interface Read {
+  readonly id: string;
+  /** All it's given, but for its name. */
+  readonly text: string;
+  readonly isOut: boolean;
+  readonly uses: ReadonlySet<string> | null;
+  readonly shapedBy: ReadonlySet<string>;
+  readonly targets: ReadonlySet<string>;
+  readonly on: ReadonlySet<string>;
+  /** For one that was left out: what it had to work with, and what may have worked on that before it. */
+  readonly found: string;
+}
+
+function read(
+  { list, references, rebuild }: Rebuilt,
+  ids: ReadonlySet<string>,
+  print: Print,
+  nameOf: (text: string) => number,
+) {
+  const byId = new Map(list.features.map((feature) => [feature.featureId, feature]));
+  const leftOut = new Set(rebuild.leftOut);
+  const before: { one: Read; parts: ReadonlySet<string>; isSketch: boolean }[] = [];
+  /** By name, the last feature that was left out and may have set it. */
+  const unset = new Map<string, Read>();
+  const features = rebuild.features.map(({ featureId: id }, index): Read => {
+    const { name: _, ...feature } = byId.get(id)!;
+    const { picks, given: features, cut } = picksOf(byId.get(id)!, references, ids);
+    const text = JSON.stringify([feature, picks]);
+    const valueOf = (key: string) =>
+      feature.parameters.find((one) => one.parameterId === key)?.value;
+    // One that makes a part of its own has that input, too, and no use for it.
+    const takesAll = valueOf("defaultScope") === true && valueOf("operationType") !== "NEW";
+    const named = picks.map((pick) => (pick === null ? null : namedIn(pick, ids)));
+    const isKnown = !takesAll && named.every((one) => one !== null);
+    const uses = isKnown ? new Set([...named.flatMap((one) => one!), ...features]) : null;
+    uses?.delete(id);
+    const shapedBy = new Set([
+      ...named.flatMap((one, at) => (cut.has(at) ? [] : (one ?? []))),
+      ...features,
+    ]);
+    const targets = new Set(named.flatMap((one, at) => (cut.has(at) ? (one ?? []) : [])));
+    const isOut = leftOut.has(id);
+    const on = new Set<string>();
+    if (!isOut) return { id, text, isOut, uses, shapedBy, targets, on, found: "" };
+
+    // An import brings parts of another document. Any other that says nothing may use anything.
+    const isSilent =
+      uses?.size === 0 && (Boolean(feature.namespace) || feature.featureType !== "importDerived");
+    const model = rebuild.models[index]!;
+    const { entities, continued, lineage } = model.geometry;
+    /** The parts it works on, with all they came from: one that was cut in two, or the one that was copied. */
+    const parts = new Set<string>();
+    const cameFrom = (body: string) => {
+      if (parts.has(body)) return;
+      parts.add(body);
+      for (const earlier of [...(continued.get(body) ?? []), ...(lineage.get(body) ?? [])])
+        cameFrom(earlier);
+    };
+    const of = Map.groupBy(entities.values(), ({ body }) => body);
+    const edges = new ShapeSet<Entity>(rebuild.oc!);
+    for (const one of entities.values()) if (one.type === "EDGE") edges.set(one.shape, one);
+    /** Just what one input finds: a face with its outline, a body with all of it, a connector's axes. */
+    const exactly = (entity: Entity) => {
+      const body = entities.get(entity.body);
+      const more =
+        entity.type === "BODY"
+          ? of.get(entity.id)!
+          : entity.type === "FACE"
+            ? subShapes(rebuild.oc!, entity.shape, "EDGE").flatMap((edge) => edges.get(edge) ?? [])
+            : [];
+      return [print(entity), body?.frame ? print(body) : "", lines(more.map(print))];
+    };
+    /** That, and the whole of each part it's on. */
+    const seenFrom = (found: readonly Entity[]) => {
+      const whole = new Set(
+        found.flatMap((entity) => {
+          const body = entities.get(entity.body);
+          return body && isPart(body) ? [body.id] : [];
+        }),
+      );
+      for (const id of whole) {
+        cameFrom(id);
+        const { createdBy, alsoCreatedBy = [] } = entities.get(id)!;
+        // One that says nothing can look at all of them, and isn't on any.
+        if (!isSilent)
+          for (const [maker] of [createdBy, ...alsoCreatedBy])
+            if (maker !== undefined) on.add(maker);
+      }
+      return [found.map(exactly), [...whole].map((body) => lines(of.get(body)!.map(print)))];
+    };
+    const madeBy = (makers: ReadonlySet<string>) =>
+      [...entities.values()].filter(({ createdBy, alsoCreatedBy = [] }) =>
+        [createdBy, ...alsoCreatedBy].some(([maker]) => maker !== undefined && makers.has(maker)),
+      );
+    // One by one, since it matters which input finds what.
+    const bodies = [...entities.values()].filter(({ type }) => type === "BODY");
+    const seen = [
+      seenFrom(uses === null || isSilent ? bodies : madeBy(new Set(features))),
+      ...picks.map((pick) => {
+        if (pick === null) return "";
+        const found = rebuild.find(index, pick)?.map((one) => entities.get(one)!);
+        // Of one that finds nothing certain, all that the features it names have made.
+        return seenFrom(found ?? madeBy(new Set(namedIn(pick, ids))));
+      }),
+    ];
+    const reads = (name: string) =>
+      uses === null || isSilent || new RegExp(`#${RegExp.escape(name)}(?!\\w)`).test(text);
+    const variables = variablesOf(model);
+    const values = [...variables].flatMap(([key, value]) =>
+      reads(key) ? [`${key}=${value}`] : [],
+    );
+    // One without a value is what the feature that would have set it was given.
+    const missing = [...unset].flatMap(([key, by]) =>
+      !variables.has(key) && reads(key) ? [[key, by.text, by.found]] : [],
+    );
+    // One that uses something that was left out works on the part that was worked on by that, or on what
+    // that would have made, which is told by its id. A sketch is only looked at.
+    for (const { one, parts: theirs, isSketch } of before)
+      if (uses?.has(one.id) && !isSketch) for (const part of [one.id, ...theirs]) parts.add(part);
+    const earlier = before.filter(
+      ({ one, parts: theirs }) =>
+        uses === null ||
+        one.uses === null ||
+        uses.has(one.id) ||
+        // What says nothing may use anything, also what others that say nothing have made. That one of those
+        // works on a part isn't known.
+        isSilent ||
+        [...theirs].some((part) => parts.has(part)),
+    );
+    const found = JSON.stringify([
+      seen,
+      lines(values),
+      missing,
+      earlier.map(({ one }) => [one.text, one.found]),
+    ]);
+    const one = { id, text, isOut, uses, shapedBy, targets, on, found: String(nameOf(found)) };
+    before.push({ one, parts, isSketch: feature.btType.startsWith("BTMSketch") });
+    for (const name of namesSetBy(byId.get(id)!)) unset.set(name, one);
+    return one;
+  });
+  return { features, at: new Map(features.map(({ id }, index) => [id, index])) };
+}
+
+const variablesOf = (model: Model) =>
+  new Map(
+    model
+      .variables()
+      .entries()
+      .map(([name, value]) => [String(name), keyOf(value)] as const),
+  );
+
+/** What a feature made or changed, and which feature each of it is by: two can change places. */
+const did = (before: Model, after: Model, print: Print) => {
+  const values = variablesOf(after);
+  // One that is set to the value it had is set all the same.
+  const set = after
+    .variablesWithDescriptions()
+    .entries()
+    .flatMap(([name, entry]) =>
+      before.variablesWithDescriptions().get(name) === entry
+        ? []
+        : [`${String(name)}=${values.get(String(name))}`],
+    );
+  const [old, now] = [before.geometry.entities, after.geometry.entities];
+  const said = (one: Entity) => `${one.createdBy.join(".")} ${print(one)}`;
+  return lines([
+    ...set,
+    ...[...now.values()].flatMap((one) => (old.get(one.id) === one ? [] : [`+${said(one)}`])),
+    ...[...old.values()].flatMap((one) => (now.has(one.id) ? [] : [`-${said(one)}`])),
+  ]);
+};
+
+interface Body {
+  readonly shape: string;
+  readonly way: string;
+}
+/** Each solid and surface there is at the end, by its id. */
+const bodiesIn = ({ geometry }: Rebuild, print: Print) => {
+  const parts = Map.groupBy(geometry?.entities.values() ?? [], ({ body }) => body);
+  return new Map(
+    [...parts].flatMap(([id, own]) => {
+      const body = own.find((one) => one.id === id);
+      if (!body || !isPart(body)) return [];
+      const shape = lines([body.bodyType, ...own.map(print)]);
+      return [[id, { shape, way: body.createdBy.join(".") } satisfies Body] as const];
+    }),
+  );
+};

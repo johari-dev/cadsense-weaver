@@ -28,6 +28,7 @@ const MAX_ID_LENGTH = 64;
 const MAX_PIECES = 20;
 const MAX_PIECE_ID_LENGTH = 1_000;
 const MAX_SPOTS = 5;
+const MAX_DOUBTFUL = 5;
 const MAX_COPIES = 3;
 const MAX_MAKERS = 5;
 /** One id outside the schema would cost the message its whole record. */
@@ -199,7 +200,16 @@ export function cadContextRecord(
           localShape: {
             draftRevision: local.draftRevision,
             isOlder: local.draftRevision < draft.revision,
-            missing: missingFeatures(local).length,
+            missing: (local.partly?.leftOut ?? missingFeatures(local)).length,
+            ...(local.partly && {
+              inParts: {
+                doubtful: local.partly.doubtful.length,
+                names: local.partly.doubtful
+                  .slice(0, MAX_DOUBTFUL)
+                  .map(({ name }) => sanitizeComposerContextLabel(name, "cad").slice(0, 80)),
+                missesParts: local.partly.missesParts === true,
+              },
+            }),
           },
         }
       : {}),

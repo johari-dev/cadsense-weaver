@@ -375,6 +375,7 @@ const connect = Effect.fn("connect")(function* (
             requests: () => Stream.die("unused"),
             wentBackTo: () => Effect.succeed(null),
             noteMerge: () => Effect.void,
+            readDocument: () => Effect.die("unused"),
             readDraft: () =>
               world?.draft
                 ? Effect.succeed(world.draft)

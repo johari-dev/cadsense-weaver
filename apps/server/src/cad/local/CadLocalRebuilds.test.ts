@@ -416,6 +416,23 @@ it.live("W3 names Onshape's own faces, whatever the draft has done to them", () 
   ),
 );
 
+it.live(
+  "S2 a stop at someone's feature with a name that only Onshape can fill in says its type",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* startWorld();
+        const drive = { ...custom("mine-1"), featureType: "wingRib" };
+        yield* world.edit(mine, [addLast({ ...drive, name: "#shownAs" }, named("Boss").featureId)]);
+        assert.strictEqual((yield* world.rebuild()).stop?.unbuildable, "wingRib");
+        yield* world.edit(mine, [
+          { _tag: "update-feature", feature: { ...drive, name: "Rib #count" } },
+        ]);
+        assert.strictEqual((yield* world.rebuild()).stop?.unbuildable, "Rib #count");
+      }),
+    ),
+);
+
 it.live("S2 S3 a stop names its feature, and every change that is not in the shape", () =>
   run(
     Effect.gen(function* () {
@@ -489,6 +506,44 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       const failed = yield* world.rebuild();
       assert.deepInclude(failed.stop, { featureId: nothing.featureId, reason: "failed" });
       assert.notProperty(failed, "originalStop");
+    }),
+  ),
+);
+
+it.live("W3 S1 a part that is not built here as a whole is shown part by part", () =>
+  run(
+    Effect.gen(function* () {
+      // The same in Onshape as without it, so nothing but the feature itself is unknown.
+      const unknown = decodeFeature({ ...custom("someones"), parameters: [] });
+      const world = yield* startWorld([
+        [mine, [...bracket, unknown]],
+        [other, bracket],
+      ]);
+      yield* world.rebuild(other);
+      yield* world.onshapeHas(other);
+      const as = world.saved.get(other)!.bytes;
+      yield* world.edit(mine, [thickness("20 mm")]);
+      const result = yield* world.rebuild();
+      assert.isTrue(isResult(result));
+      // It never passes for all of it: whoever needs a shape to rely on finds none.
+      assert.isNull(result.modelId);
+      assert.deepInclude(result.stop, { featureId: unknown.featureId, reason: "not-supported" });
+      assert.strictEqual(result.originalStop?.featureId, unknown.featureId);
+      assert.deepEqual(result.partly?.doubtful, []);
+      assert.lengthOf(result.partly!.made, 1);
+      assert.deepEqual(result.partly?.leftOut, []);
+      assert.notStrictEqual(world.saved.get(mine)!.bytes, as);
+      // Its file can be dropped, and is made again then.
+      world.saved.delete(mine);
+      assert.isDefined((yield* world.rebuild()).partly);
+      assert.isTrue(world.saved.has(mine));
+      // What the user adds and nobody here can build is said.
+      yield* world.edit(mine, [addLast(custom("mine-1"), unknown.featureId)]);
+      const { partly } = yield* world.rebuild();
+      assert.deepEqual(
+        partly?.leftOut.map(({ name, change }) => `${change} ${name}`),
+        ["added Someone's feature"],
+      );
     }),
   ),
 );
@@ -838,7 +893,9 @@ it.live("W6 text that cannot be read counts as none", () =>
       yield* world.haveText("<html>");
       const result = yield* world.rebuild();
       assert.strictEqual(result.stop?.featureId, holePoint.featureId);
+      // Without a change it is Onshape's own shape, and nothing in it is from here.
       assert.isNull(result.modelId);
+      assert.deepInclude(result.partly, { made: [], doubtful: [], leftOut: [] });
     }),
   ),
 );
@@ -1802,6 +1859,38 @@ it.live("S1 S3 what was sent is compared, whatever became of the draft since", (
       assert.strictEqual(world.saved.get(mine), preview);
       assert.deepEqual(yield* world.rebuild(), now);
       assert.strictEqual(world.onshapeCalls(), 0);
+    }),
+  ),
+);
+
+// The user can switch after seeing a trusted preview. Losing the selected model slot
+// must not hide a different shape in the checked version of the original part.
+it.live("document Send: compares a hidden part with its own trusted base", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, bracket],
+        [other, plate],
+      ]);
+      yield* world.edit(mine, [thickness("20 mm")]);
+      yield* world.rebuild();
+      const { answer, compare } = yield* sendNow(world);
+      yield* world.edit(mine, [thickness("25 mm")]);
+      yield* world.rebuild();
+      yield* answer;
+      const { revision } = yield* world.mirror.readDraft({ threadId: mine });
+      const { manifest } = yield* world.mirror.readDraft({ threadId: other });
+      const { documentId, workspaceId, elementId } = manifest!.source;
+      yield* world.mirror.importPartStudio(
+        {
+          threadId: mine,
+          url: `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
+        },
+        { revision, picked: true, during: (replace) => replace },
+      );
+      yield* world.rebuild();
+      world.onshapeIsOfAnother(true);
+      assert.strictEqual((yield* compare())._tag, "differs");
     }),
   ),
 );

@@ -2089,6 +2089,31 @@ live("says which changes this computer could not rebuild", () =>
   }),
 );
 
+live("tells an agent what the user sees of a part that is only built here in parts", () =>
+  Effect.gen(function* () {
+    // Onshape's shape is the bracket here: what is built before someone's feature, which does nothing.
+    const foreign = {
+      ...bracket.features[3],
+      namespace: "d0123::e4567",
+      featureId: "FTheirs_1",
+      name: "Someone's feature",
+      parameters: [],
+    };
+    const agent = yield* connect([...bracket.features, foreign]);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update(ids.thickness, quantity("lengthValue", "14 mm"))],
+    });
+    const { rebuilt, parts } = yield* agent.call("cad_check");
+    const seen = rebuilt.filter((line: string) => line.startsWith("The user sees"));
+    expect(seen).toEqual([
+      expect.stringMatching(/May be out of date: none\. New, not checked by Onshape: "[^"]+"\.$/),
+    ]);
+    // It is no measurement of the draft: no part has a size.
+    expect(parts.join(" ")).not.toMatch(/ mm/);
+  }),
+);
+
 live("an agent keeps a milestone of what it saw, and cannot go back to one", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);
