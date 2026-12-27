@@ -784,6 +784,66 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
   );
 
+  // A feature edit alone leaves its tab pinned. A stale shared step, even one in a
+  // parked tab's latest file, must not prevent an explicit history restart.
+  it.effect.each(["features only", "removed row", "main moved"] as const)(
+    "handles parked variable history when %s",
+    (situation) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        const pick = (url: string, revision: number) =>
+          world.mirror.importPartStudio(
+            { threadId, url },
+            { revision, picked: true, during: (replace) => replace },
+          );
+        const first = yield* world.update(yield* world.import(), update(renamed(sketch, "Left")));
+        const right = URL.replace(ELEMENT, OTHER_TAB);
+        const second = yield* world.update(
+          yield* pick(right, first.revision),
+          update(renamed(sketch, "Right")),
+        );
+        if (situation === "features only") {
+          world.onshape.table = [SIZES[0]!, row("height", "35 mm"), SIZES[2]!];
+          world.onshape.edit(base.with(2, renamed(extrude, "From main")));
+          yield* world.mirror.sync({ threadId, keep: { revision: second.revision } });
+          const [active, parked] = yield* world.mirror.readDocument({ threadId });
+          expect(active!.workingFeatures[2]?.name).toBe("From main");
+          expect(parked!.workingFeatures[2]?.name).toBe(extrude.name);
+          return;
+        }
+        const left = yield* world.setValues(
+          yield* pick(URL, second.revision),
+          change("width", "65 mm"),
+        );
+        const back = yield* pick(right, left.revision);
+        if (situation === "main moved") {
+          world.onshape.editTable([SIZES[0]!, row("height", "35 mm"), SIZES[2]!]);
+          const before = yield* world.mirror.readDocument({ threadId });
+          world.onshape.after = (path) => {
+            if (path.endsWith(`/e/${ELEMENT}/variables`)) world.onshape.editTable(SIZES);
+          };
+          const sync = world.mirror.sync({ threadId, keep: { revision: back } });
+          expect(yield* Effect.flip(sync)).toEqual(requestError("main-keeps-changing"));
+          expect(yield* world.mirror.readDocument({ threadId })).toEqual(before);
+          return;
+        }
+        const { revision } = yield* world.setValues(back);
+        world.onshape.editTable(SIZES.slice(1));
+        const restartHistoryAt = world.onshape.microversion;
+        expect(
+          yield* Effect.flip(world.mirror.sync({ threadId, keep: { revision } })),
+        ).toMatchObject({
+          reason: "draft-has-edits",
+          syncHistoryAt: restartHistoryAt,
+        });
+        yield* world.mirror.sync({ threadId, keep: { revision, restartHistoryAt } });
+        const tabs = yield* (yield* world.restart).readDocument({ threadId });
+        expect(tabs.map((tab) => tab.workingFeatures[1]?.name)).toEqual(["Right", "Left"]);
+        expect(tabs.map((tab) => tab.variableChanges)).toEqual([[], []]);
+      }),
+  );
+
   // A later edit from another part to the same row must be undone first.
   it.effect("document drafts: do not offer independent undo across a shared row", () =>
     Effect.gen(function* () {
