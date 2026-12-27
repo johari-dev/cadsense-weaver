@@ -16399,6 +16399,39 @@ bigScenario("Preview: a shared edit draws once and leaves the other tabs to Send
   }),
 );
 
+// Send can start before the local worker asks for a preview. The panel still needs
+// this draft's checked shape before Main refreshes, without a second workspace.
+bigScenario("Preview: Send starts before the local worker finishes", (world) =>
+  Effect.gen(function* () {
+    const waiting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    world.changeVariable();
+    yield* world.rebuilding();
+    world.onshape.interfere({
+      on: isMerge,
+      before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    const sent = yield* world.sendAll;
+    yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+    yield* world.built();
+    const states = yield* world.watch().pipe(
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.timeout("3 seconds"),
+      Effect.ensuring(Deferred.succeed(release, undefined)),
+    );
+    const checked = states.at(-1)?.preview;
+    if (checked?._tag !== "ready") return assert.fail(checked?._tag ?? "no checked drawing");
+    assert.strictEqual(checked.batchId, sent.batchId);
+    assert.strictEqual(checked.draftRevision, sent.plan.draftRevision);
+    assert.strictEqual(checked.microversionId, world.shape()?.microversionId);
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    assert.lengthOf(world.onshape.calls.filter(isTableWrite), 1);
+    assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+  }),
+);
+
 // A click while the exact feature list is in flight must publish a stoppable Send
 // without writing twice. A branch edit in the meantime must still stop the merge.
 for (const during of ["unchanged", "branch changed", "stopped"] as const) {
