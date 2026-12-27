@@ -16932,6 +16932,54 @@ for (const during of ["unchanged", "branch changed"] as const) {
   );
 }
 
+// A late Stop rechecks the branch for manual Merge. Downloading a second mesh
+// with different detail would invalidate the drawing that is already on screen.
+for (const slow of [false, true]) {
+  bigScenario(
+    `Preview: late Stop keeps the ${slow ? "unfinished" : "finished"} Send drawing`,
+    (world) =>
+      Effect.gen(function* () {
+        world.changeVariable();
+        world.comparing.before = NOT_HERE;
+        yield* world.rebuilding();
+        const watching = yield* Deferred.make<void>();
+        const pause = yield* Deferred.make<void>();
+        const listener = yield* Effect.forkScoped(
+          world.watch().pipe(
+            Stream.tap(() => Deferred.succeed(watching, undefined)),
+            Stream.filter((item) => item.preview?._tag === "ready"),
+            Stream.runHead,
+          ),
+        );
+        yield* Deferred.await(watching);
+        if (slow) world.onshape.interfere({ on: isFaces, before: Deferred.await(pause) });
+        beforeMerge(
+          world,
+          Effect.gen(function* () {
+            if (!slow) yield* Fiber.join(listener);
+            yield* Effect.forkDetach(Effect.exit(world.stopSend), { startImmediately: true });
+          }),
+        );
+        yield* world.sendAll;
+        yield* world.latest.pipe(
+          Stream.filter((batch) => !!batch?.isUnseen && batch.state._tag === "checking"),
+          Stream.runHead,
+          Effect.timeout("3 seconds"),
+          Effect.ensuring(Deferred.succeed(pause, undefined)),
+        );
+        const shown = Option.getOrThrow(yield* Fiber.join(listener)).preview;
+        if (shown?._tag !== "ready") return assert.fail("lost Send drawing");
+        const checked = yield* waits(world, "ready-to-merge");
+        assert.strictEqual(checked.checkedModelId, shown.modelId);
+        assert.strictEqual(checked.checkedBranch, shown.microversionId);
+        assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+        yield* world.merge;
+        yield* world.refreshed;
+        assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+      }),
+  );
+}
+
 // Failed model retention must release the waiting Send. Stop during its last check
 // still needs a shape when the comparison had no local model to use.
 bigScenario("Preview: late Stop after a failed handoff brings the shape back", (world) =>
