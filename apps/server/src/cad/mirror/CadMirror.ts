@@ -97,6 +97,7 @@ type Kept = Pick<
   | "partLooks"
   | "history"
   | "requests"
+  | "document"
 >;
 
 /** A document can have many tabs, and a sync does not wait for all of them. */
@@ -260,7 +261,9 @@ export class CadMirror extends Context.Service<
      * Null when there is none, or none is needed. Its text must never go into a feature. Waits for it
      * a while when an import or sync has only just finished.
      */
-    readonly sketchText: (input: CadThreadInput) => Effect.Effect<string | null>;
+    readonly sketchText: (
+      input: CadThreadInput & { readonly source?: CadManifest["source"] },
+    ) => Effect.Effect<string | null>;
   }
 >()("t3/cad/mirror/CadMirror") {}
 
@@ -874,14 +877,6 @@ const make = Effect.gen(function* () {
         if (variableChanges === null) return yield* refuse("draft-has-edits");
         return { ...startOver, variableChanges };
       }
-      if (
-        copy.document &&
-        known === null &&
-        copy.document.others.some(
-          (tab) => operationsOf(tab).length || looksOf(tab).length || tab.variableChanges.length,
-        )
-      )
-        return yield* refuse("draft-has-edits");
       yield* requireRevision(copy, discardRevision);
       if (discardRevision !== undefined && hasEdits(copy)) return startOver;
       // Only another tab changed, so the edits still fit, and so do the versions to undo or redo to.
@@ -962,7 +957,7 @@ const make = Effect.gen(function* () {
             author: "user",
             history,
             ...(selecting && { selecting: null }),
-            merged: input.expectedMicroversionId !== undefined && discardRevision !== undefined,
+            discardDocument: discardRevision !== undefined,
           },
         )
         .pipe(
@@ -1012,7 +1007,7 @@ const make = Effect.gen(function* () {
       const copy = yield* openToReplace(threadId, agrees);
       if (copy !== null) {
         yield* requireRevision(copy, agrees);
-        if (author !== "user" || ((agrees === undefined || copy.document) && holdsWork(copy)))
+        if (author !== "user" || (agrees === undefined && holdsWork(copy)))
           return yield* refuse("draft-has-edits");
       }
       yield* models.dropSynced({
@@ -1145,7 +1140,7 @@ const make = Effect.gen(function* () {
             variableChanges: [],
             partLooks: [],
           },
-          { author: "user", history: "start over", merged: expectedMicroversionId !== undefined },
+          { author: "user", history: "start over", discardDocument: true },
         );
       }).pipe((finish) => copyLock.withLock(threadId, finish));
     }).pipe((run) => whileSyncing(threadId, run));
@@ -1481,6 +1476,9 @@ const make = Effect.gen(function* () {
     });
   };
 
+  const stateOf = (one: Kept["requests"][number]) =>
+    one.stateId ?? Milestones.requestStateId(one.messageId);
+
   /**
    * Keeps the draft as it was before the agent's first edit for a message, which the user can go back to,
    * and counts what it has changed since. The caller holds the thread's lock. An edit is worth more than
@@ -1490,8 +1488,13 @@ const make = Effect.gen(function* () {
     function* (threadId: ThreadId, copy: Kept, next: Kept, messageId: MessageId | null) {
       if (messageId === null) return null;
       const folder = copies.requestsDirectory(threadId);
-      const id = Milestones.requestStateId(messageId);
       const known = copy.requests.find((one) => one.messageId === messageId);
+      const id = known
+        ? stateOf(known)
+        : Milestones.requestStateId(
+            messageId,
+            copy.document ? copy.manifest?.source.elementId : undefined,
+          );
       if (known?.before === null) return { messageId, before: null, changes: null };
       if (known === undefined) {
         // One that is there already is from an edit that was never saved.
@@ -1507,6 +1510,7 @@ const make = Effect.gen(function* () {
       const { draft, variables } = before;
       return {
         messageId,
+        stateId: id,
         before: revision,
         changes: changesSince({ ...draft, variableChanges: variables?.changes ?? [] }, next),
       };
@@ -1616,9 +1620,7 @@ const make = Effect.gen(function* () {
       const copy = yield* openExisting(threadId);
       yield* requireRevision(copy, revision);
       const found = yield* findMilestone({ threadId, milestoneId });
-      const request = copy.requests.find(
-        (one) => Milestones.requestStateId(one.messageId) === milestoneId,
-      );
+      const request = copy.requests.find((one) => stateOf(one) === milestoneId);
       // Left from an edit that was never saved.
       if (request !== undefined && request.before !== found.milestone.draftRevision)
         return yield* refuse("unknown-milestone");
@@ -1728,7 +1730,7 @@ const make = Effect.gen(function* () {
         : yield* models.keptMilestones(threadId).pipe(Effect.orElseSucceed(() => null));
       return copy.requests.flatMap((request): Array<CadRequestState> => {
         const { id, messageId, changes, keptIn } = request;
-        const before = byId.get(Milestones.requestStateId(messageId));
+        const before = byId.get(stateOf(request));
         // Nothing came of it, or its state could not be kept, or was too long ago.
         if (changes === 0 || before === undefined || before.draftRevision !== request.before)
           return [];
@@ -1760,9 +1762,7 @@ const make = Effect.gen(function* () {
       const { revision } = copy;
       const { to, keptIn } = copy.wentBack;
       const { milestone: present } = yield* findMilestone({ threadId, milestoneId: keptIn });
-      const request = copy.requests.find(
-        ({ messageId }) => Milestones.requestStateId(messageId) === to,
-      );
+      const request = copy.requests.find((one) => stateOf(one) === to);
       if (request !== undefined)
         return {
           _tag: "message" as const,
@@ -1806,7 +1806,8 @@ const make = Effect.gen(function* () {
     following(threadId, readRequests);
 
   const sketchText: CadMirror["Service"]["sketchText"] = Effect.fn("CadMirror.sketchText")(
-    function* ({ threadId }) {
+    function* ({ threadId, source }) {
+      if (source) return yield* copies.sketchTextPath(threadId, source);
       const reading = readingText.get(threadId);
       if (reading !== undefined) yield* Fiber.await(reading);
       const { manifest } = yield* copyLock.withLock(threadId, openExisting(threadId));

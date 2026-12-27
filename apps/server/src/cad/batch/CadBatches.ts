@@ -824,11 +824,17 @@ const overwrittenIn = (
 };
 
 /** Of a check that found nothing to decide, what the user still gets to read. */
-const saidOf = (checked: SavedBatch["checked"]): NonNullable<CadBatch["agreed"]> => {
+const saidOf = (
+  checked: SavedBatch["checked"],
+  siblings: SavedBatch["siblings"],
+): NonNullable<CadBatch["agreed"]> => {
   const stillFailing = checked?.problems.length ?? 0;
   const missingLooks = checked?.looks?.missing.map(({ name }) => name) ?? [];
   return {
-    ...(checked?.shape?._tag === "not-compared" && { isShapeUnsure: true }),
+    ...((checked?.shape?._tag === "not-compared" ||
+      siblings?.some((tab) => tab.checked?.shape?._tag === "not-compared")) && {
+      isShapeUnsure: true,
+    }),
     ...(stillFailing > 0 && { stillFailing }),
     ...(checked?.alsoChanges && { alsoChanges: checked.alsoChanges }),
     ...(missingLooks.length > 0 && { missingLooks }),
@@ -841,7 +847,14 @@ const withoutModel = (saved: SavedBatch): SavedBatch => {
   return { ...saved, checked };
 };
 
-const published = ({ batch, checked, retiredBranches, agreed, asks }: SavedBatch): CadBatch => {
+const published = ({
+  batch,
+  checked,
+  retiredBranches,
+  agreed,
+  asks,
+  siblings,
+}: SavedBatch): CadBatch => {
   const { mayBeInMain, ...rest } = batch;
   const { plan, state } = batch;
   const isAtWork = state._tag === "applying" || state._tag === "checking";
@@ -858,7 +871,7 @@ const published = ({ batch, checked, retiredBranches, agreed, asks }: SavedBatch
     plan: { ...plan, operations },
     checkedBranch: checked?.microversionId ?? null,
     ...(hasLanded(state) && checked?.modelId !== undefined && { hasBranchShape: true }),
-    ...(agreed && { agreed: saidOf(checked) }),
+    ...(agreed && { agreed: saidOf(checked, siblings) }),
     ...(asks && state._tag === "ready-to-merge" && { asks }),
     replacedBranchIds: retiredBranches.map(({ workspaceId }) => workspaceId),
   };
@@ -3615,12 +3628,13 @@ const make = Effect.gen(function* () {
       );
       // A later change can undo the selected tab alone. After an unanswered
       // document merge, a partial match can never authorize a second merge.
-      const landed =
-        job.saved.siblings?.length && mergeSentAt !== null
-          ? primary === true && (yield* readSiblings(job, main.microversionId)) !== null
-            ? true
-            : "unclear"
-          : primary;
+      let landed = primary;
+      if (job.saved.siblings?.length) {
+        const proven = primary === true && (yield* readSiblings(job, main.microversionId)) !== null;
+        // Discard also looks for a manual merge. An unrelated save to main is
+        // no proof of one, even if the selected part had no edits of its own.
+        landed = proven || (mergeSentAt === null ? false : "unclear");
+      }
       if (landed === "unclear") {
         // Neither the draft nor the branch may be replaced on a guess. Another look may tell.
         yield* rememberDoubt(job);

@@ -3777,6 +3777,63 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     milestoneId: Milestones.requestStateId(MessageId.make(message)),
   });
 
+  // Restore points from the same message must not overwrite each other. Confirmed discards
+  // apply to the whole revision, never just a shared row or the part on screen.
+  it.effect.each(["sync", "open", "restore"] as const)(
+    "document drafts: %s covers the right tabs",
+    (how) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { mirror, request } = world;
+        world.onshape.table = SIZES;
+        yield* world.import();
+        request.now = MessageId.make("both");
+        const revision = (yield* world.draft).revision;
+        const changed = yield* mirror.updateDraft(
+          { threadId, revision, operations: [update(renamed(sketch, "Left"))] },
+          "agent",
+        );
+        const shared = yield* world.setValues(changed.revision, change("width", "65 mm"));
+        const pick = (url: string, revision: number) =>
+          mirror.importPartStudio(
+            { threadId, url },
+            { revision, during: (replace) => replace, picked: true },
+          );
+        const picked = yield* pick(URL.replace(ELEMENT, OTHER_TAB), shared.revision);
+        const last = yield* mirror.updateDraft(
+          { threadId, revision: picked, operations: [update(renamed(sketch, "Right"))] },
+          "agent",
+        );
+        if (how === "restore") {
+          const here = Option.getOrThrow(yield* mirror.requests({ threadId }).pipe(Stream.runHead));
+          const back = yield* pick(URL, last.revision);
+          const there = Option.getOrThrow(
+            yield* mirror.requests({ threadId }).pipe(Stream.runHead),
+          );
+          expect(there).toHaveLength(1);
+          expect(there[0]?.before.milestoneId).not.toEqual(here[0]?.before.milestoneId);
+          yield* mirror.restoreMilestone({
+            threadId,
+            revision: back,
+            milestoneId: there[0]!.before.milestoneId,
+          });
+          expect((yield* mirror.readDocument({ threadId }))[1]?.workingFeatures[1]?.name).toBe(
+            "Right",
+          );
+          return;
+        }
+        if (how === "sync") yield* mirror.sync({ threadId, discardRevision: last.revision });
+        else
+          yield* mirror.importPartStudio({
+            threadId,
+            url: URL.replace(WORKSPACE, "b".repeat(24)),
+            discardRevision: last.revision,
+          });
+        expect(yield* mirror.readDocument({ threadId })).toHaveLength(1);
+        expect((yield* world.draft).documentHistory).toBeUndefined();
+      }),
+  );
+
   it.effect("Q1 keeps the draft once for each message, just before the agent's first edit", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

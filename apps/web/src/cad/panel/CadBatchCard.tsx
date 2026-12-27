@@ -1274,10 +1274,11 @@ function MergeChanges({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">)
           )}`}
         </p>
       )}
-      {operations.length + variableChanges.length + partLooks.length > 0 ? (
+      {changeCount({ ...batch.plan, partLooks }) > 0 ? (
         <details>
           <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">{gt`Changes`}</summary>
           <CadChangeList
+            otherParts={batch.plan.otherParts}
             operations={operations}
             baseFeatures={draft?.baseFeatures ?? []}
             values={valueChanges(draft?.variableStudios ?? [], variableChanges)}

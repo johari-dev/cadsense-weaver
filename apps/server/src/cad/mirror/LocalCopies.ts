@@ -46,6 +46,8 @@ const Request = Schema.Struct({
   /** Versions and milestones name it by this, because there can be many. */
   id: NonNegativeInt,
   messageId: MessageId,
+  /** Set for edits in a document where one message can change several parts. */
+  stateId: Schema.optionalKey(CadMilestoneId),
   /** How much the draft differed after the agent's last edit for it. Null when a sync came between. */
   changes: Schema.NullOr(NonNegativeInt),
   /** The revision of the draft that is kept from before it. Null when that could not be kept. */
@@ -810,13 +812,13 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       author,
       history,
       selecting,
-      merged,
+      discardDocument,
       ...about
     }: About & {
       author: CadDraftAuthor;
       history: "continue" | "start over";
       selecting?: StoredTab | null;
-      merged?: boolean;
+      discardDocument?: boolean;
     },
   ) {
     const paths = pathsOf(threadId);
@@ -844,9 +846,8 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         : previous && sameJson(place, placeOf(previous.manifest))
           ? previous.document
           : undefined;
-    // The caller verified every changed tab in main, at this exact draft revision.
-    // Clean cached tabs can depend on them too, so read those afresh on the next pick.
-    if (merged) document = undefined;
+    // A verified merge or an explicit discard covers the whole revision.
+    if (discardDocument) document = undefined;
     if (document && history === "start over" && selecting === undefined) {
       // No undo may reinstate a pre-sync feature or table in a newer base.
       const keep = (step: Step) => step.elementId !== place?.elementId;

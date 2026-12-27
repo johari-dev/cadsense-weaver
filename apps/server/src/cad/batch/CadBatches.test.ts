@@ -13392,6 +13392,39 @@ tableScenario("document Send: only the other tab changed", (world) =>
   }),
 );
 
+// Main can move without ever receiving the sibling's new feature. A clean selected tab
+// then says nothing about whether the branch landed, even when discarding it.
+tableScenario("document Send: discard after an unrelated main change", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.editOther(SIDE, addLast(fillet("new-fillet", "Boss fillet", "Boss", "1 mm")));
+    const ready = yield* applyAndSettle(world);
+    assert.strictEqual(ready.state._tag, "ready-to-merge", describeState(ready.state));
+    onshape.editElsewhere(onshape.mainId);
+    assert.strictEqual((yield* world.discard).state._tag, "discarded");
+    assert.isEmpty(onshape.branches());
+    assert.isEmpty(onshape.calls.filter(isMerge));
+  }),
+);
+tableScenario("document Send: ask about a different shape in a hidden part", (world) =>
+  Effect.gen(function* () {
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    world.comparing.check = differsAt();
+    yield* world.sendAll;
+    yield* waits(world, "ready-to-merge", "shape-differs");
+    assert.isEmpty(world.onshape.calls.filter(isMerge));
+  }),
+);
+tableScenario("document Send: disclose a skipped comparison on another tab", (world) =>
+  Effect.gen(function* () {
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    world.comparing.check = { _tag: "not-compared", reason: "not-built-here" };
+    yield* world.sendAll;
+    const end = yield* world.rested;
+    assert.isTrue(end.agreed?.isShapeUnsure);
+  }),
+);
+
 // A shared value must not need a second click just because it is shared. A new problem, a
 // hidden feature, a lost part or an incomplete check must still prevent an unattended merge.
 tableScenario(

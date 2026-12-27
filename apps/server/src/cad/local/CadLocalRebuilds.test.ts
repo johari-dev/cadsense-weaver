@@ -1804,6 +1804,38 @@ it.live("S1 S3 what was sent is compared, whatever became of the draft since", (
   ),
 );
 
+// The user can switch after seeing a trusted preview. Losing the selected model slot
+// must not hide a different shape in the checked version of the original part.
+it.live("document Send: compares a hidden part with its own trusted base", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, bracket],
+        [other, plate],
+      ]);
+      yield* world.edit(mine, [thickness("20 mm")]);
+      yield* world.rebuild();
+      const { answer, compare } = yield* sendNow(world);
+      yield* world.edit(mine, [thickness("25 mm")]);
+      yield* world.rebuild();
+      yield* answer;
+      const { revision } = yield* world.mirror.readDraft({ threadId: mine });
+      const { manifest } = yield* world.mirror.readDraft({ threadId: other });
+      const { documentId, workspaceId, elementId } = manifest!.source;
+      yield* world.mirror.importPartStudio(
+        {
+          threadId: mine,
+          url: `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
+        },
+        { revision, picked: true, during: (replace) => replace },
+      );
+      yield* world.rebuild();
+      world.onshapeIsOfAnother(true);
+      assert.strictEqual((yield* compare())._tag, "differs");
+    }),
+  ),
+);
+
 it.live("S2 nothing is called the same that was not compared", () =>
   run(
     Effect.gen(function* () {
