@@ -1071,10 +1071,11 @@ live("V19 never says of one name that it is set and that it is not", () =>
     });
     expect(two.notNamed).toEqual([expect.stringContaining('"Old", #ff0000')]);
     expect(two.changes.join("\n")).not.toContain('"Old"');
-    expect(two.parts).toEqual([
-      expect.stringContaining('"Old", #ff0000 goes to none'),
-      expect.stringContaining("part 1 of feature rail"),
-      expect.stringContaining("part 2 of feature rail"),
+    expect(two.parts[0]).toContain('"Old", #ff0000 goes to none');
+    // Part numbers follow position, independent of the order of bodies in the model file.
+    expect(two.parts.slice(1).toSorted()).toEqual([
+      '"Rail"; part 1 of feature rail; 60 x 40 x 6 mm along X, Y, Z, from -100, 0, 0',
+      '"Rail"; part 2 of feature rail; 60 x 40 x 6 mm along X, Y, Z, from 0, 0, 0',
     ]);
     const checked = yield* call("cad_check");
     expect(checked.changes.join("\n")).not.toContain('"Old"');
