@@ -339,6 +339,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** While the shapes are compared, which is late in the check. */
     meanwhile: Effect.void as Effect.Effect<void>,
     check: { _tag: "same" } as CadShapeCheck,
+    /** What is known of that before there is a shape, such as for a part that this computer builds differently. */
+    before: null as Effect.Success<
+      ReturnType<CadLocalRebuilds.CadLocalRebuilds["Service"]["whyNotCompared"]>
+    >,
     asked: [] as Array<Parameters<CadLocalRebuilds.CadLocalRebuilds["Service"]["compareSent"]>[0]>,
   };
   /** By part id, what a batch's shape was given as names. */
@@ -800,8 +804,9 @@ const startWorld = Effect.fn("startWorld")(function* (
           Effect.gen(function* () {
             comparing.asked.push(input);
             yield* comparing.meanwhile;
-            return comparing.check;
+            return comparing.before ?? comparing.check;
           }),
+        whyNotCompared: () => Effect.sync(() => comparing.before),
       }),
     ),
     Layer.provide(Layer.succeed(OnshapeBridge.OnshapeBridge)(bridge)),
@@ -9368,9 +9373,9 @@ scenario("L2 a part that comes back in main meanwhile is not blamed on this send
   Effect.gen(function* () {
     const madeBy = OnshapeFeatureId.make("Late");
     world.onshape.addAssembly({ name: "Assembly 1", copies: [{ name: "Late <1>", madeBy }] });
-    const mainId = world.onshape.main().id;
+    const { id: mainId, microversion } = world.onshape.main();
     world.onshape.interfere({
-      on: (call) => isAssemblyRead(call) && call.path.includes(mainId),
+      on: (call) => isAssemblyRead(call) && call.path.includes(microversion),
       before: Effect.sync(() =>
         world.onshape.edit(
           mainId,
@@ -9383,8 +9388,8 @@ scenario("L2 a part that comes back in main meanwhile is not blamed on this send
     world.change(remove("Boss"));
     yield* world.apply;
     const { state } = yield* world.settled;
-    const assemblies = { lostParts: [], isComplete: false };
-    assert.deepEqual(state, { ...READY, assemblies });
+    // Main is looked at as it was, and there the copy had no part either.
+    assert.deepEqual(state, READY);
   }),
 );
 
@@ -9841,8 +9846,8 @@ scenario("shape: a failed check shows none, and neither does a discarded batch",
   Effect.gen(function* () {
     world.change(remove("Sketch"));
     yield* world.apply;
-    yield* world.settled;
-    assert.isFalse(world.onshape.calls.some(isShapeRead));
+    assert.strictEqual((yield* world.settled).state._tag, "failed");
+    assert.isNull(world.shape());
     yield* world.discard;
     world.sync();
     world.change(setValue("Fillet", "radius", "4 mm"));
@@ -13596,6 +13601,337 @@ scenario(
       assert.strictEqual(state._tag, "merged");
       assert.deepEqual(agreed, { isShapeUnsure: true });
     }),
+);
+
+// The slow reads of a large part. None of them may keep the merge waiting for nothing, or let anything through.
+const isFaces = ({ path }: OnshapeCall) => path.endsWith("/gltf");
+const NOT_HERE = { _tag: "not-compared", reason: "not-built-here" } as const;
+
+scenario(
+  "one click: Q1 a merge doesn't wait for a shape that nothing can be compared with",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(wider);
+      world.comparing.before = NOT_HERE;
+      // Onshape never answers with the shape on the branch.
+      world.onshape.interfere({ on: isFaces, before: Effect.never });
+      const { heard, through } = yield* follow(world);
+      yield* world.sendAll;
+      yield* world.landed;
+      const { state, agreed } = yield* world.rested;
+      assert.strictEqual(state._tag, "merged");
+      assert.deepEqual(agreed, { isShapeUnsure: true });
+      assert.isNull(world.shape());
+      yield* through("merged");
+      // The panel is told before it would look for one.
+      const isMerging = ({ state }: CadBatch) =>
+        state._tag === "ready-to-merge" || state._tag === "merging";
+      const merging = heard.filter(isMerging);
+      assert.isNotEmpty(merging);
+      assert.isTrue(merging.every(({ isUnseen }) => isUnseen === true));
+      assert.deepEqual(world.comparing.asked, []);
+      const { onshape } = world;
+      assert.isFalse(
+        onshape.calls.some(
+          (call) => isFaces(call) && !call.path.includes(onshape.main().microversion),
+        ),
+      );
+    }),
+);
+
+scenario(
+  "one click: Q2 a shape that can be compared is waited for, and a different one asks",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(wider);
+      world.comparing.check = differsAt();
+      yield* world.sendAll;
+      yield* waits(world, "ready-to-merge", "shape-differs");
+      assert.isNotNull(world.shape());
+    }),
+);
+
+scenario(
+  "one click: Q3 with a new warning in another tab, the shape is there to look at",
+  (world) =>
+    Effect.gen(function* () {
+      world.onshape.addStudio({
+        ...breaksSide,
+        status: (tables) => (widthIn(tables) === "50 mm" ? "WARNING" : "OK"),
+      });
+      world.changeVariable();
+      world.comparing.before = NOT_HERE;
+      yield* world.sendAll;
+      const { state } = yield* waits(world, "ready-to-merge", "other-tabs");
+      assert.deepInclude(state, { shape: NOT_HERE });
+      assert.isNotNull(world.shape());
+    }),
+  plate,
+  withSizes,
+);
+
+scenario(
+  "one click: Q4 without a merge that was agreed to, the shape is there to look at",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(wider);
+      world.comparing.before = NOT_HERE;
+      yield* world.apply;
+      const { state } = yield* waits(world, "ready-to-merge");
+      assert.deepInclude(state, { shape: NOT_HERE });
+      assert.isNotNull(world.shape());
+    }),
+);
+
+const isOnBranch =
+  (world: World) =>
+  ({ path }: OnshapeCall) =>
+    !path.includes(world.onshape.main().microversion);
+for (const [title, prepare] of [
+  ["a part is gone that no assembly has", (world: World) => world.change(remove("Boss"))],
+  [
+    "Onshape does not list the branch's parts",
+    (world: World) => {
+      world.change(wider);
+      const onBranch = isOnBranch(world);
+      world.onshape.interfere({
+        on: (call) => listsParts(call) && onBranch(call),
+        answer: { status: 500 },
+      });
+    },
+  ],
+] as const)
+  scenario(`one click: Q8 the merge waits for the shape when ${title}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      prepare(world);
+      world.comparing.before = NOT_HERE;
+      const reached = yield* Deferred.make<void>();
+      const goOn = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isFaces,
+        before: Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(goOn))),
+      });
+      yield* world.sendAll;
+      yield* Deferred.await(reached);
+      assert.strictEqual((yield* world.read)!.state._tag, "checking");
+      assert.isFalse(onshape.calls.some(isMerge));
+      yield* Deferred.succeed(goOn, undefined);
+      yield* world.landed;
+      assert.lengthOf(world.shapesSaved, 1);
+      const lists = onshape.calls.filter(listsParts).map(({ path }) => path);
+      assert.strictEqual(
+        new Set(lists).size,
+        lists.length,
+        "nobody asks twice, also not after a refusal",
+      );
+    }),
+  );
+
+scenario(
+  "one click: Q9 after Stop the check goes on to its end, with the shape to look at",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(wider);
+      world.comparing.before = NOT_HERE;
+      // The user presses Stop while the lists of parts are on their way.
+      onshape.interfere({ on: listsParts, before: Effect.asVoid(Effect.orDie(world.stopSend)) });
+      yield* world.sendAll;
+      yield* waits(world, "ready-to-merge");
+      assert.isNotNull(world.shape());
+    }),
+);
+
+scenario("one click: Q12 Stop right before the merge brings the shape after all", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    world.comparing.before = NOT_HERE;
+    beforeMerge(
+      world,
+      world.stopSend.pipe(
+        Effect.exit,
+        Effect.forkDetach({ startImmediately: true }),
+        Effect.asVoid,
+      ),
+    );
+    yield* world.sendAll;
+    // It is ready without the shape for a moment, and then once more with it.
+    yield* world.latest.pipe(
+      Stream.filter((batch) => batch?.state._tag === "ready-to-merge" && world.shape() !== null),
+      Stream.runHead,
+    );
+    const { state } = yield* waits(world, "ready-to-merge");
+    assert.deepInclude(state, { shape: NOT_HERE });
+    assert.isNotNull(world.shape());
+  }),
+);
+
+scenario(
+  "one click: Q13 a server that ends right before the merge looks again, with the shape",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(wider);
+      world.comparing.before = NOT_HERE;
+      const reached = yield* Deferred.make<void>();
+      beforeMerge(world, Effect.andThen(Deferred.succeed(reached, undefined), Effect.never));
+      yield* world.sendAll;
+      yield* Deferred.await(reached);
+      yield* world.restart;
+      const interrupted = yield* waits(world, "interrupted");
+      assert.notProperty(interrupted, "agreed");
+      assert.strictEqual(yield* reasonOf(world.continueSend(interrupted.batchId)), "batch-changed");
+      yield* world.apply;
+      yield* waits(world, "ready-to-merge");
+      assert.isNotNull(world.shape());
+      assert.isFalse(onshape.calls.some(isMerge));
+    }),
+);
+
+scenario("one click: Q14 a merge that never arrived leaves the user with the shape", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(wider);
+    world.comparing.before = NOT_HERE;
+    onshape.interfere({ on: isMerge, lose: "request" });
+    yield* world.sendAll;
+    assert.strictEqual((yield* world.rested).state._tag, "interrupted");
+    assert.isNull(world.shape());
+    // "Check what happened"
+    yield* world.merge;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.isNotNull(world.shape());
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    assert.lengthOf(
+      onshape.main().history.filter(({ description }) => /[Mm]erge/.test(description)),
+      1,
+    );
+  }),
+);
+
+scenario(
+  "one click: Q15 a preview that can suddenly compare is not passed over, however slow the parts are",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(wider);
+      world.comparing.before = NOT_HERE;
+      world.comparing.check = differsAt();
+      const onBranch = isOnBranch(world);
+      const asked = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      world.onshape.interfere({
+        on: (call) => listsParts(call) && onBranch(call),
+        before: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(released)),
+      });
+      yield* world.sendAll;
+      yield* Deferred.await(asked);
+      // Another window brings what the preview lacked, while that list is on its way.
+      world.comparing.before = null;
+      yield* TestClock.adjust("11 seconds");
+      yield* Deferred.succeed(released, undefined);
+      yield* waits(world, "ready-to-merge", "shape-differs");
+      assert.isNotNull(world.shape());
+      const [{ onshape }] = world.comparing.asked as [(typeof world.comparing.asked)[number]];
+      assert.isNotEmpty(onshape.partIds, "the list came late, not never");
+    }).pipe(Effect.provide(TestClock.layer())),
+);
+
+scenario(
+  "one click: Q10 each list of parts is asked for once, however the check goes on",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.comparing.before = NOT_HERE;
+      for (const change of [wider, remove("Boss")]) {
+        world.change(change);
+        const before = onshape.calls.length;
+        yield* world.sendAll;
+        yield* world.landed;
+        const asked = onshape.calls.slice(before).filter(listsParts);
+        assert.strictEqual(new Set(asked.map(({ path }) => path)).size, asked.length);
+        yield* world.refreshed;
+      }
+    }),
+);
+
+scenario(
+  "one click: Q11 an assembly is looked at as it is in the versions that are compared",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addAssembly(twoSpacers);
+      world.change(remove("Boss"));
+      const { microversion } = onshape.main();
+      yield* world.sendAll;
+      const { checkedBranch } = yield* waits(world, "ready-to-merge", "assembly");
+      const looks = onshape.calls.filter(isAssemblyRead).map(({ path }) => path);
+      assert.isNotEmpty(looks);
+      assert.isTrue(
+        looks.every(
+          (path) => path.includes(`/m/${checkedBranch}/`) || path.includes(`/m/${microversion}/`),
+        ),
+        looks.join(),
+      );
+    }),
+);
+
+scenario(
+  "one click: Q5 a part that an assembly would lose still asks, with the shape there",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addAssembly(twoSpacers);
+      world.change(remove("Boss"));
+      world.comparing.before = NOT_HERE;
+      yield* world.sendAll;
+      yield* waits(world, "ready-to-merge", "assembly");
+      assert.isNotNull(world.shape());
+    }),
+);
+
+scenario(
+  "Q6 who uses the table is asked for while Onshape still builds the features",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
+      world.changeVariable();
+      const asked = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: ({ path }) => path.includes(SIDE) && path.endsWith("/variables"),
+        before: Effect.asVoid(Deferred.succeed(asked, undefined)),
+      });
+      // The branch's own features come only once that was asked for.
+      onshape.interfere({
+        on: ({ path }) => !path.includes(SIDE) && path.endsWith("/features"),
+        before: Deferred.await(asked),
+      });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    }),
+  plate,
+  withSizes,
+);
+
+scenario("Q7 somebody's change while the features are read still stops the send", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(wider);
+    world.comparing.before = NOT_HERE;
+    onshape.interfere({
+      on: ({ path }) => path.endsWith("/features") && !path.includes(onshape.mainId),
+      before: Effect.sync(() =>
+        onshape.edit(onshape.branches()[0]!.id, "Somebody", setValue("Fillet", "radius", "9 mm")),
+      ),
+    });
+    yield* world.sendAll;
+    const { state } = yield* world.rested;
+    assert.strictEqual(state._tag, "failed", describeState(state));
+    assert.isFalse(onshape.calls.some(isMerge));
+    assert.isNull(world.shape());
+  }),
 );
 
 placing("one click: S1 a part that was moved after the click is not merged", (world) =>
