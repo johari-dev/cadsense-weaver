@@ -475,20 +475,17 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
     .element(page.getByText(/No preview of changes|Without your changes/))
     .not.toBeInTheDocument();
   await expect.poll(app.model, SLOW).toBe("synced");
-  await act(() =>
-    app.cad.set({
-      rebuild: {
-        ...build,
-        preview: {
-          _tag: "ready",
-          draftRevision: 3,
-          batchId: ready.batchId,
-          modelId: "checked",
-          featureIds: {},
-        },
-      },
-    }),
-  );
+  // The original file arrived and the local worker restarted on this revision.
+  const exact = {
+    _tag: "ready",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "checked",
+    featureIds: {},
+  } as const;
+  await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: null, preview: exact } }));
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await act(() => app.cad.set({ rebuild: { ...build, preview: exact } }));
   await expect.poll(app.model, SLOW).toBe("batch");
   await expect
     .element(row.getByRole("button", { name: "Now, from Onshape" }))

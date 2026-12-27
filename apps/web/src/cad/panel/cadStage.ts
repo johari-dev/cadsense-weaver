@@ -175,7 +175,7 @@ export const shapesOf = (
     copy.operationCount > 0 &&
     preview?._tag === "ready" &&
     preview.draftRevision === copy.draftRevision &&
-    local?.draftRevision === copy.draftRevision
+    (rebuild?.rebuilding ?? local?.draftRevision) === copy.draftRevision
   ) {
     shapes.push({
       _tag: "local",
