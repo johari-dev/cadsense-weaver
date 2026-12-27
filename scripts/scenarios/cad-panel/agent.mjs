@@ -187,11 +187,15 @@ const runTurn = async (threadId, turnId, input) => {
     if (prompt === "Raise the lift to 1500 mm") {
       const revision = /Assembly revision ([\w.-]+)/.exec(input)?.[1];
       if (!revision) throw new Error("Missing assembly revision");
-      const note = (event) => NodeFSP.appendFile(NodePath.join(folders.get(threadId), "edit.jsonl"), JSON.stringify({event, at: Date.now()}) + "\n");
+      const note = (event) =>
+        NodeFSP.appendFile(
+          NodePath.join(folders.get(threadId), "edit.jsonl"),
+          JSON.stringify({ event, at: Date.now() }) + "\n",
+        );
       await note("cad_edit start");
       const { changes } = await use("cad_edit", {
         revision,
-        edits: [{action: "set_variable", name: "liftHeight", expression: "1500 mm"}],
+        edits: [{ action: "set_variable", name: "liftHeight", expression: "1500 mm" }],
       });
       await note("cad_edit reply");
       await say(changes.join("\n"));

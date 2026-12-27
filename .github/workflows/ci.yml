@@ -209,9 +209,6 @@ jobs:
           T3CODE_TEST_HEADLESS_SHELL=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit) \
             vp test run src/cad/pictures
 
-  # Plays the CAD panel in the built desktop app against a stand-in for Onshape. It builds the app
-  # itself, because that takes 20 s and waiting for the Build job would end the run minutes later.
-  # In two parts on two runners, because the whole took longer than every other job.
   robot_flow:
     name: CAD Robot
     needs: changes
@@ -262,6 +259,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Plays the CAD panel in the built desktop app against a stand-in for Onshape. It builds the app
+  # itself, because that takes 20 s and waiting for the Build job would end the run minutes later.
+  # In two parts on two runners, because the whole took longer than every other job.
   cad_scenario:
     name: CAD Scenario ${{ matrix.part }}
     needs: changes

@@ -31,7 +31,15 @@ const [ALU, DARK, RED, GREEN, BLUE, STEEL]: ReadonlyArray<Point> = [
 ] as const;
 /** What each Part Studio makes, by its tab. Lengths in meters. */
 const HARDWARE = [
-  "Washer", "Spacer", "Roller", "Bushing", "Shaft", "Nut", "Collar", "Bearing", "Hub",
+  "Washer",
+  "Spacer",
+  "Roller",
+  "Bushing",
+  "Shaft",
+  "Nut",
+  "Collar",
+  "Bearing",
+  "Hub",
 ];
 const SHAPES: Readonly<Record<string, Shape>> = {
   [id("b1")]: { name: "Frame rail", size: [0.64, 0.05, 0.05], radius: 0.004, color: ALU! },
@@ -70,10 +78,16 @@ const SHAPES: Readonly<Record<string, Shape>> = {
 const HARDWARE_SHAPES: Readonly<Record<string, Shape>> = Object.fromEntries(
   HARDWARE.map((name, n) => {
     const diameter = 0.012 + n * 0.0006;
-    return [id(`f${n}`), {
-      name, size: [diameter, diameter, 0.003 + n * 0.001], radius: diameter / 2,
-      hole: 0.003, color: n % 2 ? STEEL! : DARK!,
-    } satisfies Shape];
+    return [
+      id(`f${n}`),
+      {
+        name,
+        size: [diameter, diameter, 0.003 + n * 0.001],
+        radius: diameter / 2,
+        hole: 0.003,
+        color: n % 2 ? STEEL! : DARK!,
+      } satisfies Shape,
+    ];
   }),
 );
 /** Where a teammate would copy it from: the shop's workspace, which can change any time. */
@@ -103,7 +117,9 @@ const NO_SUCH_LEVEL = {
   status: 404,
 };
 const tabOf = (name: string) =>
-  Object.entries({ ...SHAPES, ...HARDWARE_SHAPES, ...BOUGHT }).find(([, shape]) => shape.name === name)![0];
+  Object.entries({ ...SHAPES, ...HARDWARE_SHAPES, ...BOUGHT }).find(
+    ([, shape]) => shape.name === name,
+  )![0];
 
 const CORNER_STEPS = 12;
 /** What Onshape would say about the faces and edges of a shape. */

@@ -4,20 +4,27 @@ import * as net from "node:net";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 import { isCreateBranch, isMerge } from "../../../apps/server/src/cad/batch/FakeOnshape.testkit.ts";
-import { addProject, launch, makeTemporaryFolder, openAgentsPage, prepareHome, startThread } from "../cad-panel/app.ts";
+import {
+  addProject,
+  launch,
+  makeTemporaryFolder,
+  openAgentsPage,
+  prepareHome,
+  startThread,
+} from "../cad-panel/app.ts";
 import { start, ROBOT_LINK } from "../cad-panel/onshape.ts";
 import { lift } from "./fixture.ts";
 import { playRobot } from "./flow.ts";
 import { record } from "./record.ts";
 
-const {values} = parseArgs({ options: { out: { type:"string" } } });
+const { values } = parseArgs({ options: { out: { type: "string" } } });
 const out = path.resolve(values.out ?? ".cadsense-weaver/robot-flow");
-fs.mkdirSync(out, {recursive:true});
+fs.mkdirSync(out, { recursive: true });
 const folder = makeTemporaryFolder();
 const home = prepareHome(folder);
 const port = await new Promise<number>((resolve, reject) => {
-  const server = net.createServer().listen(0,"127.0.0.1", () => {
-    const {port} = server.address() as net.AddressInfo;
+  const server = net.createServer().listen(0, "127.0.0.1", () => {
+    const { port } = server.address() as net.AddressInfo;
     server.close(() => resolve(port));
   });
   server.once("error", reject);
@@ -28,59 +35,95 @@ let merges = 0;
 let initial: string | undefined;
 let requests = 0;
 let startedAt = Date.now();
-const trace = (event: object) => fs.appendFileSync(path.join(out,"requests.jsonl"), JSON.stringify({ms:Date.now()-startedAt,...event})+"\n");
+const trace = (event: object) =>
+  fs.appendFileSync(
+    path.join(out, "requests.jsonl"),
+    JSON.stringify({ ms: Date.now() - startedAt, ...event }) + "\n",
+  );
 const site = await start({
-  folder, port, bolts: 373,
-  robotFlow: ({method,path,version,main,isLift,done}) => {
+  folder,
+  port,
+  bolts: 373,
+  robotFlow: ({ method, path, version, main, isLift, done }) => {
     const id = ++requests;
     const list = isLift && method === "GET" && path.endsWith("/features");
     const shape = isLift && path.endsWith("/gltf");
     initial ??= main;
-    const confirmation = path.startsWith("/assemblies/") && method === "GET" && version === main && merges > refreshes;
+    const confirmation =
+      path.startsWith("/assemblies/") && method === "GET" && version === main && merges > refreshes;
     const first = list && version !== undefined && !seen.has(version);
-    if(first) seen.add(version);
-    const delay = first ? (version === initial ? 5000 : 45_000) : shape ? 20_000 : confirmation ? 5_000 : path.endsWith("/merge") ? 1_000 : path.endsWith("/gltf") ? 1_500 : 100 + (id*127)%650;
-    trace({id,method,path,delay,version,main});
+    if (first) seen.add(version);
+    const delay = first
+      ? version === initial
+        ? 5000
+        : 45_000
+      : shape
+        ? 20_000
+        : confirmation
+          ? 5_000
+          : path.endsWith("/merge")
+            ? 1_000
+            : path.endsWith("/gltf")
+              ? 1_500
+              : 100 + ((id * 127) % 650);
+    trace({ id, method, path, delay, version, main });
     done((status) => {
-      if(path.endsWith("/merge") && status < 300) merges++;
+      if (path.endsWith("/merge") && status < 300) merges++;
       if (confirmation && status === 200) refreshes++;
-      trace({id,status,refreshes});
+      trace({ id, status, refreshes });
     });
     return delay;
   },
 });
 try {
-  const {robot} = site;
-  const app = await launch({home,onshapePort:port,gpu:false,log:path.join(out,"app.log")});
+  const { robot } = site;
+  const app = await launch({ home, onshapePort: port, gpu: false, log: path.join(out, "app.log") });
   try {
-    const {page} = app;
+    const { page } = app;
     page.setDefaultTimeout(30_000);
-    await page.getByRole("textbox",{name:"Onshape link"}).waitFor({timeout:60_000});
+    await page.getByRole("textbox", { name: "Onshape link" }).waitFor({ timeout: 60_000 });
     await openAgentsPage(page);
     site.sitDown("ada");
-    await page.getByRole("button",{name:"Sign in to Onshape"}).first().click();
+    await page.getByRole("button", { name: "Sign in to Onshape" }).first().click();
     await page.getByText("Signed in as ada").waitFor();
-    const project = await addProject(page,"Practice robot",home.project);
-    await page.getByRole("button",{name:"Start",exact:true}).click();
-    const link=await startThread(page,project.id,"Lift height");
-    await page.evaluate((link)=>void(location.hash=link),link);
+    const project = await addProject(page, "Practice robot", home.project);
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    const link = await startThread(page, project.id, "Lift height");
+    await page.evaluate((link) => void (location.hash = link), link);
     await page.getByTestId("composer-editor").and(page.getByLabel("Lift height")).waitFor();
-    await page.getByRole("button",{name:"Toggle right panel"}).click();
-    await page.getByRole("button",{name:/^CAD/}).click();
-    const video=await record(out);
-    startedAt=video.startedAt;
+    await page.getByRole("button", { name: "Toggle right panel" }).click();
+    await page.getByRole("button", { name: /^CAD/ }).click();
+    const video = await record(out);
+    startedAt = video.startedAt;
     try {
       await playRobot({
-        page,link:ROBOT_LINK,part:lift.part,size:lift.size,restore:"900 mm",prompt:"Raise the lift to 1500 mm",before:lift.before,after:lift.after,out,startedAt,
-        read:()=>({value:robot.height(),merges:robot.fake.calls.filter(isMerge).length,previews:robot.fake.calls.filter(isCreateBranch).length,refreshes}),
+        page,
+        link: ROBOT_LINK,
+        part: lift.part,
+        size: lift.size,
+        restore: "900 mm",
+        prompt: "Raise the lift to 1500 mm",
+        before: lift.before,
+        after: lift.after,
+        out,
+        startedAt,
+        read: () => ({
+          value: robot.height(),
+          merges: robot.fake.calls.filter(isMerge).length,
+          previews: robot.fake.calls.filter(isCreateBranch).length,
+          refreshes,
+        }),
       });
     } finally {
       await video.stop();
-      const edit=path.join(home.project,"edit.jsonl");
+      const edit = path.join(home.project, "edit.jsonl");
       if (fs.existsSync(edit)) {
-        for (const row of fs.readFileSync(edit,"utf8").trim().split("\n")){
-          const {event,at}=JSON.parse(row) as {event:string;at:number};
-          fs.appendFileSync(path.join(out,"events.jsonl"),JSON.stringify({ms:at-startedAt,event})+"\n");
+        for (const row of fs.readFileSync(edit, "utf8").trim().split("\n")) {
+          const { event, at } = JSON.parse(row) as { event: string; at: number };
+          fs.appendFileSync(
+            path.join(out, "events.jsonl"),
+            JSON.stringify({ ms: at - startedAt, event }) + "\n",
+          );
         }
       }
     }
