@@ -5714,6 +5714,45 @@ scenario("Preview: a deleted workspace is replaced on the next size edit", (worl
   }),
 );
 
+// Restoring the same table can have a newer revision. Reuse only for identical
+// inputs, keep the clicked revision, and still check for an outside edit before Send.
+for (const mode of ["direct", "reopened", "branch changed", "value changed"] as const) {
+  scenario(
+    `Preview: Send after restoring a shared value, ${mode}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.changeVariable();
+        yield* world.built();
+        const first = yield* previewed(world);
+        if (first._tag !== "ready") return assert.fail(first._tag);
+        world.changeVariable("height", "24 mm");
+        world.undoVariable();
+        world.changeVariable("width", mode === "value changed" ? "51 mm" : "50 mm");
+        const draftRevision = world.draft().revision;
+        if (mode === "reopened") {
+          yield* world.built();
+          assert.deepEqual(yield* previewed(world), { ...first, draftRevision });
+        }
+        if (mode === "branch changed") onshape.editElsewhere(onshape.branches()[0]!.id);
+        const sent = yield* world.sendAll;
+        const reused = mode === "direct" || mode === "reopened";
+        assert.strictEqual(sent.batchId === first.batchId, reused);
+        assert.strictEqual(sent.plan.draftRevision, draftRevision);
+        assert.strictEqual((yield* world.rested).state._tag, "merged");
+        assert.lengthOf(onshape.calls.filter(isCreateBranch), reused ? 1 : 2);
+        assert.lengthOf(onshape.calls.filter(isTableWrite), reused ? 1 : 2);
+        assert.lengthOf(onshape.calls.filter(isMerge), 1);
+        assert.strictEqual(
+          sizesIn(world)?.[0],
+          mode === "value changed" ? "width 51 mm" : "width 50 mm",
+        );
+      }),
+    plate,
+    withSizes,
+  );
+}
+
 scenario(
   "Preview: repeated shared sizes rebuild on one branch and Send uses the last check",
   (world) =>

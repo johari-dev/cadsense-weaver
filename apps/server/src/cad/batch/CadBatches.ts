@@ -503,11 +503,27 @@ const samePreviewInputs = (saved: SavedBatch, next: SavedBatch) => {
     sameJson(a.earlierFeatureIds ?? [], b.earlierFeatureIds ?? []);
   const before = saved.siblings ?? [];
   const after = next.siblings ?? [];
+  const previous = partOf(saved);
+  const { plan } = previous;
+  // Undo can restore exactly the same shared sizes. Only the local edit counter
+  // may differ, never the history, base, table contents, or another tab's work.
+  const restored =
+    before.length === 0 &&
+    plan.variableChanges?.length &&
+    !plan.operations.length &&
+    !plan.partLooks?.length &&
+    !plan.placed &&
+    plan.draftRevision < next.batch.plan.draftRevision;
   return (
     saved.accountId === next.accountId &&
     saved.apiVersion === next.apiVersion &&
     before.length === after.length &&
-    sameTab(partOf(saved), partOf(next)) &&
+    sameTab(
+      restored
+        ? { ...previous, plan: { ...plan, draftRevision: next.batch.plan.draftRevision } }
+        : previous,
+      partOf(next),
+    ) &&
     before.every((tab, index) => sameTab(tab, after[index]!)) &&
     sameJson(saved.tables?.base, next.tables?.base)
   );
@@ -4906,7 +4922,7 @@ const make = Effect.gen(function* () {
         (old.saved.picture || old.saved.checked?.modelId)
       ) {
         lastUse.set(documentId, yield* Clock.currentTimeMillis);
-        return previewResult(old.saved);
+        return { ...previewResult(old.saved), draftRevision: current.revision };
       }
       if (old.threadId === threadId) replacement = onPreviousBranch(old.saved, part);
       if (
@@ -5097,6 +5113,7 @@ const make = Effect.gen(function* () {
       ...saved,
       batch: {
         ...batch,
+        plan,
         createdAt: next.batch.createdAt,
         state: picture ? { _tag: "checking" } : batch.state,
       },
