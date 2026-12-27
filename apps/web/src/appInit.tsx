@@ -3,9 +3,10 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { getMessages, msg, onLocaleChange } from "gt-react";
 
@@ -19,6 +20,7 @@ import {
   retainThreadOverlaysForThread,
 } from "./components/chat/threadOverlayRetention";
 import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
+import { useRightPanelStore } from "./rightPanelStore";
 import { startCadPanelPreload } from "./cad/store/cadPanelModule";
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
@@ -28,12 +30,18 @@ import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
 import { isElectron } from "./env";
 import {
+  DraftId,
+  flushComposerDraftStorage,
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
   useComposerDraftStore,
 } from "./composerDraftStore";
 import { startSidebarRowLayoutAdoption } from "./hooks/sidebarRowLayoutAdoption";
-import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
+import {
+  readLocalStorageValue,
+  setLocalStorageItem,
+  subscribeLocalStorageKey,
+} from "./hooks/useLocalStorage";
 import {
   getClientSettings,
   isClientSettingsHydrated,
@@ -121,6 +129,66 @@ function startClientAppearance(): void {
   subscribeClientSettings(apply);
   subscribeLocalStorageKey(TYPOGRAPHY_ADVANCED_STORAGE_KEY, apply);
   apply();
+}
+
+/** Restore only a bare desktop launch. Following a link or going Home later still wins. */
+function startDesktopThreadRestore(router: AppRouter) {
+  const key = "t3code:last-desktop-thread";
+  const LastThread = Schema.Union([ScopedThreadRef, DraftId]);
+  let saved = readLocalStorageValue(key, null, Schema.NullOr(LastThread));
+  if (router.history.location.href === "/" && saved !== null) {
+    const location =
+      typeof saved === "string"
+        ? router.buildLocation({ to: "/draft/$draftId", params: { draftId: saved } })
+        : router.buildLocation({ to: "/$environmentId/$threadId", params: saved });
+    router.history.replace(location.href);
+  }
+
+  // Chromium can leave the previous chat on disk for seconds after a switch.
+  const flush = () => void window.desktopBridge?.flushLocalStorage?.().catch(() => {});
+  const remember = (next: typeof LastThread.Type) => {
+    if (Equal.equals(next, saved)) return;
+    try {
+      if (typeof next === "string" || typeof saved === "string") flushComposerDraftStorage();
+      setLocalStorageItem(key, next, LastThread);
+      saved = next;
+      flush();
+    } catch {
+      // Navigation must still work when storage is full.
+    }
+  };
+
+  router.subscribe("onResolved", () => {
+    const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+    if (target?.kind === "server") remember(target.threadRef);
+    if (target?.kind === "draft") {
+      remember(
+        useComposerDraftStore.getState().getPromotedDraftRedirect(target.draftId) ?? target.draftId,
+      );
+    }
+  });
+  // Settings can cover a draft as its first message makes it a server thread.
+  // Zustand persists each change after notifying subscribers.
+  useComposerDraftStore.subscribe((next, previous) => {
+    const id = saved;
+    if (
+      typeof id !== "string" ||
+      next.draftThreadsByThreadKey[id] === previous.draftThreadsByThreadKey[id]
+    )
+      return;
+    queueMicrotask(() => {
+      if (saved !== id) return;
+      const promoted = useComposerDraftStore.getState().getPromotedDraftRedirect(id);
+      if (promoted) remember(promoted);
+      else {
+        flushComposerDraftStorage();
+        flush();
+      }
+    });
+  });
+  useRightPanelStore.subscribe((next, previous) => {
+    if (next.byThreadKey !== previous.byThreadKey) queueMicrotask(flush);
+  });
 }
 
 function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
@@ -258,6 +326,7 @@ export function startAppServices(): AppRouter {
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
 
   if (isElectron) {
+    startDesktopThreadRestore(router);
     syncDocumentElectronPlatformClasses(navigator.platform);
     syncDocumentWindowControlsOverlayClass();
   }

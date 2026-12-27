@@ -193,22 +193,13 @@ const openCadPanel = async () => {
   await running.page.getByRole("button", { name: "Toggle right panel" }).click();
   await running.page.getByRole("button", { name: /^CAD/ }).click();
 };
-/**
- * For after a crash, which can lose what the app wrote last: the panel may be closed, open on the choice of
- * what to show, or there. It can come a moment after its thread, also by itself for what an agent made. A
- * click in that moment closes it again, so this looks until it is there.
- */
-const bringBackCadPanel = async () => {
-  const toggle = running.page.getByRole("button", { name: "Toggle right panel" });
-  const choice = running.page.getByLabel("Open a surface").getByRole("button", { name: /^CAD/ });
-  // What it is about to click can be gone by then. The next look says so.
-  const click = (one: Locator) => one.click({ timeout: 1_000 }).catch(() => undefined);
-  await until("the CAD panel to be there", async () => {
-    if (await panel().isVisible()) return true;
-    if (await choice.isVisible()) await click(choice);
-    else if ((await toggle.getAttribute("aria-pressed")) !== "true") await click(toggle);
-    return false;
-  });
+/** No navigation or clicks to recover the chat or its CAD, even after an interrupted send. */
+const restartInPlace = async (stop: "quit" | "kill") => {
+  const before = await running.page.evaluate(() => location.hash);
+  await running[stop]();
+  running = await start();
+  await panel().waitFor({ timeout: STARTUP_MS });
+  check("Same chat after restart", await running.page.evaluate(() => location.hash), before);
 };
 /** What a chapter that ended early may have left in a document it shares. */
 const removeBranches = (document: typeof onshape.fake) => {
@@ -407,6 +398,15 @@ const bracketOnScreen = async (page: Page) => {
 const widthOnScreen = async (page: Page) => {
   const { canvas, left, right } = await bracketOnScreen(page);
   return Math.round(((right - left) / canvas.height) * 100);
+};
+/** Leave room for a larger version so the viewer can keep the same scale. */
+const zoomOut = async (page: Page) => {
+  const fitted = await widthOnScreen(page);
+  const { x, y } = await boreOnScreen();
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, 240);
+  await until("a smaller bracket", async () => (await widthOnScreen(page)) < fitted - 3);
+  return { fitted, zoomed: await widthOnScreen(page) };
 };
 /** A size as the saved draft has it. */
 const draftValue = async (page: Page, feature: keyof typeof Onshape.FEATURES) => {
@@ -610,6 +610,12 @@ chapter("A part before the first message", async () => {
     await seesLiveModel(page);
     await row().getByText("Bracket").first().waitFor();
     return [check("It is no thread yet", await isDraft(page), true)];
+  });
+  await step("A restart returns to the part before the first message", async () => {
+    await restartInPlace("kill");
+    await button("14 features").waitFor();
+    await seesLiveModel(running.page);
+    await signInAgain(running.page);
   });
   await step("Another chat, and back: the part is still there", async (page) => {
     await showThread("Beside the empty chat");
@@ -1371,7 +1377,13 @@ chapter("Every write sent twice: make the branch", async () => {
 });
 
 chapter("A restart during a send", async () => {
-  await step("Open the bracket", () => openBracket("Restart"));
+  let zoomed = 0;
+  await step("Open the bracket and zoom out", async (page) => {
+    await openBracket("Restart");
+    const view = await zoomOut(page);
+    zoomed = view.zoomed;
+    return [`Fitted: ${view.fitted}%, zoomed out: ${zoomed}% of the view height`];
+  });
   await step("The app dies while a change is on its way", async () => {
     await draftSize("width", "85 mm");
     let isOnItsWay = false;
@@ -1379,18 +1391,22 @@ chapter("A restart during a send", async () => {
     onshape.fake.interfere({ on: isUpdate, before: Effect.andThen(arrive, Effect.never) });
     await sendDraft();
     await until("the change to arrive", () => isOnItsWay);
-    await running.kill();
-    running = await start();
-    await running.page.getByText("Restart").first().waitFor({ timeout: STARTUP_MS });
-    await showThread("Restart");
-    await bringBackCadPanel();
+    await restartInPlace("kill");
     await card("Lost contact while sending").waitFor();
     return rememberCutOffBranch();
   });
   await step("The local copy and its model are still there", async (page) => {
     await button("14 features").getByText("14", { exact: true }).waitFor();
     await seesLiveModel(page);
-    return [check("The draft's width", await draftValue(page, "width"), 85)];
+    const restored = await widthOnScreen(page);
+    return [
+      check("The draft's width", await draftValue(page, "width"), 85),
+      check(
+        `Zoom after restart (${restored}%, expected ${zoomed}%)`,
+        Math.abs(restored - zoomed) <= 1,
+        true,
+      ),
+    ];
   });
   await step("The change never arrived, so going on finishes the same branch", async (page) => {
     await signInAgain(page);
@@ -1718,7 +1734,7 @@ chapter("Milestones", async () => {
     await sendMessage("Build written-bracket.json");
     await button(`${NEW_FEATURES} features`).waitFor();
     await seesLocalShape(page);
-    widths.plate = await widthOnScreen(page);
+    widths.plate = (await zoomOut(page)).zoomed;
     await agentSaid(page, "The bracket is built on this computer");
   });
   await step("The user saves a milestone", async () => {
@@ -1796,11 +1812,7 @@ chapter("Milestones", async () => {
     ];
   });
   await step("They are all there after a restart", async () => {
-    await running.kill();
-    running = await start();
-    await running.page.getByText("Milestones").first().waitFor({ timeout: STARTUP_MS });
-    await showThread("Milestones");
-    await bringBackCadPanel();
+    await restartInPlace("quit");
     await seesLocalShape(running.page);
     const now = await widthOnScreen(running.page);
     await button("Wider, a milestone").click();
@@ -1809,6 +1821,7 @@ chapter("Milestones", async () => {
     const wider = await seesMilestone(running.page, "Wider");
     return [
       check("Milestones", await milestones(), all),
+      check("Zoom after closing the window", Math.abs(now - widths.plate) <= 1, true),
       check("On screen it is wider than now", wider > now + 2, true),
       check("As wide as the agent made it", await widthOfMilestone(running.page, "Wider"), 100),
       check("Asked of Onshape so far", onshape.asked() - calls, 0),
@@ -1973,11 +1986,7 @@ chapter("A part from nothing", async () => {
     ];
   });
   await step("It is all there after a restart", async () => {
-    await running.kill();
-    running = await start();
-    await running.page.getByText("From nothing").first().waitFor({ timeout: STARTUP_MS });
-    await showThread("From nothing");
-    await bringBackCadPanel();
+    await restartInPlace("kill");
     await button(`${NEW_FEATURES} features`).waitFor();
     await seesLocalShape(running.page);
     await startSending(running.page);
