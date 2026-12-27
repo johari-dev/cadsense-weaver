@@ -17124,13 +17124,18 @@ for (const changed of ["revision", "source", "file"] as const) {
       Effect.gen(function* () {
         world.changeVariable();
         yield* world.built();
+        const building = yield* Deferred.make<void>();
         const running = yield* Effect.forkScoped(
           world.watch().pipe(
             Stream.dropWhile(({ preview }) => preview?._tag !== "building"),
+            Stream.tap(() => Deferred.succeed(building, undefined)),
             Stream.drop(1),
             Stream.runHead,
           ),
         );
+        // Skip the saved picture lookup on open. Change the draft during the
+        // workspace lookup, after the preview has read the original revision.
+        yield* Deferred.await(building).pipe(Effect.timeout("3 seconds"));
         yield* world
           .duringPreviewLookup(() => {
             if (changed === "revision") world.undoVariable();
