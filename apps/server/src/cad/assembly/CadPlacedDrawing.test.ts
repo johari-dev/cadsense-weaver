@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   type CadAssemblyStatus,
+  type CadLocalRebuild,
   CadBatchId,
   type CadOperation,
   type CadPlaceablePart,
@@ -188,6 +189,7 @@ const makeWorld = Effect.gen(function* () {
       Effect.map((status) => Option.getOrThrow(status)!.robot!),
     );
   yield* robotWhen(() => true);
+  const assemblyRef = (yield* assemblies.read({ threadId })).assembly.ref;
   /** What hands placed parts to a send. It has the real list, which reads the robot itself. */
   const startSendsWith = (over: CadAssemblies.CadAssemblies["Service"]) =>
     Layer.build(
@@ -213,6 +215,24 @@ const makeWorld = Effect.gen(function* () {
     drawAsUser,
     syncFeatures,
     robotWhen,
+    /** The selected tab of the assembly, using the real draft revision. */
+    inRobot: Layer.build(Layer.fresh(CadPlacedDrawing.layer)).pipe(
+      Effect.map(Context.get(CadPlacedDrawing.CadPlacedDrawing)),
+      Effect.provideService(CadMirror.CadMirror, {
+        ...mirror,
+        readDraft: (input) =>
+          mirror.readDraft(input).pipe(
+            Effect.map((draft) => ({
+              ...draft,
+              manifest: {
+                ...draft.manifest!,
+                source: { ...assemblyRef, elementId: OnshapeElementId.make(PLATE) },
+              },
+            })),
+          ),
+      }),
+      Effect.provide(services),
+    ),
     /** Starts the service. A second time is as after a restart. */
     start: Layer.build(Layer.fresh(CadPlacedDrawing.layer)).pipe(
       Effect.map(Context.get(CadPlacedDrawing.CadPlacedDrawing)),
@@ -239,10 +259,10 @@ const makeWorld = Effect.gen(function* () {
       Effect.provide(services),
     ),
     /** Onshape's shape of the part at the last sync: one body, with all of its faces made by this feature. */
-    saveSynced: Effect.fn("saveSynced")(function* (madeBy: OnshapeFeatureId) {
+    saveSynced: Effect.fn("saveSynced")(function* (madeBy: OnshapeFeatureId, partId = "OLD") {
       const { source } = (yield* mirror.readDraft({ threadId })).manifest!;
       const { faces, edges } = syntheticTessellation([
-        { id: "OLD", size: [0.1, 0.1, 0.1], holes: 0, segments: 8, position: [0, 0, 0] },
+        { id: partId, size: [0.1, 0.1, 0.1], holes: 0, segments: 8, position: [0, 0, 0] },
       ]);
       const ofOld = faces.bodies.flatMap((body) => body.faces.map((face) => face.id));
       const models = Context.get(services, CadModels.CadModels);
@@ -309,6 +329,62 @@ const has =
   (...ids: ReadonlyArray<string>) =>
   ({ placed }: NonNullable<CadAssemblyStatus["robot"]>) =>
     placed.length === ids.length && ids.every((id) => placed.some((one) => one.placedId === id));
+
+// A local id is not a synced id. A late answer must not update another revision or the synced file.
+live("the assembly follows the partial and exact draft, never an old revision", (world) =>
+  Effect.gen(function* () {
+    const drawing = yield* world.inRobot;
+    yield* world.drawAsUser(threadId, bracket);
+    const calls = world.onshape.calls;
+    const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
+    const { modelId: baseModelId } = yield* world.robotWhen(() => true);
+    const modelId = yield* world.saveSynced(BASE);
+    const local = {
+      rebuilding: null,
+      result: {
+        draftRevision,
+        modelId: null,
+        features: [],
+        leftOut: [],
+        stop: { featureId: null, reason: "not-supported", message: "Custom" },
+        partly: {
+          modelId,
+          made: [{ name: "Plate", partId: "OLD", syncedPartId: "PART" }],
+          doubtful: [],
+          features: [],
+          leftOut: [],
+        },
+      },
+    } satisfies CadLocalRebuild;
+    const shown = (state: CadLocalRebuild) =>
+      drawing.withDraft({ threadId }, Stream.make(state)).pipe(
+        Stream.filter((next) => next.drawing !== undefined),
+        Stream.runHead,
+        Effect.map((one) => Option.getOrThrow(one).drawing!),
+        Effect.timeout("5 seconds"),
+      );
+    const first = yield* shown(local);
+    expect(first).toMatchObject({ draftRevision, baseModelId, exact: false });
+    expect(first.modelId).not.toBe(baseModelId);
+    const exact = {
+      ...local,
+      preview: {
+        _tag: "ready",
+        draftRevision,
+        batchId: CadBatchId.make("preview"),
+        modelId: yield* world.saveSynced(BASE, "PART"),
+      },
+    } satisfies CadLocalRebuild;
+    expect(yield* shown(exact)).toMatchObject({ draftRevision, baseModelId, exact: true });
+    yield* world.editAsUser(threadId, [thickness("15 mm")]);
+    const old = yield* drawing
+      .withDraft({ threadId }, Stream.make(exact))
+      .pipe(Stream.take(1), Stream.runCollect);
+    expect(old[0]?.drawing).toBeUndefined();
+    expect((yield* world.assemblies.readModel({ threadId })).modelId).toBe(baseModelId);
+    expect(world.onshape.calls).toBe(calls);
+  }),
+);
 
 live("S1 S2 S6 a part of the draft follows its edits, and comes back with its features", (world) =>
   Effect.gen(function* () {

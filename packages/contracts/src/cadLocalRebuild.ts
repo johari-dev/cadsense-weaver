@@ -98,7 +98,13 @@ export const CadLocalResult = Schema.Struct({
       /** What each feature of the draft came to in it. Here one can be built after one that is not. */
       features: Schema.Array(CadLocalFeature),
       /** The parts in it that were built here. All others are as Onshape had them. */
-      made: Schema.Array(CadShownPart),
+      made: Schema.Array(
+        Schema.Struct({
+          ...CadShownPart.fields,
+          /** Its id at the last sync, only when this was the only replacement of that operation. */
+          syncedPartId: Schema.optionalKey(Schema.String),
+        }),
+      ),
       /** Of those others, the ones that the draft may have made different. */
       doubtful: Schema.Array(CadShownPart),
       /** Of the draft's changes, the ones that nothing in it shows and no doubtful part tells of. */
@@ -180,7 +186,10 @@ export type CadLocalResult = typeof CadLocalResult.Type;
 
 /** A temporary Onshape rebuild of exactly one draft. It gives no permission to merge. */
 export const CadDraftPreview = Schema.Union([
-  Schema.TaggedStruct("building", { draftRevision: NonNegativeInt }),
+  Schema.TaggedStruct("building", {
+    draftRevision: NonNegativeInt,
+    estimateSeconds: Schema.optionalKey(NonNegativeInt),
+  }),
   Schema.TaggedStruct("ready", {
     draftRevision: NonNegativeInt,
     batchId: CadBatchId,
@@ -207,5 +216,14 @@ export const CadLocalRebuild = Schema.Struct({
    */
   result: Schema.NullOr(CadLocalResult),
   preview: Schema.optionalKey(CadDraftPreview),
+  /** The assembly drawing with the draft's solids substituted, for this assembly and edit only. */
+  drawing: Schema.optionalKey(
+    Schema.Struct({
+      draftRevision: NonNegativeInt,
+      baseModelId: TrimmedNonEmptyString,
+      modelId: TrimmedNonEmptyString,
+      exact: Schema.Boolean,
+    }),
+  ),
 });
 export type CadLocalRebuild = typeof CadLocalRebuild.Type;

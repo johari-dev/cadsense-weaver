@@ -709,3 +709,50 @@ it("compares every change with the original, whatever was built before", () => {
   // Nothing of it is here as Onshape has it.
   expect(shown(here, { of: asOnshape(disc("Z", 0, "7 mm")) })).toBeNull();
 });
+
+// In an assembly a name or a position in a list cannot identify a replacement body. Two outlines
+// can change together, keep the same count, and even come back in the other order.
+it("identifies the one replaced solid for the assembly", () => {
+  const partly = builder().buildPartly(given(changed("A", "12 mm")), {
+    ...given(here),
+    onshape,
+  });
+  expect(partly?.made).toMatchObject([{ syncedPartId: "JA" }]);
+});
+
+it("does not pair two solids from one extrude by their order", () => {
+  const pair = (depth: string, reverse: boolean) => {
+    const [sketch, extrude] = disc("Pair", 0, depth);
+    const round = sketch!.entities![0]!;
+    const entities = [
+      round,
+      { ...round, entityId: "other", geometry: { ...round.geometry, xCenter: 0.03 } },
+    ];
+    return [{ ...sketch, entities: reverse ? entities.reverse() : entities }, extrude!];
+  };
+  const before = pair("10 mm", false);
+  const of = asOnshape(before);
+  for (const reverse of [false, true]) {
+    const partly = builder().buildPartly(given(pair("15 mm", reverse)), {
+      ...given(before),
+      onshape: of,
+    });
+    expect(partly?.made).toHaveLength(2);
+    for (const body of partly!.made) expect(body).not.toHaveProperty("syncedPartId");
+  }
+});
+
+it("does not place a new sketch outline in the old solid's occurrence", () => {
+  const single = disc("Solo", 0, "10 mm");
+  const [sketch, extrude] = disc("Solo", 30, "12 mm");
+  const replacement = {
+    ...sketch,
+    entities: [{ ...sketch!.entities![0]!, entityId: "new-outline" }],
+  };
+  const partly = builder().buildPartly(given([replacement, extrude!]), {
+    ...given(single),
+    onshape: asOnshape(single),
+  });
+  expect(partly?.made).toHaveLength(1);
+  expect(partly!.made[0]).not.toHaveProperty("syncedPartId");
+});

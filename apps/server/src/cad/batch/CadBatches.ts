@@ -95,7 +95,7 @@ import {
 import { CanHold } from "../enabled.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
-import { isAsAnswered } from "./sameFeatureJson.ts";
+import { isAsAnswered, isJsonObject } from "./sameFeatureJson.ts";
 import {
   findValueConflicts,
   hasAllExpressions,
@@ -250,6 +250,8 @@ const Single = Schema.Struct({
       base: Schema.Array(CadVariableStudio),
       /** As they were on the branch before it was written to, which is as main had them. */
       start: Schema.NullOr(Schema.Array(CadVariableStudio)),
+      /** The previous preview can still be returned briefly after its replacement. */
+      previous: Schema.optionalKey(CadVariableStudio),
       isSent: Schema.Boolean,
       /** A write may be on its way, and its version is not known yet. Nothing more goes to that branch then. */
       isSending: Schema.optionalKey(Schema.Boolean),
@@ -3173,8 +3175,8 @@ const make = Effect.gen(function* () {
     const changed = changedTables(job.saved);
     // Main has them all already.
     if (changed.length === 0) return yield* job.set({ ...job.saved, tables: sent });
-    // Values go first, so nothing has been written to the branch yet.
-    let versionAfter = job.saved.batch.checkedAgainst;
+    // Values go first. A preview can be replacing its own previous table on this branch.
+    let versionAfter = job.saved.versionAfter ?? job.saved.batch.checkedAgainst;
     const written: Array<OnshapeMicroversionId> = [];
     let isEachNamed = true;
     for (const [index, table] of changed.entries()) {
@@ -3245,7 +3247,8 @@ const make = Effect.gen(function* () {
       now.every(
         (table, index) =>
           sameRows(table, expected[index]!) ||
-          (start?.[index] !== undefined && sameRows(table, start[index])),
+          (start?.[index] !== undefined && sameRows(table, start[index])) ||
+          (tables.previous !== undefined && sameRows(table, tables.previous)),
       );
     const now = yield* untilConfirmed(
       readTables(job, branchId).pipe(rejected("check")),
@@ -3363,7 +3366,16 @@ const make = Effect.gen(function* () {
       const isAllSent = !hasStepsLeft(job.saved);
       // Then only the last move of the bar can still be on its way.
       const isSettled = isAllSent && !job.saved.movedRollbackBar;
-      const asLeft = yield* findAsLeft(job, isSettled ? 0 : wait);
+      const asLeft = yield* findAsLeft(job, isSettled ? 0 : wait).pipe(
+        Effect.catchIf(
+          (error) =>
+            !!job.saved.previewThread &&
+            isStopped(error) &&
+            error.failure._tag === "rejected" &&
+            error.failure.status === 404,
+          () => Effect.succeed(null),
+        ),
+      );
       if (asLeft === null) yield* job.set(startedOver(job.saved));
       else if (isAllSent) yield* job.set({ ...job.saved, firstSeen: asLeft });
     }
@@ -4527,6 +4539,86 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
+  /** A complete replacement of one table or one feature's parameters leaves nothing of
+   * the previous edit behind. Keep the original base and ownership proof, never the check,
+   * answers or model id. applyBatch checks the branch version again before the first write. */
+  const onPreviousBranch = (old: SavedBatch, part: SavedBatch): SavedBatch | null => {
+    const { batch, checked, start, versionAfter, ownVersions, historyRead, provenWrites } = old;
+    const { branchWorkspaceId, checkedAgainst, plan } = batch;
+    if (
+      // Replacing one size cannot undo an edit on another tab of the old branch.
+      old.siblings?.length ||
+      part.siblings?.length ||
+      !branchWorkspaceId ||
+      !start ||
+      !versionAfter ||
+      !ownVersions ||
+      !historyRead ||
+      !provenWrites ||
+      !isAllProven(old) ||
+      checked?.microversionId !== versionAfter ||
+      batch.state._tag !== "ready-to-merge" ||
+      old.retiredBranches.length ||
+      old.accountId !== part.accountId ||
+      old.apiVersion !== part.apiVersion ||
+      checkedAgainst !== plan.source.microversionId ||
+      !sameJson(plan.source, part.batch.plan.source) ||
+      !sameJson(old.baseFeatures, part.baseFeatures) ||
+      plan.partLooks?.length ||
+      part.batch.plan.partLooks?.length
+    )
+      return null;
+    const next = {
+      ...part,
+      start,
+      statuses: old.statuses,
+      versionAfter,
+      ownVersions,
+      historyRead,
+      provenWrites,
+      batch: { ...part.batch, branchWorkspaceId, checkedAgainst },
+    };
+    if (part.tables || old.tables) {
+      if (
+        !part.tables ||
+        old.tables?.start?.length !== 1 ||
+        !sameJson(old.tables.base, part.tables.base) ||
+        plan.operations.length ||
+        part.batch.plan.operations.length
+      )
+        return null;
+      const [previous] = withValues(old.tables.start, valuesOf(old));
+      if (!previous) return null;
+      const replacing = { ...next, tables: { ...part.tables, start: old.tables.start, previous } };
+      return changedTables(replacing).length === 1 ? replacing : null;
+    }
+    // Picks, even when they are parameters too, can keep ids from the previous edit.
+    // Require the whole feature, including parameter order and presence, to match its base.
+    const withoutSizes = (feature: OnshapeFeature) => ({
+      ...feature,
+      parameters: Array.isArray(feature.parameters)
+        ? feature.parameters.map((parameter: Schema.Json) =>
+            isJsonObject(parameter) &&
+            parameter.btType === "BTMParameterQuantity-147" &&
+            typeof parameter.expression === "string"
+              ? { ...parameter, expression: "" }
+              : parameter,
+          )
+        : feature.parameters,
+    });
+    const update = (saved: SavedBatch) => {
+      const { steps } = stepsOf(saved, start);
+      const [one] = steps;
+      return steps.length === 1 &&
+        one?._tag === "update" &&
+        sameJson(withoutSizes(one.from), withoutSizes(one.to))
+        ? one.to.featureId
+        : null;
+    };
+    const id = update(old);
+    return id && id === update(part) ? next : null;
+  };
+
   const previewResult = ({ batch, checked }: SavedBatch): CadDraftPreview => {
     const {
       batchId,
@@ -4551,6 +4643,10 @@ const make = Effect.gen(function* () {
     return { _tag: "unavailable", draftRevision, reason: "unknown" };
   };
 
+  // Only actual rebuilds count, never a cache hit or time queued behind another edit.
+  const previewSeconds = new Map<string, number>();
+  const partKey = ({ documentId, workspaceId, elementId }: CadPartStudioRef) =>
+    [documentId, workspaceId, elementId].join("/");
   const preview = Effect.fn("CadBatches.preview")(function* (threadId: ThreadId, part: SavedBatch) {
     const { documentId } = part.batch.plan.source;
     const current = yield* mirror.readDraft({ threadId });
@@ -4562,6 +4658,7 @@ const make = Effect.gen(function* () {
     )
       return null;
     const old = yield* readPreview(documentId);
+    let replacement: SavedBatch | null = null;
     if (old) {
       if (
         old.threadId === threadId &&
@@ -4574,7 +4671,15 @@ const make = Effect.gen(function* () {
         lastUse.set(documentId, yield* Clock.currentTimeMillis);
         return previewResult(old.saved);
       }
-      yield* retirePreview(old).pipe(Effect.catch(() => movePreview(old, "pending")));
+      if (old.threadId === threadId) replacement = onPreviousBranch(old.saved, part);
+      if (
+        replacement &&
+        (yield* old.onshape.microversion(old.mainId).pipe(Effect.orElseSucceed(() => null))) !==
+          replacement.batch.checkedAgainst
+      )
+        replacement = null;
+      if (!replacement)
+        yield* retirePreview(old).pipe(Effect.catch(() => movePreview(old, "pending")));
       if ((yield* mirror.readDraft({ threadId })).revision !== current.revision) return null;
     }
     // A Send can start while cleanup waits for Onshape. Use what it knows now.
@@ -4588,7 +4693,7 @@ const make = Effect.gen(function* () {
       return null;
     const next = withState(
       {
-        ...withEarlierTabs(part, sent),
+        ...withEarlierTabs(replacement ?? part, sent),
         previewThread: threadId,
       },
       { _tag: "applying", appliedOperations: 0 },
@@ -4600,9 +4705,17 @@ const make = Effect.gen(function* () {
       previewFile(documentId),
     );
     yield* job.set(next);
+    const start = yield* Clock.currentTimeMillis;
     yield* settle(job, applyBatch(job, 0));
-    lastUse.set(documentId, yield* Clock.currentTimeMillis);
-    return previewResult(job.saved);
+    const end = yield* Clock.currentTimeMillis;
+    lastUse.set(documentId, end);
+    const result = previewResult(job.saved);
+    if (result._tag === "ready")
+      previewSeconds.set(
+        partKey(part.batch.plan.source),
+        Math.max(1, Math.round((end - start) / 1000)),
+      );
+    return result;
   });
 
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
@@ -4610,6 +4723,9 @@ const make = Effect.gen(function* () {
       Stream.switchMap((local) => {
         const { result, rebuilding } = local;
         if (rebuilding !== null || !result?.stop) return Stream.make(local);
+        const { partly } = result;
+        if (partly && !partly.doubtful.length && !partly.leftOut.length && !partly.missesParts)
+          return Stream.make(local);
         const { draftRevision } = result;
         const show = (preview: CadDraftPreview): CadLocalRebuild => ({ ...local, preview });
         const unavailable = show({ _tag: "unavailable", draftRevision, reason: "unknown" });
@@ -4644,9 +4760,10 @@ const make = Effect.gen(function* () {
               return local;
             return show(answer);
           }).pipe(Effect.orElseSucceed(() => unavailable));
-          return Stream.make(show({ _tag: "building", draftRevision })).pipe(
-            Stream.concat(Stream.fromEffect(work)),
-          );
+          const estimateSeconds = previewSeconds.get(partKey(manifest.source));
+          return Stream.make(
+            show({ _tag: "building", draftRevision, ...(estimateSeconds && { estimateSeconds }) }),
+          ).pipe(Stream.concat(Stream.fromEffect(work)));
         });
         return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable))));
       }),

@@ -1999,6 +1999,14 @@ robotTest(
         baseModelId,
       );
       assert.isNull(yield* assemblies.drawDraft({ ...draft, partIds: new Map() }));
+      // Another solid is present, but it is not the one this occurrence used.
+      assert.isNull(
+        yield* assemblies.drawDraft({
+          ...draft,
+          exact: true,
+          partIds: new Map([["different", "NEW"]]),
+        }),
+      );
       assert.isNull(
         yield* assemblies.drawDraft({ ...draft, partIds: new Map([["PART", "gone"]]) }),
       );

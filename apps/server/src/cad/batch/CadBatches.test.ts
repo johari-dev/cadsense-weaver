@@ -12,6 +12,7 @@ import {
   type CadAskReason,
   type CadManifest,
   type CadLocalRebuild,
+  type CadLocalResult,
   type CadBatch,
   CadBatchId,
   type CadBatchState,
@@ -920,7 +921,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
     watch: () => batches().watchDraft({ threadId }),
-    built: (complete = false) =>
+    built: (complete = false, partly?: CadLocalResult["partly"]) =>
       SubscriptionRef.set(local, {
         rebuilding: null,
         result: {
@@ -928,6 +929,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           features: [],
           leftOut: [],
           modelId: complete ? "here" : null,
+          ...(partly && { partly }),
           stop: complete
             ? null
             : { featureId: null, reason: "not-supported", message: "Custom feature" },
@@ -5363,6 +5365,29 @@ scenario("Preview: a complete rebuild and an unchanged draft make no calls", (wo
   }),
 );
 
+scenario("Preview: only the changes missing from a partial drawing need Onshape", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    const solid = { partId: "one", name: "Plate" };
+    const partial = { modelId: "built", made: [solid], doubtful: [], features: [], leftOut: [] };
+    yield* world.built(false, partial);
+    const heard = yield* world.watch().pipe(Stream.take(1), Stream.runCollect);
+    assert.isUndefined(heard[0]?.preview);
+    assert.deepEqual(world.onshape.calls, []);
+    yield* world.built(false, { ...partial, doubtful: [{ ...solid, partId: "two" }] });
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    world.change(setValue("Boss", "depth", "7 mm"));
+    yield* world.built(false, { ...partial, missesParts: true });
+    const states = yield* world.watch().pipe(Stream.take(2), Stream.runCollect);
+    assert.isDefined(
+      states[0]?.preview?._tag === "building" ? states[0].preview.estimateSeconds : undefined,
+    );
+    assert.strictEqual(states[1]?.preview?._tag, "ready");
+    assert.lengthOf(world.onshape.calls.filter(isUpdate), 2);
+    assert.lengthOf(world.onshape.branches(), 1);
+  }),
+);
+
 scenario("Preview: a refused feature comes back by name with the reason from Onshape", (world) =>
   Effect.gen(function* () {
     world.change(setValue("Fillet", "radius", "#missing"));
@@ -5518,6 +5543,104 @@ scenario(
     }),
 );
 
+// Reusing the workspace must not reuse an old answer, leave a reverted change behind,
+// write over another person's work, or drop the proof needed by Send and crash cleanup.
+scenario(
+  "Preview: a pick that was ignored never passes as a second edit of the same size",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(repick);
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      world.change((features) =>
+        features.map((one) => (one.featureId === "ById" ? pickedById("JC") : one)),
+      );
+      onshape.interfere({ on: isUpdate, answer: answersUnchanged(world) });
+      yield* world.built();
+      assert.notStrictEqual((yield* previewed(world))._tag, "ready");
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+      assert.isFalse(onshape.calls.some(isMerge));
+    }),
+  [...plate, pickedById("JA")],
+);
+
+scenario("Preview: a deleted workspace is replaced on the next size edit", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    onshape.removeWorkspace(onshape.branches()[0]!.id);
+    world.change(setValue("Boss", "depth", "7 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+  }),
+);
+
+scenario(
+  "Preview: repeated shared sizes rebuild on one branch and Send uses the last check",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.changeVariable("height", "24 mm");
+      yield* world.built();
+      const first = yield* previewed(world);
+      if (first._tag !== "ready") return assert.fail(first._tag);
+      // The first read after the next write still sees the previous preview.
+      const variables = sizes.map((row) => ({
+        ...row,
+        expression: row.name === "height" ? "24 mm" : row.expression,
+        value: "worked out",
+      }));
+      onshape.interfere({
+        on: (call) => isTableRead(call) && onshape.calls.filter(isTableWrite).length === 2,
+        answer: { status: 200, body: [{ variableStudioReference: null, variables }] },
+      });
+      world.sync();
+      world.changeVariable();
+      yield* world.built();
+      const last = yield* previewed(world);
+      if (last._tag !== "ready") return assert.fail(last._tag);
+      assert.notStrictEqual(last.batchId, first.batchId);
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 2);
+      assert.deepEqual(onshape.main().tables[SIZES], sizes);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(world.tryMerge(first.batchId))));
+      assert.strictEqual((yield* world.sendAll).batchId, last.batchId);
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* world.refreshed;
+      assert.deepEqual(sizesIn(world), newSizes);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 2);
+      assert.lengthOf(onshape.branches(), 0);
+    }),
+  plate,
+  withSizes,
+);
+
+scenario(
+  "Preview: a second size replaces the first on the same branch until the base changes",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      for (const depth of ["6 mm", "7 mm"]) {
+        world.change(setValue("Boss", "depth", depth));
+        yield* world.built();
+        assert.strictEqual((yield* previewed(world))._tag, "ready");
+        assert.strictEqual(valueOf(onshape.branches()[0]!.studio.features.at(-1), "depth"), depth);
+      }
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(onshape.calls.filter(isUpdate), 2);
+      world.syncOtherTab();
+      world.change(setValue("Boss", "depth", "8 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+      assert.lengthOf(onshape.calls.filter(isDeleteBranch), 1);
+    }),
+);
+
 scenario(
   "Preview: Send reuses the checked shared value and shape without writing it twice",
   (world) =>
@@ -5646,7 +5769,7 @@ scenario("Preview: Send publishes immediately while cleanup has the document loc
       on: isDeleteBranch,
       before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
     });
-    world.change(setValue("Boss", "depth", "7 mm"));
+    world.change(setValue("Fillet", "radius", "2 mm"));
     yield* world.built();
     const running = yield* Effect.forkScoped(previewed(world));
     yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
@@ -13542,6 +13665,28 @@ const waits = Effect.fn("waits")(function* (
   assert.isFalse(world.onshape.calls.some(isMerge));
   return batch;
 });
+
+tableScenario("Preview: undo on another tab must not leave its edit on a reused branch", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(wider);
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    yield* world.built();
+    const first = yield* previewed(world);
+    if (first._tag !== "ready") return assert.fail(first._tag);
+    world.restoreOther((base) => base);
+    world.change(setValue("Fillet", "radius", "5 mm"));
+    yield* world.built();
+    const next = yield* previewed(world);
+    if (next._tag !== "ready") return assert.fail(next._tag);
+    assert.lengthOf(onshape.branches(), 1);
+    assert.strictEqual((yield* world.sendAll).batchId, next.batchId);
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+    assert.strictEqual(valueOf(onshape.main().studio.features[3], "radius"), "5 mm");
+    assert.strictEqual(valueOf(onshape.main().tabs[SIDE]?.features[3], "radius"), "3 mm");
+    assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+  }),
+);
 
 for (const mode of ["unchanged", "restored before Send", "restored before reopening"] as const) {
   tableScenario(`Preview: a second tab, ${mode}`, (world) =>

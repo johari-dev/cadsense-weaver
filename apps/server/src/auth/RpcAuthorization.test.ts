@@ -1,5 +1,6 @@
 import {
   AuthEnvironmentMaintainScope,
+  CAD_WS_METHODS,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
@@ -22,6 +23,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as RpcTest from "effect/rpc/RpcTest";
 import { RPC_REQUIRED_SCOPES, requiredScopeForRpcMethod } from "./RpcAuthorization.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
@@ -365,3 +367,41 @@ it.effect("requires provider management to send /logout through chat", () =>
     ]);
   }).pipe(Effect.scoped),
 );
+
+describe("CAD draft subscription", () => {
+  const method = CAD_WS_METHODS.subscribeLocalRebuild;
+  const group = WsRpcGroup.omit(
+    ...[...WsRpcGroup.requests.keys()].filter(
+      (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+    ),
+  );
+  it.effect(
+    "allows a reader to watch local changes but requires operate for an Onshape preview",
+    () =>
+      Effect.gen(function* () {
+        const requests: boolean[] = [];
+        const client = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              group.toLayerHandler(method, ({ preview }) =>
+                Stream.sync(() => {
+                  requests.push(preview === true);
+                  return { rebuilding: null, result: null };
+                }),
+              ),
+              RpcAuthorization.layer([AuthOrchestrationReadScope]),
+            ),
+          ),
+        );
+        const threadId = ThreadId.make("draft");
+        yield* Stream.runDrain(client[method]({ threadId }));
+        expect(
+          yield* Stream.runDrain(client[method]({ threadId, preview: true })).pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthOrchestrationOperateScope,
+        });
+        expect(requests).toEqual([false]);
+      }),
+  );
+});

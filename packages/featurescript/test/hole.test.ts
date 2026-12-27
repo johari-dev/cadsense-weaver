@@ -503,6 +503,39 @@ describe("opHole", () => {
     expect(untouched.number("tools")).toBeCloseTo(Math.PI * 25 * 8, 4);
   });
 
+  // Intersection order needn't match axis order. A miss between two hits must keep its slot,
+  // and every depth must be measured from that hole's own starting point.
+  it.each([
+    { probes: "separate", misses: [60] },
+    { probes: "overlapping", misses: [60, 61] },
+  ])("places holes at their own depths across a step with $probes probes", ({ misses }) => {
+    const r = run(
+      [
+        plate("plate", 0, 20),
+        'fCuboid(context, id + "step", { "corner1" : vector(0, 0, 20) * millimeter, "corner2" : vector(20, 40, 24) * millimeter });',
+        'opBoolean(context, id + "join", { "tools" : qAllSolidBodies(), "operationType" : BooleanOperationType.UNION });',
+        holeAt(
+          [
+            `holeProfileBeforeReference(${P}.TARGET_START, ${mm(0)}, ${mm(3)})`,
+            `holeProfile(${P}.LAST_TARGET_END, ${mm(1)}, ${mm(3)})`,
+            `holeProfile(${P}.LAST_TARGET_END, ${mm(1)}, ${mm(0)})`,
+          ].join(", "),
+          [[30, 28], ...misses.map((x) => [x, 30]), [10, 26]]
+            .map(([x, z]) => `line(vector(${x}, 20, ${z}) * millimeter, vector(0, 0, -1))`)
+            .join(", "),
+          "qAllSolidBodies()",
+        ),
+        'setVariable(context, "miss", holes[1].success);',
+        `setVariable(context, "starts", [holes[0].positionReferenceInfo[HolePositionReference.TARGET_START].referenceRootStart / millimeter, holes[${misses.length + 1}].positionReferenceInfo[HolePositionReference.TARGET_START].referenceRootStart / millimeter]);`,
+        volumeOf("volume", "qAllSolidBodies()"),
+      ].join("\n"),
+    );
+    expect(r.status, r.why).toBe("OK");
+    expect(r.get("miss")).toBe(false);
+    expect(r.numbers("starts")).toEqual([expect.closeTo(8, 9), expect.closeTo(2, 9)]);
+    expect(r.number("volume")).toBeCloseTo(PLATE + 20 * 40 * 4 - Math.PI * 9 * 44, 4);
+  });
+
   it("reports a missed hole as unsuccessful, and fails only when every hole misses", () => {
     const profiles = [
       `holeProfileBeforeReference(${P}.TARGET_START, ${mm(0)}, ${mm(2)})`,
