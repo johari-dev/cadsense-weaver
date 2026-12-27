@@ -3238,6 +3238,7 @@ chapter("An exact draft before Send", async () => {
   const release = Promise.withResolvers<void>();
   try {
     await step("Open a bracket with a custom base driven by a shared width", async (page) => {
+      removeBranches(fake);
       fake.edit(fake.mainId, "makes the base with a custom feature", (features) =>
         features.map((feature) =>
           feature.name === "Base" ? { ...feature, featureType: "customBase" } : feature,
