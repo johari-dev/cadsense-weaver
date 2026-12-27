@@ -1169,7 +1169,7 @@ const leaveFor = async (
 
 it("does not frame a taller draft again when Main confirms its size", async () => {
   const assembly = robot();
-  await using app = await openRobot({ assembly });
+  await using app = await openRobot({ assembly, rebuild: { rebuilding: null, result: null } });
   await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
   Object.assign(app.asked.sizes, { raised: [1, 1, 3], confirmed: [1, 1, 3] });
   const draft = partOf("4", 302);
