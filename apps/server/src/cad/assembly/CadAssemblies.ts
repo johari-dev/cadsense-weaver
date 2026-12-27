@@ -42,6 +42,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as RcMap from "effect/RcMap";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -568,7 +569,8 @@ const make = Effect.gen(function* () {
   const readings = yield* RcMap.make({
     lookup: Effect.fnUntraced(
       function* (key: Reading) {
-        const ended: Array<OnshapeError> = [];
+        let terminal: OnshapeError | undefined;
+        let missingLevel: OnshapeUnavailableError | undefined;
         const persistent: OnshapeBridge.OnshapeBridge["Service"] = {
           ...bridge,
           call: (call) =>
@@ -581,14 +583,18 @@ const make = Effect.gen(function* () {
                     error._tag === "OnshapeUnavailableError" &&
                     (call.path.endsWith("/tessellatededges") ||
                       call.query?.["angleTolerance"] !== undefined);
-                  if (error._tag !== "OnshapeTooLargeError" && !isExtra) ended.push(error);
+                  if (error._tag === "OnshapeTooLargeError" || isExtra) return;
+                  // A fallback can exhaust its retries while the original faces are still coming.
+                  if (error._tag === "OnshapeUnavailableError" && call.path.endsWith("/gltf"))
+                    missingLevel = error;
+                  else terminal ??= error;
                 }),
               ),
             ),
         };
         const geometry = yield* Effect.result(readGeometry({ bridge: persistent, ...key }));
         // Also when only the parts list is missing, or its shape would be kept without colors for ever.
-        const [error] = ended;
+        const error = terminal ?? (Result.isFailure(geometry) ? missingLevel : undefined);
         if (error !== undefined) return yield* new LoadStopped({ error });
         return yield* Effect.fromResult(geometry);
       },

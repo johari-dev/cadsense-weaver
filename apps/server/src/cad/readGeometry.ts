@@ -7,7 +7,6 @@ import {
   OnshapeUnavailableError,
   type OnshapeUserId,
 } from "@t3tools/contracts";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -82,7 +81,7 @@ const DETAILS = [
   { precomputedLevelOfDetail: "MEDIUM" },
   { precomputedLevelOfDetail: "COARSE" },
 ] as const;
-/** Large tabs took up to 25 seconds. A branch's shape has two minutes for this and the levels after it. */
+/** Start trying the other levels halfway through the two-minute branch budget. */
 const TOLERANCE_WAIT = "1 minute";
 /** After the faces are here. Without the edges, lines are worked out from the faces. */
 const EDGES_WAIT = "10 seconds";
@@ -231,47 +230,91 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
     return { facesGlb, edgesJson: inTime && Option.getOrNull(inTime) };
   }, Effect.scoped);
 
-  let failure: OnshapeTooLargeError | OnshapeUnavailableError | null = null;
-  const levels = input.preview ? [BY_TOLERANCE, DETAILS[0], ...DETAILS.slice(2)] : DETAILS;
-  for (const detail of levels) {
-    const answer = yield* readBoth(detail).pipe(
-      Effect.timeoutOrElse({
-        duration: detail === BY_TOLERANCE ? TOLERANCE_WAIT : Duration.infinity,
-        orElse: () => Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
-      }),
+  const readLevel = (detail: Detail) =>
+    readBoth(detail).pipe(
       Effect.catchTags({
         OnshapeTooLargeError: (error) => Effect.succeed(error),
-        // Working it out can take too long for a level that is ready to be read.
-        OnshapeUnavailableError: (error) =>
-          detail === BY_TOLERANCE ? Effect.succeed(error) : Effect.fail(error),
+        OnshapeUnavailableError: (error) => Effect.succeed(error),
       }),
     );
-    if (answer === "no such level") {
-      yield* Effect.logInfo("Onshape lacks a level of detail of a tab.", { elementId, ...detail });
-      continue;
-    }
-    if (answer === "nothing") {
-      // An empty tab says so at once. After another answer, it is only about this level.
-      if (detail === DETAILS[0]) break;
-      continue;
-    }
-    if ("facesGlb" in answer) {
-      const { partColors, solidParts, identities } = yield* parts.pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(
-            Effect.as({
-              identities: null,
-              partColors: new Map<string, CadColor>(),
-              solidParts: new Map<string, boolean>(),
+
+  const best = Effect.gen(function* () {
+    let failure: OnshapeTooLargeError | OnshapeUnavailableError | null = null;
+    let pending: ReturnType<typeof readLevel> | undefined;
+    const levels = input.preview ? [BY_TOLERANCE, DETAILS[0], ...DETAILS.slice(2)] : DETAILS;
+    for (const detail of levels) {
+      let read = readLevel(detail);
+      if (detail === BY_TOLERANCE) {
+        // A timeout on the join keeps the original download alive. It can still
+        // beat the precomputed levels for this exact version and configuration.
+        const original = yield* Effect.forkScoped(
+          read.pipe(
+            Effect.timeoutOrElse({
+              duration: "2 minutes",
+              orElse: () => Effect.succeed(new OnshapeUnavailableError({ maybeSent: true })),
             }),
           ),
-        ),
-      );
-      return { shape: { ...answer, partColors, solidParts }, partsWithoutShape: 0, identities };
+        );
+        const first = yield* Fiber.join(original).pipe(Effect.timeoutOption(TOLERANCE_WAIT));
+        if (Option.isNone(first)) {
+          pending = Fiber.join(original);
+          continue;
+        }
+        read = Effect.succeed(first.value);
+      } else if (pending) {
+        // Only faces can cut short another level. Access errors still stop both.
+        read = Effect.raceFirst(
+          read,
+          pending.pipe(
+            Effect.filterOrElse(
+              (answer) => typeof answer !== "string" && "facesGlb" in answer,
+              () => Effect.never,
+            ),
+          ),
+        );
+      }
+      const answer = yield* read;
+      if (answer === "no such level") {
+        yield* Effect.logInfo("Onshape lacks a level of detail of a tab.", {
+          elementId,
+          ...detail,
+        });
+        continue;
+      }
+      if (answer === "nothing") {
+        if (detail === DETAILS[0]) break;
+        continue;
+      }
+      if ("facesGlb" in answer) return answer;
+      failure = answer;
+      if (answer._tag === "OnshapeUnavailableError" && detail !== BY_TOLERANCE) break;
     }
-    failure = answer;
+    if (pending) {
+      const answer = yield* pending;
+      if (typeof answer !== "string") {
+        if ("facesGlb" in answer) return answer;
+        failure ??= answer;
+      }
+    }
+    if (failure !== null) return yield* failure;
+    return null;
+  }).pipe(Effect.scoped);
+
+  const answer = yield* best;
+  if (answer) {
+    const { partColors, solidParts, identities } = yield* parts.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(
+          Effect.as({
+            identities: null,
+            partColors: new Map<string, CadColor>(),
+            solidParts: new Map<string, boolean>(),
+          }),
+        ),
+      ),
+    );
+    return { shape: { ...answer, partColors, solidParts }, partsWithoutShape: 0, identities };
   }
-  if (failure !== null) return yield* failure;
   // Whether something is missing depends on the list, so without it nobody can tell.
   const partsWithoutShape = yield* parts.pipe(
     Effect.map(({ drawableCount }) => drawableCount),
