@@ -714,31 +714,134 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     }),
   );
 
-  // A shared table that no longer fits the parked tab must be caught before changing the model.
-  it.effect("refuses a sync across different versions of a shared edit before saving a shape", () =>
-    Effect.gen(function* () {
-      const world = yield* makeWorld;
-      world.onshape.table = SIZES;
-      const left = yield* world.setValues(yield* world.import(), change("width", "65 mm"));
-      const revision = yield* world.mirror.importPartStudio(
-        { threadId, url: URL.replace(ELEMENT, OTHER_TAB) },
-        { revision: left.revision, picked: true, during: (replace) => replace },
-      );
-      yield* world.mirror.status({ threadId }).pipe(
-        Stream.filter(({ syncing }) => !syncing),
-        Stream.runHead,
-      );
-      const all = world.mirror.readDocument({ threadId });
-      const before = yield* all;
-      const saved = world.models.saves.length;
-      world.onshape.editTable([SIZES[0]!, row("height", "35 mm"), SIZES[2]!]);
-      world.onshape.calls.length = 0;
-      const sync = world.mirror.sync({ threadId, keep: { revision } });
-      expect(yield* Effect.flip(sync)).toEqual(requestError("shared-table-changed"));
-      expect(yield* all).toEqual(before);
-      expect(world.models.saves).toHaveLength(saved);
-      expect(world.onshape.calls.some(({ path }) => path.endsWith("/gltf"))).toBe(false);
-    }),
+  // Both tabs must show the same base after restart. A decision about width must never
+  // discard another row or let a parked undo step put a discarded width back.
+  it.effect.each(["independent", "local", "main", "equal"] as const)(
+    "syncs a shared table by variable across a parked edit and restart: %s",
+    (use) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        const first = yield* world.update(yield* world.import(), update(renamed(sketch, "Left")));
+        const width = change("width", "65 mm");
+        const half = change("half", "#width / 3");
+        const left = yield* world.setValues(first.revision, width, half);
+        const revision = yield* world.mirror.importPartStudio(
+          { threadId, url: URL.replace(ELEMENT, OTHER_TAB) },
+          { revision: left.revision, picked: true, during: (replace) => replace },
+        );
+        yield* world.mirror.status({ threadId }).pipe(
+          Stream.filter(({ syncing }) => !syncing),
+          Stream.runHead,
+        );
+        const before = yield* world.mirror.readDocument({ threadId });
+        const saved = world.models.saves.length;
+        const incoming = [
+          use === "independent" ? SIZES[0]! : row("width", use === "equal" ? "65 mm" : "42 mm"),
+          row("height", "35 mm"),
+          SIZES[2]!,
+        ];
+        world.onshape.editTable(incoming);
+        const microversionId = world.onshape.microversion;
+        world.onshape.calls.length = 0;
+        const sync = world.mirror.sync({ threadId, keep: { revision } });
+        if (use === "local" || use === "main") {
+          expect(yield* Effect.flip(sync)).toMatchObject({
+            reason: "draft-has-edits",
+            syncConflict: {
+              microversionId,
+              conflicts: [{ _tag: "variable-value", name: "width", local: "65 mm", main: "42 mm" }],
+            },
+          });
+          expect(yield* world.mirror.readDocument({ threadId })).toEqual(before);
+          expect(world.models.saves).toHaveLength(saved);
+          expect(world.onshape.calls.some(({ path }) => path.endsWith("/gltf"))).toBe(false);
+          yield* world.mirror.sync({
+            threadId,
+            keep: { revision, resolution: { microversionId, use } },
+          });
+        } else yield* sync;
+        const again = yield* world.restart;
+        const check = (changes: CadDraft["variableChanges"]) =>
+          Effect.gen(function* () {
+            const tabs = yield* again.readDocument({ threadId });
+            expect(tabs).toHaveLength(2);
+            for (const tab of tabs) {
+              expect(tab.manifest?.source.microversionId).toBe(microversionId);
+              expect(tab.variableStudios[0]?.variables).toEqual(incoming);
+              expect(tab.variableTables[0]?.variables[1]?.expression).toBe("35 mm");
+              expect(tab.variableChanges).toEqual(changes);
+            }
+            expect(tabs[1]?.workingFeatures[1]?.name).toBe("Left");
+            return tabs[0]!.revision;
+          });
+        const kept = use === "main" || use === "equal" ? [half] : [width, half];
+        const step = (revision: number, step: "undo" | "redo") =>
+          again.updateDraft({ threadId, revision, operations: [], step }, "user");
+        yield* step(yield* check(kept), "undo");
+        yield* step(yield* check([]), "redo");
+        yield* check(kept);
+      }),
+  );
+
+  // A feature edit alone leaves its tab pinned. A stale shared step, even one in a
+  // parked tab's latest file, must not prevent an explicit history restart.
+  it.effect.each(["features only", "removed row", "main moved"] as const)(
+    "handles parked variable history when %s",
+    (situation) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        const pick = (url: string, revision: number) =>
+          world.mirror.importPartStudio(
+            { threadId, url },
+            { revision, picked: true, during: (replace) => replace },
+          );
+        const first = yield* world.update(yield* world.import(), update(renamed(sketch, "Left")));
+        const right = URL.replace(ELEMENT, OTHER_TAB);
+        const second = yield* world.update(
+          yield* pick(right, first.revision),
+          update(renamed(sketch, "Right")),
+        );
+        if (situation === "features only") {
+          world.onshape.table = [SIZES[0]!, row("height", "35 mm"), SIZES[2]!];
+          world.onshape.edit(base.with(2, renamed(extrude, "From main")));
+          yield* world.mirror.sync({ threadId, keep: { revision: second.revision } });
+          const [active, parked] = yield* world.mirror.readDocument({ threadId });
+          expect(active!.workingFeatures[2]?.name).toBe("From main");
+          expect(parked!.workingFeatures[2]?.name).toBe(extrude.name);
+          return;
+        }
+        const left = yield* world.setValues(
+          yield* pick(URL, second.revision),
+          change("width", "65 mm"),
+        );
+        const back = yield* pick(right, left.revision);
+        if (situation === "main moved") {
+          world.onshape.editTable([SIZES[0]!, row("height", "35 mm"), SIZES[2]!]);
+          const before = yield* world.mirror.readDocument({ threadId });
+          world.onshape.after = (path) => {
+            if (path.endsWith(`/e/${ELEMENT}/variables`)) world.onshape.editTable(SIZES);
+          };
+          const sync = world.mirror.sync({ threadId, keep: { revision: back } });
+          expect(yield* Effect.flip(sync)).toEqual(requestError("main-keeps-changing"));
+          expect(yield* world.mirror.readDocument({ threadId })).toEqual(before);
+          return;
+        }
+        const { revision } = yield* world.setValues(back);
+        world.onshape.editTable(SIZES.slice(1));
+        const restartHistoryAt = world.onshape.microversion;
+        expect(
+          yield* Effect.flip(world.mirror.sync({ threadId, keep: { revision } })),
+        ).toMatchObject({
+          reason: "draft-has-edits",
+          syncHistoryAt: restartHistoryAt,
+        });
+        yield* world.mirror.sync({ threadId, keep: { revision, restartHistoryAt } });
+        const tabs = yield* (yield* world.restart).readDocument({ threadId });
+        expect(tabs.map((tab) => tab.workingFeatures[1]?.name)).toEqual(["Right", "Left"]);
+        expect(tabs.map((tab) => tab.variableChanges)).toEqual([[], []]);
+      }),
   );
 
   // A later edit from another part to the same row must be undone first.

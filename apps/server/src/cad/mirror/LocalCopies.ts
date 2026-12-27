@@ -288,7 +288,7 @@ const chain = (tab: StoredTab, way: "undoTo" | "redoTo") => {
 /** A tab owns only the rows of the tables it can edit. Others keep their values. */
 export const sharedValues = (
   tab: Pick<NextCopy, "variableStudios">,
-  others: readonly NextCopy[],
+  others: readonly Pick<NextCopy, "variableStudios" | "variableChanges">[],
 ) => {
   const ids = new Set(tab.variableStudios.map(({ elementId }) => elementId));
   const values = new Map<string, CadDraft["variableChanges"][number]>();
@@ -308,7 +308,10 @@ export const sharedValues = (
   return variableChangesOn(tab.variableStudios, [...values.values()]);
 };
 
-const project = (source: NextCopy, target: StoredTab) => {
+export const project = (
+  source: Pick<NextCopy, "variableStudios" | "variableChanges">,
+  target: StoredTab,
+) => {
   const ids = new Set(source.variableStudios.map(({ elementId }) => elementId));
   const untouched = target.variableChanges.filter(({ elementId }) => !ids.has(elementId));
   const values = sharedValues(target, [source]);
@@ -888,7 +891,9 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       previous !== null || (yield* fs.exists(paths.stored).pipe(Effect.catch(storageFailed)));
     const revision =
       previous !== null
-        ? previous.revision + 1 + (typeof history === "string" ? 0 : history.versions.length)
+        ? (typeof history === "string"
+            ? previous.revision
+            : (history.versions[0]?.revision ?? previous.revision)) + 1
         : replacing
           ? // Unreadable, so its revision is unknown. Seconds since 1970 are past any count of edits.
             Math.floor((yield* Clock.currentTimeMillis) / 1000)
@@ -1095,19 +1100,22 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
    * Stage versions on the new base before saving the copy. Fresh revision numbers keep cached
    * versions of the old base out of undo. Only save publishes the new history, in one step.
    */
-  const rebaseHistory = Effect.fn("LocalCopies.rebaseHistory")(function* (
+  const stageHistory = Effect.fn("LocalCopies.stageHistory")(function* (
     threadId: ThreadId,
-    previous: OpenCopy,
+    previous: StoredTab & Pick<OpenCopy, "document">,
     next: Edits & Pick<NextCopy, "baseFeatures">,
     restart: boolean | { readonly after: number },
     move: (edits: Edits) => Effect.Effect<Edits, CadRequestError>,
+    accepted: Edits["variableChanges"],
+    parked: boolean,
   ) {
     const history: Array<typeof StoredVersion.Type> = [];
     const known = new Map<
       string,
       { contentId: string; fileId: string; changesVariables: boolean }
     >();
-    const current = previous.history[0];
+    // A parked tab's last authored version can predate shared edits projected into it.
+    const current = parked && !restart ? undefined : previous.history[0];
     // Document steps can still refer to a file that has fallen out of the tab's own history.
     const stage = Effect.fnUntraced(function* (id: string, baseline = false) {
       const saved = known.get(id);
@@ -1119,6 +1127,10 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
           ? next
           : yield* move({
               ...old,
+              variableChanges: old.variableChanges.filter(
+                (row) =>
+                  !accepted.some((one) => one.elementId === row.elementId && one.name === row.name),
+              ),
               workingFeatures: regainIds(previous.baseFeatures, old.features),
             });
       const { variableChanges, partLooks = [] } = edits;
@@ -1145,7 +1157,10 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         : [...versions.filter((one) => one.revision > restart.after), versions.at(-1)!];
     for (const version of toMove.toReversed()) {
       const { changesVariables: _before, fileId: _old, ...summary } = version;
-      const baseline = typeof restart !== "boolean" && history.length === 0;
+      // A tab may have inherited an edit in its very first version. A restart
+      // replaces that baseline too, even if its old row no longer exists.
+      const baseline =
+        restart !== false && history.length === 0 && (restart !== true || version !== current);
       const moved = yield* stage(versionFile(version), baseline);
       history.unshift({
         ...summary,
@@ -1174,6 +1189,58 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       redo: yield* remap(previous.document.redo),
     };
     return { versions: history, document };
+  });
+
+  const rebaseHistory = Effect.fn("LocalCopies.rebaseHistory")(function* (
+    threadId: ThreadId,
+    previous: OpenCopy,
+    next: Edits & Pick<NextCopy, "baseFeatures">,
+    restart: boolean | { readonly after: number },
+    move: (edits: Edits) => Effect.Effect<Edits, CadRequestError>,
+    parked: readonly StoredTab[] = [],
+    accepted: Edits["variableChanges"] = [],
+  ) {
+    let { document, revision } = previous;
+    for (const tab of parked) {
+      if (!document) return yield* new CadRequestError({ reason: "draft-changed" });
+      const staged = yield* stageHistory(
+        threadId,
+        { ...tab, document, revision },
+        tab,
+        restart,
+        (edits) => {
+          const variableChanges = variableChangesOn(tab.variableStudios, edits.variableChanges);
+          return variableChanges
+            ? Effect.succeed({ ...edits, variableChanges })
+            : Effect.fail(new CadRequestError({ reason: "draft-has-edits" }));
+        },
+        accepted,
+        true,
+      );
+      revision += staged.versions.length;
+      document = {
+        ...staged.document!,
+        others: document.others.map((other) =>
+          other.manifest?.source.elementId === tab.manifest?.source.elementId
+            ? {
+                ...tab,
+                revision,
+                history: staged.versions,
+                placementSince: tab.placementSince ?? tab.history.at(-1)?.revision ?? tab.revision,
+              }
+            : other,
+        ),
+      };
+    }
+    return yield* stageHistory(
+      threadId,
+      { ...previous, revision, ...(document && { document }) },
+      next,
+      restart,
+      move,
+      accepted,
+      false,
+    );
   });
 
   /** Replay post-click edits in document order. A projected shared row is not a second edit.

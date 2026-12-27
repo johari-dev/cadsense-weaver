@@ -45,11 +45,13 @@ const openLink = (threadRef: ScopedThreadRef, url: string) => {
  */
 export function useChatLink({
   chat,
+  canAutoOpenCad,
   threadRef,
   prompt,
 }: {
   /** Whether it has messages. Null where no link can be opened. */
   readonly chat: "empty" | "started" | null;
+  readonly canAutoOpenCad: () => boolean;
   readonly threadRef: ScopedThreadRef;
   readonly prompt: string;
 }): {
@@ -83,7 +85,7 @@ export function useChatLink({
     pasted.current = null;
     if (current === null || !links.includes(current)) return;
     reconsider(threadRef, current);
-    if (chat === "empty" && hasCad === false) openLink(threadRef, current);
+    if (chat === "empty" && hasCad === false && canAutoOpenCad()) openLink(threadRef, current);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editor puts a paste into the message by itself, after everybody has heard of it
   useEffect(onPasted, [prompt]);
