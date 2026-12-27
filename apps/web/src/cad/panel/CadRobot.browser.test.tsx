@@ -1778,6 +1778,7 @@ it("E9 keeps sizes editable while a merge is asked for, whichever view is open",
   await expect.element(radius).toBeVisible();
   app.cad.refuse(new CadRequestError({ reason: "batch-changed" }));
   answer.resolve();
+  await vi.waitFor(() => expect(sent(app, "merge")).toHaveLength(1));
   await expect.element(radius).toBeVisible();
 });
 
@@ -1803,6 +1804,7 @@ it("E9 still edits sizes when the send is ready again on another branch, without
   await act(() => app.cad.set({ batch: { ...batch, checkedBranch } }));
   await expect.element(radius).toBeVisible();
   answer.resolve();
+  await vi.waitFor(() => expect(sent(app, "merge")).toHaveLength(1));
 });
 
 it("E5 says once when the draft of a part cannot be read, and reads it on a click", async () => {
