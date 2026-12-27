@@ -16511,11 +16511,8 @@ const bigScenario = (
     withSizes(onshape);
     for (let at = 0; at < 9; at += 1) onshape.forceState(`Old ${at}`, "INFO");
   });
-// Undo while the workspace list is in flight must leave no write or spare
-// workspace, even across restart. A foreign edit must survive that cleanup.
-// After a write, finish recording its proof but never start the obsolete
-// feature or shape reads, or make Send wait for them. The same edit can
-// arrive while rebuilding locally or just after that rebuild falls short.
+// Undo before a write must leave only foreign workspaces after restart.
+// After a write, record its proof but skip obsolete reads that could delay Send.
 for (const pause of [
   "workspace list",
   "foreign edit",
