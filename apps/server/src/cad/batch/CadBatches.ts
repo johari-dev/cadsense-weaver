@@ -3105,6 +3105,13 @@ const make = Effect.gen(function* () {
     if (earlier && earlier.microversionId !== microversionId) yield* dropModel(job);
     const forPanel = pending?.faces ?? (visible ? yield* Effect.forkIn(draw, scope) : null);
     if (forPanel) panelDrawings.set(batchId, { microversionId, faces: forPanel });
+    // Undo can reach disk before the rebuild notification. Once the desktop starts
+    // the feature read it holds the same queue as Send, even if we stop listening.
+    const active = drawingNow.get(job.saved.batch.plan.source.documentId);
+    if (job.obsolete) {
+      if (active?.job === job && !active.release) yield* supersede(active);
+      if (yield* Deferred.isDone(job.obsolete)) return;
+    }
     // Only reads can be interrupted. A write must finish recording its reply
     // so the next preview or the cleanup pass can prove which branch it owns.
     const cancelled = job.obsolete && Deferred.await(job.obsolete).pipe(Effect.as(null));
@@ -3114,7 +3121,6 @@ const make = Effect.gen(function* () {
         : null;
     // A preview alone never scans the other studios. Start as soon as both
     // the click and proof of the write are in, in either order.
-    const active = drawingNow.get(job.saved.batch.plan.source.documentId);
     if (
       drawing &&
       !sibling &&
@@ -5346,19 +5352,24 @@ const make = Effect.gen(function* () {
 
   const supersede = Effect.fn("CadBatches.supersede")(function* (
     drawing: Drawing,
-    revision: number,
+    notifiedRevision?: number,
   ) {
     const { job } = drawing;
     const { documentId } = job.saved.batch.plan.source;
     let current = yield* mirror.readDraft({ threadId: job.threadId });
-    if (current.revision !== revision) return;
-    if (current.variableChanges.length && valuesOf(job.saved).length) {
+    if (current.revision === job.saved.batch.plan.draftRevision) return;
+    if (notifiedRevision !== undefined && current.revision !== notifiedRevision) return;
+    if (
+      notifiedRevision !== undefined &&
+      current.variableChanges.length &&
+      valuesOf(job.saved).length
+    ) {
       // Another shared size may be undone while the original check is in flight.
       // Each newer revision makes its own decision, including a restored draft.
       yield* Effect.sleep("3 seconds");
       if (drawing.release || drawingNow.get(documentId) !== drawing) return;
       current = yield* mirror.readDraft({ threadId: job.threadId });
-      if (current.revision !== revision) return;
+      if (current.revision !== notifiedRevision) return;
     }
     if (current.manifest && !current.workingFilesProblem && current.variableChanges.length) {
       const part = yield* documentSnapshot(job.threadId, {

@@ -16518,6 +16518,7 @@ for (const pause of [
   "workspace list",
   "foreign edit",
   "write history",
+  "write before rebuild notification",
   "write with late version",
   "write after rebuild",
 ] as const) {
@@ -16529,7 +16530,7 @@ for (const pause of [
       const waiting = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const undone = yield* Deferred.make<void>();
-      const retired = yield* Deferred.make<void>();
+      const decision = yield* Deferred.make<void>();
       if (written) {
         world.changeVariable("width", "60 mm");
         yield* world.built();
@@ -16559,24 +16560,29 @@ for (const pause of [
       assert.lengthOf(onshape.calls.filter(isTableWrite), written ? 2 : 0);
       const beforeUndo = onshape.calls.length;
       if (foreign) onshape.editElsewhere(branch.id);
+      const obsoleteRead = (call: OnshapeCall) =>
+        (isListRead(call) && call.path.includes(branch.id)) ||
+        (isFaces(call) && call.path.includes(branch.microversion));
       onshape.interfere({
         on: (call) =>
-          call.path.includes(branch.id) && (foreign ? isVersionRead(call) : isDeleteBranch(call)),
-        after: Deferred.succeed(retired, undefined).pipe(Effect.asVoid),
+          obsoleteRead(call) ||
+          (call.path.includes(branch.id) && (foreign ? isVersionRead(call) : isDeleteBranch(call))),
+        after: Deferred.succeed(decision, undefined).pipe(Effect.asVoid),
       });
       world.undoVariable();
       if (written) world.changeVariable("width", "60 mm");
-      yield* world.built(true);
-      yield* Deferred.await(undone).pipe(Effect.timeout("2 seconds"));
-      if (written) yield* world.sendAll;
+      // The history reply can beat both Send and the notification for an already saved Undo.
+      const delayed = pause === "write before rebuild notification";
+      if (!delayed) {
+        yield* world.built(true);
+        yield* Deferred.await(undone).pipe(Effect.timeout("2 seconds"));
+        if (written) yield* world.sendAll;
+      }
       yield* Deferred.succeed(release, undefined);
-      yield* Deferred.await(retired).pipe(Effect.timeout("2 seconds"));
+      yield* Deferred.await(decision).pipe(Effect.timeout("2 seconds"));
       yield* Fiber.interrupt(watching);
-      assert.isFalse(
-        onshape.calls
-          .slice(beforeUndo)
-          .some((call) => call.path.includes(branch.id) && (isListRead(call) || isFaces(call))),
-      );
+      assert.deepEqual(onshape.calls.slice(beforeUndo).filter(obsoleteRead), []);
+      if (delayed) yield* world.sendAll;
       if (written) {
         yield* world.refreshed;
         assert.deepEqual(sizesIn(world)?.slice(0, 2), ["width 60 mm", "height 20 mm"]);
