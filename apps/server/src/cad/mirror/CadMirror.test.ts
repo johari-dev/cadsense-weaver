@@ -1759,11 +1759,11 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const reached = yield* Deferred.make<void>();
         let calls = 0;
         let cancelled = false;
-        let abandoned = false;
+        let racing = false;
         world.onshape.before = (path) => {
           if (!path.endsWith("/gltf")) return Effect.void;
           calls += 1;
-          if (calls === 3) abandoned = !cancelled;
+          if (calls === 3) racing = !cancelled;
           if (calls !== 2) return Effect.void;
           return Deferred.succeed(reached, undefined).pipe(
             Effect.andThen(Effect.never),
@@ -1779,7 +1779,9 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         // A branch's shape has two minutes in all.
         yield* TestClock.adjust("61 seconds");
         yield* Fiber.join(importing);
-        expect(abandoned).toBe(false);
+        // The original can still win until the fallback has answered.
+        expect(racing).toBe(true);
+        expect(cancelled).toBe(true);
         expect(asked(world, "/gltf")).toEqual(["FINE", "0.15 rad", "MEDIUM"]);
         expect(drawn(world)).toEqual([["gltf MEDIUM", null]]);
       }).pipe(Effect.provide(TestClock.layer())),
