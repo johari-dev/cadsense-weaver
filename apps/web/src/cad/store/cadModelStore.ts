@@ -448,11 +448,11 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (isAnswered && answer.modelId === null) onState({ phase: "empty" });
       else waitForNext();
       setStill(isCurrent ? recent : null);
-      // A paused panel has no start() on the way to replace its picture.
-      if (pending && attempt.signal.aborted) {
-        const paused = attempt;
+      // A paused panel has no fresh server answer coming, and a reopened one may be offline.
+      if (pending) {
+        const { signal } = attempt;
         void pending.then(() => {
-          if (attempt === paused && panels.includes(panel)) showKnown();
+          if (!signal.aborted) showKnown();
         });
       }
     };
@@ -484,6 +484,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
     };
     const pause = () => {
       attempt.abort();
+      attempt = new AbortController();
       hideLive();
       showKnown();
     };
