@@ -4178,6 +4178,25 @@ const SPARES = [1, 2].map((nth): CadPlacedPart => {
 });
 const send = button(/^Send to Onshape/);
 
+// The first click must reach the displayed draft exactly once. A concurrent import or
+// a server that doesn't distinguish the background shape must still block it.
+it("sends from the robot while only the old shape is loading", async () => {
+  await using app = await openRobot({
+    assembly: robot(),
+    draft: partOf("4", 932),
+    syncing: true,
+    readingShapeOnly: true,
+  });
+  await expect.element(send).toBeEnabled();
+  await act(() => app.cad.set({ readingShapeOnly: false }));
+  await expect.element(send).toBeDisabled();
+  await act(() => app.cad.set({ readingShapeOnly: true }));
+  await send.click();
+  await vi.waitFor(() =>
+    expect(sent(app, "apply")).toMatchObject([{ input: { revision: 932, mergesWhenClean: true } }]),
+  );
+});
+
 it("explains a part read only on the disabled Send button", async () => {
   await using app = await openRobot({ assembly: robot(), draft: partOf("4", 302), syncing: true });
   const reason = "Your part is being read from Onshape.";

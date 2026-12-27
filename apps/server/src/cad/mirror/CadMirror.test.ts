@@ -1364,6 +1364,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
 
     // Ways a shape that follows its copy can go wrong: the send waits for it all the same; nobody sees that it is still
     // coming; it is stored for another copy; or one that never came counts as there, and is never asked for again.
+    // Only a shape may still be coming for Send. A concurrent sync must hold Send, even if the shape finishes.
     const forSend = { revision: null, during: <A, E>(replace: Effect.Effect<A, E>) => replace };
     const statusUntil = (world: Effect.Success<typeof makeWorld>, isSyncing: boolean) =>
       world.mirror.status({ threadId }).pipe(
@@ -1381,15 +1382,51 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* mirror.importPartStudio({ threadId, url: URL }, forSend);
         expect(names((yield* world.draft).workingFeatures)).toEqual(names(base));
         expect(models.saves).toEqual([]);
-        expect(yield* statusUntil(world, true)).toMatchObject({ faceMakersKnown: false });
+        expect(yield* statusUntil(world, true)).toMatchObject({
+          faceMakersKnown: false,
+          readingShapeOnly: true,
+        });
         // Its own table and the one it uses, and no word to the other tabs.
         expect(onshape.calls.filter(({ path }) => path.endsWith("/variables"))).toHaveLength(2);
         yield* Deferred.succeed(answer, undefined);
-        expect(yield* statusUntil(world, false)).toMatchObject({ faceMakersKnown: true });
+        const done = yield* statusUntil(world, false);
+        expect(done).toMatchObject({ faceMakersKnown: true });
+        expect(done).not.toHaveProperty("readingShapeOnly");
         expect(models.saves).toHaveLength(1);
         // It is known by now, so an unchanged main costs no other look at it.
         yield* world.sync();
         expect(models.saves).toHaveLength(1);
+      }).pipe(Effect.scoped),
+    );
+    it.effect("keeps a sync distinct from the shape that follows a copy", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const shape = yield* Deferred.make<void>();
+        const reached = yield* Deferred.make<void>();
+        const version = yield* Deferred.make<void>();
+        world.onshape.before = (path) =>
+          path.endsWith("/gltf") ? Deferred.await(shape) : Effect.void;
+        yield* world.mirror.importPartStudio({ threadId, url: URL }, forSend);
+        world.onshape.before = (path) => {
+          if (path.endsWith("/gltf")) return Deferred.await(shape);
+          if (path.endsWith("/currentmicroversion"))
+            return Deferred.succeed(reached, undefined).pipe(
+              Effect.andThen(Deferred.await(version)),
+            );
+          return Effect.void;
+        };
+        const syncing = yield* Effect.forkChild(world.sync());
+        yield* Deferred.await(reached);
+        expect(yield* statusUntil(world, true)).not.toHaveProperty("readingShapeOnly");
+        yield* Deferred.succeed(shape, undefined);
+        yield* world.mirror.status({ threadId }).pipe(
+          Stream.filter(({ copy }) => copy?.faceMakersKnown === true),
+          Stream.runHead,
+        );
+        expect(yield* statusUntil(world, true)).not.toHaveProperty("readingShapeOnly");
+        yield* Deferred.succeed(version, undefined);
+        yield* Fiber.join(syncing);
+        expect(yield* statusUntil(world, false)).not.toHaveProperty("readingShapeOnly");
       }).pipe(Effect.scoped),
     );
     it.effect("stores the shape that follows for no other copy", () =>
