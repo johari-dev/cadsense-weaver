@@ -108,6 +108,8 @@ export const CadPlacing = Schema.Struct({
   agentEditedAt: Schema.optionalKey(IsoDateTime),
   canUndo: Schema.Boolean,
   canRedo: Schema.Boolean,
+  /** Only when this Weaver holds new parts to others. */
+  canHold: Schema.optionalKey(Schema.Literal(true)),
 });
 export type CadPlacing = typeof CadPlacing.Type;
 

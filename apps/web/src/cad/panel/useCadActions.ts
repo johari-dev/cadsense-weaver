@@ -263,9 +263,14 @@ export function useCadActions(
     /** With the new parts on the robot as they were on screen, if any. */
     apply: (way: SendWay, revision: number, placing?: SeenPlacing) =>
       run("apply", apply(inputOf(way, revision, placing))),
-    /** Goes on with a send that was cut off. The yes to a merge from before that does not hold any more. */
-    resume: (revision: number, placing?: SeenPlacing) =>
-      run("apply", apply(inputOf("check", revision, placing))),
+    /** A check stays a check. Continuing a send cannot approve a different batch. */
+    resume: ({ batchId, agreed, plan }: CadBatch) => {
+      const { input } = inputOf("check", plan.draftRevision, plan.placed);
+      return run(
+        "apply",
+        apply({ environmentId, input: { ...input, ...(agreed && { resumeSend: batchId }) } }),
+      );
+    },
     /**
      * Sends the new parts on the robot without an open part of its document. `closes` is the draft of an open
      * part of another one, which the user agreed to close.

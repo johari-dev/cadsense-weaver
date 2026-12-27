@@ -37,7 +37,11 @@ import {
 import { changeableStudioOf, studioInDocument } from "@t3tools/shared/cadVariables";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
+import * as Exit from "effect/Exit";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -59,7 +63,7 @@ import {
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
-import { readUses, usersOf } from "../variableUsers.ts";
+import { readUses, standsAlone, usersOf } from "../variableUsers.ts";
 import {
   applyOperations,
   contentIdOf,
@@ -104,6 +108,8 @@ const TABLE_USERS_TIMEOUT = "8 seconds";
  * here, because a send waits for it that only needs those. The shape follows, and who else uses a Variable Studio is not asked.
  */
 export interface OnlyInPlaceOf {
+  /** A click in the assembly, as opposed to the import for a send. */
+  readonly picked?: true;
   /**
    * The revision of the copy that may go, or null when there must be none. Else `draft-changed`, also with
    * edits to its files that are not in the draft, which have no revision.
@@ -117,6 +123,10 @@ export interface OnlyInPlaceOf {
 export class CadMirror extends Context.Service<
   CadMirror,
   {
+    /** Gets just the Part Studio variables while the assembly loads. Never opens or changes a draft. */
+    readonly preparePicks: (
+      sources: ReadonlyArray<CadPartStudioRef>,
+    ) => Effect.Effect<void, CadError>;
     /** Answers with the revision of the new copy. */
     readonly importPartStudio: (
       input: CadImportInput,
@@ -557,6 +567,28 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  // The workspace-only answer is usable only between two sightings of the same main version.
+  // The assembly supplies the first, and variables checks again even if the click joins a running read.
+  class Pick extends Data.Class<CadPartStudioRef & { readonly accountId: OnshapeUserId }> {}
+  const ahead = yield* Cache.makeWith(
+    ({ accountId, ...source }: Pick) => PartStudioReads.make(bridge, source, accountId).readTables,
+    {
+      capacity: 12,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    },
+  );
+  const preparePicks = Effect.fn("CadMirror.preparePicks")(function* (
+    sources: ReadonlyArray<CadPartStudioRef>,
+  ) {
+    if (sources.length === 0) return;
+    const accountId = yield* signedInAccount;
+    yield* Effect.forEach(
+      sources,
+      (source) => Cache.get(ahead, new Pick({ ...source, accountId })).pipe(Effect.ignore),
+      { concurrency: 3, discard: true },
+    );
+  });
+
   /** Main at one microversion, without its shapes. */
   const readMain = Effect.fn("CadMirror.readMain")(function* (
     studio: PartStudioReads.PartStudio,
@@ -566,15 +598,20 @@ const make = Effect.gen(function* () {
       neededTables,
       expected,
       asksForUsers = true,
+      picked,
     }: {
       readonly neededTables: Parameters<PartStudioReads.Reads["variables"]>[1];
       readonly expected?: OnshapeMicroversionId | undefined;
       readonly asksForUsers?: boolean;
+      readonly picked?: boolean | undefined;
     },
   ) {
     const reads = PartStudioReads.make(bridge, studio, accountId);
+    const early = picked
+      ? yield* readPicked(reads, studio, accountId, current, neededTables)
+      : null;
     const { microversionId, mainAt, variableTables, studioTables, tablesRead } =
-      yield* reads.variables(current, neededTables);
+      early?.variables ?? (yield* reads.variables(current, neededTables));
     // Reading the variables follows main when it changes, so the first check does not cover this.
     yield* requireMain(microversionId, expected);
     const isEditable = new Set(studioTables.map(({ elementId }) => elementId));
@@ -586,14 +623,15 @@ const make = Effect.gen(function* () {
       partStudio: name,
       tabVersion,
       nameOf,
-    } = yield* reads.names(microversionId, [
+    } = early?.names ??
+    (yield* reads.names(microversionId, [
       ...studioTables.map(({ elementId }) => elementId),
       ...fixedStudios,
-    ]);
+    ]));
     const source = { ...studio, microversionId };
     const [{ features, ...list }, usedBy] = yield* Effect.all(
       [
-        reads.features(microversionId),
+        early === null ? reads.features(microversionId) : Effect.succeed(early.features),
         findTableUsers(
           source,
           accountId,
@@ -625,6 +663,61 @@ const make = Effect.gen(function* () {
       ...(Object.keys(fixedStudioNames).length > 0 && { fixedStudioNames }),
     } as const;
     return { features, variableTables, variableStudios, tablesRead, manifest };
+  });
+
+  // Keep only Onshape answers, never a draft, its recovered ids or its edit history.
+  type Picked = {
+    variables: Effect.Success<ReturnType<PartStudioReads.Reads["variables"]>>;
+    names: Effect.Success<ReturnType<PartStudioReads.Reads["names"]>>;
+    features: Effect.Success<ReturnType<PartStudioReads.Reads["features"]>>;
+  };
+  const recent = new Map<string, Picked>();
+  const readPicked = Effect.fn("CadMirror.readPicked")(function* (
+    reads: PartStudioReads.Reads,
+    studio: PartStudioReads.PartStudio,
+    accountId: OnshapeUserId,
+    current: OnshapeMicroversionId,
+    needed: ReadonlyArray<OnshapeElementId>,
+  ) {
+    const { documentId, workspaceId, elementId } = studio;
+    const key = [accountId, documentId, workspaceId, elementId].join(" ");
+    const known = recent.get(key);
+    if (known?.variables.microversionId === current) return known;
+
+    // A different document version can change feature states and the contents of editable tables.
+    // A custom or derived feature can also depend on a tab whose version is not in this one.
+    const names = yield* Effect.cached(reads.names(current, "all"));
+    const first = Effect.gen(function* () {
+      if (
+        known?.names.tabVersion &&
+        standsAlone(known.features.features) &&
+        (yield* names).tabVersion === known.names.tabVersion
+      )
+        return known.variables.variableTables;
+      const prepared = yield* Cache.getOption(
+        ahead,
+        new Pick({ ...studio, accountId, microversionId: current }),
+      ).pipe(Effect.orElseSucceed(Option.none));
+      return Option.isSome(prepared) ? prepared.value : yield* reads.readTables;
+    });
+    const [variables, tabs, list] = yield* Effect.all(
+      [reads.variables(current, needed, first), names, reads.features(current)],
+      { concurrency: 3 },
+    );
+    const { microversionId } = variables;
+    const [finalNames, features] =
+      current === microversionId
+        ? [tabs, list]
+        : yield* Effect.all([reads.names(microversionId, "all"), reads.features(microversionId)], {
+            concurrency: 2,
+          });
+    const result = { variables, names: finalNames, features };
+    if (variables.tablesRead && !lacksIds(features.features)) {
+      recent.delete(key);
+      if (recent.size >= 6) recent.delete(recent.keys().next().value!);
+      recent.set(key, result);
+    }
+    return result;
   });
 
   /**
@@ -665,6 +758,7 @@ const make = Effect.gen(function* () {
             : [],
         expected: input.expectedMicroversionId,
         asksForUsers: input.only === undefined,
+        picked: input.only?.picked,
       },
     );
     const { microversionId } = manifest.source;
@@ -1663,6 +1757,7 @@ const make = Effect.gen(function* () {
   );
 
   return CadMirror.of({
+    preparePicks,
     hasPart: Effect.fn("CadMirror.hasPart")(({ threadId }) =>
       Effect.map(copies.sizeOf(threadId), (bytes) => bytes !== null),
     ),

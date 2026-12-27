@@ -62,9 +62,10 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "unknown-placed-part":
       return resolve(msg("This new part is gone. It was taken back, or it is in Onshape by now."));
     case "not-placeable":
-    // Only agents can hold a part to another one until the panel can.
-    case "not-holdable":
       return resolve(msg("This part cannot be placed there."));
+    // The panel says why before it asks, so this comes only when something has changed since.
+    case "not-holdable":
+      return resolve(msg("That part cannot hold a new one."));
     case "placed-part-gone":
       return resolve(
         msg(

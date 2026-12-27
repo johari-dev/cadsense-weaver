@@ -850,7 +850,8 @@ const KEEPS_YES: ReadonlySet<CadBatchState["_tag"]> = new Set([
 ]);
 const withState = (saved: SavedBatch, state: CadBatchState): SavedBatch => {
   // The reason is of one check, and the next one can find something else.
-  const { asks: _, ...rest } = KEEPS_YES.has(state._tag) ? saved : withoutYes(saved);
+  const canContinue = state._tag === "interrupted" && state.during === "applying";
+  const { asks: _, ...rest } = KEEPS_YES.has(state._tag) || canContinue ? saved : withoutYes(saved);
   return { ...rest, batch: { ...saved.batch, state } };
 };
 
@@ -1268,12 +1269,13 @@ const make = Effect.gen(function* () {
         // The process that was doing this is gone, at the latest now.
         case "applying":
         case "checking": {
-          return cutOff(saved, "applying", now);
+          return cutOff(withoutYes(saved), "applying", now);
         }
         case "merging":
           return cutOff(saved, "merging", now);
         // It ended right before the merge. Nobody can know what has happened since, so the user looks again.
         case "ready-to-merge":
+        case "interrupted":
           return withoutYes(saved);
         default:
           return saved;
@@ -3513,7 +3515,7 @@ const make = Effect.gen(function* () {
           const isMergedAlready = job.saved.batch.state._tag === "merged-unverified";
           yield* SubscriptionRef.set(
             job.ref,
-            isMergedAlready ? job.saved : cutOff(job.saved, during, now),
+            isMergedAlready ? job.saved : cutOff(asAgreed(job.saved), during, now),
           );
         }),
       ),
@@ -4111,8 +4113,17 @@ const make = Effect.gen(function* () {
     );
 
   const apply = Effect.fn("CadBatches.apply")(
-    function* ({ threadId, revision, placing, closes, mergesWhenClean }: CadApplyInput) {
+    function* ({
+      threadId,
+      revision,
+      placing,
+      closes,
+      mergesWhenClean,
+      resumeSend,
+    }: CadApplyInput) {
       const ref = yield* open(threadId);
+      if (resumeSend !== undefined && (revision === undefined || mergesWhenClean))
+        return yield* requestError("batch-changed");
       if (revision === undefined && placing === undefined)
         return yield* requestError("nothing-to-apply");
       const draft =
@@ -4137,6 +4148,14 @@ const make = Effect.gen(function* () {
       };
       let earlier: Omit<Earlier, "baseFeatures"> = {};
       const previous = yield* SubscriptionRef.get(ref);
+      if (
+        resumeSend !== undefined &&
+        (previous?.batch.batchId !== resumeSend ||
+          previous.batch.state._tag !== "interrupted" ||
+          previous.batch.state.during !== "applying" ||
+          previous.agreed === undefined)
+      )
+        return yield* requestError("batch-changed");
       if (previous !== null) {
         const { state, plan } = previous.batch;
         const sameSource = isFrom(previous, source);
@@ -4153,10 +4172,12 @@ const make = Effect.gen(function* () {
               return yield* requestError("places-changed");
           }
           const job = jobFor(threadId, ref, previous);
-          const next = { ...withoutYes(previous), ...yes };
+          // Continue keeps the same Stop token and any prior rebuilds or resync.
+          const next = resumeSend === undefined ? { ...withoutYes(previous), ...yes } : previous;
           if (state._tag !== "interrupted") return yield* startApply(job, next);
           return yield* startApply(job, next, yield* lateFor(previous.lostAt));
         }
+        if (resumeSend !== undefined) return yield* requestError("batch-changed");
         const landed = isSameDraft ? "already-merged" : "edited-since-merge";
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
         // The draft may hold features that an earlier batch put into main, unseen or after a sync of another

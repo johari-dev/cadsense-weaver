@@ -656,6 +656,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         hasPart: () => Effect.die("unused"),
         hasSmallPart: () => Effect.die("unused"),
         sketchText: () => Effect.succeed(null),
+        preparePicks: () => Effect.die("unused"),
         learnTabVersion: () => Effect.die("unused"),
         importPartStudio: ({ url, discardRevision }, only) =>
           Effect.gen(function* () {
@@ -1087,6 +1088,12 @@ const startWorld = Effect.fn("startWorld")(function* (
         ...(parts.length > 0 && { placing: { on, revision } }),
       });
     }),
+    continueSend: (resumeSend: CadBatchId) =>
+      Effect.suspend(() => {
+        click("Continue");
+        ahead += 60_000;
+        return batches().apply({ threadId, revision: draft.revision, resumeSend });
+      }),
     /** The one button: sends, and merges if there is nothing to decide. */
     sendAll: Effect.suspend(() => {
       click("Send");
@@ -13357,7 +13364,7 @@ const waits = Effect.fn("waits")(function* (
 ) {
   const batch = yield* world.rested;
   assert.strictEqual(batch.state._tag, state, describeState(batch.state));
-  assert.notProperty(batch, "agreed");
+  if (state !== "interrupted") assert.notProperty(batch, "agreed");
   assert.strictEqual(batch.asks?.reason ?? null, reason);
   assert.isFalse(world.onshape.calls.some(isMerge));
   return batch;
@@ -13705,7 +13712,9 @@ scenario("one click: S6 S11 after a restart nothing is merged by itself", (world
     yield* Deferred.await(held);
     yield* world.restart;
     world.comparing.meanwhile = Effect.void;
-    yield* waits(world, "interrupted");
+    const interrupted = yield* waits(world, "interrupted");
+    assert.notProperty(interrupted, "agreed");
+    assert.strictEqual(yield* reasonOf(world.continueSend(interrupted.batchId)), "batch-changed");
     yield* world.apply;
     yield* waits(world, "ready-to-merge");
   }),
@@ -13746,6 +13755,28 @@ scenario("one click: S8 Stop takes back the yes, and the check still ends", (wor
     yield* world.merge;
     assert.strictEqual((yield* world.landed).state._tag, "merged");
     assert.strictEqual(yield* reasonOf(world.stopSend), "batch-not-ready");
+  }),
+);
+
+scenario("one click: a failed save after Stop cannot offer to continue the merge", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    const held = yield* Deferred.make<void>();
+    const goOn = yield* Deferred.make<void>();
+    world.comparing.meanwhile = Effect.andThen(
+      Deferred.succeed(held, undefined),
+      Deferred.await(goOn),
+    );
+    yield* world.sendAll;
+    yield* Deferred.await(held);
+    yield* world.stopSend;
+    const failed = yield* world.failSavesAfter(0);
+    yield* Deferred.succeed(goOn, undefined);
+    yield* failed;
+    const interrupted = yield* waits(world, "interrupted");
+    assert.notProperty(interrupted, "agreed");
+    yield* world.allowSaves;
+    assert.strictEqual(yield* reasonOf(world.continueSend(interrupted.batchId)), "batch-changed");
   }),
 );
 
@@ -14147,6 +14178,50 @@ for (const lose of ["request", "answer"] as const)
       assert.deepEqual(batch.state, { _tag: "interrupted", during: "merging" });
       assert.notProperty(batch, "agreed");
       assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+    }),
+  );
+
+// Continue must not approve a check-only batch, undo Stop, replace another send, forget
+// an uncertain result or merge twice. An interrupted send stays still until that click.
+for (const next of [
+  "clean",
+  "different",
+  "stopped",
+  "replaced",
+  "check only",
+  "restarted",
+] as const)
+  scenario(`one click: Continue after lost contact, ${next}`, (world) =>
+    Effect.gen(function* () {
+      world.change(wider);
+      world.onshape.interfere({ on: isCreateBranch, lose: "request" });
+      yield* next === "check only" ? world.apply : world.sendAll;
+      const old = yield* waits(world, "interrupted");
+      assert.strictEqual(!!old.agreed, next !== "check only");
+      if (next === "different") world.comparing.check = differsAt();
+      if (next === "stopped") yield* world.stopSend;
+      if (next === "restarted") {
+        yield* world.restart;
+        assert.notProperty(yield* waits(world, "interrupted"), "agreed");
+      }
+      if (next === "replaced") {
+        yield* world.discard;
+        world.onshape.interfere({ on: isCreateBranch, lose: "request" });
+        yield* world.sendAll;
+        yield* waits(world, "interrupted");
+      }
+      const resume = world.continueSend(old.batchId);
+      if (next === "clean" || next === "different") {
+        yield* resume;
+        if (next === "different") yield* waits(world, "ready-to-merge", "shape-differs");
+        else {
+          assert.strictEqual((yield* world.rested).state._tag, "merged");
+          assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+        }
+      } else {
+        assert.strictEqual(yield* reasonOf(resume), "batch-changed");
+        assert.isFalse(world.onshape.calls.some(isMerge));
+      }
     }),
   );
 

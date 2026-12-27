@@ -23,9 +23,10 @@ import {
   GitMergeIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useWriteInChat } from "../edit/useAskInChat";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
@@ -867,7 +868,12 @@ function ReadyToMerge(
               asksForLink
             />
           ) : (
-            <MergeButton {...props} canMerge={finished} isAnotherShape={another !== null} />
+            <MergeButton
+              key={batch.checkedBranch}
+              {...props}
+              canMerge={finished}
+              isAnotherShape={another !== null}
+            />
           )}
           <DiscardButton
             batch={batch}
@@ -885,11 +891,17 @@ function ReadyToMerge(
       ) : null}
       <WhyItWaits {...props} />
       {another ? (
-        <ShapeDifference
-          shape={another}
-          unit={unit}
-          isMarked={props.rebuiltModel !== null && props.rebuiltModel !== NO_MODEL}
-        />
+        <>
+          <p>
+            {gt`Everyone who can open this document will see these changes.`}{" "}
+            <T>They will get the shape that Onshape built, which differs from your preview.</T>
+          </p>
+          <ShapeDifference
+            shape={another}
+            unit={unit}
+            isMarked={props.rebuiltModel !== null && props.rebuiltModel !== NO_MODEL}
+          />
+        </>
       ) : null}
       {another && problems.length === 0 ? null : (
         <p>
@@ -948,6 +960,7 @@ function ReadyToMerge(
       ) : (
         <LaterEdits batch={batch} draft={draft} />
       )}
+      {props.leavesCopies ? null : <MergeChanges batch={batch} draft={draft} />}
       {props.notices}
     </Card>
   );
@@ -1048,12 +1061,21 @@ function HowHeld({
 }) {
   const gt = useGT();
   if (held === 0) return <LooseParts count={count} />;
-  if (held < count)
-    return gt`${{ held }} of the ${{ count }} new parts are held together with the part chosen for them, as a group. The others are loose.`;
-  return count === 1 ? (
-    <T>The new part is held together with the part chosen for it, as a group.</T>
-  ) : (
-    <T>Each new part is held together with the part chosen for it, as a group.</T>
+  const words =
+    held < count
+      ? gt`${{ held }} of the ${{ count }} new parts are held together with the part chosen for them, as a group. The others are loose.`
+      : count === 1
+        ? gt`The new part is held together with the part chosen for it, as a group.`
+        : gt`Each new part is held together with the part chosen for it, as a group.`;
+  return (
+    <SharedTooltipTrigger
+      label={gt`Weaver compared all other parts and mates. Onshape does not say whether mates inside modules still work.`}
+      render={
+        <span tabIndex={0} className="cursor-help underline decoration-dotted underline-offset-2">
+          {words}
+        </span>
+      }
+    />
   );
 }
 
@@ -1151,18 +1173,10 @@ function MergeButton(
 ) {
   const { batch, draft, actions, isAnotherShape } = props;
   const gt = useGT();
-  /** The batch as it was when the question was asked, which is what the user answers for. */
-  const [asked, setAsked] = useState(batch);
-  /** Something was saved after the click, which can be known before the draft that has it is here. */
-  const [isOutdated, setOutdated] = useState(false);
-  const [open, setOpen] = useState(false);
-  const { operations, variableChanges = [], partLooks: wanted = [] } = batch.plan;
-  const { missing = [] } = (batch.state._tag === "ready-to-merge" && batch.state.looks) || {};
-  // Those that reach no part are not merged either.
-  const partLooks = wanted.filter(
-    ({ madeBy, nth }) => !missing.some((one) => one.madeBy === madeBy && one.nth === nth),
-  );
-  const count = changeCount({ ...batch.plan, partLooks });
+  const count = changeCount({ ...batch.plan, partLooks: mergedLooks(batch) });
+  // A field saved by this click may be ahead of the draft the panel knows about.
+  const [savedRevision, setSavedRevision] = useState<number | null>(null);
+  const waiting = savedRevision !== null && draft !== null && draft.revision < savedRevision;
   const placed = batch.plan.placed?.count ?? 0;
   // The user has said yes once and reads on this card what others did, so this is the second one.
   const isAnswered =
@@ -1195,65 +1209,71 @@ function MergeButton(
       <Button
         size="xs"
         variant={isAnotherShape ? "outline" : "default"}
-        disabled={!props.canMerge || actions.pending !== null}
-        onClick={(event) => {
-          const ask = (isOutdated: boolean) => {
-            setAsked(batch);
-            setOutdated(isOutdated);
-            setOpen(true);
-          };
-          const goOn = () => (isAnswered ? void actions.merge(batch) : ask(false));
-          if (draft === null || props.openEdits === undefined) return goOn();
-          // A size can still be on its way from the field that this click has left. It is not in what was checked, so
-          // the user hears of it before the merge.
-          void props.openEdits
-            .settle(draft.revision, event.currentTarget.ownerDocument)
-            .then((revision) => {
-              if (revision === null) return;
-              if (revision === draft.revision) goOn();
-              else ask(true);
-            });
+        disabled={waiting || !props.canMerge || actions.pending !== null}
+        onClick={async (event) => {
+          if (draft !== null && props.openEdits !== undefined) {
+            const revision = await props.openEdits.settle(
+              draft.revision,
+              event.currentTarget.ownerDocument,
+            );
+            if (revision === null) return;
+            // The newer size was not in the branch the user reviewed.
+            if (revision !== draft.revision) return setSavedRevision(revision);
+          }
+          void actions.merge(batch);
         }}
       >
         <GitMergeIcon aria-hidden />
         {isAnotherShape ? gt`Merge anyway` : label}
       </Button>
       {props.openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
-      <CadConfirm
-        open={open}
-        onOpenChange={setOpen}
-        title={gt`Merge into your main workspace?`}
-        description={gt`Everyone who can open this document will see these changes.`}
-        warnings={[
-          asked.state._tag === "ready-to-merge" && differs(asked.state.shape) ? (
-            <T>They will get the shape that Onshape built, which differs from your preview.</T>
-          ) : null,
-          batch.mayBeInMain ? <MayBeInMain /> : null,
-          isOutdated || hasNewerChanges(batch, draft) ? <NewerLeftOut /> : null,
-        ]}
-        confirmLabel={label}
-        confirmIcon={GitMergeIcon}
-        variant="default"
-        onConfirm={() => void actions.merge(asked)}
-      >
-        <CadChangeList
-          operations={operations}
-          baseFeatures={draft?.baseFeatures ?? []}
-          values={valueChanges(draft?.variableStudios ?? [], variableChanges)}
-          looks={partLooks}
-        />
-        {batch.plan.placed === undefined ? null : (
-          <p>
-            {gt`${plural(
-              { count: placed },
-              {
-                one: part`${{ count: placed }} new part goes on ${{ robot: batch.plan.placed.assembly }}.`,
-                other: part`${{ count: placed }} new parts go on ${{ robot: batch.plan.placed.assembly }}.`,
-              },
-            )}`}
-          </p>
-        )}
-      </CadConfirm>
+      {waiting && !hasNewerChanges(batch, draft) ? (
+        <p className="text-warning-foreground">
+          <NewerLeftOut />
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function mergedLooks(batch: CadBatch) {
+  const { partLooks: wanted = [] } = batch.plan;
+  const { missing = [] } = (batch.state._tag === "ready-to-merge" && batch.state.looks) || {};
+  // Those that reach no part are not merged either.
+  return wanted.filter(
+    ({ madeBy, nth }) => !missing.some((one) => one.madeBy === madeBy && one.nth === nth),
+  );
+}
+
+function MergeChanges({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) {
+  const gt = useGT();
+  const { operations, variableChanges = [] } = batch.plan;
+  const partLooks = mergedLooks(batch);
+  const placed = batch.plan.placed?.count ?? 0;
+  return (
+    <>
+      {batch.plan.placed === undefined ? null : (
+        <p>
+          {gt`${plural(
+            { count: placed },
+            {
+              one: part`${{ count: placed }} new part goes on ${{ robot: batch.plan.placed.assembly }}.`,
+              other: part`${{ count: placed }} new parts go on ${{ robot: batch.plan.placed.assembly }}.`,
+            },
+          )}`}
+        </p>
+      )}
+      {operations.length + variableChanges.length + partLooks.length > 0 ? (
+        <details>
+          <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">{gt`Changes`}</summary>
+          <CadChangeList
+            operations={operations}
+            baseFeatures={draft?.baseFeatures ?? []}
+            values={valueChanges(draft?.variableStudios ?? [], variableChanges)}
+            looks={partLooks}
+          />
+        </details>
+      ) : null}
     </>
   );
 }
@@ -1272,8 +1292,7 @@ function ResumeButton(props: BatchCardProps & { readonly label: string }) {
           draft.revision,
           event.currentTarget.ownerDocument,
         ) ?? draft.revision);
-        if (revision === batch.plan.draftRevision)
-          void actions.resume(batch.plan.draftRevision, batch.plan.placed);
+        if (revision === batch.plan.draftRevision) void actions.resume(batch);
       }}
     >
       {props.label}
@@ -1333,11 +1352,36 @@ function AfterMergeButtons(props: BatchCardProps) {
       />
     );
   }
+  // A skipped name or color is unsent work. Its only notice must stay until the user sees it.
+  if (batch.state._tag === "merged" && isAllInMain(batch) && !batch.agreed?.missingLooks?.length) {
+    const { alsoChanges, stillFailing, isShapeUnsure } = batch.agreed ?? {};
+    const hasNotes = batch.plan.placed || alsoChanges || stillFailing || isShapeUnsure;
+    return (
+      <ClearSuccess key={batch.batchId} onDismiss={onDismiss} delay={hasNotes ? 8000 : 4000} />
+    );
+  }
   return (
     <Button size="xs" variant="outline" onClick={onDismiss}>
       <T>Done</T>
     </Button>
   );
+}
+
+/** Only once main is verified, the draft is current and every temporary branch is gone. */
+function ClearSuccess({
+  onDismiss,
+  delay,
+}: {
+  readonly onDismiss: () => void;
+  readonly delay: number;
+}) {
+  const dismiss = useEffectEvent(onDismiss);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel the timer if this result leaves the panel
+  useEffect(() => {
+    const timer = window.setTimeout(() => dismiss(), delay);
+    return () => window.clearTimeout(timer);
+  }, [delay]);
+  return null;
 }
 
 const CannotContinue = (props: Pick<BatchCardProps, "batch" | "draft" | "robot">) =>
@@ -2154,7 +2198,10 @@ export function CadBatchCard(props: BatchCardProps) {
           batch={batch}
           buttons={
             <>
-              <ResumeButton {...props} label={gt`Check and continue`} />
+              <ResumeButton
+                {...props}
+                label={batch.agreed ? gt`Continue and merge if clean` : gt`Check and continue`}
+              />
               <DiscardButton
                 batch={batch}
                 actions={actions}

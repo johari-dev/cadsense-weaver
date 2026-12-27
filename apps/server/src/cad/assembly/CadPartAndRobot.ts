@@ -1,5 +1,6 @@
 import {
   type CadError,
+  type OnshapeElementId,
   type CadLocalError,
   type CadPartStudioRef,
   type CadImportInput,
@@ -323,14 +324,42 @@ const make = Effect.gen(function* () {
         return Effect.fail(now.stoppedBy ?? new CadRequestError({ reason: "no-model" }));
       }),
     );
+  /** Only on opening, never on a sync. Start with the tabs with the most distinct pieces. */
+  const preparePicks = Effect.fnUntraced(function* (threadId: ThreadId, revision: number) {
+    const { assembly, revision: now } = yield* assemblies.read({ threadId });
+    if (revision !== now) return;
+    const { ref, sources } = assembly;
+    const tabs = new Set<OnshapeElementId>();
+    for (const index of CadAssemblies.orderOf(assembly)) {
+      const source = sources[index]!;
+      if (
+        source.versionId !== null ||
+        source.documentId !== ref.documentId ||
+        source.microversionId !== ref.microversionId
+      )
+        continue;
+      tabs.add(source.elementId);
+      if (tabs.size === 3) break;
+    }
+    yield* mirror.preparePicks(Array.from(tabs, (elementId) => ({ ...ref, elementId })));
+  });
+
   const openRobot = (input: CadOpenAssemblyInput): Effect.Effect<void, CadError> =>
     Effect.suspend(() => {
       let own: number | null = null;
       const open = unlessTaken(
         andThenRefresh((one: CadOpenAssemblyInput) =>
-          assemblies.open(one, (revision) => {
-            own = revision;
-          }),
+          assemblies
+            .open(one, (revision) => {
+              own = revision;
+            })
+            .pipe(
+              Effect.tap(() =>
+                own === null
+                  ? Effect.void
+                  : preparePicks(one.threadId, own).pipe(Effect.ignore, Effect.forkIn(scope)),
+              ),
+            ),
         ),
       )(input);
       if (input.untilShown !== true) return open;
@@ -353,7 +382,10 @@ const make = Effect.gen(function* () {
   ) {
     const read = ({ onlyOver, ...input }: CadImportInput) =>
       Effect.asVoid(
-        mirror.importPartStudio(input, onlyOver && { revision: onlyOver.draft, during }),
+        mirror.importPartStudio(
+          input,
+          onlyOver && { revision: onlyOver.draft, during, picked: true },
+        ),
       );
     yield* unlessTaken(andThenRefresh(read))(input);
   });

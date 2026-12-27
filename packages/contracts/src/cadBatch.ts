@@ -543,7 +543,8 @@ export const CadBatch = Schema.Struct({
   mayBeInMain: Schema.optionalKey(Schema.Literal(true)),
   /**
    * The click that sent it was also the yes to its merge: once the check finds nothing to decide, it goes on by
-   * itself. Absent when the user has to look, for whatever reason. A merged batch keeps it.
+   * itself. An interrupted check waits for an explicit Continue. A decision or Stop ends the agreement.
+   * A merged batch keeps it.
    */
   agreed: Schema.optionalKey(
     Schema.Struct({
