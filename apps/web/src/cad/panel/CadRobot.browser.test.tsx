@@ -560,11 +560,12 @@ it("P1.14 the tab picture stays through browser loading and leaves with the wait
   await expect.element(image).not.toBeInTheDocument();
 
   const another = robot({ isLoading: true, robot: null });
-  await act(() =>
-    app.cad.set({ assembly: { ...another, thumbnail: "data:image/png;base64,AA==" } }),
-  );
+  const invalid = "data:image/png;base64,AA==";
+  await act(() => app.cad.set({ assembly: { ...another, thumbnail: invalid } }));
   await expect.element(button("Cancel")).toBeVisible();
-  await expect.element(image).not.toBeVisible();
+  const broken = page.getByAltText("Practice robot");
+  await expect.element(broken).toHaveAttribute("src", invalid);
+  await expect.element(broken).not.toBeVisible();
 });
 
 it("P1.1 a robot that was here before opens without that wait", async () => {
