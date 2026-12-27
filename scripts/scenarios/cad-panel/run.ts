@@ -193,22 +193,13 @@ const openCadPanel = async () => {
   await running.page.getByRole("button", { name: "Toggle right panel" }).click();
   await running.page.getByRole("button", { name: /^CAD/ }).click();
 };
-/**
- * For after a crash, which can lose what the app wrote last: the panel may be closed, open on the choice of
- * what to show, or there. It can come a moment after its thread, also by itself for what an agent made. A
- * click in that moment closes it again, so this looks until it is there.
- */
-const bringBackCadPanel = async () => {
-  const toggle = running.page.getByRole("button", { name: "Toggle right panel" });
-  const choice = running.page.getByLabel("Open a surface").getByRole("button", { name: /^CAD/ });
-  // What it is about to click can be gone by then. The next look says so.
-  const click = (one: Locator) => one.click({ timeout: 1_000 }).catch(() => undefined);
-  await until("the CAD panel to be there", async () => {
-    if (await panel().isVisible()) return true;
-    if (await choice.isVisible()) await click(choice);
-    else if ((await toggle.getAttribute("aria-pressed")) !== "true") await click(toggle);
-    return false;
-  });
+/** No navigation or clicks to recover the chat or its CAD, even after an interrupted send. */
+const restartInPlace = async (stop: "quit" | "kill") => {
+  const before = await running.page.evaluate(() => location.hash);
+  await running[stop]();
+  running = await start();
+  await panel().waitFor({ timeout: STARTUP_MS });
+  check("Same chat after restart", await running.page.evaluate(() => location.hash), before);
 };
 /** What a chapter that ended early may have left in a document it shares. */
 const removeBranches = (document: typeof onshape.fake) => {
@@ -407,6 +398,15 @@ const bracketOnScreen = async (page: Page) => {
 const widthOnScreen = async (page: Page) => {
   const { canvas, left, right } = await bracketOnScreen(page);
   return Math.round(((right - left) / canvas.height) * 100);
+};
+/** Leave room for a larger version so the viewer can keep the same scale. */
+const zoomOut = async (page: Page) => {
+  const fitted = await widthOnScreen(page);
+  const { x, y } = await boreOnScreen();
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, 240);
+  await until("a smaller bracket", async () => (await widthOnScreen(page)) < fitted - 3);
+  return { fitted, zoomed: await widthOnScreen(page) };
 };
 /** A size as the saved draft has it. */
 const draftValue = async (page: Page, feature: keyof typeof Onshape.FEATURES) => {
@@ -610,6 +610,12 @@ chapter("A part before the first message", async () => {
     await seesLiveModel(page);
     await row().getByText("Bracket").first().waitFor();
     return [check("It is no thread yet", await isDraft(page), true)];
+  });
+  await step("A restart returns to the part before the first message", async () => {
+    await restartInPlace("kill");
+    await button("14 features").waitFor();
+    await seesLiveModel(running.page);
+    await signInAgain(running.page);
   });
   await step("Another chat, and back: the part is still there", async (page) => {
     await showThread("Beside the empty chat");
@@ -1371,7 +1377,13 @@ chapter("Every write sent twice: make the branch", async () => {
 });
 
 chapter("A restart during a send", async () => {
-  await step("Open the bracket", () => openBracket("Restart"));
+  let zoomed = 0;
+  await step("Open the bracket and zoom out", async (page) => {
+    await openBracket("Restart");
+    const view = await zoomOut(page);
+    zoomed = view.zoomed;
+    return [`Fitted: ${view.fitted}%, zoomed out: ${zoomed}% of the view height`];
+  });
   await step("The app dies while a change is on its way", async () => {
     await draftSize("width", "85 mm");
     let isOnItsWay = false;
@@ -1379,18 +1391,22 @@ chapter("A restart during a send", async () => {
     onshape.fake.interfere({ on: isUpdate, before: Effect.andThen(arrive, Effect.never) });
     await sendDraft();
     await until("the change to arrive", () => isOnItsWay);
-    await running.kill();
-    running = await start();
-    await running.page.getByText("Restart").first().waitFor({ timeout: STARTUP_MS });
-    await showThread("Restart");
-    await bringBackCadPanel();
+    await restartInPlace("kill");
     await card("Lost contact while sending").waitFor();
     return rememberCutOffBranch();
   });
   await step("The local copy and its model are still there", async (page) => {
     await button("14 features").getByText("14", { exact: true }).waitFor();
     await seesLiveModel(page);
-    return [check("The draft's width", await draftValue(page, "width"), 85)];
+    const restored = await widthOnScreen(page);
+    return [
+      check("The draft's width", await draftValue(page, "width"), 85),
+      check(
+        `Zoom after restart (${restored}%, expected ${zoomed}%)`,
+        Math.abs(restored - zoomed) <= 1,
+        true,
+      ),
+    ];
   });
   await step("The change never arrived, so going on finishes the same branch", async (page) => {
     await signInAgain(page);
@@ -1718,7 +1734,7 @@ chapter("Milestones", async () => {
     await sendMessage("Build written-bracket.json");
     await button(`${NEW_FEATURES} features`).waitFor();
     await seesLocalShape(page);
-    widths.plate = await widthOnScreen(page);
+    widths.plate = (await zoomOut(page)).zoomed;
     await agentSaid(page, "The bracket is built on this computer");
   });
   await step("The user saves a milestone", async () => {
@@ -1796,11 +1812,7 @@ chapter("Milestones", async () => {
     ];
   });
   await step("They are all there after a restart", async () => {
-    await running.kill();
-    running = await start();
-    await running.page.getByText("Milestones").first().waitFor({ timeout: STARTUP_MS });
-    await showThread("Milestones");
-    await bringBackCadPanel();
+    await restartInPlace("quit");
     await seesLocalShape(running.page);
     const now = await widthOnScreen(running.page);
     await button("Wider, a milestone").click();
@@ -1809,6 +1821,7 @@ chapter("Milestones", async () => {
     const wider = await seesMilestone(running.page, "Wider");
     return [
       check("Milestones", await milestones(), all),
+      check("Zoom after closing the window", Math.abs(now - widths.plate) <= 1, true),
       check("On screen it is wider than now", wider > now + 2, true),
       check("As wide as the agent made it", await widthOfMilestone(running.page, "Wider"), 100),
       check("Asked of Onshape so far", onshape.asked() - calls, 0),
@@ -1973,11 +1986,7 @@ chapter("A part from nothing", async () => {
     ];
   });
   await step("It is all there after a restart", async () => {
-    await running.kill();
-    running = await start();
-    await running.page.getByText("From nothing").first().waitFor({ timeout: STARTUP_MS });
-    await showThread("From nothing");
-    await bringBackCadPanel();
+    await restartInPlace("kill");
     await button(`${NEW_FEATURES} features`).waitFor();
     await seesLocalShape(running.page);
     await startSending(running.page);
@@ -2301,13 +2310,43 @@ chapter("The whole robot", async () => {
     await loading().waitFor();
   };
   const arrived = async () => Number(await loading().getAttribute("aria-valuenow"));
-  await step("While an assembly is being read, nothing of it can be seen or used", async (page) => {
+  const thumbnail = () => panel().getByRole("img", { name: "Practice robot", exact: true });
+  const tab = new URL(Onshape.ROBOT_LINK).pathname.replace("/documents/", "/thumbnails/d/");
+  const thumbnailPath = `${tab}/s/300x300`;
+  await step("While the robot loads, only its thumbnail is shown", async (page) => {
     robot.slowDown(700);
     robot.withhold("Cross tube");
     robot.slowEdges(true);
     await openThread("Practice robot");
     await openCadPanel();
-    await open();
+    // A top view of the practice chassis. The next opening has no thumbnail.
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 300;
+      const ctx = canvas.getContext("2d")!;
+      ctx.lineWidth = 16;
+      ctx.strokeStyle = "#6384a3";
+      ctx.strokeRect(45, 32, 210, 236);
+      ctx.fillStyle = "#808890";
+      for (const x of [41, 235]) {
+        for (const y of [46, 128, 210]) ctx.fillRect(x, y, 24, 44);
+      }
+      return canvas.toDataURL().split(",")[1]!;
+    });
+    onshape.site.replies.set(thumbnailPath, (request, response) => {
+      response.writeHead(200, {
+        "content-type": "image/png",
+        "x-api-version": "v17",
+        "set-cookie": onshape.site.cookiesFor(request),
+      });
+      response.end(Buffer.from(png, "base64"));
+    });
+    try {
+      await open();
+      await thumbnail().waitFor();
+    } finally {
+      onshape.site.replies.delete(thumbnailPath);
+    }
     await until("a few of its parts", async () => (await arrived()) >= 4);
     await sees("Opening Practice robot");
     await seesNoModel(page);
@@ -2320,10 +2359,29 @@ chapter("The whole robot", async () => {
     await panel().getByLabel("Onshape link").waitFor();
     const reads = () => onshape.reads.filter((one) => one === "gltf").length;
     const from = reads();
-    await open();
+    // An ordinary refusal is local to the picture. An account limit or firewall block still stops all reads.
+    let refused = false;
+    onshape.site.replies.set(thumbnailPath, (request, response) => {
+      refused = true;
+      onshape.site.json(
+        response,
+        403,
+        { message: "No access" },
+        {
+          "set-cookie": onshape.site.cookiesFor(request),
+        },
+      );
+    });
+    try {
+      await open();
+      await until("a refused thumbnail", () => refused);
+    } finally {
+      onshape.site.replies.delete(thumbnailPath);
+    }
     await until("what was here before", async () => (await arrived()) >= before);
     // Only those that it goes on with. Reading the others again would come before them.
     check("Reads of what was here", Math.max(0, reads() - from - 4), 0);
+    check("Old thumbnail", await thumbnail().count(), 0);
     await seesNoModel(page);
     return [`${before} kinds were here before`];
   });
@@ -2477,24 +2535,24 @@ chapter("The whole robot", async () => {
     return [check("Calls to Onshape since", onshape.asked() - before, 0)];
   });
   await step("It can be changed as ever", () => draftSize("width", "90 mm"));
-  await step("Back at the robot, another part would drop that change, so Weaver asks", async () => {
+  await step("Switching to the battery keeps the bracket change", async () => {
     await button("Back to Practice robot").click();
     await parts().getByRole("searchbox").fill("battery");
     await row("Battery").click();
-    await button("Open part").click();
-    await dialog().getByText("Open Battery and drop your changes?").waitFor();
+    await button("Back to Battery").waitFor();
+    await panel().getByRole("img", { name: "1 change, Bracket", exact: true }).waitFor();
+    return [check("Drop changes questions", await dialog().count(), 0)];
   });
-  await step("The change is still there", async (page) => {
-    await confirm("Cancel");
-    await button("Back to Bracket").click();
-    await button("1 change").waitFor();
-    await seesLiveModel(page);
-    await button("Back to Practice robot").click();
-    await seesLiveModel(page);
+  await step("Chat sees the retained bracket edit without leaving the battery", async (page) => {
+    await sendMessage("What width is the bracket now?");
+    await agentSaid(page, /^Bracket width: .*90 mm/);
+    await button("Back to Battery").waitFor();
   });
   await step("Its sizes can be changed right in the assembly", async (page) => {
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
+    await button("Back to Bracket").waitFor();
+    await untilDraft("width", 90);
     await button("Variables", sizes()).click();
     const field = sizes().getByLabel("#width Value");
     await field.fill("94 mm");
@@ -2508,6 +2566,7 @@ chapter("The whole robot", async () => {
   await step("Asking about a part puts it in the chat box", async () => {
     await parts().getByRole("searchbox").fill("arm plate");
     await row("Arm plate <2>").click();
+    await button("Back to Arm plate").waitFor();
     await button("Ask about this").click();
     await running.page.getByTestId("composer-editor").getByText("Arm plate <2>").waitFor();
   });

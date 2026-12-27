@@ -274,6 +274,7 @@ export interface CadWorld {
   /** The robot, and what it is made of. A list of an older revision than the status is given out only later. */
   readonly assembly: {
     readonly status: CadAssemblyStatus;
+    readonly thumbnail?: string;
     /** Null when they cannot be read. */
     readonly pieces: { readonly revision: number; readonly assembly: CadAssembly } | null;
   } | null;
@@ -489,6 +490,12 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     ),
     answerRpc(CAD_WS_METHODS.subscribeAssembly, ({ threadId }: CadThreadInput) =>
       pick((state) => (isIn(threadId, state) ? (state.assembly?.status ?? null) : null)),
+    ),
+    answerRpc(CAD_WS_METHODS.readAssemblyThumbnail, ({ revision }: { revision: number }) =>
+      Effect.sync(() => {
+        const { assembly } = SubscriptionRef.getUnsafe(world);
+        return assembly?.status.revision === revision ? (assembly.thumbnail ?? null) : null;
+      }),
     ),
     answerRpc(CAD_WS_METHODS.readAssembly, () =>
       // Late, as long as the list a test gives is older than the status.

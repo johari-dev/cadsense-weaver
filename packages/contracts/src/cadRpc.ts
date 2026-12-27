@@ -73,6 +73,7 @@ export const CAD_WS_METHODS = {
   syncAssembly: "cad.syncAssembly",
   cancelAssembly: "cad.cancelAssembly",
   readAssembly: "cad.readAssembly",
+  readAssemblyThumbnail: "cad.readAssemblyThumbnail",
   readAssemblyModel: "cad.readAssemblyModel",
   subscribeAssembly: "cad.subscribeAssembly",
   subscribeDrive: "cad.subscribeDrive",
@@ -304,8 +305,8 @@ export const CadImportInput = Schema.Struct({
   ...discardFields,
   /**
    * For a part that the user has only clicked in the assembly: what they saw then. Refused with `draft-changed`
-   * unless `draft` is the revision of the open part, null for none, with `draft-has-edits` where there is work, and
-   * with `places-changed` when other parts are placed. Returns once the features are here, and the shape follows.
+   * unless `draft` is the revision of the open part, null for none. Keeps other tabs of the same workspace.
+   * Refused with `draft-has-edits` if work would be lost, or `places-changed` when placement changed. Returns once the features are here, and the shape follows.
    */
   onlyOver: Schema.optionalKey(
     Schema.Struct({
@@ -402,6 +403,8 @@ export const CadUpdateDraftInput = Schema.Struct({
   ...CadThreadInput.fields,
   revision: NonNegativeInt,
   operations: Schema.Array(CadOperation),
+  /** One document history step, by itself. undo-part takes the selected tab's last edit. */
+  step: Schema.optionalKey(Schema.Literals(["undo", "redo", "undo-part"])),
   /** Every changed value the draft has afterwards. Without it they stay as they are. */
   variableChanges: Schema.optionalKey(Schema.Array(CadVariableChange)),
   /** The same for the names and colors of parts. */
@@ -791,6 +794,13 @@ const CadReadAssemblyRpc = Rpc.make(CAD_WS_METHODS.readAssembly, {
   error: localError,
 });
 
+/** The small tab picture while opening, if Onshape has one. Never sent with progress updates. */
+const CadReadAssemblyThumbnailRpc = Rpc.make(CAD_WS_METHODS.readAssemblyThumbnail, {
+  payload: Schema.Struct({ ...CadThreadInput.fields, revision: NonNegativeInt }),
+  success: Schema.NullOr(Schema.String.check(Schema.isPattern(/^data:image\/(png|jpeg);base64,/))),
+  error: localError,
+});
+
 /** `CadAssemblyStatus.robot`, to draw, or `no-model`. Its parts are named by the ids of the pieces. */
 const CadReadAssemblyModelRpc = Rpc.make(CAD_WS_METHODS.readAssemblyModel, {
   payload: CadThreadInput,
@@ -904,6 +914,7 @@ export const CadAssemblyRpcGroup = RpcGroup.make(
   CadSyncAssemblyRpc,
   CadCancelAssemblyRpc,
   CadReadAssemblyRpc,
+  CadReadAssemblyThumbnailRpc,
   CadReadAssemblyModelRpc,
   CadSubscribeAssemblyRpc,
   CadSubscribeDriveRpc,

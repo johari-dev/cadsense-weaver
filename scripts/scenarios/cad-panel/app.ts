@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 
 import { CommandId, type DesktopBridge, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { chromium, type Page } from "playwright-core";
 
@@ -122,6 +123,8 @@ const devToolsAddress = (child: NodeChildProcess.ChildProcess, log: string) =>
 
 export interface RunningApp {
   readonly page: Page;
+  /** Lets the desktop app shut down its server and save the window. */
+  readonly quit: () => Promise<void>;
   /** Ends the app and its server at once, as a power cut would. */
   readonly kill: () => Promise<void>;
 }
@@ -200,7 +203,14 @@ export const launch = async (input: {
     const context = browser.contexts()[0]!;
     const page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: 60_000 }));
     await page.evaluate(() => window.resizeTo(1440, 900));
-    return { page, kill };
+    const quit = async () => {
+      await page.close({ runBeforeUnload: true });
+      // On a Mac, closing the last window leaves the app running.
+      if (HostProcess.Platform.defaultValue() === "darwin") child.kill("SIGTERM");
+      await runPromise(Effect.promise(() => exited).pipe(Effect.timeout("15 seconds")));
+      process.off("exit", killTree);
+    };
+    return { page, quit, kill };
   } catch (error) {
     await kill();
     throw error;

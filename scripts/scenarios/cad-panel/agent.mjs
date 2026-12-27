@@ -222,6 +222,9 @@ const runTurn = async (threadId, turnId, input) => {
       const left = where.find((line) => line.includes("box X -"));
       if (!left || where.length !== 2) throw new Error("Missing plate positions");
       await say("Both plates share one design. Should I change both?");
+    } else if (prompt === "What width is the bracket now?") {
+      const { features } = await use("cad_read", { part: "Bracket", search: "#width" });
+      await say(`Bracket width: ${features.join(" ")}`);
     } else if (prompt === "Make the bracket 16 mm thick") {
       const { revision, features } = await use("cad_read", { part: "Bracket", search: "#thk" });
       const featureId = /F\w+_\d/.exec(features.join("\n"))?.[0];

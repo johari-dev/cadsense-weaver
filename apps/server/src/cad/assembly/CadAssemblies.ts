@@ -170,6 +170,10 @@ export class CadAssemblies extends Context.Service<
     readonly expectShape: (
       input: CadThreadInput & { readonly tab: CadPartStudioRef; readonly modelId: string },
     ) => Effect.Effect<void, CadLocalError>;
+    /** Optional, shared by everyone watching this first load. */
+    readonly readThumbnail: (
+      input: CadThreadInput & { readonly revision: number },
+    ) => Effect.Effect<string | null, CadLocalError>;
     /** The file of `CadAssemblyStatus.robot`. Fails with `no-model` when that is null. */
     readonly readModel: (
       input: CadThreadInput,
@@ -257,6 +261,7 @@ class Reading extends Data.Class<{
 interface Opened {
   saved: Saved | null;
   openingId: string | undefined;
+  thumbnail: Effect.Effect<string | null> | null;
   extra: ExtraPieces;
   readonly drawing: Semaphore.Semaphore;
   /** What the file on disk was put together from, null when that is not known. */
@@ -361,6 +366,7 @@ const make = Effect.gen(function* () {
       const opened: Opened = {
         saved,
         openingId: undefined,
+        thumbnail: null,
         extra: NO_EXTRA,
         drawing: yield* Semaphore.make(1),
         drawn: null,
@@ -766,6 +772,45 @@ const make = Effect.gen(function* () {
     yield* draw(threadId, opened);
   });
 
+  // Only a panel asks for this. Keep a single read alive across remounts, independent of the model.
+  const thumbnailFor = Effect.fnUntraced(function* (
+    accountId: OnshapeUserId,
+    { documentId, workspaceId, elementId }: CadAssembly["ref"],
+  ) {
+    const picture = bridge
+      .call({
+        route: "read",
+        method: "GET",
+        accountId,
+        path: `/thumbnails/d/${documentId}/w/${workspaceId}/e/${elementId}/s/300x300`,
+        query: { skipDefaultImage: "true", rejectEmpty: "true" },
+        accept: "image/*",
+      })
+      .pipe(
+        Effect.timeout("5 seconds"),
+        Effect.map(({ status, bytes }) => {
+          if (status !== 200 || !bytes) return null;
+          const data = Buffer.from(bytes).toString("base64");
+          if (data.startsWith("iVBORw0KGgo")) return `data:image/png;base64,${data}`;
+          if (data.startsWith("/9j/")) return `data:image/jpeg;base64,${data}`;
+          return null;
+        }),
+        Effect.orElseSucceed(() => null),
+      );
+    const once = yield* Effect.cached(Effect.forkIn(picture, scope));
+    return Effect.flatMap(once, Fiber.join);
+  });
+
+  const readThumbnail: CadAssemblies["Service"]["readThumbnail"] = Effect.fn(
+    "CadAssemblies.readThumbnail",
+  )(function* ({ threadId, revision }) {
+    const opened = yield* find(threadId);
+    const { thumbnail, saved } = opened;
+    if (!thumbnail || saved?.revision !== revision || saved.robot !== null) return null;
+    const picture = yield* thumbnail;
+    return opened.thumbnail === thumbnail && opened.saved?.robot === null ? picture : null;
+  });
+
   const start = Effect.fn("CadAssemblies.start")(function* (
     input: CadOpenAssemblyInput,
     onSaved?: (revision: number) => void,
@@ -822,6 +867,7 @@ const make = Effect.gen(function* () {
     const next = Object.assign(opened, {
       saved,
       openingId,
+      thumbnail: robot === null ? yield* thumbnailFor(accountId, assembly.ref) : null,
       isLoading: true,
       extra: isSamePlace ? opened.extra : NO_EXTRA,
     });
@@ -852,6 +898,7 @@ const make = Effect.gen(function* () {
       Effect.ensuring(
         Effect.suspend(() => {
           opened.isLoading = false;
+          opened.thumbnail = null;
           return announce(threadId);
         }),
       ),
@@ -1089,6 +1136,7 @@ const make = Effect.gen(function* () {
     shapeOf,
     loadShape,
     expectShape,
+    readThumbnail,
     readModel,
     status,
   });

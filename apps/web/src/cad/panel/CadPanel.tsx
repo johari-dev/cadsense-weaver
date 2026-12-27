@@ -1493,6 +1493,7 @@ function DraftControls(props: {
           )}
         >
           <CadChangeList
+            otherParts={draft.otherParts}
             operations={draft.operations}
             baseFeatures={draft.baseFeatures}
             values={valueChanges(draft.variableStudios, draft.variableChanges)}

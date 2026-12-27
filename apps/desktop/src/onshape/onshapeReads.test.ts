@@ -51,3 +51,19 @@ it("reads an assembly and its mates at a pinned microversion", () => {
     expect(isServerRead({ ...read, path: other })).toBe(false);
   }
 });
+
+// A tab preview must not grant reads of other sizes, documents, or versions.
+it("reads just the small workspace tab thumbnail", () => {
+  const id = "d".repeat(24);
+  const path = `/thumbnails/d/${id}/w/${id}/e/${id}/s/300x300`;
+  const read = { route: "read", method: "GET", path, accept: "image/*" } as const;
+  expect(isServerRead(read)).toBe(true);
+  for (const other of [
+    path.replace("300x300", "3000x3000"),
+    path.replace("/w/", "/m/"),
+    path.replace(`/e/${id}`, ""),
+    path.replace(id, "other"),
+  ]) {
+    expect(isServerRead({ ...read, path: other })).toBe(false);
+  }
+});

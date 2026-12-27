@@ -1409,10 +1409,11 @@ scenario(
       assert.deepEqual(yield* world.heel, NEW);
       yield* world.edit(95);
       const draft = yield* world.draft;
-      assert.deepInclude(yield* Effect.flip(pick(world, ARM, draft.revision)), {
-        reason: "draft-has-edits",
-      });
-      assert.deepEqual(yield* world.draft, draft);
+      yield* pick(world, ARM, draft.revision);
+      onshape.calls.length = 0;
+      yield* pick(world, PLATE, (yield* world.draft).revision);
+      assert.deepEqual((yield* world.draft).workingFeatures, draft.workingFeatures);
+      assert.notInclude(world.askedOf(PLATE), "features");
     }),
 );
 
@@ -1435,6 +1436,35 @@ scenario("a named edit cannot reopen a cached part after main moved", (world) =>
     );
     assert.deepInclude(yield* Effect.flip(reopen), { reason: "main-keeps-changing" });
     assert.deepEqual(yield* world.draft, arm);
+  }),
+);
+
+// A retained tab may match the inspection while main no longer does, or vice versa.
+// Neither refusal may replace the selected arm. A normal click still opens the local edit offline.
+scenario("only a named pick checks a retained tab against both main and the inspection", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* world.openRobot;
+    yield* pick(world, PLATE, null);
+    yield* world.edit(95);
+    const plate = yield* world.draft;
+    const inspected = OnshapeMicroversionId.make(onshape.now);
+    yield* pick(world, ARM, plate.revision);
+    const arm = yield* world.draft;
+    onshape.save(PLATE);
+    for (const version of [inspected, OnshapeMicroversionId.make(onshape.now)]) {
+      const reopen = together.openPart(
+        { threadId, url: linkTo(PLATE), onlyOver: { draft: arm.revision, placing: SEEN } },
+        undefined,
+        version,
+      );
+      assert.deepInclude(yield* Effect.flip(reopen), { reason: "main-keeps-changing" });
+      assert.deepEqual(yield* world.draft, arm);
+    }
+    onshape.calls.length = 0;
+    yield* pick(world, PLATE, arm.revision);
+    assert.isFalse(onshape.calls.some(({ path }) => path.endsWith("/currentmicroversion")));
+    assert.deepEqual((yield* world.draft).workingFeatures, plate.workingFeatures);
   }),
 );
 
@@ -1502,15 +1532,12 @@ scenario("E2 a part that was only clicked takes no place that nobody has seen", 
     assert.strictEqual(yield* isOpen, PLATE);
     yield* world.edit(95);
     const edited = yield* world.draft;
-    const refused = yield* Effect.flip(click(ARM, edited.revision));
-    assert.deepInclude(refused, { reason: "draft-has-edits" });
-    // Steps to undo are work too.
-    yield* world.edit(110);
-    const undone = yield* world.draft;
-    assert.deepInclude(yield* Effect.flip(click(ARM, undone.revision)), {
-      reason: "draft-has-edits",
-    });
-    assert.deepEqual(yield* world.draft, undone);
+    yield* click(ARM, edited.revision);
+    const arm = yield* world.draft;
+    assert.strictEqual(yield* isOpen, ARM);
+    yield* click(PLATE, arm.revision);
+    assert.deepEqual((yield* world.draft).workingFeatures, edited.workingFeatures);
+    assert.isTrue((yield* world.draft).documentHistory?.undo);
   }),
 );
 

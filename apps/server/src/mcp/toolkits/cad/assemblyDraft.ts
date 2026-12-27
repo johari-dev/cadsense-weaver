@@ -217,7 +217,7 @@ const resolvePart = (assembly: CadAssembly, written: string) => {
   };
 };
 
-/** Inspect a named part at the assembly's saved version. No draft is opened or replaced by a read. */
+/** Prefer unsent edits over the assembly's saved version. A read never changes the selection. */
 export const inspectPart = Effect.fn("inspectPart")(function* (threadId: ThreadId, part: string) {
   const { assembly, draft, revisionKey } = yield* view(threadId);
   const target = resolvePart(assembly, part);
@@ -225,6 +225,16 @@ export const inspectPart = Effect.fn("inspectPart")(function* (threadId: ThreadI
   const { elementId, about, key } = target;
   if (sameDocument(draft, assembly) && draft?.manifest?.source.elementId === elementId)
     return { draft, about, revision: `${revisionKey}-${key}` } as const;
+  if (
+    sameDocument(draft, assembly) &&
+    draft?.otherParts?.some((p) => p.source.elementId === elementId)
+  ) {
+    const mirror = yield* CadMirror.CadMirror;
+    const tabs = yield* mirror.readDocument({ threadId }).pipe(Effect.mapError(failure));
+    const retained = tabs.find((tab) => tab.manifest?.source.elementId === elementId);
+    if (!retained || retained.revision !== draft.revision) return yield* invalid(changed);
+    return { draft: retained, about, revision: `${revisionKey}-${key}` } as const;
+  }
   const bridge = yield* OnshapeBridge.OnshapeBridge;
   const account = yield* OnshapeBridge.signedInAccount(bridge).pipe(Effect.mapError(failure));
   const reads = PartStudioReads.make(bridge, { ...assembly.ref, elementId }, account);
