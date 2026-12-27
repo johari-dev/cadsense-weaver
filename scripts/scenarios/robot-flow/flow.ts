@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import type { Page } from "playwright-core";
 import { ThreadId } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
+import type { CadCamera } from "../../../apps/web/src/cad/viewer/cadViewerTypes.ts";
 import { projectPoint } from "../../../apps/web/src/cad/viewer/cadCamera.ts";
 import { watchViewer } from "./viewer.ts";
 import { ask } from "../cad-panel/app.ts";
@@ -73,7 +74,8 @@ export async function playRobot(input: Input) {
   let positions = 0;
   let targetHeight: "raised" | "base" | null = null;
   let reached = false;
-  let camera = "";
+  let camera: CadCamera | undefined;
+  const ticks = new Set<number>();
   let orbiting = false;
   let settled = 0;
   let fitting = false;
@@ -103,7 +105,7 @@ export async function playRobot(input: Input) {
           return at && at.x >= 0 && at.y >= 0 && at.x <= frame.width && at.y <= frame.height;
         });
         parts = frame.parts;
-        if (!watching) camera = JSON.stringify(frame.camera);
+        if (!watching) camera = frame.camera;
         else {
           if (parts < positions) problems.add("The assembly was replaced by a part or lost pieces");
           const matches =
@@ -114,14 +116,22 @@ export async function playRobot(input: Input) {
             fitting = targetHeight === "raised";
           }
           if (reached && !matches) problems.add("The previous shape returned");
-          if (fitting || orbiting) camera = JSON.stringify(frame.camera);
-          else if (JSON.stringify(frame.camera) !== camera)
+          if (
+            !orbiting &&
+            (frame.camera.azimuth !== camera?.azimuth ||
+              frame.camera.elevation !== camera.elevation)
+          )
+            problems.add("The assembly lost its orientation");
+          if (fitting || orbiting) camera = frame.camera;
+          else if (JSON.stringify(frame.camera) !== JSON.stringify(camera))
             problems.add("Camera changed during the edit");
         }
       }
       if (frame.event === "screen") {
         live = frame.live && frame.assembly;
         last = frame.status;
+        const seconds = /Sending to Onshape, (\d+) s/.exec(last);
+        if (seconds) ticks.add(Number(seconds[1]));
         picked = frame.picked;
         selected = frame.selected;
         if (!watching) return;
@@ -184,7 +194,7 @@ export async function playRobot(input: Input) {
       await page.mouse.down({ button: "right" });
       await page.mouse.move(x + 32, y - 4, { steps: 2 });
       await page.mouse.up({ button: "right" });
-      await wait("the orbit", () => camera !== prior && settled > rest, 20);
+      await wait("the orbit", () => camera?.azimuth !== prior?.azimuth && settled > rest, 20);
       orbiting = false;
       await shot("orbit");
       if (!(await list.isVisible())) await count.click();
@@ -271,9 +281,20 @@ export async function playRobot(input: Input) {
       if (read().value !== was || read().merges !== turn - 1)
         throw new Error("Main changed before Send");
       await input.recordedFrame();
+      ticks.clear();
       trace(name("Send"), { part });
       await send.click();
-      // Until the panel acknowledges Send, typing can cancel the pending field save.
+      const clicked = time();
+      trace(name("clicked"));
+      if (first) {
+        // Begin chatting while Send can still be settling the last field.
+        await composer.focus();
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, clicked + 100 - time())));
+        trace("first-key", { sinceClick: time() - clicked });
+        await page.keyboard.type(input.question);
+        await composer.press("Enter");
+        trace("follow-up");
+      }
       await wait(
         "Send to start",
         async () => {
@@ -283,16 +304,11 @@ export async function playRobot(input: Input) {
         30,
       );
       trace(name("sending"));
-      if (first) {
-        await composer.focus();
-        await page.keyboard.type(input.question);
-        await composer.press("Enter");
-        trace("follow-up");
-      }
       await wait("the merge", () => read().merges >= turn);
       await shot(name("merge"));
       await result.waitFor({ timeout: 120_000 });
-      trace(name("result"));
+      trace(name("result"), { seconds: [...ticks] });
+      if (ticks.size < 2) problems.add("The send timer did not advance");
       if (first) {
         await result.click();
         await wait(
