@@ -285,7 +285,8 @@ const connect = Effect.fn("connect")(function* (
                           index: 1,
                           radius: 0.005,
                           at: [place[12]!, 0, 0],
-                          z: [0, 0, -1],
+                          // A nearly exact half turn must not let mesh rounding set the twist.
+                          z: id === "axle" ? [1e-6, 0, 1] : [0, 0, -1],
                         },
                       ],
                     };
@@ -1456,6 +1457,7 @@ live(
       });
       expect(preview.drawn!.request.caption[0]!.text).toContain("Preview");
       expect(preview.structuredContent.notes.join(" ")).toContain("turn");
+      expect(preview.structuredContent.notes.join(" ")).not.toContain("one possible turn");
       expect(preview.structuredContent.notes.join(" ")).toContain("wider");
       expect((yield* read()).structuredContent.placed.revision).toBe(
         inserted.structuredContent.revision,
@@ -1472,16 +1474,21 @@ live(
     Effect.gen(function* () {
       const pieces = [...held, { ...piece("axle", "Axle", PLATE), transform: UNMOVED }];
       const { mates, look } = yield* connect({ status, pieces, mates: heldMates });
-      const end = (id: string) =>
+      const end = (id: string, target = "") =>
         Effect.map(mates({ only: "targets", of: [id] }), ({ structuredContent }) => ({
           id,
-          pick: /pick ([\w-]+)/.exec(structuredContent.lines[0]!)![1]!,
+          pick: /pick ([\w-]+)/.exec(
+            structuredContent.lines.find((line) => line.includes(target))!,
+          )![1]!,
         }));
       const move = yield* end("axle");
-      const onto = yield* end("arm p1");
+      const onto = yield* end("arm p1", "8 mm hole");
       const mate = { kind: "slider", move, onto, rangeMm: [-5, 15] };
       const preview = yield* look({ mate });
       expect(preview.structuredContent.notes.join(" ")).toContain("slide");
+      expect(preview.drawn!.request.places!.axle![0]).toBeCloseTo(1, 8);
+      expect(preview.drawn!.request.places!.axle![10]).toBeCloseTo(-1, 8);
+      expect(preview.structuredContent.notes.join(" ")).toContain("one possible turn");
       expect(Object.keys(preview.drawn!.request.places!)).toEqual(["axle"]);
       expect((yield* look({ mate: { ...mate, move: yield* end("frame") } })).isError).toBe(true);
       expect((yield* look({ mate: { ...mate, move: onto, onto: move } })).isError).toBe(true);

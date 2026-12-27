@@ -57,15 +57,16 @@ export function matePose(current: CadPlace, moving: MateSeat, fixed: MateSeat, f
       return null;
   }
   const z = scale(to.z, fit.flip ? 1 : -1);
-  // Keep the common perpendicular still for the shortest turn between two axes. For a half turn
-  // prefer the connector's X, then a perpendicular that is well away from zero.
+  // Keep the common perpendicular still for the shortest turn. Near a half turn the last
+  // digits of a mesh normal would choose the twist, so use a stable axis in both planes.
   const shared = cross(from.z, z);
   const along =
-    length(shared) > 1e-8
+    length(shared) > 1e-8 && dot(from.z, z) > -1 + 1e-8
       ? shared
       : (from.x ?? (Math.abs(from.z[0]) < 0.9 ? ([1, 0, 0] as const) : ([0, 1, 0] as const)));
   let x = along;
   let nextX = along;
+  let assumedTurn = false;
   if (fit.kind === "fastened" && fit.pair) {
     const pair = fit.pair;
     if (!isVector(pair.from) || !isVector(pair.to)) return null;
@@ -84,6 +85,8 @@ export function matePose(current: CadPlace, moving: MateSeat, fixed: MateSeat, f
   } else if (fit.kind !== "revolute" && from.x && to.x) {
     x = from.x;
     nextX = to.x;
+  } else {
+    assumedTurn = fit.kind !== "revolute";
   }
   const a = basis(from.z, x);
   const b = basis(z, nextX);
@@ -100,6 +103,7 @@ export function matePose(current: CadPlace, moving: MateSeat, fixed: MateSeat, f
   return {
     place,
     delta,
+    assumedTurn,
     meters: length(add(destination, from.at, -1)),
     radians: Math.acos(Math.max(-1, Math.min(1, cosine))),
     free: ({ fastened: "none", revolute: "turn", slider: "slide" } as const)[fit.kind],

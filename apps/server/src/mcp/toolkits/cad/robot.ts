@@ -483,7 +483,9 @@ const tryMate = Effect.fn("tryMate")(function* (robot: Robot, request: MatePrevi
       .mateTargets({ threadId, id, revision: status.revision, forPicture })
       .pipe(Effect.mapError(toFailure));
     if (!one || one.modelId !== status.robot?.modelId || one.placingRevision !== placing.revision)
-      return yield* invalid(previewErrors.changed);
+      return yield* invalid(
+        "The drawing is missing or out of date. Pick again with cad_read_mates once both parts are drawn.",
+      );
     return one;
   });
   const moving = yield* read(request.move.id, "moving");
@@ -502,6 +504,12 @@ const tryMate = Effect.fn("tryMate")(function* (robot: Robot, request: MatePrevi
     transform,
     motion,
     notes: [
+      ...(pose.assumedTurn
+        ? [
+            "The picks leave the turn about the axis open. This shows one possible turn." +
+              (request.kind === "fastened" ? " A second hole on each part can set it." : ""),
+          ]
+        : []),
       ...(tooWide ? ["The shaft is wider than the hole."] : []),
       ...(overlaps.length
         ? [
