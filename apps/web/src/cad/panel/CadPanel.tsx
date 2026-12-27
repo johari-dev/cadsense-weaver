@@ -117,7 +117,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const messages = useMessages();
   const localCopy = useEnvironmentQuery(cadEnvironment.localCopy(target));
   const batchQuery = useEnvironmentQuery(cadEnvironment.batch(target));
-  const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild(target));
+  const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild({ environmentId, input: { threadId, preview: visible } }));
   // They are only in the row of shapes, and each edit makes the server read them again.
   const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
   const draft =
@@ -300,6 +300,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           threadRef={threadRef}
           visible={visible}
           status={robot}
+          rebuild={rebuildQuery.data}
           copy={copy}
           syncing={syncing}
           link={link}
@@ -511,6 +512,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             isMilestoneChosen={isMilestoneChosen}
             hasRow={row !== null}
             localResult={result}
+            previewing={rebuild?.preview?.draftRevision === copy.draftRevision}
             lastRebuild={rebuild?.result ?? null}
             canBuild={rebuild !== null}
             onShowNow={
@@ -860,6 +862,7 @@ function OpenedPartStudio(props: {
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
   /** The draft's last one, whatever is on screen. */
+  readonly previewing: boolean;
   readonly lastRebuild: CadLocalResult | null;
   /** False for a server that does not rebuild drafts. */
   readonly canBuild: boolean;
@@ -977,7 +980,7 @@ function OpenedPartStudio(props: {
     props.isFlipped || source._tag === "milestone"
       ? null
       : source._tag === "local"
-        ? props.localResult
+        ? source.previewBatchId ? "preview" : props.localResult
         : source._tag;
   const batch = shownBatch(latest, draft, dismissed);
   const isOther = batch !== null && !!copy && isOfOtherPart(batch, copy);
@@ -1246,6 +1249,7 @@ function OpenedPartStudio(props: {
         {copy && labelled !== null ? (
           <CadShapeLabel
             shown={labelled.source}
+            isPreviewing={props.previewing}
             copy={copy}
             result={labelled.localResult}
             milestone={labelled.milestone}

@@ -112,7 +112,7 @@ export interface CadEditLayerProps {
   /** The thread's latest batch. */
   readonly batch: CadBatch | null;
   /** The model on screen: as last synced, or as that batch rebuilt it, or as this computer did. */
-  readonly shows: "synced" | "batch" | CadLocalResult;
+  readonly shows: "synced" | "batch" | "preview" | CadLocalResult;
   /** False while there is no model to use it on. */
   readonly toolbar: boolean;
   /** For the assembly, which has its own toolbar. Undo and redo are in the card then. */
@@ -242,13 +242,17 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     shape === null
       ? (draft.manifest?.source.microversionId ?? "none")
       : `this computer, ${shape.draftRevision}`;
-  const modelVersion = versionOf(local);
+  const isBranch = shows === "batch" || shows === "preview";
+  const modelVersion = shows === "preview" ? `preview ${draft.revision}` : versionOf(local);
   // The pick can be something else on another model, and the feature can be gone from the list.
   const isThere =
     lastSelection?.from === "model"
       ? lastSelection.modelVersion === modelVersion
       : draft.workingFeatures.some(({ featureId }) => featureId === lastSelection?.featureId);
-  const selection = isThere ? lastSelection : null;
+  // Face ids change with the model. Keep the selected feature without carrying over its old face.
+  const selection: Selection | null = isThere ? lastSelection :
+    shows === "preview" && lastSelection?.featureId && draft.workingFeatures.some(f => f.featureId === lastSelection.featureId)
+      ? { from: "list", featureId: lastSelection.featureId } : null;
   const closeTool = () => {
     setOpen(null);
     if (open?.viewer === null) setMissed(open.modelVersion);
@@ -263,7 +267,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     if (props.measuring || readOnly || isGone) closeTool();
     else if (isWaiting && viewer !== null) setOpen({ ...open, viewer });
   }
-  const canCircle = props.toolbar && shows !== "batch" && !props.measuring;
+  const canCircle = props.toolbar && !isBranch && !props.measuring;
   if (circling !== null && (!canCircle || circling !== modelVersion)) setCircling(null);
   /** How many size fields have text that is not saved yet. */
   const [typing, setTyping] = useState(0);
@@ -325,16 +329,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       : (found.reason ?? gt`This feature did not rebuild in Onshape.`);
   };
   const modelFeatures =
-    local === null
+    local === null && shows !== "preview"
       ? featuresOnModel(draft, shows === "batch" ? props.batch : null)
       : draft.workingFeatures;
-  /** The new values that the model on screen has. */
-  const modelValues =
-    local !== null
-      ? draft.variableChanges
-      : shows === "batch"
-        ? (props.batch?.plan.variableChanges ?? [])
-        : [];
   /** The draft's id and, for a feature that an Apply added, Onshape's. The model knows one of them. */
   const lightUp = (featureId: string) => {
     const built = Object.entries(props.batch?.featureIds ?? {}).find(([id]) => id === featureId);
@@ -363,7 +360,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     if (readOnly) return gt`Nothing can be added until this send is over.`;
     if (viewer === null) return gt`There is no shape to use this on yet.`;
     // Its ids are not the draft's, and what they name can be made by a feature further down.
-    if (shows === "batch")
+    if (isBranch)
       return gt`This shape is on a temporary branch, so nothing can be added to it. Choose another shape first.`;
     if (local === null) return null;
     if (kind === "hole" || kind === "extrude") {
@@ -444,7 +441,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     ask?.(cadContextRecord(selected, draft, local, props.robot), request) ?? false;
   const askButton = (selected: CadSelected) => {
     // The agent does not have the faces and edges of a batch's shape.
-    if (ask === null || (selected.found.length > 0 && shows === "batch")) return null;
+    if (ask === null || (selected.found.length > 0 && isBranch)) return null;
     return (
       <IconButton
         icon={MessageSquareIcon}
@@ -864,7 +861,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
 
   const renderSizes = (feature: OnshapeFeature) => {
     const { sizes, typeKnown } = sizesOf(feature);
-    const onModel = findIn(modelFeatures, feature.featureId);
     const repeated = repeatedFeatureIds(feature).flatMap(
       (id) => findIn(draft.workingFeatures, id) ?? [],
     );
@@ -903,20 +899,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             result={local}
             isOlder={local.draftRevision !== draft.revision}
           />
-        ) : onModel === undefined ? (
-          <Note>
-            <T>Not on the model yet. It appears after you send.</T>
-          </Note>
-        ) : draftOperations([onModel], [feature]).length === 0 ||
-          // On the synced model, something may differ that Onshape sets itself, with nothing to apply.
-          (shows === "synced" &&
-            !draft.operations.some(
-              (one) => one._tag !== "delete-feature" && one.feature.featureId === feature.featureId,
-            )) ? null : (
-          <Note>
-            <T>The model still shows the old shape. It updates after you send.</T>
-          </Note>
-        )}
+        ) : null}
       </>
     );
   };
@@ -975,7 +958,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       draft={draft}
       expanded={selection?.from === "list"}
       history={history}
-      modelFeatures={modelFeatures}
       onClose={() => setCardOpen(false)}
       onRestore={(revision) => goTo(() => revision)}
       onSelect={(featureId: OnshapeFeatureId | null) =>
@@ -998,7 +980,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           {renderSizes(feature)}
         </>
       )}
-      modelValues={modelValues}
       renderShared={renderShared}
       renderSize={renderSize}
       selectedId={selected?.featureId ?? null}
@@ -1064,7 +1045,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ) : null}
       {viewer !== null &&
       ask !== null &&
-      shows !== "batch" &&
+      !isBranch &&
       selection?.from === "model" &&
       selection.pick.kind === "edge" ? (
         <ModelAnchor click={selection.pick} pick={selection.pick} viewer={viewer}>
@@ -1164,7 +1145,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           {ask === null ? null : (
             <ToolButton
               active={circling !== null}
-              disabled={viewer === null || shows === "batch"}
+              disabled={viewer === null || isBranch}
               icon={LassoIcon}
               label={gt`Circle an area to ask about`}
               onClick={toggleCircle}

@@ -66,13 +66,14 @@ const cadModels = createCadModelStore({
         ? runAtomCommand(
             appAtomRegistry,
             readRobotCommand,
-            { environmentId, input: { threadId } },
+            { environmentId, input: { threadId, ...(source.draftModelId && {draftModelId: source.draftModelId}) } },
             quiet,
           )
         : runAtomCommand(
             appAtomRegistry,
             readModelCommand,
-            { environmentId, input: { threadId, source } },
+            { environmentId, input: { threadId, source: source._tag === "local" && source.previewBatchId
+              ? { _tag: "batch", batchId: source.previewBatchId } : source } },
             quiet,
           ));
       if (result._tag === "Success") return result.value;

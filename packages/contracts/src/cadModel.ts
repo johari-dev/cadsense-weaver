@@ -110,7 +110,11 @@ export type CadModelBase = typeof CadModelBase.Type;
 const SyncedSource = Schema.TaggedStruct("synced", { base: Schema.NullOr(CadModelBase) });
 const BatchSource = Schema.TaggedStruct("batch", { batchId: CadBatchId });
 const modelId = TrimmedNonEmptyString;
-const LocalSource = Schema.TaggedStruct("local", { draftRevision: NonNegativeInt, modelId });
+const LocalSource = Schema.TaggedStruct("local", {
+  draftRevision: NonNegativeInt, modelId,
+  /** The draft tile can show its exact preview. Its bytes are read with the batch source. */
+  previewBatchId: Schema.optionalKey(CadBatchId),
+});
 const MilestoneSource = Schema.TaggedStruct("milestone", { milestoneId: CadMilestoneId, modelId });
 
 /**
@@ -153,6 +157,6 @@ export type CadModelFile = typeof CadModelFile.Type;
 /** The thread's assembly, with every piece that had a shape by then. The bytes are a model file as well. */
 export const CadAssemblyModelFile = Schema.Struct({
   ...fileFields,
-  source: Schema.TaggedStruct("assembly", {}),
+  source: Schema.TaggedStruct("assembly", { draftModelId: Schema.optionalKey(modelId) }),
 });
 export type CadAssemblyModelFile = typeof CadAssemblyModelFile.Type;

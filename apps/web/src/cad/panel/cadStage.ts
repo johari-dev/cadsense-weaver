@@ -169,7 +169,11 @@ export const shapesOf = (
   const local = rebuild?.result;
   // Where this computer cannot rebuild the whole part, what it has of the changes on Onshape's last shape.
   const modelId = local?.modelId ?? local?.partly?.modelId;
-  if (copy.operationCount > 0 && local && modelId) {
+  const preview = rebuild?.preview;
+  if (copy.operationCount > 0 && preview?._tag === "ready" &&
+    preview.draftRevision === copy.draftRevision && local?.draftRevision === copy.draftRevision) {
+    shapes.push({ _tag: "local", draftRevision: preview.draftRevision, modelId: preview.modelId, previewBatchId: preview.batchId });
+  } else if (copy.operationCount > 0 && local && modelId) {
     shapes.push({ _tag: "local", draftRevision: local.draftRevision, modelId });
   }
   const isChecked = batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging";
