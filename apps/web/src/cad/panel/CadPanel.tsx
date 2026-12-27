@@ -60,6 +60,7 @@ import {
   isCopyBehind,
   isFromSameBase,
   isOfOtherPart,
+  waitsForDraft,
   isOfPart,
   isOver,
   isSamePart,
@@ -1458,6 +1459,7 @@ function OpenedPartStudio(props: {
               hidden={props.isFlipped || !!onScreen?.milestone}
               draft={draft}
               syncing={syncing}
+              waitingForPart={waitsForDraft(syncing, copy, draft)}
               syncedAt={props.syncedAt}
               signedOut={signedOut}
               canApply={!props.link.isAsking && !props.leavesCopies}
@@ -1538,6 +1540,7 @@ function DraftControls(props: {
   readonly hidden: boolean;
   readonly draft: Parameters<typeof CadSyncButton>[0]["draft"];
   readonly syncing: boolean;
+  readonly waitingForPart: boolean;
   /**
    * From the local copy: a sync that finds nothing new leaves the draft as it was. Null for a part that
    * is not in Onshape, which needs a link before it can be sent.
@@ -1589,7 +1592,7 @@ function DraftControls(props: {
       <CadSendButton
         threadRef={actions.threadRef}
         aria-describedby={parts === 0 ? undefined : partsNote}
-        disabled={syncing || unreadableEdits || isWaiting || actions.pending !== null}
+        disabled={props.waitingForPart || unreadableEdits || isWaiting || actions.pending !== null}
         onClick={() => void sendBy("merge")}
         onCheckFirst={() => void sendBy("check")}
       />

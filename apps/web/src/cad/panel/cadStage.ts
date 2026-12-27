@@ -13,6 +13,13 @@ import type {
 import { changeCount } from "./cadChanges";
 type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
+/** A background shape read leaves the saved draft ready to send. Older servers don't distinguish it. */
+export const waitsForDraft = (
+  syncing: boolean,
+  copy: LocalCopy | null | undefined,
+  draft: CadDraft | null,
+) => syncing && !(copy?.readingShapeOnly && draft?.revision === copy.draftRevision);
+
 /** Temporary branches are left in Onshape. Until they are discarded, the server applies nothing else. */
 export const hasBranches = ({ branchWorkspaceId, replacedBranchIds }: CadBatch) =>
   branchWorkspaceId !== null || replacedBranchIds.length > 0;

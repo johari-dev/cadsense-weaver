@@ -40,6 +40,7 @@ import {
   hasBranches,
   isOver,
   isOfOtherPart,
+  waitsForDraft,
   isSamePart,
   shownBatch,
 } from "./cadStage";
@@ -365,6 +366,7 @@ export function RobotSend(props: {
     pressed.current = null;
     return await newParts.asOnScreen(seen);
   };
+  const waitingForPart = waitsForDraft(props.syncing, copy, draft);
   const isReady = canSendWith(copy, assembly);
   /** An open part that cannot go into the robot's document any more. */
   const isElsewhere = hasNew && copy !== null && !isReady && !needsLink;
@@ -490,7 +492,7 @@ export function RobotSend(props: {
                   threadRef={actions.threadRef}
                   aria-describedby={reason === null ? summaryId : `${reasonId} ${summaryId}`}
                   disabledReason={
-                    !reason && props.syncing && actions.pending === null
+                    !reason && waitingForPart && actions.pending === null
                       ? gt`Your part is being read from Onshape.`
                       : undefined
                   }
@@ -501,7 +503,7 @@ export function RobotSend(props: {
                     // Sending before the last batch is known could start on top of unfinished work.
                     !batchQuery.isSuccess ||
                     isSaving ||
-                    props.syncing ||
+                    waitingForPart ||
                     isSignedOut ||
                     actions.pending !== null ||
                     broken !== undefined ||
