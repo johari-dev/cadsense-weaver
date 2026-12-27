@@ -191,6 +191,8 @@ export const CadReadyPreview = Schema.TaggedStruct("ready", {
   featureIds: CadBatch.fields.featureIds,
   /** The immutable version that supplied the part and its assembly positions. */
   microversionId: Schema.optionalKey(OnshapeMicroversionId),
+  /** The part is ready but the open assembly could not be drawn from it. */
+  assemblyUnavailable: Schema.optionalKey(Schema.Literal(true)),
   modelId: TrimmedNonEmptyString,
 });
 export type CadReadyPreview = typeof CadReadyPreview.Type;

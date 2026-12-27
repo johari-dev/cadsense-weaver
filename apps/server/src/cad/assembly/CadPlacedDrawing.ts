@@ -700,6 +700,10 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        const unavailable = (state: CadLocalRebuild): CadLocalRebuild =>
+          state.preview?._tag === "ready"
+            ? { ...state, preview: { ...state.preview, assemblyUnavailable: true } }
+            : state;
         const show = (state: CadLocalRebuild, answer: CadDraftDrawing) => {
           last = answer;
           return { ...state, drawing: answer };
@@ -708,6 +712,8 @@ const make = Effect.gen(function* () {
           Stream.concat(
             Stream.fromEffect(draw(local)).pipe(
               Stream.flatMap((answer): Stream.Stream<CadLocalRebuild> => {
+                if (exact && (!answer || answer === "unmatched"))
+                  return Stream.make(unavailable(first));
                 if (!answer) return Stream.empty;
                 if (answer !== "unmatched") return Stream.make(show(local, answer));
                 if (!previewFor || local.preview || revision === undefined) return Stream.empty;
@@ -718,7 +724,7 @@ const make = Effect.gen(function* () {
                     if (preview._tag !== "ready") return Stream.make(next);
                     return Stream.fromEffect(draw(next)).pipe(
                       Stream.map((exact) =>
-                        exact && exact !== "unmatched" ? show(next, exact) : next,
+                        exact && exact !== "unmatched" ? show(next, exact) : unavailable(next),
                       ),
                     );
                   }),
