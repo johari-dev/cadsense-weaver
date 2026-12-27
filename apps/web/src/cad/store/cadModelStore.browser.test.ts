@@ -257,6 +257,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
   const downloads: Array<string> = [];
   /** The threads that the server was asked for a model of. */
   const reads: Array<string> = [];
+  let holdReads: Promise<void> | undefined;
   let holdDownloads: Promise<void> = Promise.resolve();
   let answersAtOnce = false;
   const createStore = () =>
@@ -268,6 +269,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
       },
       readModel: async ({ threadId }, source) => {
         reads.push(threadId);
+        if (holdReads) await holdReads;
         if (!answersAtOnce) await frame();
         const color = models.get(source._tag === "batch" ? `${threadId}:batch` : threadId);
         if (!color) return null;
@@ -378,6 +380,11 @@ async function setUp(options: { readonly limit?: number } = {}) {
     close: () => opened!.close(),
     /** The server's answers no longer take a frame, so nothing has to wait for the page to paint. */
     answerAtOnce: () => void (answersAtOnce = true),
+    holdReads: () => {
+      const held = Promise.withResolvers<void>();
+      holdReads = held.promise;
+      return held.resolve;
+    },
     holdDownloads: () => {
       let release = () => {};
       holdDownloads = new Promise((resolve) => (release = resolve));
@@ -991,16 +998,17 @@ it.each(["reopening", "another panel"] as const)(
     });
     app.fake.orbit(5);
     const beside = interruption === "another panel" ? app.openBeside("b") : null;
+    const answer = beside ? null : app.holdReads();
     if (!beside) app.open("a");
     // Another thread can draw immediately. This one must not flash the old view.
     await beside?.until("live");
     expect(app.seen()).toBeNull();
     picture.resolve();
-    if (beside) {
-      await app.until("still");
-      expect(app.seen()).toBe("red");
-      beside.close();
-    }
+    // The new picture is already known to be current, even while reconnecting.
+    await app.until("still");
+    expect(app.seen()).toBe("red");
+    answer?.();
+    beside?.close();
     await app.until("live");
     expect(viewer.camera()).toEqual(view(5));
   },
