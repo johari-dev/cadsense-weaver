@@ -1172,7 +1172,8 @@ it("measures faces and edges, and leaves the viewer as a Part Studio needs it", 
   expect(app.asked).toMatchObject({ mode: "part", lit: ["bumper"] });
   await shot("robot-narrow");
   await app.disposeAsync();
-  expect(app.asked).toMatchObject({ mode: "geometry", lit: [] });
+  // The shared model store releases the selection when the assembly leaves.
+  expect(app.asked.mode).toBe("geometry");
 });
 
 it("R5.12 frames a growing robot anew until the user turns it", async () => {
@@ -2708,13 +2709,13 @@ it("says that the new parts cannot be read, keeps those it knows, and tries agai
   await expect.element(retry).not.toBeInTheDocument();
 });
 
-it("N1 leaves nothing pale or moved behind when the part is shown instead", async () => {
+it("N1 closes the robot controls when the part is shown instead", async () => {
   await using app = await openRobot({ ...withNew(BRACES), draft: draftOf(CHANGES, 4) });
   await expect.element(badge(2)).toBeVisible();
   expect(app.asked.focus).not.toBeNull();
   await button(/^Back to /).click();
-  await vi.waitFor(() => expect(app.asked.focus).toBeNull());
-  expect(app.asked.places).toBeNull();
+  await expect.element(badge(2)).not.toBeInTheDocument();
+  await expect.element(button("Back to Practice robot")).toBeVisible();
 });
 
 it("15 the list makes way for a part that was placed under it", async () => {

@@ -606,6 +606,32 @@ it.each([1, 3])("keeps a growing draft in view with space for %i models", async 
   });
 });
 
+it.each([1, 3])(
+  "carries selection through a draft and confirmation with room for %i models",
+  async (count) => {
+    await using app = await setUp({ limit: MODEL_BYTES * count });
+    app.models.set("a", "red");
+    app.open("a", robot, "red");
+    await app.until("live");
+    app.models.set("a", "green");
+    app.show({ _tag: "assembly", draftModelId: "green" }, "green");
+    await app.until("live");
+    app.models.set("a", "black");
+    app.show(robot, "black");
+    await app.until("live");
+    expect(app.fake.kept).toEqual(["green", "black"]);
+    const { viewer } = app.fake;
+    expect(viewer.select).not.toHaveBeenCalled();
+    expect(viewer.setFocus).not.toHaveBeenCalled();
+    expect(viewer.setPlaces).not.toHaveBeenCalled();
+    // Leaving the assembly for a Part Studio releases all three on the shared viewer.
+    app.open("a", synced);
+    expect(viewer.select).toHaveBeenCalledExactlyOnceWith([]);
+    expect(viewer.setFocus).toHaveBeenCalledExactlyOnceWith(null);
+    expect(viewer.setPlaces).toHaveBeenCalledExactlyOnceWith(null);
+  },
+);
+
 it("shows no newer assembly before the panel has heard of it", async () => {
   await using app = await setUp();
   app.models.set("a", "red");
