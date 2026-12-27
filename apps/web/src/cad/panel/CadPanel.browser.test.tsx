@@ -1626,6 +1626,27 @@ it("keeps the branch's shape after the merge until main's is here", async () => 
   }
 });
 
+it("keeps the model on screen while a send merges without the branch's shape", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "checking" }));
+  await using _app = await openPanel(WIDE);
+  const model = page.getByRole("img", { name: "Synced plate" });
+  await expect.element(model).toBeVisible();
+  const isUnseen = { isUnseen: true };
+  const good = { _tag: "merged", ...merge } as const;
+  for (const step of [
+    during({ _tag: "ready-to-merge", problems: [] }, isUnseen),
+    during({ _tag: "merging" }, isUnseen),
+    during(good, { ...isUnseen, finishing: "updating" }),
+  ]) {
+    renders.length = 0;
+    await act(() => cad.set(step));
+    await expect.element(model).toBeVisible();
+    expect(renders).not.toContain("batch");
+  }
+});
+
 it("asks before a sync drops changes, and names the draft it asked about", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();

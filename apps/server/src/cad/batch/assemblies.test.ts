@@ -36,7 +36,6 @@ const check = Effect.fnUntraced(function* (onshape: ReturnType<typeof makeFakeOn
       microversionId: main.microversion,
     },
     accountId: OnshapeUserId.make("c".repeat(24)),
-    branchId: branch.id,
     microversionId: onshape.workspace(branch.id)!.microversion,
     checkedAgainst: main.microversion,
   });

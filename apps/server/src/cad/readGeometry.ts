@@ -97,6 +97,80 @@ const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ message: Schema
 const lacksLevel = (body: unknown) =>
   Option.exists(decodeRefusal(body), ({ message }) => message.includes("level of detail"));
 
+/** Where a source is, and how it is configured, for its paths and queries. */
+const addressOf = ({
+  documentId,
+  elementId,
+  microversionId,
+  versionId,
+  configuration,
+}: CadShapeSource) => {
+  const at = versionId === null ? `m/${microversionId}` : `v/${versionId}`;
+  return {
+    tab: `d/${documentId}/${at}/e/${elementId}`,
+    configured: configuration === "default" ? {} : { configuration },
+  };
+};
+
+/**
+ * What the parts list adds to the shapes. Worth having, not worth failing for: a part without a color
+ * is drawn gray, and one that is not known to be a solid is cut open without an inside.
+ */
+export const listParts = ({
+  bridge,
+  accountId,
+  source,
+}: {
+  readonly bridge: OnshapeBridge["Service"];
+  readonly accountId: OnshapeUserId;
+  readonly source: CadShapeSource;
+}) => {
+  const { elementId, microversionId, configuration } = source;
+  const { tab, configured } = addressOf(source);
+  const call = { route: "read", method: "GET", accountId } as const;
+  return bridge
+    .call({
+      ...call,
+      path: `/parts/${tab}`,
+      ...(configuration !== "default" && { query: configured }),
+    })
+    .pipe(
+      // Refused, there is no list, and that reads as no parts list at all.
+      Effect.flatMap(({ body, status }) =>
+        decodeParts(body).pipe(Effect.map((parts) => ({ parts, status }))),
+      ),
+      Effect.map(({ parts, status }) => ({
+        identities: status === 200 ? partIdentities(parts, elementId, microversionId) : null,
+        parts,
+        // A curve has no faces, so nothing is missing without its shape.
+        drawable: parts.filter(
+          (part) => !Option.exists(decodePartBody(part), ({ bodyType }) => bodyType === "wire"),
+        ),
+      })),
+      Effect.map(({ parts, drawable, identities }) => ({
+        identities,
+        partColors: new Map(
+          parts.flatMap((part) => {
+            const decoded = decodePartColor(part);
+            if (Option.isNone(decoded)) return [];
+            const { partId, appearance } = decoded.value;
+            const { red, green, blue } = appearance.color;
+            const rgba = [red, green, blue, appearance.opacity];
+            return isColor(rgba) ? [[partId, rgba] as const] : [];
+          }),
+        ),
+        solidParts: new Map(
+          drawable.flatMap((part) =>
+            Option.toArray(decodePartBody(part)).map(
+              ({ partId, bodyType }) => [partId, bodyType === "solid"] as const,
+            ),
+          ),
+        ),
+        drawableCount: drawable.length,
+      })),
+    );
+};
+
 /**
  * The shapes of one Part Studio as Onshape has them, unparsed, for `CadModels`. `shape` is null when Onshape
  * has nothing to draw, and `partsWithoutShape` is how many parts it lists all the same, null when it does not
@@ -106,12 +180,12 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
   readonly bridge: OnshapeBridge["Service"];
   readonly accountId: OnshapeUserId;
   readonly source: CadShapeSource;
+  /** Its parts list, from a caller that needs it too. */
+  readonly parts?: ReturnType<typeof listParts>;
 }) {
-  const { bridge, accountId, source } = input;
-  const { documentId, elementId, microversionId, versionId, configuration } = source;
-  const at = versionId === null ? `m/${microversionId}` : `v/${versionId}`;
-  const tab = `d/${documentId}/${at}/e/${elementId}`;
-  const configured = configuration === "default" ? {} : { configuration };
+  const { bridge, accountId, source, parts = listParts(input) } = input;
+  const { elementId } = source;
+  const { tab, configured } = addressOf(source);
   const call = { route: "read", method: "GET", accountId } as const;
 
   const readFaces = Effect.fnUntraced(function* (detail: Detail) {
@@ -154,51 +228,6 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
     return { facesGlb, edgesJson: inTime && Option.getOrNull(inTime) };
   }, Effect.scoped);
 
-  /**
-   * What the parts list adds to the shapes. Worth having, not worth failing for: a part without a color
-   * is drawn gray, and one that is not known to be a solid is cut open without an inside.
-   */
-  const listParts = bridge
-    .call({
-      ...call,
-      path: `/parts/${tab}`,
-      ...(configuration !== "default" && { query: configured }),
-    })
-    .pipe(
-      // Refused, there is no list, and that reads as no parts list at all.
-      Effect.flatMap(({ body, status }) =>
-        decodeParts(body).pipe(Effect.map((parts) => ({ parts, status }))),
-      ),
-      Effect.map(({ parts, status }) => ({
-        identities: status === 200 ? partIdentities(parts, elementId, microversionId) : null,
-        parts,
-        // A curve has no faces, so nothing is missing without its shape.
-        drawable: parts.filter(
-          (part) => !Option.exists(decodePartBody(part), ({ bodyType }) => bodyType === "wire"),
-        ),
-      })),
-      Effect.map(({ parts, drawable, identities }) => ({
-        identities,
-        partColors: new Map(
-          parts.flatMap((part) => {
-            const decoded = decodePartColor(part);
-            if (Option.isNone(decoded)) return [];
-            const { partId, appearance } = decoded.value;
-            const { red, green, blue } = appearance.color;
-            const rgba = [red, green, blue, appearance.opacity];
-            return isColor(rgba) ? [[partId, rgba] as const] : [];
-          }),
-        ),
-        solidParts: new Map(
-          drawable.flatMap((part) =>
-            Option.toArray(decodePartBody(part)).map(
-              ({ partId, bodyType }) => [partId, bodyType === "solid"] as const,
-            ),
-          ),
-        ),
-        drawableCount: drawable.length,
-      })),
-    );
   let failure: OnshapeTooLargeError | OnshapeUnavailableError | null = null;
   for (const detail of DETAILS) {
     const answer = yield* readBoth(detail).pipe(
@@ -223,7 +252,7 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
       continue;
     }
     if ("facesGlb" in answer) {
-      const { partColors, solidParts, identities } = yield* listParts.pipe(
+      const { partColors, solidParts, identities } = yield* parts.pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(
             Effect.as({
@@ -240,7 +269,7 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
   }
   if (failure !== null) return yield* failure;
   // Whether something is missing depends on the list, so without it nobody can tell.
-  const partsWithoutShape = yield* listParts.pipe(
+  const partsWithoutShape = yield* parts.pipe(
     Effect.map(({ drawableCount }) => drawableCount),
     Effect.catchTags({
       SchemaError: (cause) =>
