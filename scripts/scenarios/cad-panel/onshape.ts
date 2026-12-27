@@ -595,11 +595,14 @@ export const start = async (options: {
           return answer([{ variableStudioReference: null, variables: shared }]);
         const features = withSharedSizes(studio.features, tables);
         const hasBracket =
-          documentId === DID || documentId === SHARED || documentId === SIZED_ROBOT;
+          documentId === DID ||
+          documentId === SHARED ||
+          documentId === SIZED_ROBOT ||
+          documentId === ROBOT;
         const variables = (hasBracket ? (["width", "thickness"] as const) : []).map((name) => ({
           name: name === "width" ? "width" : "thk",
           type: "LENGTH",
-          description: "",
+          description: name === "width" ? "Bracket width" : "Plate thickness",
           expression: `${sizeOf(features, name)} mm`,
           value: `${sizeOf(features, name) / 1000} meter`,
         }));

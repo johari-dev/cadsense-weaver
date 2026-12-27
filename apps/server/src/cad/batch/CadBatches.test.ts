@@ -336,6 +336,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let beforeSyncReads = () => {};
   let modelsFail: "fail" | "die" | false = false;
   const shapesSaved: Array<string> = [];
+  let displayedModel: string | null = null;
   /** What the comparison with this computer's shape says, and what it was asked to compare. */
   const comparing = {
     bodyReads: 0,
@@ -699,6 +700,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         hasSmallPart: () => Effect.die("unused"),
         sketchText: () => Effect.succeed(null),
         preparePicks: () => Effect.die("unused"),
+        preparedUsers: () => Effect.die("unused"),
         learnTabVersion: () => Effect.die("unused"),
         importPartStudio: ({ url, discardRevision }, only) =>
           Effect.gen(function* () {
@@ -804,13 +806,17 @@ const startWorld = Effect.fn("startWorld")(function* (
             if (modelsFail === "die") return Effect.die(new Error("EBUSY: build folder"));
             if (modelsFail) return Effect.fail(new CadRequestError({ reason: "storage-failed" }));
             const { source, microversionId } = input;
-            if (source._tag === "batch") shape = { batchId: source.batchId, microversionId };
+            const modelId = input.solidParts.has("JHD") ? "other tab" : "what Onshape rebuilt";
+            if (source._tag === "batch" && !input.comparisonOnly) {
+              shape = { batchId: source.batchId, microversionId };
+              displayedModel = modelId;
+            }
             shapesSaved.push(new TextDecoder().decode(input.facesGlb));
             faceMakers = input.faceFeatureIds;
             return Effect.succeed({
               source,
               microversionId,
-              modelId: "what Onshape rebuilt",
+              modelId,
               url: "",
               details: { _tag: "none" },
             } as never);
@@ -851,6 +857,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         watch: () => SubscriptionRef.changes(local),
         rebuild: () => Effect.die("A batch needs no preview."),
         rebuildMilestone: () => Effect.die("A batch needs no milestone."),
+        preparePart: () => Effect.die("unused"),
         compareSent: (input) =>
           Effect.gen(function* () {
             comparing.asked.push(input);
@@ -966,6 +973,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
     watch: () => batches().watchDraft({ threadId }),
+    rebuilding: () => SubscriptionRef.set(local, { rebuilding: draft.revision, result: null }),
     built: (complete = false, partly?: CadLocalResult["partly"]) =>
       SubscriptionRef.set(local, {
         rebuilding: null,
@@ -1313,6 +1321,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     clicks: () => clicks,
     /** The rebuilt shape the panel would show. */
     shape: () => shape,
+    displayedModel: () => shape && displayedModel,
     shapesSaved,
     looksShown,
     /** What someone else does before a sync reads main, such as the one after a merge was checked. */
@@ -5474,6 +5483,48 @@ scenario("Preview: only the changes missing from a partial drawing need Onshape"
   }),
 );
 
+// A late original model restarts the local worker, even though the draft is unchanged.
+// The exact shape must arrive while that worker is still busy and survive its late reply.
+scenario(
+  "Preview: restarting the local worker cannot hold up a picture of the same edit",
+  (world) =>
+    Effect.gen(function* () {
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const restarted = yield* Deferred.make<void>();
+      const ready = yield* Deferred.make<void>();
+      world.onshape.interfere({
+        on: isFaces,
+        after: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      const revision = world.draft().revision;
+      const held = yield* world.watch().pipe(
+        Stream.tap((state) => {
+          if (state.rebuilding !== revision) return Effect.void;
+          assert.strictEqual(state.result, null);
+          if (state.preview?._tag === "ready") return Deferred.succeed(ready, undefined);
+          assert.strictEqual(state.preview?._tag, "building");
+          return Deferred.succeed(restarted, undefined);
+        }),
+        Stream.filter((state) => state.rebuilding === null && state.preview?._tag === "ready"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      yield* world.rebuilding();
+      yield* Deferred.await(restarted).pipe(Effect.timeout("2 seconds"));
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.await(ready).pipe(Effect.timeout("2 seconds"));
+      yield* world.built();
+      const final = Option.getOrThrow(yield* Fiber.join(held).pipe(Effect.timeout("2 seconds")));
+      assert.strictEqual(final.preview?.draftRevision, revision);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+    }),
+);
+
 scenario("Preview: a refused feature comes back by name with the reason from Onshape", (world) =>
   Effect.gen(function* () {
     world.change(setValue("Fillet", "radius", "#missing"));
@@ -5665,6 +5716,47 @@ scenario("Preview: a deleted workspace is replaced on the next size edit", (worl
   }),
 );
 
+// Restoring the same table can have a newer revision. Reuse only for identical
+// inputs, keep the clicked revision, and still check for an outside edit before Send.
+for (const mode of ["direct", "reopened", "branch changed", "value changed"] as const) {
+  scenario(
+    `Preview: Send after restoring a shared value, ${mode}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.changeVariable();
+        yield* world.built();
+        const first = yield* previewed(world);
+        if (first._tag !== "ready") return assert.fail(first._tag);
+        world.changeVariable("height", "24 mm");
+        world.undoVariable();
+        world.changeVariable("width", mode === "value changed" ? "51 mm" : "50 mm");
+        const draftRevision = world.draft().revision;
+        if (mode === "reopened") {
+          yield* world.built();
+          assert.deepEqual(yield* previewed(world), { ...first, draftRevision });
+        }
+        if (mode === "branch changed") onshape.editElsewhere(onshape.branches()[0]!.id);
+        const sent = yield* world.sendAll;
+        const reused = mode === "direct" || mode === "reopened";
+        assert.strictEqual(sent.batchId === first.batchId, reused);
+        assert.strictEqual(sent.plan.draftRevision, draftRevision);
+        assert.strictEqual((yield* world.rested).state._tag, "merged");
+        assert.lengthOf(onshape.calls.filter(isCreateBranch), reused ? 1 : 2);
+        assert.lengthOf(onshape.calls.filter(isTableWrite), reused ? 1 : 2);
+        // Undo can reuse the same feature states. A different branch needs its own.
+        assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), reused ? 1 : 2);
+        assert.lengthOf(onshape.calls.filter(isMerge), 1);
+        assert.strictEqual(
+          sizesIn(world)?.[0],
+          mode === "value changed" ? "width 51 mm" : "width 50 mm",
+        );
+      }),
+    plate,
+    withSizes,
+  );
+}
+
 scenario(
   "Preview: repeated shared sizes rebuild on one branch and Send uses the last check",
   (world) =>
@@ -5728,7 +5820,7 @@ scenario(
 );
 
 scenario(
-  "Preview: Send reuses the checked shared value and shape without writing it twice",
+  "Preview: Send checks the shared value and reuses the shape without writing it twice",
   (world) =>
     Effect.gen(function* () {
       world.changeVariable();
@@ -5737,16 +5829,37 @@ scenario(
       if (shown._tag !== "ready") return assert.fail(shown._tag);
       const sent = yield* world.sendAll;
       assert.strictEqual(sent.batchId, shown.batchId);
+      assert.isNull(sent.checkedBranch);
       assert.strictEqual((yield* world.landed).state._tag, "merged");
       yield* world.refreshed;
       assert.deepEqual(sizesIn(world), newSizes);
       assert.strictEqual(world.onshape.calls.filter(isCreateBranch).length, 1);
       assert.strictEqual(world.onshape.calls.filter(isTableWrite).length, 1);
+      assert.lengthOf(world.onshape.calls.filter(onBranch(world, isListRead)), 1);
       assert.strictEqual(world.comparing.asked.length, 1);
+      assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
       assert.strictEqual(world.onshape.branches().length, 0);
     }),
   plate,
   withSizes,
+);
+
+// A missing state on an already broken feature can still yield a usable picture.
+scenario(
+  "Preview: Send asks again when the old break had no state",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Boss", "depth", "6 mm"));
+      onshape.interfere({ on: isUpdate, after: Effect.sync(() => onshape.hideState("Broken")) });
+      yield* world.built();
+      const shown = yield* previewed(world);
+      if (shown._tag !== "ready") return assert.fail(shown._tag);
+      const sent = yield* applyAndSettle(world);
+      assert.strictEqual(sent.batchId, shown.batchId);
+      assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), 2);
+    }),
+  [...plate, fillet("Broken", "Old break", "Gone", "1 mm")],
 );
 
 for (const moved of ["main", "branch", "draft"] as const) {
@@ -5772,7 +5885,7 @@ for (const moved of ["main", "branch", "draft"] as const) {
       assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 2);
       assert.strictEqual(world.shapesSaved.length, 2);
       // Main now has a different feature list. Comparing its new shape with the old draft would mislead.
-      assert.strictEqual(world.comparing.asked.length, moved === "main" ? 1 : 2);
+      assert.strictEqual(world.comparing.asked.length, moved === "main" ? 0 : 1);
       if (moved === "branch") assert.isDefined(onshape.workspace(branch.id));
     }),
   );
@@ -5788,6 +5901,7 @@ scenario(
       if (shown._tag !== "ready") return assert.fail(shown._tag);
       const sent = yield* applyAndSettle(world);
       assert.strictEqual(sent.batchId, shown.batchId);
+      assert.strictEqual(sent.checkedModelId, shown.modelId);
       yield* world.restart;
       world.change(setValue("Boss", "depth", "7 mm"));
       yield* world.built();
@@ -13833,6 +13947,24 @@ tableScenario("Preview: undo on another tab must not leave its edit on a reused 
   }),
 );
 
+tableScenario("Preview: a sibling comparison leaves the selected picture for review", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    yield* world.built();
+    const first = yield* previewed(world);
+    if (first._tag !== "ready") return assert.fail(first._tag);
+    const sent = yield* applyAndSettle(world);
+    assert.strictEqual(sent.batchId, first.batchId);
+    assert.strictEqual(sent.state._tag, "ready-to-merge");
+    assert.deepEqual(
+      world.comparing.asked.map(({ onshape }) => onshape.modelId),
+      ["other tab", first.modelId],
+    );
+    assert.strictEqual(world.displayedModel(), first.modelId);
+  }),
+);
+
 for (const mode of ["unchanged", "restored before Send", "restored before reopening"] as const) {
   tableScenario(`Preview: a second tab, ${mode}`, (world) =>
     Effect.gen(function* () {
@@ -16230,6 +16362,58 @@ const bigScenario = (
     withSizes(onshape);
     for (let at = 0; at < 9; at += 1) onshape.forceState(`Old ${at}`, "INFO");
   });
+// A slow feature list must not serialize geometry. A picture must never stand in for
+// checking other tabs, or make Send write the value and download the same faces twice.
+bigScenario("Preview: a shared edit draws once and leaves the other tabs to Send", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.addStudio(breaksSide);
+    world.changeVariable();
+    yield* world.built();
+    const shown = yield* previewed(world);
+    if (shown._tag !== "ready") return assert.fail(shown._tag);
+    assert.isAtMost(onshape.calls.length, 8, onshape.calls.map((call) => call.path).join("\n"));
+    assert.isFalse(onshape.calls.some(isTabsRead));
+    assert.isFalse(onshape.calls.some(isAssemblyRead));
+    assert.isFalse(onshape.calls.some(isListOf(SIDE)));
+    assert.isEmpty(world.comparing.asked);
+    const sent = yield* world.sendAll;
+    assert.strictEqual(sent.batchId, shown.batchId);
+    assert.isNull(sent.checkedBranch);
+    const { state } = yield* world.rested;
+    if (state._tag !== "failed") return assert.fail(state._tag);
+    assert.strictEqual(state.failure._tag, "other-part-studio");
+    assert.isTrue(onshape.calls.some(isListOf(SIDE)));
+    assert.isFalse(onshape.calls.some(isMerge));
+    assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+    assert.lengthOf(onshape.calls.filter(isFaces), 1);
+  }),
+);
+
+bigScenario("Preview: the picture starts while the feature states are still coming", (world) =>
+  Effect.gen(function* () {
+    const waiting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const drawing = yield* Deferred.make<void>();
+    world.onshape.interfere({
+      on: isFaces,
+      before: Effect.asVoid(Deferred.succeed(drawing, undefined)),
+    });
+    world.onshape.interfere({
+      on: isListRead,
+      after: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    world.changeVariable();
+    yield* world.built();
+    const result = yield* Effect.forkScoped(previewed(world));
+    yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+    const started = yield* Deferred.await(drawing).pipe(Effect.timeoutOption("2 seconds"));
+    yield* Deferred.succeed(release, undefined);
+    assert.strictEqual((yield* Fiber.join(result))._tag, "ready");
+    assert.isTrue(Option.isSome(started));
+  }),
+);
+
 const derivedFrom = (features: ReadonlyArray<OnshapeFeature>) =>
   JSON.stringify(features.find(({ featureId }) => featureId === "Derived")?.parameters);
 const failureOf = ({ state }: CadBatch) =>

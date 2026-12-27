@@ -40,6 +40,7 @@ import {
   faceOutline,
   featureBounds,
   findEntities,
+  boxCorners,
   partCorners,
   partCrossings,
   pickModel,
@@ -71,7 +72,8 @@ const WHEEL_PAUSE = 200;
 const post = (reply: CadViewerReply, transfer: Array<Transferable> = []) =>
   self.postMessage(reply, { transfer });
 
-let renderer: ReturnType<typeof createCadRenderer> | null = null;
+type CadRenderer = ReturnType<typeof createCadRenderer>;
+let renderer: CadRenderer | null = null;
 /** Why there is no renderer. */
 let unavailable: CadViewerError | null = null;
 const models = new Map<string, CadGpuModel>();
@@ -125,7 +127,12 @@ let frame = 0;
 let movedAt: number | null = null;
 let dirty = false;
 /** A `show` waiting for its picture to reach the canvas. `keeps` is whether it keeps the camera. */
-let showing: { call: number; drawn: boolean; keeps: boolean } | null = null;
+let showing: {
+  call: number;
+  drawn: boolean;
+  keeps: boolean;
+  fence?: ReturnType<CadRenderer["fencePicture"]>;
+} | null = null;
 /** A `setView` waiting for the canvas to have a size and for `show` to have drawn its own camera. */
 let nextView: Extract<CadViewerMessage, { type: "view" }> | null = null;
 
@@ -155,12 +162,45 @@ function requestFrame(redraw = true) {
   if (frame === 0 && !suspended) frame = requestAnimationFrame(onFrame);
 }
 
+function acknowledgePicture() {
+  if (!showing?.drawn) return;
+  showing.fence?.dispose();
+  post({ type: "answer", call: showing.call, output: null });
+  showing = null;
+}
+
+/** Only the latest highlight needs a receipt. Keep drawing and taking input while it renders. */
+let focusing: { receipt: number; fence?: ReturnType<CadRenderer["fencePicture"]> } | null = null;
+function clearFocusReceipt() {
+  focusing?.fence?.dispose();
+  focusing = null;
+}
+
 function onFrame(now: number) {
   frame = 0;
-  if (showing?.drawn) {
-    // A new frame begins once the last one was handed over for display.
-    post({ type: "answer", call: showing.call, output: null });
-    showing = null;
+  // Leave the thumbnail or saved view in place until the first picture is ready.
+  // Poll without blocking input, replacement or context loss on this worker.
+  if (showing?.fence) {
+    try {
+      if (!showing.fence.ready()) return requestFrame(false);
+    } catch (cause) {
+      // webglcontextlost restarts the viewer. A failure here would dismiss the picture first.
+      if (isCadViewerError(cause) && cause.reason === "lost") return;
+      return abandonShow(cause);
+    }
+  }
+  acknowledgePicture();
+  if (focusing?.fence) {
+    try {
+      if (focusing.fence.ready()) {
+        post({ type: "focused", receipt: focusing.receipt });
+        clearFocusReceipt();
+      } else requestFrame(false);
+    } catch {
+      // A lost context gets another viewer. Never leave an untimed mark on a working one.
+      post({ type: "focused", receipt: focusing.receipt });
+      clearFocusReceipt();
+    }
   }
   if (!renderer || !shown || !hasSize()) return;
 
@@ -216,13 +256,27 @@ function onFrame(now: number) {
     dirty = false;
     try {
       renderer.draw(shown.model, { ...shown, clay }, size);
+      // Live also clears the progress line over an older assembly. Wait for the
+      // new mesh to reach the GPU even when it inherits the previous camera.
+      if (showing && (!showing.keeps || shown.model !== onCanvas?.model))
+        showing.fence = renderer.fencePicture();
     } catch (cause) {
+      if (isCadViewerError(cause) && cause.reason === "lost") return;
       const outOfMemory = isCadViewerError(cause) && cause.reason === "out-of-memory";
       if (!showing && !outOfMemory) throw cause;
       // The last picture stays, and the next change tries again.
       goal = null;
       if (showing) abandonShow(cause);
       return;
+    }
+    if (focusing && !focusing.fence) {
+      try {
+        focusing.fence = renderer.fencePicture();
+        requestFrame(false);
+      } catch {
+        post({ type: "focused", receipt: focusing.receipt });
+        clearFocusReceipt();
+      }
     }
     if (showing) showing.drawn = true;
     keptSize ??= size;
@@ -260,6 +314,7 @@ function reportPicture({ modelId, model, camera, explode, section }: Shown) {
 
 /** Goes back to what `show` replaced, because what it asked for will never be drawn. */
 function abandonShow(cause: unknown) {
+  showing?.fence?.dispose();
   if (showing) fail(showing.call)(cause);
   showing = null;
   goal = replaced?.goal ?? null;
@@ -462,9 +517,10 @@ function focused(
 
 function show(input: CadViewerCalls["show"]["input"], call: number) {
   const { modelId, camera: asked, wasInView, animate, margin } = input;
-  const keeps = asked === "current" || asked === "in-view";
+  const keeps = typeof asked === "string";
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
+  showing?.fence?.dispose();
   if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
   const neverDrawn = showing !== null && !showing.drawn;
   if (!neverDrawn) {
@@ -500,13 +556,29 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
       explode: kept?.explode ?? 0,
       section: kept?.section ?? null,
       hint: null,
-      highlights: { ...NO_HIGHLIGHTS, ...focused(model.geometry, focus, null) },
+      highlights: {
+        ...NO_HIGHLIGHTS,
+        ...focused(model.geometry, focus, null),
+        selected: findEntities(model.geometry, input.selectedParts).filter(
+          ({ kind }) => kind === "part",
+        ),
+      },
       measuring: false,
       measured: [],
       // Until the next frame, which fits it.
       camera: kept?.camera ?? camera ?? NO_CAMERA,
     };
   } else shown = { ...before, isLookedAt, camera: camera ?? before.camera };
+  // Main can replace a draft immediately, even while a fit would still be moving.
+  // Draw the whole robot from the first frame if the last one was entirely in view.
+  if (kept && asked === "assembly-draft" && !dragging && !nextView) {
+    const from = goal ?? kept.camera;
+    if (isInView(cornersOf(kept), from, keptSize ?? size)) {
+      if (!goal) fitFrom = { camera: from, margin };
+      else if (hasSize() && !isInView(cornersOf(shown), goal))
+        goal = fitted(shown.model, goal, shown.explode, margin);
+    }
+  }
   // Not out of the hand of somebody who is turning it.
   arriving = kept && asked === "in-view" && !dragging ? { animate, margin } : null;
   hoverPending = true;
@@ -559,6 +631,13 @@ function answer(message: CadViewerCall) {
         onCanvas && rows?.length
           ? findSpots(onCanvas.model.geometry, onCanvas, onCanvas.size, rows)
           : [];
+      return post({ type: "answer", call, output });
+    }
+    case "cornersOfPart": {
+      const geometry = shown?.model.geometry;
+      const index =
+        geometry?.header.parts.findIndex(({ partId }) => partId === message.input.partId) ?? -1;
+      const output = geometry && index >= 0 ? [...boxCorners(geometry, index, 0)] : [];
       return post({ type: "answer", call, output });
     }
     case "boundsOf": {
@@ -651,6 +730,7 @@ function receive(message: CadViewerMessage) {
       if (showing || arriving) return requestFrame(false);
       return judgeSize();
     case "suspend":
+      clearFocusReceipt();
       suspended = true;
       cancelAnimationFrame(frame);
       frame = 0;
@@ -668,10 +748,13 @@ function receive(message: CadViewerMessage) {
       if (replaced?.scene.modelId === message.modelId) replaced = null;
       if (onCanvas?.modelId === message.modelId) {
         onCanvas = null;
-        renderer?.clear();
+        // The canvas can keep the last frame without any of the old geometry.
+        if (!message.keepPicture) renderer?.clear();
         post({ type: "blank" });
       }
       if (shown?.modelId !== message.modelId) return;
+      // Eviction between drawing and the next frame still leaves that picture on screen.
+      if (message.keepPicture) acknowledgePicture();
       clearHover();
       return abandonShow(new CadViewerError({ reason: "superseded" }));
     }
@@ -725,6 +808,8 @@ function receive(message: CadViewerMessage) {
       };
       return requestFrame();
     case "focus": {
+      clearFocusReceipt();
+      if (message.receipt !== undefined) focusing = { receipt: message.receipt };
       const { focus } = message;
       const looks = focused(shown.model.geometry, focus, shown.hint);
       shown = { ...shown, focus, highlights: { ...shown.highlights, ...looks } };
@@ -775,6 +860,7 @@ function receive(message: CadViewerMessage) {
   if (!hasSize() || fitFrom) return;
   switch (message.type) {
     case "click": {
+      if (showing && !showing.drawn) return;
       const hit = pick(message.at);
       if (shown.measuring) {
         const first = shown.measured.length === 1 ? shown.measured : [];

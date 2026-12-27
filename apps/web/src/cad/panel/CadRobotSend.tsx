@@ -2,6 +2,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type CadAssembly,
   type CadBatch,
+  type CadDraftPreview,
   type CadLocalCopyStatus,
   type CadPlacing,
   CadRequestError,
@@ -11,6 +12,7 @@ import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { FileDiffIcon } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { InModelHeader } from "../CadToolRail";
@@ -21,7 +23,14 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/query";
 import { NO_MODEL } from "../edit/useBatchChecks";
-import { BatchAnnouncement, CadBatchCard, UnreadableEdits } from "./CadBatchCard";
+import { CadPreviewNote } from "./CadPreviewNote";
+import {
+  BatchAnnouncement,
+  CadBatchCard,
+  UnreadableEdits,
+  isSendProgress,
+  isSendResult,
+} from "./CadBatchCard";
 import { changeCount } from "./cadChanges";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
@@ -74,6 +83,12 @@ export function RobotSend(props: {
   readonly copy: OpenCopy | null;
   readonly onShowPart: () => void;
   readonly syncing: boolean;
+  readonly statusLine: HTMLDivElement | null;
+  readonly loading: ReactNode;
+  readonly pendingShape: {
+    readonly revision: number;
+    readonly preview: CadDraftPreview | undefined;
+  } | null;
   readonly batchQuery: EnvironmentQueryView<CadBatch | null>;
   readonly newParts: Pick<NewParts, "placing" | "look" | "asOnScreen" | "takeBack">;
   /** All that others changed is marked on the model. */
@@ -110,7 +125,6 @@ export function RobotSend(props: {
     Dismissed,
   );
   const [isSaving, setSaving] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
   /** Fixed when the question opens, so a change made meanwhile is refused instead of lost or sent unseen. */
   const [toClose, setToClose] = useState<{
     readonly of: OpenCopy;
@@ -187,15 +201,47 @@ export function RobotSend(props: {
       />
     );
   // Also of the open part alone: there is one send at a time, and nobody should have to look for it.
-  const card = batch;
-  const isBusyWithSend = card !== null && !isOver(batch, draft);
+  // A newer draft can take over the controls before the four seconds are up or while details are open.
+  // Only retain a result that was actually on screen, never resurrect one on initial load.
+  const [shown, setShown] = useState<CadBatch["batchId"] | null>(null);
+  const card =
+    batch ??
+    (latest &&
+    latest.batchId === shown &&
+    isSendResult(latest) &&
+    dismissalOf(latest) !== dismissed &&
+    copy &&
+    !isOfOtherPart(latest, copy)
+      ? latest
+      : null);
+  const showing = card?.batchId ?? null;
+  if (showing !== shown) setShown(showing);
+  // Local copy status triggers the draft read. During that read only the older draft
+  // still suggests Sync. Keep the send guards on it until the new draft actually arrives.
+  const refreshed =
+    card?.state._tag === "merged" &&
+    dismissed === dismissalOf(card) &&
+    !card.finishing &&
+    !hasBranches(card) &&
+    card.queuedRevision === undefined &&
+    !card.agreed?.missingLooks?.length &&
+    copy?.onshape &&
+    isSamePart(copy.onshape.source, card.plan.source) &&
+    copy.onshape.source.microversionId === card.state.microversionId &&
+    draft &&
+    draft.revision < copy.draftRevision &&
+    draftQuery.error === null;
+  const cleared = card && (card.finishing || refreshed) && dismissed === dismissalOf(card);
+  const isBusyWithSend = batch !== null && !isOver(batch, draft);
   /** Both can have the same revision of parts. */
   const isOfThisRobot =
     card === null || card.plan.placed === undefined || isOfRobot(card, props.robotNow);
-  const lastSend =
-    card === null ? null : (
+  const result =
+    card === null ? null : refreshed ? (
+      notices
+    ) : (
       <>
-        <BatchAnnouncement batch={card} />
+        {cleared ? null : <BatchAnnouncement batch={card} />}
         <CadBatchCard
           key={card.batchId}
           batch={card}
@@ -214,6 +260,7 @@ export function RobotSend(props: {
           robot={isOfThisRobot ? { placing, showsChanges: props.showsChanges } : undefined}
           isOnOtherRobot={!isOfThisRobot}
           onShowPart={copy === null || isOther ? undefined : props.onShowPart}
+          dismissed={dismissed === dismissalOf(card)}
           onDismiss={() => setDismissed(dismissalOf(card))}
           onAskBeforeSync={(question) => setAsked({ question, isOpen: true })}
           openEdits={openEdits}
@@ -233,6 +280,47 @@ export function RobotSend(props: {
       {notices}
     </div>
   ) : null;
+  // Keep questions and their controls in the inspector. Progress stays over the model even when it is closed.
+  const { statusLine, pendingShape } = props;
+  const showShape =
+    pendingShape &&
+    !link.isAsking &&
+    !openEdits.isStopped &&
+    !isSignedOut &&
+    !broken &&
+    !hasUnreadableEdits &&
+    !actions.failed &&
+    (!card ||
+      (cleared &&
+        card.queuedRevision === undefined &&
+        pendingShape.revision >= card.plan.draftRevision));
+  const progress = card && (isSendProgress(card) || isSendResult(card));
+  // The download and the first frame can both arrive after finishing has ended.
+  // Give the same line back to loading once the confirmation has cleared.
+  const lastSend = (
+    <>
+      {progress ? null : result}
+      {statusLine &&
+        createPortal(
+          <>
+            {progress ? result : null}
+            {!progress && !showShape ? props.loading : null}
+            {showShape && pendingShape ? (
+              <p role="status" className={cn(CAD_NOTE_CLASS, "wrap-anywhere")}>
+                <CadPreviewNote
+                  key={pendingShape.revision}
+                  preview={
+                    pendingShape.preview?._tag === "ready" ? undefined : pendingShape.preview
+                  }
+                  draft={draft?.revision === pendingShape.revision ? draft : null}
+                />
+              </p>
+            ) : null}
+          </>,
+          statusLine,
+        )}
+    </>
+  );
   const changes = draft === null ? 0 : changeCount(draft);
   const count = placing?.parts.length ?? 0;
   // As it was sent, all of it is on that card. The parts in Onshape leave the list, which is a change too.
@@ -289,22 +377,22 @@ export function RobotSend(props: {
     onshape !== null && copy?.onshape != null && isSamePart(onshape.source, copy.onshape.source);
   const send = async (way: SendWay) => {
     if (isLoading) return;
-    const page = root.current?.ownerDocument ?? document;
     setSaving(true);
-    // Both from the click on: a number of a new part or a size of the open one can still be on its way from the
-    // field that it has left.
-    const [revision, now] = await Promise.all([
-      draft === null ? null : openEdits.settle(draft.revision, page),
-      hasNew ? asSeen() : null,
-    ]);
-    setSaving(false);
-    if (draft !== null && revision === null) return;
-    // The open part's changes alone, which can also go to a document of their own.
-    if (!hasNew) return revision === null ? undefined : await actions.apply(way, revision);
-    if (now === null || now.parts.length === 0) return;
-    if (isReady && revision !== null) await actions.apply(way, revision, now);
-    else if (isElsewhere) setToClose({ of: copy, placing: now, way, isOpen: true });
-    else await actions.applyPlaces(way, now);
+    const places = hasNew ? asSeen() : null;
+    const apply = async (revision: number | null) => {
+      if (!places) return revision === null ? undefined : await actions.apply(way, revision);
+      const now = await places;
+      if (now === null || now.parts.length === 0) return;
+      if (isReady && revision !== null) await actions.apply(way, revision, now);
+      else if (isElsewhere) setToClose({ of: copy, placing: now, way, isOpen: true });
+      else await actions.applyPlaces(way, now);
+    };
+    try {
+      if (draft) await openEdits.settle(draft.revision, apply);
+      else await apply(null);
+    } finally {
+      setSaving(false);
+    }
   };
   /** A part of the robot's own document cannot be added as a bought one. */
   const toKeep =
@@ -315,7 +403,7 @@ export function RobotSend(props: {
   const reason: { readonly text: string; readonly action?: ReactNode } | null = isBusyWithSend
     ? {
         text:
-          card.agreed && isAtWork(card)
+          batch.agreed && isAtWork(batch)
             ? gt`This can go after the send above.`
             : gt`Finish the last send first, then send this.`,
       }
@@ -369,7 +457,7 @@ export function RobotSend(props: {
         />
       ) : (
         <InModelHeader at="end">
-          <div ref={root} className="flex flex-col items-end gap-0.5">
+          <div className="flex flex-col items-end gap-0.5">
             <div className="flex items-center gap-1.5">
               {changes === 0 ? (
                 <span id={summaryId} hidden>

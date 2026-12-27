@@ -42,7 +42,7 @@ interface UsedTable {
   readonly names: ReadonlyArray<string> | null;
 }
 /** The tables of this document that a tab's answer names, or null when it does not say. */
-const usesIn = (body: unknown, documentId: string): ReadonlyArray<UsedTable> | null => {
+export const usesIn = (body: unknown, documentId: string): ReadonlyArray<UsedTable> | null => {
   const tables = Option.getOrNull(decodeTables(body));
   if (tables === null) return null;
   const references = tables.flatMap(({ variableStudioReference: used, variables }) =>

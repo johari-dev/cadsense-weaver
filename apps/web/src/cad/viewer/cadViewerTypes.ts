@@ -187,9 +187,10 @@ export const CAMERA_MOVED_BY_USER = "cadcameramovedbyuser";
 /**
  * How another version takes over from the one on screen. "current" keeps the view, whatever its size.
  * "in-view" goes on to fit a version that is not all in view, if the one before was. Versions that were
- * only looked at with "current" do not count as the one before.
+ * only looked at with "current" do not count as the one before. "assembly-draft" compares
+ * directly with the robot on screen and fits before drawing the new one.
  */
-export type CadKeptCamera = "current" | "in-view";
+export type CadKeptCamera = "current" | "in-view" | "assembly-draft";
 
 /**
  * One canvas and one GPU context, drawn from a worker. It draws only when something changes.
@@ -214,6 +215,8 @@ export interface CadViewer {
     modelId: string,
     camera: CadCamera | CadKeptCamera | null,
     wasInView?: boolean,
+    /** Another file of this assembly, even after its meshes were evicted. */
+    keepSelection?: boolean,
   ): Promise<void>;
   /** Of the last picture drawn. Null before the first, and after the model on screen is released. */
   camera(): CadCamera | null;
@@ -229,8 +232,8 @@ export interface CadViewer {
   /** Stops drawing and frees everything but the loaded models. */
   suspend(): void;
   resume(): void;
-  /** Frees a model. The canvas goes blank if it was showing. */
-  release(modelId: string): void;
+  /** Frees a model. During a swap its last frame can stay until the next draw, without picking. */
+  release(modelId: string, how?: "keep-picture"): void;
   dispose(): void;
 
   /** Moves to a standard view, or with `fit` frames the model from the current direction. */
@@ -258,7 +261,7 @@ export interface CadViewer {
    * Fades all but some parts, or none. Ids the model does not have are ignored. Changes nothing about
    * what can be picked, and a selected part looks selected as ever.
    */
-  setFocus(focus: CadFocus | null): void;
+  setFocus(focus: CadFocus | null, painted?: () => void): void;
   /**
    * Puts parts at other places than the file has them, until the next call, which replaces all of them.
    * Cheap enough to call for every frame of a drag. Ids the model does not have are ignored. From then
@@ -287,6 +290,8 @@ export interface CadViewer {
    * Curved faces are as wide as their triangles.
    */
   boundsOf(featureId: string): Promise<CadFeatureBounds | null>;
+  /** The placed box before explosion, for projection with this part's id. Empty when absent. */
+  cornersOfPart(partId: string): Promise<ReadonlyArray<Vec3>>;
   /**
    * Where lines go through the surface of one part of the assembled model, for each line in order and
    * only ahead of where it starts. `toward` has length one. Curved walls are as exact as their triangles.

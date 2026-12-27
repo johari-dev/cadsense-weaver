@@ -15,6 +15,7 @@ import {
   OnshapeUnavailableError,
   OnshapeUserId,
   ThreadId,
+  RunId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -31,6 +32,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as TurnNotes from "../../orchestration-v2/TurnNotes.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
@@ -88,6 +90,7 @@ const makeOnshape = () => {
     tabsAt: new Map<string, Record<string, string>>(),
     saysVersions: true,
     calls: [] as Array<OnshapeCall>,
+    remaining: "99",
     before: (_path: string): Effect.Effect<void> => Effect.void,
     /** Once Onshape has looked, and before its answer is here. */
     after: (_path: string): Effect.Effect<void> => Effect.void,
@@ -189,14 +192,14 @@ const makeOnshape = () => {
         if (error) return yield* error;
         const found = answer(path);
         yield* onshape.after(path);
-        const headers = { "x-api-version": "v17" };
+        const headers = { "x-api-version": "v17", "x-rate-limit-remaining": onshape.remaining };
         return found === null
           ? { status: 400, headers, body: {} }
           : { status: 200, headers, ...found };
       }),
     session: Stream.make({ _tag: "signed-in", accountId, name: "Someone" } as never),
   });
-  return { onshape, bridge };
+  return { onshape, bridge: OnshapeBridge.withReadBudget(bridge) };
 };
 
 const decodeFeature = Schema.decodeUnknownSync(OnshapeFeature);
@@ -218,13 +221,24 @@ const passTime = <A, E>(work: Effect.Effect<A, E>) =>
 const makeWorld = Effect.gen(function* () {
   const { onshape, bridge } = makeOnshape();
   /** What comes between a look at the part and what is done about it. */
-  const hooks = { afterLook: (): Effect.Effect<void> => Effect.void };
+  const hooks = {
+    afterLook: (): Effect.Effect<void> => Effect.void,
+    prepare: (_tab: string): Effect.Effect<void> => Effect.void,
+  };
   const context = yield* Layer.build(
     CadPlacedSends.layer.pipe(
       Layer.provide(CadPlacedDrawing.layer),
       Layer.provide(CadPlacedParts.layer),
       Layer.provideMerge(
         CadPartAndRobot.layer.pipe(
+          Layer.provide(
+            Layer.effect(CadLocalRebuilds.CadLocalRebuilds)(
+              Effect.map(CadLocalRebuilds.CadLocalRebuilds, (real) => ({
+                ...real,
+                preparePart: ({ source }) => hooks.prepare(source.elementId),
+              })),
+            ),
+          ),
           Layer.provide(
             Layer.effect(CadMirror.CadMirror)(
               Effect.map(CadMirror.CadMirror, (real) => ({
@@ -236,6 +250,7 @@ const makeWorld = Effect.gen(function* () {
           ),
         ),
       ),
+      Layer.provideMerge(TurnNotes.layer),
       Layer.provideMerge(CadAssemblies.layer),
       Layer.provide(CadLocalRebuilds.layer),
       Layer.provideMerge(
@@ -272,6 +287,10 @@ const makeWorld = Effect.gen(function* () {
   return {
     onshape,
     hooks,
+    message: Context.get(context, TurnNotes.TurnNotes).of({
+      threadId,
+      runId: RunId.make("message"),
+    }),
     mirror,
     assemblies,
     together,
@@ -1354,6 +1373,147 @@ const SEEN = {
 const pick = (world: World, tab: string, draft: number | null) =>
   world.together.openPart({ threadId, url: linkTo(tab), onlyOver: { draft, placing: SEEN } });
 
+// Opening must not wait for a build, prepare two tabs at once, or install a draft.
+// A pick must cut short a different tab, join the same read, and recover from a failed one.
+scenario(
+  "opening alone prepares the assembly in order and a pick reuses the pinned list",
+  (world) =>
+    Effect.gen(function* () {
+      const started: string[] = [];
+      const first = yield* Deferred.make<void>();
+      const next = yield* Deferred.make<void>();
+      const both = yield* Deferred.make<void>();
+      world.hooks.prepare = (tab) =>
+        Effect.gen(function* () {
+          started.push(tab);
+          if (tab === PLATE) {
+            yield* Deferred.succeed(first, undefined);
+            yield* Deferred.await(next);
+          } else yield* Deferred.succeed(both, undefined);
+        });
+      yield* world.openRobot;
+      yield* Deferred.await(first);
+      assert.isNull(yield* world.status);
+      assert.deepEqual(started, [PLATE]);
+      assert.isFalse(world.onshape.calls.some(({ path }) => path.endsWith(`/e/${ARM}/features`)));
+      yield* Deferred.succeed(next, undefined);
+      yield* world.message;
+      yield* Deferred.await(both);
+      assert.deepEqual(started, [PLATE, ARM]);
+      yield* pick(world, PLATE, null);
+      assert.deepEqual(yield* world.heel, OLD);
+      assert.lengthOf(
+        world.askedOf(PLATE).filter((read) => read === "features"),
+        1,
+      );
+    }),
+);
+
+// Low allowance on any read must stop guesses for later openings too, without
+// blocking the real pick. An unchanged reopening must spend no second feature read.
+scenario(
+  "reopening reuses the largest tab and a low allowance stops speculation for the session",
+  (world) =>
+    Effect.gen(function* () {
+      const first = yield* Deferred.make<void>();
+      const second = yield* Deferred.make<void>();
+      world.hooks.prepare = () => Effect.asVoid(Deferred.succeed(first, undefined));
+      yield* world.openRobot;
+      yield* Deferred.await(first);
+      world.hooks.prepare = () => Effect.asVoid(Deferred.succeed(second, undefined));
+      yield* world.openRobot;
+      yield* Deferred.await(second);
+      assert.lengthOf(
+        world.askedOf(PLATE).filter((read) => read === "features"),
+        1,
+      );
+      world.onshape.remaining = "2";
+      world.onshape.save(PLATE, ROBOT);
+      yield* world.openRobot;
+      world.onshape.remaining = "99";
+      yield* world.message;
+      yield* world.openRobot;
+      yield* world.message;
+      assert.notInclude(world.askedOf(PLATE), "features");
+      yield* pick(world, PLATE, null);
+      assert.deepEqual(yield* world.heel, OLD);
+      assert.include(world.askedOf(PLATE), "features");
+    }),
+);
+
+// The revision of a whole assembly can stay the same across another open.
+scenario("a second opening stops the previous queue even at the same revision", (world) =>
+  Effect.gen(function* () {
+    const running = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
+    world.hooks.prepare = () =>
+      Deferred.succeed(running, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
+      );
+    yield* world.openRobot;
+    yield* Deferred.await(running);
+    const before = yield* world.robotStatus;
+    world.hooks.prepare = () => Effect.void;
+    yield* world.openRobot;
+    assert.isNotNull(before);
+    assert.strictEqual((yield* world.robotStatus)?.revision, before!.revision);
+    yield* Deferred.await(stopped);
+  }),
+);
+
+scenario("a requested tab interrupts preparation of another before its turn", (world) =>
+  Effect.gen(function* () {
+    const first = yield* Deferred.make<void>();
+    const resumed = yield* Deferred.make<void>();
+    const events: string[] = [];
+    world.hooks.prepare = (tab) =>
+      Effect.gen(function* () {
+        events.push(tab);
+        if (tab === PLATE && events.length === 1) {
+          yield* Deferred.succeed(first, undefined);
+          return yield* Effect.never.pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                events.push("stopped");
+              }),
+            ),
+          );
+        } else if (tab === PLATE) yield* Deferred.succeed(resumed, undefined);
+      });
+    yield* world.openRobot;
+    yield* Deferred.await(first);
+    yield* pick(world, ARM, null);
+    yield* Deferred.await(resumed);
+    assert.deepEqual(events, [PLATE, "stopped", ARM, PLATE]);
+    assert.lengthOf(
+      world.askedOf(ARM).filter((read) => read === "features"),
+      1,
+    );
+  }),
+);
+
+scenario("a failed early feature read leaves the pick free to try again", (world) =>
+  Effect.gen(function* () {
+    const failed = yield* Deferred.make<void>();
+    world.onshape.fails = (path) =>
+      path.endsWith(`/e/${PLATE}/features`)
+        ? new OnshapeUnavailableError({ maybeSent: true })
+        : null;
+    world.hooks.prepare = () => Effect.asVoid(Deferred.succeed(failed, undefined));
+    yield* world.openRobot;
+    yield* world.message;
+    yield* Deferred.await(failed);
+    world.onshape.fails = () => null;
+    yield* pick(world, PLATE, null);
+    assert.deepEqual(yield* world.heel, OLD);
+    assert.lengthOf(
+      world.askedOf(PLATE).filter((read) => read === "features"),
+      2,
+    );
+  }),
+);
+
 scenario(
   "a pick joins the variables already being read, while the features come separately",
   (world) =>
@@ -1495,18 +1655,14 @@ scenario(
     Effect.gen(function* () {
       const { onshape } = world;
       yield* world.openRobot;
-      const features = yield* Deferred.make<void>();
+      // Main moves after the version at the click, before the variables are confirmed.
       let checks = 0;
       onshape.before = (path) =>
-        path.endsWith("/currentmicroversion") && ++checks === 2
-          ? Deferred.await(features)
-          : Effect.void;
-      onshape.after = (path) =>
-        Effect.gen(function* () {
-          if (!path.endsWith(`/e/${PLATE}/features`) || checks > 2) return;
-          onshape.heels[PLATE] = 88;
-          onshape.save(PLATE);
-          yield* Deferred.succeed(features, undefined);
+        Effect.sync(() => {
+          if (path.endsWith("/currentmicroversion") && ++checks === 2) {
+            onshape.heels[PLATE] = 88;
+            onshape.save(PLATE);
+          }
         });
       yield* pick(world, PLATE, null);
       assert.deepEqual(yield* world.heel, NEW);

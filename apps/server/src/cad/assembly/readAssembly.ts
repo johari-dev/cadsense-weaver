@@ -270,6 +270,55 @@ export const readPieces = Effect.fn("readPieces")(function* (
   };
 });
 
+/** A mate can move any part. Use the same immutable version as the preview mesh. */
+export const previewPositions = Effect.fn("previewPositions")(function* (
+  input: AssemblyRead,
+  assembly: CadAssembly,
+  preview: OnshapeMicroversionId,
+) {
+  const { documentId, elementId, microversionId } = assembly.ref;
+  const definition = yield* get(
+    input,
+    `/assemblies/d/${documentId}/m/${preview}/e/${elementId}`,
+  ).pipe(Effect.flatMap(decodeDefinition), Effect.catchTags({ SchemaError: notUnderstood }));
+  const root = definition.rootAssembly;
+  if (
+    root.documentId !== documentId ||
+    root.elementId !== elementId ||
+    root.documentMicroversion !== preview
+  )
+    return null;
+  const next = piecesOf(definition, false);
+  const visible = (piece: CadAssemblyPiece) => piece.kind === "part" && piece.state === "shown";
+  const before = assembly.pieces.filter(visible);
+  const after = next.pieces.filter(visible);
+  const byPath = new Map(after.map((piece) => [pieceId(piece.path), piece]));
+  if (before.length !== after.length || byPath.size !== after.length) return null;
+  const moved = [];
+  for (const piece of before) {
+    const id = pieceId(piece.path);
+    const other = byPath.get(id);
+    if (
+      !other?.transform ||
+      !piece.transform ||
+      !piece.shape ||
+      !other.shape ||
+      piece.shape.partId !== other.shape.partId
+    )
+      return null;
+    const from = assembly.sources[piece.shape.source]!;
+    const to = next.sources[other.shape.source]!;
+    const follows =
+      from.documentId === documentId &&
+      from.versionId === null &&
+      from.microversionId === microversionId;
+    if (keyOf(follows ? { ...from, microversionId: preview } : from) !== keyOf(to)) return null;
+    if (other.transform.some((n, i) => Math.abs(n - piece.transform![i]!) > TOLERANCE))
+      moved.push({ id, place: other.transform });
+  }
+  return moved;
+});
+
 /** The pieces in an answer about an assembly that somebody has already. */
 export const readDefinition = (answer: unknown) =>
   decodeDefinition(answer).pipe(

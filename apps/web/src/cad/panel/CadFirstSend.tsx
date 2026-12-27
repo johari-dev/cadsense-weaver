@@ -126,18 +126,26 @@ export function CadFirstSend(props: {
     if (draft === null || root.current === null) return;
     setUnsure(false);
     setSettling(true);
-    const revision = props.openEdits
-      ? await props.openEdits.settle(draft.revision, root.current.ownerDocument)
-      : draft.revision;
-    setSettling(false);
-    if (revision === null) return;
-    const hasPlaces = places !== null && places.count > 0;
-    const placing = hasPlaces ? await places.asSeen() : null;
-    if (hasPlaces && placing === null) return;
-    // The place can be saved and the sending refused. Then the form stays, and says why.
-    const result = await actions.sendTo(way, url.trim(), revision, placing ?? undefined);
-    if (result._tag === "Success") onClose();
-    else setUnsure(isAtomCommandOutcomeUnknown(result));
+    const apply = async (revision: number) => {
+      const hasPlaces = places !== null && places.count > 0;
+      const placing = hasPlaces ? await places.asSeen() : null;
+      if (hasPlaces && placing === null) return;
+      const result = await actions.sendTo(
+        way,
+        url.trim(),
+        revision,
+        placing ?? undefined,
+        props.openEdits?.onLinked,
+      );
+      if (result._tag === "Success") onClose();
+      else setUnsure(isAtomCommandOutcomeUnknown(result));
+    };
+    try {
+      if (props.openEdits) await props.openEdits.settle(draft.revision, apply);
+      else await apply(draft.revision);
+    } finally {
+      setSettling(false);
+    }
   };
   const { signIn } = cadPanelSlots;
   return (

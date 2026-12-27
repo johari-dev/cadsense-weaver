@@ -55,6 +55,7 @@ import {
   batchOf,
   CHANGES,
   draftOf,
+  feature,
   installFakeCad,
   LOADED,
   milestoneOf,
@@ -195,7 +196,9 @@ const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces: CadAssembly["pie
 };
 
 /** The file that the browser is still loading, while the one before it stays on screen. */
-const useLate = create<{ readonly late: string | null }>(() => ({ late: null }));
+const useLate = create<{ readonly late: string | null; readonly previous?: string | null }>(() => ({
+  late: null,
+}));
 
 /** Why the browser could not show the robot, for as long as that is so. */
 const useBroken = create<{ readonly error: Error | null }>(() => ({ error: null }));
@@ -211,6 +214,7 @@ const makeViewer = () => {
     mode: "geometry" as CadPickMode,
     models: [] as string[],
     focus: null as CadFocus | null,
+    paintFocus: (done: () => void) => done(),
     places: null as CadPlaces | null,
     /** How often the whole model was framed. */
     fits: 0,
@@ -226,7 +230,10 @@ const makeViewer = () => {
       if (view === "fit") asked.fits += 1;
     },
     select: (ids) => (asked.lit = ids),
-    setFocus: (focus) => (asked.focus = focus),
+    setFocus: (focus, painted) => {
+      asked.focus = focus;
+      if (painted) asked.paintFocus(painted);
+    },
     setPlaces: (places) => (asked.places = places),
     setPickMode: (mode) => (asked.mode = mode),
     onSelect: (listener) => {
@@ -234,6 +241,7 @@ const makeViewer = () => {
       return () => (onSelect = null);
     },
     // Looks along Y from the front: a meter is a thousand pixels, and Y points at the user.
+    cornersOfPart: async () => [],
     project: ([x, , z]) => ({ x: 380 + x * 1_000, y: 350 - z * 1_000 }),
     model: () => {
       const max = asked.sizes[asked.models.at(-1)!] ?? ONE;
@@ -289,9 +297,11 @@ async function openRobot(
   startSlots.isOffered = true;
   stack.defer(() => void (startSlots.isOffered = offered));
   Object.assign(cadPanelSlots, {
+    readEditBody: async () => null,
     Robot: ({ revision, children }: CadRobotSlotProps) => {
       if (asked.models.at(-1) !== revision) asked.models.push(revision);
       const isLate = useLate(({ late }) => late === revision);
+      const previous = useLate(({ previous }) => previous);
       const { error } = useBroken();
       const isLive = revision !== "none" && !isLate && error === null;
       const phase = isLive ? "live" : isLate ? "loading" : error ? "failed" : "empty";
@@ -299,13 +309,19 @@ async function openRobot(
       return (
         <>
           <div
-            className="absolute inset-0"
+            className="absolute inset-0 [translate:var(--cad-slide,0px)]"
             ref={(host) => {
               host?.append(viewer.canvas);
             }}
           />
           <OwnerWindowContext value={shownIn}>
-            {children(phase, isLive ? viewer : null, null, failure)}
+            {children(
+              phase,
+              isLive ? viewer : null,
+              isLate ? (previous ?? null) : null,
+              failure,
+              isLate ? viewer.select : undefined,
+            )}
           </OwnerWindowContext>
         </>
       );
@@ -318,7 +334,7 @@ async function openRobot(
     for (const choice of ["cad-shows-robot", "cad-parts-list", "cad-view", "cad-followed"])
       localStorage.removeItem(`t3code:${choice}:${scopedThreadKey(ref)}`);
   useComposerDraftStore.getState().clearComposerContent(ref);
-  useLate.setState({ late: null });
+  useLate.setState({ late: null, previous: null });
   useBroken.setState({ error: null });
   localStorage.setItem(
     `t3code:preview-panel-width:${scopedThreadKey(ref)}`,
@@ -351,6 +367,13 @@ const badge = (count: number) =>
     `${count} new ${count === 1 ? "part" : "parts"}, only on this computer. Fit isn't checked.`,
   );
 const list = page.getByRole("region", { name: "Parts" });
+const openParts = async () => {
+  await button(/^(?:Parts|\d+ (?:new )?parts?\b)/)
+    .first()
+    .click();
+  await expect.element(list).toBeVisible();
+};
+const backToParts = () => button("Back to Parts").click();
 const linkedPart = "From another document, at a fixed version. It can only be changed there.";
 const rows = () =>
   list
@@ -361,7 +384,7 @@ const shot = (name: string) => page.screenshot({ path: `__screenshots__/cad-pane
 
 it("R5.1 R5.2 R5.6 lists what the assembly is made of, and says what is not on screen", async () => {
   await using _app = await openRobot({ assembly: robot() });
-  await expect.element(list).toBeVisible();
+  await openParts();
   // Groups are closed at first, and a name has its number only where it is needed.
   expect(rows()).toEqual([
     "Arm7",
@@ -386,15 +409,17 @@ it("R5.1 R5.2 R5.6 lists what the assembly is made of, and says what is not on s
 
 it("R5.1 finds the row of a clicked piece, and lights up what a row stands for", async () => {
   await using app = await openRobot({ assembly: robot() });
-  await expect.element(list).toBeVisible();
+  await openParts();
   expect(app.asked.mode).toBe("part");
   await app.click("arm p2");
+  await backToParts();
   const row = list.getByRole("button", { name: "Arm plate <2>" });
   await expect.element(row).toHaveAttribute("aria-pressed", "true");
   await expect
     .element(list.getByRole("button", { name: "Arm plate <1>" }))
     .toHaveAttribute("aria-pressed", "false");
   expect(app.asked.lit).toEqual(["arm p2"]);
+  await row.click();
   const plate = button("Arm plate <2>. In Arm.");
   await expect.element(plate).toHaveTextContent("Arm plate <2>");
   await expect.element(page.getByText("Yours.")).not.toBeInTheDocument();
@@ -412,14 +437,17 @@ it("R5.1 finds the row of a clicked piece, and lights up what a row stands for",
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("tooltip")).not.toBeInTheDocument();
   // All of the bolts, or all that is in a group.
+  await backToParts();
   await list.getByRole("button", { name: "Bolt 4" }).click();
   expect(app.asked.lit).toEqual(["arm b1", "arm b2", "arm b3", "arm b4"]);
   await expect.element(page.getByText("4 × Bolt")).toBeVisible();
   await expect.element(button("4 × Bolt. In Arm.")).toBeVisible();
+  await backToParts();
   await list.getByRole("button", { name: "Gearbox 1" }).click();
   expect(app.asked.lit).toEqual(["arm gear motor"]);
   // One of the bolts is their row.
   await app.click("arm b3");
+  await backToParts();
   await expect
     .element(list.getByRole("button", { name: "Bolt 4" }))
     .toHaveAttribute("aria-pressed", "true");
@@ -431,6 +459,7 @@ it("R5.1 finds the row of a clicked piece, and lights up what a row stands for",
 
 it("R5.6 R5.11 finds a part by its name, with the keyboard too", async () => {
   await using app = await openRobot({ assembly: robot() });
+  await openParts();
   await list.getByRole("searchbox").fill("mot");
   await vi.waitFor(() =>
     expect(rows()).toEqual(["Arm7", "Gearbox1", "MotorFrom another document"]),
@@ -438,6 +467,7 @@ it("R5.6 R5.11 finds a part by its name, with the keyboard too", async () => {
   await userEvent.keyboard("{Tab}{Tab}{Tab}{Tab}{Tab}{Enter}");
   expect(app.asked.lit).toEqual(["arm gear motor"]);
   // The name of a group shows the group, and all that is in it once it is open.
+  await backToParts();
   await list.getByRole("searchbox").fill("gearb");
   await vi.waitFor(() => expect(rows().slice(0, 2)).toEqual(["Arm7", "Gearbox1"]));
   await list.getByRole("searchbox").fill("nothing like this");
@@ -452,6 +482,7 @@ it("R5.3 R5.7 says how far the loading is, and keeps what is lit up in every new
   await expect.element(page.getByText("1 of 3 kinds")).toBeVisible();
   await expect.element(robotSource).not.toBeInTheDocument();
   await app.click("arm p1");
+  await backToParts();
   await expect.element(list.getByRole("button", { name: "Bolt Loading 4" })).toBeVisible();
   await shot("robot-loading");
   const { status, pieces } = first;
@@ -509,10 +540,11 @@ it("P1.1 shows nothing of a robot before all of it is here, and can be cancelled
   const whole = { ...status, shapes, isLoading: false, robot: made };
   await act(() => app.cad.set({ assembly: { pieces, status: whole } }));
   await expect.element(waiting).toBeVisible();
+  await expect.element(page.getByText("3 of 3 kinds")).toBeVisible();
   await expect.element(button("Cancel")).not.toBeInTheDocument();
   await expect.element(list).not.toBeInTheDocument();
   await act(() => useLate.setState({ late: null }));
-  await expect.element(list).toBeVisible();
+  await openParts();
   await expect.element(waiting).not.toBeInTheDocument();
 
   // A sync leaves it in use, also while the browser loads the next one.
@@ -556,8 +588,9 @@ it("P1.14 the tab picture stays through browser loading and leaves with the wait
   await act(() => app.cad.set({ assembly: next }));
   await expect.element(button("Cancel")).not.toBeInTheDocument();
   await expect.element(image).toBeVisible();
+  await expect.element(progress).toBeVisible();
   await act(() => useLate.setState({ late: null }));
-  await expect.element(list).toBeVisible();
+  await openParts();
   await expect.element(image).not.toBeInTheDocument();
 
   const another = robot({ isLoading: true, robot: null });
@@ -569,6 +602,25 @@ it("P1.14 the tab picture stays through browser loading and leaves with the wait
   await expect.element(broken).not.toBeVisible();
 });
 
+it("P1.16 a replacement during the fade never brings back the opening screen", async () => {
+  const first = robot({ isLoading: true, robot: null });
+  await using app = await openRobot({ assembly: first });
+  const opening = page.getByRole("heading", { name: "Opening Practice robot" });
+  await expect.element(opening).toBeVisible();
+  const ready = robot({ revision: first.status.revision });
+  await act(() => app.cad.set({ assembly: ready }));
+  const next = robot();
+  await act(() =>
+    useLate.setState({ late: next.status.robot!.modelId, previous: ready.status.robot!.modelId }),
+  );
+  await act(() => app.cad.set({ assembly: next }));
+  await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  await expect.element(opening).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("progressbar", { name: "Loading parts" }))
+    .not.toBeInTheDocument();
+});
+
 it("P1.1 a robot that was here before opens without that wait", async () => {
   const known = robot();
   useLate.setState({ late: null });
@@ -576,7 +628,8 @@ it("P1.1 a robot that was here before opens without that wait", async () => {
   await act(() => useLate.setState({ late: known.status.robot!.modelId }));
   await act(() => app.cad.set({ assembly: known }));
   await expect.element(page.getByText("Loading the newest model")).toBeVisible();
-  await expect.element(list).toBeVisible();
+  await expect.element(page.getByRole("progressbar", { name: "Loading parts" })).toBeVisible();
+  await openParts();
   await expect.element(page.getByText(/^Opening/)).not.toBeInTheDocument();
 });
 
@@ -592,7 +645,7 @@ it("P1.1 a robot that was read before its list was here waits too", async () => 
   await expect.element(page.getByRole("heading", { name: "Opening Practice robot" })).toBeVisible();
   await expect.element(list).not.toBeInTheDocument();
   await act(() => useLate.setState({ late: null }));
-  await expect.element(list).toBeVisible();
+  await openParts();
 });
 
 it("P1.1 the wait fits a narrow panel, and leaves the way to the open part", async () => {
@@ -619,6 +672,7 @@ it("R5.2 R5.3 says why the loading ended, and goes on with a click", async () =>
     .toMatchTextContent(
       /^1 of 3 kinds .* loaded\. .*limit.* 1 kind of part could not be loaded\./i,
     );
+  await openParts();
   await button("Open Arm").click();
   await expect
     .element(list.getByRole("button", { name: /^Bolt Its shape could not/ }))
@@ -658,7 +712,7 @@ it("R5.19 says how many parts Onshape gave no shape for, and asks again with a c
 
 it("shows the robot again without Onshape, and puts its parts together again with a sync", async () => {
   await using app = await openRobot({ assembly: robot() });
-  await expect.element(list).toBeVisible();
+  await openParts();
   await act(() => useBroken.setState({ error: new CadViewerError({ reason: "out-of-memory" }) }));
   const note = page.getByRole("alert");
   await expect
@@ -807,14 +861,18 @@ const withMates = (mates = MATES) => {
 
 it("says on a part's card what holds it, and lights up what a line is about", async () => {
   await using app = await openRobot({ assembly: withMates() });
+  await expect.element(robotSource).toBeVisible();
   await app.click("arm p1");
   await expect.element(button("Open part")).toBeVisible();
   await shot("robot-mates-card");
-  const turns = button("Turns on Bumper. What Arm pivot allows in Onshape. Weaver did not try it.");
-  await expect.element(turns).toHaveTextContent("Turns on Bumper");
+  const turns = button("Turns on Bumper. Arm pivot");
+  await expect.element(turns).toHaveTextContent("Turns on Bumper+1");
   const held = button(
     "Held with 2 parts. Fastened or grouped in Onshape, directly or through other parts.",
   );
+  await expect.element(held).not.toBeInTheDocument();
+  await turns.click();
+  await expect.element(turns).toHaveAttribute("aria-expanded", "true");
   await held.hover();
   await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm p1", "arm p2", "arm gear motor"]));
   await expect.element(page.getByRole("tooltip")).toMatchTextContent(/directly or through other/);
@@ -827,11 +885,12 @@ it("says on a part's card what holds it, and lights up what a line is about", as
   await expect.element(page.getByText("Its place is set in Onshape.")).not.toBeInTheDocument();
 
   await app.click("bumper");
+  await button(/^Motor slide is broken\./).click();
   await expect.element(button("Fixed. Fixed in place in Onshape.")).toBeVisible();
   await app.click("arm gear motor");
   await expect.element(button(/^Motor slide is broken\. Broken in Onshape: /)).toBeVisible();
   await app.click("arm b2");
-  await expect.element(button(/^Not known what holds it\./)).toBeVisible();
+  await expect.element(button(/^Not known what holds it\./)).not.toBeInTheDocument();
 });
 
 it("lights up what a broken mate names, and nothing any more once a sync took it away", async () => {
@@ -845,6 +904,7 @@ it("lights up what a broken mate names, and nothing any more once a sync took it
   await act(() => app.cad.set({ assembly: withMates(mended) }));
   await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor"]));
 
+  await button(/^Turns on/).click();
   await button(/^Held with 2 parts\./).hover();
   await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor", "arm p1", "arm p2"]));
   const loose = { ...MATES, features: [MATES.features[0]!, MATES.features[2]!] };
@@ -875,11 +935,11 @@ it("fits the mates of a part on a narrow panel", async () => {
   await shot("robot-mates-narrow");
 });
 
-it("says that the mates of an older sync were not read, and marks nothing", async () => {
+it("leaves out unread mates and unknown placement", async () => {
   await using app = await openRobot({ assembly: robot() });
   await app.click("bumper");
-  await expect.element(button("Mates not read. Sync to try reading them.")).toBeVisible();
-  await expect.element(page.getByText("Its place is set in Onshape.")).toBeVisible();
+  await expect.element(button("Mates not read. Sync to try reading them.")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Its place is set in Onshape.")).not.toBeInTheDocument();
   await expect.element(button("Mates that need a look")).not.toBeInTheDocument();
 });
 
@@ -914,17 +974,18 @@ it("marks what needs a look beside the count, and lights it up with a click", as
   await expect.element(mark).not.toBeInTheDocument();
 });
 
-it("16 says of a part where its place is set, and of one that is gone what to do", async () => {
+it("16 skips generic placement notes but explains what to do about a missing part", async () => {
   const world = withNew(BRACES);
   await using app = await openRobot(world);
   const place = page.getByText("Its place is set in Onshape.");
   await app.click("bumper");
-  await expect.element(place).toBeVisible();
+  await expect.element(place).not.toBeInTheDocument();
   await shot("robot-place-in-onshape");
   // This one can be moved here.
   await app.click("placed-1");
   await expect.element(card("Tower brace <1>")).toBeVisible();
   await expect.element(place).not.toBeInTheDocument();
+  await openParts();
   await list.getByRole("button", { name: /^Old spacer/ }).click();
   const link = page.getByRole("link", { name: "Open in Onshape" });
   const { documentId, workspaceId, elementId } = world.assembly.status.ref;
@@ -961,7 +1022,7 @@ it("R5.25 says that the robot is from before the last sync, also with new parts 
   await expect.element(badge(2)).toBeVisible();
 });
 
-it("R5.26 says that what is drawn is not confirmed, and gives no numbers until it is", async () => {
+it("R5.26 keeps measurement off without a second status until the shape is confirmed", async () => {
   const world = robot();
   await using app = await openRobot({ assembly: world });
   const [measure, section] = ["Measure", "Section"].map((name) =>
@@ -986,7 +1047,7 @@ it("R5.26 says that what is drawn is not confirmed, and gives no numbers until i
       robot: drawn,
     };
     await act(() => app.cad.set({ assembly: { ...world, status } }));
-    await expect.element(note).toBeVisible();
+    await expect.element(note).not.toBeInTheDocument();
     await expect.element(measure!).toBeDisabled();
     await expect.element(measure!).toHaveAttribute("aria-pressed", "false");
     await expect.element(section!).toBeDisabled();
@@ -1011,6 +1072,7 @@ it("R5.4 R5.5 a list from before a sync gets no states of the new one, nor keeps
   // The robot is still the one from before.
   await act(() => app.cad.set({ assembly: { ...after, pieces: before.pieces } }));
   await expect.element(page.getByText("From before the last sync")).toBeVisible();
+  await backToParts();
   expect(list.getByText(/could not be loaded/).elements()).toEqual([]);
   await act(() => app.cad.set({ assembly: robot(after.status, after.pieces.assembly.pieces) }));
   await vi.waitFor(() => expect(rows().some((row) => row?.startsWith("Bumper"))).toBe(false));
@@ -1119,7 +1181,7 @@ it("R5.12 frames a growing robot anew until the user turns it", async () => {
     assembly: { pieces, status: { ...status, robot: { ...status.robot!, modelId, isWhole } } },
   });
   await using app = await openRobot(grown("first", false));
-  await expect.element(list).toBeVisible();
+  await openParts();
   expect(app.asked.fits).toBe(0);
   await act(() => app.cad.set(grown("second", false)));
   await vi.waitFor(() => expect(app.asked.fits).toBe(1));
@@ -1132,7 +1194,7 @@ it("R5.12 frames a growing robot anew until the user turns it", async () => {
 it("R5.12 leaves the view alone when a whole robot is replaced after a sync", async () => {
   const before = robot();
   await using app = await openRobot({ assembly: before });
-  await expect.element(list).toBeVisible();
+  await openParts();
   const after = robot();
   await act(() => app.cad.set({ assembly: after }));
   await vi.waitFor(() => expect(app.asked.models.at(-1)).toBe(after.status.robot!.modelId));
@@ -1163,9 +1225,34 @@ const leaveFor = async (
   await expect.element(list).not.toBeInTheDocument();
   await act(() => app.cad.set({ assembly }));
   await act(() => useRightPanelStore.getState().open(ref, "cad"));
-  await expect.element(list).toBeVisible();
+  await openParts();
   await vi.waitFor(() => expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId));
 };
+
+it("does not frame a taller draft again when Main confirms its size", async () => {
+  const assembly = robot();
+  await using app = await openRobot({ assembly, rebuild: { rebuilding: null, result: null } });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  Object.assign(app.asked.sizes, { raised: [1, 1, 3], confirmed: [1, 1, 3] });
+  const draft = partOf("4", 302);
+  const drawing = {
+    baseModelId: assembly.status.robot!.modelId,
+    draftRevision: draft.revision,
+    modelId: "raised",
+    exact: true,
+    partModelId: "part",
+    replacements: [{ id: "arm p1", partId: "JHD" }],
+  };
+  await act(() =>
+    app.cad.set({ draft, rebuild: { rebuilding: null, result: rebuiltHere(302), drawing } }),
+  );
+  await expect.poll(() => app.asked.models.at(-1)).toBe("raised");
+  await act(() =>
+    app.cad.set({ draft: partOf("4", 303, []), assembly: drawnAs(assembly, "confirmed", FULL) }),
+  );
+  await expect.poll(() => app.asked.models.at(-1)).toBe("confirmed");
+  expect(app.asked.fits).toBe(0);
+});
 
 it("R5.20 frames the robot when a sync makes it much larger, unless the user turned it", async () => {
   const whole = robot();
@@ -1178,7 +1265,7 @@ it("R5.20 frames the robot when a sync makes it much larger, unless the user tur
     small: [0.1, 0.1, 0.1],
     large: [1, 1, 2],
   });
-  await expect.element(list).toBeVisible();
+  await openParts();
   const shows = async (modelId: string, fits: number) => {
     const before = app.asked.fits;
     await act(() => useLate.setState({ late: modelId }));
@@ -1205,7 +1292,7 @@ it("R5.21 frames a robot that grew while the panel was closed, and not one that 
   const small = drawnAs(whole, "motor", EMPTY);
   await using app = await openRobot({ assembly: small });
   Object.assign(app.asked.sizes, { all: [5, 5, 5], next: [5, 5, 5] });
-  await expect.element(list).toBeVisible();
+  await openParts();
   await leaveFor(app, small);
   expect(app.asked.fits).toBe(0);
   const all = drawnAs(whole, "all", FULL);
@@ -1227,7 +1314,7 @@ it("R5.22 keeps a view that the user chose, also after they went away and came b
   const small = drawnAs(whole, "motor", EMPTY);
   await using app = await openRobot({ assembly: small });
   Object.assign(app.asked.sizes, { all: [5, 5, 5], next: [5, 5, 5] });
-  await expect.element(list).toBeVisible();
+  await openParts();
   app.turn();
   await leaveFor(app, small);
   await act(() => app.cad.set({ assembly: drawnAs(whole, "all", FULL) }));
@@ -1248,7 +1335,7 @@ const dialog = page.getByRole("alertdialog");
 
 it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => {
   await using app = await openRobot({ assembly: robot() });
-  await expect.element(list).toBeVisible();
+  await openParts();
   await app.click("arm gear motor");
   await expect.element(button("Motor. In Gearbox.")).toBeVisible();
   await expect.element(button(linkedPart)).toBeVisible();
@@ -1273,7 +1360,7 @@ it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => 
   await expect.element(list).not.toBeInTheDocument();
   await shot("robot-part-opened");
   await button("Back to Practice robot").click();
-  await expect.element(list).toBeVisible();
+  await openParts();
 
   // It is open already, so nothing is read or lost, whatever has changed in it.
   await act(() => app.cad.set({ draft: partOf("4", 302) }));
@@ -1290,7 +1377,6 @@ it("fits the part controls beside the way back to the robot on touch screens", a
   onTestFinished,
 }) => {
   await using _app = await openRobot({ assembly: robot(), draft: partOf("4", 302) }, 360);
-  await list.getByRole("button", { name: "Close" }).click();
   await button("Back to Bracket").click();
   const touch = (enabled: boolean) =>
     cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
@@ -1327,7 +1413,7 @@ it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on scree
     return { ...part, manifest: { ...part.manifest, source } };
   };
   await using app = await openRobot({ assembly: robot(), draft: elsewhere(311) });
-  await expect.element(list).toBeVisible();
+  await openParts();
   await app.click("arm p2");
   await button("Open part").click();
   await expect.element(dialog.getByText("Open Arm plate <2> and drop your changes?")).toBeVisible();
@@ -1355,7 +1441,7 @@ it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on scree
   const input = { threadId: thread.id, url: PLATE_LINK, discardRevision: 311 };
   await vi.waitFor(() => expect(app.cad.calls.at(-1)).toEqual({ method: "import", input }));
   await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
-  await expect.element(list).toBeVisible();
+  await openParts();
 });
 
 // Changing a part in the assembly. The failures (E1 to E12) are in the lane's list for it.
@@ -1370,6 +1456,255 @@ const readOver = (url: string, draft: number | null) => {
   return { threadId: thread.id, url, onlyOver: { draft, placing } };
 };
 
+it("slides only a covered pick out from under the card, without resizing or fitting", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  const late = Promise.withResolvers<readonly Vec3[]>();
+  app.viewer.cornersOfPart = async (id) =>
+    id === "arm p1"
+      ? late.promise
+      : id === "arm p2"
+        ? [
+            [0.25, 0, 0.32],
+            [0.27, 0, 0.3],
+          ]
+        : [[-0.2, 0, 0.32]];
+  await expect.element(robotSource).toBeVisible();
+  const drawing = () => app.viewer.canvas.parentElement!.getBoundingClientRect();
+  const original = drawing();
+  await page.getByRole("region", { name: /^CAD/ }).element().focus();
+  await app.click("arm p1");
+  await app.click("bumper");
+  late.resolve([[0.25, 0, 0.32]]);
+  await expect.element(button("Back to Parts")).toBeVisible();
+  expect(drawing()).toEqual(original);
+  await app.click("arm p2");
+  const edge = document.querySelector("[data-assembly-panel]")!.getBoundingClientRect().left;
+  await vi.waitFor(() => expect(drawing().left + 650).toBeCloseTo(edge - 8, 0));
+  expect(drawing().width).toBe(original.width);
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(drawing()).toEqual(original));
+  expect(app.asked.fits).toBe(0);
+});
+
+it("shows only the selected body’s sizes, with changes first and a searchable full list", async () => {
+  const elementId = OnshapeElementId.make(id("b"));
+  const variables = [
+    ["other", "Other plate"],
+    ["height", "Tower top flange height"],
+    ["length", "Arm length"],
+    ["span", "Overall span"],
+  ].map(([name, description]) => ({
+    name: name!,
+    description: description!,
+    type: "LENGTH",
+    expression: name === "span" ? "#height * 2" : "80 mm",
+    value: "0.08 meter",
+  }));
+  const features = [
+    feature("tower", "extrude", "Tower", { depth: "#span" }),
+    feature("other", "extrude", "Plate", { depth: "#other" }),
+  ];
+  const draft = {
+    ...partOf("4", 4450, []),
+    baseFeatures: features,
+    workingFeatures: features,
+    variableTables: [{ variableStudioReference: { referenceElementId: elementId }, variables }],
+    variableStudios: [{ elementId, name: "Robot", variables }],
+    variableChanges: [{ elementId, name: "length", expression: "90 mm" }],
+  };
+  await using app = await openRobot({ ...withNew([]), draft });
+  Object.assign(cadPanelSlots, {
+    readEditBody: async () => ({
+      faceIds: ["top"],
+      edgeIds: [],
+      faceFeatureIds: [["tower"]],
+    }),
+  });
+  await expect.element(page.getByText(/Arm length 80 mm → 90 mm/)).toBeVisible();
+  await expect.element(robotSource).not.toBeInTheDocument();
+  await expect.element(list).not.toBeInTheDocument();
+  const width = () => app.viewer.canvas.parentElement!.getBoundingClientRect().width;
+  const full = width();
+  await openParts();
+  expect(width()).toBe(full);
+  await button("Open Arm").click();
+  await button("Arm plate <2>").click();
+  await expect.element(list).not.toBeInTheDocument();
+  await expect.element(sizesCard.getByText("Used by this part")).toBeVisible();
+  expect(
+    sizesCard
+      .getByRole("listitem")
+      .elements()
+      .map((row) => row.textContent),
+  ).toMatchObject([
+    expect.stringMatching(/Arm length.*#length/),
+    expect.stringMatching(/Tower top flange height.*#height/),
+    expect.stringMatching(/Overall span.*#span/),
+  ]);
+  expect(width()).toBe(full);
+  await shot("assembly-sizes");
+  await page.getByTestId("composer-editor").hover();
+  for (const name of ["Features", "Versions"]) {
+    const tab = sizesCard.getByRole("button", { name });
+    await tab.hover();
+    await expect.element(tab).toHaveAccessibleDescription(name);
+    await expect.element(page.getByText(name, { exact: true })).toBeVisible();
+  }
+  const height = sizesCard.getByLabelText("#height Value");
+  await height.fill("97 mm");
+  await act(() =>
+    app.cad.set({
+      draft: {
+        ...draft,
+        revision: draft.revision + 1,
+        workingFeatures: [...features],
+        variableChanges: [{ elementId, name: "length", expression: "91 mm" }],
+      },
+    }),
+  );
+  await expect.element(sizesCard.getByLabelText("#length Value")).toHaveValue("91 mm");
+  await expect.element(height).toHaveValue("97 mm");
+  await userEvent.keyboard("{Escape}");
+  await button(/^All sizes/).click();
+  const search = sizesCard.getByRole("searchbox");
+  await search.fill("PLATE");
+  await expect.element(sizesCard.getByText("#other")).toBeVisible();
+  await expect.element(sizesCard.getByText("#span")).not.toBeInTheDocument();
+  await search.fill("#height");
+  await expect.element(sizesCard.getByText("Tower top flange height")).toBeVisible();
+  await backToParts();
+  await expect.element(sizesCard).not.toBeInTheDocument();
+  await expect
+    .element(list.getByRole("button", { name: "Arm plate <2>" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(list).not.toBeInTheDocument();
+  expect(app.asked.lit).toEqual([]);
+  expect(width()).toBe(full);
+});
+
+it("shows only the selected part's first six reads from sixty sizes and counts its pivots", async () => {
+  const elementId = OnshapeElementId.make(id("b"));
+  const long = "D: Outside diameter of the floor roller at its widest point";
+  const formula = "#wallID + 2 * #floorUnderlap";
+  const variables = [
+    ["wallID", "G: Wall diameter"],
+    ["floorUnderlap", "D: Floor underlap"],
+    ["floorOD", long],
+    ["wheelMountingClearanceAtFullTravel", "G: Wheel clearance"],
+    ...Array.from({ length: 56 }, (_, i) => [`pitch${i}`, `D: Roller spacing ${i}`]),
+  ].map(([name, description]) => ({
+    name: name!,
+    description: description!,
+    type: "LENGTH",
+    expression: name === "floorOD" ? formula : "10 mm",
+    value: "0.01 meter",
+  }));
+  const features = [
+    feature("wheel", "extrude", "Wheel", {
+      depth: "#floorOD + #wheelMountingClearanceAtFullTravel + #pitch0 + #pitch1 + #pitch2",
+    }),
+    feature("frame", "extrude", "Frame", { depth: "#pitch3" }),
+  ];
+  const draft = {
+    ...partOf("4", 4452, []),
+    baseFeatures: features,
+    workingFeatures: features,
+    variableTables: [{ variableStudioReference: { referenceElementId: elementId }, variables }],
+    variableStudios: [{ elementId, name: "Rollers", variables }],
+    variableChanges: [{ elementId, name: "pitch55", expression: "16 mm" }],
+  };
+  const wheels = Array.from({ length: 11 }, (_, index) =>
+    piece(`wheel${index}`, `Entry wheel assembly long name <${index + 1}>`, BOLT),
+  );
+  const { pieces, status } = robot({}, [...PIECES, ...wheels]);
+  const mates = {
+    ...MATES,
+    features: wheels.map((_, index) =>
+      mateOf(`Pivot ${index}`, "revolute", ["arm p1", `wheel${index}`]),
+    ),
+  };
+  const assembly = { status, pieces: { ...pieces, assembly: { ...pieces.assembly, mates } } };
+  await using app = await openRobot({ ...withNew([]), assembly, draft }, 360);
+  Object.assign(cadPanelSlots, {
+    readEditBody: async () => ({ faceIds: ["top"], edgeIds: [], faceFeatureIds: [["wheel"]] }),
+  });
+  await app.click("arm p1");
+  await expect.element(sizesCard.getByText("Used by this part")).toBeVisible();
+  const names = () =>
+    sizesCard
+      .getByRole("listitem")
+      .elements()
+      .map((row) => row.querySelector("input")?.getAttribute("aria-label"));
+  expect(names()).toEqual(
+    [
+      "pitch55",
+      "wallID",
+      "floorUnderlap",
+      "floorOD",
+      "wheelMountingClearanceAtFullTravel",
+      "pitch0",
+      "pitch1",
+    ].map((name) => `#${name} Value`),
+  );
+  const fits = () => {
+    const card = document.querySelector("[data-assembly-panel]")!;
+    expect(card.scrollWidth).toBe(card.clientWidth);
+    for (const row of sizesCard.getByRole("listitem").elements()) {
+      expect(row.scrollWidth).toBe(row.clientWidth);
+      expect(row.getBoundingClientRect().height).toBeLessThan(48);
+    }
+  };
+  fits();
+  await expect.element(sizesCard.getByLabelText("#floorOD Value")).toHaveValue(formula);
+  const summary = button(/^Turns on 11 parts/);
+  await expect.element(summary).toHaveTextContent("Turns on 11 parts");
+  await shot("assembly-sixty");
+  const label = button(`${long} #floorOD`);
+  const detail = page.getByRole("tooltip").getByText(`${long} #floorOD`);
+  await label.hover();
+  await expect.element(detail).toBeVisible();
+  await shot("assembly-sixty-description");
+  await label.click();
+  await page.getByTestId("composer-editor").hover();
+  await expect.element(detail).toBeVisible();
+  await label.click();
+  await expect.element(detail).not.toBeInTheDocument();
+  await userEvent.keyboard("{Tab}{Shift>}{Tab}{/Shift}");
+  await expect.element(label).toHaveFocus();
+  await expect.element(detail).toBeVisible();
+  await summary.click();
+  await expect.element(button(/^Turns on Entry wheel assembly long name <11>/)).toBeInTheDocument();
+  await expect.element(detail).not.toBeInTheDocument();
+  await shot("assembly-sixty-mates");
+  await button(/^Turns on Entry wheel assembly long name <1>\./).click();
+  await button(/^All sizes/).click();
+  expect(names()).toHaveLength(60);
+  fits();
+  await shot("assembly-sixty-all");
+  await app.click(null);
+  Object.assign(cadPanelSlots, { readEditBody: async () => null });
+  await app.click("arm p1");
+  await expect.element(button(/^All sizes/)).toBeVisible();
+  expect(names()).toEqual(["#pitch55 Value"]);
+  await shot("assembly-sixty-unknown");
+  await act(() =>
+    app.cad.set({
+      draft: {
+        ...draft,
+        revision: draft.revision + 1,
+        variableChanges: [{ elementId, name: "pitch55", expression: formula }],
+      },
+    }),
+  );
+  await expect.element(sizesCard.getByLabelText("#pitch55 Value")).toHaveValue(formula);
+  const previous = sizesCard.element().querySelector("s")!;
+  expect(previous.textContent).toContain("10 mm");
+  expect(previous.scrollWidth).toBe(previous.clientWidth);
+  fits();
+  await shot("assembly-sixty-replaced");
+});
+
 it("E1 E4 E7 E11 a click on a part brings its sizes, to change beside the assembly", async () => {
   await using app = await openRobot(withNew([]));
   await app.click("arm p1");
@@ -1377,7 +1712,7 @@ it("E1 E4 E7 E11 a click on a part brings its sizes, to change beside the assemb
   await act(() => app.cad.set({ draft: partOf("4", 401, []) }));
   await expect.element(sizesCard).toBeVisible();
   // Still the assembly, with the same part lit up.
-  await expect.element(list).toBeVisible();
+  await expect.element(list).not.toBeInTheDocument();
   await expect.element(button("Back to Bracket")).toBeVisible();
   expect(app.asked.lit).toEqual(["arm p1"]);
   await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
@@ -1392,15 +1727,14 @@ it("E1 E4 E7 E11 a click on a part brings its sizes, to change beside the assemb
   await sizesCard.getByRole("button", { name: /^Undo/ }).click();
   await vi.waitFor(() => expect(app.cad.draft()?.operations).toEqual([]));
   expect(app.cad.placingEdits()).toBe(0);
-  await sizesCard.getByRole("button", { name: "Close" }).click();
+  await button("Close").click();
   await expect.element(sizesCard).not.toBeInTheDocument();
   // Another copy of the same part is the same part.
   await app.click("bumper");
-  await button("5 features").click();
   await expect.element(sizesCard).toBeVisible();
   await app.click(null);
   await expect.element(sizesCard).not.toBeInTheDocument();
-  await expect.element(list).toBeVisible();
+  await expect.element(list).not.toBeInTheDocument();
   expect(imports(app)).toHaveLength(1);
 });
 
@@ -1440,7 +1774,7 @@ it("E11 says beside what holds a part that its sizes are read, and moves nothing
   const answer = Promise.withResolvers<void>();
   app.cad.holdImports(answer.promise);
   await app.click("arm p1");
-  await expect.element(button(/^Held with 2 parts\./)).toBeVisible();
+  await expect.element(button(/^Turns on Bumper/)).toBeVisible();
   const openPart = button("Open part");
   const before = openPart.element().getBoundingClientRect();
   const reading = page.getByText("Reading its sizes");
@@ -1450,7 +1784,7 @@ it("E11 says beside what holds a part that its sizes are read, and moves nothing
   await act(() => app.cad.set({ draft: partOf("4", 416, []) }));
   answer.resolve();
   await expect.element(sizesCard).toBeVisible();
-  await expect.element(reading).not.toBeVisible();
+  await expect.element(reading).not.toBeInTheDocument();
   expect(openPart.element().getBoundingClientRect()).toEqual(before);
 });
 
@@ -1584,16 +1918,15 @@ it("E3 gives up a read that nobody wants any more, and not one that has arrived"
   expect(app.cad.importsLeft).toEqual([PLATE_LINK]);
 });
 
-it.each([360, 540])("E11 keeps the list in reach beside the sizes, %i px", async (width) => {
+it.each([360, 540])("E11 returns to the list from the sizes, %i px", async (width) => {
   const draft = partOf("4", 476, []);
   await using app = await openRobot({ ...withNew([]), draft }, width);
   await app.click("arm p1");
   await expect.element(sizesCard).toBeInViewport({ ratio: 1 });
-  await expect.element(list).toBeInViewport({ ratio: 1 });
-  const [sizes, parts] = [sizesCard, list].map((one) => one.element().getBoundingClientRect());
-  expect(sizes!.bottom <= parts!.top || sizes!.left >= parts!.right).toBe(true);
+  await expect.element(list).not.toBeInTheDocument();
   await shot(`robot-part-sizes-${width}`);
   // Another part, straight from the list. A part without features says so.
+  await backToParts();
   await list.getByRole("button", { name: "Bumper" }).click();
   const empty = { ...draft, revision: 477, baseFeatures: [], workingFeatures: [] };
   await act(() => app.cad.set({ draft: empty }));
@@ -1611,7 +1944,7 @@ it("E7 undo and Escape go to what is on screen, the sizes or the placed parts", 
   await userEvent.fill(radius, "0.05 in");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(482));
-  await sizesCard.getByRole("button", { name: "Variables" }).click();
+  await sizesCard.getByRole("button", { name: "Sizes" }).click();
   await userEvent.keyboard("{Control>}z{/Control}");
   await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(483));
   expect(app.cad.placingEdits()).toBe(1);
@@ -1620,7 +1953,7 @@ it("E7 undo and Escape go to what is on screen, the sizes or the placed parts", 
   await userEvent.keyboard("{Escape}");
   await expect.element(radius).not.toBeInTheDocument();
   await expect.element(sizesCard).toBeVisible();
-  await sizesCard.getByRole("button", { name: "Close" }).click();
+  await button("Close").click();
   await page.getByRole("region", { name: /^CAD/ }).element().focus();
   await userEvent.keyboard("{Control>}z{/Control}");
   await vi.waitFor(() => expect(app.cad.placingEdits()).toBe(2));
@@ -1658,6 +1991,74 @@ it.each([
   expect(sent(app, "merge")).toEqual([]);
 });
 
+it.each(["chat", "model", "another size", "Escape in chat"])(
+  "keeps Send at the click through %s while a field saves",
+  async (next) => {
+    await using app = await openRobot({ ...withNew([]), draft: partOf("4", 491) });
+    await app.click("arm p1");
+    await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+    const reply = Promise.withResolvers<void>();
+    app.cad.answerSaves(reply.promise);
+    await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Bore lead-in/ }), "0.06 in");
+    {
+      using _timers = fakeTimers();
+      await button(/^Send to Onshape/).click();
+      await act(() => vi.advanceTimersByTimeAsync(50));
+    }
+    if (next === "model") {
+      await page
+        .getByRole("region", { name: /^CAD/ })
+        .element()
+        .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      await app.click(null);
+    } else if (next === "another size") {
+      await sizesCard.getByRole("button", { name: /^Plate 0/ }).click();
+      await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Plate Depth/ }), "0.32 in");
+      await userEvent.keyboard("{Enter}");
+    } else {
+      await page.getByTestId("composer-editor").click();
+      await userEvent.keyboard(next === "chat" ? "next edit" : "{Escape}");
+    }
+    expect(sent(app, "apply")).toEqual([]);
+    reply.resolve();
+    await vi.waitFor(() =>
+      expect(sent(app, "apply")).toMatchObject([
+        { input: { revision: 492, mergesWhenClean: true } },
+      ]),
+    );
+    if (next === "another size")
+      await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(493));
+    await expect.element(page.getByText(/nothing was sent/)).not.toBeInTheDocument();
+  },
+);
+
+it("E8 keeps the next Send disabled while its click saves the size", async () => {
+  const draft = partOf("4", 491);
+  const batch = batchOf(
+    { _tag: "checking" },
+    {
+      agreed: {},
+      plan: { source: draft.manifest.source, draftRevision: 490, operations: CHANGES },
+    },
+  );
+  await using app = await openRobot({ ...withNew([]), draft, batch });
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+  const reply = Promise.withResolvers<void>();
+  app.cad.answerSaves(reply.promise);
+  await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Bore lead-in/ }), "0.06 in");
+  const queue = button("Send to Onshape and merge");
+  await queue.click();
+  await expect.element(queue).toBeDisabled();
+  reply.resolve();
+  await vi.waitFor(() =>
+    expect(sent(app, "apply")).toMatchObject([
+      { input: { queueAfter: batch.batchId, revision: 492 } },
+    ]),
+  );
+  await expect.element(page.getByText(/nothing was sent/)).not.toBeInTheDocument();
+});
+
 it("E8 sends what an undo leaves, and nothing when the undo is refused", async () => {
   await using app = await openRobot({ ...withNew([]), draft: partOf("4", 501, []) });
   const arrives = Promise.withResolvers<void>();
@@ -1689,7 +2090,7 @@ it("E8 sends what an undo leaves, and nothing when the undo is refused", async (
   await undo.click();
   await button(/^Send to Onshape/).click();
   answer.resolve();
-  await expect.element(page.getByText(/^A size or a name was not saved in time/)).toBeVisible();
+  await expect.element(page.getByText(/^An edit was not saved/)).toBeVisible();
   expect(sent(app, "apply")).toHaveLength(1);
 });
 
@@ -1733,7 +2134,7 @@ it("E8 does not send an undo that came too late and that nobody sees yet", async
     await act(() => (send.element() as HTMLElement).click());
     await act(() => vi.advanceTimersByTimeAsync(16_000));
   }
-  await expect.element(page.getByText(/^A size or a name was not saved in time/)).toBeVisible();
+  await expect.element(page.getByText(/^An edit was not saved/)).toBeVisible();
   await act(() => app.cad.set({ isSilent: true }));
   arrives.resolve();
   await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(522));
@@ -1834,7 +2235,7 @@ it("E1 changes a value that other parts use too, and says so", async () => {
   const draft = { ...partOf("4", 451, []), variableStudios: [sizes], variableTables: [table] };
   await using app = await openRobot({ ...withNew([]), draft });
   await app.click("arm p1");
-  await sizesCard.getByRole("button", { name: "Variables" }).click();
+  await button(/^All sizes/).click();
   await expect.element(sizesCard.getByText("Other Part Studios may use it too.")).toBeVisible();
   await userEvent.fill(sizesCard.getByLabelText("#span Value"), "100 mm");
   await userEvent.keyboard("{Enter}");
@@ -1846,31 +2247,38 @@ it("E1 changes a value that other parts use too, and says so", async () => {
 
 it("R5.14 finds the row of a picked piece in a group that is lit up, or behind a search", async () => {
   await using app = await openRobot({ assembly: robot() });
+  await openParts();
   await list.getByRole("button", { name: "Arm 7" }).click();
   await app.click("arm p1");
   const row = (name: string) => list.getByRole("button", { name, exact: true });
+  await backToParts();
   await expect.element(row("Arm plate <1>")).toHaveAttribute("aria-pressed", "true");
   await list.getByRole("searchbox").fill("motor");
   await expect.element(row("Arm plate <1>")).not.toBeInTheDocument();
   await app.click("arm p2");
+  await backToParts();
   await expect.element(row("Arm plate <2>")).toHaveAttribute("aria-pressed", "true");
   await expect.element(list.getByRole("searchbox")).toHaveValue("");
 
   // The same part once more, whose row is hidden again.
   await list.getByRole("searchbox").fill("motor");
   await app.click("arm p2");
+  await backToParts();
   await expect.element(row("Arm plate <2>")).toBeVisible();
   await list.getByRole("button", { name: "Close Arm" }).click();
   await expect.element(row("Arm plate <2>")).not.toBeInTheDocument();
   await app.click("arm p2");
+  await backToParts();
   await expect.element(row("Arm plate <2>")).toBeVisible();
 });
 
 it("R5.18 finds one copy by its number among those alike", async () => {
   await using app = await openRobot({ assembly: robot() });
+  await openParts();
   await list.getByRole("searchbox").fill("bolt <3>");
   await list.getByRole("button", { name: "Bolt <3>" }).click();
   expect(app.asked.lit).toEqual(["arm b3"]);
+  await backToParts();
   await list.getByRole("searchbox").fill("bolt");
   await expect.element(list.getByRole("button", { name: "Bolt 4" })).toBeVisible();
 });
@@ -1896,7 +2304,7 @@ it("R5.16 a view that was turned while the next file loads stays", async () => {
     },
   });
   await using app = await openRobot(grown("one"));
-  await expect.element(list).toBeVisible();
+  await openParts();
   await act(() => useLate.setState({ late: "two" }));
   await act(() => app.cad.set(grown("two")));
   app.turn();
@@ -1922,7 +2330,7 @@ it("R5.18 counts only what is loaded, and offers Onshape after a block", async (
 it("R5.19 finds the row of a new part that was clicked before the list had it", async () => {
   const before = robot();
   await using app = await openRobot({ assembly: before });
-  await expect.element(list).toBeVisible();
+  await openParts();
   const after = robot({}, [
     ...PIECES.slice(0, 5),
     piece("arm gear hub", "Hub <1>", PLATE),
@@ -1933,6 +2341,7 @@ it("R5.19 finds the row of a new part that was clicked before the list had it", 
   const hub = list.getByRole("button", { name: "Hub", exact: true });
   await expect.element(hub).not.toBeInTheDocument();
   await act(() => app.cad.set({ assembly: robot(after.status, after.pieces.assembly.pieces) }));
+  await backToParts();
   await expect.element(hub).toHaveAttribute("aria-pressed", "true");
   expect(app.asked.lit).toEqual(["arm gear hub"]);
 });
@@ -1940,7 +2349,7 @@ it("R5.19 finds the row of a new part that was clicked before the list had it", 
 it("R6.9 a failed opening stays on screen when the robot has loaded meanwhile", async () => {
   const { status, pieces } = robot({ isLoading: true, shapes: ["ready", "waiting", "waiting"] });
   await using app = await openRobot({ assembly: { status, pieces } });
-  await expect.element(list).toBeVisible();
+  await openParts();
   await app.click("bumper");
   app.cad.refuse(new OnshapeBlockedError({ reason: "blocked" }));
   await button("Open part").click();
@@ -1955,7 +2364,7 @@ it("R6.9 a failed opening stays on screen when the robot has loaded meanwhile", 
 
 it("R6.10 asks about versions that undo leads to, also when nothing is picked by then", async () => {
   await using app = await openRobot({ assembly: robot(), draft: partOf("7", 321, []) });
-  await expect.element(list).toBeVisible();
+  await openParts();
   await app.click("bumper");
   app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
   await button("Open part").click();
@@ -1966,7 +2375,7 @@ it("R6.10 asks about versions that undo leads to, also when nothing is picked by
 
 it("R6.13 says why, when an agent has started a part that nobody has seen yet", async () => {
   await using app = await openRobot({ assembly: robot() });
-  await expect.element(list).toBeVisible();
+  await openParts();
   await app.click("bumper");
   app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
   await button("Open part").click();
@@ -2002,7 +2411,7 @@ it("R6.12 leads from one to the other where nothing more can be saved", async ()
   app.defer(() => full.mockRestore());
   await button("Back to Bracket").click();
   await button("Back to Practice robot").click();
-  await expect.element(list).toBeVisible();
+  await openParts();
 });
 
 /** What an agent reads of the chips in the chat box. */
@@ -2018,12 +2427,13 @@ const asked = () =>
 
 it("R7.10 R7.11 R7.12 asks about one copy, several alike, and a bought part", async () => {
   await using app = await openRobot({ assembly: robot() });
-  await expect.element(list).toBeVisible();
+  await openParts();
   const robotLine = `assembly: "Practice robot", element ${id("a")}, microversion ${id("1")}`;
   await app.click("arm p2");
   await button("Ask about this").click();
   await expect.element(page.getByTestId("composer-editor")).toMatchTextContent(/Arm plate <2>/);
   await shot("robot-ask");
+  await backToParts();
   await list.getByRole("button", { name: "Bolt 4" }).click();
   await button("Ask about this").click();
   await app.click("arm gear motor");
@@ -2047,12 +2457,15 @@ it("R7.12 R7.13 R7.16 takes any name, says nothing of whose a lost part is, and 
     piece("x".repeat(1_001), "Deep one", PLATE),
   ];
   await using app = await openRobot({ assembly: robot({}, pieces) });
-  await expect.element(list).toBeVisible();
+  await openParts();
   await list.getByRole("button", { name: "Arm 2" }).click();
   await expect.element(button("Ask about this")).not.toBeInTheDocument();
   for (const pick of [
     () => app.click("arm p1"),
-    () => list.getByRole("button", { name: "Bolt 30" }).click(),
+    async () => {
+      await backToParts();
+      await list.getByRole("button", { name: "Bolt 30" }).click();
+    },
     () => app.click("gone"),
     () => app.click("x".repeat(1_001)),
   ]) {
@@ -2123,6 +2536,7 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
     expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"] });
     expect(app.asked.places?.get("placed-2")?.[12]).toBeCloseTo(1.2);
     // On top of the list, and counted with the others.
+    await openParts();
     expect(rows().slice(0, 1)).toEqual(["Tower brace <1>Tower brace <2>"]);
     await expect
       .element(list.getByRole("button", { name: "Tower brace <1>" }))
@@ -2131,9 +2545,7 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
     await shot("robot-new-parts");
 
     await app.click("placed-2");
-    await expect
-      .element(list.getByRole("button", { name: "Tower brace <2>" }))
-      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(list).not.toBeInTheDocument();
     await expect.element(card("Tower brace <2>")).toBeVisible();
     const detail = "Tower brace <2>. New, not in Onshape. Placed by the agent.";
     await expect.element(button(detail)).toHaveTextContent("Tower brace <2>");
@@ -2188,6 +2600,7 @@ it("N6 N7 takes back the picked piece only, and brings it back", async () => {
   await expect.element(badge(1)).toBeVisible();
   expect(app.asked.focus).toEqual({ clear: ["placed-2"] });
   const tools = page.getByRole("toolbar", { name: "Model tools" }).element();
+  await openParts();
   expect(tools.getBoundingClientRect().right).toBeLessThan(
     list.element().getBoundingClientRect().left,
   );
@@ -2233,6 +2646,7 @@ it("N3 N10 without a shape for any of them the robot does not fade, and the list
   await expect.element(badge(2)).toBeVisible();
   expect(app.asked.focus).toBeNull();
   await expect.element(button("Show the assembly")).not.toBeInTheDocument();
+  await openParts();
   await list.getByRole("button", { name: /^Tower brace <1>/ }).click();
   await shot("robot-new-unbuilt");
   await expect.element(card("Tower brace <1>").getByText(/^Not drawn now\./)).toBeVisible();
@@ -2305,6 +2719,7 @@ it("N1 leaves nothing pale or moved behind when the part is shown instead", asyn
 
 it("15 the list makes way for a part that was placed under it", async () => {
   await using app = await openRobot({ ...withNew([]), bought: [LOADED] }, 760, buyer);
+  await openParts();
   await list.getByRole("button", { name: /^Gear 20T/ }).click();
   const { left, top } = list.element().getBoundingClientRect();
   const { x, y } = app.viewer.canvas.getBoundingClientRect();
@@ -2316,6 +2731,7 @@ it("15 the list makes way for a part that was placed under it", async () => {
 
 it("N8 the list stays for a link that nobody has loaded yet", async () => {
   await using app = await openRobot({ ...withNew([]), bought: [LOADED] }, 760, buyer);
+  await openParts();
   await list.getByRole("button", { name: /^Gear 20T/ }).click();
   await button("Add a bought part").click();
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
@@ -2338,6 +2754,7 @@ it("N6 N10 the parts without a shape are all in the list, whatever hid them", as
   const show = button("Show in the list");
   await expect.element(show).toBeVisible();
   // A search opens a group only for as long as it is there. The motor is the only one in its group.
+  await openParts();
   await page.getByRole("searchbox").fill("motor");
   await button("Measure").click();
   await show.click();
@@ -2347,7 +2764,7 @@ it("N6 N10 the parts without a shape are all in the list, whatever hid them", as
   await expect.element(list.getByRole("button", { name: /^Bolt/ }).first()).toBeVisible();
 });
 
-it("N10 offers no list where a send leaves no room for it, and wraps a long note", async () => {
+it("N10 shares the panel with a send and wraps a long note", async () => {
   const world = sendable(BRACES);
   const { status, pieces } = world.assembly;
   const assembly = {
@@ -2363,8 +2780,10 @@ it("N10 offers no list where a send leaves no room for it, and wraps a long note
   expect(note.element().getBoundingClientRect().width).toBeGreaterThan(200);
   await shot("robot-notes-narrow");
   await act(() => app.cad.set({ batch: sentBatch(world) }));
-  // Whatever is hidden has no role either.
-  await expect.element(button("Show in the list")).not.toBeInTheDocument();
+  // The list shares the panel with Send, so the note's action can stay available.
+  await button("Show in the list").click();
+  await expect.element(list).toBeVisible();
+  await expect.element(button(/^Merge/)).toBeVisible();
 });
 
 it("says that a move came too late for its merge, until the user has read it", async () => {
@@ -2562,6 +2981,7 @@ it("keeps the undo key from the thread list in its fields and menus, where it mo
   await app.click("placed-1");
   await drag(slider("Up").element(), { x: 0, y: -60 });
   await expect.element(button("Undo placing")).toBeEnabled();
+  await openParts();
   await list.getByRole("searchbox", { name: "Search 12 parts" }).click();
   await userEvent.keyboard("{Control>}z{/Control}");
   await button("Views").click();
@@ -2623,6 +3043,7 @@ it("lets go of a part on Escape, then of the tools, and then gives Escape away",
   window.addEventListener("keydown", listen);
   onTestFinished(() => window.removeEventListener("keydown", listen));
   // The model here is not real, so its clicks do not say that the user is in the panel.
+  await openParts();
   await list.getByRole("heading", { name: "Parts" }).click();
   await app.click("bumper");
   await expect.element(button("Open part")).toBeVisible();
@@ -2640,7 +3061,17 @@ it("lets go of a part on Escape, then of the tools, and then gives Escape away",
   expect(app.asked.lit).toEqual([]);
   expect(app.cad.placingEdits()).toBe(0);
 
+  // Escape in an empty search clears the placement as well as the list.
+  await openParts();
+  await list.getByRole("button", { name: "Tower brace <1>" }).click();
+  await list.getByRole("searchbox").click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(list).not.toBeInTheDocument();
+  await expect.element(moved("Up")).not.toBeInTheDocument();
+  expect(app.asked.lit).toEqual([]);
+
   // A bought one that is on no robot yet.
+  await openParts();
   await list.getByRole("button", { name: /^Gear 20T/ }).click();
   await expect.element(button("Place it myself")).toBeVisible();
   await userEvent.keyboard("{Escape}");
@@ -2655,12 +3086,13 @@ it("lets go of a part on Escape, then of the tools, and then gives Escape away",
   await userEvent.keyboard("{Escape}");
   await expect.element(button("Section")).toHaveAttribute("aria-pressed", "false");
   await userEvent.keyboard("{Escape}");
-  await expect.element(list).toBeVisible();
+  await expect.element(list).not.toBeInTheDocument();
   expect(used).toEqual([true, true, false]);
 });
 
 it("fits the robot by F, whatever is picked or open, and leaves the letter to a search", async () => {
   await using app = await openRobot(withNew(BRACES));
+  await openParts();
   const search = list.getByPlaceholder(/^Search/);
   const before = app.asked.fits;
   await search.click();
@@ -2670,6 +3102,7 @@ it("fits the robot by F, whatever is picked or open, and leaves the letter to a 
   expect(app.asked.fits).toBe(before);
   await button("Section").click();
   await app.click("bumper");
+  await backToParts();
   await list.getByRole("heading", { name: "Parts" }).click();
   await userEvent.keyboard("f");
   expect(app.asked.fits).toBe(before + 1);
@@ -2681,6 +3114,7 @@ it("lets go of a part on Escape before a narrow window closes the panel", async 
   await page.viewport(900, 700);
   const sheet = page.getByRole("dialog");
   await expect.element(sheet).toBeVisible();
+  await openParts();
   const search = list.getByPlaceholder(/^Search/);
   await search.click();
   await userEvent.keyboard("frame{Escape}");
@@ -2899,6 +3333,7 @@ it("puts a dragged part under the pointer however it gets there, also far from t
 it("keeps the bought part controls in view above hundreds of rows", async () => {
   const pieces = Array.from({ length: 300 }, (_, n) => piece(`panel${n}`, `Panel ${n}`, PLATE));
   await using _app = await openRobot({ assembly: robot({}, pieces), bought: [] }, 360, buyer);
+  await openParts();
   const add = button("Add a bought part");
   await expect.element(add).toBeVisible();
   await list.screenshot({ path: "__screenshots__/cad-panel/bought-long.png" });
@@ -2914,6 +3349,7 @@ it("keeps the bought part controls in view above hundreds of rows", async () => 
 it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over the robot", async () => {
   await using app = await openRobot({ ...withNew([]), bought: [] }, 760, buyer);
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await openParts();
   await list.screenshot({ path: "__screenshots__/cad-panel/bought-list.png" });
   await expect.element(field).not.toBeInTheDocument();
   await button("Add a bought part").click();
@@ -2946,6 +3382,7 @@ it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over
   await expect.element(page.getByText("not placed")).not.toBeInTheDocument();
   await expect.element(card("Gear 40T")).toBeVisible();
   // The copy and what it is a copy of are not in one group.
+  await openParts();
   const [placed, , loaded] = rows();
   expect(placed).toMatch(/^Gear 40T/);
   await expect.element(button("Gear 40T. New, not in Onshape.")).toBeVisible();
@@ -2963,6 +3400,7 @@ it("L8 says why a link was refused until another one is typed, and offers nothin
   {
     await using app = await openRobot({ ...withNew([]), bought: [] }, 760, buyer);
     const field = page.getByRole("textbox", { name: "Link of a bought part" });
+    await openParts();
     await button("Add a bought part").click();
     app.cad.refuse(new CadRequestError({ reason: "no-version" }));
     await field.fill("https://cad.onshape.com/documents/w");
@@ -3028,6 +3466,7 @@ it.each([360, 540])("keeps the robot controls in reach beside new parts, %i px",
   await expect.element(badge(2)).toBeVisible();
   const parts = button("12 parts. 2 new parts, only on this computer. Fit isn't checked.");
   await expect.element(parts).toHaveTextContent("12");
+  await openParts();
   await expect.element(parts).toHaveAttribute("aria-expanded", "true");
   const search = list.getByRole("searchbox");
   await search.click();
@@ -3089,11 +3528,7 @@ it("keeps the send and the parts list usable in a narrow touch panel", async ({
   await act(() => app.cad.set({ batch: sentBatch(world) }));
   await expect.element(button("Merge all")).toBeInViewport({ ratio: 1 });
   await panel.screenshot({ path: "__screenshots__/cad-panel/robot-bar-ready.png" });
-  expect(list.elements()).toEqual([]);
-  expect(parts.elements()).toEqual([]);
-  await expect
-    .element(page.getByRole("img", { name: "12 parts. 2 new parts. Fit isn't checked." }))
-    .toHaveTextContent("12+2");
+  await expect.element(list).toBeVisible();
   await act(() => app.cad.set({ batch: null }));
   await expect.element(list.getByRole("searchbox")).toHaveValue("Tower");
   await expect.element(parts).toHaveAttribute("aria-expanded", "true");
@@ -3247,6 +3682,7 @@ it("does not call parts unsent while nobody knows if their merge arrived", async
   await expect
     .element(button("Tower brace <1>. New, maybe in Onshape. Placed by the agent."))
     .toBeVisible();
+  await openParts();
   await expect
     .element(list.getByRole("button", { name: "Tower brace <1>" }))
     .toHaveAccessibleDescription("New, maybe in Onshape.");
@@ -3274,6 +3710,7 @@ it("L18 says of a bought part that it is not placed only when that is known, and
   const source = { ...LOADED.source, versionId: OnshapeVersionId.make(id("6")) };
   const bought = [LOADED, { ...LOADED, source, version: "V5" }];
   await using app = await openRobot({ ...world, bought }, 760, buyer);
+  await openParts();
   await expect.element(page.getByText("Gear 20T (Gears, V5)")).toBeVisible();
   expect(page.getByText("not placed").elements()).toHaveLength(2);
   // Merged, so it has left the list, and the robot on screen is still the one from before.
@@ -3326,16 +3763,22 @@ it("picks a loaded part only if the user has gone on to nothing else, and says i
   const url = "https://cad.onshape.com/documents/one";
   await using app = await openRobot({ ...withNew(BRACES), bought: [LOADED] }, 760, buyer);
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await openParts();
   await button("Add a bought part").click();
   const picked = page.getByText(/^From another document, version/);
-  // What was picked is taken back, so nothing is.
-  await app.click("placed-1");
-  await button("Take back").click();
   await field.fill(url);
+  await app.click("bumper");
+  await backToParts();
+  await expect.element(field).toHaveValue(url);
+  // A direct second pick also returns to the unfinished link.
+  await app.click("bumper");
+  await app.click("placed-1");
+  await expect.element(field).toHaveValue(url);
+  // What was picked is taken back, so nothing is.
+  await button("Take back").click();
   await button("Load").click();
   await expect.element(picked).toBeVisible();
   app.cad.refuseNextForget();
-  await list.getByRole("button", { name: "Close" }).click();
   await button("Remove from list").click();
   await expect.element(page.getByRole("alert").first()).toBeVisible();
   await button("Remove from list").click();
@@ -3343,6 +3786,7 @@ it("picks a loaded part only if the user has gone on to nothing else, and says i
   // An arrow in the hand stays there.
   await button(/^\d+ parts/).click();
   await app.click("placed-2");
+  await openParts();
   await button("Add a bought part").click();
   await field.fill(url);
   await button("Load").click();
@@ -3417,19 +3861,21 @@ it("P4 P5 says in one line how far it is, and can be stopped until the merge", a
   const batch = agreedBatch(world, { _tag: "applying", appliedOperations: 1 });
   await using app = await openRobot({ ...world, batch });
   const line = page.getByRole("region", { name: "Send to Onshape and merge" });
-  await expect.element(line.getByText("Sending, 1 of 3")).toBeVisible();
+  await expect.element(line.getByText(/^Sending to Onshape, \d+ s$/)).toBeVisible();
+  expect(line.element().closest("[data-assembly-panel]")).toBeNull();
+  await expect.element(page.getByText(/Exact shape is coming/)).not.toBeInTheDocument();
   await shot("one-click-running");
   // Ready is no question here, so nothing asks to merge.
   const { state } = sentBatch(world);
   await act(() => app.cad.set({ batch: agreedBatch(world, state) }));
-  await expect.element(line.getByText("Checking in Onshape")).toBeVisible();
+  await expect.element(line.getByText(/^Sending to Onshape, \d+ s$/)).toBeVisible();
   await expect.element(button(/^Merge/)).not.toBeInTheDocument();
   await line.getByRole("button", { name: "Stop" }).click();
   await vi.waitFor(() =>
     expect(sent(app, "stopSend")).toMatchObject([{ input: { batchId: batch.batchId } }]),
   );
   await act(() => app.cad.set({ batch: agreedBatch(world, { _tag: "merging" }) }));
-  await expect.element(line.getByText("Merging into your main workspace")).toBeVisible();
+  await expect.element(line.getByText(/^Sending to Onshape, \d+ s$/)).toBeVisible();
   await expect.element(line.getByRole("button", { name: "Stop" })).not.toBeInTheDocument();
 });
 
@@ -3589,7 +4035,7 @@ it("P1 offers Send beside the part while the result of the last one is still the
   const batch = { ...batchOf(mergedState(), { plan }), branchWorkspaceId: null, agreed: {} };
   await using app = await openRobot({ ...one, draft, batch });
   await button(/^Back to /).click();
-  await expect.element(page.getByRole("region", { name: "In Onshape's main" })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "In Onshape" })).toBeVisible();
   await send.click();
   const { on } = one.placing;
   await vi.waitFor(() =>
@@ -3599,13 +4045,51 @@ it("P1 offers Send beside the part while the result of the last one is still the
   );
 });
 
+it("keeps a queued send visible and pauses dismissal while reading the result", async () => {
+  const world = sendable([], []);
+  await using app = await openRobot(world);
+  const { manifest } = world.draft;
+  const source = { ...manifest.source, microversionId: OnshapeMicroversionId.make(id("7")) };
+  const draft = { ...world.draft, revision: 4, manifest: { ...manifest, source } };
+  const batch = {
+    ...agreedBatch(world, mergedState(), {
+      alsoChanges: { partStudios: ["Side plate"], notChecked: [], assemblies: ["Gearbox"] },
+    }),
+    // Auto-dismissal remembers this id across panel restarts.
+    batchId: CadBatchId.make("queued-result"),
+    branchWorkspaceId: null,
+  };
+  using _timers = fakeTimers();
+  const queued = { ...batch, queuedRevision: 4 };
+  await act(() => app.cad.set({ draft, batch: queued }));
+  await act(() => vi.advanceTimersByTime(10_000));
+  await expect.element(page.getByText("Next send queued")).toBeVisible();
+  await act(() => app.cad.set({ batch }));
+  const details = button("In Onshape");
+  const toggle = () => act(() => (details.element() as HTMLElement).click());
+  await expect.element(details).toHaveAttribute("aria-expanded", "false");
+  await toggle();
+  await act(() => vi.advanceTimersByTime(10_000));
+  await expect.element(page.getByText("Also updated Side plate.")).toBeVisible();
+  await toggle();
+  await act(() => vi.advanceTimersByTime(10_000));
+  await expect.element(details).not.toBeInTheDocument();
+});
+
 it("P7 P8 says that it is in main, with what went in, and what nobody looked at", async () => {
   const world = sendable(BRACES);
   const agreed = { isShapeUnsure: true, stillFailing: 2 } as const;
   await using app = await openRobot({ ...world, batch: agreedBatch(world, mergedState(), agreed) });
-  const done = page.getByRole("region", { name: "In Onshape's main" });
+  const done = page.getByRole("region", { name: "In Onshape" });
+  const details = done.getByRole("button", { name: "In Onshape" });
+  await expect.element(details).toHaveAttribute("aria-expanded", "false");
+  await expect.element(done.getByText("3 changes, 2 new parts")).not.toBeInTheDocument();
+  await expect.element(done.getByText("Open in Onshape")).not.toBeInTheDocument();
+  await expect.element(done.getByRole("button", { name: /Sync$/ })).toBeVisible();
+  await details.click();
+  await expect.element(details).toHaveAttribute("aria-expanded", "true");
   await expect.element(done.getByText("3 changes, 2 new parts")).toBeVisible();
-  await expect.element(done.getByText(/Nobody could compare its shape/)).toBeVisible();
+  await expect.element(done.getByText(/Weaver could not compare the shapes/)).toBeVisible();
   await expect
     .element(done.getByText("2 features have the same problems as before."))
     .toBeVisible();
@@ -3617,6 +4101,7 @@ it("P7 P8 says that it is in main, with what went in, and what nobody looked at"
       `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
     );
   await shot("one-click-in-main");
+  await details.click();
   const reported = {
     alsoChanges: { partStudios: ["Side plate"], notChecked: [], assemblies: ["Gearbox"] },
     missingLooks: ["Spacer"],
@@ -3668,7 +4153,7 @@ it("W1 W10 W11 sends new parts with no part open, and says what is missing in th
   // The panel stays at the robot when the part is open.
   await act(() => app.cad.set({ draft: sendable(SPARES, []).draft }));
   await expect.element(button(/^Back to /)).toBeVisible();
-  await expect.element(list).toBeVisible();
+  await openParts();
 });
 
 it("W5 asks before it closes a part of another document, and says what is lost with it", async () => {
@@ -3959,6 +4444,7 @@ it("F6 F9 leads to another link when the place is taken, or is of another docume
 
 it("F12 leaves the list of parts closed for as long as the user does", async () => {
   await using _app = await openRobot({ assembly: robot(), draft: draftOf(CHANGES, 4) });
+  await openParts();
   await list.getByRole("button", { name: /^Close/ }).click();
   await expect.element(list).not.toBeInTheDocument();
   await button(/^Back to /).click();
@@ -4000,6 +4486,7 @@ it("F13 never offers to merge a part away from its copies", async () => {
 it("opens the list at all new parts by keyboard, even with a search or a missing shape", async () => {
   const world = withNew([...BRACES, newPart(3, "Gusset", 0, "own-2")], ["placed-3"]);
   await using app = await openRobot(world, 540);
+  await openParts();
   await list.getByRole("searchbox").fill("motor");
   const count = badge(3);
   await expect.element(count).toHaveTextContent("+3");
@@ -4018,6 +4505,7 @@ it("opens the list at all new parts by keyboard, even with a search or a missing
 it("G1 counts the new parts beside Onshape's, also when there is nothing else", async () => {
   {
     await using _app = await openRobot(withNew(BRACES));
+    await openParts();
     await list.getByRole("button", { name: "Close" }).click();
     await expect
       .element(button("12 parts. 2 new parts, only on this computer. Fit isn't checked."))
@@ -4027,6 +4515,7 @@ it("G1 counts the new parts beside Onshape's, also when there is nothing else", 
   const { assembly, placing } = withNew(BRACES);
   const pieces = { ...assembly.pieces, assembly: assemblyOf([]) };
   await using _app = await openRobot({ assembly: { ...assembly, pieces }, placing });
+  await openParts();
   await expect.element(list.getByRole("searchbox", { name: "Search 2 parts" })).toBeVisible();
   await expect.element(page.getByText("This assembly is empty.")).not.toBeInTheDocument();
   await list.getByRole("button", { name: "Close" }).click();
@@ -4100,11 +4589,13 @@ it("G2 stays while the user has something going", async () => {
   const world = withNew(BRACES);
   await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) });
   const agent = agentIn(app, world);
+  await openParts();
   const row = list.getByRole("button", { name: "Tower brace <1>" });
   await row.click();
   await agent.draws();
   await onRobot();
   await row.click();
+  await expect.element(row).toHaveAttribute("aria-pressed", "false");
   await agent.draws();
   await onPart();
   await button("Back to Practice robot").click();
@@ -4116,6 +4607,7 @@ it("G2 stays while the user has something going", async () => {
   await button("Measure").click();
 
   // What was picked before the message goes with it.
+  await openParts();
   await row.click();
   await agent.hears();
   await list.getByRole("searchbox").fill("brace");
@@ -4132,6 +4624,7 @@ it("G2 keeps a link of a bought part and the choice behind it", async () => {
   await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) }, 760, buyer);
   const agent = agentIn(app, world);
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await openParts();
   await button("Add a bought part").click();
   await field.fill("https://cad.onshape.com/documents/several");
   await button("Load").click();
@@ -4780,6 +5273,7 @@ it("says why a part cannot hold a new one, and waits for another click", async (
   // The model has lit up what was clicked, and the new part is still the one that is picked.
   expect(app.asked.lit).toEqual(["placed-1"]);
   // A click on its own row lets go of it at any other time.
+  await openParts();
   await list.getByRole("button", { name: /^Tower brace <1>/ }).click();
   await expect.element(isNew).toBeVisible();
   await app.click("arm p1");
@@ -4796,6 +5290,7 @@ it("says why a part cannot hold a new one, and waits for another click", async (
   expect(heldTo(app)).toEqual([null, null]);
   // Not choosing any more, a click picks again.
   await app.click("bumper");
+  await button(/^Motor slide is broken\./).click();
   await expect.element(button(/^Fixed\. /)).toBeVisible();
 });
 
@@ -4804,6 +5299,7 @@ it("holds a new part to one in the list, and says when that one was replaced", a
   await using app = await openRobot(world);
   await app.click("placed-1");
   await button("Hold").click();
+  await openParts();
   await list.getByRole("button", { name: /^Bumper/ }).click();
   await vi.waitFor(() => expect(heldTo(app)).toEqual(["bumper", null]));
   await act(() => app.cad.set({ assembly: withOtherBumper(world.assembly) }));
@@ -4823,6 +5319,7 @@ it("holds nothing to a part that the model still shows and the assembly has no m
   const isOld = page.getByText("The model is not up to date. Choose it in the list.");
   await expect.element(isOld).toBeVisible();
   expect(heldTo(app)).toEqual([null, null]);
+  await openParts();
   await list.getByRole("button", { name: /^Bumper/ }).click();
   await vi.waitFor(() => expect(heldTo(app)).toEqual(["bumper", null]));
 });
@@ -4833,6 +5330,7 @@ it("asks again when a sync came between the look and the click", async () => {
   await app.click("placed-1");
   await button("Hold").click();
   await act(() => app.cad.set({ assembly: withOtherBumper(world.assembly) }));
+  await openParts();
   const bumper = list.getByRole("button", { name: /^Bumper/ });
   await bumper.click();
   await expect
@@ -4874,6 +5372,7 @@ it("stops choosing with the part let go, and does not go on when it is picked ag
   await app.click("placed-1");
   await expect.element(button("Hold")).toBeVisible();
   await app.click("bumper");
+  await button(/^Motor slide is broken\./).click();
   await expect.element(button(/^Fixed\. /)).toBeVisible();
   expect(heldTo(app)).toEqual([null, null]);
 });
@@ -4882,6 +5381,7 @@ it("holds nothing to a bought part that is only in the list", async () => {
   await using app = await openRobot({ ...holdable(), bought: [LOADED] }, 760, buyer);
   await app.click("placed-1");
   await button("Hold").click();
+  await openParts();
   await list.getByRole("button", { name: /^Gear 20T/ }).click();
   await expect.element(page.getByText("That part is not in the assembly.")).toBeVisible();
   await expect.element(card("Tower brace <1>")).toBeVisible();
@@ -4950,7 +5450,7 @@ it.each([
     });
   }
   await page.viewport(2_000, height);
-  await expect.element(list).toBeVisible();
+  await openParts();
   await app.click("arm gear motor");
   await expect.element(button(/^Motor slide is broken\./)).toBeVisible();
   await expect.poll(() => coveredButtons()).toEqual([]);
@@ -4964,10 +5464,95 @@ it.each([
   await app.click("arm gear motor");
   await act(() => app.cad.set({ batch: sentBatch(world) }));
   await expect.element(button(/^Merge/)).toBeVisible();
-  // Where there is no room for both, the send lies over the part's card, and never the other way round.
-  const within = isTight ? "[data-robot-send]" : undefined;
-  await expect.poll(() => coveredButtons(within)).toEqual([]);
+  if (isTight) await shot("assembly-touch-merge");
+  // Even on touch, the batch details should scroll before the actions disappear.
+  await expect.poll(() => coveredButtons(isTight ? "[data-robot-send]" : undefined)).toEqual([]);
   await shot(`robot-mates-crowded-send-${width}-${height}`);
+  if (isTight) {
+    await button(/^Motor slide is broken\./).click();
+    // With the mates expanded, the whole card may scroll. Merge must remain reachable.
+    await button(/^Merge/).hover();
+  }
+});
+
+it("follows the agent to an unrelated studio once the assembly sources arrive", async () => {
+  const first = robot();
+  const assembly = robot();
+  await using app = await openRobot({ assembly: first }, 760, waiter);
+  await expect.poll(() => app.asked.models.at(-1)).toBe(first.status.robot!.modelId);
+  await act(() => app.cad.set({ assembly: { ...assembly, pieces: first.pieces } }));
+  await act(() => noteUserMessage(waiter.id, minute(1)));
+  await act(() => app.cad.set({ draft: partOf("7", 301), draftEditedAt: minute(2) }));
+  await expect.element(button(/^Back to Bracket/)).toBeVisible();
+  await act(() => app.cad.set({ assembly }));
+  await onPart();
+});
+
+// An agent can open the studio before its shape exists. Neither the edit nor a late
+// studio shape should unmount the assembly, lose the pick or frame it again.
+it("stays in the assembly when the agent changes a shared size of its parts", async () => {
+  const assembly = robot();
+  const baseModelId = assembly.status.robot!.modelId;
+  await using app = await openRobot({
+    assembly,
+    shapeStoredAt: null,
+    rebuild: { rebuilding: null, result: null },
+  });
+  await app.click("arm p1");
+  app.turn();
+  const { fits } = app.asked;
+  await act(() => noteUserMessage(thread.id, minute(1)));
+  const draft = {
+    ...partOf("4", 302, []),
+    variableChanges: [
+      { elementId: OnshapeElementId.make(id("8")), name: "width", expression: "90 mm" },
+    ],
+  };
+  const rebuild = {
+    rebuilding: null,
+    result: rebuiltHere(302),
+    preview: { _tag: "building", draftRevision: 302, estimateSeconds: 40 } as const,
+  };
+  await act(() => app.cad.set({ draft, draftEditedAt: minute(2), rebuild }));
+  await expect.element(button(/^Back to Bracket/)).toBeVisible();
+  await expect.element(page.getByText(/Exact shape in about/)).toBeVisible();
+  expect(app.asked.models.at(-1)).toBe(baseModelId);
+  await act(() => app.cad.set({ shapeStoredAt: minute(3), draftEditedAt: minute(4) }));
+  await expect.element(button(/^Back to Bracket/)).toBeVisible();
+  const drawing = {
+    baseModelId,
+    draftRevision: 302,
+    modelId: "exact robot",
+    exact: true,
+    partModelId: "exact part",
+    replacements: [{ id: "arm p1", partId: "p1" }],
+  };
+  await act(() => app.cad.set({ rebuild: { ...rebuild, drawing } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  expect(app.asked.lit).toEqual(["arm p1"]);
+  expect(app.asked.fits).toBe(fits);
+  await button(/^Back to Bracket/).click();
+  await onPart();
+});
+
+it("clears the selection on Escape even while the replacement downloads", async () => {
+  const { assembly, draft, rebuild } = previewedRobot();
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  await openParts();
+  await list.getByRole("heading", { name: "Parts" }).click();
+  await app.click("arm p1");
+  await act(() => useLate.setState({ late: rebuild.drawing.modelId }));
+  await act(() => app.cad.set({ rebuild }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  expect(app.asked.lit).toEqual(["arm p1"]);
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(app.asked.lit).toEqual([]));
+  await act(() => useLate.setState({ late: null }));
+  expect(app.asked.lit).toEqual([]);
 });
 
 it("keeps the same selected occurrence as its local and exact drawings arrive", async () => {
@@ -4990,11 +5575,14 @@ it("keeps the same selected occurrence as its local and exact drawings arrive", 
   const lit = [...app.asked.lit];
   expect(lit).toContain("arm p1");
   const ready = { ...drawing, exact: true, modelId: "exact robot" };
+  await act(() => useLate.setState({ late: ready.modelId }));
   await act(() => app.cad.set({ rebuild: { ...rebuild, drawing: ready } }));
   await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
   expect(app.asked.lit).toEqual(lit);
+  await act(() => useLate.setState({ late: null }));
+  expect(app.asked.lit).toEqual(lit);
   await act(() => app.cad.set({ draft: partOf("4", 303) }));
-  await expect.element(page.getByText("Without your latest changes")).toBeVisible();
+  await expect.element(page.getByText(/Exact shape is coming/)).toBeVisible();
   expect(app.asked.models.at(-1)).toBe("exact robot");
   await act(() =>
     app.cad.set({
@@ -5006,6 +5594,636 @@ it("keeps the same selected occurrence as its local and exact drawings arrive", 
     }),
   );
   await expect.element(page.getByText(/Exact shape in about/)).toBeVisible();
-  await expect.element(page.getByText(/Without your latest changes/)).toBeVisible();
+  await expect.element(page.getByText(/Without your latest changes/)).not.toBeInTheDocument();
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+});
+
+const previewedRobot = () => {
+  const assembly = robot();
+  const draft = partOf("4", 302);
+  const { source } = draft.manifest;
+  const state = {
+    _tag: "merged",
+    mergedInto: source.microversionId,
+    microversionId: OnshapeMicroversionId.make(id("7")),
+    unchecked: false,
+  } as const;
+  const batch = {
+    ...batchOf(state, {
+      plan: { source, draftRevision: draft.revision, operations: CHANGES },
+      checkedAgainst: source.microversionId,
+      agreed: {},
+      finishing: "updating",
+      hasBranchShape: true,
+    }),
+    state,
+    checkedModelId: "exact part",
+  };
+  const preview = {
+    _tag: "ready",
+    draftRevision: draft.revision,
+    modelId: batch.checkedModelId,
+    batchId: batch.batchId,
+    featureIds: {},
+  } as const;
+  const drawing = {
+    baseModelId: assembly.status.robot!.modelId,
+    draftRevision: draft.revision,
+    exact: true,
+    modelId: "exact robot",
+    partModelId: preview.modelId,
+    replacements: [{ id: "arm p1", partId: "JHD" }],
+  };
+  const rebuild = { result: rebuiltHere(302), rebuilding: null, preview, drawing };
+  const ref = { ...assembly.status.ref, microversionId: state.microversionId };
+  const next = robot({
+    ref,
+    isLoading: true,
+    shapes: ["waiting", "ready", "ready"],
+    robot: assembly.status.robot,
+  });
+  const loading = {
+    ...next,
+    pieces: { ...next.pieces, assembly: { ...next.pieces.assembly, ref } },
+  };
+  return { assembly, draft, batch, rebuild, loading };
+};
+
+it("marks only changed occurrences until three seconds after the whole robot arrives", async () => {
+  const { draft, rebuild } = previewedRobot();
+  const assembly = robot({}, [...PIECES, piece("hidden", "Hidden", PLATE, "hidden")]);
+  const result = rebuiltHere(302, "outline", {
+    modelId: null,
+    partly: {
+      modelId: "incomplete",
+      features: [],
+      leftOut: [],
+      made: [{ name: "Arm", partId: "rebuilt", syncedPartId: "JHD" }],
+      doubtful: [{ name: "Bolt", partId: "other" }],
+    },
+  });
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { result: null, rebuilding: 302 },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  await app.click("arm b1");
+  expect(app.asked.focus).toBeNull();
+  const marked = ["arm p1", "arm p2", "bumper"];
+  await act(() => app.cad.set({ rebuild: { result, rebuilding: null } }));
+  await vi.waitFor(() => expect(app.asked.focus?.marked).toEqual(marked));
+  expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  expect(app.asked.lit).toEqual(["arm b1"]);
+  using _timers = fakeTimers();
+  const drawing = { ...rebuild.drawing, baseModelId: assembly.status.robot!.modelId };
+  await act(() => useLate.setState({ late: drawing.modelId }));
+  await act(() => app.cad.set({ rebuild: { ...rebuild, result, drawing } }));
+  await act(() => vi.advanceTimersByTime(4_000));
+  expect(app.asked.focus?.marked).toEqual(marked);
+  await act(() => useLate.setState({ late: null }));
+  await act(() => vi.advanceTimersByTime(2_900));
+  expect(app.asked.focus?.marked).toEqual(marked);
+  await act(() => vi.advanceTimersByTime(200));
+  expect(app.asked.focus).toBeNull();
+  expect(app.asked.lit).toEqual(["arm b1"]);
+  await act(() => app.cad.set({ draft: partOf("4", 303) }));
+  expect(app.asked.focus).toBeNull();
+});
+
+it("marks a changed exact occurrence even when the engine could not identify it", async () => {
+  const { assembly, draft, rebuild, batch, loading } = previewedRobot();
+  const drawing = {
+    ...rebuild.drawing,
+    replacements: [
+      { id: "arm p1", partId: "JHD", changed: true as const },
+      { id: "arm b1", partId: "other" },
+    ],
+  };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  using _timers = fakeTimers();
+  const painted = Promise.withResolvers<void>();
+  app.asked.paintFocus = (done) => void painted.promise.then(done);
+  await act(() => app.cad.set({ rebuild: { ...rebuild, drawing } }));
+  await vi.waitFor(() => expect(app.asked.focus?.marked).toEqual(["arm p1"]));
+  // Even after the file is live the GPU can take seconds to draw the orange faces.
+  await act(() => vi.advanceTimersByTime(9000));
+  expect(app.asked.focus?.marked).toEqual(["arm p1"]);
+  await act(() => painted.resolve());
+  await act(() => vi.advanceTimersByTime(2900));
+  expect(app.asked.focus?.marked).toEqual(["arm p1"]);
+  await act(() => vi.advanceTimersByTime(200));
+  expect(app.asked.focus).toBeNull();
+  await act(() => app.cad.set({ batch, syncing: true }));
+  await act(() => app.cad.set({ assembly: loading }));
+  const main = partOf("4", 303, []);
+  const source = { ...main.manifest.source, microversionId: batch.state.microversionId };
+  await act(() =>
+    app.cad.set({ draft: { ...main, manifest: { ...main.manifest, source } }, syncing: false }),
+  );
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+  expect(app.asked.focus).toBeNull();
+});
+
+it("finishes a single highlight when Main confirms the same robot during the three seconds", async () => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  const drawing = {
+    ...rebuild.drawing,
+    replacements: [{ id: "arm p1", partId: "JHD", changed: true as const }],
+  };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  using _timers = fakeTimers();
+  await act(() => app.cad.set({ rebuild: { ...rebuild, drawing } }));
+  await act(() => vi.advanceTimersByTime(1600));
+  expect(app.asked.focus?.marked).toEqual(["arm p1"]);
+  await act(() => app.cad.set({ batch, assembly: loading }));
+  const status = {
+    ...loading.status,
+    shapes: assembly.status.shapes,
+    robot: {
+      ...assembly.status.robot!,
+      modelId: drawing.modelId,
+      revision: loading.status.revision,
+    },
+  };
+  await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  await act(() => vi.advanceTimersByTime(1300));
+  expect(app.asked.focus?.marked).toEqual(["arm p1"]);
+  await act(() => vi.advanceTimersByTime(200));
+  expect(app.asked.focus).toBeNull();
+});
+
+it("holds a restored shared size through Send when it reuses the exact preview", async () => {
+  const { assembly, batch, rebuild, loading } = previewedRobot();
+  const shared = (revision: number, expression: string) => ({
+    ...partOf("4", revision, []),
+    variableChanges: [{ elementId: OnshapeElementId.make(id("8")), name: "width", expression }],
+  });
+  const draft = shared(302, "90 mm");
+  await using app = await openRobot({ assembly, draft, rebuild });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  await act(() =>
+    app.cad.set({ draft: shared(303, "100 mm"), rebuild: { rebuilding: 303, result: null } }),
+  );
+  const undo = shared(304, "90 mm");
+  await act(() => app.cad.set({ draft: undo, rebuild: { rebuilding: 304, result: null } }));
+  const plan = {
+    ...batch.plan,
+    operations: [],
+    draftRevision: undo.revision,
+    variableChanges: undo.variableChanges,
+  };
+  await act(() => app.cad.set({ batch: { ...batch, plan, state: { _tag: "merging" } } }));
+  await act(() => app.cad.set({ batch: { ...batch, plan }, assembly: loading, syncing: true }));
+  await expect.element(button("Measure")).toBeDisabled();
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+});
+
+it("keeps explaining the old height after a quick Send until the new robot arrives", async () => {
+  const { assembly, draft, batch, loading } = previewedRobot();
+  const sent = { ...batch, batchId: CadBatchId.make("before-drawing") };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  const wait = page.getByText(/exact shape is coming/i);
+  await expect.element(wait).toBeVisible();
+  using _timers = fakeTimers();
+  await act(() =>
+    app.cad.set({
+      batch: {
+        ...sent,
+        state: { ...sent.state, _tag: "merged-unverified" },
+        finishing: "checking",
+      },
+    }),
+  );
+  await expect.element(button("In Onshape")).toBeVisible();
+  await expect.element(wait).not.toBeInTheDocument();
+  await act(() => vi.advanceTimersByTime(4100));
+  await expect.element(button("In Onshape")).not.toBeInTheDocument();
+  await expect.element(wait).toBeVisible();
+  await act(() => app.cad.set({ batch: sent, assembly: loading }));
+  await expect.element(wait).toBeVisible();
+  await expect.element(button("In Onshape")).not.toBeInTheDocument();
+  const status = {
+    ...loading.status,
+    shapes: assembly.status.shapes,
+    robot: { ...assembly.status.robot!, modelId: "replacement", revision: loading.status.revision },
+  };
+  await act(() =>
+    useLate.setState({ late: "replacement", previous: assembly.status.robot!.modelId }),
+  );
+  await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("replacement");
+  await expect.element(wait).toBeVisible();
+  await act(() => useLate.setState({ late: null }));
+  await expect.element(wait).not.toBeInTheDocument();
+});
+
+it("keeps both loading indicators out of the confirmation during the handoff to main", async () => {
+  const { assembly, batch, loading } = previewedRobot();
+  const main = partOf("4", 303, []);
+  const source = { ...main.manifest.source, microversionId: batch.state.microversionId };
+  const draft = { ...main, manifest: { ...main.manifest, source } };
+  await using app = await openRobot({ assembly, draft });
+  await expect.element(robotSource).toBeVisible();
+  using _timers = fakeTimers();
+  const { finishing: _, ...done } = batch;
+  await act(() =>
+    app.cad.set({
+      batch: { ...done, batchId: CadBatchId.make("handoff"), branchWorkspaceId: null },
+      assembly: loading,
+    }),
+  );
+  await expect.element(button("In Onshape")).toBeVisible();
+  await expect
+    .element(page.getByRole("progressbar", { name: "Loading parts" }))
+    .not.toBeInTheDocument();
+  await act(() => useLate.setState({ late: assembly.status.robot!.modelId }));
+  await act(() => app.cad.set({ assembly }));
+  await expect.element(button("In Onshape")).toBeVisible();
+  await expect.element(page.getByText("Loading the newest model")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("progressbar", { name: "Loading parts" }))
+    .not.toBeInTheDocument();
+  await act(() => vi.advanceTimersByTime(4000));
+  await expect.element(button("In Onshape")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  await expect.element(page.getByRole("progressbar", { name: "Loading parts" })).toBeVisible();
+});
+
+it("names a single feature size and clears progress when the partial build covers every edit", async () => {
+  const { assembly, rebuild } = previewedRobot();
+  const draft = partOf("4", 302, CHANGES.slice(0, 1));
+  const result = rebuiltHere(302, "bolts", {
+    modelId: null,
+    partly: {
+      modelId: "local",
+      features: rebuiltHere(302).features,
+      made: [],
+      doubtful: [],
+      leftOut: [],
+    },
+  });
+  const drawing = { ...rebuild.drawing, exact: false, partModelId: "local" };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  const size = page.getByText(/Plate depth 0.1875 in → 0.250 in/);
+  await expect.element(size).toBeVisible();
+  await act(() => app.cad.set({ rebuild: { result, drawing, rebuilding: null } }));
+  await expect.element(size).not.toBeInTheDocument();
+  await expect.element(robotSource).not.toBeInTheDocument();
+});
+
+it("keeps details open when a newer draft survives cleanup, then shows its shape progress", async () => {
+  const { assembly, draft, batch } = previewedRobot();
+  const sent = { ...batch, batchId: CadBatchId.make("kept-details") };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    batch: sent,
+    rebuild: { rebuilding: null, result: null },
+  });
+  const details = button("In Onshape");
+  await details.click();
+  using _timers = fakeTimers();
+  const source = { ...draft.manifest.source, microversionId: sent.state.microversionId };
+  const newer = { ...draft, revision: 303, manifest: { ...draft.manifest, source } };
+  const { finishing: _, ...done } = sent;
+  await act(() => app.cad.set({ draft: newer, batch: { ...done, branchWorkspaceId: null } }));
+  await act(() => vi.advanceTimersByTime(6000));
+  await expect.element(details).toHaveAttribute("aria-expanded", "true");
+  await expect.element(send).toBeEnabled();
+  await act(() => (details.element() as HTMLElement).click());
+  await act(() => vi.advanceTimersByTime(4000));
+  await expect.element(details).not.toBeInTheDocument();
+  await expect.element(page.getByText(/Exact shape is coming/)).toBeVisible();
+});
+
+it("acknowledges clean merge parents once and shows a later problem after dismissal", async () => {
+  const { assembly, draft, batch } = previewedRobot();
+  const state = { ...batch.state, _tag: "merged-unverified" } as const;
+  const sent = {
+    ...batch,
+    batchId: CadBatchId.make("early-receipt"),
+    finishing: "checking",
+    state,
+  } as const;
+  await using app = await openRobot({ assembly, draft });
+  const result = button("In Onshape");
+  for (const change of [
+    { mergedInto: null },
+    { unchecked: true },
+    { overwritten: ["Panel"] },
+    { lacksHolds: true as const },
+    { lacksLooks: true as const },
+  ]) {
+    await act(() => app.cad.set({ batch: { ...sent, state: { ...state, ...change } } }));
+    await expect.element(page.getByText(/^Sending to Onshape, /)).toBeVisible();
+    await expect.element(result).not.toBeInTheDocument();
+  }
+  using _timers = fakeTimers();
+  await act(() => app.cad.set({ batch: sent }));
+  await expect.element(result).toBeVisible();
+  await act(() => vi.advanceTimersByTime(4000));
+  await expect.element(result).not.toBeInTheDocument();
+  await act(() => app.cad.set({ batch: { ...batch, batchId: sent.batchId } }));
+  await expect.element(result).not.toBeInTheDocument();
+  await act(() => app.cad.set({ batch: { ...sent, state: { ...batch.state, unchecked: true } } }));
+  await expect.element(page.getByRole("heading", { name: "Merged", exact: true })).toBeVisible();
+  const { finishing: _, ...stopped } = sent;
+  await act(() => app.cad.set({ batch: stopped }));
+  await expect.element(button("Check what happened")).toBeVisible();
+  await act(() =>
+    app.cad.set({
+      batch: { ...sent, state: { ...batch.state, _tag: "merged-broken", problems: [] } },
+    }),
+  );
+  await expect.element(page.getByRole("heading", { name: /some features broke/ })).toBeVisible();
+});
+
+it("never brings the dismissed result back with Sync while the merged draft is on its way", async () => {
+  const { assembly, draft, batch, loading } = previewedRobot();
+  const sent = { ...batch, batchId: CadBatchId.make("delayed-main") };
+  await using app = await openRobot({ assembly, draft });
+  using _timers = fakeTimers();
+  await act(() => app.cad.set({ batch: sent }));
+  const result = button("In Onshape");
+  await expect.element(result).toBeVisible();
+  await act(() => vi.advanceTimersByTime(4000));
+  await expect.element(result).not.toBeInTheDocument();
+  const read = Promise.withResolvers<void>();
+  app.cad.holdDrafts(read.promise);
+  const main = partOf("4", 303, []);
+  const source = { ...main.manifest.source, microversionId: sent.state.microversionId };
+  await act(() => app.cad.set({ draft: { ...main, manifest: { ...main.manifest, source } } }));
+  const { finishing: _, ...done } = sent;
+  await act(() => app.cad.set({ batch: { ...done, branchWorkspaceId: null } }));
+  await expect.element(result).not.toBeInTheDocument();
+  await act(() => read.resolve());
+  await expect.element(result).not.toBeInTheDocument();
+  // The full Main drawing can arrive before assembly cleanup clears isLoading.
+  const status = {
+    ...loading.status,
+    shapes: assembly.status.shapes,
+    robot: { ...assembly.status.robot!, modelId: "whole", revision: loading.status.revision },
+  };
+  await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("whole");
+  const bar = page.getByRole("progressbar", { name: "Loading parts" });
+  await expect.element(bar).not.toBeInTheDocument();
+  await act(() => app.cad.set({ assembly: loading }));
+  await expect.element(bar).toBeVisible();
+});
+
+it("shows one bottom line, clearing success four seconds into a slow assembly refresh", async () => {
+  const { assembly, draft, batch } = previewedRobot();
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: null, result: null },
+  });
+  const shape = page.getByText(/Exact shape is coming/);
+  await expect.element(shape).toBeVisible();
+  await expect.element(robotSource).not.toBeInTheDocument();
+  const id = CadBatchId.make("slow-refresh");
+  const sent = { ...batch, batchId: id };
+  await act(() => app.cad.set({ batch: { ...sent, state: { _tag: "merging" } } }));
+  const line = page.getByText(/^Sending to Onshape, /);
+  await expect.element(line).toBeVisible();
+  await expect.element(shape).not.toBeInTheDocument();
+  const bottom = line.element().closest("section")!.getBoundingClientRect().bottom;
+  using _timers = fakeTimers();
+  await act(() => app.cad.set({ batch: sent }));
+  const result = button("In Onshape");
+  await expect.element(result).toBeVisible();
+  expect(result.element().closest("[data-assembly-panel]")).toBeNull();
+  expect(result.element().closest("section")!.getBoundingClientRect().bottom).toBeCloseTo(
+    bottom,
+    0,
+  );
+  await expect.element(page.getByText("Updating the panel")).not.toBeInTheDocument();
+  await act(() => vi.advanceTimersByTime(3999));
+  await expect.element(result).toBeVisible();
+  await act(() => vi.advanceTimersByTime(1));
+  await expect.element(result).not.toBeInTheDocument();
+  await expect.element(shape).toBeVisible();
+  await expect.element(send).not.toBeInTheDocument();
+  await expect.element(button(/Sync$/)).toBeDisabled();
+  await act(() => app.cad.set({ draft: partOf("4", 303) }));
+  await expect.element(shape).toBeVisible();
+  const { finishing: _, ...stopped } = sent;
+  await act(() => app.cad.set({ batch: stopped }));
+  await expect
+    .element(
+      page.getByRole("region", { name: "In Onshape" }).getByRole("button", { name: /Sync$/ }),
+    )
+    .toBeVisible();
+});
+
+it("keeps the exact robot through its merge until the confirmed drawing arrives", async () => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  await using app = await openRobot({ assembly, draft, rebuild });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  app.asked.models.length = 0;
+  const { checkedModelId: _file, finishing: _step, hasBranchShape: _shape, ...sent } = batch;
+  await act(() =>
+    app.cad.set({
+      batch: { ...sent, checkedBranch: null, state: { _tag: "checking" } },
+      rebuild: { result: null, rebuilding: null },
+    }),
+  );
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+  await act(() => app.cad.set({ batch: { ...batch, state: { _tag: "merging" } } }));
+  await act(() => app.cad.set({ batch, syncing: true }));
+  await act(() => app.cad.set({ rebuild: { rebuilding: null, result: null } }));
+  await act(() => app.cad.set({ assembly: loading }));
+  const fresh = {
+    ...assembly.status.robot!,
+    revision: loading.status.revision,
+    modelId: "confirmed",
+  };
+  const interim = { ...fresh, modelId: "guess", isWhole: false, isUnconfirmed: true };
+  await act(() =>
+    app.cad.set({ assembly: { ...loading, status: { ...loading.status, robot: interim } } }),
+  );
+  const main = partOf("4", 303, []);
+  const source = { ...main.manifest.source, microversionId: batch.state.microversionId };
+  await act(() =>
+    app.cad.set({ draft: { ...main, manifest: { ...main.manifest, source } }, syncing: false }),
+  );
+  const { finishing: _, hasBranchShape: _has, checkedModelId: _id, ...done } = batch;
+  await act(() => app.cad.set({ batch: { ...done, branchWorkspaceId: null } }));
+  await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
+  expect(app.asked.models).toEqual(["exact robot"]);
+  await expect
+    .element(page.getByRole("progressbar", { name: "Loading parts" }))
+    .not.toBeInTheDocument();
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        ...loading,
+        status: {
+          ...loading.status,
+          robot: fresh,
+          shapes: ["ready", "ready", "ready"],
+          isLoading: false,
+        },
+      },
+    }),
+  );
+  await expect.poll(() => app.asked.models.at(-1)).toBe("confirmed");
+  await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
+});
+
+it.each(["other file", "unchecked", "other version"])(
+  "lets go of the exact robot after a merge with a %s",
+  async (reason) => {
+    const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+    await using app = await openRobot({ assembly, draft, rebuild });
+    await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+    await act(() =>
+      app.cad.set({
+        batch: {
+          ...batch,
+          ...(reason === "other file" && { checkedModelId: "another" }),
+          ...(reason === "unchecked" && { state: { ...batch.state, unchecked: true } }),
+        },
+      }),
+    );
+    const { status } = loading;
+    await act(() =>
+      app.cad.set({
+        assembly: {
+          ...loading,
+          status: {
+            ...status,
+            ...(reason === "other version" && { ref: { ...status.ref, microversionId: SYNCED } }),
+          },
+        },
+      }),
+    );
+    await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  },
+);
+
+it.each(["exact", "local", "marked"])(
+  "keeps the %s picture when assembly notices beat the merge, even if confirmation fails",
+  async (kind) => {
+    const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+    const { result, drawing } = rebuild;
+    const local = { ...drawing, exact: false, modelId: "local robot", partModelId: "local part" };
+    const first =
+      kind === "exact"
+        ? rebuild
+        : {
+            result,
+            rebuilding: null,
+            ...(kind === "local" && { drawing: local }),
+          };
+    await using app = await openRobot({ assembly, draft, rebuild: first });
+    const visible = first.drawing?.modelId ?? assembly.status.robot!.modelId;
+    await expect.poll(() => app.asked.models.at(-1)).toBe(visible);
+    app.asked.models.length = 0;
+    const { finishing: _, hasBranchShape: _has, ...sent } = batch;
+    await act(() => app.cad.set({ batch: { ...sent, state: { _tag: "merging" } } }));
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: null } }));
+    await act(() => app.cad.set({ assembly: loading }));
+    await act(() =>
+      app.cad.set({ batch: { ...sent, state: { ...sent.state, _tag: "merged-unverified" } } }),
+    );
+    await act(() => app.cad.set({ batch: sent }));
+    const guess = {
+      ...assembly.status.robot!,
+      revision: loading.status.revision,
+      modelId: "guess",
+      isWhole: false,
+      isUnconfirmed: true,
+    };
+    await act(() =>
+      app.cad.set({
+        assembly: {
+          ...loading,
+          status: {
+            ...loading.status,
+            robot: guess,
+            isLoading: false,
+            isDrawingBroken: true,
+          },
+        },
+      }),
+    );
+    await expect.element(page.getByText(/could not be put together/)).toBeVisible();
+    await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("img", { name: /^Onshape Main/ })).not.toBeInTheDocument();
+    await act(() => app.cad.set({ draft: partOf("4", 303) }));
+    await expect.element(page.getByText(/Without your latest changes/)).not.toBeInTheDocument();
+    expect(app.asked.models).toEqual([visible]);
+  },
+);
+
+it("falls back to the available provisional file when a recovering viewer loses the draft", async () => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  await using app = await openRobot({ assembly, draft, rebuild });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  await act(() => app.cad.set({ batch }));
+  const robot = {
+    ...assembly.status.robot!,
+    modelId: "interim",
+    revision: loading.status.revision,
+    isWhole: false,
+    isUnconfirmed: false,
+  };
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        ...loading,
+        status: { ...loading.status, robot, isLoading: false, isDrawingBroken: true },
+      },
+    }),
+  );
+  await act(() => useBroken.setState({ error: new CadViewerError({ reason: "lost" }) }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("interim");
+  await act(() => useBroken.setState({ error: null }));
+  await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Measure", exact: true })).toBeDisabled();
+});
+
+it("keeps the exact robot unconfirmed when Main returns no file after a failure", async () => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  await using app = await openRobot({ assembly, draft, rebuild });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  await act(() => app.cad.set({ batch }));
+  await act(() => app.cad.set({ rebuild: { rebuilding: null, result: null }, assembly: loading }));
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        ...loading,
+        status: {
+          ...loading.status,
+          robot: null,
+          isLoading: false,
+          shapes: ["failed", "failed", "failed"],
+        },
+      },
+    }),
+  );
+  await expect.element(page.getByText(/3 kinds of parts could not be loaded/)).toBeVisible();
+  await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
   expect(app.asked.models.at(-1)).toBe("exact robot");
 });

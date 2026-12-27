@@ -539,6 +539,10 @@ it("highlights and measures the faces a feature made", async () => {
     expect(min[axis]).toBeCloseTo(-0.005, 7);
     expect(max[axis]).toBeCloseTo(0.005, 7);
   }
+  const corners = await viewer.cornersOfPart("beside");
+  expect(corners).toHaveLength(8);
+  expect(Math.max(...corners.map(([x]) => x))).toBeCloseTo(0.035, 7);
+  expect(await viewer.cornersOfPart("missing")).toEqual([]);
   const other = (await viewer.boundsOf("other"))!;
   expect([other.min[0], other.max[0]].map((v) => v.toFixed(4))).toEqual(["0.0250", "0.0350"]);
   // Only the front, so the box has no depth.
@@ -1661,7 +1665,9 @@ it("fades parts that are not in focus, which still hide what is behind them", as
   const shot = () => pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
   const before = shot();
   // The blue one is right behind the red one, and the green one is beside them.
-  viewer.setFocus({ clear: ["behind", "unknown"], marked: ["beside"] });
+  const painted = Promise.withResolvers<void>();
+  viewer.setFocus({ clear: ["behind", "unknown"], marked: ["beside"] }, painted.resolve);
+  await painted.promise;
   await until(() => expect(coverAt(viewer, 200, 150)[3]).toBeLessThan(110));
   const [red, green, blue, cover] = coverAt(viewer, 200, 150);
   expect(cover).toBeGreaterThan(60);
@@ -2730,6 +2736,23 @@ it("V1 V3 fits a part that has outgrown the view from the same side, and no smal
   expect(await restingCamera(viewer)).toEqual(fitted);
 });
 
+it("fits a draft against the last whole assembly, respecting a close-up of that assembly", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  // The first pieces fit. The full assembly no longer does. The user keeps this close-up.
+  await viewer.show("large", "current");
+  await viewer.show("huge", "assembly-draft");
+  expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+  // The smaller robot fits again. A tower that grows out of view follows it.
+  await viewer.show("cubes", "current");
+  await viewer.show("large", "assembly-draft");
+  // Main can take over immediately, even evicting this drawing before another frame.
+  expect(isInPicture(viewer, pair(0.05))).toBe(true);
+  const first = viewer.camera()!;
+  expect(first.azimuth).toBe(FRONT_CAMERA.azimuth);
+  expect(await restingCamera(viewer)).toEqual(first);
+});
+
 it("V2 stays with somebody who has moved closer", async () => {
   using opened = await openPair();
   const { viewer } = opened;
@@ -3176,6 +3199,47 @@ it("draws the camera asked for while hidden, then goes to the view asked for aft
   expect(drawn[0]).toBe(distance);
   await until(() => expect(settled).toHaveBeenCalled());
   expect(viewer.camera()!.elevation).toBeCloseTo(Math.PI / 2, 6);
+});
+
+// Large consecutive assemblies cannot always coexist. Freeing the first must
+// leave its pixels, but no active picks, until the replacement actually draws.
+it.each([false, true])(
+  "selects the same occurrence on the first frame after eviction %s",
+  async (evict) => {
+    using opened = await openCubes();
+    const { viewer } = opened;
+    viewer.select(["near"]);
+    await until(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
+    if (evict) viewer.release("cubes", "keep-picture");
+    await viewer.load("next", cubes([...THREE_CUBES].reverse()));
+    await viewer.show("next", evict ? FRONT_CAMERA : "current", false, true);
+    expect(hueAt(viewer, 200, 150)).toBe("blue");
+    await viewer.load("other", cubes(THREE_CUBES));
+    await viewer.show("other", FRONT_CAMERA);
+    expect(hueAt(viewer, 200, 150)).toBe("red");
+  },
+);
+
+it("keeps the last frame when making room for a replacement", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const { canvas } = viewer;
+  const before = pixels(canvas, canvas.width, canvas.height);
+  viewer.release("cubes", "keep-picture");
+  await until(() => expect(viewer.camera()).toBeNull());
+  expect(viewer.project([0, 0, 0])).toBeNull();
+  await expect(viewer.show("cubes", null)).rejects.toMatchObject({ reason: "not-loaded" });
+  await viewer.load("green", cubes([{ id: "only", at: [0, 0, 0], color: GREEN }]));
+  expect(changed(before, pixels(canvas, canvas.width, canvas.height))).toBeLessThan(SAME_PICTURE);
+  viewer.suspend();
+  const replacement = viewer.show("green", FRONT_CAMERA);
+  await click(viewer, 210, 145);
+  viewer.resume();
+  await replacement;
+  expect(opened.picks.select).not.toHaveBeenCalled();
+  expect(hueAt(viewer, 200, 150)).toBe("green");
+  await click(viewer, 210, 145);
+  await until(() => expect(opened.picks.select).toHaveBeenCalledOnce());
 });
 
 it("keeps the picture when the model that would replace it is released", async () => {

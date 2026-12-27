@@ -269,6 +269,7 @@ export interface CadWorld {
   /** What this computer makes of each milestone, by its id. One that is not here takes forever. */
   readonly milestoneShapes: Readonly<Record<string, CadLocalResult | CadLocalError>>;
   readonly shapeStoredAt: string | null;
+  readonly shapeModelId?: string;
   readonly partsWithoutShape: number;
   readonly isOlderThanRobot: boolean;
   /** The robot, and what it is made of. A list of an older revision than the status is given out only later. */
@@ -335,6 +336,7 @@ const statusOf = ({
   draftEditedAt,
   syncing,
   shapeStoredAt,
+  shapeModelId,
   partsWithoutShape,
   isOlderThanRobot,
 }: CadWorld): CadLocalCopyStatus => ({
@@ -351,6 +353,7 @@ const statusOf = ({
     workingFilesProblem: draft.workingFilesProblem,
     faceMakersKnown: true,
     shapeStoredAt,
+    ...(shapeModelId && { shapeModelId }),
     partsWithoutShape,
     ...(isOlderThanRobot && { isOlderThanRobot }),
   },
@@ -398,6 +401,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let draftAnswers = Promise.resolve();
   let importAnswers = Promise.resolve();
   let mergeAnswers = Promise.resolve();
+  let targetAnswers = Promise.resolve();
+  let applyAnswers = Promise.resolve();
   let versionAnswers = Promise.resolve();
   const importsLeft: Array<string> = [];
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
@@ -817,6 +822,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       work(
         { method: "setTarget", input },
         Effect.gen(function* () {
+          yield* Effect.promise(() => targetAnswers);
           const revision = input.revision + 1;
           const { manifest } = draftOf([], revision);
           // Any link but this one is of another Part Studio.
@@ -841,7 +847,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     answerRpc(CAD_WS_METHODS.apply, (input: CadApplyInput) =>
       work(
         { method: "apply", input },
-        Effect.succeed(batchOf({ _tag: "applying", appliedOperations: 0 })),
+        Effect.as(
+          Effect.promise(() => applyAnswers),
+          batchOf({ _tag: "applying", appliedOperations: 0 }),
+        ),
       ),
     ),
     answerRpc(CAD_WS_METHODS.merge, (input: CadMergeInput) =>
@@ -903,6 +912,12 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     /** Earlier versions of the draft are on their way for so long. */
     holdVersions: (until: Promise<void>) => {
       versionAnswers = until;
+    },
+    holdApply: (until: Promise<void>) => {
+      applyAnswers = until;
+    },
+    holdTarget: (until: Promise<void>) => {
+      targetAnswers = until;
     },
     /** Merges are on their way for so long. */
     holdMerges: (until: Promise<void>) => {

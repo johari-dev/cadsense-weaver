@@ -1320,6 +1320,22 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   const renderer = {
     upload,
     draw,
+    /** The next animation frame can arrive seconds before a large draw finishes on the GPU. */
+    fencePicture: () => {
+      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (!fence)
+        throw new CadViewerError({ reason: gl.isContextLost() ? "lost" : "out-of-memory" });
+      gl.flush();
+      return {
+        ready: () => {
+          const result = gl.clientWaitSync(fence, 0, 0);
+          if (result === gl.WAIT_FAILED)
+            throw new CadViewerError({ reason: gl.isContextLost() ? "lost" : "unexpected" });
+          return result !== gl.TIMEOUT_EXPIRED;
+        },
+        dispose: () => gl.deleteSync(fence),
+      };
+    },
     look,
     clear: () => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);

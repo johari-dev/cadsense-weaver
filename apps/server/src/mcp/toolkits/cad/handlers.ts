@@ -30,7 +30,14 @@ import {
   partsMeant,
 } from "./looks.ts";
 import { type CadProblem, checkDraft, usersOf } from "./check.ts";
-import { changeLines, featureLine, featurePage, firstFew, variableLines } from "./describe.ts";
+import {
+  changeLines,
+  featureLine,
+  featurePage,
+  firstFew,
+  sizeChangeLines,
+  variableLines,
+} from "./describe.ts";
 import { fromBrief, inspectPart, readSizes, selectForEdit } from "./assemblyDraft.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { inTime } from "./inTime.ts";
@@ -419,9 +426,9 @@ const handlersWith = (
           Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, byMs - (now - startedAt)));
         if ((steps === undefined) === (written === undefined))
           return yield* invalid("Send either steps or edits. Nothing was saved.");
-        const { revision, tables } =
+        const { revision, tables, selected } =
           typeof asked === "number" && part === undefined
-            ? { revision: asked, tables: undefined }
+            ? { revision: asked, tables: undefined, selected: undefined }
             : yield* selectForEdit(thread, asked, part, written ?? []).pipe(
                 Effect.timeoutOrElse({
                   duration: "38 seconds",
@@ -433,8 +440,10 @@ const handlersWith = (
               );
         // Saves nothing, so it can be left behind.
         const preparing = Effect.gen(function* () {
-          const lag = yield* partLag;
-          const draft = yield* readDraft;
+          // Shared sizes never wait for bodies. Use the draft just verified by selection,
+          // check lag once before saving, and let updateDraft recheck the revision under lock.
+          const lag = tables ? null : yield* partLag;
+          const draft = tables && selected ? selected : yield* readDraft;
           // Before its edits are looked at, which may name features that are gone since.
           if (draft.revision !== revision)
             return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
@@ -541,6 +550,26 @@ const handlersWith = (
                   : "the draft changed again right after"
               }. Use cad_read, then cad_check.`,
             };
+          // An assembly revision without a named part can only set shared sizes. The panel
+          // follows the saved revision and builds its preview independently.
+          if (tables && selected) {
+            const warning = [late?.words, after.workingFilesProblem].filter(Boolean).join(" ");
+            const problems = boundedProblems(checkDraft(after).problems);
+            return {
+              revision: after.revision,
+              changes: bounded(sizeChangeLines(after, selected.variableChanges)),
+              problems,
+              rebuilt: [
+                "Saved in the draft. The panel previews separately.",
+                ...(!warning && problems.length === 0
+                  ? [
+                      "Answer now without further reads or views. Give the old and new values without variable names.",
+                    ]
+                  : []),
+              ],
+              ...(warning && { warning }),
+            };
+          }
           const { lines: rebuilt, result } = yield* rebuildDraft(
             thread,
             after,

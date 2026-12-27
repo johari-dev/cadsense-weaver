@@ -20,7 +20,7 @@ import { IconButton } from "../edit/CadFeatureCard";
 import { newPartContextRecord } from "../edit/cadSelection";
 import { useAskInChat } from "../edit/useAskInChat";
 import type { drawnParts, NewParts } from "./newParts";
-import { PartDetail } from "./CadRobotPart";
+import { PartDetail } from "../PartDetail";
 import { OpenTabInOnshape } from "./OpenOnshapeButton";
 import { nameAmong, withoutNumber } from "./robotRows";
 import { CAD_SURFACE_CLASS, CAD_ADDED_CLASS } from "./surface";
