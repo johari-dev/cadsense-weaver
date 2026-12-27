@@ -186,6 +186,8 @@ export const CadLocalResult = Schema.Struct({
 export type CadLocalResult = typeof CadLocalResult.Type;
 
 export const CadReadyPreview = Schema.TaggedStruct("ready", {
+  /** The mesh is available before the feature verdict. It never authorizes a merge. */
+  checking: Schema.optionalKey(Schema.Literal(true)),
   draftRevision: NonNegativeInt,
   batchId: CadBatchId,
   featureIds: CadBatch.fields.featureIds,

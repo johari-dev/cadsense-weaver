@@ -5454,7 +5454,9 @@ const previewed = (world: World) =>
   world.watch().pipe(
     Stream.map((state) => state.preview),
     Stream.filter((value) => value !== undefined),
-    Stream.filter((preview) => preview._tag !== "building"),
+    Stream.filter(
+      (preview) => preview._tag !== "building" && !(preview._tag === "ready" && preview.checking),
+    ),
     Stream.runHead,
     Effect.map(Option.getOrThrow),
     Effect.timeout("6 seconds"),
