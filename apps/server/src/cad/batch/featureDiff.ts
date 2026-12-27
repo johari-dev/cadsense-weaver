@@ -135,6 +135,15 @@ const write = (feature: OnshapeFeature, field: Field, value: Json | undefined): 
 const editedFields = (base: OnshapeFeature, working: OnshapeFeature) =>
   fieldsOf(base, working).filter((field) => isEdited(read(base, field), read(working, field)));
 
+/** Sync may only move edits the field planner can express (e.g. no unnamed or reordered parameters). */
+export const fitsFields = (base: OnshapeFeature, working: OnshapeFeature) => {
+  const rebuilt = editedFields(base, working).reduce(
+    (feature, field) => write(feature, field, read(working, field)),
+    base,
+  );
+  return !isEdited(rebuilt, working);
+};
+
 /** Whether an update leaves the lines, the name and the suppression as they are, and all else but parameters. */
 export const changesOnlyParameters = (from: OnshapeFeature, to: OnshapeFeature) =>
   editedFields(from, to).every((field) => field.in === "parameters");
@@ -288,6 +297,8 @@ const withReferences = (
  * to main since the sync survive. Steps main already contains are left out.
  */
 export const planSteps = (input: {
+  /** A sync makes a draft, so keep its names as typed. Only conflicts take the requested side. */
+  readonly forDraft?: "main" | "local";
   readonly base: ReadonlyArray<OnshapeFeature>;
   readonly main: ReadonlyArray<OnshapeFeature>;
   readonly operations: ReadonlyArray<CadOperation>;
@@ -328,6 +339,7 @@ export const planSteps = (input: {
       );
       if (isEditedInMain) {
         conflicts.push({ _tag: "edit-versus-delete", ...conflict, deletedBy: "local" });
+        if (input.forDraft === "main") return;
       }
       steps.push({ _tag: "delete", operationIndex, featureId });
       return;
@@ -347,7 +359,7 @@ export const planSteps = (input: {
       const isName = field.in === "feature" && field.name === "name";
       const values = {
         base: read(base, field),
-        local: isName ? nameToSend(local, input.base) : read(local, field),
+        local: isName && !input.forDraft ? nameToSend(local, input.base) : read(local, field),
         main: read(main, field),
       };
       const isChangedInMain = !sameFeatureJson(values.base, values.main);
@@ -365,6 +377,7 @@ export const planSteps = (input: {
                 ...(values.main === undefined ? {} : { main: values.main }),
               }),
         });
+        if (input.forDraft === "main") continue;
       }
       // Someone may have pointed them elsewhere, and this would undo that without a word.
       hidesReferences ||= isMainUnread && holds(values.main, isEmptyReference);
@@ -372,7 +385,8 @@ export const planSteps = (input: {
     }
     if (to === main) return;
     // Onshape shows it as `?`, so it gets its name now that it is sent anyway.
-    if (to.name === main.name && isOldVariable(main)) to = { ...to, name: templateOf(main) };
+    if (!input.forDraft && to.name === main.name && isOldVariable(main))
+      to = { ...to, name: templateOf(main) };
     const filled = withReferences(to, main, base, isMainUnread);
     if (hidesReferences || filled.result === "unreadable") unreadable.push(featureId);
     if (filled.result === "missing") hasMissingPick = true;

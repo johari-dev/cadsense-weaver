@@ -166,13 +166,23 @@ export class CadAssemblies extends Context.Service<
     readonly expectShape: (
       input: CadThreadInput & { readonly tab: CadPartStudioRef; readonly modelId: string },
     ) => Effect.Effect<void, CadLocalError>;
+    /** A separate drawing for the panel. Only the occurrences named by the part id map change. */
+    readonly drawDraft: (
+      input: CadThreadInput & {
+        readonly baseModelId: string;
+        readonly tab: CadPartStudioRef;
+        readonly modelId: string;
+        /** Part id as last synced to the id of its replacement in the draft model. */
+        readonly partIds: ReadonlyMap<string, string>;
+      },
+    ) => Effect.Effect<string | null, CadLocalError>;
     /** Optional, shared by everyone watching this first load. */
     readonly readThumbnail: (
       input: CadThreadInput & { readonly revision: number },
     ) => Effect.Effect<string | null, CadLocalError>;
     /** The file of `CadAssemblyStatus.robot`. Fails with `no-model` when that is null. */
     readonly readModel: (
-      input: CadThreadInput,
+      input: CadThreadInput & { readonly draftModelId?: string },
     ) => Effect.Effect<CadAssemblyModelFile, CadLocalError>;
     readonly status: (
       input: CadThreadInput,
@@ -252,7 +262,14 @@ class Reading extends Data.Class<{
   readonly source: CadShapeSource;
 }> {}
 
+interface Opening {
+  readonly openingId: string | undefined;
+  readonly onSaved: ((revision: number) => void) | undefined;
+}
+
 interface Opened {
+  /** Remember even a cancelled list, so an older reopen of the same tab cannot bring it back. */
+  lastRead: { readonly order: number; readonly tab: CadPlacedOn } | null;
   saved: Saved | null;
   openingId: string | undefined;
   thumbnail: Effect.Effect<string | null> | null;
@@ -305,8 +322,12 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const scope = yield* Effect.scope;
-  /** Held for a whole open or sync, so that only one at a time decides what is loaded. */
+  /** Serializes publication with local redraws and cancellation, never a read from Onshape. */
   const threadLock = yield* KeyedLock.make<ThreadId>();
+  /** Only a second Sync waits for the first, so it can check `seen` again. */
+  const syncing = yield* KeyedLock.make<ThreadId>();
+  const opening = new Map<ThreadId, Opening>();
+  let readNumber = 0;
   /** Two threads that need the same source keep it one after the other. */
   const sourceLock = yield* KeyedLock.make<string>();
   const readLock = yield* KeyedLock.make<ThreadId>();
@@ -357,6 +378,7 @@ const make = Effect.gen(function* () {
       if (known) return known;
       const saved = yield* restore(threadId);
       const opened: Opened = {
+        lastRead: null,
         saved,
         openingId: undefined,
         thumbnail: null,
@@ -583,6 +605,70 @@ const make = Effect.gen(function* () {
       if (opened.saved !== null) opened.saved = { ...opened.saved, ...next };
     }).pipe(Effect.andThen(announce(threadId)));
 
+  /** The pieces keep their paths and transforms, including the ones placed by hand. */
+  const withPlaced = (pieces: CadAssembly["pieces"], extra: ExtraPieces, offset: number) => [
+    ...pieces,
+    ...extra.pieces.map((piece) => ({
+      ...piece,
+      shape: piece.shape && { ...piece.shape, source: offset + piece.shape.source },
+    })),
+  ];
+
+  const drawDraft: CadAssemblies["Service"]["drawDraft"] = Effect.fn("CadAssemblies.drawDraft")(
+    function* ({ threadId, tab, baseModelId, modelId, partIds }) {
+      const opened = yield* find(threadId);
+      const { saved, extra } = opened;
+      if (
+        !saved?.robot ||
+        opened.isLoading ||
+        saved.robot.modelId !== baseModelId ||
+        saved.robot.revision !== saved.revision ||
+        saved.robot.isUnconfirmed ||
+        isMissingShapes(saved) ||
+        saved.isDrawingBroken ||
+        // After a restart the shape of a placed part can still be on its way.
+        saved.robot.placed.some(
+          ({ placedId }) => !extra.pieces.some(({ path }) => pieceId(path) === placedId),
+        ) ||
+        saved.assembly.ref.documentId !== tab.documentId ||
+        saved.assembly.ref.workspaceId !== tab.workspaceId ||
+        saved.assembly.ref.microversionId !== tab.microversionId
+      )
+        return null;
+      const { sources, pieces } = saved.assembly;
+      const source = sources.findIndex(
+        (one) =>
+          one.documentId === tab.documentId &&
+          one.elementId === tab.elementId &&
+          one.microversionId === tab.microversionId &&
+          one.versionId === null &&
+          one.configuration === "default",
+      );
+      if (source === -1) return null;
+      const shapes = [...saved.shapes.map((s) => s.modelId), ...extra.shapes];
+      let changed = false;
+      const shown = pieces.map((piece) => {
+        if (piece.shape?.source !== source || piece.state !== "shown") return piece;
+        const partId = partIds.get(piece.shape.partId);
+        if (!partId) return piece;
+        changed = true;
+        return { ...piece, shape: { source: shapes.length, partId } };
+      });
+      if (!changed) return null;
+      const answer = yield* models.saveAssembly({
+        threadId,
+        draftOf: saved.robot,
+        pieces: withPlaced(shown, extra, sources.length),
+        shapes: [...shapes, modelId],
+        movable: [],
+        isWhole: true,
+        whenSaved: () => Effect.void,
+      });
+      return answer.modelId;
+    },
+    (effect, { threadId }) => threadLock.withLock(threadId, effect),
+  );
+
   /** One file of what is here now, unless that is on screen already. */
   const drawOnce = Effect.fn("CadAssemblies.drawOnce")(function* (
     threadId: ThreadId,
@@ -607,13 +693,7 @@ const make = Effect.gen(function* () {
     if (sameJson(opened.drawn, wanted)) return;
     yield* models.saveAssembly({
       threadId,
-      pieces: [
-        ...assembly.pieces,
-        ...pieces.map((piece) => ({
-          ...piece,
-          shape: piece.shape && { ...piece.shape, source: own.length + piece.shape.source },
-        })),
-      ],
+      pieces: withPlaced(assembly.pieces, drawnExtra, own.length),
       shapes: [...own, ...extra],
       isWhole,
       isUnconfirmed,
@@ -805,19 +885,23 @@ const make = Effect.gen(function* () {
 
   const start = Effect.fn("CadAssemblies.start")(function* (
     input: CadOpenAssemblyInput,
-    onSaved?: (revision: number) => void,
+    request?: Opening,
   ) {
     const tab = Option.getOrNull(PartStudioReads.parseTabUrl(input.url));
     if (tab === null) return yield* refuse("not-an-assembly");
+    const order = ++readNumber;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const read = yield* readAssembly({ bridge, tab, accountId });
-    // Whoever cancels now gets the whole of it, or it would be open after a restart only.
-    yield* Effect.uninterruptible(
-      replaceWith(input, accountId, read).pipe(Effect.map((revision) => onSaved?.(revision))),
+    // Save and tell the caller together even if cancellation crosses the reply.
+    yield* threadLock.withLock(
+      input.threadId,
+      Effect.uninterruptible(replaceWith(input, request, order, accountId, read)),
     );
   });
   const replaceWith = Effect.fnUntraced(function* (
     { threadId, url, openingId }: CadOpenAssemblyInput,
+    request: Opening | undefined,
+    order: number,
     accountId: OnshapeUserId,
     {
       assembly,
@@ -827,6 +911,14 @@ const make = Effect.gen(function* () {
     }: Effect.Success<ReturnType<typeof readAssembly>>,
   ) {
     const opened = yield* find(threadId);
+    const tab = placeOf(assembly);
+    const { saved: current, lastRead } = opened;
+    const sameTab = current !== null && sameJson(placeOf(current.assembly), tab);
+    const stale = lastRead !== null && order < lastRead.order && sameJson(lastRead.tab, tab);
+    if (request) {
+      // A newer Sync of the old tab must not prevent opening a different tab.
+      if (opening.get(threadId) !== request || stale) return yield* refuse("no-assembly");
+    } else if (!sameTab || stale) return;
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
     const among = surroundings && (yield* hashOf(surroundings));
 
@@ -835,8 +927,7 @@ const make = Effect.gen(function* () {
     // Only after a whole robot. One that has shown nothing yet is cancelled by its revision, and one that
     // lacks shapes must be told from the next reading, which can lack others.
     const isUnchanged = before?.robot?.isWhole === true && sameJson(before.assembly, assembly);
-    const isSamePlace = before !== null && sameJson(placeOf(before.assembly), placeOf(assembly));
-    const robot = isSamePlace ? before.robot : null;
+    const robot = sameTab ? (before?.robot ?? null) : null;
     const now = yield* Clock.currentTimeMillis;
     const saved: Saved = {
       formatVersion: 1,
@@ -855,10 +946,11 @@ const make = Effect.gen(function* () {
     yield* save(saved);
     const next = Object.assign(opened, {
       saved,
+      lastRead: { order, tab },
       openingId,
       thumbnail: robot === null ? yield* thumbnailFor(accountId, assembly.ref) : null,
       isLoading: true,
-      extra: isSamePlace ? opened.extra : NO_EXTRA,
+      extra: sameTab ? opened.extra : NO_EXTRA,
     });
     opened.loading = yield* load(threadId, accountId, next, { tabVersions, among }).pipe(
       Effect.ensuring(
@@ -872,28 +964,41 @@ const make = Effect.gen(function* () {
       Effect.forkIn(scope),
     );
     yield* announce(threadId);
-    return saved.revision;
+    request?.onSaved?.(saved.revision);
   });
 
-  const open: CadAssemblies["Service"]["open"] = (input, onSaved) =>
-    threadLock.withLock(input.threadId, start(input, onSaved));
+  const open: CadAssemblies["Service"]["open"] = (input, onSaved) => {
+    const { threadId, openingId } = input;
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const request = { openingId, onSaved };
+        opening.set(threadId, request);
+        return request;
+      }),
+      (request) => start(input, request),
+      (request) =>
+        Effect.sync(() => {
+          if (opening.get(threadId) === request) opening.delete(threadId);
+        }),
+    );
+  };
 
   const sync: CadAssemblies["Service"]["sync"] = ({ threadId, seen }) =>
     find(threadId).pipe(
       Effect.flatMap(({ saved }) => {
         if (saved === null) return Effect.fail(refuse("no-assembly"));
-        // Looked at under the lock, so whoever read it meanwhile is through.
-        return seen !== undefined && seen !== saved.revision
-          ? Effect.void
-          : start({ threadId, url: saved.url });
+        if (seen !== undefined && seen !== saved.revision) return Effect.void;
+        return start({ threadId, url: saved.url });
       }),
-      (effect) => threadLock.withLock(threadId, effect),
+      (effect) => syncing.withLock(threadId, effect),
     );
 
   const cancel: CadAssemblies["Service"]["cancel"] = Effect.fn("CadAssemblies.cancel")(
     function* (input) {
       const { threadId } = input;
       const opened = yield* find(threadId);
+      if ("openingId" in input && opening.get(threadId)?.openingId === input.openingId)
+        opening.delete(threadId);
       // Another one can have been opened since the click, or the last shape have come.
       if (opened.saved?.robot !== null) return;
       if (
@@ -1039,10 +1144,11 @@ const make = Effect.gen(function* () {
   );
 
   const readModel: CadAssemblies["Service"]["readModel"] = Effect.fn("CadAssemblies.readModel")(
-    function* ({ threadId }) {
+    function* ({ threadId, draftModelId }) {
       const opened = yield* find(threadId);
       // The store can still have the file of the assembly before this one.
       if (!opened.saved?.robot) return yield* refuse("no-model");
+      if (draftModelId !== undefined) return yield* models.readAssembly({ threadId, draftModelId });
       return yield* models.readAssembly({ threadId }).pipe(
         Effect.filterOrFail(
           ({ modelId }) => modelId === opened.saved?.robot?.modelId,
@@ -1091,6 +1197,7 @@ const make = Effect.gen(function* () {
     learnTabVersions,
     studioFor,
     drawWith,
+    drawDraft,
     shapeOf,
     loadShape,
     expectShape,

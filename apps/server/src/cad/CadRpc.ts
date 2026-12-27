@@ -50,6 +50,7 @@ export const layer = Layer.mergeAll(
   CadMirrorRpcGroup.toLayer(
     Effect.gen(function* () {
       const mirror = yield* CadMirror.CadMirror;
+      const batches = yield* CadBatches.CadBatches;
       const together = yield* CadPartAndRobot.CadPartAndRobot;
       const placed = yield* CadPlacedParts.CadPlacedParts;
       return CadMirrorRpcGroup.of({
@@ -63,7 +64,7 @@ export const layer = Layer.mergeAll(
                 ),
           ),
         [CAD_WS_METHODS.startPart]: (input) => Effect.asVoid(mirror.startPart(input, "user")),
-        [CAD_WS_METHODS.sync]: (input) => together.syncPart(input),
+        [CAD_WS_METHODS.sync]: (input) => batches.sync(input),
         [CAD_WS_METHODS.readDraft]: (input) => mirror.readDraft(input),
         [CAD_WS_METHODS.updateDraft]: (input) => mirror.updateDraft(input, "user"),
         [CAD_WS_METHODS.readHistory]: (input) => mirror.readHistory(input),

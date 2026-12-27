@@ -183,6 +183,7 @@ const connect = Effect.fn("connect")(function* (
             Layer.succeed(CadModels.CadModels)({
               read: () => Effect.die("unused"),
               save: () => Effect.die("unused"),
+              keepPreview: () => Effect.die("unused"),
               lookBatch: () => Effect.die("unused"),
               dropBatch: () => Effect.void,
               dropSynced: () => Effect.void,
@@ -225,6 +226,7 @@ const connect = Effect.fn("connect")(function* (
       ),
       Layer.provide(
         Layer.succeed(CadBatches.CadBatches)({
+          sync: () => Effect.die("unused"),
           watchDraft: () => Stream.never,
           latest: () => Stream.sync(() => batch),
           setTarget: () => Effect.die("unused"),

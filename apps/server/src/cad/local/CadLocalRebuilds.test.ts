@@ -137,7 +137,10 @@ const startWorld = Effect.fn("startWorld")(function* (
   yield* fs.writeFileString(worker, PUPPET);
 
   /** What each thread's local model is, as its bytes. */
-  const saved = new Map<ThreadId, { readonly revision: number; readonly bytes: string }>();
+  const saved = new Map<
+    ThreadId,
+    { readonly revision: number; readonly modelId: string; readonly bytes: string }
+  >();
   const savedMilestones = new Map<
     ThreadId,
     { readonly milestoneId: CadMilestoneId; readonly modelId: string; readonly bytes: string }
@@ -153,6 +156,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   >();
   const milestoneSaves: Array<CadMilestoneId> = [];
   let beforeSave: Effect.Effect<void> = Effect.void;
+  let afterRead: Effect.Effect<void> = Effect.void;
   let beforeMilestone: Effect.Effect<void> = Effect.void;
   let afterMilestone: Effect.Effect<void> = Effect.void;
   let afterSave: Effect.Effect<void> = Effect.void;
@@ -195,6 +199,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         Layer.succeed(CadModels.CadModels)({
           read: () => Effect.fail(new CadRequestError({ reason: "no-model" })),
           save: () => Effect.die("A local rebuild is never saved as Onshape's."),
+          keepPreview: () => Effect.die("unused"),
           lookBatch: () => Effect.die("unused"),
           dropBatch: () => Effect.void,
           dropSynced: () => Effect.void,
@@ -212,6 +217,7 @@ const startWorld = Effect.fn("startWorld")(function* (
                 localRevision: saved.get(threadId)?.revision ?? null,
                 milestoneId: savedMilestones.get(threadId)?.milestoneId ?? null,
               })),
+              Effect.tap(() => afterRead),
             ),
           keptMilestone: (threadId, milestoneId, madeOf) =>
             Effect.sync(() => {
@@ -239,7 +245,11 @@ const startWorld = Effect.fn("startWorld")(function* (
                 const content = Buffer.from(bytes).toString("base64");
                 if (source._tag === "local") {
                   saidOfDraft.set(threadId, keep?.result);
-                  saved.set(threadId, { revision: source.draftRevision, bytes: content });
+                  saved.set(threadId, {
+                    revision: source.draftRevision,
+                    modelId: source.modelId,
+                    bytes: content,
+                  });
                 } else {
                   const { milestoneId, modelId } = source;
                   const shape = { milestoneId, modelId, bytes: content };
@@ -330,6 +340,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** Whether the stored shape is of another Part Studio than the copy. */
     onshapeIsOfAnother: (isOther: boolean) => {
       synced = isOther ? "other" : "same";
+    },
+    afterShapesRead: (effect: Effect.Effect<void>) => {
+      afterRead = effect;
     },
     /** Runs after each model is stored. */
     afterSave: (effect: Effect.Effect<void>) => {
@@ -523,7 +536,20 @@ it.live("W3 S1 a part that is not built here as a whole is shown part by part", 
       yield* world.onshapeHas(other);
       const as = world.saved.get(other)!.bytes;
       yield* world.edit(mine, [thickness("20 mm")]);
-      const result = yield* world.rebuild();
+      // Send must not wait for a part-by-part drawing once the base is known to be unusable.
+      const saving = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      world.afterSave(Effect.andThen(Deferred.succeed(saving, undefined), Deferred.await(release)));
+      const drawing = yield* Effect.forkScoped(world.rebuild());
+      yield* Deferred.await(saving);
+      const { answer, compare } = yield* sendNow(world);
+      yield* answer;
+      assert.deepEqual(yield* compare().pipe(Effect.timeout("5 seconds")), {
+        _tag: "not-compared",
+        reason: "not-built-here",
+      });
+      yield* Deferred.succeed(release, undefined);
+      const result = yield* Fiber.join(drawing);
       assert.isTrue(isResult(result));
       // It never passes for all of it: whoever needs a shape to rely on finds none.
       assert.isNull(result.modelId);
@@ -1813,7 +1839,12 @@ const sendNow = Effect.fn("sendNow")(function* (
     fs.writeFile(file, Buffer.from(world.saved.get(mine)!.bytes, "base64")),
   );
   const ids = readIds(world.saved.get(mine)?.bytes);
-  const sent = { threadId: mine, base: draft.manifest!.source, draft };
+  const { revision, workingFeatures, operations, variableChanges } = draft;
+  const sent = {
+    threadId: mine,
+    base: draft.manifest!.source,
+    draft: { revision, workingFeatures, operations, variableChanges },
+  };
   const compare = (partIds = ids, isOnNewerMain = false) =>
     world.rebuilds.compareSent({
       ...sent,
@@ -1833,6 +1864,47 @@ const readIds = (model: string | undefined) => {
   );
   return header.parts.map(({ partId }) => partId);
 };
+
+it.live("S1 reuses a complete preview and still compares the actual branch file", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const builds = path.join(world.stateDir, "userdata", "cad", "local-builds");
+      yield* world.rebuild();
+      const original = world.saved.get(mine)!.bytes;
+      yield* world.edit(mine, [thickness("20 mm")]);
+      // Hold the live preview after writing its file until Send asks for the shapes.
+      const saved = yield* Deferred.make<void>();
+      const reading = yield* Deferred.make<void>();
+      world.afterSave(Effect.andThen(Deferred.succeed(saved, undefined), Deferred.await(reading)));
+      const building = yield* Effect.forkScoped(world.rebuild());
+      yield* Deferred.await(saved);
+      const preview = world.saved.get(mine)!;
+      const { answer, file, compare } = yield* sendNow(world);
+      // Store the preview where CadModels publishes it, separate from Onshape's reply.
+      const local = path.join(path.dirname(file), preview.modelId + ".cadm");
+      yield* answer;
+      yield* fs.copyFile(file, local);
+      world.afterShapesRead(Effect.asVoid(Deferred.succeed(reading, undefined)));
+      assert.deepEqual(yield* compare(), { _tag: "same" });
+      assert.strictEqual((yield* Fiber.join(building)).modelId, preview.modelId);
+      yield* fs.writeFile(file, Buffer.from(original, "base64"));
+      assert.strictEqual((yield* compare())._tag, "differs");
+      const builtAgain = () =>
+        fs
+          .readDirectory(builds)
+          .pipe(Effect.map((files) => files.some((f) => f.endsWith(".sent"))));
+      assert.isFalse(yield* builtAgain(), "no second draft was built for the comparison");
+
+      // Even a valid file is unusable if its contents no longer match its id.
+      yield* fs.copyFile(file, local);
+      assert.strictEqual((yield* compare())._tag, "differs");
+      assert.isTrue(yield* builtAgain(), "rebuild when the stored preview cannot be trusted");
+    }),
+  ),
+);
 
 it.live("S1 S3 what was sent is compared, whatever became of the draft since", () =>
   run(

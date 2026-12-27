@@ -19,6 +19,7 @@ import {
   CadPlacedId,
   CadPlacedPart,
   type CadSetTargetInput,
+  type CadSyncInput,
   type CadUpdateDraftResult,
   CadVariableStudio,
   type CadBatchState,
@@ -150,6 +151,8 @@ import { listParts } from "../readGeometry.ts";
 export class CadBatches extends Context.Service<
   CadBatches,
   {
+    /** A user sync must check past sends before accepting new feature ids into the base. */
+    readonly sync: (input: CadSyncInput) => Effect.Effect<void, CadError>;
     /**
      * Says where a part goes that was never merged, or changes that. Refused while a batch is open, and
      * for good once one has landed.
@@ -462,6 +465,29 @@ const partOf = (saved: SavedBatch): Tab => ({
   plan: saved.batch.plan,
   featureIds: saved.batch.featureIds,
 });
+
+/** The selected plan only names the other tabs and counts their changes. A restored copy
+ * can have the same revision and counts but different edits on one of those tabs. */
+const samePreviewInputs = (saved: SavedBatch, next: SavedBatch) => {
+  const sameTab = (a: Tab, b: Tab) =>
+    a.historySince === b.historySince &&
+    a.isRolledToEnd === b.isRolledToEnd &&
+    sameJson(a.plan, b.plan) &&
+    sameJson(a.baseFeatures, b.baseFeatures) &&
+    sameJson(a.workingFeatures, b.workingFeatures) &&
+    sameJson(a.unseenReferences, b.unseenReferences) &&
+    sameJson(a.earlierFeatureIds ?? [], b.earlierFeatureIds ?? []);
+  const before = saved.siblings ?? [];
+  const after = next.siblings ?? [];
+  return (
+    saved.accountId === next.accountId &&
+    saved.apiVersion === next.apiVersion &&
+    before.length === after.length &&
+    sameTab(partOf(saved), partOf(next)) &&
+    before.every((tab, index) => sameTab(tab, after[index]!)) &&
+    sameJson(saved.tables?.base, next.tables?.base)
+  );
+};
 
 /** Exchange just the tab-local fields. Exchanging twice restores the selected tab. */
 const atTab = (saved: SavedBatch, index: number): SavedBatch => {
@@ -2160,7 +2186,7 @@ const make = Effect.gen(function* () {
     const check = yield* rebuilds.compareSent({
       threadId,
       base: source,
-      draft: { workingFeatures, operations, variableChanges },
+      draft: { revision: batch.plan.draftRevision, workingFeatures, operations, variableChanges },
       isOnNewerMain,
       onshape,
     });
@@ -4280,7 +4306,7 @@ const make = Effect.gen(function* () {
       baseFeatures: now.baseFeatures,
       workingFeatures: now.workingFeatures,
       ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
-      historySince: now.historySince,
+      historySince: now.placementSince ?? now.historySince,
       start: null,
       ...(base.length > 0 && { tables: { base, start: null, isSent: false, checked: [] } }),
       ...(now.manifest.unseenReferences && { unseenReferences: now.manifest.unseenReferences }),
@@ -4380,6 +4406,10 @@ const make = Effect.gen(function* () {
   // thread's batch ref, whose contents are what Merge, Discard and the Send card can see.
   const previews = yield* KeyedLock.make<OnshapeDocumentId>();
   const lastUse = new Map<OnshapeDocumentId, number>();
+  const forgetPreview = (file: string) =>
+    fs
+      .remove(recordsOf(file), { force: true })
+      .pipe(Effect.andThen(fs.remove(file, { force: true })));
   const readPreview = Effect.fn("CadBatches.readPreview")(function* (
     documentId: OnshapeDocumentId,
     file = previewFile(documentId),
@@ -4393,6 +4423,13 @@ const make = Effect.gen(function* () {
       saved.mergeSentAt !== null
     )
       return yield* requestError("storage-failed");
+    // Send writes its own durable record first. A crash between that and removing this one
+    // must never let the cleanup pass delete the branch now owned by Send.
+    const sent = yield* load(fileOf(saved.previewThread));
+    if (sent?.batch.batchId === saved.batch.batchId) {
+      yield* forgetPreview(file).pipe(Effect.catch(storageFailed));
+      return null;
+    }
     return jobFor(
       saved.previewThread,
       yield* SubscriptionRef.make<SavedBatch | null>(saved),
@@ -4456,10 +4493,7 @@ const make = Effect.gen(function* () {
     // An edit we cannot attribute to Weaver ends automatic cleanup. Preserve the evidence,
     // but do not keep asking Onshape about a workspace someone else is using.
     if (keep) yield* movePreview(job, "unverified");
-    else {
-      yield* fs.remove(recordsOf(job.file), { force: true });
-      yield* fs.remove(job.file, { force: true });
-    }
+    else yield* forgetPreview(job.file);
     if (job.file === previewFile(batch.plan.source.documentId))
       lastUse.delete(batch.plan.source.documentId);
   });
@@ -4557,8 +4591,10 @@ const make = Effect.gen(function* () {
     if (old) {
       if (
         old.threadId === threadId &&
-        old.saved.accountId === part.accountId &&
-        sameJson(old.saved.batch.plan, part.batch.plan) &&
+        samePreviewInputs(
+          old.saved,
+          withEarlierTabs(part, yield* SubscriptionRef.get(yield* open(threadId))),
+        ) &&
         old.saved.checked?.modelId
       ) {
         lastUse.set(documentId, yield* Clock.currentTimeMillis);
@@ -4641,6 +4677,56 @@ const make = Effect.gen(function* () {
         return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable))));
       }),
     );
+
+  /** Called only after the click passed the ordinary Send guards. Ownership changes under the
+   * same document lock as cleanup. Merge still checks both versions again just before writing. */
+  const takePreview = Effect.fn("CadBatches.takePreview")(function* (
+    threadId: ThreadId,
+    ref: Ref,
+    next: SavedBatch,
+  ) {
+    const { plan } = next.batch;
+    const { documentId } = plan.source;
+    const job = yield* readPreview(documentId).pipe(Effect.orElseSucceed(() => null));
+    if (!job || job.threadId !== threadId) return null;
+    const { previewThread: _, ...saved } = job.saved;
+    const { batch, checked } = saved;
+    const { branchWorkspaceId, batchId } = batch;
+    if (
+      !checked?.modelId ||
+      !branchWorkspaceId ||
+      batch.state._tag !== "ready-to-merge" ||
+      !isOfThisApp(saved) ||
+      !samePreviewInputs(saved, next) ||
+      !isAllProven(saved) ||
+      batch.checkedAgainst !== plan.source.microversionId
+    )
+      return null;
+    const version = (id: OnshapeWorkspaceId) =>
+      job.onshape.microversion(id).pipe(Effect.orElseSucceed(() => null));
+    if (
+      (yield* version(branchWorkspaceId)) !== checked.microversionId ||
+      (yield* version(job.mainId)) !== batch.checkedAgainst
+    )
+      return null;
+    const draft = yield* mirror.readDraft({ threadId });
+    if (draft.revision !== plan.draftRevision || draft.workingFilesProblem !== null)
+      return yield* requestError("draft-changed");
+    if (!(yield* models.keepPreview({ threadId, batchId, modelId: checked.modelId }))) return null;
+    const sent: SavedBatch = {
+      ...next,
+      ...saved,
+      batch: { ...batch, createdAt: next.batch.createdAt },
+    };
+    const answer = yield* startWork(
+      jobFor(threadId, ref, sent),
+      sent,
+      noteNewIds(threadId, sent).pipe(Effect.andThen(mergeAsAgreed({ threadId, batchId }))),
+    );
+    lastUse.delete(documentId);
+    yield* forgetPreview(job.file).pipe(logOnly("Could not remove the preview record after Send"));
+    return answer;
+  });
 
   const apply = Effect.fn("CadBatches.apply")(
     function* ({
@@ -4798,6 +4884,14 @@ const make = Effect.gen(function* () {
           },
         }),
       };
+      if (!next.places && !next.looks && lastUse.has(source.documentId)) {
+        // Never queue the user's click behind a rebuild or cleanup, even one in another chat.
+        const taken = yield* previews.tryWithLock(
+          source.documentId,
+          takePreview(threadId, ref, next),
+        );
+        if (Option.isSome(taken) && taken.value) return taken.value;
+      }
       return yield* startApply(jobFor(threadId, ref, next), next);
     },
     (effect, { threadId }) => actions.withLock(threadId, effect),
@@ -5261,7 +5355,34 @@ const make = Effect.gen(function* () {
   const discard: CadBatches["Service"]["discard"] = (input) =>
     actions.withLock(input.threadId, discardNow(input));
 
+  const sync = Effect.fn("CadBatches.sync")(
+    function* (input: CadSyncInput) {
+      const ref = yield* open(input.threadId);
+      const previous = yield* SubscriptionRef.get(ref);
+      if (!previous) return yield* together.syncPart(input);
+      return yield* together.syncPart({
+        ...input,
+        alreadyAdded: (source, baseFeatures, operations, main) => {
+          const tab = previousTab(previous, source);
+          if (!tab) return false;
+          const earlierFeatureIds = partFeatureIds(tab);
+          return (
+            earlierFeatureIds.length > 0 &&
+            addedBefore(
+              { earlierFeatureIds, baseFeatures, ...(tab.madeFor && { madeFor: tab.madeFor }) },
+              operations,
+              main,
+            ).length > 0
+          );
+        },
+      });
+    },
+    (effect, input) =>
+      input.keep ? actions.withLock(input.threadId, effect) : together.syncPart(input),
+  );
+
   return CadBatches.of({
+    sync,
     watchDraft,
     setTarget,
     apply,

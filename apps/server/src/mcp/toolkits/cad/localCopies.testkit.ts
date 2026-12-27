@@ -112,6 +112,7 @@ export const importParts = Effect.fn("importParts")(function* (
               byteLength: 1,
             }),
           dropSynced: () => Effect.void,
+          keepPreview: () => Effect.die("unused"),
           lookBatch: () => Effect.die("unused"),
           dropBatch: () => Effect.void,
           saveLocal: () => Effect.succeed(true),
@@ -192,12 +193,19 @@ export const importParts = Effect.fn("importParts")(function* (
       tables = changed;
       return real.sync({ threadId });
     },
-    /** Onshape has other features now, such as after a merge, and the user syncs, which drops the draft's edits. */
-    syncFeatures: Effect.fn("syncFeatures")(function* (threadId: ThreadId, features: unknown) {
+    /** Onshape has other features now, such as after a merge, and the user syncs. */
+    syncFeatures: Effect.fn("syncFeatures")(function* (
+      threadId: ThreadId,
+      features: unknown,
+      edits: "keep" | "discard" = "discard",
+    ) {
       version += 100;
       lists[[...parts.keys()].indexOf(threadId)] = features;
       const { revision } = yield* real.readDraft({ threadId });
-      yield* real.sync({ threadId, discardRevision: revision });
+      yield* real.sync({
+        threadId,
+        ...(edits === "keep" ? { keep: { revision } } : { discardRevision: revision }),
+      });
     }),
     /** Adds every feature as the user, for a draft whose base has none of them. */
     drawAsUser: (threadId: ThreadId, features: unknown) => {

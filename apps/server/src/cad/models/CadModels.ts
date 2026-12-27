@@ -83,6 +83,10 @@ interface OnshapeShape {
 export class CadModels extends Context.Service<
   CadModels,
   {
+    /** Moves the checked shape into the Send slot, so a later preview cannot replace it. */
+    readonly keepPreview: (
+      input: CadBatchInput & { readonly modelId: string },
+    ) => Effect.Effect<boolean>;
     readonly read: (input: CadReadModelInput) => Effect.Effect<CadModelFile, CadLocalError>;
     /**
      * Builds a model from Onshape's answers, unparsed and both at the same level of detail. A thread
@@ -247,12 +251,14 @@ export class CadShapes extends Context.Service<
       readonly isWhole: boolean;
       /** With nothing to draw, the last one stays, and nothing is saved. */
       readonly isUnconfirmed?: boolean;
+      /** With a draft tab substituted. Never replaces the assembly of the last sync. */
+      readonly draftOf?: { readonly modelId: string; readonly missing: ReadonlyArray<string> };
       /** Runs in the same step as the change, which nothing can cut in two. */
       readonly whenSaved: (answer: RobotAnswer) => Effect.Effect<void>;
     }) => Effect.Effect<RobotAnswer, CadLocalError>;
     /** The last one put together. Fails with `no-model` when there is none. */
     readonly readAssembly: (
-      input: CadThreadInput,
+      input: CadThreadInput & { readonly draftModelId?: string },
     ) => Effect.Effect<CadAssemblyModelFile, CadLocalError>;
     readonly dropAssembly: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
   }
@@ -316,6 +322,7 @@ const ThreadModels = Schema.Struct({
       Schema.Struct({
         modelId: Schema.NullOr(savedModel.modelId),
         shapes: Schema.Array(savedModel.modelId),
+        draftModelId: Schema.optionalKey(savedModel.modelId),
       }),
     ),
   ),
@@ -378,6 +385,7 @@ const modelsOf = ({
     (model) => model?.modelId ?? [],
   ),
   ...(assembly?.modelId ? [assembly.modelId] : []),
+  ...(assembly?.draftModelId ? [assembly.draftModelId] : []),
   ...(assembly?.shapes ?? []),
   ...(pinned ?? []),
 ];
@@ -734,6 +742,22 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const keepPreview: CadModels["Service"]["keepPreview"] = Effect.fn("CadModels.keepPreview")(
+    function* ({ threadId, batchId, modelId }) {
+      const { preview } = yield* readThreadModels(yield* threadPath(threadId));
+      if (
+        preview?.batchId !== batchId ||
+        preview.modelId !== modelId ||
+        !(yield* fs.exists(modelPath(modelId)))
+      )
+        return false;
+      yield* update(threadId, (models) => ({ ...models, batch: preview, preview: null }));
+      return true;
+    },
+    files.withPermit,
+    Effect.orElseSucceed(() => false),
+  );
+
   const lookBatch: CadModels["Service"]["lookBatch"] = Effect.fn("CadModels.lookBatch")(
     function* ({ threadId, batchId, looks }) {
       const recordPath = yield* threadPath(threadId);
@@ -1010,7 +1034,10 @@ const make = Effect.gen(function* () {
       const { modelId: last = null, shapes = [] } = models.assembly ?? {};
       return shapes.includes(modelId)
         ? models
-        : { ...models, assembly: { modelId: last, shapes: [...shapes, modelId] } };
+        : {
+            ...models,
+            assembly: { ...models.assembly, modelId: last, shapes: [...shapes, modelId] },
+          };
     }).pipe(Effect.andThen(Effect.sync(() => assemblyOf(threadId).asked.set(modelId, ++lastTurn))));
 
   const saveShape: CadShapes["Service"]["saveShape"] = Effect.fn("CadShapes.saveShape")(
@@ -1060,7 +1087,7 @@ const make = Effect.gen(function* () {
   );
 
   const saveAssembly: CadShapes["Service"]["saveAssembly"] = Effect.fn("CadShapes.saveAssembly")(
-    function* ({ threadId, pieces, shapes, movable, isWhole, isUnconfirmed, whenSaved }) {
+    function* ({ threadId, pieces, shapes, movable, isWhole, isUnconfirmed, draftOf, whenSaved }) {
       const startedAt = ++lastTurn;
       // An older save may end during this one, and drop them. They become this thread's only with the result.
       const given = [...shapes];
@@ -1079,6 +1106,9 @@ const make = Effect.gen(function* () {
       const printed = yield* runWorker(["robot", request!, output!]);
       if (printed === null) return yield* new CadRequestError({ reason: "no-model" });
       const answer = yield* decodeRobotAnswer(printed);
+      // A rejected replacement must not evict the previous drawing.
+      if (draftOf && answer.missing.some((id) => !draftOf.missing.includes(id)))
+        return { ...answer, modelId: null };
       const { modelId } = answer;
       if (modelId === null && isUnconfirmed) return answer;
       yield* Effect.gen(function* () {
@@ -1086,6 +1116,17 @@ const make = Effect.gen(function* () {
         if (Math.max(now.droppedAt, now.savedAt) > startedAt)
           return yield* new CadRequestError({ reason: "no-model" });
         if (modelId !== null) yield* publish(output!, modelPath(modelId));
+        if (draftOf !== undefined) {
+          if (modelId === null) return;
+          let kept = false;
+          yield* update(threadId, (models) => {
+            if (models.assembly?.modelId !== draftOf.modelId) return models;
+            kept = true;
+            return { ...models, assembly: { ...models.assembly, draftModelId: modelId } };
+          });
+          if (!kept) return yield* new CadRequestError({ reason: "no-model" });
+          return yield* whenSaved(answer);
+        }
         const needed = new Set(shapes.flatMap((shape) => shape ?? []));
         // Whoever asked may not have come to say so yet.
         for (const [shape, at] of now.asked) if (!isWhole || at > startedAt) needed.add(shape);
@@ -1106,10 +1147,13 @@ const make = Effect.gen(function* () {
   );
 
   const readAssembly: CadShapes["Service"]["readAssembly"] = Effect.fn("CadShapes.readAssembly")(
-    function* ({ threadId }) {
+    function* ({ threadId, draftModelId }) {
       const recordPath = yield* threadPath(threadId);
       const record = (yield* fs.exists(recordPath)) ? yield* readThreadModels(recordPath) : null;
-      const modelId = record?.assembly?.modelId;
+      const modelId =
+        draftModelId === undefined ? record?.assembly?.modelId : record?.assembly?.draftModelId;
+      if (draftModelId !== undefined && draftModelId !== modelId)
+        return yield* new CadRequestError({ reason: "no-model" });
       if (!modelId) return yield* new CadRequestError({ reason: "no-model" });
       return { ...(yield* locate(modelId)), source: { _tag: "assembly" as const } };
     },
@@ -1140,6 +1184,7 @@ const make = Effect.gen(function* () {
     CadModels.of({
       read,
       save,
+      keepPreview,
       lookBatch,
       saveLocal,
       dropLocal,

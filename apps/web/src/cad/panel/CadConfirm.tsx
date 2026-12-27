@@ -21,6 +21,7 @@ export function CadConfirm(props: {
   readonly description: string;
   /** What the user must know before answering. Read out with the description when this opens. */
   readonly warnings?: ReadonlyArray<ReactNode>;
+  readonly alternative?: { readonly label: string; readonly onClick: () => void };
   readonly confirmLabel: string;
   readonly confirmIcon?: LucideIcon;
   readonly variant: "default" | "destructive";
@@ -49,6 +50,14 @@ export function CadConfirm(props: {
           <AlertDialogClose ref={cancel} render={<Button variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
+          {props.alternative ? (
+            <AlertDialogClose
+              render={<Button variant="outline" />}
+              onClick={props.alternative.onClick}
+            >
+              {props.alternative.label}
+            </AlertDialogClose>
+          ) : null}
           <Button
             variant={props.variant}
             onClick={() => {

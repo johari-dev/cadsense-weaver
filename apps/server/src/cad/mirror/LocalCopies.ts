@@ -34,6 +34,7 @@ import * as ServerConfig from "../../config.ts";
 import { isEdited } from "../batch/sameFeatureJson.ts";
 import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
 import { contentIdOf, regainIds, sameJson, workingListProblem } from "./featureList.ts";
+import type { Edits } from "./rebaseExternal.ts";
 
 const noneYet = Effect.succeed([]);
 
@@ -91,6 +92,7 @@ const StoredTab = Schema.Struct({
   faceMakersKnown: Schema.Boolean,
   /** Newest first. Each version's edits are in `versions`, under their `fileId` or earlier `contentId`. */
   history: Schema.Array(StoredVersion),
+  placementSince: CadDraft.fields.placementSince,
   /** Oldest first. Not only those in the draft: the user can bring back what was taken out. */
   requests: Schema.Array(Request).pipe(Schema.withDecodingDefault(noneYet)),
   /** Where the user went back to, while nobody has edited the draft since. */
@@ -170,6 +172,7 @@ export interface OpenCopy extends Pick<
   | "tablesRead"
   | "faceMakersKnown"
   | "history"
+  | "placementSince"
   | "requests"
   | "wentBack"
   | "document"
@@ -865,7 +868,10 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       ...about
     }: About & {
       author: CadDraftAuthor;
-      history: "continue" | "start over";
+      history:
+        | "continue"
+        | "start over"
+        | { versions: StoredCopy["history"]; document: Document | undefined };
       selecting?: StoredTab | null;
       discardDocument?: boolean;
     },
@@ -875,7 +881,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       previous !== null || (yield* fs.exists(paths.stored).pipe(Effect.catch(storageFailed)));
     const revision =
       previous !== null
-        ? previous.revision + 1
+        ? previous.revision + 1 + (typeof history === "string" ? 0 : history.versions.length)
         : replacing
           ? // Unreadable, so its revision is unknown. Seconds since 1970 are past any count of edits.
             Math.floor((yield* Clock.currentTimeMillis) / 1000)
@@ -886,7 +892,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     const known =
       previous === null
         ? []
-        : place !== null && history === "start over" && sameJson(place, placeOf(previous.manifest))
+        : place !== null && history !== "continue" && sameJson(place, placeOf(previous.manifest))
           ? landedAt(previous, place)
           : previous.requests;
     let document =
@@ -906,7 +912,16 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         redo: document.redo.filter(keep),
       };
     }
+    if (typeof history !== "string") document = history.document;
+    const placementSince =
+      selecting !== undefined
+        ? selecting?.placementSince
+        : history === "start over"
+          ? undefined
+          : (previous?.placementSince ??
+            (history === "continue" ? undefined : previous?.history.at(-1)?.revision));
     const copy: StoredCopy = {
+      ...(placementSince !== undefined && { placementSince }),
       ...(document && { document }),
       manifest: next.manifest,
       baseFeatures: next.baseFeatures,
@@ -922,7 +937,9 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
           ? (selecting?.history ?? [])
           : history === "continue"
             ? (previous?.history ?? [])
-            : [],
+            : history === "start over"
+              ? []
+              : history.versions,
       // Work that was in the draft when it started over was not taken out by going back, but merged or
       // dropped, also if it had been taken out and brought back before.
       requests:
@@ -1066,6 +1083,82 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     return revision;
   }, Effect.uninterruptible);
 
+  /**
+   * Stage versions on the new base before saving the copy. Fresh revision numbers keep cached
+   * versions of the old base out of undo. Only save publishes the new history, in one step.
+   */
+  const rebaseHistory = Effect.fn("LocalCopies.rebaseHistory")(function* (
+    threadId: ThreadId,
+    previous: OpenCopy,
+    next: Edits & Pick<NextCopy, "baseFeatures">,
+    restart: boolean,
+    move: (edits: Edits) => Effect.Effect<Edits, CadRequestError>,
+  ) {
+    const history: Array<typeof StoredVersion.Type> = [];
+    const known = new Map<
+      string,
+      { contentId: string; fileId: string; changesVariables: boolean }
+    >();
+    const current = previous.history[0];
+    // Document steps can still refer to a file that has fallen out of the tab's own history.
+    const stage = Effect.fnUntraced(function* (id: string) {
+      const saved = known.get(id);
+      if (saved) return saved;
+      const old = yield* readVersion(threadId, id);
+      const edits =
+        current && id === versionFile(current)
+          ? next
+          : yield* move({
+              ...old,
+              workingFeatures: regainIds(previous.baseFeatures, old.features),
+            });
+      const { variableChanges, partLooks = [] } = edits;
+      const features = regainIds(next.baseFeatures, edits.workingFeatures);
+      const contentId = contentIdOf(next.baseFeatures, features, variableChanges, partLooks);
+      const text = versionText(features, variableChanges, partLooks);
+      const fileId = previous.document ? digest("tab " + text) : contentId;
+      const file = path.join(pathsOf(threadId).versions, `${fileId}.json`);
+      yield* writeAtomically(file, text).pipe(Effect.catch(storageFailed));
+      const moved = { contentId, fileId, changesVariables: variableChanges.length > 0 };
+      known.set(id, moved);
+      return moved;
+    });
+    // Keep a clean baseline for undo and the live draft with its request ids.
+    const versions = restart
+      ? previous.history.filter((_, i, all) => i === 0 || i === all.length - 1)
+      : previous.history;
+    for (const version of versions.toReversed()) {
+      const { changesVariables: _before, fileId: _old, ...summary } = version;
+      const moved = yield* stage(versionFile(version));
+      history.unshift({
+        ...summary,
+        revision: previous.revision + history.length + 1,
+        contentId: moved.contentId,
+        ...(previous.document && { fileId: moved.fileId }),
+        ...(moved.changesVariables && { changesVariables: true as const }),
+        ...stepsFrom(history[0], moved.contentId, history),
+      });
+    }
+    const remap = Effect.fnUntraced(function* (steps: readonly Step[]) {
+      const result: Step[] = [];
+      for (const step of steps) {
+        if (step.elementId !== previous.manifest?.source.elementId) result.push(step);
+        else if (!restart) {
+          const before = (yield* stage(step.before)).fileId;
+          const after = (yield* stage(step.after)).fileId;
+          if (before !== after) result.push({ ...step, before, after });
+        }
+      }
+      return result;
+    });
+    const document = previous.document && {
+      others: previous.document.others,
+      undo: yield* remap(previous.document.undo),
+      redo: yield* remap(previous.document.redo),
+    };
+    return { versions: history, document };
+  });
+
   /** Named by all that decides what is in it: a microversion is of the document, with every tab. */
   const sketchTextFile = (threadId: ThreadId, { elementId, microversionId }: SketchTextOf) =>
     path.join(
@@ -1110,6 +1203,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       ),
     open,
     readVersion,
+    rebaseHistory,
     step,
     saveSketchText,
     sketchTextPath,
