@@ -2208,9 +2208,15 @@ chapter("The next message after a change by hand", async () => {
     return checkMessage(page, 103, "edit");
   });
   await step("Dropping local edits restores the synced width", async (page) => {
-    await button("1 change").click();
-    await page.getByRole("button", { name: /Sync/ }).last().click();
-    await confirm("Drop changes and sync");
+    // Ordinary Sync keeps compatible edits. Exercise the explicit discard of this revision.
+    const threadId = await currentThread(page);
+    const draft = await ask(page, (client) => client["cad.readDraft"]({ threadId }));
+    check(
+      "Width before discard",
+      draft.variableChanges.map((v) => v.expression),
+      ["103 mm"],
+    );
+    await ask(page, (client) => client["cad.sync"]({ threadId, discardRevision: draft.revision }));
     await button(/^Send to Onshape/).waitFor({ state: "detached" });
     return checkMessage(page, 80, "new baseline");
   });
