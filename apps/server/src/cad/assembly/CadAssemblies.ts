@@ -252,7 +252,14 @@ class Reading extends Data.Class<{
   readonly source: CadShapeSource;
 }> {}
 
+interface Opening {
+  readonly openingId: string | undefined;
+  readonly onSaved: ((revision: number) => void) | undefined;
+}
+
 interface Opened {
+  /** Remember even a cancelled list, so an older reopen of the same tab cannot bring it back. */
+  lastRead: { readonly order: number; readonly tab: CadPlacedOn } | null;
   saved: Saved | null;
   openingId: string | undefined;
   thumbnail: Effect.Effect<string | null> | null;
@@ -305,8 +312,12 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const scope = yield* Effect.scope;
-  /** Held for a whole open or sync, so that only one at a time decides what is loaded. */
+  /** Serializes publication with local redraws and cancellation, never a read from Onshape. */
   const threadLock = yield* KeyedLock.make<ThreadId>();
+  /** Only a second Sync waits for the first, so it can check `seen` again. */
+  const syncing = yield* KeyedLock.make<ThreadId>();
+  const opening = new Map<ThreadId, Opening>();
+  let readNumber = 0;
   /** Two threads that need the same source keep it one after the other. */
   const sourceLock = yield* KeyedLock.make<string>();
   const readLock = yield* KeyedLock.make<ThreadId>();
@@ -357,6 +368,7 @@ const make = Effect.gen(function* () {
       if (known) return known;
       const saved = yield* restore(threadId);
       const opened: Opened = {
+        lastRead: null,
         saved,
         openingId: undefined,
         thumbnail: null,
@@ -805,19 +817,23 @@ const make = Effect.gen(function* () {
 
   const start = Effect.fn("CadAssemblies.start")(function* (
     input: CadOpenAssemblyInput,
-    onSaved?: (revision: number) => void,
+    request?: Opening,
   ) {
     const tab = Option.getOrNull(PartStudioReads.parseTabUrl(input.url));
     if (tab === null) return yield* refuse("not-an-assembly");
+    const order = ++readNumber;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const read = yield* readAssembly({ bridge, tab, accountId });
-    // Whoever cancels now gets the whole of it, or it would be open after a restart only.
-    yield* Effect.uninterruptible(
-      replaceWith(input, accountId, read).pipe(Effect.map((revision) => onSaved?.(revision))),
+    // Save and tell the caller together even if cancellation crosses the reply.
+    yield* threadLock.withLock(
+      input.threadId,
+      Effect.uninterruptible(replaceWith(input, request, order, accountId, read)),
     );
   });
   const replaceWith = Effect.fnUntraced(function* (
     { threadId, url, openingId }: CadOpenAssemblyInput,
+    request: Opening | undefined,
+    order: number,
     accountId: OnshapeUserId,
     {
       assembly,
@@ -827,6 +843,14 @@ const make = Effect.gen(function* () {
     }: Effect.Success<ReturnType<typeof readAssembly>>,
   ) {
     const opened = yield* find(threadId);
+    const tab = placeOf(assembly);
+    const { saved: current, lastRead } = opened;
+    const sameTab = current !== null && sameJson(placeOf(current.assembly), tab);
+    const stale = lastRead !== null && order < lastRead.order && sameJson(lastRead.tab, tab);
+    if (request) {
+      // A newer Sync of the old tab must not prevent opening a different tab.
+      if (opening.get(threadId) !== request || stale) return yield* refuse("no-assembly");
+    } else if (!sameTab || stale) return;
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
     const among = surroundings && (yield* hashOf(surroundings));
 
@@ -835,8 +859,7 @@ const make = Effect.gen(function* () {
     // Only after a whole robot. One that has shown nothing yet is cancelled by its revision, and one that
     // lacks shapes must be told from the next reading, which can lack others.
     const isUnchanged = before?.robot?.isWhole === true && sameJson(before.assembly, assembly);
-    const isSamePlace = before !== null && sameJson(placeOf(before.assembly), placeOf(assembly));
-    const robot = isSamePlace ? before.robot : null;
+    const robot = sameTab ? (before?.robot ?? null) : null;
     const now = yield* Clock.currentTimeMillis;
     const saved: Saved = {
       formatVersion: 1,
@@ -855,10 +878,11 @@ const make = Effect.gen(function* () {
     yield* save(saved);
     const next = Object.assign(opened, {
       saved,
+      lastRead: { order, tab },
       openingId,
       thumbnail: robot === null ? yield* thumbnailFor(accountId, assembly.ref) : null,
       isLoading: true,
-      extra: isSamePlace ? opened.extra : NO_EXTRA,
+      extra: sameTab ? opened.extra : NO_EXTRA,
     });
     opened.loading = yield* load(threadId, accountId, next, { tabVersions, among }).pipe(
       Effect.ensuring(
@@ -872,28 +896,41 @@ const make = Effect.gen(function* () {
       Effect.forkIn(scope),
     );
     yield* announce(threadId);
-    return saved.revision;
+    request?.onSaved?.(saved.revision);
   });
 
-  const open: CadAssemblies["Service"]["open"] = (input, onSaved) =>
-    threadLock.withLock(input.threadId, start(input, onSaved));
+  const open: CadAssemblies["Service"]["open"] = (input, onSaved) => {
+    const { threadId, openingId } = input;
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const request = { openingId, onSaved };
+        opening.set(threadId, request);
+        return request;
+      }),
+      (request) => start(input, request),
+      (request) =>
+        Effect.sync(() => {
+          if (opening.get(threadId) === request) opening.delete(threadId);
+        }),
+    );
+  };
 
   const sync: CadAssemblies["Service"]["sync"] = ({ threadId, seen }) =>
     find(threadId).pipe(
       Effect.flatMap(({ saved }) => {
         if (saved === null) return Effect.fail(refuse("no-assembly"));
-        // Looked at under the lock, so whoever read it meanwhile is through.
-        return seen !== undefined && seen !== saved.revision
-          ? Effect.void
-          : start({ threadId, url: saved.url });
+        if (seen !== undefined && seen !== saved.revision) return Effect.void;
+        return start({ threadId, url: saved.url });
       }),
-      (effect) => threadLock.withLock(threadId, effect),
+      (effect) => syncing.withLock(threadId, effect),
     );
 
   const cancel: CadAssemblies["Service"]["cancel"] = Effect.fn("CadAssemblies.cancel")(
     function* (input) {
       const { threadId } = input;
       const opened = yield* find(threadId);
+      if ("openingId" in input && opening.get(threadId)?.openingId === input.openingId)
+        opening.delete(threadId);
       // Another one can have been opened since the click, or the last shape have come.
       if (opened.saved?.robot !== null) return;
       if (

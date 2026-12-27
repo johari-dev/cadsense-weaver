@@ -2057,6 +2057,150 @@ robotTest("D4 D5 D6 says what is in the file after a restart, and draws the newe
   }),
 );
 
+for (const syncFirst of [true, false]) {
+  robotTest(
+    `Q the newer Sync wins when it answers ${syncFirst ? "before" : "after"} a reopen`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        const assemblies = yield* world.start;
+        yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+        yield* settled(assemblies);
+        // Hold each tab list after the corresponding version has been read.
+        onshape.now = id("6");
+        const first = yield* hold(onshape, `/m/${onshape.now}/elements`);
+        const reopen = yield* Effect.forkChild(
+          Effect.result(assemblies.open({ threadId, url: linkTo(ROBOT) })),
+        );
+        yield* first.reached;
+        onshape.now = id("7");
+        const second = yield* hold(onshape, `/m/${onshape.now}/elements`);
+        const sync = yield* Effect.forkChild(assemblies.sync({ threadId }));
+        yield* second.reached;
+        if (syncFirst) {
+          yield* second.release;
+          yield* Fiber.join(sync);
+          yield* first.release;
+          yield* Fiber.join(reopen);
+        } else {
+          yield* first.release;
+          yield* Fiber.join(reopen);
+          yield* second.release;
+          yield* Fiber.join(sync);
+        }
+        yield* settled(assemblies);
+        for (const service of [assemblies, yield* world.start]) {
+          assert.strictEqual(
+            (yield* service.read({ threadId })).assembly.ref.microversionId,
+            onshape.now,
+          );
+        }
+      }),
+  );
+}
+
+for (const tab of [ROBOT, SECOND]) {
+  robotTest(
+    `Q cancelling a newer Sync while opening the ${tab === ROBOT ? "same" : "other"} tab`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        const assemblies = yield* world.start;
+        onshape.assemblies[ROBOT] = [{ name: "Plate", tab: PLATE }];
+        onshape.assemblies[SECOND] = [{ name: "Arm", tab: ARM }];
+        const shape = yield* hold(onshape, "/gltf");
+        yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+        yield* shape.reached;
+        const list = yield* hold(onshape, `/e/${tab}`);
+        const opening = yield* Effect.forkChild(
+          Effect.result(assemblies.open({ threadId, url: linkTo(tab) })),
+        );
+        yield* list.reached;
+        onshape.now = id("7");
+        const next = yield* hold(onshape, "/gltf");
+        yield* assemblies.sync({ threadId });
+        yield* next.reached;
+        yield* assemblies.cancel({ threadId, revision: yield* revisionOf(assemblies) });
+        assert.isNull(yield* statusOf(assemblies));
+        yield* list.release;
+        yield* Fiber.join(opening);
+        if (tab === ROBOT) {
+          assert.isNull(yield* statusOf(assemblies));
+          assert.isNull(yield* statusOf(yield* world.start));
+        } else {
+          assert.strictEqual((yield* settled(assemblies)).name, "Robot b");
+        }
+      }),
+  );
+}
+
+robotTest("Q a local redraw goes through while Sync reads the assembly list", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const before = yield* settled(assemblies);
+    onshape.now = id("7");
+    const held = yield* hold(onshape, `/e/${ROBOT}`);
+    const sync = yield* Effect.forkChild(assemblies.sync({ threadId }));
+    yield* held.reached;
+    const extra = yield* extraOf(world, ["new-1"]);
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra });
+    const during = yield* settled(assemblies);
+    assert.strictEqual(during.revision, before.revision);
+    assert.deepEqual(placedIn(during), ["new-1"]);
+    yield* held.release;
+    yield* Fiber.join(sync);
+    const after = yield* settled(assemblies);
+    assert.isAbove(after.revision, before.revision);
+    assert.deepEqual(placedIn(after), ["new-1"]);
+  }),
+);
+
+robotTest("Q a cancelled assembly stays closed when a slow Sync answers", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    const shape = yield* hold(onshape, `/e/${MOTOR}/gltf`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* shape.reached;
+    const held = yield* hold(onshape, `/e/${ROBOT}`);
+    const sync = yield* Effect.forkChild(assemblies.sync({ threadId }));
+    yield* held.reached;
+    yield* assemblies.cancel({ threadId, revision: yield* revisionOf(assemblies) });
+    assert.isNull(yield* statusOf(assemblies));
+    yield* held.release;
+    yield* Fiber.join(sync);
+    assert.isNull(yield* statusOf(assemblies));
+    assert.isNull(yield* statusOf(yield* world.start));
+  }),
+);
+
+robotTest("Q a stopped or superseded chat open cannot publish a late assembly list", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.assemblies[SECOND] = [{ name: "Alone", tab: PLATE }];
+    for (const stop of [true, false]) {
+      const held = yield* hold(onshape, `/e/${ROBOT}`);
+      const opening = yield* Effect.forkChild(
+        reasonOf(
+          assemblies.open({ threadId, url: linkTo(ROBOT), openingId: "chat" }, () =>
+            assert.fail("saved the old list"),
+          ),
+        ),
+      );
+      yield* held.reached;
+      if (stop) yield* assemblies.cancel({ threadId, openingId: "chat" });
+      else yield* assemblies.open({ threadId, url: linkTo(SECOND), openingId: "next" });
+      yield* held.release;
+      assert.strictEqual(yield* Fiber.join(opening), "no-assembly");
+      if (stop) assert.isNull(yield* statusOf(assemblies));
+      else assert.strictEqual((yield* settled(assemblies)).name, "Robot b");
+    }
+  }),
+);
+
 robotTest("D8 D10 no half robot after a lost shape, and nothing from another assembly", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
@@ -2082,12 +2226,15 @@ robotTest("D8 D10 no half robot after a lost shape, and nothing from another ass
     const held = yield* hold(onshape, `/e/${SECOND}`);
     const opening = yield* Effect.forkChild(assemblies.open({ threadId, url: linkTo(SECOND) }));
     yield* held.reached;
-    const drawing = yield* Effect.forkChild(
-      reasonOf(assemblies.drawWith({ threadId, on: onTab(ROBOT), extra })),
-    );
+    const moved = yield* extraOf(world, ["new-2"]);
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra: moved });
+    assert.deepEqual(placedIn(yield* settled(assemblies)), ["new-2"]);
     yield* held.release;
     yield* Fiber.join(opening);
-    assert.strictEqual(yield* Fiber.join(drawing), "places-changed");
+    assert.strictEqual(
+      yield* reasonOf(assemblies.drawWith({ threadId, on: onTab(ROBOT), extra })),
+      "places-changed",
+    );
     assert.deepEqual(placedIn(yield* settled(assemblies)), []);
   }),
 );
