@@ -341,7 +341,8 @@ const startWorld = Effect.fn("startWorld")(function* (
           : fs.writeFileString(path, data, options),
     })),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
-  let shape: { readonly batchId: string; readonly microversionId: string } | null = null;
+  let shape: { readonly batchId: string; readonly microversionId: OnshapeMicroversionId } | null =
+    null;
   let beforeSyncReads = () => {};
   let failKeeping = false;
   let modelsFail: "fail" | "die" | false = false;
@@ -447,6 +448,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     result: null,
   });
   let signedIn = accountId;
+  let signedOut = false;
   const accounts = new Set([accountId]);
   const bridge: OnshapeBridge.OnshapeBridge["Service"] = {
     call: (call) =>
@@ -457,7 +459,9 @@ const startWorld = Effect.fn("startWorld")(function* (
         const isElsewhere = call.path.includes(places.elsewhere.documentId);
         return (isElsewhere ? elsewhere : onshape).call(call);
       }),
-    session: Stream.empty,
+    session: Stream.suspend(() =>
+      signedOut ? Stream.make({ _tag: "signed-out" } as const) : Stream.empty,
+    ),
   };
   const on = {
     documentId: OnshapeDocumentId.make(places.here.documentId),
@@ -813,7 +817,16 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadModels.CadModels)({
-        read: () => Effect.fail(new CadRequestError({ reason: "no-model" })),
+        read: ({ source }) =>
+          source._tag === "batch" && shape?.batchId === source.batchId && displayedModel
+            ? Effect.succeed({
+                source,
+                microversionId: shape.microversionId,
+                modelId: displayedModel,
+                relativeUrl: "/model",
+                byteLength: 1,
+              })
+            : Effect.fail(new CadRequestError({ reason: "no-model" })),
         save: (input) =>
           Effect.suspend(() => {
             if (modelsFail === "die") return Effect.die(new Error("EBUSY: build folder"));
@@ -993,6 +1006,12 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
     watch: () => batches().watchDraft({ threadId }),
+    previewSignedOut: () => {
+      signedOut = true;
+      return batches()
+        .previewFor(threadId, draft.revision)
+        .pipe(Stream.runLast, Effect.map(Option.getOrThrow));
+    },
     rebuilding: (original?: "incomplete" | "unknown") =>
       SubscriptionRef.set(local, {
         rebuilding: draft.revision,
@@ -5723,7 +5742,8 @@ scenario(
       const { onshape } = world;
       world.change(setValue("Boss", "depth", "6 mm"));
       yield* world.built();
-      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      const shown = yield* previewed(world);
+      assert.strictEqual(shown._tag, "ready");
       const own = onshape.branches()[0]!;
       const other = onshape.addWorkspace(own.name);
       const deleted = yield* Deferred.make<void>();
@@ -5737,6 +5757,10 @@ scenario(
       assert.strictEqual(onshape.branches().length, 1);
       assert.isDefined(onshape.workspace(other.id));
       assert.isNull(yield* world.read);
+      // The cleanup was signed in. It must remove the workspace without losing the
+      // picture or making another branch when this chat opens again.
+      assert.deepEqual(yield* previewed(world), shown);
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
     }),
 );
 
@@ -5863,6 +5887,29 @@ scenario("Preview: a deleted workspace is replaced on the next size edit", (worl
     assert.strictEqual((yield* previewed(world))._tag, "ready");
     assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
   }),
+);
+
+scenario(
+  "Preview: signed-out Undo can still use the picture for the same shared size",
+  (world) =>
+    Effect.gen(function* () {
+      world.changeVariable();
+      yield* world.built();
+      const shown = yield* previewed(world);
+      assert.strictEqual(shown._tag, "ready");
+      const calls = world.onshape.calls.length;
+      world.changeVariable("height", "24 mm");
+      assert.strictEqual((yield* world.previewSignedOut())?._tag, "unavailable");
+      world.undoVariable();
+      world.changeVariable();
+      assert.deepEqual(yield* world.previewSignedOut(), {
+        ...shown,
+        draftRevision: world.draft().revision,
+      });
+      assert.lengthOf(world.onshape.calls, calls);
+    }),
+  plate,
+  withSizes,
 );
 
 // Restoring the same table can have a newer revision. Reuse only for identical
@@ -17077,13 +17124,18 @@ for (const changed of ["revision", "source", "file"] as const) {
       Effect.gen(function* () {
         world.changeVariable();
         yield* world.built();
+        const building = yield* Deferred.make<void>();
         const running = yield* Effect.forkScoped(
           world.watch().pipe(
             Stream.dropWhile(({ preview }) => preview?._tag !== "building"),
+            Stream.tap(() => Deferred.succeed(building, undefined)),
             Stream.drop(1),
             Stream.runHead,
           ),
         );
+        // Skip the saved picture lookup on open. Change the draft during the
+        // workspace lookup, after the preview has read the original revision.
+        yield* Deferred.await(building).pipe(Effect.timeout("3 seconds"));
         yield* world
           .duringPreviewLookup(() => {
             if (changed === "revision") world.undoVariable();

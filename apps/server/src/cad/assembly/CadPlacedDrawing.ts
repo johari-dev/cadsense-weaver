@@ -521,7 +521,10 @@ const make = Effect.gen(function* () {
       if (!tab || draft.revision !== draftRevision) return null;
       const input = { threadId, baseModelId, tab, draftRevision };
       // The panel can finish an exact drawing while a local lookup is rebuilding the same edit.
-      const current = yield* assemblies.readDraftDrawing(input);
+      const current = yield* assemblies.readDraftDrawing({
+        ...input,
+        ...(ready?.microversionId && { preview: ready.microversionId }),
+      });
       if (
         current &&
         ((!ready && current.exact) ||

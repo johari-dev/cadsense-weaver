@@ -1507,6 +1507,9 @@ const make = Effect.gen(function* () {
   const previewsDir = path.join(stateDir, "cad-previews");
   const previewFile = (documentId: OnshapeDocumentId) =>
     path.join(previewsDir, documentId + ".json");
+  // A retired picture is for display only. Send and cleanup only open workspace records.
+  const pictureFile = (threadId: ThreadId) =>
+    path.join(previewsDir, encodeURIComponent(threadId) + ".picture.json");
   const recordsOf = (file: string) => file.replace(/\.json$/, ".steps.jsonl");
 
   const storageFailed = (cause: unknown) =>
@@ -4964,7 +4967,10 @@ const make = Effect.gen(function* () {
     // An edit we cannot attribute to Weaver ends automatic cleanup. Preserve the evidence,
     // but do not keep asking Onshape about a workspace someone else is using.
     if (kept.length) yield* movePreview(job, "unverified");
-    else yield* forgetPreview(job.file);
+    else if (job.saved.picture && job.file === previewFile(batch.plan.source.documentId)) {
+      yield* fs.remove(recordsOf(job.file), { force: true });
+      yield* fs.rename(job.file, pictureFile(job.threadId));
+    } else yield* forgetPreview(job.file);
     if (job.file === previewFile(batch.plan.source.documentId))
       lastUse.delete(batch.plan.source.documentId);
     return kept;
@@ -5150,6 +5156,29 @@ const make = Effect.gen(function* () {
   const previewSeconds = new Map<string, number>();
   const partKey = ({ documentId, workspaceId, elementId }: CadPartStudioRef) =>
     [documentId, workspaceId, elementId].join("/");
+  const keptPreview = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    part: SavedBatch,
+    old: SavedBatch,
+  ) {
+    if (
+      old.previewThread !== threadId ||
+      !isOfThisApp(old) ||
+      !samePreviewInputs(
+        old,
+        withEarlierTabs(part, yield* SubscriptionRef.get(yield* open(threadId))),
+      )
+    )
+      return null;
+    const result = previewResult(old);
+    if (result._tag !== "ready") return null;
+    const file = yield* models
+      .read({ threadId, source: { _tag: "batch", batchId: result.batchId } })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (file?.modelId !== result.modelId) return null;
+    return { ...result, draftRevision: part.batch.plan.draftRevision };
+  });
+
   const preview = Effect.fn("CadBatches.preview")(function* (threadId: ThreadId, part: SavedBatch) {
     const { documentId } = part.batch.plan.source;
     const current = yield* mirror.readDraft({ threadId });
@@ -5162,18 +5191,12 @@ const make = Effect.gen(function* () {
       return null;
     const old = yield* readPreview(documentId);
     let replacement: SavedBatch | null = null;
+    const kept = old && (yield* keptPreview(threadId, part, old.saved));
+    if (kept) {
+      lastUse.set(documentId, yield* Clock.currentTimeMillis);
+      return kept;
+    }
     if (old) {
-      if (
-        old.threadId === threadId &&
-        samePreviewInputs(
-          old.saved,
-          withEarlierTabs(part, yield* SubscriptionRef.get(yield* open(threadId))),
-        ) &&
-        (old.saved.picture || old.saved.checked?.modelId)
-      ) {
-        lastUse.set(documentId, yield* Clock.currentTimeMillis);
-        return { ...previewResult(old.saved), draftRevision: current.revision };
-      }
       if (old.threadId === threadId) replacement = onPreviousBranch(old.saved, part);
       if (
         replacement &&
@@ -5312,6 +5335,13 @@ const make = Effect.gen(function* () {
       if (!isOfThisApp(part)) return Stream.make(unavailable);
       const work = Effect.gen(function* () {
         if (!early) yield* Effect.sleep("650 millis");
+        // Wait for sign-in outside the workspace lock. Local pictures never wait for it.
+        const session = Option.getOrNull(yield* Stream.runHead(bridge.session));
+        if (session?._tag === "signed-out") {
+          // Undo can restore the same shared sizes without another sign-in.
+          const kept = yield* reopenPreview(threadId);
+          return kept?.draftRevision === draftRevision ? kept : unavailable;
+        }
         // Cancelling a listener must never interrupt a write between Onshape's reply and our
         // record of it. Queued jobs re-read the revision under the lock before doing anything.
         const running = yield* Effect.forkIn(
@@ -5398,10 +5428,41 @@ const make = Effect.gen(function* () {
     yield* Deferred.succeed(job.obsolete, undefined);
   });
 
+  // On reopening, read the kept picture before the local worker's typing delay.
+  const reopenPreview = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const draft = yield* mirror.readDraft({ threadId });
+    const { manifest } = draft;
+    if (
+      !manifest ||
+      draft.workingFilesProblem ||
+      misleadingProblem(draft.baseFeatures, draft.workingFeatures) !== null
+    )
+      return null;
+    // Cleanup can be awaiting Onshape or moving the record while the chat opens.
+    // Read only finished pictures, without waiting for the workspace lock.
+    const active = yield* load(previewFile(manifest.source.documentId)).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const old =
+      active?.previewThread === threadId && active.picture
+        ? active
+        : yield* load(pictureFile(threadId));
+    if (!old?.picture || old.batch.state._tag !== "draft") return null;
+    const kept = yield* keptPreview(
+      threadId,
+      yield* documentSnapshot(threadId, { ...draft, manifest }),
+      old,
+    );
+    if (kept && old === active)
+      lastUse.set(manifest.source.documentId, yield* Clock.currentTimeMillis);
+    return kept;
+  });
+
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const panel = yield* SubscriptionRef.make<CadDraftPreview | null>(null);
+        const kept = yield* reopenPreview(threadId).pipe(Effect.orElseSucceed(() => null));
+        const panel = yield* SubscriptionRef.make<CadDraftPreview | null>(kept);
         const watching = panels.get(threadId) ?? new Set<Panel>();
         panels.set(threadId, watching);
         watching.add(panel);
@@ -5471,13 +5532,15 @@ const make = Effect.gen(function* () {
           Stream.drop(1),
           Stream.changes,
           Stream.switchMap((request) =>
-            request === null
+            request === null || request.revision === kept?.draftRevision
               ? Stream.make(null)
               : previewFor(threadId, request.revision, request.early),
           ),
         );
         return Stream.zipLatestAll(updates, pictures, SubscriptionRef.changes(panel)).pipe(
           Stream.map(([{ rebuilding, result }, preview, sent]) => {
+            if (kept && sent === kept && rebuilding === null && !result)
+              return { rebuilding: kept.draftRevision, result, preview: kept };
             const local = { rebuilding, result };
             const revision = rebuilding ?? result?.draftRevision;
             const shown =

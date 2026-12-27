@@ -289,7 +289,6 @@ export function RobotSend(props: {
     pendingShape &&
     !link.isAsking &&
     !openEdits.isStopped &&
-    !isSignedOut &&
     !broken &&
     !hasUnreadableEdits &&
     !actions.failed &&
@@ -313,7 +312,15 @@ export function RobotSend(props: {
                 <CadPreviewNote
                   key={pendingShape.revision}
                   preview={
-                    pendingShape.preview?._tag === "ready" ? undefined : pendingShape.preview
+                    isSignedOut && pendingShape.preview?._tag !== "failed"
+                      ? {
+                          _tag: "unavailable",
+                          reason: "unknown",
+                          draftRevision: pendingShape.revision,
+                        }
+                      : pendingShape.preview?._tag === "ready"
+                        ? undefined
+                        : pendingShape.preview
                   }
                   draft={draft?.revision === pendingShape.revision ? draft : null}
                 />

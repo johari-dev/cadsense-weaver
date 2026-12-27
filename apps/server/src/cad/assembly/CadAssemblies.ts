@@ -5,10 +5,10 @@ import {
   type CadCancelAssemblyInput,
   type CadOpenAssemblyInput,
   CadAssemblyStatus,
-  type CadDraftDrawing,
+  CadDraftDrawing,
   type CadError,
   type CadLocalError,
-  type CadPartStudioRef,
+  CadPartStudioRef,
   type CadPlacedOn,
   CadRequestError,
   type CadShapeSource,
@@ -183,7 +183,7 @@ export class CadAssemblies extends Context.Service<
     ) => Effect.Effect<void, CadLocalError>;
     /** A drawing already made for this tab, edit and assembly, while its file is still here. */
     readonly readDraftDrawing: (
-      input: DraftInput,
+      input: DraftInput & { readonly preview?: OnshapeMicroversionId },
     ) => Effect.Effect<CadDraftDrawing | null, CadLocalError>;
     /** A separate drawing with the draft meshes and, for previews, solved assembly positions. */
     readonly drawDraft: (
@@ -218,6 +218,16 @@ export interface ExtraPieces {
   readonly shapes: ReadonlyArray<string>;
 }
 const NO_EXTRA: ExtraPieces = { pieces: [], shapes: [] };
+
+const KeptDrawing = Schema.fromJsonString(
+  Schema.Struct({
+    ref: CadAssembly.fields.ref,
+    tab: CadPartStudioRef,
+    drawing: CadDraftDrawing,
+  }),
+);
+const decodeDrawing = Schema.decodeUnknownEffect(KeptDrawing);
+const encodeDrawing = Schema.encodeEffect(KeptDrawing);
 
 const Saved = Schema.Struct({
   formatVersion: Schema.Literal(1),
@@ -376,7 +386,7 @@ const make = Effect.gen(function* () {
   const announce = (threadId: ThreadId) => PubSub.publish(changes, threadId);
   const hashOf = (text: string) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text));
   // Hashed, because ids can hold characters that file names cannot.
-  const fileOf = (folder: "threads" | "shapes" | "tabs", id: string) =>
+  const fileOf = (folder: "threads" | "shapes" | "tabs" | "drafts", id: string) =>
     hashOf(id).pipe(
       Effect.map((hash) => path.join(stateDir, "cad-assemblies", folder, `${hash}.json`)),
     );
@@ -663,9 +673,21 @@ const make = Effect.gen(function* () {
 
   const readDraftDrawing: CadAssemblies["Service"]["readDraftDrawing"] = Effect.fn(
     "CadAssemblies.readDraftDrawing",
-  )(function* ({ threadId, baseModelId, tab, draftRevision }) {
+  )(function* ({ threadId, baseModelId, tab, draftRevision, preview }) {
     const opened = yield* find(threadId);
-    const { saved, draft } = opened;
+    const { saved } = opened;
+    let draft = opened.draft;
+    // A local revision can repeat after an import. Only restore after the preview
+    // has matched the whole draft and supplied its immutable Onshape version.
+    if (preview && saved?.robot && !draft) {
+      const kept = yield* fileOf("drafts", threadId).pipe(
+        Effect.flatMap((file) => fs.readFileString(file)),
+        Effect.flatMap(decodeDrawing),
+        Effect.orElseSucceed(() => null),
+      );
+      if (kept?.drawing.preview !== preview || !sameJson(kept.ref, saved.assembly.ref)) return null;
+      draft = { ...kept, robot: saved.robot, assembly: saved.assembly };
+    }
     if (
       !draft?.drawing.replacements.length ||
       !saved?.robot ||
@@ -682,9 +704,15 @@ const make = Effect.gen(function* () {
     const file = yield* models
       .readAssembly({ threadId, draftModelId: draft.drawing.modelId })
       .pipe(Effect.orElseSucceed(() => null));
-    return file && opened.draft === draft && opened.saved === saved && !opened.isLoading
-      ? draft.drawing
-      : null;
+    if (
+      !file ||
+      opened.saved !== saved ||
+      opened.isLoading ||
+      (opened.draft && opened.draft !== draft)
+    )
+      return null;
+    opened.draft = draft;
+    return draft.drawing;
   });
 
   type Draft = Parameters<CadAssemblies["Service"]["drawDraft"]>[0];
@@ -794,26 +822,36 @@ const make = Effect.gen(function* () {
         shapes: [...shapes, modelId],
         movable: replacements.map(({ id }) => id),
         isWhole: true,
-        whenSaved: ({ modelId: drawn, own }) =>
-          Effect.sync(() => {
-            if (!drawn) return;
-            const drawnParts = replacements.filter(({ id }) => Object.hasOwn(own, id));
-            opened.draft = {
-              assembly: saved.assembly,
+        whenSaved: Effect.fnUntraced(function* ({ modelId: drawn, own }) {
+          if (!drawn) return;
+          const drawnParts = replacements.filter(({ id }) => Object.hasOwn(own, id));
+          opened.draft = {
+            assembly: saved.assembly,
+            tab,
+            robot: saved.robot,
+            drawing: {
+              draftRevision,
+              baseModelId,
+              exact,
+              modelId: drawn,
+              partModelId: modelId,
+              replacements: drawnParts,
+              ...(preview && { preview }),
+              ...(solved?.moved.length && { moved: solved.moved }),
+            },
+          };
+          if (exact && preview)
+            yield* encodeDrawing({
+              ref: saved.assembly.ref,
               tab,
-              robot: saved.robot,
-              drawing: {
-                draftRevision,
-                baseModelId,
-                exact,
-                modelId: drawn,
-                partModelId: modelId,
-                replacements: drawnParts,
-                ...(preview && { preview }),
-                ...(solved?.moved.length && { moved: solved.moved }),
-              },
-            };
-          }),
+              drawing: opened.draft.drawing,
+            }).pipe(
+              Effect.flatMap((contents) =>
+                fileOf("drafts", threadId).pipe(Effect.flatMap((file) => write(file, contents))),
+              ),
+              Effect.ignore({ log: true }),
+            );
+        }),
       });
       return answer.modelId && opened.draft?.drawing.replacements.length
         ? opened.draft.drawing

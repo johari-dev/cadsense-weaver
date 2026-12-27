@@ -96,10 +96,20 @@ export const layer = Layer.mergeAll(
       const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
       const batches = yield* CadBatches.CadBatches;
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+      const bridge = yield* OnshapeBridge.OnshapeBridge;
       return CadLocalRpcGroup.of({
         [CAD_WS_METHODS.subscribeLocalRebuild]: (input) =>
           input.preview
-            ? drawing.withDraft(input, batches.watchDraft(input), batches.previewFor)
+            ? bridge.session.pipe(
+                Stream.map((session) => (session._tag === "signed-in" ? session.accountId : null)),
+                Stream.catch(() => Stream.empty),
+                // A saved sign-in can take seconds to check. Start the local drawing now.
+                Stream.prepend([null]),
+                Stream.changes,
+                Stream.switchMap(() =>
+                  drawing.withDraft(input, batches.watchDraft(input), batches.previewFor),
+                ),
+              )
             : rebuilds.watch(input),
         [CAD_WS_METHODS.rebuildMilestone]: (input) => rebuilds.rebuildMilestone(input),
       });
