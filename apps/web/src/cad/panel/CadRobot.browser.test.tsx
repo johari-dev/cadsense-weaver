@@ -6217,6 +6217,9 @@ it("keeps the exact robot through its merge until the confirmed drawing arrives"
     }),
   );
   await expect.poll(() => app.asked.models.at(-1)).toBe("confirmed");
+  // Main reported an incomplete file, but the complete preview stayed on screen.
+  // With no user orbit to suppress a fit, the same extents must still leave the camera alone.
+  expect(app.asked.fits).toBe(0);
   await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
 });
 
