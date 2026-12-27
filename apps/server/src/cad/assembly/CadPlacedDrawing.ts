@@ -677,20 +677,26 @@ const make = Effect.gen(function* () {
       Stream.catch(() => Stream.make(null)),
       Stream.changes,
     );
-    let last: CadLocalRebuild["drawing"];
+    let last: { drawing: CadDraftDrawing; preview?: CadDraftPreview } | undefined;
     return Stream.zipLatestAll(results, base).pipe(
       Stream.switchMap(([local, baseModelId]) => {
         const revision = local.rebuilding ?? local.result?.draftRevision;
         const exact = local.preview?._tag === "ready" && local.preview.draftRevision === revision;
+        if (
+          last &&
+          (last.drawing.baseModelId !== baseModelId || last.drawing.draftRevision !== revision)
+        )
+          last = undefined;
+        // The original mesh can restart the worker, then the local result may no longer
+        // ask for a preview. Keep the exact picture and its Send identity together.
+        if (!local.preview && last?.drawing.exact && last.preview)
+          return Stream.make({ ...local, ...last });
         if (!baseModelId || (!exact && (local.rebuilding !== null || !local.result))) {
           last = undefined;
           return Stream.make(local);
         }
         // Keep the local drawing on screen while the exact one is put together.
-        const first =
-          last?.baseModelId === baseModelId && last.draftRevision === revision
-            ? { ...local, drawing: last }
-            : local;
+        const first = last ? { ...local, drawing: last.drawing } : local;
         // A large assembly can take another moment to put together. Emit the part immediately.
         const draw = (state: CadLocalRebuild) =>
           drawDraft(threadId, baseModelId, state).pipe(
@@ -705,7 +711,10 @@ const make = Effect.gen(function* () {
             ? { ...state, preview: { ...state.preview, assemblyUnavailable: true } }
             : state;
         const show = (state: CadLocalRebuild, answer: CadDraftDrawing) => {
-          last = answer;
+          last = {
+            drawing: answer,
+            ...(state.preview?._tag === "ready" && { preview: state.preview }),
+          };
           return { ...state, drawing: answer };
         };
         return Stream.make(first).pipe(

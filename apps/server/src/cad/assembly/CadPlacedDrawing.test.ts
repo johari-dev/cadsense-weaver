@@ -470,6 +470,44 @@ live("the assembly follows the partial and exact draft, never an old revision", 
     // A late synced shape has restarted the local worker. The preview already has all the parts.
     const ready = yield* shown({ ...exact, rebuilding: draftRevision, result: null });
     expect(yield* shown(exact)).toEqual(ready);
+    // A late local restart can hide a fallback preview, or lose the link to its Send
+    // when the new result covers every solid. Neither may carry over to a new edit.
+    const painted = yield* Deferred.make<void>();
+    const restarted = yield* Deferred.make<void>();
+    const completed = yield* Deferred.make<void>();
+    const stream = Stream.make(exact).pipe(
+      Stream.concat(
+        Stream.fromEffect(
+          Deferred.await(painted).pipe(Effect.as({ rebuilding: draftRevision, result: null })),
+        ),
+      ),
+      Stream.concat(Stream.fromEffect(Deferred.await(restarted).pipe(Effect.as(local)))),
+      Stream.concat(
+        Stream.fromEffect(
+          Deferred.await(completed).pipe(
+            Effect.as({ rebuilding: draftRevision + 1, result: null }),
+          ),
+        ),
+      ),
+    );
+    const updates = yield* drawing.withDraft({ threadId }, stream).pipe(
+      Stream.tap((state) =>
+        Effect.gen(function* () {
+          if (state.preview && state.drawing) yield* Deferred.succeed(painted, undefined);
+          if (state.rebuilding === draftRevision) yield* Deferred.succeed(restarted, undefined);
+          if (state.result && (yield* Deferred.isDone(restarted)))
+            yield* Deferred.succeed(completed, undefined);
+        }),
+      ),
+      Stream.takeUntil((state) => state.rebuilding === draftRevision + 1),
+      Stream.runCollect,
+      Effect.timeout("5 seconds"),
+    );
+    for (const state of updates.slice(1, -1)) {
+      expect(state.drawing).toEqual(ready);
+      expect(state.preview).toEqual(exact.preview);
+    }
+    expect(updates.at(-1)).toEqual({ rebuilding: draftRevision + 1, result: null });
     expect(ready).toMatchObject({
       draftRevision,
       baseModelId,
