@@ -337,12 +337,18 @@ const make = Effect.gen(function* () {
         return Effect.fail(now.stoppedBy ?? new CadRequestError({ reason: "no-model" }));
       }),
     );
-  const priority = new Map<ThreadId, (tab?: PartStudio) => Effect.Effect<void>>();
+  const priority = new Map<
+    ThreadId,
+    {
+      choose: (tab?: PartStudio) => Effect.Effect<void>;
+      stop: Deferred.Deferred<void>;
+    }
+  >();
   // The same signal as the CAD note at the start of a message. Never hold up the agent.
   const notes = yield* Effect.serviceOption(TurnNotes.TurnNotes);
   if (Option.isSome(notes))
     yield* notes.value.signUp(({ threadId }) =>
-      Effect.as(priority.get(threadId)?.() ?? Effect.void, null),
+      Effect.as(priority.get(threadId)?.choose() ?? Effect.void, null),
     );
   /** Only on opening, never on a sync. Start with the tabs with the most distinct pieces. */
   const preparePicks = Effect.fnUntraced(function* (threadId: ThreadId, revision: number) {
@@ -371,26 +377,34 @@ const make = Effect.gen(function* () {
       Stream.runHead,
     );
     const active = yield* Deferred.make<void>();
-    let current: OnshapeElementId | undefined;
-    let cancel: Deferred.Deferred<void> | undefined;
+    const stop = yield* Deferred.make<void>();
+    let running: { source: CadPartStudioRef; cancel: Deferred.Deferred<void> } | undefined;
     const choose = Effect.fnUntraced(function* (tab?: PartStudio) {
       if (tab) {
         const wanted =
           tab.documentId === ref.documentId && tab.workspaceId === ref.workspaceId
             ? tab.elementId
             : null;
+        const interrupted = running && running.source.elementId !== wanted ? running : null;
+        if (interrupted) {
+          queue.unshift(interrupted.source);
+          running = undefined;
+        }
         const at = queue.findIndex((source) => source.elementId === wanted);
         if (at > 0) queue.unshift(...queue.splice(at, 1));
-        if (current !== wanted && cancel) yield* Deferred.succeed(cancel, undefined);
+        if (interrupted) yield* Deferred.succeed(interrupted.cancel, undefined);
       }
       yield* Deferred.succeed(active, undefined);
     });
-    priority.set(threadId, choose);
+    // Reopening an unchanged robot can keep its revision.
+    const previous = priority.get(threadId);
+    priority.set(threadId, { choose, stop });
+    if (previous) yield* Deferred.succeed(previous.stop, undefined);
     const work = Effect.gen(function* () {
       while (queue.length) {
-        cancel = yield* Deferred.make<void>();
+        const cancel = yield* Deferred.make<void>();
         const source = queue.shift()!;
-        current = source.elementId;
+        running = { source, cancel };
         const index = tabs.get(source.elementId)!;
         const shape = status.pipe(
           Stream.filter(
@@ -411,14 +425,15 @@ const make = Effect.gen(function* () {
             yield* rebuilds.preparePart({ ...inputs, threadId, modelId });
         });
         yield* Effect.raceFirst(prepare.pipe(Effect.ignore), Deferred.await(cancel));
+        running = undefined;
         // Just the largest on open. A pick or a message releases the other two.
         if (queue.length) yield* Deferred.await(active);
       }
     });
-    yield* Effect.raceFirst(work, replaced).pipe(
+    yield* Effect.raceFirst(work, Effect.raceFirst(replaced, Deferred.await(stop))).pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          if (priority.get(threadId) === choose) priority.delete(threadId);
+          if (priority.get(threadId)?.stop === stop) priority.delete(threadId);
         }),
       ),
     );
@@ -467,7 +482,7 @@ const make = Effect.gen(function* () {
   ) {
     const read = Effect.fnUntraced(function* ({ onlyOver, ...input }: CadImportInput) {
       const tab = parseTabUrl(input.url);
-      const choose = priority.get(input.threadId);
+      const choose = priority.get(input.threadId)?.choose;
       if (choose && Option.isSome(tab)) yield* choose(tab.value);
       yield* Effect.asVoid(
         mirror.importPartStudio(

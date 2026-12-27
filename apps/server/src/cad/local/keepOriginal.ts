@@ -37,9 +37,11 @@ const write = (path: string, key: string, judged: JudgedOriginal) => {
   }
 };
 
-export const keepOriginal = (prepare: (draft: string, original: Original) => JudgedOriginal) => {
+export const keepOriginal = (
+  prepare: (draft: string, original: Original, assembly: boolean) => JudgedOriginal,
+) => {
   let last: { key: string; judged: JudgedOriginal } | undefined;
-  return (draft: string, original: Original, cache: BuildRequest["cache"]) => {
+  return (draft: string, original: Original, cache: BuildRequest["cache"], assembly: boolean) => {
     // The assembly has the same geometry without face makers. knownParts only pairs
     // geometry and part ids. partByPart always uses the newly synced makers for trust.
     const { features, variables, mayFail, references, onshape } = original;
@@ -59,7 +61,7 @@ export const keepOriginal = (prepare: (draft: string, original: Original) => Jud
       .update(data)
       .digest("hex");
     const saved = last?.key === key ? last.judged : cache && read(cache.path, key);
-    const judged = saved ?? prepare(draft, original);
+    const judged = saved ?? prepare(draft, original, assembly);
     if (!saved && cache) write(cache.path, key, judged);
     last = { key, judged };
     return { judged, usedOriginal: !!saved };

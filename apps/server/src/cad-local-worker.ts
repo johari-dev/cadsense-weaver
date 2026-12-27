@@ -106,7 +106,12 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       references: referencesFor(original),
       onshape: NodeFS.readFileSync(onshapePath),
     };
-    const { judged, usedOriginal } = judge(request.draft, base, request.cache);
+    const { judged, usedOriginal } = judge(
+      request.draft,
+      base,
+      request.cache,
+      request.prepareOnly === "assembly",
+    );
     const partly = request.prepareOnly
       ? null
       : buildPartly({ ...request, references: referencesFor(request) }, base, judged);

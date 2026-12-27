@@ -327,10 +327,15 @@ export const makeBuilder = (
   const rebuiltPast = (
     draft: string,
     given: Pick<DraftToBuild, "features" | "variables" | "references" | "mayFail">,
+    assembly = false,
   ): Rebuilt => {
     const { list, references, rows } = inputsOf(given);
-    if (inParts?.draft !== draft) inParts = { draft, studio: runtime.partStudio() };
-    const rebuild = inParts.studio.rebuild(list, {
+    // Prime an empty worker on opening. Later assembly tabs must not displace
+    // the incremental history of the part already being edited.
+    const next =
+      !assembly && inParts?.draft === draft ? inParts : { draft, studio: runtime.partStudio() };
+    if (!assembly || !inParts) inParts = next;
+    const rebuild = next.studio.rebuild(list, {
       references,
       mayFail: new Set<string>(given.mayFail),
       leaveOut: true,
@@ -341,9 +346,9 @@ export const makeBuilder = (
     return { list, references, rebuild };
   };
 
-  const prepare = (draft: string, original: Original): JudgedOriginal => {
+  const prepare = (draft: string, original: Original, assembly = false): JudgedOriginal => {
     const { onshape } = original;
-    const base = rebuiltPast(draft, original);
+    const base = rebuiltPast(draft, original, assembly);
     const model = modelOf(base.rebuild, nameIn(original.features));
     const known =
       model === null || model === "undrawable"

@@ -310,8 +310,10 @@ it.live("an assembly yields to a strict check on its own thread and resumes afte
         (yield* build("assembly").pipe(Effect.timeout("5 seconds"))).type,
         "built",
       );
-      yield* Fiber.join(warm).pipe(Effect.timeout("5 seconds"));
-      assert.strictEqual(yield* fs.readFileString(modelPath + ".steps"), "wbw");
+      // A second edit in the same burst must get the worker before the retry.
+      yield* build("assembly");
+      yield* Fiber.join(warm).pipe(Effect.timeout("10 seconds"));
+      assert.strictEqual(yield* fs.readFileString(modelPath + ".steps"), "wbbw");
     }),
   ),
 );

@@ -680,13 +680,14 @@ const make = Effect.gen(function* () {
         { concurrency: 2 },
       );
       if (bridge.canReadAhead?.() === false) return null;
-      const text =
-        wordlessReferences(features).size === 0
-          ? null
-          : yield* Cache.get(textAhead, key).pipe(
-              Effect.timeout(TEXT_TIMEOUT),
-              Effect.orElseSucceed(() => null),
-            );
+      const needsText = wordlessReferences(features).size > 0;
+      const text = !needsText
+        ? null
+        : yield* Cache.get(textAhead, key).pipe(
+            Effect.timeout(TEXT_TIMEOUT),
+            Effect.orElseSucceed(() => null),
+          );
+      if (needsText && text === null) return null;
       return { source, features, featureStatuses, variableTables, text };
     });
   });

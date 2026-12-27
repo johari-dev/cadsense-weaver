@@ -1,5 +1,6 @@
 import type { CadLocalStop, OnshapeFeatureId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -235,10 +236,11 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
   let warming: { neededBy: (next: Request) => boolean; cancel: Deferred.Deferred<void> } | null =
     null;
   let foreground = 0;
+  let quietAt = 0;
   const warm = Effect.fnUntraced(
     function* (request: Request, assembly: boolean) {
       const cancel = yield* Deferred.make<void>();
-      if (foreground) return false;
+      if (foreground || (assembly && (yield* Clock.currentTimeMillis) < quietAt)) return false;
       warming = {
         cancel,
         neededBy: (next) =>
@@ -246,7 +248,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
           (!assembly || (next.original !== undefined && next.cache?.path === request.cache?.path)),
       };
       return yield* Effect.raceFirst(
-        execute({ ...request, prepareOnly: true }).pipe(Effect.as(true)),
+        execute({ ...request, prepareOnly: assembly ? "assembly" : true }).pipe(Effect.as(true)),
         Deferred.await(cancel).pipe(Effect.as(false)),
       );
     },
@@ -263,7 +265,12 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
   // Rejoin behind queued foreground builds after losing the worker. The caller
   // interrupts this wait too when a different tab or assembly takes priority.
   const prepareAssembly = Effect.fn("LocalBuilder.prepareAssembly")(function* (request: Request) {
-    while (!(yield* oneAtATime.withPermit(warm(request, true)))) yield* Effect.yieldNow;
+    while (!(yield* oneAtATime.withPermit(warm(request, true)))) {
+      // An interruption ends the process. Avoid another cold start on every edit in a burst.
+      const wait = quietAt - (yield* Clock.currentTimeMillis);
+      if (wait > 0) yield* Effect.sleep(wait);
+      else yield* Effect.yieldNow;
+    }
   });
 
   const build = Effect.fn("LocalBuilder.build")(function* (request: Request) {
@@ -273,8 +280,9 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
       return yield* oneAtATime.withPermit(execute(request));
     }).pipe(
       Effect.ensuring(
-        Effect.sync(() => {
+        Effect.map(Clock.currentTimeMillis, (now) => {
           foreground--;
+          quietAt = now + 5000;
         }),
       ),
     );

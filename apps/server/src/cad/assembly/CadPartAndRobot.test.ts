@@ -1441,15 +1441,36 @@ scenario(
     }),
 );
 
+// The revision of a whole assembly can stay the same across another open.
+scenario("a second opening stops the previous queue even at the same revision", (world) =>
+  Effect.gen(function* () {
+    const running = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
+    world.hooks.prepare = () =>
+      Deferred.succeed(running, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
+      );
+    yield* world.openRobot;
+    yield* Deferred.await(running);
+    const before = yield* world.robotStatus;
+    world.hooks.prepare = () => Effect.void;
+    yield* world.openRobot;
+    assert.isNotNull(before);
+    assert.strictEqual((yield* world.robotStatus)?.revision, before!.revision);
+    yield* Deferred.await(stopped);
+  }),
+);
+
 scenario("a requested tab interrupts preparation of another before its turn", (world) =>
   Effect.gen(function* () {
     const first = yield* Deferred.make<void>();
-    const picked = yield* Deferred.make<void>();
+    const resumed = yield* Deferred.make<void>();
     const events: string[] = [];
     world.hooks.prepare = (tab) =>
       Effect.gen(function* () {
         events.push(tab);
-        if (tab === PLATE) {
+        if (tab === PLATE && events.length === 1) {
           yield* Deferred.succeed(first, undefined);
           return yield* Effect.never.pipe(
             Effect.onInterrupt(() =>
@@ -1458,13 +1479,13 @@ scenario("a requested tab interrupts preparation of another before its turn", (w
               }),
             ),
           );
-        } else yield* Deferred.succeed(picked, undefined);
+        } else if (tab === PLATE) yield* Deferred.succeed(resumed, undefined);
       });
     yield* world.openRobot;
     yield* Deferred.await(first);
     yield* pick(world, ARM, null);
-    yield* Deferred.await(picked);
-    assert.deepEqual(events, [PLATE, "stopped", ARM]);
+    yield* Deferred.await(resumed);
+    assert.deepEqual(events, [PLATE, "stopped", ARM, PLATE]);
     assert.lengthOf(
       world.askedOf(ARM).filter((read) => read === "features"),
       1,

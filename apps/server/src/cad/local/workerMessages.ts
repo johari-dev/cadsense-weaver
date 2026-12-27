@@ -9,7 +9,7 @@ export interface BuildRequest extends Omit<DraftToBuild, "references"> {
   readonly sketchText: { readonly path: string; readonly keys: ReadonlyArray<string> } | null;
   readonly id: number;
   /** Prepare the unedited comparison only. No draft model is written. */
-  readonly prepareOnly?: true;
+  readonly prepareOnly?: true | "assembly";
   readonly cache?: { readonly path: string; readonly engineId: string };
   /** Where to put the model file. */
   readonly modelPath: string;
