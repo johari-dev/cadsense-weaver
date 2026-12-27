@@ -3400,6 +3400,13 @@ chapter("One click into main", async () => {
     await waitForResultToClear();
     await draftSize("width", "87 mm");
     await untilDraft("width", 87);
+    // Send is already available for the 82 mm draft. The panel can still have it after the server saves 87 mm.
+    await button("1 change").click();
+    await panel()
+      .getByRole("list", { name: "Changes" })
+      .getByText("87 mm", { exact: true })
+      .waitFor();
+    await button("1 change").click();
     onshape.fake.interfere({ on: isUpdate, lose: "request" });
     from = onshape.fake.events.length;
     await sendAndMerge();
