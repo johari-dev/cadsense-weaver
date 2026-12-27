@@ -3,16 +3,48 @@ import {
   NonBlankString,
   type CadShapeSource,
   type OnshapeCall,
+  type OnshapeError,
+  type OnshapeResponse,
   type OnshapeTooLargeError,
   OnshapeUnavailableError,
   type OnshapeUserId,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as RcMap from "effect/RcMap";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 
-import { type OnshapeBridge, unusableAnswer } from "./OnshapeBridge.ts";
+import { OnshapeBridge, unusableAnswer } from "./OnshapeBridge.ts";
+
+/** A part and its assembly can read the same pinned shape together. Keep the fast
+ * edges alongside the slow faces until both readers finish. Each reader still
+ * decides for itself whether to retry, use a lower detail, or stop. */
+export class GeometryCalls extends Context.Service<
+  GeometryCalls,
+  Effect.Effect<OnshapeBridge["Service"], never, Scope.Scope>
+>()("t3/cad/GeometryCalls") {}
+
+export const geometryCalls = Layer.effect(
+  GeometryCalls,
+  Effect.gen(function* () {
+    const bridge = yield* OnshapeBridge;
+    // Structural keys include account, version, configuration, detail and format.
+    const calls: RcMap.RcMap<OnshapeCall, OnshapeResponse, OnshapeError> = yield* RcMap.make({
+      lookup: (call: OnshapeCall) =>
+        bridge.call(call).pipe(Effect.tapError(() => RcMap.invalidate(calls, call))),
+    });
+    return Effect.map(Effect.scope, (scope) =>
+      OnshapeBridge.of({
+        ...bridge,
+        call: (call) => RcMap.get(calls, call).pipe(Effect.provideService(Scope.Scope, scope)),
+      }),
+    );
+  }),
+);
 
 const PartColor = Schema.Struct({
   partId: Schema.String,

@@ -64,6 +64,7 @@ import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import { findValueConflicts } from "../batch/tables.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { GeometryCalls, geometryCalls } from "../readGeometry.ts";
 import { readUses, standsAlone, usersOf } from "../variableUsers.ts";
 import {
   applyOperations,
@@ -465,6 +466,13 @@ const MAX_SMALL_BYTES = 1_000_000;
 
 const make = Effect.gen(function* () {
   const bridge = yield* OnshapeBridge.OnshapeBridge;
+  const sharedGeometry = yield* GeometryCalls;
+  const geometry = (reads: PartStudioReads.Reads, microversionId: OnshapeMicroversionId) =>
+    Effect.scoped(
+      Effect.flatMap(sharedGeometry, (from) =>
+        reads.geometry(microversionId, undefined, false, from),
+      ),
+    );
   const models = yield* CadModels.CadModels;
   const fs = yield* FileSystem.FileSystem;
   const asked = yield* CadRequests.CadRequests;
@@ -549,7 +557,7 @@ const make = Effect.gen(function* () {
     const base = { elementId, microversionId };
     yield* countSync(threadId, "shape", 1);
     const reading = yield* Effect.gen(function* () {
-      const { shape, partsWithoutShape } = yield* reads.geometry(microversionId);
+      const { shape, partsWithoutShape } = yield* geometry(reads, microversionId);
       const faceFeatureIds =
         shape === null ? null : yield* reads.faceMakers(microversionId, features);
       yield* Effect.gen(function* () {
@@ -1175,7 +1183,7 @@ const make = Effect.gen(function* () {
     const { shape, partsWithoutShape } =
       keepsShape || features.length === 0 || isShapeLater
         ? { shape: null, partsWithoutShape: isShapeLater ? null : 0 }
-        : yield* reads.geometry(microversionId);
+        : yield* geometry(reads, microversionId);
     const faceFeatureIds =
       shape === null ? new Map<string, never>() : yield* reads.faceMakers(microversionId, features);
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
@@ -2287,4 +2295,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(CadMirror, make);
+export const layer = Layer.effect(CadMirror, make).pipe(Layer.provide(geometryCalls));
