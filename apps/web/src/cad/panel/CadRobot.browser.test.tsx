@@ -4197,6 +4197,34 @@ it("sends from the robot while only the old shape is loading", async () => {
   );
 });
 
+it("keeps Send enabled when blur saves while the old shape is loading", async () => {
+  await using app = await openRobot({
+    ...withNew([]),
+    draft: partOf("4", 933),
+    syncing: true,
+    readingShapeOnly: true,
+  });
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+  const arrives = Promise.withResolvers<void>();
+  app.cad.holdDrafts(arrives.promise);
+  try {
+    await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Bore lead-in/ }), "0.06 in");
+    // Focus leaves the field before the click. Its own save is already in the status stream.
+    await act(() => send.element().focus());
+    await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(934));
+    await expect.element(send).toBeEnabled();
+    await send.click();
+    await vi.waitFor(() =>
+      expect(sent(app, "apply")).toMatchObject([
+        { input: { revision: 934, mergesWhenClean: true } },
+      ]),
+    );
+  } finally {
+    arrives.resolve();
+  }
+});
+
 it("explains a part read only on the disabled Send button", async () => {
   await using app = await openRobot({ assembly: robot(), draft: partOf("4", 302), syncing: true });
   const reason = "Your part is being read from Onshape.";
