@@ -20,7 +20,13 @@ import { checkFrames } from "./frames.ts";
 import { playRobot } from "./flow.ts";
 import { record } from "./record.ts";
 
-const { values } = NodeUtil.parseArgs({ options: { out: { type: "string" } } });
+const { values } = NodeUtil.parseArgs({
+  options: { out: { type: "string" }, "quick-return": { type: "string" } },
+});
+// Run each delay independently so the cases can record in parallel in CI.
+const quick = values["quick-return"];
+if (quick !== undefined && quick !== "2" && quick !== "15" && quick !== "40")
+  throw new Error("Use --quick-return=2, --quick-return=15 or --quick-return=40");
 const out = NodePath.resolve(values.out ?? ".cadsense-weaver/robot-flow");
 NodeFS.mkdirSync(out, { recursive: true });
 const folder = makeTemporaryFolder();
@@ -45,6 +51,8 @@ let problems: Set<string>;
 const seen = new Set<string>();
 let refreshes = 0;
 let merges = 0;
+const workspaceAt: [number?, number?] = [];
+const geometryMs = 25_000;
 let initial: string | undefined;
 let requests = 0;
 let lists = 0;
@@ -60,8 +68,11 @@ const site = await start({
   folder,
   port: 0,
   bolts: 373,
-  robotFlow: ({ method, path, version, main, isLift, done }) => {
+  robotFlow: ({ method, path, version, main, isLift, level, done }) => {
     const id = ++requests;
+    // A second workspace for the same edit must not restart the drawing deadline.
+    if (method === "POST" && path.endsWith("/workspaces") && merges < 2)
+      workspaceAt[merges] ??= Date.now();
     const list = isLift && method === "GET" && path.endsWith("/features");
     const shape = isLift && path.endsWith("/gltf");
     initial ??= main;
@@ -76,7 +87,9 @@ const site = await start({
         ? 5000
         : 45_000
       : shape
-        ? 20_000
+        ? level === null
+          ? geometryMs
+          : 225
         : confirmation
           ? 5_000
           : path.endsWith("/merge")
@@ -84,7 +97,7 @@ const site = await start({
             : path.endsWith("/gltf")
               ? 1_500
               : 100 + ((id * 127) % 650);
-    trace({ id, method, path, delay, version, main });
+    trace({ id, method, path, delay, version, main, level });
     done((status) => {
       if (first && version !== initial && status === 200) lists++;
       if (shape && version !== initial && status === 200) shapes++;
@@ -142,6 +155,9 @@ try {
         ],
         size: lift.size,
         restore: "900 mm",
+        sendAfterMs: quick === undefined ? undefined : Number(quick) * 1000,
+        // Allow for opening the workspace, writing the size, solving placements and drawing.
+        shapeBudgetMs: geometryMs + 13_000,
         prompt: "Raise the lift to 1500 mm",
         before: lift.before,
         after: lift.after,
@@ -155,6 +171,7 @@ try {
           main: robot.fake.main().microversion,
           merges: robot.fake.calls.filter(isMerge).length,
           previews: robot.fake.calls.filter(isCreateBranch).length,
+          workspaceAt,
           refreshes,
         }),
       });
@@ -181,7 +198,7 @@ try {
 if (lists < 2 || shapes < 2)
   throw new Error("The run did not exercise the delayed feature and geometry reads");
 try {
-  await checkFrames(out);
+  await checkFrames(out, quick !== undefined);
 } catch (error) {
   problems.add(String(error));
 }

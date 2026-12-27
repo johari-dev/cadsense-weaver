@@ -111,7 +111,7 @@ const isBeingOpened = ({ robot, isLoading }: CadAssemblyStatus) => robot === nul
 type RobotPicture = {
   ref: CadAssemblyStatus["ref"];
   part: CadPartStudioRef;
-  baseModelId: string;
+  base: NonNullable<CadAssemblyStatus["robot"]>;
   retired?: boolean;
   confirmed?: boolean;
   draftRevision: number;
@@ -132,7 +132,8 @@ function waitingForMain(
   const { plan, state } = batch;
   if (last.confirmed || !isSamePart(last.ref, ref) || !isSamePart(last.part, part)) return false;
   const failed = status.isDrawingBroken || status.shapes.includes("failed") || !!status.stoppedBy;
-  if (!robot && !failed) return false;
+  // A refresh may not have its first file yet. Only a finished empty assembly replaces the preview.
+  if (!robot && !status.isLoading && !failed) return false;
   if (
     plan.placed ||
     plan.otherParts?.length ||
@@ -162,7 +163,7 @@ function waitingForMain(
     return (
       ref.microversionId === last.ref.microversionId &&
       part.microversionId === last.part.microversionId &&
-      robot?.modelId === last.baseModelId
+      robot?.modelId === last.base.modelId
     );
   }
   const mergedAt = exactMerge(batch);
@@ -173,7 +174,7 @@ function waitingForMain(
       return false;
     return ref.microversionId === mergedAt
       ? unfinished
-      : ref.microversionId === last.ref.microversionId && robot?.modelId === last.baseModelId;
+      : ref.microversionId === last.ref.microversionId && robot?.modelId === last.base.modelId;
   }
   if (state._tag === "merged-unverified") {
     if (
@@ -183,7 +184,7 @@ function waitingForMain(
     )
       return false;
   } else if (state._tag !== "merging") return false;
-  return unfinished || robot?.modelId === last.baseModelId;
+  return unfinished || robot?.modelId === last.base.modelId;
 }
 
 /** The thread's assembly, to look at. Controls sit above the model, and the list and cards float over it. */
@@ -246,7 +247,7 @@ export function CadRobot(props: {
     previous &&
     part &&
     robot &&
-    previous.baseModelId === robot.modelId &&
+    previous.base.modelId === robot.modelId &&
     isSamePart(previous.ref, ref) &&
     previous.ref.microversionId === ref.microversionId &&
     isSamePart(previous.part, part) &&
@@ -320,14 +321,15 @@ export function CadRobot(props: {
     setPrevious({
       ref,
       part,
-      baseModelId: robot.modelId,
+      base: robot,
       draftRevision: copy.draftRevision,
       drawing: current,
       batchId,
     });
   } else if (previous && !keeping && !confirmed && (!changed || status.isLoading || !sameBase))
     setPrevious(null);
-  const baseId = keeping && !keeping.retired ? keeping.baseModelId : undefined;
+  const retained = keeping && !keeping.retired ? keeping.base : null;
+  const baseId = retained?.modelId;
   const visibleId = shown?.modelId ?? baseId ?? robot?.modelId;
   // A sync can change both the copy and revision before the drawing changes.
   const edit = marking?.draftRevision ?? (changed && !onMain ? copy.draftRevision : undefined);
@@ -340,7 +342,6 @@ export function CadRobot(props: {
     result?.draftRevision === current.draftRevision &&
     (result.stop === null ||
       (partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts));
-  // A quick Send may finish before any new drawing. The retained base still needs progress.
   const picture: CadDraftPreview | undefined =
     preview?._tag === "ready" && preview.assemblyUnavailable
       ? { _tag: "unavailable", reason: "unknown", draftRevision: preview.draftRevision }
@@ -386,12 +387,17 @@ export function CadRobot(props: {
             }
             hasNewShape={!!current || !!marking?.drawing}
             selectWhileLoading={selectWhileLoading}
+            framingRobot={retained ?? robot}
             confirming={!!keeping}
             onRetired={() => {
               if (keeping && heldId) setPrevious({ ...keeping, retired: true });
             }}
             pendingShape={
-              phase === "live" && (current?.exact || complete || onMain) ? null : pending
+              phase === "live" &&
+              picture?._tag !== "failed" &&
+              (current?.exact || complete || onMain)
+                ? null
+                : pending
             }
             isDraft={!!shown}
             assembly={assembly}
@@ -505,6 +511,7 @@ function OpenedRobot(props: {
   readonly exactDrawing: CadLocalRebuild["drawing"];
   readonly hasNewShape: boolean;
   readonly selectWhileLoading: ((ids: readonly string[]) => void) | undefined;
+  readonly framingRobot: CadAssemblyStatus["robot"];
   readonly confirming: boolean;
   readonly onRetired: () => void;
   readonly threadRef: ScopedThreadRef;
@@ -1003,7 +1010,8 @@ function OpenedRobot(props: {
   const box = viewer?.model() ?? null;
   /** Frames a robot that has grown, until the user has turned or moved it. */
   const frameAnew = useEffectEvent(() => {
-    // The next file is still on its way.
+    // While the preview stays on screen, Main may report a partial file we never draw.
+    const robot = props.framingRobot;
     if (viewer === null && robot !== null) return;
     const { isTheirs, isFraming, last } = robotViewOf(viewed);
     const isSame = last !== null && last.robot?.modelId === robot?.modelId;
@@ -1023,7 +1031,7 @@ function OpenedRobot(props: {
     frameAnew();
     return stop;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once for each file that is on screen
-  }, [viewer, viewed, robot?.modelId, box]);
+  }, [viewer, viewed, props.framingRobot?.modelId, box]);
 
   // After an uncertain merge a sync may already include the same placements.
   const count = mayBeSent && hasNew ? null : countParts(assembly) + newPieces.length;

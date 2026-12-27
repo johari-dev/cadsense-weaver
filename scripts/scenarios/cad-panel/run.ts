@@ -1391,14 +1391,26 @@ chapter("Every write sent twice: make the branch", async () => {
 
 chapter("A restart during a send", async () => {
   let zoomed = 0;
-  await step("Open the bracket and zoom out", async (page) => {
+  // Main can be live while Now loads. At the same zoom the two brackets have different widths.
+  const draftWidthOnScreen = async (page: Page) => {
+    await panel()
+      .getByRole("button", {
+        name: /^Now, from (this computer\. Not checked by Onshape|Onshape)$/,
+        pressed: true,
+      })
+      .waitFor();
+    return widthOnScreen(page);
+  };
+  await step("Open the bracket, zoom out and change its width", async (page) => {
     await openBracket("Restart");
     const view = await zoomOut(page);
-    zoomed = view.zoomed;
-    return [`Fitted: ${view.fitted}%, zoomed out: ${zoomed}% of the view height`];
+    await draftSize("width", "85 mm");
+    zoomed = await draftWidthOnScreen(page);
+    return [
+      `Fitted: ${view.fitted}%, zoomed out: ${view.zoomed}%, after the edit: ${zoomed}% of the view height`,
+    ];
   });
   await step("The app dies while a change is on its way", async () => {
-    await draftSize("width", "85 mm");
     let isOnItsWay = false;
     const arrive = Effect.sync(() => void (isOnItsWay = true));
     onshape.fake.interfere({ on: isUpdate, before: Effect.andThen(arrive, Effect.never) });
@@ -1410,8 +1422,7 @@ chapter("A restart during a send", async () => {
   });
   await step("The local copy and its model are still there", async (page) => {
     await button("14 features").getByText("14", { exact: true }).waitFor();
-    await seesLiveModel(page);
-    const restored = await widthOnScreen(page);
+    const restored = await draftWidthOnScreen(page);
     return [
       check("The draft's width", await draftValue(page, "width"), 85),
       check(

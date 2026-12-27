@@ -38,6 +38,7 @@ import { ActionFailure, RetryButton, useOnshapeSession } from "./CadNotes";
 import {
   dismissalOf,
   hasBranches,
+  isCopyBehind,
   isOver,
   isOfOtherPart,
   isSamePart,
@@ -216,9 +217,9 @@ export function RobotSend(props: {
       : null);
   const showing = card?.batchId ?? null;
   if (showing !== shown) setShown(showing);
-  // Local copy status triggers the draft read. During that read only the older draft
-  // still suggests Sync. Keep the send guards on it until the new draft actually arrives.
-  const refreshed =
+  // The batch can finish before the copy status catches up, then the draft read follows.
+  // Keep the old draft's send guards, but don't show Sync until it needs a click.
+  const awaitingCopy =
     card?.state._tag === "merged" &&
     dismissed === dismissalOf(card) &&
     !card.finishing &&
@@ -227,17 +228,18 @@ export function RobotSend(props: {
     !card.agreed?.missingLooks?.length &&
     copy?.onshape &&
     isSamePart(copy.onshape.source, card.plan.source) &&
-    copy.onshape.source.microversionId === card.state.microversionId &&
     draft &&
-    draft.revision < copy.draftRevision &&
-    draftQuery.error === null;
-  const cleared = card && (card.finishing || refreshed) && dismissed === dismissalOf(card);
+    draftQuery.error === null &&
+    ((props.syncing && isCopyBehind(card, draft)) ||
+      (copy.onshape.source.microversionId === card.state.microversionId &&
+        draft.revision < copy.draftRevision));
+  const cleared = card && (card.finishing || awaitingCopy) && dismissed === dismissalOf(card);
   const isBusyWithSend = batch !== null && !isOver(batch, draft);
   /** Both can have the same revision of parts. */
   const isOfThisRobot =
     card === null || card.plan.placed === undefined || isOfRobot(card, props.robotNow);
   const result =
-    card === null ? null : refreshed ? (
+    card === null ? null : awaitingCopy ? (
       notices
     ) : (
       <>

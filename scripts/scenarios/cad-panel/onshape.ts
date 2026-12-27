@@ -414,6 +414,7 @@ export const start = async (options: {
     main: string;
     version: string | undefined;
     isLift: boolean;
+    level: string | null;
     done: (finish: (status: number) => void) => void;
   }) => number;
 }) => {
@@ -510,6 +511,9 @@ export const start = async (options: {
       const body = await bodyOf(request);
       const documentId = /\/(?:d|documents)\/([0-9a-f]{24})/.exec(path)?.[1] ?? DID;
       const itsRobot = robots[documentId];
+      const level = new URL(request.url ?? "", "https://cad.onshape.com").searchParams.get(
+        "precomputedLevelOfDetail",
+      );
       if (options.robotFlow) {
         const fake = documents[ROBOT]!.fake;
         const workspace = /\/w\/([0-9a-f]{24})(?:\/|$)/.exec(path)?.[1];
@@ -522,13 +526,13 @@ export const start = async (options: {
           version,
           main: fake.main().microversion,
           isLift: documentId === ROBOT && path.includes(`/e/${EID}/`),
+          level,
           done: (finish) => response.once("finish", () => finish(response.statusCode)),
         });
         await new Promise((resolve) => setTimeout(resolve, delay));
       }
       if (itsRobot !== undefined || documentId === robot.shopId) {
-        const { searchParams } = new URL(request.url ?? "", "https://cad.onshape.com");
-        const found = robot.answerTo(path, searchParams.get("precomputedLevelOfDetail"));
+        const found = robot.answerTo(path, level);
         if (found !== null) {
           const delay = robotDelay + robot.delayOf(path);
           await new Promise((resolve) => setTimeout(resolve, delay).unref());
@@ -583,6 +587,9 @@ export const start = async (options: {
       }
       if (features !== undefined && !path.endsWith("/features")) {
         reads.push(path.split("/").at(-1) === EID ? "parts" : path.split("/").at(-1)!);
+        const isLift = options.robotFlow && documentId === ROBOT && path.includes(`/e/${EID}`);
+        if (isLift && path.endsWith("/configuration"))
+          return answer({ configurationParameters: [], sourceMicroversion: pinned });
         if (path.endsWith("/elements")) {
           return answer([
             {
@@ -613,7 +620,14 @@ export const start = async (options: {
               : [
                   {
                     partId: bracket.body,
-                    name: options.robotFlow && documentId === ROBOT ? lift.part : bracket.name,
+                    // Send can prove that no lift parts were lost without waiting for geometry.
+                    ...(isLift && {
+                      elementId: EID,
+                      microversionId: pinned,
+                      partIdentity: `identity of ${bracket.body}`,
+                      configurationId: "",
+                    }),
+                    name: isLift ? lift.part : bracket.name,
                     bodyType: "solid",
                     appearance,
                     ...look,

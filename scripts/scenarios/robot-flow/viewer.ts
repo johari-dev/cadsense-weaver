@@ -24,6 +24,8 @@ type Frame =
       live: boolean;
       assembly: boolean;
       status: string;
+      bottom: string;
+      sendVisible: boolean;
       picked: boolean;
       selected: ReadonlyArray<string>;
       bounds: number[];
@@ -96,7 +98,13 @@ export async function watchViewer(page: Page, receive: (frame: Frame & { at: num
         .map((one) => one.innerText)
         .join(" ");
       const robot = root?.querySelector("[data-robot-send]");
+      const bottom = root?.querySelector<HTMLElement>("[data-cad-status]");
+      const send = root?.querySelector('button[aria-label="Send to Onshape and merge"]');
       const state = {
+        bottom: bottom?.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+          ? bottom.innerText
+          : "",
+        sendVisible: !!send?.checkVisibility(),
         live: !!box?.width,
         assembly: !!robot,
         picked: !!robot?.closest('[data-cad-in-use="picked"]'),
