@@ -1939,6 +1939,123 @@ const NOTHING = { pieces: [], shapes: [] };
 const placedIn = ({ robot }: { readonly robot: CadAssemblyStatus["robot"] }) =>
   robot?.placed.map(({ placedId }) => placedId);
 
+// A draft must not become the synced file, change selection ids, drop placed pieces, or replace
+// another configuration or a linked version. A late read of the old drawing must fail after sync.
+robotTest(
+  "draws a draft in every matching occurrence without replacing the saved assembly",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.assemblies[ROBOT] = [
+        ...robot,
+        { name: "Short", tab: PLATE, configuration: "Length=10" },
+        { name: "Linked", tab: PLATE, isLinked: true },
+      ];
+      const assemblies = yield* world.start;
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      yield* settled(assemblies);
+      const extra = yield* extraOf(world, ["Added"]);
+      yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra });
+      const before = yield* settled(assemblies);
+      const baseModelId = before.robot!.modelId;
+      const file = (modelId: string) =>
+        world.fs.readFile(world.fileOf(modelId)).pipe(Effect.map(headerIn));
+      const original = yield* file(baseModelId);
+      const { assembly } = yield* assemblies.read({ threadId });
+      const tab = { ...assembly.ref, elementId: OnshapeElementId.make(PLATE) };
+      const changed = yield* extraOf(world, [], 0.55);
+      const draft = {
+        threadId,
+        baseModelId,
+        tab,
+        modelId: changed.shapes[0]!,
+        partIds: new Map([["PART", "NEW"]]),
+      };
+      const calls = onshape.calls.length;
+      const draftModelId = (yield* assemblies.drawDraft(draft))!;
+      assert.isString(draftModelId);
+      assert.notStrictEqual(draftModelId, baseModelId);
+      const shown = yield* assemblies.readModel({ threadId, draftModelId });
+      assert.strictEqual(shown.modelId, draftModelId);
+      const updated = yield* file(shown.modelId);
+      assert.deepEqual(
+        updated.parts.map((p) => p.partId),
+        original.parts.map((p) => p.partId),
+      );
+      for (const [index, piece] of updated.parts.entries()) {
+        const bounds = updated.meshes[piece.mesh]!.bounds;
+        if (piece.partId === "Left" || piece.partId === "Right")
+          assert.closeTo(bounds.max[0]! - bounds.min[0]!, 0.55, 1e-5);
+        else {
+          const prior = original.parts[index]!;
+          assert.deepEqual(bounds, original.meshes[prior.mesh]!.bounds);
+          assert.deepEqual(piece.transform, prior.transform);
+        }
+      }
+      assert.deepEqual(yield* settled(assemblies), before);
+      assert.strictEqual((yield* assemblies.readModel({ threadId })).modelId, baseModelId);
+      assert.strictEqual(
+        (yield* (yield* world.start).readModel({ threadId })).modelId,
+        baseModelId,
+      );
+      assert.isNull(yield* assemblies.drawDraft({ ...draft, partIds: new Map() }));
+      assert.isNull(
+        yield* assemblies.drawDraft({ ...draft, partIds: new Map([["PART", "gone"]]) }),
+      );
+      assert.strictEqual(
+        (yield* assemblies.readModel({ threadId, draftModelId })).modelId,
+        draftModelId,
+      );
+      assert.isNull(
+        yield* assemblies.drawDraft({
+          ...draft,
+          tab: { ...tab, workspaceId: OnshapeWorkspaceId.make(OTHER) },
+        }),
+      );
+      assert.strictEqual(onshape.calls.length, calls);
+
+      onshape.now = id("7");
+      yield* assemblies.sync({ threadId });
+      yield* settled(assemblies);
+      assert.isNull(yield* assemblies.drawDraft(draft));
+      assert.strictEqual(
+        yield* reasonOf(assemblies.readModel({ threadId, draftModelId })),
+        "no-model",
+      );
+    }),
+);
+
+robotTest(
+  "a restart during an unchanged sync never leaves a draft with only the edited part",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const assemblies = yield* world.start;
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      const before = yield* settled(assemblies);
+      const { assembly } = yield* assemblies.read({ threadId });
+      yield* loseShape(world, keyOf(assembly.sources[2]!));
+      const held = yield* hold(onshape, `/m/${onshape.now}/e/${ARM}/gltf`);
+      yield* assemblies.sync({ threadId });
+      yield* held.reached;
+      const restarted = yield* world.start;
+      const restored = yield* settled(restarted);
+      assert.deepEqual(restored.robot, before.robot);
+      assert.include(restored.shapes, "waiting");
+      const changed = yield* extraOf(world, [], 0.55);
+      const drawn = yield* restarted.drawDraft({
+        threadId,
+        baseModelId: before.robot!.modelId,
+        tab: { ...assembly.ref, elementId: OnshapeElementId.make(PLATE) },
+        modelId: changed.shapes[0]!,
+        partIds: new Map([["PART", "NEW"]]),
+      });
+      yield* held.release;
+      yield* settled(assemblies);
+      assert.isNull(drawn);
+    }),
+);
+
 robotTest("D1 D2 D7 draws extra pieces with the robot, until they are taken away", (world) =>
   Effect.gen(function* () {
     const assemblies = yield* world.start;
