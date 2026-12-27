@@ -776,6 +776,7 @@ function receive(message: CadViewerMessage) {
   if (!hasSize() || fitFrom) return;
   switch (message.type) {
     case "click": {
+      if (showing && !showing.drawn) return;
       const hit = pick(message.at);
       if (shown.measuring) {
         const first = shown.measured.length === 1 ? shown.measured : [];

@@ -147,6 +147,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
   const panels: Array<{
     readonly resume: () => void;
     readonly pause: () => void;
+    readonly dropping: (viewer: CadViewer, modelId: string) => void;
     readonly fail: (error: unknown) => void;
   }> = [];
   /** When a viewer first drew since the last loss, `Infinity` until one does. The first loss is free. */
@@ -188,7 +189,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
         if (isRepeated) panels.at(-1)?.fail(new CadViewerError({ reason: "lost" }));
         else panels.at(-1)?.resume();
       });
-      return { viewer, models: createGpuModels(viewer, input.gpuLimitBytes) };
+      const models = createGpuModels(viewer, input.gpuLimitBytes, (id) =>
+        panels.at(-1)?.dropping(viewer, id),
+      );
+      return { viewer, models };
     });
     created.catch(() => {
       if (loadedViewer === created) loadedViewer = null;
@@ -273,8 +277,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
     let live: {
       readonly viewer: CadViewer;
       readonly modelId: string;
-      /** Null once the viewer has dropped the model to make room for the next one. */
-      readonly request: CadModelRequest | null;
+      readonly request: CadModelRequest;
+      /** Once evicted, only the last picture remains. */
+      readonly resident: boolean;
     } | null = null;
     /** Where the user last looked from, kept because the viewer forgets it with a dropped model. */
     let view: CadCamera | null = null;
@@ -364,17 +369,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
         hasLeft(host.ownerDocument, signal),
       ]);
       if (signal.aborted) return;
-      /** Before upload, or once the real size is known. The canvas keeps its pixels
-       * but the worker can no longer hand over the camera after freeing the model. */
-      const noteDropped = () => {
-        if (!live?.request || models.has(live.modelId)) return;
-        view = viewer.camera() ?? view;
-        live = { ...live, request: null };
-        waitForNext();
-      };
       const download = (model: ModelFile) => input.download(thread, model, signal);
-      await models.load(file, download, signal, noteDropped);
-      noteDropped();
+      await models.load(file, download, signal);
       if (signal.aborted) return;
       // It may have been turned meanwhile, and dropped only now that the new one's real size is known.
       if (live) view = viewer.camera() ?? view;
@@ -383,7 +379,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       viewer.resume();
       // The thread's other model hands over its view, even mid-motion. Otherwise the last still says
       // where the user was looking, also when it is of an older model.
-      const canHandOver = live?.request != null && models.has(live.modelId);
+      const canHandOver = live?.resident === true && models.has(live.modelId);
       // The panel frames a robot itself, which arrives in pieces.
       const handOver =
         request.isHeld || source._tag === "assembly" || (source._tag === "local" && source.preview)
@@ -411,14 +407,15 @@ export function createCadModelStore(input: CadModelStoreInput) {
         live = {
           viewer,
           modelId: file.modelId,
-          request: models.has(file.modelId) ? request : null,
+          request,
+          resident: models.has(file.modelId),
         };
         return waitForNext();
       }
       viewer.canvas.style.visibility = "";
       if (live === null && still === null) fadeIn(viewer.canvas);
       setStill(null);
-      live = { viewer, modelId: file.modelId, request };
+      live = { viewer, modelId: file.modelId, request, resident: true };
       view = null;
       lostDownloads = 0;
       drawingSince = Math.min(drawingSince, performance.now());
@@ -511,6 +508,13 @@ export function createCadModelStore(input: CadModelStoreInput) {
     const panel = {
       pause,
       fail,
+      // Even a superseded upload can make the viewer forget this panel's camera.
+      dropping: (viewer: CadViewer, modelId: string) => {
+        if (live?.viewer !== viewer || !live.resident || live.modelId !== modelId) return;
+        view = viewer.camera() ?? view;
+        forgetDrawn();
+        live = { ...live, resident: false };
+      },
       resume: () => {
         // The viewer may be another one now.
         hideLive();

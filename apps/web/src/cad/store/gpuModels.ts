@@ -15,7 +15,11 @@ interface LoadedModel {
  * Keeps models on the graphics card so their threads switch at once, dropping the least recently
  * shown past `limitBytes`. A single model larger than the limit still loads, alone.
  */
-export function createGpuModels(viewer: CadViewer, limitBytes: number) {
+export function createGpuModels(
+  viewer: CadViewer,
+  limitBytes: number,
+  beforeRelease: (modelId: string) => void,
+) {
   // In the order they were last shown, oldest first.
   const models = new Map<string, LoadedModel>();
 
@@ -26,6 +30,7 @@ export function createGpuModels(viewer: CadViewer, limitBytes: number) {
     for (const [id, { bytes }] of models) {
       if (used <= limitBytes || models.size === 1) return;
       models.delete(id);
+      beforeRelease(id);
       viewer.release(id, "keep-picture");
       used -= bytes;
     }
@@ -36,7 +41,6 @@ export function createGpuModels(viewer: CadViewer, limitBytes: number) {
     file: ModelFile,
     download: (file: ModelFile, signal: AbortSignal) => Promise<ArrayBuffer>,
     signal: AbortSignal,
-    beforeUpload: () => void,
   ): Promise<void> => {
     const { modelId } = file;
     const loaded = models.get(modelId);
@@ -59,7 +63,6 @@ export function createGpuModels(viewer: CadViewer, limitBytes: number) {
       // A slow or cancelled download needs no room on the graphics card.
       model.bytes = file.byteLength;
       makeRoom();
-      beforeUpload();
       const { gpuBytes } = await viewer.load(modelId, bytes);
       model.bytes = gpuBytes;
       if (models.get(modelId) === model) makeRoom();
