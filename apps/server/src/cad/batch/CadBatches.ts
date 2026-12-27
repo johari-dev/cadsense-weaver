@@ -1793,6 +1793,8 @@ const make = Effect.gen(function* () {
     const useSyncedTable =
       job.saved.previewThread &&
       !job.saved.siblings?.length &&
+      !batch.plan.operations.length &&
+      !batch.plan.partLooks?.length &&
       tables?.base.length === 1 &&
       checkedAgainst === asMade &&
       named.some((one) => one.id === id && one.microversion === asMade) &&
@@ -5021,6 +5023,17 @@ const make = Effect.gen(function* () {
       batch.checkedAgainst !== plan.source.microversionId
     )
       return null;
+    // Writing a table replaces every row. Before Send takes ownership, confirm that
+    // even the unchanged rows in a picture's starting table still match Main. On any
+    // doubt, let the ordinary Send read its own fresh branch and resolve conflicts.
+    if (picture && saved.tables?.start) {
+      const main = yield* readTables(job, job.mainId).pipe(Effect.orElseSucceed(() => []));
+      if (
+        main.length !== saved.tables.start.length ||
+        !saved.tables.start.every((table, index) => sameRows(table, main[index]!))
+      )
+        return null;
+    }
     const version = (id: OnshapeWorkspaceId) =>
       job.onshape.microversion(id).pipe(Effect.orElseSucceed(() => null));
     if (
@@ -5050,16 +5063,6 @@ const make = Effect.gen(function* () {
       ? settle(
           owned,
           Effect.gen(function* () {
-            // A table write replaces every row. Confirm even the unchanged rows against Main
-            // before accepting a picture made with the synced table.
-            if (saved.tables?.start) {
-              const main = yield* readTables(owned, owned.mainId).pipe(rejected("check"));
-              if (
-                main.length !== saved.tables.start.length ||
-                !saved.tables.start.every((table, index) => sameRows(table, main[index]!))
-              )
-                return yield* stopped("branch-changed");
-            }
             for (const other of otherJobs(owned))
               yield* checkBranch(other, branchWorkspaceId, other.saved.start!, null, true);
             yield* checkBranch(owned, branchWorkspaceId, saved.start!, null, false, picture);
