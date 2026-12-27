@@ -254,8 +254,8 @@ interface Opening {
 }
 
 interface Opened {
-  /** Order of the read that supplied this list. An older reply must not roll the same assembly back. */
-  lastRead: number;
+  /** Remember even a cancelled list, so an older reopen of the same tab cannot bring it back. */
+  lastRead: { readonly order: number; readonly tab: CadPlacedOn } | null;
   saved: Saved | null;
   openingId: string | undefined;
   extra: ExtraPieces;
@@ -363,7 +363,7 @@ const make = Effect.gen(function* () {
       if (known) return known;
       const saved = yield* restore(threadId);
       const opened: Opened = {
-        lastRead: 0,
+        lastRead: null,
         saved,
         openingId: undefined,
         extra: NO_EXTRA,
@@ -798,13 +798,14 @@ const make = Effect.gen(function* () {
     }: Effect.Success<ReturnType<typeof readAssembly>>,
   ) {
     const opened = yield* find(threadId);
-    const current = opened.saved;
-    const sameTab = current !== null && sameJson(placeOf(current.assembly), placeOf(assembly));
+    const tab = placeOf(assembly);
+    const { saved: current, lastRead } = opened;
+    const sameTab = current !== null && sameJson(placeOf(current.assembly), tab);
+    const stale = lastRead !== null && order < lastRead.order && sameJson(lastRead.tab, tab);
     if (request) {
       // A newer Sync of the old tab must not prevent opening a different tab.
-      if (opening.get(threadId) !== request || (sameTab && order < opened.lastRead))
-        return yield* refuse("no-assembly");
-    } else if (!sameTab || order < opened.lastRead) return;
+      if (opening.get(threadId) !== request || stale) return yield* refuse("no-assembly");
+    } else if (!sameTab || stale) return;
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
     const among = surroundings && (yield* hashOf(surroundings));
 
@@ -832,7 +833,7 @@ const make = Effect.gen(function* () {
     yield* save(saved);
     const next = Object.assign(opened, {
       saved,
-      lastRead: order,
+      lastRead: { order, tab },
       openingId,
       isLoading: true,
       extra: sameTab ? opened.extra : NO_EXTRA,

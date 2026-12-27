@@ -2014,6 +2014,41 @@ for (const syncFirst of [true, false]) {
   );
 }
 
+for (const tab of [ROBOT, SECOND]) {
+  robotTest(
+    `Q cancelling a newer Sync while opening the ${tab === ROBOT ? "same" : "other"} tab`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        const assemblies = yield* world.start;
+        onshape.assemblies[ROBOT] = [{ name: "Plate", tab: PLATE }];
+        onshape.assemblies[SECOND] = [{ name: "Arm", tab: ARM }];
+        const shape = yield* hold(onshape, "/gltf");
+        yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+        yield* shape.reached;
+        const list = yield* hold(onshape, `/e/${tab}`);
+        const opening = yield* Effect.forkChild(
+          Effect.result(assemblies.open({ threadId, url: linkTo(tab) })),
+        );
+        yield* list.reached;
+        onshape.now = id("7");
+        const next = yield* hold(onshape, "/gltf");
+        yield* assemblies.sync({ threadId });
+        yield* next.reached;
+        yield* assemblies.cancel({ threadId, revision: yield* revisionOf(assemblies) });
+        assert.isNull(yield* statusOf(assemblies));
+        yield* list.release;
+        yield* Fiber.join(opening);
+        if (tab === ROBOT) {
+          assert.isNull(yield* statusOf(assemblies));
+          assert.isNull(yield* statusOf(yield* world.start));
+        } else {
+          assert.strictEqual((yield* settled(assemblies)).name, "Robot b");
+        }
+      }),
+  );
+}
+
 robotTest("Q a local redraw goes through while Sync reads the assembly list", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
