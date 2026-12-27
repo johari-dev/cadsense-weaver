@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-console, effecttsgo/global-timers -- drive the desktop and time the pictures against a recording
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import type { Page } from "playwright-core";
 import { ThreadId } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
@@ -22,6 +24,8 @@ interface Input {
   readonly size: string;
   readonly tops: ReadonlyArray<readonly [number, number]>;
   readonly restore: string;
+  readonly sendAfterMs: number | undefined;
+  readonly shapeBudgetMs: number;
   readonly before: number;
   readonly after: number;
   readonly topAt: (height: number) => number;
@@ -32,6 +36,7 @@ interface Input {
     merges: number;
     previews: number;
     refreshes: number;
+    workspaceAt: readonly [number?, number?];
   };
   readonly out: string;
   readonly startedAt: number;
@@ -40,6 +45,7 @@ interface Input {
 /** Starts in a signed-in, empty thread. All changes come from chat and the panel's Send button. */
 export async function playRobot(input: Input) {
   const { page, link, prompt, part, before, after, read, out, startedAt } = input;
+  const quick = input.sendAfterMs !== undefined;
   let windowPage = page;
   const panel = page.locator('section[aria-label^="CAD"]');
   const linkBox = panel.getByLabel("Onshape link");
@@ -69,13 +75,14 @@ export async function playRobot(input: Input) {
   );
   const problems = new Set<string>();
   let watching = false;
+  let dismissed = false;
   let last = "";
   let top = 0;
   let base = 0;
   let parts = 0;
   let positions = 0;
   let targetHeight: "raised" | "base" | null = null;
-  let reached = false;
+  let reachedAt: number | undefined;
   let camera: CadCamera | undefined;
   const ticks = new Set<number>();
   let orbiting = false;
@@ -128,12 +135,12 @@ export async function playRobot(input: Input) {
             Math.abs(top - input.topAt(targetHeight === "raised" ? after : before)) > 0.001
           )
             problems.add("The cross tube did not follow the lift in the preview");
-          if (targetHeight && matches && !reached) {
-            reached = true;
+          if (targetHeight && matches && reachedAt === undefined) {
+            reachedAt = at;
             // The taller assembly may need one fit when it first arrives.
             fitting = targetHeight === "raised";
           }
-          if (reached && !matches) problems.add("The previous shape returned");
+          if (reachedAt !== undefined && !matches) problems.add("The previous shape returned");
           if (
             !orbiting &&
             (frame.camera.azimuth !== camera?.azimuth ||
@@ -147,12 +154,16 @@ export async function playRobot(input: Input) {
       }
       if (frame.event === "screen") {
         live = frame.live && frame.assembly;
+        // Compare consecutive painted states. The result can return before waitFor sees it go.
+        if (last.includes("In Onshape") && !frame.status.includes("In Onshape")) dismissed = true;
         last = frame.status;
         const seconds = /Sending to Onshape, (\d+) s/.exec(last);
         if (seconds) ticks.add(Number(seconds[1]));
         picked = frame.picked;
         selected = frame.selected;
         if (!watching) return;
+        if (dismissed && /In Onshape|Syncing/.test(last))
+          problems.add("The dismissed Send result returned");
         if (!frame.live) problems.add("The live canvas disappeared");
         if (!frame.assembly) problems.add("The assembly panel disappeared");
         if (/Loading parts/i.test(last)) problems.add("The parts progress bar returned");
@@ -202,7 +213,7 @@ export async function playRobot(input: Input) {
       return field;
     };
     let label = "";
-    const pickDuringPreview = async () => {
+    const orbit = async () => {
       const box = await panel.locator('canvas[style*="touch-action: none"]').first().boundingBox();
       if (!box) throw new Error("The model has no canvas");
       const x = box.x + box.width / 2,
@@ -218,6 +229,8 @@ export async function playRobot(input: Input) {
       await wait("the orbit", () => camera?.azimuth !== prior?.azimuth && settled > rest, 20);
       orbiting = false;
       await shot("orbit");
+    };
+    const pick = async () => {
       if (!(await list.isVisible())) await count.click();
       await list.getByRole("searchbox").fill(part);
       label = (await rowName.innerText()).trim();
@@ -243,9 +256,10 @@ export async function playRobot(input: Input) {
       const undo = panel.getByRole("button", { name: new RegExp("^Undo.*#" + name + "\\b") });
       await undo.click();
       await wait(
-        "Undo to leave just the lift edit",
+        "Undo to remove the extra edit",
         async () => {
           const draft = await ask(page, (client) => client["cad.readDraft"]({ threadId }));
+          if (quick) return draft.variableChanges.length === 0;
           return (
             draft.variableChanges.length === 1 && draft.variableChanges[0]?.name === input.size
           );
@@ -254,6 +268,7 @@ export async function playRobot(input: Input) {
       );
       await shot("undo");
     };
+    let branches = 0;
     const cycle = async (turn: 1 | 2) => {
       const first = turn === 1;
       const was = first ? before : after;
@@ -267,9 +282,15 @@ export async function playRobot(input: Input) {
           problems.add("The edit left the assembly");
           await restore.click();
         }
-        return send.isVisible();
+        return (await send.isVisible()) && (!quick || (await send.isEnabled()));
       });
-      const draft = await ask(page, (client) => client["cad.readDraft"]({ threadId }));
+      const enabledAt = Date.now();
+      const { draft, history } = await ask(page, (client) =>
+        Effect.all({
+          draft: client["cad.readDraft"]({ threadId }),
+          history: client["cad.readHistory"]({ threadId }),
+        }),
+      );
       trace(name("edit"), {
         revision: draft.revision,
         features: draft.workingFeatures.length,
@@ -281,35 +302,54 @@ export async function playRobot(input: Input) {
         draft.variableChanges[0]?.name !== input.size
       )
         throw new Error("The large draft did not receive the shared size edit");
-      await shot(name("draft"));
-      await wait("the preview branch", () => read().previews >= turn);
-      if (first) await pickDuringPreview();
-      await wait(
-        "the exact assembly",
-        async () =>
-          parts >= positions &&
-          (first ? top > base + 0.5 : Math.abs(top - base) < 0.001) &&
-          !(await main.isVisible()) &&
-          !/Exact shape|Local only|last synced|Loading|unavailable|could not|Without your latest/i.test(
-            last,
-          ) &&
-          (await send.isEnabled()),
-      );
-      await shot(name("exact"));
-      fitting = false;
-      if (!fits) problems.add("The top of the lift was clipped");
-      if (first) await editAndUndo();
-      if (read().value !== was || read().merges !== turn - 1)
-        throw new Error("Main changed before Send");
-      await input.recordedFrame();
+      const saved = history[0];
+      const savedAt = saved && Date.parse(saved.savedAt);
+      if (!saved || !savedAt || saved.revision !== draft.revision)
+        throw new Error("Missing saved edit");
+      trace(name("saved"), {
+        savedMs: savedAt - startedAt,
+        enabledMs: enabledAt - startedAt,
+        author: saved.author,
+      });
+      if (input.sendAfterMs !== undefined) {
+        // Leave time to move the pointer and arm the real click before the deadline.
+        const delay = savedAt + input.sendAfterMs - Date.now() - 250;
+        if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      } else {
+        await shot(name("draft"));
+        await wait("the preview branch", () => read().previews >= turn);
+        if (first) {
+          await orbit();
+          await pick();
+        }
+        await wait(
+          "the exact assembly",
+          async () =>
+            parts >= positions &&
+            (first ? top > base + 0.5 : Math.abs(top - base) < 0.001) &&
+            !(await main.isVisible()) &&
+            !/Exact shape|Local only|last synced|Loading|unavailable|could not|Without your latest/i.test(
+              last,
+            ) &&
+            (await send.isEnabled()),
+        );
+        await shot(name("exact"));
+        fitting = false;
+        if (!fits) problems.add("The top of the lift was clipped");
+      }
+      if (first && !quick) await editAndUndo();
+      if (!quick) await input.recordedFrame();
       ticks.clear();
-      if (first) {
-        await send.evaluate((button) => {
-          button.addEventListener("click", () => performance.mark("robot-send"), {
-            capture: true,
-            once: true,
-          });
+      const center = await send.evaluate((button) => {
+        performance.clearMarks("robot-send");
+        button.addEventListener("click", () => performance.mark("robot-send"), {
+          capture: true,
+          once: true,
         });
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      });
+      if (first) {
         await composer.evaluate((editor) => {
           editor.addEventListener("keydown", () => performance.mark("robot-key"), {
             capture: true,
@@ -317,8 +357,17 @@ export async function playRobot(input: Input) {
           });
         });
       }
+      if (input.sendAfterMs !== undefined) {
+        await page.mouse.move(center.x, center.y);
+        const delay = savedAt + input.sendAfterMs - Date.now();
+        if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+      if (read().value !== was || read().merges !== turn - 1)
+        throw new Error("Main changed before Send");
+      dismissed = false;
       trace(name("Send"), { part });
-      await send.click();
+      if (quick) await page.mouse.click(center.x, center.y);
+      else await send.click();
       if (first) {
         // Schedule from the actual click. Waiting for progress would hide a canceled Send.
         await composer.focus();
@@ -342,6 +391,23 @@ export async function playRobot(input: Input) {
         });
         await composer.press("Enter");
         trace("follow-up");
+      }
+      const clicked = await page.evaluate(
+        () => performance.timeOrigin + performance.getEntriesByName("robot-send").at(-1)!.startTime,
+      );
+      trace(name("click"), {
+        clickMs: clicked - startedAt,
+        sinceSave: clicked - savedAt,
+        sinceEnabled: clicked - enabledAt,
+      });
+      if (input.sendAfterMs !== undefined) {
+        const targetTime = savedAt + input.sendAfterMs;
+        // Allow a late first observation, but a cold import must not turn 2 s into 20 s.
+        if (
+          clicked > targetTime + 2000 ||
+          Math.abs(clicked - Math.max(targetTime, enabledAt)) > 1000
+        )
+          problems.add("Send missed the requested time after becoming available");
       }
       await wait(
         "Send to start",
@@ -376,14 +442,50 @@ export async function playRobot(input: Input) {
         "Main confirmation",
         async () =>
           read().refreshes >= turn &&
+          reachedAt !== undefined &&
           (await main.isVisible()) &&
           !/Not confirmed|From before|Loading/.test(last),
       );
       await shot(name("refreshed"));
+      if (quick) {
+        fitting = false;
+        if (!fits) problems.add("The top of the lift was clipped");
+      }
       const final = read();
-      if (final.value !== target || final.merges !== turn || final.previews !== turn)
-        problems.add("Expected one preview and one merge per edit");
+      const workspace = final.workspaceAt[turn - 1];
+      if (workspace === undefined || reachedAt === undefined)
+        throw new Error("Missing workspace request or changed drawing");
+      trace(name("picture"), {
+        drawMs: reachedAt - startedAt,
+        workspaceMs: workspace - startedAt,
+        workspaceAfterClick: workspace - clicked,
+        sinceWorkspace: reachedAt - workspace,
+        sinceSave: reachedAt - savedAt,
+        budgetMs: input.shapeBudgetMs,
+      });
+      if (workspace > clicked + 2000) problems.add(name("Workspace requested too late after Send"));
+      if (reachedAt > workspace + input.shapeBudgetMs)
+        problems.add(name("Changed robot drew too late after the workspace request"));
+      // An unfinished preview may need its own branch alongside the Send.
+      const created = final.previews - branches;
+      if (created !== 1 && !(quick && created === 2)) problems.add("Unexpected branch count");
+      branches = final.previews;
+      if (final.value !== target || final.merges !== turn)
+        problems.add("Expected one merge per edit");
     };
+    if (quick) {
+      // A cold Part Studio import disables Send even after the agent has saved the size.
+      // Finish it before timing either edit, without orbiting or subscribing to a preview.
+      await pick();
+      await size(input.size);
+      await ask(page, (client) =>
+        client["cad.subscribeLocalCopy"]({ threadId }).pipe(
+          Stream.filter(({ copy, syncing }) => !syncing && !!copy?.shapeStoredAt),
+          Stream.runHead,
+        ),
+      );
+      await shot("ready");
+    }
     await composer.click();
     await page.keyboard.type(prompt);
     targetHeight = "raised";
@@ -394,10 +496,11 @@ export async function playRobot(input: Input) {
     const value = await size(input.size);
     await value.fill(input.restore);
     targetHeight = "base";
-    reached = false;
+    reachedAt = undefined;
     trace("return-Enter");
     await value.press("Enter");
     await cycle(2);
+    if (quick) await editAndUndo();
     await panel.getByRole("button", { name: "Back to Parts" }).click();
     await list.waitFor();
     if (
@@ -433,7 +536,7 @@ export async function playRobot(input: Input) {
       current.assembly.ref.microversionId === assembly.ref.microversionId ||
       reopened.variableChanges.length !== 0 ||
       read().value !== before ||
-      read().previews !== 2 ||
+      read().previews !== branches ||
       read().merges !== 2
     )
       problems.add("The second merge did not survive reopening");

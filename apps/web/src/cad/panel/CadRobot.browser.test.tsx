@@ -5849,6 +5849,41 @@ it("holds a restored shared size through Send when it reuses the exact preview",
   expect(app.asked.models.at(-1)).toBe("exact robot");
 });
 
+it("shows a late feature failure beside the early branch drawing", async () => {
+  const { assembly, draft, rebuild } = previewedRobot();
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { ...rebuild, preview: { ...rebuild.preview, checking: true } },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        ...rebuild,
+        preview: {
+          _tag: "failed",
+          draftRevision: draft.revision,
+          problems: [
+            {
+              featureId: OnshapeFeatureId.make("fillet"),
+              name: "Round corners",
+              featureType: "fillet",
+              status: "ERROR",
+              reason: "The radius is too large",
+              brokenBefore: false,
+              operationIndex: 0,
+              parameterId: "radius",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await expect.element(page.getByText(/Round corners.*radius is too large/)).toBeVisible();
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+});
+
 it("ends the wait when the part is ready but the assembly positions could not be read", async () => {
   const { assembly, draft, rebuild } = previewedRobot();
   await using app = await openRobot({
@@ -5890,7 +5925,7 @@ it("keeps explaining the old height after a quick Send until the new robot arriv
   await act(() => vi.advanceTimersByTime(4100));
   await expect.element(button("In Onshape")).not.toBeInTheDocument();
   await expect.element(wait).toBeVisible();
-  await act(() => app.cad.set({ batch: sent, assembly: loading }));
+  await act(() => app.cad.set({ batch: sent, assembly: loading, syncing: true }));
   await expect.element(wait).toBeVisible();
   await expect.element(button("In Onshape")).not.toBeInTheDocument();
   const status = {
@@ -5905,6 +5940,20 @@ it("keeps explaining the old height after a quick Send until the new robot arriv
   await expect.poll(() => app.asked.models.at(-1)).toBe("replacement");
   await expect.element(wait).toBeVisible();
   await act(() => useLate.setState({ late: null }));
+  await expect.element(wait).not.toBeInTheDocument();
+  // Both the restored drawing and the batch can arrive before the local copy status.
+  const { finishing: _, ...done } = sent;
+  await act(() => app.cad.set({ batch: { ...done, branchWorkspaceId: null } }));
+  const result = button("In Onshape");
+  expect.soft(result.query()).toBeNull();
+  expect.soft(page.getByText("Syncing", { exact: true }).query()).toBeNull();
+  await expect.element(send).not.toBeInTheDocument();
+  const main = partOf("4", 303, []);
+  const source = { ...main.manifest.source, microversionId: sent.state.microversionId };
+  await act(() =>
+    app.cad.set({ syncing: false, draft: { ...main, manifest: { ...main.manifest, source } } }),
+  );
+  await expect.element(result).not.toBeInTheDocument();
   await expect.element(wait).not.toBeInTheDocument();
 });
 
@@ -6165,6 +6214,67 @@ it("shows one bottom line, clearing success four seconds into a slow assembly re
     .toBeVisible();
 });
 
+it("keeps a preview received during Send across a gap in the Main drawing", async () => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  const { checkedModelId: _, finishing: _step, hasBranchShape: _shape, ...sent } = batch;
+  await act(() =>
+    app.cad.set({ batch: { ...sent, checkedBranch: null, state: { _tag: "checking" } } }),
+  );
+  await act(() => app.cad.set({ rebuild }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  await app.click("arm p1");
+  await act(() => app.cad.set({ batch: { ...batch, state: { _tag: "merging" } } }));
+  await act(() => app.cad.set({ batch, syncing: true }));
+  await act(() => app.cad.set({ rebuild: { rebuilding: null, result: null } }));
+  await act(() => app.cad.set({ assembly: loading }));
+  await act(() =>
+    app.cad.set({ assembly: { ...loading, status: { ...loading.status, robot: null } } }),
+  );
+  expect.soft(app.asked.models.at(-1)).toBe("exact robot");
+  const partial = { ...assembly.status.robot!, revision: loading.status.revision, isWhole: false };
+  await act(() =>
+    app.cad.set({ assembly: { ...loading, status: { ...loading.status, robot: partial } } }),
+  );
+  const robot = { ...partial, isWhole: true, modelId: "confirmed" };
+  const status = { ...loading.status, robot, isLoading: false, shapes: FULL };
+  await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("confirmed");
+  expect(app.asked.models).toEqual([assembly.status.robot!.modelId, "exact robot", "confirmed"]);
+  expect(app.asked.lit).toEqual(["arm p1"]);
+});
+
+it("keeps the bounds of a taller preview that finishes loading during Send", async () => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  Object.assign(app.asked.sizes, { "exact robot": [1, 1, 3], confirmed: [1, 1, 3] });
+  await act(() => useLate.setState({ late: "exact robot" }));
+  await act(() => app.cad.set({ rebuild }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  await act(() => app.cad.set({ batch, assembly: loading }));
+  await act(() => useLate.setState({ late: null }));
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+  const robot = {
+    ...assembly.status.robot!,
+    modelId: "confirmed",
+    revision: loading.status.revision,
+  };
+  const status = { ...loading.status, robot, isLoading: false, shapes: FULL };
+  await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("confirmed");
+  expect(app.asked.fits).toBe(0);
+});
+
 it("keeps the exact robot through its merge until the confirmed drawing arrives", async () => {
   const { assembly, draft, batch, rebuild, loading } = previewedRobot();
   await using app = await openRobot({ assembly, draft, rebuild });
@@ -6217,6 +6327,9 @@ it("keeps the exact robot through its merge until the confirmed drawing arrives"
     }),
   );
   await expect.poll(() => app.asked.models.at(-1)).toBe("confirmed");
+  // Main reported an incomplete file, but the complete preview stayed on screen.
+  // With no user orbit to suppress a fit, the same extents must still leave the camera alone.
+  expect(app.asked.fits).toBe(0);
   await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
 });
 
@@ -6331,6 +6444,12 @@ it("falls back to the available provisional file when a recovering viewer loses 
   await act(() => useBroken.setState({ error: null }));
   await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Measure", exact: true })).toBeDisabled();
+  const whole = { ...robot, modelId: "complete", isWhole: true };
+  const status = { ...loading.status, robot: whole, isLoading: false, shapes: FULL };
+  await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("complete");
+  // This time a partial file really was on screen, so fit the completed assembly.
+  expect(app.asked.fits).toBe(1);
 });
 
 it("keeps the exact robot unconfirmed when Main returns no file after a failure", async () => {

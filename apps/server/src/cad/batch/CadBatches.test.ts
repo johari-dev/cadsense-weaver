@@ -315,14 +315,24 @@ const startWorld = Effect.fn("startWorld")(function* (
         Effect.tap(() => (isDead() ? Deferred.succeed(died, undefined) : Effect.void)),
       );
     });
+  let onPreviewLookup = Effect.void;
+  let beforeSave = (_to: string) => Effect.succeed(false);
   const layerDyingFileSystem = Layer.effect(
     FileSystem.FileSystem,
     Effect.map(FileSystem.FileSystem, (fs) => ({
       ...fs,
+      exists: (path: string) =>
+        path.includes("cad-previews/")
+          ? onPreviewLookup.pipe(Effect.andThen(fs.exists(path)))
+          : fs.exists(path),
       rename: (from: string, to: string) =>
-        to === file
-          ? counted(fs.rename(from, to), fs.rename(`${from}-the-disk-is-full`, to))
-          : fs.rename(from, to),
+        beforeSave(to).pipe(
+          Effect.flatMap((fail) =>
+            to === file
+              ? counted(fs.rename(from, to), fs.rename(`${from}-the-disk-is-full`, to))
+              : fs.rename(fail ? `${from}-the-disk-is-full` : from, to),
+          ),
+        ),
       writeFileString: (path, data, options) =>
         path === records
           ? counted(
@@ -334,6 +344,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   let shape: { readonly batchId: string; readonly microversionId: string } | null = null;
   let beforeSyncReads = () => {};
+  let failKeeping = false;
   let modelsFail: "fail" | "die" | false = false;
   const shapesSaved: Array<string> = [];
   let displayedModel: string | null = null;
@@ -837,7 +848,14 @@ const startWorld = Effect.fn("startWorld")(function* (
             localRevision: null,
             milestoneId: null,
           }),
-        keepPreview: ({ batchId }) => Effect.succeed(shape?.batchId === batchId),
+        keepPreview: ({ batchId }) =>
+          Effect.sync(() => {
+            if (failKeeping) {
+              shape = null;
+              throw new Error("preview file disappeared");
+            }
+            return shape?.batchId === batchId;
+          }),
         lookBatch: ({ batchId, looks }) =>
           Effect.sync(() => {
             if (shape?.batchId !== batchId) return null;
@@ -1330,6 +1348,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     /** Which feature made each face of the saved shape, as far as it is known. */
     faceMakers: () => faceMakers,
+    failKeeping: () => void (failKeeping = true),
     breakModels: (how: "fail" | "die" | false) => {
       modelsFail = how;
     },
@@ -1350,6 +1369,22 @@ const startWorld = Effect.fn("startWorld")(function* (
           Effect.as(heard),
         );
     }),
+    duringPreviewLookup: (change: () => void) =>
+      Effect.gen(function* () {
+        const looking = yield* Deferred.make<void>();
+        onPreviewLookup = Deferred.succeed(looking, undefined).pipe(Effect.asVoid);
+        yield* batches().betweenActions(
+          threadId,
+          Deferred.await(looking).pipe(Effect.andThen(Effect.sync(change))),
+        );
+      }),
+    holdSave: (preview: boolean, wait: Effect.Effect<void>, fail = false) => {
+      beforeSave = (to) => {
+        if (preview ? !to.includes("cad-previews") : to !== file) return Effect.succeed(false);
+        beforeSave = () => Effect.succeed(false);
+        return wait.pipe(Effect.as(fail));
+      };
+    },
     failSavesAfter: Effect.fn("failSavesAfter")(function* (count: number) {
       saveFailed = yield* Deferred.make<void>();
       goodSavesLeft = count;
@@ -5419,7 +5454,9 @@ const previewed = (world: World) =>
   world.watch().pipe(
     Stream.map((state) => state.preview),
     Stream.filter((value) => value !== undefined),
-    Stream.filter((preview) => preview._tag !== "building"),
+    Stream.filter(
+      (preview) => preview._tag !== "building" && !(preview._tag === "ready" && preview.checking),
+    ),
     Stream.runHead,
     Effect.map(Option.getOrThrow),
     Effect.timeout("6 seconds"),
@@ -16387,6 +16424,597 @@ bigScenario("Preview: a shared edit draws once and leaves the other tabs to Send
     assert.isFalse(onshape.calls.some(isMerge));
     assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
     assert.lengthOf(onshape.calls.filter(isFaces), 1);
+  }),
+);
+
+// A preview in progress at the click should draw before a slow feature list.
+// Conversely, without a possible comparison, its slow mesh must not block Main.
+for (const slow of ["features", "shape"] as const) {
+  bigScenario(`Preview: joined Send with slow ${slow} lets the other finish`, (world) =>
+    Effect.gen(function* () {
+      const waiting = yield* Deferred.make<void>();
+      const pause = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      world.changeVariable();
+      world.comparing.before = NOT_HERE;
+      yield* world.built();
+      world.onshape.interfere({
+        on: slow === "shape" ? isFaces : isListRead,
+        before: Deferred.succeed(waiting, undefined).pipe(
+          Effect.andThen(Deferred.await(pause)),
+          Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+        ),
+      });
+      const drawing = yield* Effect.forkScoped(
+        world.watch().pipe(
+          Stream.filter((item) => item.preview?._tag === "ready"),
+          Stream.runHead,
+        ),
+      );
+      yield* Deferred.await(waiting).pipe(Effect.timeout("3 seconds"));
+      const sent = yield* world.sendAll;
+      yield* Effect.gen(function* () {
+        if (slow === "shape") {
+          yield* world.refreshed;
+          yield* Deferred.await(cancelled);
+          assert.isNull(world.shape());
+        } else {
+          const shown = Option.getOrThrow(yield* Fiber.join(drawing)).preview;
+          if (shown?._tag !== "ready") return assert.fail("no early drawing");
+          assert.strictEqual(shown.batchId, sent.batchId);
+          assert.isFalse(world.onshape.calls.some(isMerge));
+        }
+      }).pipe(Effect.timeout("4 seconds"), Effect.ensuring(Deferred.succeed(pause, undefined)));
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+      assert.lengthOf(world.onshape.calls.filter(onBranch(world, isListRead)), 1);
+    }),
+  );
+}
+
+// When a panel is watching, Send can win the race with the worker. The shape
+// and the feature list can finish in either order. Neither may delay the other.
+for (const slow of ["features", "shape"] as const) {
+  bigScenario(`Preview: watched Send draws beside the check with slow ${slow}`, (world) =>
+    Effect.gen(function* () {
+      const pause = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<void>();
+      const watching = yield* Deferred.make<void>();
+      world.changeVariable();
+      world.comparing.before = NOT_HERE;
+      yield* world.rebuilding();
+      const listener = yield* Effect.forkScoped(
+        world.watch().pipe(
+          Stream.tap(() => Deferred.succeed(watching, undefined)),
+          Stream.filter((item) => item.preview?._tag === "ready"),
+          Stream.runHead,
+        ),
+      );
+      yield* Deferred.await(watching);
+      world.onshape.interfere({
+        on: isFaces,
+        before: Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(
+            slow === "shape"
+              ? Deferred.await(pause).pipe(
+                  Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+                )
+              : Effect.void,
+          ),
+        ),
+      });
+      if (slow === "features")
+        world.onshape.interfere({ on: isListRead, after: Deferred.await(pause) });
+      const sent = yield* world.sendAll;
+      yield* Effect.gen(function* () {
+        yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+        if (slow === "features") {
+          const shown = Option.getOrThrow(yield* Fiber.join(listener)).preview;
+          if (shown?._tag !== "ready") return assert.fail("missing branch drawing");
+          assert.strictEqual(shown.batchId, sent.batchId);
+          assert.strictEqual(shown.draftRevision, sent.plan.draftRevision);
+          assert.strictEqual(shown.microversionId, world.shape()?.microversionId);
+          assert.isFalse(world.onshape.calls.some(isMerge));
+        } else {
+          yield* world.refreshed;
+          yield* Deferred.await(cancelled);
+          assert.isNull(world.shape());
+          assert.isTrue(world.onshape.calls.some(isMerge));
+        }
+      }).pipe(Effect.timeout("5 seconds"), Effect.ensuring(Deferred.succeed(pause, undefined)));
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(world.onshape.calls.filter(isTableWrite), 1);
+    }),
+  );
+}
+
+// Send can start before the local worker asks for a preview. The panel still needs
+// this draft's checked shape before Main refreshes, without a second workspace.
+bigScenario("Preview: Send starts before the local worker finishes", (world) =>
+  Effect.gen(function* () {
+    const waiting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    world.changeVariable();
+    yield* world.rebuilding();
+    world.onshape.interfere({
+      on: isMerge,
+      before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    const sent = yield* world.sendAll;
+    yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+    yield* world.built();
+    const states = yield* world
+      .watch()
+      .pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.timeout("3 seconds"),
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+      );
+    const checked = states.at(-1)?.preview;
+    if (checked?._tag !== "ready") return assert.fail(checked?._tag ?? "no checked drawing");
+    assert.strictEqual(checked.batchId, sent.batchId);
+    assert.strictEqual(checked.draftRevision, sent.plan.draftRevision);
+    assert.strictEqual(checked.microversionId, world.shape()?.microversionId);
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    assert.lengthOf(world.onshape.calls.filter(isTableWrite), 1);
+    assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+  }),
+);
+
+for (const first of ["preview", "send"] as const) {
+  bigScenario(`Preview: one branch when the first ${first} save is slow`, (world) =>
+    Effect.gen(function* () {
+      const saving = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const creating = yield* Deferred.make<void>();
+      world.holdSave(
+        first === "preview",
+        Deferred.succeed(saving, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      );
+      world.onshape.interfere({
+        on: isCreateBranch,
+        before: Deferred.succeed(creating, undefined).pipe(Effect.asVoid),
+      });
+      world.changeVariable();
+      yield* world.built();
+      const start = Effect.forkScoped(previewed(world));
+      const preview = first === "preview" ? yield* start : null;
+      const send = first === "send" ? yield* Effect.forkScoped(world.sendAll) : null;
+      const settle = Effect.gen(function* () {
+        yield* Deferred.await(saving).pipe(Effect.timeout("4 seconds"));
+        if (preview) {
+          yield* world.sendAll.pipe(Effect.timeout("2 seconds"));
+          return preview;
+        }
+        const listener = yield* start;
+        // A preview starts after a 650 ms pause. Give it time to try while
+        // the first Send has not yet published the state on disk.
+        yield* Deferred.await(creating).pipe(Effect.timeoutOption("1500 millis"));
+        return listener;
+      });
+      const listener = yield* settle.pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+      if (send) yield* Fiber.join(send);
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      yield* Fiber.interrupt(listener);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(world.onshape.calls.filter(isTableWrite), 1);
+      assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+    }),
+  );
+}
+
+bigScenario(
+  "Preview: a failed initial save leaves the previous preview under its own lock",
+  (world) =>
+    Effect.gen(function* () {
+      world.changeVariable();
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      const previous = world.onshape.branches()[0]!;
+      world.undoVariable();
+      world.changeVariable("width", "60 mm");
+      yield* world.built();
+      const saving = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      world.holdSave(
+        true,
+        Deferred.succeed(saving, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        true,
+      );
+      const listener = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(saving).pipe(Effect.timeout("4 seconds"));
+      yield* world.sendAll.pipe(
+        Effect.timeout("2 seconds"),
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+      );
+      assert.strictEqual((yield* Fiber.join(listener))._tag, "unavailable");
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      assert.strictEqual(sizesIn(world)?.[0], "width 60 mm");
+      assert.isDefined(world.onshape.workspace(previous.id));
+    }),
+);
+
+for (const changed of ["revision", "source", "file"] as const) {
+  bigScenario(
+    `Preview: a changed ${changed} while waiting for actions prevents a stale write`,
+    (world) =>
+      Effect.gen(function* () {
+        world.changeVariable();
+        yield* world.built();
+        const running = yield* Effect.forkScoped(
+          world.watch().pipe(
+            Stream.dropWhile(({ preview }) => preview?._tag !== "building"),
+            Stream.drop(1),
+            Stream.runHead,
+          ),
+        );
+        yield* world
+          .duringPreviewLookup(() => {
+            if (changed === "revision") world.undoVariable();
+            if (changed === "source") world.selectClean(SIDE);
+            if (changed === "file") world.breakWorkingFile();
+          })
+          .pipe(Effect.timeout("4 seconds"));
+        yield* Fiber.join(running).pipe(Effect.timeout("3 seconds"));
+        assert.isFalse(world.onshape.calls.some(isCreateBranch));
+        assert.isFalse(world.onshape.calls.some(isTableWrite));
+      }),
+  );
+}
+
+for (const [problem, stop, foreign] of [
+  ["foreign edit after reading", true, true],
+  ["foreign edit before reading", false, true],
+  ["lost write reply", true, false],
+  ["lost write reply and failed cleanup", true, false],
+  ["lost write reply and fresh send", false, false],
+] as const) {
+  bigScenario(`Preview: keep the unverified branch visible after a ${problem}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const hold = Deferred.succeed(waiting, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      );
+      onshape.interfere({
+        on: foreign ? isListRead : isTableWrite,
+        ...(problem === "foreign edit before reading" ? { before: hold } : { after: hold }),
+        ...(!foreign && { lose: "answer" as const }),
+      });
+      world.changeVariable();
+      yield* world.built();
+      const listener = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      const branch = onshape.branches()[0]!;
+      yield* world.sendAll;
+      if (stop) yield* world.stopSend;
+      if (foreign) onshape.editElsewhere(branch.id);
+      if (problem === "lost write reply and failed cleanup")
+        onshape.interfere({
+          on: onBranch(world, isVersionRead),
+          answer: { status: 503, body: {} },
+        });
+      yield* Deferred.succeed(release, undefined);
+      const current = yield* world.rested;
+      yield* Fiber.interrupt(listener);
+      if (!stop && !foreign) {
+        assert.strictEqual(current.state._tag, "merged");
+        assert.deepStrictEqual(current.replacedBranchIds, [branch.id]);
+        assert.lengthOf(onshape.calls.filter(isMerge), 1);
+        assert.lengthOf(onshape.calls.filter(isTableWrite), 2);
+        assert.isDefined(onshape.workspace(branch.id));
+        yield* world.discard;
+        return assert.isEmpty(onshape.branches());
+      }
+      assert.strictEqual(current.state._tag, "failed");
+      assert.strictEqual(current.branchWorkspaceId, branch.id);
+      assert.isUndefined(current.agreed);
+      assert.lengthOf(onshape.branches(), 1);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+      assert.isFalse(onshape.calls.some(isMerge));
+      yield* world.restart;
+      assert.strictEqual((yield* world.read)?.branchWorkspaceId, branch.id);
+      yield* world.discard;
+      assert.isEmpty(onshape.branches());
+    }),
+  );
+}
+
+// Hold the real preview across the click. A later local edit cannot change either
+// the branch we take or the values a fresh Send writes if the preview breaks.
+for (const [stage, on] of [
+  ["creation", isCreateBranch],
+  [
+    "workspace list",
+    (call: OnshapeCall) => call.method === "GET" && call.path.endsWith("/workspaces"),
+  ],
+  ["write", isTableWrite],
+  ["read", isListRead],
+] as const) {
+  for (const outcome of [
+    "later edit",
+    "invalid edit",
+    "stale version",
+    "stop",
+    "stop failed preview",
+    "stop failed check",
+    "stop foreign edit",
+    "failed preview",
+    "different draft",
+    "changed main",
+    "wrong row",
+  ] as const) {
+    bigScenario(`Preview: early click at ${stage}, ${outcome}`, (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        const waiting = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        onshape.interfere({
+          on,
+          before: Deferred.succeed(waiting, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          ),
+          ...((outcome === "failed preview" || outcome === "stop failed preview") && {
+            answer: { status: outcome === "failed preview" ? 503 : 403, body: {} },
+          }),
+        });
+        world.keepLaterEdits();
+        world.changeVariable();
+        yield* world.built();
+        const preview = yield* Effect.forkScoped(previewed(world));
+        yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+        const change = () => {
+          world.undoVariable();
+          world.changeVariable("width", "60 mm");
+        };
+        if (outcome === "different draft") change();
+        const sent = yield* world.sendAll.pipe(Effect.timeout("2 seconds"));
+        assert.strictEqual((yield* world.read)?.batchId, sent.batchId);
+        if (outcome.startsWith("stop")) {
+          yield* world.stopSend;
+          change();
+        }
+        if (outcome === "invalid edit") world.breakWorkingFile();
+        if (outcome === "stale version")
+          onshape.interfere({
+            on: onBranch(world, isVersionRead),
+            answer: { status: 200, body: { microversion: onshape.main().microversion } },
+          });
+        if (outcome === "later edit" || outcome === "failed preview") change();
+        if (outcome === "changed main")
+          onshape.editTable(onshape.mainId, SIZES, (rows) =>
+            rows.map((row) => (row.name === "width" ? { ...row, expression: "55 mm" } : row)),
+          );
+        if (
+          outcome === "wrong row" ||
+          outcome === "stop failed check" ||
+          outcome === "stop foreign edit"
+        ) {
+          let reads = 0;
+          const variables = sizes.map((row) => ({
+            ...row,
+            expression: "97 mm",
+            value: "worked out",
+          }));
+          onshape.interfere({
+            on: (call) => onBranch(world, isTableRead)(call) && ++reads === 2,
+            ...(outcome === "stop foreign edit" && {
+              after: Effect.sync(() => onshape.editElsewhere(onshape.branches()[0]!.id)),
+            }),
+            answer: { status: 200, body: [{ variableStudioReference: null, variables }] },
+          });
+        }
+        yield* Deferred.succeed(release, undefined);
+        const { state } = yield* world.rested;
+        yield* Fiber.interrupt(preview);
+        const writes = onshape.calls.filter(isTableWrite);
+        assert.strictEqual(new Set(writes.map(({ path }) => path)).size, writes.length);
+        const merged =
+          !outcome.startsWith("stop") && !["changed main", "wrong row"].includes(outcome);
+        assert.lengthOf(onshape.calls.filter(isMerge), merged ? 1 : 0, describeState(state));
+        if (merged) {
+          assert.strictEqual(state._tag, "merged", describeState(state));
+          yield* world.refreshed;
+          assert.strictEqual(
+            sizesIn(world)?.[0],
+            outcome === "different draft" ? "width 60 mm" : "width 50 mm",
+          );
+        }
+        if (outcome === "failed preview" || outcome === "different draft") {
+          assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+        } else if (outcome !== "changed main") {
+          assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+          if (outcome.startsWith("stop")) {
+            const current = (yield* world.read)!;
+            assert.isUndefined(current.agreed);
+            if (outcome === "stop") {
+              assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
+              assert.lengthOf(onshape.branches(), 1);
+              assert.strictEqual(current.branchWorkspaceId, onshape.branches()[0]!.id);
+              assert.isNotNull(current.checkedBranch);
+              assert.isDefined(current.checkedModelId);
+              yield* world.discard;
+            }
+            if (outcome === "stop foreign edit") {
+              assert.lengthOf(onshape.branches(), 1);
+              assert.strictEqual(current.branchWorkspaceId, onshape.branches()[0]!.id);
+            } else assert.isEmpty(onshape.branches());
+            assert.strictEqual(world.draft().variableChanges[0]?.expression, "60 mm");
+          } else {
+            assert.lengthOf(writes, 1);
+            assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), 1);
+          }
+        }
+        if (outcome === "changed main")
+          assert.strictEqual(state._tag, "conflicted", describeState(state));
+        if (outcome === "wrong row") assert.strictEqual(stopReason(state), "unexpected-result");
+      }),
+    );
+  }
+}
+
+bigScenario(
+  "Preview: restart while Send waits for the picture retires the unclaimed branch",
+  (world) =>
+    Effect.gen(function* () {
+      const waiting = yield* Deferred.make<void>();
+      const deleted = yield* Deferred.make<void>();
+      const { onshape } = world;
+      onshape.interfere({
+        on: isListRead,
+        before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      onshape.interfere({
+        on: isDeleteBranch,
+        after: Deferred.succeed(deleted, undefined).pipe(Effect.asVoid),
+      });
+      world.changeVariable();
+      yield* world.built();
+      const preview = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      yield* world.sendAll;
+      yield* Fiber.interrupt(preview);
+      yield* world.restart;
+      assert.isUndefined((yield* world.read)?.agreed);
+      yield* Deferred.await(deleted).pipe(Effect.timeout("3 seconds"));
+      assert.isEmpty(onshape.branches());
+      assert.isFalse(onshape.calls.some(isMerge));
+    }),
+);
+
+// A click while the exact feature list is in flight must publish a stoppable Send
+// without writing twice. A branch edit in the meantime must still stop the merge.
+for (const during of ["unchanged", "branch changed"] as const) {
+  bigScenario(`Preview: Send joins a pending list, ${during}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isListRead,
+        after: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      world.changeVariable();
+      yield* world.built();
+      const result = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      const sent = yield* world.sendAll.pipe(Effect.timeout("2 seconds"));
+      const branch = onshape.branches()[0]!;
+      assert.strictEqual((yield* world.read)?.batchId, sent.batchId);
+      if (during === "branch changed") onshape.editElsewhere(branch.id);
+      yield* Deferred.succeed(release, undefined);
+      const shown = yield* Fiber.join(result);
+      const { state, checkedModelId } = yield* world.rested;
+      if (during === "branch changed") assert.strictEqual(shown._tag, "unavailable");
+      else {
+        if (shown._tag !== "ready") return assert.fail(shown._tag);
+        assert.strictEqual(sent.batchId, shown.batchId);
+        assert.strictEqual(checkedModelId, shown.modelId);
+      }
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+      assert.lengthOf(onshape.calls.filter(isMerge), during === "unchanged" ? 1 : 0);
+      if (during === "branch changed") {
+        assert.strictEqual(state._tag, "failed");
+        assert.isDefined(onshape.workspace(branch.id));
+      } else {
+        assert.strictEqual(state._tag, "merged");
+        assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), 1);
+      }
+    }),
+  );
+}
+
+// A late Stop rechecks the branch for manual Merge. Downloading a second mesh
+// with different detail would invalidate the drawing that is already on screen.
+for (const slow of [false, true]) {
+  bigScenario(
+    `Preview: late Stop keeps the ${slow ? "unfinished" : "finished"} Send drawing`,
+    (world) =>
+      Effect.gen(function* () {
+        world.changeVariable();
+        world.comparing.before = NOT_HERE;
+        yield* world.rebuilding();
+        const watching = yield* Deferred.make<void>();
+        const pause = yield* Deferred.make<void>();
+        const listener = yield* Effect.forkScoped(
+          world.watch().pipe(
+            Stream.tap(() => Deferred.succeed(watching, undefined)),
+            Stream.filter((item) => item.preview?._tag === "ready"),
+            Stream.runHead,
+          ),
+        );
+        yield* Deferred.await(watching);
+        if (slow) world.onshape.interfere({ on: isFaces, before: Deferred.await(pause) });
+        beforeMerge(
+          world,
+          Effect.gen(function* () {
+            if (!slow) yield* Fiber.join(listener);
+            yield* Effect.forkDetach(Effect.exit(world.stopSend), { startImmediately: true });
+          }),
+        );
+        yield* world.sendAll;
+        yield* world.latest.pipe(
+          Stream.filter((batch) => !!batch?.isUnseen && batch.state._tag === "checking"),
+          Stream.runHead,
+          Effect.timeout("3 seconds"),
+          Effect.ensuring(Deferred.succeed(pause, undefined)),
+        );
+        const shown = Option.getOrThrow(yield* Fiber.join(listener)).preview;
+        if (shown?._tag !== "ready") return assert.fail("lost Send drawing");
+        const checked = yield* waits(world, "ready-to-merge");
+        assert.strictEqual(checked.checkedModelId, shown.modelId);
+        assert.strictEqual(checked.checkedBranch, shown.microversionId);
+        assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+        yield* world.merge;
+        yield* world.refreshed;
+        assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+      }),
+  );
+}
+
+// Failed model retention must release the waiting Send. Stop during its last check
+// still needs a shape when the comparison had no local model to use.
+bigScenario("Preview: late Stop after a failed handoff brings the shape back", (world) =>
+  Effect.gen(function* () {
+    const waiting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    world.onshape.interfere({
+      on: isListRead,
+      after: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    world.changeVariable();
+    world.comparing.before = NOT_HERE;
+    world.failKeeping();
+    yield* world.built();
+    const showing = yield* Effect.forkScoped(previewed(world));
+    yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+    yield* world.sendAll;
+    beforeMerge(
+      world,
+      world.stopSend.pipe(
+        Effect.exit,
+        Effect.forkDetach({ startImmediately: true }),
+        Effect.asVoid,
+      ),
+    );
+    yield* Deferred.succeed(release, undefined);
+    assert.strictEqual((yield* Fiber.join(showing))._tag, "unavailable");
+    yield* world.latest.pipe(
+      Stream.filter((batch) => batch?.state._tag === "ready-to-merge" && world.shape() !== null),
+      Stream.runHead,
+      Effect.timeout("3 seconds"),
+    );
+    yield* waits(world, "ready-to-merge");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    assert.lengthOf(world.shapesSaved, 2);
   }),
 );
 

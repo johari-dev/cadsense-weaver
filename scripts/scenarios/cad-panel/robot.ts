@@ -461,9 +461,12 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true, 
           })),
         };
       const tab = /\/e\/([0-9a-f]{24})(?:\/|$)/.exec(path)?.[1];
+      const isShape = path.endsWith("/gltf") || path.endsWith("/tessellatededges");
+      // The editable lift, like the arm plate, must be built by tolerance.
+      if (lift && tab === bracket.tab && isShape && level !== null)
+        return { json: NO_SUCH_LEVEL, status: 404 };
       const shape = tab === undefined ? undefined : shapeOf(tab);
       if (shape === undefined) return null;
-      const isShape = path.endsWith("/gltf") || path.endsWith("/tessellatededges");
       if (isShape && (shape.name === withheld || (level !== null && shape.name === UNPREPARED)))
         return { json: NO_SUCH_LEVEL, status: 404 };
       if (path.endsWith("/gltf")) return { glb: syntheticGlb(tessellationOf(shape).faces) };
