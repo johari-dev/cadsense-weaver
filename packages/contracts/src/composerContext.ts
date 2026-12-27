@@ -203,6 +203,19 @@ export const CadContextRecord = Schema.Struct({
       isOlder: Schema.Boolean,
       /** How many of the draft's features the shape does not have. */
       missing: NonNegativeInt,
+      /**
+       * Set when it was Onshape's last shape with only some parts from here (see `partly` there): how many
+       * of the others the draft may have made different, and the names of the first.
+       */
+      inParts: Schema.optionalKey(
+        Schema.Struct({
+          doubtful: NonNegativeInt,
+          names: Schema.Array(Schema.String.check(Schema.isMaxLength(80))).check(
+            Schema.isMaxLength(5),
+          ),
+          missesParts: Schema.Boolean,
+        }),
+      ),
     }),
   ),
   /**

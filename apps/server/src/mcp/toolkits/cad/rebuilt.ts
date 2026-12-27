@@ -33,6 +33,19 @@ const NO_WAY_HERE = [
   "Keep the feature the way the user wants it, and do not replace it with something else unless they ask. Tell the user that it cannot be rebuilt on this computer, and that only Onshape can tell whether it builds.",
 ];
 
+// So that the line stays shorter than what a tool cuts off.
+const MAX_NAMES = 5;
+const MAX_NAME = 30;
+const namesOf = (parts: ReadonlyArray<{ readonly name: string }>) => {
+  const short = (name: string) => (name.length > MAX_NAME ? `${name.slice(0, MAX_NAME)}…` : name);
+  const named = parts.slice(0, MAX_NAMES).map(({ name }) => `"${short(name)}"`);
+  const more = parts.length - MAX_NAMES;
+  return parts.length === 0 ? "none" : `${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+};
+/** What the user looks at when only some solids of the part are built here. No tool reads that shape. */
+const seenByUser = ({ made, doubtful, missesParts }: NonNullable<CadLocalResult["partly"]>) =>
+  `The user sees Onshape's last shape with some parts new. May be out of date: ${namesOf(doubtful)}. New, not checked by Onshape: ${namesOf(made)}.${missesParts ? " Another part that the draft makes is not shown." : ""}`;
+
 /**
  * What a rebuild on this computer says, for an agent, in lines short enough to be shown whole. The
  * engine's own words about a stop are kept: they name what to change. A stop is never called the
@@ -40,7 +53,7 @@ const NO_WAY_HERE = [
  */
 const describeRebuild = (
   { workingFeatures }: Pick<CadDraft, "workingFeatures">,
-  { features, stop, leftOut, modelId }: CadLocalResult,
+  { features, stop, leftOut, modelId, partly }: CadLocalResult,
 ): ReadonlyArray<string> => {
   const names = new Map(workingFeatures.map((one) => [one.featureId, shownName(one)]));
   const nameOf = (featureId: CadLocalResult["features"][number]["featureId"]) =>
@@ -69,6 +82,7 @@ const describeRebuild = (
   );
   return [
     ...outcome(),
+    ...(partly === undefined ? [] : [seenByUser(partly)]),
     ...troubled.map(
       ({ featureId, status, message }) =>
         `${nameOf(featureId)}: ${status === "ERROR" ? "fails, as it did in Onshape at the last sync" : "warning"}${message === null ? "" : `, ${message}`}.`,

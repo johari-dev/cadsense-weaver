@@ -416,6 +416,23 @@ it.live("W3 names Onshape's own faces, whatever the draft has done to them", () 
   ),
 );
 
+it.live(
+  "S2 a stop at someone's feature with a name that only Onshape can fill in says its type",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* startWorld();
+        const drive = { ...custom("mine-1"), featureType: "wingRib" };
+        yield* world.edit(mine, [addLast({ ...drive, name: "#shownAs" }, named("Boss").featureId)]);
+        assert.strictEqual((yield* world.rebuild()).stop?.unbuildable, "wingRib");
+        yield* world.edit(mine, [
+          { _tag: "update-feature", feature: { ...drive, name: "Rib #count" } },
+        ]);
+        assert.strictEqual((yield* world.rebuild()).stop?.unbuildable, "Rib #count");
+      }),
+    ),
+);
+
 it.live("S2 S3 a stop names its feature, and every change that is not in the shape", () =>
   run(
     Effect.gen(function* () {
@@ -489,6 +506,44 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       const failed = yield* world.rebuild();
       assert.deepInclude(failed.stop, { featureId: nothing.featureId, reason: "failed" });
       assert.notProperty(failed, "originalStop");
+    }),
+  ),
+);
+
+it.live("W3 S1 a part that is not built here as a whole is shown part by part", () =>
+  run(
+    Effect.gen(function* () {
+      // The same in Onshape as without it, so nothing but the feature itself is unknown.
+      const unknown = decodeFeature({ ...custom("someones"), parameters: [] });
+      const world = yield* startWorld([
+        [mine, [...bracket, unknown]],
+        [other, bracket],
+      ]);
+      yield* world.rebuild(other);
+      yield* world.onshapeHas(other);
+      const as = world.saved.get(other)!.bytes;
+      yield* world.edit(mine, [thickness("20 mm")]);
+      const result = yield* world.rebuild();
+      assert.isTrue(isResult(result));
+      // It never passes for all of it: whoever needs a shape to rely on finds none.
+      assert.isNull(result.modelId);
+      assert.deepInclude(result.stop, { featureId: unknown.featureId, reason: "not-supported" });
+      assert.strictEqual(result.originalStop?.featureId, unknown.featureId);
+      assert.deepEqual(result.partly?.doubtful, []);
+      assert.lengthOf(result.partly!.made, 1);
+      assert.deepEqual(result.partly?.leftOut, []);
+      assert.notStrictEqual(world.saved.get(mine)!.bytes, as);
+      // Its file can be dropped, and is made again then.
+      world.saved.delete(mine);
+      assert.isDefined((yield* world.rebuild()).partly);
+      assert.isTrue(world.saved.has(mine));
+      // What the user adds and nobody here can build is said.
+      yield* world.edit(mine, [addLast(custom("mine-1"), unknown.featureId)]);
+      const { partly } = yield* world.rebuild();
+      assert.deepEqual(
+        partly?.leftOut.map(({ name, change }) => `${change} ${name}`),
+        ["added Someone's feature"],
+      );
     }),
   ),
 );
@@ -838,7 +893,9 @@ it.live("W6 text that cannot be read counts as none", () =>
       yield* world.haveText("<html>");
       const result = yield* world.rebuild();
       assert.strictEqual(result.stop?.featureId, holePoint.featureId);
+      // Without a change it is Onshape's own shape, and nothing in it is from here.
       assert.isNull(result.modelId);
+      assert.deepInclude(result.partly, { made: [], doubtful: [], leftOut: [] });
     }),
   ),
 );
