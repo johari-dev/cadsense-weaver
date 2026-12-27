@@ -14,14 +14,19 @@ const activeThreadRef = {
   environmentId: primaryEnvironmentId,
   threadId: ThreadId.make("thread-1"),
 } as const;
+const initialTarget = {
+  environmentId: primaryEnvironmentId,
+  cwd: "/repo",
+  projectName: "demo-app",
+  threadRef: activeThreadRef,
+};
+
+function searchKey(environmentId: EnvironmentId, cwd: string, query: string) {
+  return JSON.stringify([environmentId, cwd, query]);
+}
 
 vi.mock(import("../../hooks/useActiveProjectTarget"), () => ({
-  useActiveProjectTarget: () => ({
-    environmentId: primaryEnvironmentId,
-    cwd: "/repo",
-    projectName: "demo-app",
-    threadRef: activeThreadRef,
-  }),
+  useActiveProjectTarget: vi.fn(),
 }));
 vi.mock(import("../../state/filesystem"), async (original) => ({
   ...(await original()),
@@ -33,23 +38,27 @@ vi.mock(import("../../state/projects"), async (original) => {
     ...actual,
     projectEnvironment: {
       ...actual.projectEnvironment,
-      searchEntries: ((target: { input: { query: string } }) => {
-        searches.requested.push(target.input.query);
-        return searches.atoms.get(target.input.query);
+      searchEntries: (({
+        environmentId,
+        input,
+      }: Parameters<typeof actual.projectEnvironment.searchEntries>[0]) => {
+        searches.requested.push(input.query);
+        return searches.atoms.get(searchKey(environmentId, input.cwd, input.query));
       }) as unknown as typeof actual.projectEnvironment.searchEntries,
     },
   };
 });
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
+import { useActiveProjectTarget } from "../../hooks/useActiveProjectTarget";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { ProjectFilePicker } from "./ProjectFilePicker";
 
-function searchAtom(query: string) {
+function searchAtom(query: string, target = initialTarget) {
   const atom = Atom.make<AsyncResult.AsyncResult<ProjectSearchEntriesResult, Error>>(
     AsyncResult.initial(true),
   ).pipe(Atom.keepAlive);
-  searches.atoms.set(query, atom);
+  searches.atoms.set(searchKey(target.environmentId, target.cwd, query), atom);
   return atom;
 }
 
@@ -61,12 +70,60 @@ function fileResults(...paths: ReadonlyArray<string>) {
 }
 
 function resetSearches() {
+  vi.mocked(useActiveProjectTarget).mockReturnValue(initialTarget);
   searches.atoms.clear();
   searches.requested.length = 0;
   return AtomRegistry.make();
 }
 
 describe("useProjectFilePickerQuery", () => {
+  it.each([
+    { change: "directory", environmentId: primaryEnvironmentId, cwd: "/other" },
+    { change: "environment", environmentId: EnvironmentId.make("secondary"), cwd: "/repo" },
+  ])(
+    "hides old rows and errors when switching $change and opens the new file",
+    async ({ environmentId, cwd }) => {
+      const registry = resetSearches();
+      const nextTarget = {
+        environmentId,
+        cwd,
+        projectName: "other-app",
+        threadRef: { environmentId, threadId: ThreadId.make("thread-2") },
+      };
+      const previous = searchAtom("");
+      const next = searchAtom("", nextTarget);
+      registry.set(previous, fileResults("src/previous.ts"));
+      const setOpen = vi.fn();
+      const picker = () => (
+        <RegistryContext.Provider value={registry}>
+          <ProjectFilePicker setOpen={setOpen} />
+        </RegistryContext.Provider>
+      );
+      using openFile = vi
+        .spyOn(useRightPanelStore.getState(), "openFile")
+        .mockImplementation(() => {});
+      using _timers = fakeTimers();
+      await using screen = await render(picker(), { router: false });
+      expect(screen.container.textContent).toContain("previous.ts");
+
+      // Inspect the switch before the debounce can replace the old search.
+      vi.mocked(useActiveProjectTarget).mockReturnValue(nextTarget);
+      await screen.rerender(picker());
+      expect(screen.container.textContent).not.toContain("previous.ts");
+      expect(screen.container.textContent).toContain("Indexing workspace files…");
+      await act(() => registry.set(previous, AsyncResult.fail(new Error("Old search failed"))));
+      expect(screen.container.textContent).not.toContain("Old search failed");
+      expect(screen.container.textContent).toContain("Indexing workspace files…");
+
+      await act(() => vi.runOnlyPendingTimers());
+      expect(screen.container.textContent).toContain("Indexing workspace files…");
+      await act(() => registry.set(next, fileResults("src/current.ts")));
+      await screen.getByRole("option", { name: /current\.ts/ }).click();
+      expect(openFile).toHaveBeenCalledExactlyOnceWith(nextTarget.threadRef, "src/current.ts");
+      expect(setOpen).toHaveBeenCalledWith(false);
+    },
+  );
+
   it("ignores stale Enter/click while a narrower search loads and opens the highlighted result once it arrives", async () => {
     const registry = resetSearches();
     const initial = searchAtom("");
