@@ -55,6 +55,8 @@ export function useFollowAgent(
     readonly isVisible: boolean;
     /** Null while there is only one of the two. */
     readonly view: RobotOrPart | null;
+    /** The agent's part edit is visible in the assembly itself. */
+    readonly keepAssembly: boolean;
     /** When the agent last changed something on each. */
     readonly agentAt: Readonly<Record<RobotOrPart, string | undefined>>;
   },
@@ -72,6 +74,7 @@ export function useFollowAgent(
     if (view === null || at === null || at <= (seen ?? 0)) return;
     const stays =
       agentsView === view ||
+      (view === "robot" && options.keepAssembly) ||
       // Nobody saw it when it came, and the user has gone on since.
       !isNew ||
       leftAfter === lastMessage ||

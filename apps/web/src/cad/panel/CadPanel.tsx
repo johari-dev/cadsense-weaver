@@ -185,9 +185,22 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const robotOrPart = useRobotOrPart(threadRef);
   const { robotOnScreen } = robotOrPart;
   const partNow = localCopy.data?.copy ?? null;
+  const partSource = partNow?.onshape?.source;
   const { choose, onTouch, onPress } = useFollowAgent(threadRef, robotOrPart, {
     panel: root,
     isVisible: visible,
+    // An edit in a studio used by the assembly will be drawn in place. Its
+    // own shape and even the list of sources can arrive after the edit.
+    keepAssembly:
+      assembly !== null &&
+      canSendWith(partNow, assembly) &&
+      (pieces?.revision !== assembly.revision ||
+        pieces.assembly.sources.some(
+          (tab) =>
+            tab.versionId === null &&
+            tab.documentId === partSource?.documentId &&
+            tab.elementId === partSource.elementId,
+        )),
     view:
       assembly === null || partNow === null
         ? null
