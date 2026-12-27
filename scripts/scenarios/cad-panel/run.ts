@@ -2794,6 +2794,8 @@ chapter("New parts on the robot", async () => {
     await row("Bracket <1>").click();
     await button("Open part").click();
     await button("14 features").waitFor();
+    // Let the original finish locally so a cold start can't replace "Local only" with an exact preview.
+    await rebuiltHere(page, 14);
     await draftSize("width", "90 mm");
     await sees(/built on this computer|Local only/);
     await button("Back to Practice robot").click();

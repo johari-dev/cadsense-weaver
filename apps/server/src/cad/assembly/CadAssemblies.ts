@@ -297,6 +297,7 @@ interface DraftInput extends CadThreadInput {
 
 interface Opened {
   draft?: {
+    readonly assembly: CadAssembly;
     readonly tab: CadPartStudioRef;
     readonly drawing: CadDraftDrawing;
     readonly robot: Saved["robot"];
@@ -683,9 +684,15 @@ const make = Effect.gen(function* () {
     function* (input) {
       const { threadId, preview } = input;
       if (!input.exact) return yield* saveDraft(input);
-      const { saved } = yield* find(threadId);
+      const { saved, draft } = yield* find(threadId);
       if (!preview || !saved || saved.robot?.modelId !== input.baseModelId) return null;
       const assembly = saved.assembly;
+      // Local placements change the drawing, but not the mates solved for this pair of versions.
+      if (draft?.assembly === assembly && draft.drawing.exact && draft.drawing.preview === preview)
+        return yield* saveDraft({
+          ...input,
+          solved: { assembly, moved: draft.drawing.moved ?? [] },
+        });
       const moved = yield* OnshapeBridge.signedInAccount(bridge).pipe(
         Effect.flatMap((accountId) =>
           previewPositions({ bridge, accountId, tab: assembly.ref }, assembly, preview),
@@ -784,6 +791,7 @@ const make = Effect.gen(function* () {
             if (!drawn) return;
             const drawnParts = replacements.filter(({ id }) => Object.hasOwn(own, id));
             opened.draft = {
+              assembly: saved.assembly,
               tab,
               robot: saved.robot,
               drawing: {
