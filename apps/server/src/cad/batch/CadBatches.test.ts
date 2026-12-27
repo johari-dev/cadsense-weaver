@@ -5733,7 +5733,8 @@ scenario(
       const { onshape } = world;
       world.change(setValue("Boss", "depth", "6 mm"));
       yield* world.built();
-      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      const shown = yield* previewed(world);
+      assert.strictEqual(shown._tag, "ready");
       const own = onshape.branches()[0]!;
       const other = onshape.addWorkspace(own.name);
       const deleted = yield* Deferred.make<void>();
@@ -5747,6 +5748,10 @@ scenario(
       assert.strictEqual(onshape.branches().length, 1);
       assert.isDefined(onshape.workspace(other.id));
       assert.isNull(yield* world.read);
+      // The cleanup was signed in. It must remove the workspace without losing the
+      // picture or making another branch when this chat opens again.
+      assert.deepEqual(yield* previewed(world), shown);
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
     }),
 );
 

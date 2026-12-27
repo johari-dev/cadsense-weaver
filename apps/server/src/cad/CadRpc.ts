@@ -102,7 +102,9 @@ export const layer = Layer.mergeAll(
           input.preview
             ? bridge.session.pipe(
                 Stream.map((session) => (session._tag === "signed-in" ? session.accountId : null)),
-                Stream.catch(() => Stream.make(null)),
+                Stream.catch(() => Stream.empty),
+                // A saved sign-in can take seconds to check. Start the local drawing now.
+                Stream.prepend([null]),
                 Stream.changes,
                 Stream.switchMap(() =>
                   drawing.withDraft(input, batches.watchDraft(input), batches.previewFor),

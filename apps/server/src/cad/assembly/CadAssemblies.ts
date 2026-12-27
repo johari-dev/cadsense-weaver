@@ -822,37 +822,36 @@ const make = Effect.gen(function* () {
         shapes: [...shapes, modelId],
         movable: replacements.map(({ id }) => id),
         isWhole: true,
-        whenSaved: ({ modelId: drawn, own }) =>
-          Effect.gen(function* () {
-            if (!drawn) return;
-            const drawnParts = replacements.filter(({ id }) => Object.hasOwn(own, id));
-            opened.draft = {
-              assembly: saved.assembly,
+        whenSaved: Effect.fnUntraced(function* ({ modelId: drawn, own }) {
+          if (!drawn) return;
+          const drawnParts = replacements.filter(({ id }) => Object.hasOwn(own, id));
+          opened.draft = {
+            assembly: saved.assembly,
+            tab,
+            robot: saved.robot,
+            drawing: {
+              draftRevision,
+              baseModelId,
+              exact,
+              modelId: drawn,
+              partModelId: modelId,
+              replacements: drawnParts,
+              ...(preview && { preview }),
+              ...(solved?.moved.length && { moved: solved.moved }),
+            },
+          };
+          if (exact && preview)
+            yield* encodeDrawing({
+              ref: saved.assembly.ref,
               tab,
-              robot: saved.robot,
-              drawing: {
-                draftRevision,
-                baseModelId,
-                exact,
-                modelId: drawn,
-                partModelId: modelId,
-                replacements: drawnParts,
-                ...(preview && { preview }),
-                ...(solved?.moved.length && { moved: solved.moved }),
-              },
-            };
-            if (exact && preview)
-              yield* encodeDrawing({
-                ref: saved.assembly.ref,
-                tab,
-                drawing: opened.draft.drawing,
-              }).pipe(
-                Effect.flatMap((contents) =>
-                  fileOf("drafts", threadId).pipe(Effect.flatMap((file) => write(file, contents))),
-                ),
-                Effect.ignore({ log: true }),
-              );
-          }),
+              drawing: opened.draft.drawing,
+            }).pipe(
+              Effect.flatMap((contents) =>
+                fileOf("drafts", threadId).pipe(Effect.flatMap((file) => write(file, contents))),
+              ),
+              Effect.ignore({ log: true }),
+            );
+        }),
       });
       return answer.modelId && opened.draft?.drawing.replacements.length
         ? opened.draft.drawing
