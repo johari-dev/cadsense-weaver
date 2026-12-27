@@ -16,3 +16,8 @@ export const CAD_HOLDS_ENABLED: boolean = false;
 export const CanHold = Context.Reference<boolean>("t3/cad/CanHold", {
   defaultValue: () => CAD_HOLDS_ENABLED,
 });
+
+/** Read-only previews are always available. Saving mates awaits the Onshape trial. */
+export const CanMate = Context.Reference<boolean>("t3/cad/CanMate", {
+  defaultValue: () => false,
+});

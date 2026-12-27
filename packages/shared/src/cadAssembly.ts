@@ -55,5 +55,6 @@ export const quotedName = (name: string) =>
 export const isMovedLate = ({ place, sent }: CadMovedTooLate) =>
   sent === undefined || place.some((value, at) => value !== sent.place[at]);
 /** Somebody changed what it is held to after it was sent. */
-export const isHeldLate = ({ hold, sent }: CadMovedTooLate) =>
-  sent !== undefined && JSON.stringify(hold ?? null) !== JSON.stringify(sent.hold);
+export const isHeldLate = ({ hold, sent, mateChange }: CadMovedTooLate) =>
+  mateChange !== undefined ||
+  (sent !== undefined && JSON.stringify(hold ?? null) !== JSON.stringify(sent.hold));
