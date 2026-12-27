@@ -6,6 +6,7 @@ import {
   type CadDraft,
   type CadLocalCopyStatus,
   type CadLocalResult,
+  type CadLocalRebuild,
   type CadMilestone,
   type CadMilestoneId,
   type CadModelSource,
@@ -216,6 +217,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   /** For as long as the user holds the button for it, the panel shows the other one of the two. */
   const [flippedTo, setFlippedTo] = useState<"version" | "now" | null>(null);
   const isFlipped = flippedTo !== null;
+  const [missingPreview, setMissingPreview] = useState<CadBatchId | null>(null);
   /** Which of Onshape's shapes turned out to have nothing to see when it was held. */
   const [emptyNow, setEmptyNow] = useState<string | null>(null);
   const requests = useEnvironmentQueryData(cadEnvironment.requests(target)) ?? NO_REQUESTS;
@@ -331,9 +333,18 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     /** Not of changes that a sync has discarded, whose result can stay until the next one is done. */
     const isOfDraft = (made: CadLocalResult | null | undefined) =>
       made != null && (historySince === null || made.draftRevision >= historySince);
-    const rebuild = rebuildQuery.data && {
-      ...rebuildQuery.data,
-      result: isOfDraft(rebuildQuery.data.result) ? rebuildQuery.data.result : null,
+    const answer = rebuildQuery.data;
+    const expired = answer?.preview?._tag === "ready" && answer.preview.batchId === missingPreview;
+    const rebuild: CadLocalRebuild | null = answer && {
+      ...answer,
+      ...((expired || (needsLocal && answer.result?.stop)) && {
+        preview: {
+          _tag: "unavailable",
+          reason: "unknown",
+          draftRevision: answer.result?.draftRevision ?? copy.draftRevision,
+        },
+      }),
+      result: isOfDraft(answer.result) ? answer.result : null,
     };
     const hasChanges = copy.operationCount > 0;
     // Null also means no batch, so only a first answer says which model to open on.
@@ -399,6 +410,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       onScreen?.base === base &&
       before?._tag === "local" &&
       before.preview &&
+      before.preview.batchId !== missingPreview &&
       before.draftRevision < copy.draftRevision &&
       draftSource._tag === "synced" &&
       !find("local") &&
@@ -568,6 +580,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             leavesCopies={leavesCopies}
             onGone={() => {
               if (source._tag === "synced") setEmptyNow(mainRevision ?? null);
+              if (source._tag === "local" && source.preview) {
+                setMissingPreview(source.preview.batchId);
+                setHeld(null);
+              }
               // A newer rebuild of the draft has taken the place of this one, and comes by itself.
               if (source._tag !== "milestone") return;
               // It can take minutes, so the hold ends here and does not bring it up in the middle of something.
@@ -963,7 +979,10 @@ function OpenedPartStudio(props: {
   const [lostNames, setLostNames] = useState<ReadonlyArray<string>>([]);
   const askBeforeSync = (question: SyncQuestion) => setAsked({ question, isOpen: true });
   const isMerging = useIsMerging(threadRef);
-  const isGone = (props.milestone !== null || props.isFlipped) && phase === "empty";
+  const isPreview = source._tag === "local" && !!source.preview;
+  const isGone =
+    ((props.milestone !== null || props.isFlipped) && phase === "empty") ||
+    (isPreview && (phase === "empty" || phase === "failed"));
   const reportGone = useEffectEvent(props.onGone);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the store learns that the server no longer has the shape, when it asks for the file
   useEffect(() => {
@@ -1086,16 +1105,18 @@ function OpenedPartStudio(props: {
   const [wordsPlace, setWordsPlace] = useState<HTMLDivElement | null>(null);
   const notes = (
     <>
-      <ModelNote
-        threadRef={threadRef}
-        phase={phase}
-        failure={props.failure}
-        source={source}
-        partsWithoutShape={copy?.partsWithoutShape ?? 0}
-        isUnbuilt={isUnbuilt}
-        isBlank={isBlank}
-        isInOnshape={props.syncedAt !== null}
-      />
+      {isPreview && (isGone || phase === "loading") ? null : (
+        <ModelNote
+          threadRef={threadRef}
+          phase={phase}
+          failure={props.failure}
+          source={source}
+          partsWithoutShape={copy?.partsWithoutShape ?? 0}
+          isUnbuilt={isUnbuilt}
+          isBlank={isBlank}
+          isInOnshape={props.syncedAt !== null}
+        />
+      )}
       {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
         <p role="alert" className={CAD_NOTE_CLASS}>
           {batch === null || isOther ? (
@@ -1298,6 +1319,7 @@ function OpenedPartStudio(props: {
               (source._tag !== "local" ||
                 (labelled.source._tag === "local" &&
                   source.modelId === labelled.source.modelId &&
+                  source.preview?.batchId === labelled.source.preview?.batchId &&
                   source.draftRevision === copy.draftRevision))
             }
           />

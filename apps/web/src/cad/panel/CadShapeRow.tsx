@@ -173,7 +173,6 @@ export function CadShapeRow(props: {
     }
   });
 
-  /** The newest finished rebuild is of an older draft. */
   const now = shapes.find((shape) => shape._tag === "local");
   const isExact = !!now?.preview;
   const waitingForExact =
@@ -181,6 +180,7 @@ export function CadShapeRow(props: {
     shown === "local" &&
     (props.seen?.source._tag !== "local" ||
       props.seen.source.preview?.batchId !== now.preview?.batchId);
+  /** The newest finished rebuild is of an older draft. */
   const isBehind =
     copy.operationCount > 0 &&
     rebuild.result !== null &&
@@ -615,6 +615,8 @@ function useLocalNews(
       isProblem: preview._tag === "failed",
     };
   }
+  if (preview && preview.draftRevision < copy.draftRevision)
+    return { title: <CadPreviewNote key={copy.draftRevision} />, text: null, isProblem: false };
   // No change to such a part can be shown here. So it is said once, and stays as it is while more are made.
   const originalStop = result?.originalStop;
   if (originalStop !== undefined && result?.partly === undefined) {

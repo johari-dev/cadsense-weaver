@@ -149,7 +149,10 @@ async function openPanel(
     answerRpc(CAD_WS_METHODS.readModel, ({ source, threadId }: CadReadModelInput) => {
       asked.push(source);
       if (threadId === stuckThread.id) return Effect.never;
-      if ("modelId" in source && replaced.has(source.modelId)) {
+      if (
+        ("modelId" in source && replaced.has(source.modelId)) ||
+        (source._tag === "batch" && replaced.has(source.batchId))
+      ) {
         return Effect.fail(new CadRequestError({ reason: "no-model" }));
       }
       // Onshape has none of a part it has never seen.
@@ -496,6 +499,57 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
   expect(app.model()).toBe("batch");
   await act(() => useRightPanelStore.getState().close(ref));
   await expect.poll(app.cad.previewSubscriptions, SLOW).toBe(0);
+});
+
+it("keeps a measurement and labels the local drawing until the exact download finishes", async () => {
+  const result = rebuiltHere(3, "bolts");
+  const build = { result, rebuilding: null };
+  await using app = await openPanel({ draft, rebuild: build });
+  await expect.poll(app.model, SLOW).toBe("local");
+  await button("Measure").click();
+  await app.clickModel();
+  const measured = page.getByRole("status").filter({ hasText: "Area" });
+  await expect.element(measured, SLOW).toBeInTheDocument();
+  const download = Promise.withResolvers<void>();
+  app.waiting.of = ["batch"];
+  app.waiting.for = download.promise;
+  const preview = {
+    _tag: "ready",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "checked",
+    featureIds: {},
+  } as const;
+  await act(() => app.cad.set({ rebuild: { ...build, preview } }));
+  const exact = row.getByRole("button", { name: "Now, from Onshape" });
+  await expect.element(exact).toHaveAttribute("aria-pressed", "false");
+  await expect.element(measured).toBeInTheDocument();
+  await expect.element(label).toHaveTextContent("3 features not shown");
+  await button("Measure").click();
+  await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("batch");
+  expect(app.model()).toBe("local");
+  await expect.element(exact).toHaveAttribute("aria-pressed", "false");
+  download.resolve();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await expect.element(exact).toHaveAttribute("aria-pressed", "true");
+});
+
+it("returns to the local drawing if the exact file has disappeared", async () => {
+  const build = { result: rebuiltHere(3, "bolts"), rebuilding: null };
+  await using app = await openPanel({ draft, rebuild: build });
+  await expect.poll(app.model, SLOW).toBe("local");
+  app.replaced.add(ready.batchId);
+  const preview = {
+    _tag: "ready",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "gone",
+    featureIds: {},
+  } as const;
+  await act(() => app.cad.set({ rebuild: { ...build, preview } }));
+  await expect.element(page.getByText(/The exact shape is unavailable/), SLOW).toBeVisible();
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
 });
 
 it("shows the feature refusal and the connection fallback in the same place", async () => {
