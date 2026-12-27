@@ -12,7 +12,14 @@ import { moveAlong } from "./moveAlong";
 
 type Position = "start" | "source" | "end";
 const Header = createContext<Record<Position, HTMLElement | null> | null>(null);
+const Beside = createContext<HTMLElement | null>(null);
 const Below = createContext<HTMLElement | null>(null);
+
+/** The assembly inspector shares the frame with the canvas and its projected marks. */
+export function BesideModel({ children }: { readonly children: ReactNode }) {
+  const host = use(Beside);
+  return host ? createPortal(children, host) : null;
+}
 
 /** A tool that needs room of its own. The viewer still gets the full remaining frame. */
 export function BelowModel({ children }: { readonly children: ReactNode }) {
@@ -83,6 +90,7 @@ export function CadModelArea({
   readonly another?: ReactNode;
   readonly comparing?: boolean;
 }) {
+  const [beside, setBeside] = useState<HTMLDivElement | null>(null);
   const [below, setBelow] = useState<HTMLDivElement | null>(null);
   const [start, setStart] = useState<HTMLDivElement | null>(null);
   const [source, setSource] = useState<HTMLDivElement | null>(null);
@@ -115,15 +123,22 @@ export function CadModelArea({
         <div ref={setEnd} className="flex items-center gap-1" />
         {another}
       </div>
+      <div className="flex min-h-0 flex-1 @max-[34rem]/model:flex-col">
       <div
         data-cad-frame
-        className="@container relative min-h-0 flex-1 pb-(--cad-row) pl-(--cad-rail)"
+        className="@container relative min-h-0 min-w-0 flex-1 pb-(--cad-row) pl-(--cad-rail)"
       >
         <div className="absolute inset-0">
           <Below value={below}>
-            <Header value={{ start, source, end }}>{children}</Header>
+            <Beside value={beside}><Header value={{ start, source, end }}>{children}</Header></Beside>
           </Below>
         </div>
+      </div>
+      <div
+        ref={setBeside}
+        data-assembly-panel
+        className="my-2.5 mr-2.5 flex max-h-[calc(100%-1.25rem)] w-74 shrink-0 flex-col self-start overflow-y-auto overscroll-contain rounded-xl border bg-card/95 shadow-xl empty:hidden has-[>[data-robot-send]:only-child:empty]:hidden @max-[34rem]/model:mt-0 @max-[34rem]/model:max-h-[48%] @max-[34rem]/model:max-w-[calc(100%-1.25rem)] @max-[34rem]/model:self-end"
+      />
       </div>
       <div
         ref={setBelow}

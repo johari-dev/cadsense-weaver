@@ -1005,6 +1005,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       selectedId={selected?.featureId ?? null}
       steps={props.card === undefined ? null : steps}
       isInColumn={props.card !== undefined}
+      used={props.card?.used}
       versions={versions}
     />
   );

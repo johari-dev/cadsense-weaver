@@ -6,6 +6,7 @@ import {
 import {
   type CadAssembly,
   type CadBatch,
+  type CadDraft,
   type CadLocalCopyStatus,
   type CadPartStudioRef,
   type CadPlacing,
@@ -20,6 +21,7 @@ import { createPortal } from "react-dom";
 import { useEnvironmentQuery, useEnvironmentQueryData } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cn } from "../../lib/utils";
+import { partVariables, type PartVariables } from "../edit/cadFeatures";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { RetryButton } from "./CadNotes";
@@ -116,6 +118,32 @@ export function useLoadPicked(
   };
 }
 
+/** Read only the saved header. A late response must never label a different pick. */
+function usePartVariables(thread: ScopedThreadRef, draft: CadDraft | null, partId: string | undefined) {
+  const source = draft?.manifest?.source;
+  const features = draft?.workingFeatures;
+  const [usage, setUsage] = useState<{ key: string; features: typeof features; used: PartVariables }>();
+  const key = source && partId && JSON.stringify([thread, source, partId]);
+  const read = useEffectEvent(async (signal: AbortSignal) => {
+    if (!key || !features || !source || !partId) return;
+    const { elementId, microversionId } = source;
+    const body = await cadPanelSlots.readEditBody(
+      thread, { _tag: "synced", base: {elementId, microversionId} }, partId, null, signal,
+    ).catch(() => null);
+    if (signal.aborted) return;
+    const used = await partVariables(features, body?.faceFeatureIds.flat() ?? []);
+    if (!signal.aborted) setUsage({ key, features, used });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the saved model supplies the selected body's features
+  useEffect(() => {
+    if (!key) return;
+    const controller = new AbortController();
+    void read(controller.signal);
+    return () => controller.abort();
+  }, [key, features]);
+  return usage && usage.key === key && usage.features === features ? usage.used : undefined;
+}
+
 /** The features, sizes and variables of the open part, to change beside the assembly it is in. */
 export function PartSizes(props: {
   readonly threadRef: ScopedThreadRef;
@@ -125,6 +153,7 @@ export function PartSizes(props: {
   readonly batch: CadBatch | null;
   readonly openEdits: OpenEdits;
   readonly card: CadEditCard;
+  readonly partId: string | undefined;
   /** Where it says things, below the assembly. */
   readonly wordsPlace: HTMLElement | null;
 }) {
@@ -134,6 +163,7 @@ export function PartSizes(props: {
   const messages = useMessages();
   const draftQuery = useEnvironmentQuery(cadEnvironment.draft(target));
   const draft = draftQuery.data;
+  const used = usePartVariables(props.threadRef, draft?.manifest && isSamePart(draft.manifest.source, props.studio) ? draft : null, props.partId);
   const history = useEnvironmentQueryData(cadEnvironment.history(target));
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
     reportFailure: false,
@@ -171,7 +201,7 @@ export function PartSizes(props: {
       readOnly={false}
       toolbar={false}
       isBlank={false}
-      card={props.card}
+      card={{...props.card, used}}
       viewTools={null}
       wordsPlace={props.wordsPlace}
       measuring={false}

@@ -26,7 +26,6 @@ import { RetryButton } from "./CadNotes";
 import { PIECE_NOTES } from "./CadPartsList";
 import { OpenTabInOnshape } from "./OpenOnshapeButton";
 import { groupOf, nameAmong, noteOf, type PickedPart, studioOf, withoutNumber } from "./robotRows";
-import { CAD_SURFACE_CLASS } from "./surface";
 import { type CadActions, wouldDropWork } from "./useCadActions";
 
 type OpenCopy = NonNullable<CadLocalCopyStatus["copy"]>;
@@ -173,7 +172,6 @@ export function PickedPartCard(props: {
   return (
     <div
       className={cn(
-        CAD_SURFACE_CLASS,
         "flex max-w-full flex-col px-2.5 py-1.5 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11",
       )}
     >
@@ -262,7 +260,7 @@ export function PickedPartCard(props: {
         )}
       </div>
       {count === 1 ? (
-        <div className="flex items-end justify-between gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-x-3">
           <PartMates
             key={picked.ids[0]}
             assembly={assembly}

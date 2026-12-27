@@ -73,7 +73,6 @@ export type ClickedPart = { readonly ids: ReadonlyArray<string> } | { readonly n
 
 /** What the assembly is made of, in Onshape's own groups. Beside the model, like the list of features. */
 export function CadPartsList(props: {
-  readonly className: string;
   readonly assembly: CadAssembly;
   /** Null for a moment after a sync, while the list is still the one before it. */
   readonly status: CadAssemblyStatus | null;
@@ -147,15 +146,11 @@ export function CadPartsList(props: {
       ? partIds.some((id) => lit.has(id))
       : partIds.length <= lit.size && partIds.every((id) => lit.has(id)));
   return (
-    // It ends above whatever is at the bottom of the model, however tall that is.
     <section
       data-parts-list
       aria-label={gt`Parts`}
       data-cad-in-use={(search === "" ? undefined : "picked") satisfies InUse}
-      className={cn(
-        "pointer-events-auto flex min-h-0 max-h-[max(0px,min(100%-5.75rem,100%-var(--cad-notes,0px)-var(--cad-compass,0px)-0.5rem))] w-64 max-w-full flex-col overflow-y-auto overscroll-contain rounded-xl border bg-card/92 shadow-xl @max-2xl:z-10 @max-2xl:max-h-[max(0px,min(100%-8.25rem,100%-var(--cad-notes,0px)-var(--cad-compass,0px)-0.5rem))]",
-        props.className,
-      )}
+      className="flex min-h-32 flex-col overflow-y-auto overscroll-contain"
     >
       <div className="flex items-center gap-1 border-b py-1.5 pr-2 pl-2.5">
         <h2 className="flex-1 font-medium">
@@ -171,7 +166,12 @@ export function CadPartsList(props: {
           onChange={(event) => setSearch(event.target.value)}
           onKeyDown={(event) => {
             // The browser clears the search with it. In a narrow window it would close the whole panel too.
-            if (event.key === "Escape" && search !== "") event.stopPropagation();
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            if (search === "") {
+              event.preventDefault();
+              props.onClose();
+            }
           }}
           placeholder={gt`Search`}
           aria-label={
@@ -334,7 +334,7 @@ const PartRow = memo(function PartRow(props: {
         aria-description={props.newLabel}
         aria-pressed={isLit}
         disabled={partIds.length === 0}
-        onClick={() => props.onSelect(props.isAllLit ? [] : row.partIds)}
+        onClick={() => props.onSelect(props.isAllLit && isOpen !== null ? [] : row.partIds)}
         onDoubleClick={isOpen === null ? undefined : toggle}
         className={cn(
           "flex min-h-6.5 min-w-0 flex-1 items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",

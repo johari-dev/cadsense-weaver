@@ -9,20 +9,18 @@ import type {
 } from "@t3tools/contracts";
 import { combined, pieceId } from "@t3tools/shared/cadAssembly";
 import { holdTargetOf } from "@t3tools/shared/cadHoldTarget";
-import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
-import { CloudIcon, RefreshCwIcon } from "lucide-react";
+import { ChevronLeftIcon, CloudIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Button } from "../../components/ui/button";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
-import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
+import { BesideModel, CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
+import { IconButton } from "../edit/CadFeatureCard";
 import { stopLink } from "../chatLinks";
 import { usePanelKeys } from "../panelKeys";
 import {
@@ -219,12 +217,6 @@ export function CadRobot(props: {
   );
 }
 
-// Keep both the list and its toggle out of the way of a full-width send card. A part's sizes share the room with it.
-// The header and canvas share the outer container, including the tool rail.
-const PARTS_VISIBILITY =
-  "@max-[46rem]/model:group-has-[[data-robot-send]_section:not([data-part-sizes]_*)]/model:hidden";
-const IN_USE = "[data-cad-in-use]";
-
 /** Everything that floats over the robot. */
 function OpenedRobot(props: {
   readonly draftNote: ReactNode;
@@ -257,12 +249,7 @@ function OpenedRobot(props: {
     `${session?._tag}:${status.syncedAt}`,
   );
   const opening = useOpenPart({ copy, actions, onShowPart });
-  const [isListOpen, setListOpen] = useLocalStorage<boolean, boolean>(
-    `t3code:cad-parts-list:${scopedThreadKey(props.threadRef)}`,
-    true,
-    Schema.Boolean,
-    { keepRejected: true },
-  );
+  const [isListOpen, setListOpen] = useState(false);
   /** Lit up for as long as the user points at something about them. Nothing is picked by it. */
   const [pointed, setPointed] = useState<ReadonlyArray<string>>([]);
   /** The ids of the parts that are lit up. */
@@ -308,26 +295,12 @@ function OpenedRobot(props: {
     setPickedBoughtId(id);
   });
   const root = useRef<HTMLDivElement>(null);
-  /** Tells the list how tall the notes are, which it would cover. */
-  const tellNotes = useStableCallback((notes: HTMLDivElement | null) => {
-    if (notes === null) return;
-    return observeResize(notes, () =>
-      root.current?.style.setProperty("--cad-notes", `${notes.offsetHeight}px`),
-    );
-  });
-  const pickPlaced = useStableCallback((id: string, of: string, at: Vec3) => {
+  const pickPlaced = useStableCallback((id: string, of: string) => {
     if (hasPicked || pickedBoughtId !== of) return;
     setPickedBoughtId(null);
     setSelected([id]);
-    // The list can lie over the very part that the user has just placed. With a search or a link in it, it stays.
-    const box = root.current?.getBoundingClientRect();
-    const partsList = root.current?.querySelector("[data-parts-list]");
-    const spot = viewer?.project(at);
-    if (!box || !partsList || !spot) return;
-    if (partsList.matches(IN_USE) || partsList.querySelector(IN_USE) !== null) return;
-    const list = partsList.getBoundingClientRect();
-    const [x, y] = [box.left + spot.x, box.top + spot.y];
-    if (x >= list.left && x <= list.right && y >= list.top && y <= list.bottom) setListOpen(false);
+    // Keep an unfinished link or search available.
+    if (!root.current?.closest("[data-cad-frame]")?.parentElement?.querySelector("[data-parts-list][data-cad-in-use], [data-parts-list] [data-cad-in-use]")) setListOpen(false);
   });
   // Without one, there is nothing to place it over, or the next file is still on its way to the screen.
   const hasNoPicture = phase === "failed" || (status.robot === null && !status.isLoading);
@@ -342,7 +315,7 @@ function OpenedRobot(props: {
     setPlacing(true);
     const id = await newParts.place(part, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...at, 1]);
     setPlacing(false);
-    if (id !== null) pickPlaced(id, boughtId(part), at);
+    if (id !== null) pickPlaced(id, boughtId(part));
   };
   const drawn = drawnParts(status);
   const newPieces = asPieces(newParts.parts);
@@ -503,7 +476,7 @@ function OpenedRobot(props: {
     }
     return true;
   });
-  const picked = pickedPart(assembly, lit);
+  const picked = isListOpen ? null : pickedPart(assembly, lit);
   const studio = picked && studioOf(assembly, picked.piece);
   const isPickedOpen = isOpenHere(copy, studio);
   /** Something of the open part would be lost or left behind if another one took its place. */
@@ -549,26 +522,29 @@ function OpenedRobot(props: {
     placing: newParts.placing,
     onStart: props.onStay,
   });
-  /** The part whose sizes the user has closed, which come back with the next one. */
-  const [closedFor, setClosedFor] = useState<string | null>(null);
-  if (closedFor !== null && closedFor !== studio?.elementId) setClosedFor(null);
-  const showsSizes = isPickedOpen && closedFor === null;
   const [sizesHost, setSizesHost] = useState<HTMLElement | null>(null);
   const [wordsPlace, setWordsPlace] = useState<HTMLElement | null>(null);
-  const openSizes = (isOpen: boolean) => setClosedFor(isOpen ? null : (studio?.elementId ?? null));
+  const closePanel = () => {
+    setListOpen(false);
+    letGo();
+  };
+  const backToParts = () => {
+    setListOpen(true);
+    setClicked({ ids: lit });
+  };
   usePanelKeys({
     // With a part's sizes open, they are of that part.
     undo: () => {
-      if (!showsSizes) void newParts.step("undo");
+      if (!isPickedOpen) void newParts.step("undo");
     },
     redo: () => {
-      if (!showsSizes) void newParts.step("redo");
+      if (!isPickedOpen) void newParts.step("redo");
     },
     escape: () => {
       // An open row of the sizes closes first, and then the part is let go of.
       if (sizesHost?.querySelector('[data-feature][aria-expanded="true"]')) return false;
       if (isHolding) setHolding(null);
-      else if (hasPick) letGo();
+      else if (isListOpen || hasPick) closePanel();
       // Without a robot it only waits to go on.
       else if (measuring && viewer !== null) setMeasuring(false);
       else if (cutting) setCutting(false);
@@ -591,6 +567,7 @@ function OpenedRobot(props: {
       if (takeHold(pick === null ? [] : [pick.partId], "model")) return showLit();
       setClicks((count) => count + 1);
       setPickedBoughtId(null);
+      setListOpen(false);
       setSelected(pick === null ? [] : [pick.partId]);
       setClicked(pick && { ids: [pick.partId] });
     });
@@ -653,10 +630,6 @@ function OpenedRobot(props: {
     !(batch && isOfRobot(batch, assembly) && hasBranches(batch));
   const newLabel = localOnly ? gt`New, not in Onshape.` : gt`New, maybe in Onshape.`;
   const counts = { total: count, added: newPieces.length, localOnly };
-  const closeList = () => {
-    if (clicked && "newParts" in clicked) setClicked(null);
-    setListOpen(false);
-  };
   /** Parts that were taken back, or sent, and are in the robot's file until it is made anew. */
   const isGoneDrawn = drawnNew.length < drawn.size;
   // The robot from before stays for as long as the next one loads, with the new parts it had then. One that is
@@ -698,75 +671,6 @@ function OpenedRobot(props: {
         </p>
       ) : null}
       <div ref={setWordsPlace} className="contents" />
-      {picked === null ? null : (
-        <PickedPartCard
-          threadRef={props.threadRef}
-          picked={picked}
-          assembly={assembly}
-          status={isListCurrent ? status : null}
-          copy={copy}
-          actions={actions}
-          isSignedIn={session?._tag !== "signed-out"}
-          loading={loading}
-          isReplaced={isReplaced}
-          // Of another part, which has to go first.
-          waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}
-          onOpen={(url, name) => {
-            setOpenedClick(click);
-            // An explicit open can beat the delayed pick. Both must keep the same drafts.
-            if (canLoad && isInRobotDocument && copy && newParts.placing) {
-              const { on, revision } = newParts.placing;
-              void actions
-                .openPart(url, false, undefined, {
-                  draft: copy.draftRevision,
-                  placing: { on, revision },
-                })
-                .then((result) => {
-                  if (result._tag === "Success") onShowPart();
-                });
-            } else void opening.open(url, name);
-          }}
-          onShowPart={onShowPart}
-          onPoint={setPointed}
-        />
-      )}
-      {pickedNew.length === 0 ? null : (
-        <NewPartCard
-          threadRef={props.threadRef}
-          assembly={assembly}
-          pieces={newPieces}
-          picked={pickedNew}
-          newLabel={newLabel}
-          drawn={drawn}
-          onTakeBack={() => void newParts.takeBack(pickedNew)}
-        >
-          {move === null ? null : (
-            <MoveRow key={move.id} move={move} onDone={() => setSelected([])} />
-          )}
-          {newParts.canHold ? (
-            <HoldRow
-              assembly={assembly}
-              picked={pickedNew}
-              isChoosing={isHolding}
-              notChosen={isHolding ? holding.notChosen : null}
-              onChoose={(isOn) => (isOn ? choose(null) : setHolding(null))}
-              onLetGo={() => void newParts.hold(pickedNew, null)}
-              onPoint={setPointed}
-            />
-          ) : null}
-        </NewPartCard>
-      )}
-      {bought === null || pickedBought === null ? null : (
-        <BoughtPartCard
-          threadRef={props.threadRef}
-          part={pickedBought}
-          canPlace={canPlaceBought}
-          failure={bought.forgetFailureOf(pickedBought)}
-          label={bought.labelOf(pickedBought)}
-          onPlace={() => void placeBought(pickedBought)}
-          onForget={() => void bought.forget(pickedBought)}
-        />
-      )}
       <MovedTooLate
         parts={newParts.movedTooLate}
         on={assembly.ref}
@@ -852,11 +756,7 @@ function OpenedRobot(props: {
             ? "picked"
             : undefined) satisfies InUse
       }
-      className={cn(
-        "pointer-events-none absolute inset-0",
-        // The directions of a cut stand on the notes, and need this much.
-        cutting && "[--cad-compass:84px]",
-      )}
+      className="pointer-events-none absolute inset-0"
     >
       {opening.question}
       {drive && driveOpen && !paused && !cutting && !measuring ? (
@@ -877,14 +777,14 @@ function OpenedRobot(props: {
           robot={assembly}
           batch={batch}
           openEdits={props.openEdits}
-          card={{ isOpen: showsSizes, onOpen: openSizes, host: sizesHost }}
+          card={{ isOpen: true, onOpen: closePanel, host: sizesHost }}
+          partId={picked?.piece.shape?.partId}
           wordsPlace={wordsPlace}
         />
       ) : null}
-      <div className="absolute inset-x-2.5 ml-(--cad-rail) top-2.5 bottom-2.5 flex items-start justify-between gap-1.5 @max-2xl:flex-col-reverse @max-2xl:justify-end">
+      <BesideModel>
         {isListOpen ? (
           <CadPartsList
-            className={PARTS_VISIBILITY}
             assembly={assembly}
             status={isListCurrent ? status : null}
             count={count}
@@ -912,9 +812,10 @@ function OpenedRobot(props: {
               setClicks((count) => count + 1);
               setPickedBoughtId(null);
               setSelected(ids);
+              if (pickedPart(assembly, ids)) setListOpen(false);
               setClicked(null);
             }}
-            onClose={closeList}
+            onClose={closePanel}
           />
         ) : null}
         <InModelHeader at="end">
@@ -924,12 +825,12 @@ function OpenedRobot(props: {
           </div>
         </InModelHeader>
         <InModelHeader at="start">
-          <div aria-live="polite" className={cn("flex items-center", PARTS_VISIBILITY)}>
+          <div aria-live="polite" className="flex items-center">
             <PartsCount
               {...counts}
               list={{
                 open: isListOpen,
-                toggle: isListOpen ? closeList : () => setListOpen(true),
+                toggle: isListOpen ? closePanel : backToParts,
                 showNew: () => {
                   setListOpen(true);
                   setClicked({ newParts: true });
@@ -938,17 +839,87 @@ function OpenedRobot(props: {
             />
             {isListCurrent ? <MatesMark assembly={assembly} onShow={showParts} /> : null}
           </div>
-          <span
-            aria-live="polite"
-            className="hidden @max-[46rem]/model:group-has-[[data-robot-send]_section:not([data-part-sizes]_*)]/model:flex"
-          >
-            <PartsCount {...counts} />
-          </span>
         </InModelHeader>
-        <div
-          data-robot-send
-          className="z-20 ml-auto flex min-h-0 max-h-[calc(100%-3.75rem)] max-w-full flex-col items-end gap-1.5 overflow-y-auto empty:hidden *:pointer-events-auto"
+      {picked === null ? null : (
+        <>
+       <div className="flex items-center justify-between border-b px-2 py-1">
+         <Button size="xs" variant="ghost" aria-label={gt`Back to Parts`} onClick={backToParts}>
+           <ChevronLeftIcon aria-hidden />
+           <T>Parts</T>
+         </Button>
+         <IconButton label={gt`Close`} icon={XIcon} onClick={closePanel} />
+       </div>
+      <PickedPartCard
+          threadRef={props.threadRef}
+          picked={picked}
+          assembly={assembly}
+          status={isListCurrent ? status : null}
+          copy={copy}
+          actions={actions}
+          isSignedIn={session?._tag !== "signed-out"}
+          loading={loading}
+          isReplaced={isReplaced}
+          // Of another part, which has to go first.
+          waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}
+          onOpen={(url, name) => {
+            setOpenedClick(click);
+            // An explicit open can beat the delayed pick. Both must keep the same drafts.
+            if (canLoad && isInRobotDocument && copy && newParts.placing) {
+              const { on, revision } = newParts.placing;
+              void actions
+                .openPart(url, false, undefined, {
+                  draft: copy.draftRevision,
+                  placing: { on, revision },
+                })
+                .then((result) => {
+                  if (result._tag === "Success") onShowPart();
+                });
+            } else void opening.open(url, name);
+          }}
+          onShowPart={onShowPart}
+          onPoint={setPointed}
+        />
+        <div ref={setSizesHost} data-part-sizes className="contents" />
+        </>
+      )}
+      {pickedNew.length === 0 ? null : (
+        <NewPartCard
+          threadRef={props.threadRef}
+          assembly={assembly}
+          pieces={newPieces}
+          picked={pickedNew}
+          newLabel={newLabel}
+          drawn={drawn}
+          onTakeBack={() => void newParts.takeBack(pickedNew)}
         >
+          {move === null ? null : (
+            <MoveRow key={move.id} move={move} onDone={() => setSelected([])} />
+          )}
+          {newParts.canHold ? (
+            <HoldRow
+              assembly={assembly}
+              picked={pickedNew}
+              isChoosing={isHolding}
+              notChosen={isHolding ? holding.notChosen : null}
+              onChoose={(isOn) => (isOn ? choose(null) : setHolding(null))}
+              onLetGo={() => void newParts.hold(pickedNew, null)}
+              onPoint={setPointed}
+            />
+          ) : null}
+        </NewPartCard>
+      )}
+      {bought === null || pickedBought === null ? null : (
+        <BoughtPartCard
+          threadRef={props.threadRef}
+          part={pickedBought}
+          canPlace={canPlaceBought}
+          failure={bought.forgetFailureOf(pickedBought)}
+          label={bought.labelOf(pickedBought)}
+          onPlace={() => void placeBought(pickedBought)}
+          onForget={() => void bought.forget(pickedBought)}
+        />
+      )}
+        <div data-robot-send className="shrink-0 border-t first:border-t-0 empty:hidden [&>*]:rounded-none [&>*]:border-0 [&>*]:shadow-none">
           <RobotSend
             threadRef={props.threadRef}
             assembly={assembly}
@@ -964,11 +935,9 @@ function OpenedRobot(props: {
             showsSizes={isPickedOpen}
             showsChanges={marked.length > 0 && marked.length === changed.length}
           />
-          <div ref={setSizesHost} data-part-sizes className="contents" />
         </div>
-      </div>
+      </BesideModel>
       <div
-        ref={tellNotes}
         className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto"
       >
         {notes}
@@ -1295,7 +1264,6 @@ function Notices(props: {
           <Button
             size="xs"
             variant="outline"
-            className={PARTS_VISIBILITY}
             onClick={() => props.onShowParts(withoutShape)}
           >
             <T>Show in the list</T>
