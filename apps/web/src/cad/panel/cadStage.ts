@@ -13,13 +13,6 @@ import type {
 import { changeCount } from "./cadChanges";
 type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
-/** A background shape read leaves the saved draft ready to send. Older servers don't distinguish it. */
-export const waitsForDraft = (
-  syncing: boolean,
-  copy: LocalCopy | null | undefined,
-  draft: CadDraft | null,
-) => syncing && !(copy?.readingShapeOnly && draft?.revision === copy.draftRevision);
-
 /** Temporary branches are left in Onshape. Until they are discarded, the server applies nothing else. */
 export const hasBranches = ({ branchWorkspaceId, replacedBranchIds }: CadBatch) =>
   branchWorkspaceId !== null || replacedBranchIds.length > 0;
@@ -32,6 +25,22 @@ export const isSamePart = (
   one.documentId === other.documentId &&
   one.workspaceId === other.workspaceId &&
   one.elementId === other.elementId;
+
+/** A shape read leaves the draft ready to send. A save on blur can advance the
+ * revision before the click. OpenEdits settles those saves on this same base. */
+export const waitsForDraft = (
+  syncing: boolean,
+  copy: LocalCopy | null | undefined,
+  draft: CadDraft | null,
+) => {
+  if (!syncing) return false;
+  if (!copy?.readingShapeOnly || !copy.onshape || !draft?.manifest) return true;
+  const { source } = copy.onshape;
+  return (
+    !isSamePart(source, draft.manifest.source) ||
+    source.microversionId !== draft.manifest.source.microversionId
+  );
+};
 
 /** Only a merge of the checked branch onto the original Main can carry its picture forward. */
 export const exactMerge = ({ state, checkedAgainst, checkedBranch, plan }: CadBatch) =>
