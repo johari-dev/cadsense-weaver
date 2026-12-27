@@ -48,7 +48,10 @@ export interface CadViewerCalls {
     input: { partId: string; rays: ReadonlyArray<{ from: Vec3; toward: Vec3 }> };
     output: ReadonlyArray<ReadonlyArray<CadCrossing>> | null;
   };
-  outlineOf: { input: { faceId: string }; output: ReadonlyArray<ReadonlyArray<Vec3>> | null };
+  outlineOf: {
+    input: { faceId: string; partId: string | undefined };
+    output: ReadonlyArray<ReadonlyArray<Vec3>> | null;
+  };
   capture: { input: null; output: CadCapture | null };
 }
 export type CadViewerCall = {
@@ -74,7 +77,7 @@ export type CadViewerMessage =
   | { type: "lookAcross"; normal: Vec3; animate: boolean }
   | { type: "pickMode"; mode: CadPickMode }
   | { type: "clay"; on: boolean }
-  | { type: "select"; ids: ReadonlyArray<string> }
+  | { type: "select"; ids: ReadonlyArray<string>; partId: string | undefined }
   | { type: "focus"; focus: CadFocus | null }
   | { type: "places"; places: CadPlaces | null }
   | { type: "hint"; volumes: ReadonlyArray<CadHintVolume> | null }

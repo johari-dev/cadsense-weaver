@@ -314,21 +314,29 @@ export function entityRange(geometry: CadGeometry, { kind, part, index }: CadEnt
  * The parts, faces and edges with these ids, and the faces made by features with them. An empty id finds
  * nothing: it is that of every edge that Onshape did not name.
  */
-export function findEntities(geometry: CadGeometry, ids: ReadonlyArray<string>): Array<CadEntity> {
+export function findEntities(
+  geometry: CadGeometry,
+  ids: ReadonlyArray<string>,
+  only?: string,
+): Array<CadEntity> {
   const wanted = new Set(ids);
   wanted.delete("");
   if (wanted.size === 0) return [];
-  return geometry.header.parts.flatMap(({ partId, faceIds, faceFeatureIds, edgeIds }, part) => [
-    ...(wanted.has(partId) ? [{ kind: "part" as const, part, index: 0 }] : []),
-    ...faceIds.flatMap((id, index) =>
-      wanted.has(id) || faceFeatureIds[index]!.some((feature) => wanted.has(feature))
-        ? [{ kind: "face" as const, part, index }]
-        : [],
-    ),
-    ...edgeIds.flatMap((id, index) =>
-      wanted.has(id) ? [{ kind: "edge" as const, part, index }] : [],
-    ),
-  ]);
+  return geometry.header.parts.flatMap(({ partId, faceIds, faceFeatureIds, edgeIds }, part) =>
+    only !== undefined && partId !== only
+      ? []
+      : [
+          ...(wanted.has(partId) ? [{ kind: "part" as const, part, index: 0 }] : []),
+          ...faceIds.flatMap((id, index) =>
+            wanted.has(id) || faceFeatureIds[index]!.some((feature) => wanted.has(feature))
+              ? [{ kind: "face" as const, part, index }]
+              : [],
+          ),
+          ...edgeIds.flatMap((id, index) =>
+            wanted.has(id) ? [{ kind: "edge" as const, part, index }] : [],
+          ),
+        ],
+  );
 }
 
 interface Ray {
@@ -372,7 +380,10 @@ export function pickModel(
       direction: unrotate(part, direction),
     };
   };
-  const reach = view.mode === "geometry" ? view.edgeReach : 0;
+  const geometryOf = (part: number) =>
+    view.mode === "geometry" ||
+    (typeof view.mode === "object" && view.mode.partId === parts[part]!.partId);
+  const reach = view.mode === "part" ? 0 : view.edgeReach;
   /** The parts whose boxes a ray meets between two depths, nearest first. `pad` grows them per unit of depth. */
   const partsAlong = (along: Ray, from: number, to: number, pad: number) =>
     parts
@@ -471,13 +482,14 @@ export function pickModel(
     return { entity, depth, square, pick };
   };
 
-  if (view.mode === "geometry" && view.edgeReach > 0) {
+  if (reach > 0) {
     // An edge of the surface under the pointer can be a little behind the point under it.
     const front = cutPart === null ? (surface?.depth ?? Infinity) : near;
     const limit = front * (1 + 4 * reach);
     const { section } = view;
     const found = candidates
       .flatMap(({ index, origin, direction }) => {
+        if (!geometryOf(index)) return [];
         const part = parts[index]!;
         const from = place(part, [0, 0, 0]);
         const at = add(from, geometry.explodeOffsets[index]!, view.explode);
@@ -511,7 +523,7 @@ export function pickModel(
   if (cutPart !== null)
     return answer({ kind: "part", part: cutPart, index: 0 }, near, view.section!.normal);
   const square = triangleNormal(geometry, parts[surface.part]!, surface.triangle);
-  if (view.mode === "part")
+  if (!geometryOf(surface.part))
     return answer({ kind: "part", part: surface.part, index: 0 }, surface.depth, square);
   const { faces } = meshes[parts[surface.part]!.mesh]!;
   const index = runOf(geometry.faceEnds, faces, surface.triangle * 3);
@@ -776,9 +788,11 @@ export function partCrossings(
  * The closed lines around an assembled flat face, the outer one first, or null if it has none. They are
  * the sides of triangles that no neighbor in the face shares.
  */
-export function faceOutline(geometry: CadGeometry, faceId: string) {
+export function faceOutline(geometry: CadGeometry, faceId: string, only?: string) {
   const { parts } = geometry.header;
-  const part = parts.findIndex(({ faceIds }) => faceIds.includes(faceId));
+  const part = parts.findIndex(
+    ({ partId, faceIds }) => (only === undefined || partId === only) && faceIds.includes(faceId),
+  );
   if (part < 0) return null;
   const index = parts[part]!.faceIds.indexOf(faceId);
   const normal = flatNormal(geometry, parts[part]!.mesh, index);

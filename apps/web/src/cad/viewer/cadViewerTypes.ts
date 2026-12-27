@@ -21,10 +21,11 @@ export interface CadCamera {
 export type CadStandardView = "front" | "back" | "left" | "right" | "top" | "bottom" | "isometric";
 
 /**
- * What the pointer picks: whole parts, or the edge near it and otherwise the face under it. The cut
+ * What the pointer picks: whole parts, or the edge near it and otherwise the face under it.
+ * With a part id, only that copy offers faces and edges. The cut
  * face that a section gives a part is no face of the model, so it always picks the part.
  */
-export type CadPickMode = "part" | "geometry";
+export type CadPickMode = "part" | "geometry" | { readonly partId: string };
 
 export interface CadPick {
   readonly kind: "part" | "face" | "edge";
@@ -250,9 +251,9 @@ export interface CadViewer {
   isClay(): boolean;
   /**
    * Highlights parts, faces and edges by Onshape id, and the faces a feature made by the feature's.
-   * Ids the model does not have are ignored.
+   * With a part id, only that copy is highlighted. Ids the model does not have are ignored.
    */
-  select(ids: ReadonlyArray<string>): void;
+  select(ids: ReadonlyArray<string>, partId?: string): void;
   /**
    * Fades all but some parts, or none. Ids the model does not have are ignored. Changes nothing about
    * what can be picked, and a selected part looks selected as ever.
@@ -299,9 +300,9 @@ export interface CadViewer {
   /**
    * The closed lines around a flat face of the assembled model, the outer one first. Points in order,
    * without the first one again at the end. Null for a curved face, one whose lines do not close or
-   * touch themselves, and one the model does not have. Asks the same model as `boundsOf`.
+   * touch themselves, and one the requested part or model does not have. Asks the same model as `boundsOf`.
    */
-  outlineOf(faceId: string): Promise<ReadonlyArray<ReadonlyArray<Vec3>> | null>;
+  outlineOf(faceId: string, partId?: string): Promise<ReadonlyArray<ReadonlyArray<Vec3>> | null>;
   /**
    * Shows what an edit would cut away or add, over the model on screen, or nothing. The volumes must
    * not overlap. Gone once another model is shown. Not drawn while exploded, and never part of

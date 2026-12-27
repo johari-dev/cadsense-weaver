@@ -28,6 +28,7 @@ const GREEN: CadColor = [30, 200, 30, 255];
 const BLUE: CadColor = [30, 60, 220, 255];
 
 interface TestPart {
+  readonly copyOf?: string;
   readonly id: string;
   readonly at: readonly [number, number, number];
   readonly color: CadColor;
@@ -217,6 +218,7 @@ function cubes(
     parts: parts.map(
       ({
         id,
+        copyOf = id,
         at,
         color,
         paint = [],
@@ -232,12 +234,12 @@ function cubes(
         color,
         ...(isSolid !== null && { isSolid }),
         faceColors: paint,
-        faceIds: SIDES.map((_, side) => `${id}-face${side}`),
+        faceIds: SIDES.map((_, side) => `${copyOf}-face${side}`),
         faceFeatureIds: SIDES.map((_, side) =>
           (makers[side] ?? []).map((feature) => OnshapeFeatureId.make(feature)),
         ),
         edgeIds: (small ? [CIRCLE, ...EDGES.keys()] : [...EDGES.keys(), CIRCLE]).map(
-          (edge) => `${id}-edge${edge}`,
+          (edge) => `${copyOf}-edge${edge}`,
         ),
       }),
     ),
@@ -436,6 +438,38 @@ it("picks the part, face or edge under the pointer by its Onshape id", async () 
   );
   await click(viewer, 60, 40);
   await until(() => expect(picks.select).toHaveBeenLastCalledWith(null));
+});
+
+// Repeated pieces share ids. Picking, highlighting and tracing an outline must stay on the
+// selected copy. Another copy must remain clickable as a part, even close to an edge.
+it("edits the geometry of only one assembly copy at a time", async () => {
+  using opened = await openCubes([
+    THREE_CUBES[0]!,
+    { ...THREE_CUBES[1]!, copyOf: "near", turned: true },
+  ]);
+  const { viewer, picks } = opened;
+  const beside = 200 + 0.03 * PIXELS_PER_METER;
+  const pickAt = async (x: number, y: number) => {
+    picks.select.mockClear();
+    await click(viewer, x, y);
+    await until(() => expect(picks.select).toHaveBeenCalled());
+    return picks.select.mock.lastCall![0]!;
+  };
+  viewer.setPickMode({ partId: "beside" });
+  expect(await pickAt(200, 121)).toMatchObject({ kind: "part", partId: "near" });
+  expect(await pickAt(beside, 121)).toMatchObject({ kind: "edge", partId: "beside" });
+  const face = await pickAt(beside, 150);
+  expect(face).toMatchObject({ kind: "face", partId: "beside", id: `near-face${LEFT}` });
+  const outline = await viewer.outlineOf(face.id, face.partId);
+  expect(outline?.[0]).toHaveLength(4);
+  for (const [, y] of outline![0]!) expect(y).toBeCloseTo(-0.005, 7);
+  expect(await viewer.outlineOf(face.id, "absent")).toBeNull();
+  viewer.select([`near-face${FRONT}`, face.id], face.partId);
+  await until(() => expect(hueAt(viewer, beside, 150)).toBe("blue"));
+  expect(hueAt(viewer, 200, 150)).toBe("red");
+  viewer.setPickMode({ partId: "near" });
+  expect(await pickAt(beside, 150)).toMatchObject({ kind: "part", partId: "beside" });
+  expect(await pickAt(200, 150)).toMatchObject({ kind: "face", partId: "near" });
 });
 
 it("says which features made a picked face, and which way it faces if it is flat", async () => {
