@@ -626,13 +626,14 @@ for (const [what, failure, isPart] of [
     Effect.gen(function* () {
       const { onshape, together } = world;
       yield* shortenInOnshape(world);
-      let isRobotRead = false;
-      onshape.fails = (path) => {
-        // The robot is through as soon as the first question about the part comes.
-        isRobotRead ||= path.endsWith("/currentmicroversion");
-        return isRobotRead && isPart(path) ? failure : null;
-      };
+      // Let the robot finish first, so its successful download cannot serve the part.
+      const ready = yield* Deferred.make<void>();
+      onshape.before = (path) =>
+        path.endsWith("/currentmicroversion") ? Deferred.await(ready) : Effect.void;
       yield* together.syncRobot({ threadId });
+      yield* world.robotStatus.pipe(passTime);
+      onshape.fails = (path) => (isPart(path) ? failure : null);
+      yield* Deferred.succeed(ready, undefined);
       assert.strictEqual(yield* together.partLag({ threadId }), "not-read");
       assert.deepEqual(yield* world.heel, OLD);
       assert.strictEqual((yield* world.status)?.isOlderThanRobot, true);
