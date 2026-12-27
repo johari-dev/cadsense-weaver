@@ -61,6 +61,7 @@ import {
   referencesWithoutIds,
 } from "../batch/featureDiff.ts";
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
+import { findValueConflicts } from "../batch/tables.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { readUses, standsAlone, usersOf } from "../variableUsers.ts";
@@ -363,7 +364,7 @@ const holdsWork = (copy: LocalCopies.OpenCopy) =>
  * Whether the draft, or a version that undo or redo leads to, has a value for one of the tables. Then they
  * are part of what the draft was made from: on other tables, it could replace somebody else's value unseen.
  */
-const changesVariables = (copy: LocalCopies.OpenCopy) =>
+const changesVariables = (copy: LocalCopies.StoredTab) =>
   copy.history.some((version) => version.changesVariables);
 
 const isOf = (
@@ -927,8 +928,7 @@ const make = Effect.gen(function* () {
       }
       yield* requireRevision(copy, input.keep?.revision ?? discardRevision);
       if (input.keep && copy.hasRefusedEdits) return yield* refuse("draft-changed");
-      // A parked tab still uses its pinned table. Do not publish a new shape or offer to
-      // discard the document when an edited row cannot be shared across the two versions.
+      // Only edits already visible in this tab can be covered by its conflict question.
       if (input.keep && copy.document) {
         for (const other of copy.document.others) {
           const shared = other.variableStudios.filter(
@@ -936,10 +936,7 @@ const make = Effect.gen(function* () {
               other.variableChanges.some((row) => row.elementId === elementId) &&
               variableStudios.some((table) => table.elementId === elementId),
           );
-          if (
-            !hasSameTables(variableStudios, shared) ||
-            !hasSameTables(copy.variableStudios, shared)
-          )
+          if (!hasSameTables(copy.variableStudios, shared))
             return yield* refuse("shared-table-changed");
         }
       }
@@ -949,7 +946,9 @@ const make = Effect.gen(function* () {
       if (
         known !== null &&
         sameFeatureJson(known, features) &&
-        (!changesVariables(copy) || hasSameTables(variableStudios, copy.variableStudios))
+        ((!changesVariables(copy) &&
+          !(input.keep && copy.document?.others.some(changesVariables))) ||
+          hasSameTables(variableStudios, copy.variableStudios))
       )
         return {
           baseFeatures: withIdsFrom(features, known),
@@ -982,41 +981,118 @@ const make = Effect.gen(function* () {
           microversionId,
           input.keep.resolution?.use,
         );
+        // A row that was given to main must not come back through another tab's undo step.
+        const useMain = input.keep.resolution?.use === "main";
+        const accepted =
+          useMain && copy.document
+            ? copy.variableChanges.filter(
+                (row) =>
+                  copy.document?.others.some((tab) =>
+                    tab.variableStudios.some((table) => table.elementId === row.elementId),
+                  ) &&
+                  findValueConflicts({
+                    base: copy.variableStudios,
+                    main: variableStudios,
+                    changes: [row],
+                  }).length > 0,
+              )
+            : [];
         return {
           ...moved,
           baseFeatures,
           unseen: joinReferences([copy.manifest?.unseenReferences, referencesWithoutIds(known)]),
           // Only run this after checking the revision again, inside the copy lock.
-          history: () =>
-            copies.rebaseHistory(
-              threadId,
-              copy,
-              { baseFeatures, ...moved },
-              input.keep?.restartHistoryAt !== undefined,
-              (edits) =>
-                // Only an explicit undo or redo will put an older value back on top of main.
-                rebaseExternal(
-                  copy,
-                  main,
-                  edits,
-                  microversionId,
-                  "local",
-                  input.keep?.resolution?.use === "main" ? copy.variableChanges : [],
-                ).pipe(
-                  Effect.mapError((error) =>
-                    error.reason === "draft-has-edits"
-                      ? new CadRequestError({ reason: error.reason, syncHistoryAt: microversionId })
-                      : error,
+          history: (parked: readonly LocalCopies.StoredTab[]) =>
+            copies
+              .rebaseHistory(
+                threadId,
+                copy,
+                { baseFeatures, ...moved },
+                input.keep?.restartHistoryAt !== undefined,
+                (edits) =>
+                  rebaseExternal(
+                    copy,
+                    main,
+                    edits,
+                    microversionId,
+                    "local",
+                    useMain ? copy.variableChanges : [],
                   ),
+                parked,
+                accepted,
+              )
+              .pipe(
+                Effect.mapError((error) =>
+                  error.reason === "draft-has-edits"
+                    ? new CadRequestError({ reason: error.reason, syncHistoryAt: microversionId })
+                    : error,
                 ),
-            ),
+              ),
         };
       }
       return discardRevision === undefined && holdsWork(copy)
         ? yield* refuse("draft-has-edits")
         : startOver;
     });
-    yield* nextDraft(input.opened);
+    const planned = yield* nextDraft(input.opened);
+    // A parked tab needs its own inserted variables and shape source at the same version.
+    // Read only the tabs sharing a changed table, before taking the copy lock.
+    const parked: LocalCopies.StoredTab[] = [];
+    if (input.keep && typeof planned.history === "function" && input.opened?.document) {
+      for (const other of input.opened.document.others) {
+        if (
+          !changesVariables(other) &&
+          !changesVariables(input.opened) &&
+          !other.variableChanges.length
+        )
+          continue;
+        const shared = other.variableStudios.filter(({ elementId }) =>
+          variableStudios.some((table) => table.elementId === elementId),
+        );
+        if (hasSameTables(variableStudios, shared)) continue;
+        if (!other.manifest) return yield* refuse("shared-table-changed");
+        const { microversionId: _old, ...part } = other.manifest.source;
+        const fresh = yield* readMain(part, input.accountId, microversionId, {
+          expected: microversionId,
+          neededTables: other.variableStudios.map(({ elementId }) => elementId),
+          asksForUsers: false,
+        });
+        // This sync has no authority to decide conflicts in an unrelated part or table.
+        const expected = other.variableStudios.map(
+          (table) => variableStudios.find((one) => one.elementId === table.elementId) ?? table,
+        );
+        if (
+          fresh.manifest.apiVersion !== other.manifest.apiVersion ||
+          !sameFeatureJson(other.baseFeatures, fresh.features) ||
+          fresh.variableStudios.length !== expected.length ||
+          !hasSameTables(fresh.variableStudios, expected)
+        )
+          return yield* refuse("shared-table-changed");
+        const refreshed = LocalCopies.project(
+          { variableStudios, variableChanges: planned.variableChanges },
+          {
+            ...other,
+            manifest: {
+              ...fresh.manifest,
+              ...noted(
+                joinReferences([
+                  other.manifest.unseenReferences,
+                  referencesWithoutIds(other.baseFeatures),
+                ]),
+              ),
+              syncedAt: DateTime.formatIso(yield* DateTime.now),
+            },
+            baseFeatures: withIdsFrom(fresh.features, other.baseFeatures),
+            variableTables: fresh.variableTables,
+            variableStudios: fresh.variableStudios,
+            tablesRead: fresh.tablesRead,
+            faceMakersKnown: false,
+          },
+        );
+        if (!refreshed) return yield* refuse("shared-table-changed");
+        parked.push(refreshed);
+      }
+    }
 
     const keepsShape = input.shapeKnownAt === microversionId;
     const isShapeLater = input.only !== undefined && features.length > 0;
@@ -1032,7 +1108,7 @@ const make = Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
       const { baseFeatures, workingFeatures, variableChanges, partLooks, unseen, history } =
         yield* nextDraft(latest);
-      const versions = typeof history === "function" ? yield* history() : history;
+      const versions = typeof history === "function" ? yield* history(parked) : history;
       const isSamePart = isOf(latest, studio);
       if (shape !== null) {
         yield* models.save({
