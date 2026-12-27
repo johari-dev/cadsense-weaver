@@ -237,7 +237,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     capture: () => call("capture", null),
     suspend: () => send({ type: "suspend" }),
     resume: () => send({ type: "resume" }),
-    release: (modelId) => send({ type: "release", modelId }),
+    release: (modelId, how) =>
+      send({ type: "release", modelId, keepPicture: how === "keep-picture" }),
     dispose: () => {
       end("disposed");
       sizes?.observer.disconnect();

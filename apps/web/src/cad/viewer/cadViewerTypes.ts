@@ -229,8 +229,8 @@ export interface CadViewer {
   /** Stops drawing and frees everything but the loaded models. */
   suspend(): void;
   resume(): void;
-  /** Frees a model. The canvas goes blank if it was showing. */
-  release(modelId: string): void;
+  /** Frees a model. During a swap its last frame can stay until the next draw, without picking. */
+  release(modelId: string, how?: "keep-picture"): void;
   dispose(): void;
 
   /** Moves to a standard view, or with `fit` frames the model from the current direction. */

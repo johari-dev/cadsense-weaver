@@ -668,7 +668,8 @@ function receive(message: CadViewerMessage) {
       if (replaced?.scene.modelId === message.modelId) replaced = null;
       if (onCanvas?.modelId === message.modelId) {
         onCanvas = null;
-        renderer?.clear();
+        // The canvas can keep the last frame without any of the old geometry.
+        if (!message.keepPicture) renderer?.clear();
         post({ type: "blank" });
       }
       if (shown?.modelId !== message.modelId) return;

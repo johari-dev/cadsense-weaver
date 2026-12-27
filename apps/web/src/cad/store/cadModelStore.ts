@@ -358,25 +358,22 @@ export function createCadModelStore(input: CadModelStoreInput) {
         if (current === null) waitForNext();
       }
 
-      // Before loading too, because dropping the model that was shown blanks the canvas.
+      // Wait for the page that last used this canvas to paint without it.
       const [{ viewer, models }] = await Promise.all([
         getViewer(),
         hasLeft(host.ownerDocument, signal),
       ]);
       if (signal.aborted) return;
-      // Loading may have to drop the model on screen to make room.
-      if (live) view = viewer.camera() ?? view;
-      /** The viewer drops models before it asks for the next one, or once it knows that one's real size. */
+      /** Before upload, or once the real size is known. The canvas keeps its pixels
+       * but the worker can no longer hand over the camera after freeing the model. */
       const noteDropped = () => {
         if (!live?.request || models.has(live.modelId)) return;
+        view = viewer.camera() ?? view;
         live = { ...live, request: null };
         waitForNext();
       };
-      const download = (model: ModelFile) => {
-        noteDropped();
-        return input.download(thread, model, signal);
-      };
-      await models.load(file, download, signal);
+      const download = (model: ModelFile) => input.download(thread, model, signal);
+      await models.load(file, download, signal, noteDropped);
       noteDropped();
       if (signal.aborted) return;
       // It may have been turned meanwhile, and dropped only now that the new one's real size is known.
@@ -386,7 +383,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       viewer.resume();
       // The thread's other model hands over its view, even mid-motion. Otherwise the last still says
       // where the user was looking, also when it is of an older model.
-      const canHandOver = live !== null && models.has(live.modelId);
+      const canHandOver = live?.request != null && models.has(live.modelId);
       // The panel frames a robot itself, which arrives in pieces.
       const handOver =
         request.isHeld || source._tag === "assembly" || (source._tag === "local" && source.preview)

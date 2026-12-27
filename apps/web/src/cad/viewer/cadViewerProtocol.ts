@@ -72,7 +72,7 @@ export type CadViewerMessage =
   | { type: "followSize"; animate: boolean; margin: FitMargin }
   | { type: "suspend" }
   | { type: "resume" }
-  | { type: "release"; modelId: string }
+  | { type: "release"; modelId: string; keepPicture: boolean }
   | { type: "view"; view: CadStandardView | "fit"; animate: boolean; margin: FitMargin }
   | { type: "lookAcross"; normal: Vec3; animate: boolean }
   | { type: "pickMode"; mode: CadPickMode }
