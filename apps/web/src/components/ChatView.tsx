@@ -179,8 +179,8 @@ import { useTheme } from "../hooks/useTheme";
 import { copyActiveReference } from "../lib/copyThreadReference";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
-import { CadCoversChat, useRoomForSplit } from "../hooks/usePreviewPanelInlineSize";
-import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
+import { CadCoversChat, hasRoomForSplit, useRoomForSplit } from "../hooks/usePreviewPanelInlineSize";
+import { readSheetLayout, useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
   selectThreadPanelOpen,
@@ -1085,6 +1085,10 @@ export default function ChatView(props: ChatViewProps) {
     : storedRightPanelState;
   const roomForSplit = useRoomForSplit(workspaceLayoutElement);
   const cadCoversChat = viewportNeedsSheet || !roomForSplit;
+  // A paste can arrive after the layout changes but before either subscription fires.
+  const canAutoOpenCad = useStableCallback(
+    () => !readSheetLayout(view) && hasRoomForSplit(workspaceLayoutElement),
+  );
   const activeRightPanelSurface = rightPanelState.isOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
       null)
@@ -3163,6 +3167,7 @@ export default function ChatView(props: ChatViewProps) {
                                 composerRef={composerRef}
                                 composerDraftTarget={composerDraftTarget}
                                 opensLinksIn={opensLinksIn}
+                                canAutoOpenCad={canAutoOpenCad}
                                 environmentId={environmentId}
                                 attachmentUploadsCapabilityKnown={attachmentUploadsCapabilityKnown}
                                 supportsAttachmentUploads={supportsAttachmentUploads}
