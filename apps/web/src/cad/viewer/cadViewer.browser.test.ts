@@ -3191,8 +3191,15 @@ it("keeps the last frame when making room for a replacement", async () => {
   await expect(viewer.show("cubes", null)).rejects.toMatchObject({ reason: "not-loaded" });
   await viewer.load("green", cubes([{ id: "only", at: [0, 0, 0], color: GREEN }]));
   expect(changed(before, pixels(canvas, canvas.width, canvas.height))).toBeLessThan(SAME_PICTURE);
-  await viewer.show("green", FRONT_CAMERA);
+  viewer.suspend();
+  const replacement = viewer.show("green", FRONT_CAMERA);
+  await click(viewer, 210, 145);
+  viewer.resume();
+  await replacement;
+  expect(opened.picks.select).not.toHaveBeenCalled();
   expect(hueAt(viewer, 200, 150)).toBe("green");
+  await click(viewer, 210, 145);
+  await until(() => expect(opened.picks.select).toHaveBeenCalledOnce());
 });
 
 it("keeps the picture when the model that would replace it is released", async () => {

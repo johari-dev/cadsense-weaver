@@ -808,6 +808,7 @@ it("keeps the view when the switch that dropped the shown model is interrupted",
   app.fake.orbit(3);
   app.show(batch);
   while (app.fake.viewer.camera() !== null) await frame();
+  expect(app.told.onScreen).toBe("1");
   app.show(batch, "2");
   expect(await app.until("live")).toEqual(["red", "green"]);
   expect(app.fake.viewer.camera()).toEqual(view(3));
@@ -901,6 +902,27 @@ it("never saves a picture under another model's name", async () => {
   await app.saved();
   expect(app.seen()).toBe(null);
   release();
+});
+
+// A superseded upload can evict both itself and the model still visible. Its
+// rejected promise cannot deliver the camera or identify the pixels left behind.
+it("keeps the camera and label when a superseded upload evicts itself", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES * 2 });
+  app.models.set("a", "red").set("a:batch", "green");
+  app.fakeSizes.set("green", MODEL_BYTES * 3);
+  app.open("a", synced, "red");
+  await app.until("live");
+  app.fake.orbit(3);
+  app.show(batch, "green");
+  await app.uploading("green");
+  const release = app.holdDownloads();
+  app.models.set("a", "blue");
+  app.show(synced, "blue");
+  while (app.fake.viewer.camera() !== null) await frame();
+  expect([app.seen(), app.told.onScreen]).toEqual(["red", "red"]);
+  release();
+  expect(await app.until("live")).toEqual(["red", "blue"]);
+  expect(app.fake.viewer.camera()).toEqual(view(3));
 });
 
 it("keeps the open model when an older upload turns out larger than its file", async () => {
