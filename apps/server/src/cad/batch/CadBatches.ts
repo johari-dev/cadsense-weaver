@@ -2294,11 +2294,15 @@ const make = Effect.gen(function* () {
     return { ...check, places };
   });
 
-  /** The rebuilt shape no longer stands for this batch. A model that lingers does no harm. */
+  // A display-only download can outlive the merge. Stop it before it can save
+  // over the next batch's model or keep the preview workspace locked.
+  const downloading = new Map<CadBatchId, PendingDrawing["faces"]>();
   const dropModel = ({ threadId, saved }: Pick<Job, "threadId" | "saved">) =>
-    models
-      .dropBatch({ threadId, batchId: saved.batch.batchId })
-      .pipe(logOnly("Could not drop the shape of a CAD batch"));
+    Effect.suspend(() => {
+      const { batchId } = saved.batch;
+      downloading.get(batchId)?.interruptUnsafe();
+      return models.dropBatch({ threadId, batchId });
+    }).pipe(logOnly("Could not drop the shape of a CAD batch"));
   /** After a merge. It goes only once nobody is told to look at it any more. */
   const dropShape = (job: Job) =>
     Effect.suspend(() =>
@@ -3086,6 +3090,13 @@ const make = Effect.gen(function* () {
       ),
     );
     const forPanel = pending?.faces ?? (visible ? yield* Effect.forkIn(draw, scope) : null);
+    if (forPanel) {
+      const { batchId } = job.saved.batch;
+      downloading.set(batchId, forPanel);
+      forPanel.addObserver(() => {
+        if (downloading.get(batchId) === forPanel) downloading.delete(batchId);
+      });
+    }
     const faces = drawing && !sibling ? yield* Effect.forkChild(draw) : null;
     // Beside the features, which can take a minute. Nobody looks at it before they are judged.
     const askedUsers =
@@ -5148,7 +5159,8 @@ const make = Effect.gen(function* () {
         } satisfies CadDraftPreview;
       if (drawing.pending) {
         const { batch } = job.saved;
-        const model = yield* Fiber.join(drawing.pending.faces);
+        const read = yield* Fiber.await(drawing.pending.faces);
+        const model = read._tag === "Success" ? read.value : null;
         if (
           model &&
           (yield* models.keepPreview({ threadId, batchId: batch.batchId, modelId: model.modelId }))
