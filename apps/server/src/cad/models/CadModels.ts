@@ -99,6 +99,8 @@ export class CadModels extends Context.Service<
         readonly threadId: ThreadId;
         readonly source: CadOnshapeModelFile["source"];
         readonly preview?: true;
+        /** Compare a sibling without changing the selected tab's picture. */
+        readonly comparisonOnly?: true;
         readonly microversionId: OnshapeMicroversionId;
         /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
         readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
@@ -284,7 +286,14 @@ const ThreadModels = Schema.Struct({
   syncedStoredAt: Schema.optionalKey(Schema.String),
   /** How many parts Onshape lists there and has no shape for. Null or absent when that is not known. */
   partsWithoutShape: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
-  batch: Schema.NullOr(Schema.Struct({ ...savedModel, batchId: CadBatchId })),
+  batch: Schema.NullOr(
+    Schema.Struct({
+      ...savedModel,
+      batchId: CadBatchId,
+      /** At most one sibling is compared at a time. Released with the batch. */
+      comparing: Schema.optionalKey(Schema.NullOr(savedModel.modelId)),
+    }),
+  ),
   preview: Schema.optionalKey(Schema.NullOr(Schema.Struct({ ...savedModel, batchId: CadBatchId }))),
   /** The draft as rebuilt on this computer. Absent in records from before there was one. */
   local: Schema.optionalKey(
@@ -384,6 +393,7 @@ const modelsOf = ({
   ...[synced, batch, preview, local, milestone, ...milestones].flatMap(
     (model) => model?.modelId ?? [],
   ),
+  ...(batch?.comparing ? [batch.comparing] : []),
   ...(assembly?.modelId ? [assembly.modelId] : []),
   ...(assembly?.draftModelId ? [assembly.draftModelId] : []),
   ...(assembly?.shapes ?? []),
@@ -708,8 +718,12 @@ const make = Effect.gen(function* () {
         const syncedStoredAt = DateTime.formatIso(yield* DateTime.now);
         // Last, because once it is recorded the save has happened.
         const described = saved && (yield* describe({ ...saved, source }));
-        yield* update(threadId, (models) =>
-          source._tag === "synced"
+        yield* update(threadId, (models) => {
+          if (source._tag === "batch" && input.comparisonOnly)
+            return models.batch?.batchId === source.batchId
+              ? { ...models, batch: { ...models.batch, comparing: modelId } }
+              : models;
+          return source._tag === "synced"
             ? {
                 ...models,
                 synced: saved,
@@ -725,8 +739,8 @@ const make = Effect.gen(function* () {
                   ...saved,
                   batchId: source.batchId,
                 },
-              },
-        );
+              };
+        });
         return described;
       }).pipe(files.withPermit);
       yield* cleanUp;

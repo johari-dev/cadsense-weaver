@@ -2127,6 +2127,7 @@ const make = Effect.gen(function* () {
     microversionId: OnshapeMicroversionId,
     features: Features,
     listed?: PartsList | null,
+    comparisonOnly = false,
   ) => {
     const { batch, accountId, places } = job.saved;
     const { documentId, elementId } = batch.plan.source;
@@ -2141,7 +2142,8 @@ const make = Effect.gen(function* () {
         .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
       // An earlier branch's shape may still be there if dropping it failed.
       if (shape === null) {
-        yield* models.dropBatch({ threadId: job.threadId, batchId: batch.batchId });
+        if (!comparisonOnly)
+          yield* models.dropBatch({ threadId: job.threadId, batchId: batch.batchId });
         return null;
       }
       // Last, because a refusal can stop every later read. Onshape allows few of these calls, and
@@ -2164,6 +2166,7 @@ const make = Effect.gen(function* () {
           threadId: job.threadId,
           source: { _tag: "batch", batchId: batch.batchId },
           ...(job.saved.previewThread && { preview: true as const }),
+          ...(comparisonOnly && { comparisonOnly: true as const }),
           microversionId,
           ...shape,
           faceFeatureIds: faceMakers ?? new Map(),
@@ -3105,7 +3108,7 @@ const make = Effect.gen(function* () {
       }
     }
     const readingShape = yield* Effect.forkChild(
-      picture
+      picture && !sibling
         ? readParts(job, microversionId, SHAPE_TIMEOUT).pipe(
             Effect.map((listed) => ({
               modelId: picture.modelId,
@@ -3113,7 +3116,14 @@ const make = Effect.gen(function* () {
               identities: listed?.identities ?? null,
             })),
           )
-        : saveShape(job, branchId, microversionId, now.features, lists?.onBranch),
+        : saveShape(
+            job,
+            branchId,
+            microversionId,
+            now.features,
+            lists?.onBranch,
+            sibling && !!picture,
+          ),
     );
     const { operations, variableChanges = [], partLooks = [] } = saved.batch.plan;
     const isForPlacesOnly =
@@ -5064,7 +5074,7 @@ const make = Effect.gen(function* () {
           owned,
           Effect.gen(function* () {
             for (const other of otherJobs(owned))
-              yield* checkBranch(other, branchWorkspaceId, other.saved.start!, null, true);
+              yield* checkBranch(other, branchWorkspaceId, other.saved.start!, null, true, picture);
             yield* checkBranch(owned, branchWorkspaceId, saved.start!, null, false, picture);
           }),
         )

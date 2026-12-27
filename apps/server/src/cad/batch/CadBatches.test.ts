@@ -336,6 +336,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let beforeSyncReads = () => {};
   let modelsFail: "fail" | "die" | false = false;
   const shapesSaved: Array<string> = [];
+  let displayedModel: string | null = null;
   /** What the comparison with this computer's shape says, and what it was asked to compare. */
   const comparing = {
     bodyReads: 0,
@@ -804,13 +805,17 @@ const startWorld = Effect.fn("startWorld")(function* (
             if (modelsFail === "die") return Effect.die(new Error("EBUSY: build folder"));
             if (modelsFail) return Effect.fail(new CadRequestError({ reason: "storage-failed" }));
             const { source, microversionId } = input;
-            if (source._tag === "batch") shape = { batchId: source.batchId, microversionId };
+            const modelId = input.solidParts.has("JHD") ? "other tab" : "what Onshape rebuilt";
+            if (source._tag === "batch" && !input.comparisonOnly) {
+              shape = { batchId: source.batchId, microversionId };
+              displayedModel = modelId;
+            }
             shapesSaved.push(new TextDecoder().decode(input.facesGlb));
             faceMakers = input.faceFeatureIds;
             return Effect.succeed({
               source,
               microversionId,
-              modelId: "what Onshape rebuilt",
+              modelId,
               url: "",
               details: { _tag: "none" },
             } as never);
@@ -1313,6 +1318,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     clicks: () => clicks,
     /** The rebuilt shape the panel would show. */
     shape: () => shape,
+    displayedModel: () => shape && displayedModel,
     shapesSaved,
     looksShown,
     /** What someone else does before a sync reads main, such as the one after a merge was checked. */
@@ -13832,6 +13838,24 @@ tableScenario("Preview: undo on another tab must not leave its edit on a reused 
     assert.strictEqual(valueOf(onshape.main().studio.features[3], "radius"), "5 mm");
     assert.strictEqual(valueOf(onshape.main().tabs[SIDE]?.features[3], "radius"), "3 mm");
     assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+  }),
+);
+
+tableScenario("Preview: a sibling comparison leaves the selected picture for review", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    yield* world.built();
+    const first = yield* previewed(world);
+    if (first._tag !== "ready") return assert.fail(first._tag);
+    const sent = yield* applyAndSettle(world);
+    assert.strictEqual(sent.batchId, first.batchId);
+    assert.strictEqual(sent.state._tag, "ready-to-merge");
+    assert.deepEqual(
+      world.comparing.asked.map(({ onshape }) => onshape.modelId),
+      ["other tab", first.modelId],
+    );
+    assert.strictEqual(world.displayedModel(), first.modelId);
   }),
 );
 
