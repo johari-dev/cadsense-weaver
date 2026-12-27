@@ -124,6 +124,11 @@ export function useProjectFilePickerQuery(
     resolve,
   );
 
+  // During debounce the search can still belong to the previous project.
+  if (search.searchedTarget.environmentId !== environmentId || search.searchedTarget.cwd !== cwd) {
+    return { entries: [], error: null, isPending: true, matchedQuery: "" };
+  }
+
   return {
     // Kept entries answer the earlier query, so pickers must not open one while this is pending.
     entries: search.entries,

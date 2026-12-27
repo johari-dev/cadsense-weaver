@@ -4,6 +4,7 @@ import {
   CadRequestError,
   type CadOperation,
   type CadVariableChange,
+  type ThreadId,
   OnshapeFeature,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
@@ -102,6 +103,15 @@ const bounded = (lines: ReadonlyArray<string>) =>
   lines.length > MAX_LINES
     ? [...lines.slice(0, MAX_LINES).map(clip), `${lines.length - MAX_LINES} more not shown.`]
     : lines.map(clip);
+const lastSend = Effect.fnUntraced(function* (
+  id: ThreadId,
+  draft: CadDraft | null,
+  tabs?: readonly CadDraft[],
+) {
+  const sent = draft ? yield* sentLines(id, draft, MAX_LINES, tabs) : [];
+  return sent.length ? { sent: bounded(sent) } : {};
+});
+
 const boundedProblems = (problems: ReadonlyArray<CadProblem>) =>
   problems.slice(0, MAX_LINES).map((item) => ({
     ...item,
@@ -342,7 +352,8 @@ const handlersWith = (
       if (variable !== undefined) {
         if (part !== undefined || featureId !== undefined)
           return yield* invalid("Read a shared size or a part, one at a time.");
-        return yield* readSizes(id, variable, cursor);
+        const { draft, ...sizes } = yield* readSizes(id, variable, cursor);
+        return { ...sizes, ...(yield* lastSend(id, draft)) };
       }
       const { early, lag } = yield* settled;
       const named = part === undefined ? null : yield* inspectPart(id, part);
@@ -351,6 +362,7 @@ const handlersWith = (
       const revision = named?.revision ?? draft!.revision;
       const workingFeatures = remote?.features ?? draft!.workingFeatures;
       const manifest = draft?.manifest;
+      const sent = yield* lastSend(id, draft, named?.tabs);
       const warnings = [
         named?.about,
         ...(draft
@@ -364,6 +376,7 @@ const handlersWith = (
           return yield* invalid(`The draft has no feature ${featureId}. ${why}`.trim());
         return {
           revision,
+          ...sent,
           ...featurePage(feature, cursor),
           usedBy: bounded(usersOf(workingFeatures, feature).map(nameOf)),
           ...(why === "" ? {} : { warning: why }),
@@ -399,6 +412,7 @@ const handlersWith = (
       );
       return {
         revision,
+        ...sent,
         partStudio: remote
           ? "Source tab, " +
             workingFeatures.length +
@@ -644,7 +658,6 @@ const handlersWith = (
       const { early, lag } = yield* settled;
       const draft = yield* readDraft;
       const { problems, withoutRules, untraceable } = checkDraft(draft);
-      const sent = yield* sentLines(yield* threadId, draft);
       const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
       const { lines: rebuilt, result } = yield* rebuildDraft(
         yield* threadId,
@@ -692,7 +705,7 @@ const handlersWith = (
       // Once, because later the agent may have lost the list.
       told.delete(asked);
       return {
-        ...(sent.length > 0 && { sent: bounded(sent) }),
+        ...(yield* lastSend(yield* threadId, draft)),
         revision: draft.revision,
         changes: isTold ? ["As cad_edit just listed them."] : changes,
         problems: boundedProblems(problems),

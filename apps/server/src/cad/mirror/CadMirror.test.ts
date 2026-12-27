@@ -37,6 +37,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -466,7 +467,7 @@ const makeDisk = () => {
   return Object.assign(disk, { layer });
 };
 
-/** A server on its own state directory. `restart` starts another one on the same files. */
+/** A server on its own state directory. Only one mirror may own its files at a time. */
 const makeWorld = Effect.gen(function* () {
   const onshape = makeOnshape();
   const models = yield* makeModels;
@@ -502,7 +503,16 @@ const makeWorld = Effect.gen(function* () {
       Layer.provide(NodeServices.layer),
     ),
   ).pipe(Effect.map((context) => Context.get(context, CadMirror.CadMirror)));
-  const mirror = yield* start;
+  const scope = yield* Effect.scope;
+  let lifetime = yield* Scope.fork(scope);
+  let mirror = yield* start.pipe(Scope.provide(lifetime));
+  const restart = Effect.gen(function* () {
+    // A pending shape read can otherwise overwrite the new server's first edit.
+    yield* Scope.close(lifetime, Exit.void);
+    lifetime = yield* Scope.fork(scope);
+    mirror = yield* start.pipe(Scope.provide(lifetime));
+    return mirror;
+  });
   const directory = LocalCopies.filesDirectory(path, path.join(stateRoot, "userdata"), threadId);
   const workingPath = path.join(directory, "working", "features.json");
   const readWorking = fs
@@ -515,8 +525,10 @@ const makeWorld = Effect.gen(function* () {
     disk,
     fs,
     path,
-    mirror,
-    restart: start,
+    get mirror() {
+      return mirror;
+    },
+    restart,
     stateRoot,
     directory,
     workingPath,
@@ -554,7 +566,7 @@ const makeWorld = Effect.gen(function* () {
     setTarget: (revision: number, url = URL) => mirror.setTarget({ threadId, revision, url }),
     sync: (discardRevision?: number) =>
       mirror.sync({ threadId, ...(discardRevision !== undefined && { discardRevision }) }),
-    draft: mirror.readDraft({ threadId }),
+    draft: Effect.suspend(() => mirror.readDraft({ threadId })),
     update: (
       revision: number,
       ...operations: Parameters<CadMirror.CadMirror["Service"]["updateDraft"]>[0]["operations"]
@@ -562,7 +574,7 @@ const makeWorld = Effect.gen(function* () {
     /** Gives the draft exactly these values. */
     setValues: (revision: number, ...variableChanges: ReadonlyArray<ReturnType<typeof change>>) =>
       mirror.updateDraft({ threadId, revision, operations: [], variableChanges }, "user"),
-    history: mirror.readHistory({ threadId }),
+    history: Effect.suspend(() => mirror.readHistory({ threadId })),
     version: (revision: number) => mirror.readDraftVersion({ threadId, revision }),
   };
 });
@@ -987,17 +999,17 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           expect((yield* again.readDraft({ threadId })).partLooks).toEqual([look]);
 
           const { milestoneId } = milestone;
-          const bare = yield* mirror.restoreMilestone({
+          const bare = yield* again.restoreMilestone({
             threadId,
             milestoneId,
             revision: named.revision,
           });
           expect(yield* looksNow).toBeUndefined();
           // What the draft was before is a milestone of its own, with the name.
-          const kept = yield* mirror.milestones({ threadId }).pipe(Stream.runHead);
+          const kept = yield* again.milestones({ threadId }).pipe(Stream.runHead);
           const before = Option.getOrThrow(kept).find(({ name }) => name === null)!;
           const back = { threadId, milestoneId: before.milestoneId, revision: bare.revision };
-          const { revision } = yield* mirror.restoreMilestone(back);
+          const { revision } = yield* again.restoreMilestone(back);
           expect(yield* looksNow).toEqual([look]);
 
           world.onshape.edit([]);
@@ -1010,7 +1022,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           yield* world.update((yield* world.draft).revision, gone);
           expect(yield* looksNow).toBeUndefined();
           const { revision: at } = placed;
-          expect((yield* mirror.readDraftVersion({ threadId, revision: at })).partLooks).toEqual([
+          expect((yield* again.readDraftVersion({ threadId, revision: at })).partLooks).toEqual([
             look,
           ]);
         }),
@@ -5072,14 +5084,14 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         text: "Text of first",
         present: { name: "Rough" },
       });
-      yield* goBackTo(mirror, rough.milestoneId);
-      expect(yield* mirror.wentBackTo({ threadId })).toMatchObject({
+      yield* goBackTo(restarted, rough.milestoneId);
+      expect(yield* restarted.wentBackTo({ threadId })).toMatchObject({
         _tag: "milestone",
         milestone: { name: "Rough" },
         present: { name: null },
       });
-      yield* addFeature(mirror, "Two");
-      expect(yield* mirror.wentBackTo({ threadId })).toBeNull();
+      yield* addFeature(restarted, "Two");
+      expect(yield* restarted.wentBackTo({ threadId })).toBeNull();
     }),
   );
 
@@ -5338,7 +5350,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       yield* world.startPart((yield* world.draft).revision);
       request.now = MessageId.make("third");
       const dropped = yield* addFeature(mirror, "Three");
-      const messages = Effect.map(requestsIn(mirror), (all) => all.map(([message]) => message));
+      const messages = Effect.map(
+        Effect.suspend(() => requestsIn(world.mirror)),
+        (all) => all.map(([message]) => message),
+      );
       // The second one's says itself which Part Studio it is of.
       expect(yield* messages).toEqual(["second", "third"]);
       // The first part again, and the new one has nothing left to be compared with.
@@ -5448,7 +5463,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const saved = yield* milestonesIn(yield* world.restart);
       expect(saved).toMatchObject([{ name: "Rough" }, { name: null }]);
       const { milestoneId } = saved[1]!;
-      const { workingFeatures } = yield* mirror.readMilestone({ threadId, milestoneId });
+      const { workingFeatures } = yield* world.mirror.readMilestone({ threadId, milestoneId });
       expect(namesIn(workingFeatures)).toEqual(["One", ...namesIn(base)]);
     }),
   );
@@ -5579,9 +5594,9 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         );
         expect(milestone).toMatchObject({ source: null, partStudio: null, featureCount: 1 });
         const goBack = Effect.gen(function* () {
-          const now = yield* mirror.readDraft({ threadId });
-          yield* mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
-          return namesIn((yield* mirror.readDraft({ threadId })).workingFeatures);
+          const now = yield* world.mirror.readDraft({ threadId });
+          yield* world.mirror.restoreMilestone({ threadId, milestoneId, revision: now.revision });
+          return namesIn((yield* world.mirror.readDraft({ threadId })).workingFeatures);
         });
         yield* addFeature(mirror, "Second");
         expect(yield* goBack).toEqual(["First"]);
@@ -5597,16 +5612,16 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         ]);
 
         // A Part Studio with features is not made from nothing.
-        const last = yield* mirror.readDraft({ threadId });
+        const last = yield* world.mirror.readDraft({ threadId });
         yield* world.import(last.revision);
-        expect(yield* milestonesIn(mirror)).toMatchObject(
+        expect(yield* milestonesIn(world.mirror)).toMatchObject(
           Array.from({ length: 3 }, () => ({ canRestore: false })),
         );
         expect(yield* Effect.flip(goBack)).toMatchObject({ reason: "milestone-of-older-base" });
 
         onshape.edit([]);
-        const imported = yield* mirror.readDraft({ threadId });
-        yield* mirror.sync({ threadId, discardRevision: imported.revision });
+        const imported = yield* world.mirror.readDraft({ threadId });
+        yield* world.mirror.sync({ threadId, discardRevision: imported.revision });
         expect(yield* goBack).toEqual(["First"]);
       }),
   );
