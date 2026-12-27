@@ -99,6 +99,7 @@ export type CadViewerReply =
   /** The picture now on the canvas, whose size is in CSS pixels. */
   | {
       type: "drawn";
+      modelId: string;
       camera: CadCamera;
       explode: number;
       width: number;

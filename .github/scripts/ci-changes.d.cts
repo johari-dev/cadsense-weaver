@@ -14,6 +14,7 @@ export function decide(
   affected: Array<string>;
   outputs: {
     build: boolean;
+    robot_flow: boolean;
     test_server: boolean;
     test_web: boolean;
     test: boolean;
