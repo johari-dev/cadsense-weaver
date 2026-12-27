@@ -213,6 +213,7 @@ const connect = Effect.fn("connect")(function* (
           }),
           Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
             watch: () => Stream.never,
+            preparePart: () => Effect.die("unused"),
             compareSent: () => Effect.die("Looking compares nothing."),
             headerForSend: () => Effect.die("unused"),
             whyNotCompared: () => Effect.die("Looking compares nothing."),
@@ -234,6 +235,7 @@ const connect = Effect.fn("connect")(function* (
           Layer.succeed(CadBatches.CadBatches)({
             sync: () => Effect.die("unused"),
             watchDraft: () => Stream.never,
+            previewFor: () => Stream.die("No assembly preview in a tool call."),
             betweenActions: (_, work) => work,
             latest: () => Stream.make(world.batch),
             setTarget: () => Effect.die("Looking links nothing."),

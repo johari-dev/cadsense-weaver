@@ -30,6 +30,7 @@ export interface CadViewerCalls {
       modelId: string;
       camera: CadCamera | CadKeptCamera | null;
       wasInView: boolean;
+      selectedParts: readonly string[];
       animate: boolean;
       margin: FitMargin;
     };
@@ -43,6 +44,7 @@ export interface CadViewerCalls {
     input: { outline: ReadonlyArray<{ x: number; y: number }> };
     output: ReadonlyArray<CadSpot>;
   };
+  cornersOfPart: { input: { partId: string }; output: ReadonlyArray<Vec3> };
   boundsOf: { input: { featureId: string }; output: CadFeatureBounds | null };
   crossings: {
     input: { partId: string; rays: ReadonlyArray<{ from: Vec3; toward: Vec3 }> };
@@ -72,13 +74,13 @@ export type CadViewerMessage =
   | { type: "followSize"; animate: boolean; margin: FitMargin }
   | { type: "suspend" }
   | { type: "resume" }
-  | { type: "release"; modelId: string }
+  | { type: "release"; modelId: string; keepPicture: boolean }
   | { type: "view"; view: CadStandardView | "fit"; animate: boolean; margin: FitMargin }
   | { type: "lookAcross"; normal: Vec3; animate: boolean }
   | { type: "pickMode"; mode: CadPickMode }
   | { type: "clay"; on: boolean }
   | { type: "select"; ids: ReadonlyArray<string>; partId: string | undefined }
-  | { type: "focus"; focus: CadFocus | null }
+  | { type: "focus"; focus: CadFocus | null; receipt?: number }
   | { type: "places"; places: CadPlaces | null }
   | { type: "hint"; volumes: ReadonlyArray<CadHintVolume> | null }
   | { type: "section"; section: CadSection | null }
@@ -97,6 +99,7 @@ export type CadViewerReply =
   /** The picture now on the canvas, whose size is in CSS pixels. */
   | {
       type: "drawn";
+      modelId: string;
       camera: CadCamera;
       explode: number;
       width: number;
@@ -112,6 +115,7 @@ export type CadViewerReply =
   /** The canvas shows nothing. */
   | { type: "blank" }
   | { type: "settled" }
+  | { type: "focused"; receipt: number }
   | { type: "hover"; pick: CadPick | null }
   | { type: "select"; pick: CadPick | null }
   | { type: "measure"; measurement: CadMeasurement | null }

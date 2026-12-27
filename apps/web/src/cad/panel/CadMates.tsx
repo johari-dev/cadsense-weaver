@@ -2,6 +2,7 @@ import type { CadAssembly, CadAssemblyPiece } from "@t3tools/contracts";
 import { part, plural, useGT } from "gt-react";
 import {
   BoxIcon,
+  ChevronDownIcon,
   CircleDashedIcon,
   CircleQuestionMarkIcon,
   EqualIcon,
@@ -20,7 +21,7 @@ import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
-import { PartDetail } from "./CadRobotPart";
+import { PartDetail } from "../PartDetail";
 import {
   findingsOf,
   linesOfPart,
@@ -31,7 +32,6 @@ import {
 } from "./mateLines";
 
 type Joint = Extract<MateLine, { readonly _tag: "joint" }>;
-type Attached = Extract<MateLine, { readonly _tag: "attached" }>;
 interface Words {
   readonly icon: LucideIcon;
   /** Orange or red for what somebody should look at. */
@@ -50,11 +50,6 @@ const JOINT_ICONS: Record<Joint["kind"], LucideIcon> = {
   ball: Rotate3dIcon,
   parallel: EqualIcon,
 };
-/** One that everything hangs on can have dozens. */
-const MOST_JOINTS = 3;
-/** In place of a line's key, for all of those that are left out. */
-const MORE = "more";
-
 /** The first few names, and how many more there are. */
 function useListed() {
   const gt = useGT();
@@ -99,7 +94,7 @@ function useMateWords() {
         return gt`a sketch or surface`;
     }
   };
-  return (line: MateLine): Words => {
+  return (line: MateLine, count = 1): Words | null => {
     switch (line._tag) {
       case "trouble": {
         const { state, names } = line;
@@ -125,9 +120,13 @@ function useMateWords() {
       case "joint": {
         const { kind, to, names, isSure } = line;
         const detail = isSure
-          ? gt`What ${{ names: listed(names) }} allows in Onshape. Weaver did not try it.`
-          : gt`What ${{ names: listed(names) }} allows in Onshape. Onshape did not say whether it works.`;
-        return { icon: JOINT_ICONS[kind], text: allows(kind, nameOf(to)), detail };
+          ? listed(names)
+          : `${listed(names)}. ${gt`Onshape did not say whether it works.`}`;
+        const target =
+          count > 1
+            ? gt`${plural({ count }, { one: part`${{ count }} part`, other: part`${{ count }} parts` })}`
+            : nameOf(to);
+        return { icon: JOINT_ICONS[kind], text: allows(kind, target), detail };
       }
       case "attached": {
         const how = gt`Fastened in Onshape by ${{ names: listed(line.names) }}.`;
@@ -174,17 +173,8 @@ function useMateWords() {
           detail: gt`Its mates are switched off, broken, or wait for a part that is switched off or gone.`,
         };
       case "not-known":
-        return {
-          icon: CircleQuestionMarkIcon,
-          text: gt`Not known what holds it`,
-          detail: gt`Onshape did not say enough about the mates of this part.`,
-        };
       case "not-read":
-        return {
-          icon: CircleQuestionMarkIcon,
-          text: gt`Mates not read`,
-          detail: gt`Sync to try reading them.`,
-        };
+        return null;
     }
   };
 }
@@ -196,24 +186,28 @@ export function PartMates(props: {
   readonly onPoint: (ids: ReadonlyArray<string>) => void;
 }) {
   const { assembly, piece, onPoint } = props;
-  const gt = useGT();
   const wordsOf = useMateWords();
-  const listed = useListed();
+  const [expanded, setExpanded] = useState(false);
   const lines = linesOfPart(assembly, piece);
-  const isSide = (line: MateLine) => line._tag === "joint" || line._tag === "attached";
-  const more = lines.filter((line): line is Joint | Attached => isSide(line)).slice(MOST_JOINTS);
-  const shown = lines.filter((line) => !more.some(({ key }) => key === line.key));
+  const first = lines[0];
+  // Count distinct destinations of the same motion, never warnings or unrelated constraints.
+  const together =
+    !expanded && first?._tag === "joint" && first.to._tag === "piece"
+      ? lines.filter(
+          (line): line is Joint =>
+            line._tag === "joint" && line.kind === first.kind && line.to._tag === "piece",
+        )
+      : [];
   /** The line that the mouse or the keyboard is on. It can say something else after a sync, or be gone. */
   const [pointed, setPointed] = useState<string | null>(null);
-  const line = shown.find(({ key }) => key === pointed);
-  const isOnMore = pointed === MORE && more.length > 0;
-  // Or it would light up again by itself when it comes back.
-  if (pointed !== null && line === undefined && !isOnMore) setPointed(null);
-  const ids = isOnMore
-    ? [...new Set(more.flatMap((one) => one.ids))]
-    : line !== undefined && "ids" in line
-      ? line.ids
-      : [];
+  const line = lines.find(({ key }) => key === pointed);
+  if (pointed !== null && !line) setPointed(null);
+  const ids =
+    line && line === first && together.length > 1
+      ? [...new Set(together.flatMap((joint) => joint.ids))]
+      : line && "ids" in line
+        ? line.ids
+        : [];
   /** For the element of a line, by its key. */
   const pointing = (key: string) => ({
     onPointerEnter: () => setPointed(key),
@@ -228,42 +222,61 @@ export function PartMates(props: {
     return () => point([]);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new list in every render
   }, [ids.join("\n")]);
-  if (lines.length === 0) return null;
+  const summary = first && wordsOf(first, together.length);
+  if (!summary || !first) return null;
+  const { icon: Icon, text, detail, tone } = summary;
   return (
-    // In a low window it gives the directions of a cut their room.
-    <ul className="flex max-h-36 min-w-0 flex-col items-start overflow-y-auto overscroll-contain [@media(max-height:36rem)]:max-h-[calc(9rem-var(--cad-compass,0px))]">
-      {shown.map((line) => {
-        const { icon: Icon, tone, text, detail } = wordsOf(line);
-        return (
-          <li key={line.key} className="max-w-full" {...pointing(line.key)}>
-            {/* Beside the card, or it would cover the other lines. */}
-            <PartDetail label={`${text}. ${detail}`} detail={detail} side="right">
-              <Icon
-                aria-hidden
-                className={cn(
-                  "size-3.5 shrink-0 text-muted-foreground",
-                  tone === "error" && "text-destructive-foreground",
-                  tone === "warning" && "text-warning-foreground",
-                )}
-              />
-              <span className="font-normal">{text}</span>
-            </PartDetail>
-          </li>
-        );
-      })}
-      {more.length === 0 ? null : (
-        <li className="max-w-full" {...pointing(MORE)}>
-          <PartDetail
-            side="right"
-            label={gt`Also ${{ names: listed(more.flatMap(({ names }) => names)) }}.`}
-          >
-            <span className="font-normal text-muted-foreground">
-              {gt`${{ count: more.length }} more`}
-            </span>
-          </PartDetail>
-        </li>
-      )}
-    </ul>
+    <>
+      <button
+        type="button"
+        {...pointing(first.key)}
+        aria-expanded={expanded}
+        aria-label={together.length > 1 ? text : `${text}. ${detail}`}
+        onClick={() => setExpanded(!expanded)}
+        className="flex min-w-0 items-center gap-1.5 rounded py-1 text-left text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <Icon
+          aria-hidden
+          className={cn(
+            "size-3.5 shrink-0",
+            tone === "error" && "text-destructive-foreground",
+            tone === "warning" && "text-warning-foreground",
+          )}
+        />
+        <span className={expanded ? "wrap-anywhere" : "truncate"}>{text}</span>
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("ml-auto size-3.5 shrink-0", expanded && "rotate-180")}
+        />
+      </button>
+      {expanded ? (
+        <ul className="flex max-h-36 min-w-0 flex-col items-start overflow-y-auto overscroll-contain">
+          {lines.length === 1 || first._tag !== "joint" || !first.isSure ? (
+            <li className="text-muted-foreground wrap-anywhere">{detail}</li>
+          ) : null}
+          {lines.slice(1).map((line) => {
+            const words = wordsOf(line);
+            if (!words) return null;
+            const { icon: Mark, tone, text, detail } = words;
+            return (
+              <li key={line.key} className="max-w-full" {...pointing(line.key)}>
+                <PartDetail label={`${text}. ${detail}`} detail={detail} side="right">
+                  <Mark
+                    aria-hidden
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-foreground",
+                      tone === "error" && "text-destructive-foreground",
+                      tone === "warning" && "text-warning-foreground",
+                    )}
+                  />
+                  <span className="font-normal">{text}</span>
+                </PartDetail>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </>
   );
 }
 

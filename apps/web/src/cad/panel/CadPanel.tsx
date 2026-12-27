@@ -55,11 +55,14 @@ import { cadFailureText, modelFailureText } from "./cadErrorText";
 import { type MilestoneChoice, useMilestoneShape } from "./useMilestoneShape";
 import {
   dismissalOf,
+  exactMerge,
   hasBranches,
   isCopyBehind,
+  isFromSameBase,
   isOfOtherPart,
   isOfPart,
   isOver,
+  isSamePart,
   modelRevision,
   openingSource,
   shapesOf,
@@ -79,7 +82,7 @@ import { useMarkedPlaces } from "./CadShapeCheck";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { changeCount, lengthUnit, type OwnParts, renamed } from "./cadChanges";
-import { changedElsewhere, saveProblem } from "../edit/cadEditing";
+import { changedElsewhere, DraftWriter, saveProblem } from "../edit/cadEditing";
 import { type InUse, useFollowAgent } from "./followAgent";
 import { tellShown, tookOver, useLookBack } from "./lookBack";
 import { discardWith, type LinkQuestion } from "./linkQuestion";
@@ -184,9 +187,23 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const robotOrPart = useRobotOrPart(threadRef);
   const { robotOnScreen } = robotOrPart;
   const partNow = localCopy.data?.copy ?? null;
+  const partSource = partNow?.onshape?.source;
   const { choose, onTouch, onPress } = useFollowAgent(threadRef, robotOrPart, {
     panel: root,
     isVisible: visible,
+    // An edit in a studio used by the assembly will be drawn in place. Its
+    // own shape and even the list of sources can arrive after the edit.
+    partInAssembly:
+      assembly === null || !canSendWith(partNow, assembly)
+        ? false
+        : pieces?.revision !== assembly.revision
+          ? null
+          : pieces.assembly.sources.some(
+              (tab) =>
+                tab.versionId === null &&
+                tab.documentId === partSource?.documentId &&
+                tab.elementId === partSource.elementId,
+            ),
     view:
       assembly === null || partNow === null
         ? null
@@ -318,6 +335,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           threadRef={threadRef}
           visible={visible}
           status={robot}
+          batch={batch}
           rebuild={rebuildQuery.data}
           copy={copy}
           syncing={syncing}
@@ -332,7 +350,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
     }
     /** Not of changes that a sync has discarded, whose result can stay until the next one is done. */
-    const isOfDraft = (made: CadLocalResult | null | undefined) =>
+    const isOfDraft = (made: Pick<CadLocalResult, "draftRevision"> | null | undefined) =>
       made != null && (historySince === null || made.draftRevision >= historySince);
     const answer = rebuildQuery.data;
     const expired =
@@ -368,17 +386,55 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // A new check rebuilds the model again, and the user has not turned that one off.
     const isWanted =
       picked?.threadKey === threadKey && (branch === null || picked.branch === branch);
+    // Cleanup and rebuild invalidation can both beat the copy status. Keep a
+    // live shape of this send until we have the new Main to request.
+    const sending =
+      batch &&
+      copy.onshape &&
+      isFromSameBase(batch, copy.onshape.source) &&
+      copy.operationCount > 0 &&
+      copy.draftRevision >= batch.plan.draftRevision &&
+      (exactMerge(batch) ||
+        batch.state._tag === "checking" ||
+        (batch.state._tag === "ready-to-merge" && batch.agreed) ||
+        batch.state._tag === "merging" ||
+        (batch.state._tag === "merged-unverified" && !batch.state.unchecked));
+    const visibleSend = sending && onScreen?.isCurrent ? onScreen.facts.source : null;
+    const samePreview =
+      batch &&
+      visibleSend?._tag === "local" &&
+      visibleSend.preview?.batchId === batch.batchId &&
+      (!batch.checkedModelId || visibleSend.modelId === batch.checkedModelId);
+    const newest = find("local");
+    const newer =
+      newest?._tag === "local" && batch && newest.draftRevision > batch.plan.draftRevision;
+    const retained =
+      !newer &&
+      ((visibleSend?._tag === "batch" && visibleSend.batchId === batch?.batchId) ||
+        (visibleSend?._tag === "local" &&
+          visibleSend.draftRevision === batch?.plan.draftRevision &&
+          (!visibleSend.preview || samePreview) &&
+          (!newest || samePreview)))
+        ? visibleSend
+        : undefined;
     // A background send must not switch the tool under the cursor to a read-only branch.
     const opening =
-      batch?.agreed && hasBranch
-        ? (find("local") ?? find("synced") ?? openingSource(shapes))
-        : openingSource(shapes);
-    const wanted = (isWanted ? find(picked.shape) : undefined) ?? opening;
+      samePreview && !newer && exactMerge(batch) && hasBranch
+        ? openingSource(shapes)
+        : (retained ??
+          (batch?.agreed && hasBranch
+            ? (find("local") ?? find("synced") ?? openingSource(shapes))
+            : openingSource(shapes)));
+    // Choosing Now on an exact picture should follow that picture through Send.
+    const wanted =
+      isWanted && !(picked.shape === "local" && samePreview && !newer)
+        ? (find(picked.shape) ?? opening)
+        : opening;
     // Only what is needed to go on showing it, so also when the newest rebuild has no shape at all.
     const canStay = {
       synced: true,
       // Also once the last change was taken back, or while the next rebuild has nothing yet after a sync.
-      local: isOfDraft(held?.result),
+      local: isOfDraft(held?.source._tag === "local" ? (held.source.preview ?? held.result) : null),
       batch: hasBranch,
       // Nothing on it is in use for longer than a click, because there is nothing to edit.
       milestone: false,
@@ -426,7 +482,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       ? held.result
       : isMilestoneShown
         ? milestoneShape.result
-        : (rebuild?.result ?? null);
+        : source === retained && onScreen
+          ? onScreen.facts.localResult
+          : (rebuild?.result ?? null);
     const lookAt = (next: CadMilestoneId | null) => {
       if (next === null) return setLookingAt(null);
       const isSame = choice?.milestoneId === next;
@@ -470,7 +528,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           threadRef={threadRef}
           copy={copy}
           batch={batch}
-          rebuild={rebuild}
+          rebuild={
+            source === retained && source._tag === "local" && !source.preview
+              ? { ...rebuild, result }
+              : rebuild
+          }
           milestones={milestones}
           lookingAt={
             milestone === null
@@ -543,7 +605,19 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         visible={visible}
         source={source}
         revision={modelRevision(source, copy, batch)}
-        facts={{ source, localResult: result, milestone: isMilestoneShown ? milestone : null }}
+        modelId={
+          source._tag === "synced"
+            ? copy.shapeModelId
+            : source._tag === "batch"
+              ? batch?.checkedModelId
+              : source.modelId
+        }
+        facts={{
+          source,
+          ...(source._tag === "batch" && batch && { checkedBranch: batch.checkedBranch }),
+          localResult: result,
+          milestone: isMilestoneShown ? milestone : null,
+        }}
         isHeld={isFlipped}
       >
         {(phase, viewer, visibleShape, failure) => (
@@ -999,12 +1073,13 @@ function OpenedPartStudio(props: {
   }, [isGone]);
   const isCurrent = phase === "live" || phase === "still";
   const { onScreen } = props;
+  const shownVersion = JSON.stringify([onScreen?.source, onScreen?.checkedBranch]);
   const see = useEffectEvent(() => props.onSee(onScreen && { facts: onScreen, isCurrent }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the model knows what is on screen, and the row of shapes beside it has to say the same
   useLayoutEffect(() => {
     see();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the facts are a new object in every render, and only their content says that something else is on screen
-  }, [isCurrent, JSON.stringify(onScreen?.source), onScreen?.localResult, onScreen?.milestone]);
+  }, [isCurrent, shownVersion, onScreen?.localResult, onScreen?.milestone]);
   const forget = useEffectEvent(() => props.onSee(null));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- nothing of it is on screen when the thread opens again
   useLayoutEffect(() => () => forget(), []);
@@ -1024,6 +1099,10 @@ function OpenedPartStudio(props: {
   });
 
   const draft = draftQuery.data;
+  // A rename replaces the whole list of looks. Queue it with sizes so two edits
+  // released by the same Send are built on the preceding save, even before it paints.
+  const [writer, setWriter] = useState<DraftWriter | null>(null);
+  if (draft && !writer) setWriter(new DraftWriter({ draft, history: history ?? [] }));
   const copy = localCopy.data?.copy;
   /** Onshape's shape from before a sync is not as last synced any more, and has no name of its own. */
   const isOlderSync =
@@ -1033,6 +1112,20 @@ function OpenedPartStudio(props: {
   const labelled =
     isOlderSync || (onScreen?.source._tag === "synced" && !copy?.onshape) ? null : onScreen;
   const from = copy?.onshape?.source;
+  // Identify the visible file even while the viewer is fetching a replacement.
+  const mergedAt = latest && exactMerge(latest);
+  const showsMerge =
+    mergedAt &&
+    latest &&
+    ((labelled?.source._tag === "batch" &&
+      labelled.source.batchId === latest.batchId &&
+      labelled.checkedBranch === latest.checkedBranch) ||
+      (labelled?.source._tag === "synced" &&
+        from &&
+        isSamePart(from, latest.plan.source) &&
+        from.microversionId === mergedAt))
+      ? latest
+      : null;
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
   const cutting = cutPart === openPart;
@@ -1217,6 +1310,7 @@ function OpenedPartStudio(props: {
           props.robotNow !== null &&
           !isOn(batch.plan.placed.on, props.robotNow)
         }
+        dismissed={dismissed === dismissalOf(batch)}
         onDismiss={() => setDismissed(dismissalOf(batch))}
         onAskBeforeSync={askBeforeSync}
         openEdits={openEdits}
@@ -1280,6 +1374,7 @@ function OpenedPartStudio(props: {
         <EditLayer
           threadRef={threadRef}
           viewer={viewer}
+          writer={writer ?? undefined}
           draft={draft}
           batch={isOther ? null : latest}
           shows={shows}
@@ -1314,6 +1409,12 @@ function OpenedPartStudio(props: {
         {copy && labelled !== null ? (
           <CadShapeLabel
             shown={labelled.source}
+            merged={showsMerge !== null}
+            isBehind={
+              showsMerge !== null &&
+              copy.operationCount > 0 &&
+              copy.draftRevision > showsMerge.plan.draftRevision
+            }
             isPreviewing={props.previewing}
             copy={copy}
             result={labelled.localResult}
@@ -1367,11 +1468,22 @@ function OpenedPartStudio(props: {
               placing={props.newOnRobot}
               ownParts={props.lastRebuild?.ownParts}
               onRename={async (part, name) => {
-                const partLooks = renamed(draft, part, name);
-                if (partLooks === null) return changedElsewhere(gt);
-                const input = { threadId, revision: draft.revision, operations: [], partLooks };
-                const saved = await openEdits.updateDraft(input);
-                return saved._tag === "Failure" ? saveProblem(gt, saved) : null;
+                if (!writer) return changedElsewhere(gt);
+                return openEdits.runEdit((updateDraft) =>
+                  writer.run(
+                    { threadId, updateDraft, explain: (failure) => saveProblem(gt, failure) },
+                    ({ draft: latest, isOwn }) => {
+                      for (let next = draft.revision + 1; next <= latest.revision; next++) {
+                        if (!isOwn(next) && !openEdits.isLinkRevision(next))
+                          return { problem: changedElsewhere(gt) };
+                      }
+                      const partLooks = renamed(latest, part, name);
+                      return partLooks === null
+                        ? { problem: changedElsewhere(gt) }
+                        : { operations: [], partLooks };
+                    },
+                  ),
+                );
               }}
               onLostName={(problem) => setLostNames((others) => [...others, problem])}
               openEdits={openEdits}
@@ -1449,7 +1561,6 @@ function DraftControls(props: {
   const [open, setOpen] = useState(false);
   const listId = useId();
   const partsNote = useId();
-  const controlsRoot = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const focusList = useRef(false);
   const count = changeCount(draft);
@@ -1468,11 +1579,10 @@ function DraftControls(props: {
   const parts = placing?.parts.length ?? 0;
   const [isWaiting, setWaiting] = useState(false);
   const sendBy = async (way: SendWay) => {
-    const page = controlsRoot.current?.ownerDocument ?? document;
     setWaiting(true);
-    const revision = await props.openEdits.settle(draft.revision, page);
-    setWaiting(false);
-    if (revision !== null) await actions.apply(way, revision, placing ?? undefined);
+    await props.openEdits
+      .settle(draft.revision, (revision) => actions.apply(way, revision, placing ?? undefined))
+      .finally(() => setWaiting(false));
   };
   const send =
     !canSend || !props.canApply || count + parts === 0 ? null : (
@@ -1499,10 +1609,7 @@ function DraftControls(props: {
     );
   const controls = (
     <InModelHeader at="end">
-      <div
-        ref={controlsRoot}
-        className={cn("flex items-center gap-1", props.hidden && "invisible")}
-      >
+      <div className={cn("flex items-center gap-1", props.hidden && "invisible")}>
         {count === 0 ? (
           <>
             {sync}

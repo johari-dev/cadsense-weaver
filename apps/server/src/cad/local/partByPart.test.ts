@@ -126,6 +126,23 @@ const changed = (id: string, depth: string, features: ReadonlyArray<object> = he
   return features.map((one) => ("featureId" in one && one.featureId === id ? next : one));
 };
 
+// Preparing a different tab in the same thread must not evict the edited studio.
+it("keeps the open part's incremental state while preparing another assembly tab", () => {
+  const ran: string[] = [];
+  const worker = makeBuilder(runtime, { onFeature: (id) => ran.push(id), onDrawing: () => {} });
+  const base = { ...given(here), onshape };
+  const prepared = worker.prepare("test", base);
+  const edit = given(changed("B", "14 mm"));
+  const first = worker.buildPartly(edit, base, prepared);
+  expect(first?.made).toHaveLength(1);
+  const other = disc("D", 20, "5 mm");
+  worker.prepare("test", { ...given(other), onshape: asOnshape(other) }, true);
+  ran.length = 0;
+  const again = worker.buildPartly(edit, base, prepared);
+  expect(ran).toEqual([]);
+  expect(again?.file).toEqual(first?.file);
+});
+
 const shown = (
   now: ReadonlyArray<object>,
   {

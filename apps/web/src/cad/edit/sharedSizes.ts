@@ -76,12 +76,12 @@ export const sharedSizes = (
   { variableChanges }: Pick<CadDraft, "variableChanges">,
   { elementId, variables }: CadVariableStudio,
 ) =>
-  variables.map(({ name, type, expression: was }) => {
+  variables.map(({ name, type, expression: was, description }) => {
     const size: FeatureSize = {
       key: name,
       label: "value",
       parameterId: PARAMETERS[type] ?? "anyValue",
       expression: inChanges(variableChanges, elementId, name) ?? was,
     };
-    return { name, was, size };
+    return { name, was, size, description };
   });

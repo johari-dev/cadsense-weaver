@@ -496,6 +496,8 @@ export const CadLocalCopyStatus = Schema.Struct({
        * here, or from before this was noted.
        */
       shapeStoredAt: Schema.NullOr(Schema.String),
+      /** File of the synced shape, only when it belongs to this copy. */
+      shapeModelId: Schema.optionalKey(Schema.String),
       /** How many parts Onshape lists and gave no shape for. Missing from an older server. */
       partsWithoutShape: Schema.optionalKey(NonNegativeInt),
       /**

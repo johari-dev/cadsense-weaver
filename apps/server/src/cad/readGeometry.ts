@@ -180,6 +180,8 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
   readonly bridge: OnshapeBridge["Service"];
   readonly accountId: OnshapeUserId;
   readonly source: CadShapeSource;
+  /** A temporary picture can draw lines from faces and may lack a precomputed level. */
+  readonly preview?: boolean;
   /** Its parts list, from a caller that needs it too. */
   readonly parts?: ReturnType<typeof listParts>;
 }) {
@@ -221,7 +223,8 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
   /** Both at the same detail. Otherwise the edges drift off the faces. */
   const readBoth = Effect.fnUntraced(function* (detail: Detail) {
     // A tab that is too large for the best level is also one whose edges take minutes.
-    const edges = detail === DETAILS[0] ? yield* Effect.forkScoped(readEdges(detail)) : null;
+    const edges =
+      !input.preview && detail === DETAILS[0] ? yield* Effect.forkScoped(readEdges(detail)) : null;
     const facesGlb = yield* readFaces(detail);
     if (typeof facesGlb === "string") return facesGlb;
     const inTime = edges && (yield* Fiber.join(edges).pipe(Effect.timeoutOption(EDGES_WAIT)));
@@ -229,7 +232,8 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
   }, Effect.scoped);
 
   let failure: OnshapeTooLargeError | OnshapeUnavailableError | null = null;
-  for (const detail of DETAILS) {
+  const levels = input.preview ? [BY_TOLERANCE, DETAILS[0], ...DETAILS.slice(2)] : DETAILS;
+  for (const detail of levels) {
     const answer = yield* readBoth(detail).pipe(
       Effect.timeoutOrElse({
         duration: detail === BY_TOLERANCE ? TOLERANCE_WAIT : Duration.infinity,

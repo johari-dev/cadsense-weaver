@@ -460,10 +460,12 @@ export class FeatureScriptRuntime {
   }
   private readonly dialogs = new Map<string, Dialog>();
 
+  // Studios share one module loader. Two picks with the same path would run the first query twice.
+  private nextPick = 0;
+
   /** A Part Studio to rebuild again and again as its feature list changes (see `PartStudio`). */
   partStudio(): PartStudio {
     const start = this.newContext(true);
-    let picks = 0;
     return new PartStudio({
       start,
       load: (list, references) => {
@@ -479,7 +481,7 @@ export class FeatureScriptRuntime {
       },
       find: (context, query) => {
         const module = this.load(
-          `studio/pick${picks++}.fs`,
+          `studio/pick${this.nextPick++}.fs`,
           `${SCOPE}export const pick = function(id is Id) { return ${pickText(query)}; };\n`,
         );
         const pick = this.interpreter.topLevelValue(module, "pick");

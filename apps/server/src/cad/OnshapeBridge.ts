@@ -31,6 +31,7 @@ export class OnshapeBridge extends Context.Service<
   {
     readonly call: (call: OnshapeCall) => Effect.Effect<OnshapeResponse, OnshapeError>;
     readonly session: Stream.Stream<OnshapeSession, CadLocalError>;
+    readonly canReadAhead?: () => boolean;
   }
 >()("t3/cad/OnshapeBridge") {}
 
@@ -195,4 +196,29 @@ const make = Effect.gen(function* () {
   );
 });
 
-export const layer = Layer.effect(OnshapeBridge, make);
+/** Leave the last few calls for real work. A refusal or low allowance on any
+ * endpoint ends speculative reads for this server session, even after a pause expires. */
+export const withReadBudget = (bridge: OnshapeBridge["Service"]) => {
+  let allowed = true;
+  return OnshapeBridge.of({
+    ...bridge,
+    canReadAhead: () => allowed,
+    call: Effect.fn("OnshapeBridge.observeAllowance")((request: OnshapeCall) =>
+      bridge.call(request).pipe(
+        Effect.tap(({ headers, status }) =>
+          Effect.sync(() => {
+            const left = Number.parseInt(headers["x-rate-limit-remaining"] ?? "", 10);
+            if (left <= 5 || status === 402 || status === 429) allowed = false;
+          }),
+        ),
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            if (error._tag === "OnshapeBlockedError") allowed = false;
+          }),
+        ),
+      ),
+    ),
+  });
+};
+
+export const layer = Layer.effect(OnshapeBridge, Effect.map(make, withReadBudget));

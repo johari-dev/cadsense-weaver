@@ -1,5 +1,7 @@
 import type { CadLocalStop, OnshapeFeatureId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -203,7 +205,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     }
   });
 
-  const build = Effect.fn("LocalBuilder.build")(
+  const execute = Effect.fn("LocalBuilder.execute")(
     function* (request: Omit<BuildRequest, "id">) {
       if (idle !== null) yield* Fiber.interrupt(idle);
       const result = yield* run(request).pipe(
@@ -226,8 +228,65 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
       return result;
     },
     Effect.onInterrupt(() => stop),
-    oneAtATime.withPermits(1),
   );
 
-  return { build, state: SubscriptionRef.changes(state) };
+  // Only a partial preview can use a pending assembly comparison. Strict checks
+  // run in another studio and must be able to interrupt it, even in the same chat.
+  type Request = Omit<BuildRequest, "id">;
+  let warming: { neededBy: (next: Request) => boolean; cancel: Deferred.Deferred<void> } | null =
+    null;
+  let foreground = 0;
+  let quietAt = 0;
+  const warm = Effect.fnUntraced(
+    function* (request: Request, assembly: boolean) {
+      const cancel = yield* Deferred.make<void>();
+      if (foreground || (assembly && (yield* Clock.currentTimeMillis) < quietAt)) return false;
+      warming = {
+        cancel,
+        neededBy: (next) =>
+          request.draft === next.draft &&
+          (!assembly || (next.original !== undefined && next.cache?.path === request.cache?.path)),
+      };
+      return yield* Effect.raceFirst(
+        execute({ ...request, prepareOnly: assembly ? "assembly" : true }).pipe(Effect.as(true)),
+        Deferred.await(cancel).pipe(Effect.as(false)),
+      );
+    },
+    Effect.ensuring(
+      Effect.sync(() => {
+        warming = null;
+      }),
+    ),
+  );
+
+  const prepare = (request: Request) =>
+    oneAtATime.withPermitsIfAvailable(1)(warm(request, false)).pipe(Effect.asVoid);
+
+  // Rejoin behind queued foreground builds after losing the worker. The caller
+  // interrupts this wait too when a different tab or assembly takes priority.
+  const prepareAssembly = Effect.fn("LocalBuilder.prepareAssembly")(function* (request: Request) {
+    while (!(yield* oneAtATime.withPermit(warm(request, true)))) {
+      // An interruption ends the process. Avoid another cold start on every edit in a burst.
+      const wait = quietAt - (yield* Clock.currentTimeMillis);
+      if (wait > 0) yield* Effect.sleep(wait);
+      else yield* Effect.yieldNow;
+    }
+  });
+
+  const build = Effect.fn("LocalBuilder.build")(function* (request: Request) {
+    foreground++;
+    return yield* Effect.gen(function* () {
+      if (warming && !warming.neededBy(request)) yield* Deferred.succeed(warming.cancel, undefined);
+      return yield* oneAtATime.withPermit(execute(request));
+    }).pipe(
+      Effect.ensuring(
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          foreground--;
+          quietAt = now + 5000;
+        }),
+      ),
+    );
+  });
+
+  return { build, prepare, prepareAssembly, state: SubscriptionRef.changes(state) };
 });

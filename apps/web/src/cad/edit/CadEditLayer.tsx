@@ -101,6 +101,8 @@ import { useAskInChat } from "./useAskInChat";
 import { type TypedSize, useSizeHint } from "./useSizeHint";
 
 export interface CadEditLayerProps {
+  /** The part view also queues renames here. */
+  readonly writer?: DraftWriter | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly draft: CadDraft;
   /** The draft's saved versions, newest first. */
@@ -133,7 +135,7 @@ export interface CadEditLayerProps {
   /** Whether something is in use that would be lost if the panel showed another model now. */
   readonly onHoldModel: (isHeld: boolean) => void;
   /** A field has text that is not saved, until what this returns is called. */
-  readonly onTyping: () => () => void;
+  readonly onTyping: (isSaving: () => boolean) => () => void;
   readonly updateDraft: UpdateDraft;
   /** For whoever has to know of an edit from its beginning. Without it, edits save with `updateDraft`. */
   readonly runEdit?: RunEdit;
@@ -218,7 +220,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const gt = useGT();
   const m = useMessages();
   const root = useRef<HTMLDivElement>(null);
-  const [writer] = useState(() => new DraftWriter({ draft, history }));
+  const [writer] = useState(() => props.writer ?? new DraftWriter({ draft, history }));
   const [versions] = useState(() => new VersionCache());
   const [isOwnCardOpen, setOwnCardOpen] = useState(false);
   const cardOpen = props.card?.isOpen ?? isOwnCardOpen;
@@ -285,9 +287,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   if (circling !== null && (!canCircle || circling !== modelVersion)) setCircling(null);
   /** How many size fields have text that is not saved yet. */
   const [typing, setTyping] = useState(0);
-  const startTyping = () => {
+  const startTyping = (isSaving: () => boolean) => {
     setTyping((count) => count + 1);
-    const stopTyping = props.onTyping();
+    const stopTyping = props.onTyping(isSaving);
     return () => {
       setTyping((count) => count - 1);
       stopTyping();
@@ -1005,6 +1007,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       selectedId={selected?.featureId ?? null}
       steps={props.card === undefined ? null : steps}
       isInColumn={props.card !== undefined}
+      used={props.card?.used}
       versions={versions}
     />
   );

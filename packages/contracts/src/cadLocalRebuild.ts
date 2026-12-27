@@ -2,7 +2,8 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadBatch, CadBatchId, CadFeatureProblem, CadPartLook } from "./cadBatch.ts";
-import { OnshapeFeatureId } from "./cadDocument.ts";
+import { CadPlace } from "./cadPlacing.ts";
+import { OnshapeFeatureId, OnshapeMicroversionId } from "./cadDocument.ts";
 
 /** How one feature of the draft came out on this computer. Onshape has not seen it. */
 export const CadLocalFeature = Schema.Struct({
@@ -188,6 +189,10 @@ export const CadReadyPreview = Schema.TaggedStruct("ready", {
   draftRevision: NonNegativeInt,
   batchId: CadBatchId,
   featureIds: CadBatch.fields.featureIds,
+  /** The immutable version that supplied the part and its assembly positions. */
+  microversionId: Schema.optionalKey(OnshapeMicroversionId),
+  /** The part is ready but the open assembly could not be drawn from it. */
+  assemblyUnavailable: Schema.optionalKey(Schema.Literal(true)),
   modelId: TrimmedNonEmptyString,
 });
 export type CadReadyPreview = typeof CadReadyPreview.Type;
@@ -217,10 +222,20 @@ export const CadDraftDrawing = Schema.Struct({
   baseModelId: TrimmedNonEmptyString,
   modelId: TrimmedNonEmptyString,
   exact: Schema.Boolean,
+  preview: Schema.optionalKey(OnshapeMicroversionId),
   /** The Part Studio model from which the replacements were drawn. */
   partModelId: TrimmedNonEmptyString,
+  /** Mates can move parts from other tabs too. Positions are in assembly space. */
+  moved: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, place: CadPlace }))),
   /** Occurrence path id in the assembly and the body it displays in that Part Studio. */
-  replacements: Schema.Array(Schema.Struct({ id: Schema.String, partId: Schema.String })),
+  replacements: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      partId: Schema.String,
+      /** Its extents changed between the synced and preview models. */
+      changed: Schema.optionalKey(Schema.Literal(true)),
+    }),
+  ),
 });
 export type CadDraftDrawing = typeof CadDraftDrawing.Type;
 

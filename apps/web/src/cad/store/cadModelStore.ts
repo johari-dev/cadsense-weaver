@@ -22,6 +22,8 @@ export interface CadModelRequest {
   readonly source: CadShownSource;
   /** Of an assembly the id of its file, because only the status with that id says what the file is worth. */
   readonly revision: string;
+  /** Content id from the same status as the requested revision. */
+  readonly modelId?: string | undefined;
   /** Only for as long as a button is held, to compare. */
   readonly isHeld?: boolean;
 }
@@ -31,10 +33,15 @@ export type CadModelState =
    * Nothing shown is known to be this model. A model shown before it stays until it is replaced:
    * `onScreen` is that one, or null when there is none.
    */
-  | { readonly phase: "loading"; readonly onScreen: CadModelRequest | null }
+  | {
+      readonly phase: "loading";
+      readonly onScreen: CadModelRequest | null;
+      /** The visible robot can still have a selection while its new file loads. */
+      readonly select?: (ids: readonly string[]) => void;
+    }
   /** The picture is this model, and cannot be turned yet. */
   | { readonly phase: "still" }
-  | { readonly phase: "live"; readonly viewer: CadViewer }
+  | { readonly phase: "live"; readonly viewer: CadViewer; readonly modelId: string }
   /** The server has no such model. */
   | { readonly phase: "empty" }
   | { readonly phase: "failed"; readonly error: unknown };
@@ -69,7 +76,7 @@ const NEEDS_NEW_VIEWER: ReadonlySet<CadViewerFailure> = new Set([
   "out-of-memory",
   "unexpected",
 ]);
-/** Only for a model that comes where there was nothing to see. */
+/** Fade in the first model or fade away its saved picture. */
 const FADE_MS = 240;
 /** A panel being dragged wider settles before its new size is captured. */
 const RESIZE_SETTLE_MS = 300;
@@ -102,10 +109,13 @@ const painted = (view: Window) =>
     view.requestAnimationFrame(() => view.requestAnimationFrame(() => resolve()));
   });
 
-const fadeIn = (canvas: HTMLCanvasElement) => {
+const fade = (canvas: HTMLCanvasElement, direction: "in" | "out") => {
   const view = canvas.ownerDocument.defaultView;
   if (view?.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  canvas.animate({ opacity: [0, 1] }, { duration: FADE_MS, easing: "ease-out" });
+  return canvas.animate(
+    { opacity: direction === "out" ? [1, 0] : [0, 1] },
+    { duration: FADE_MS, easing: "ease-out", fill: direction === "out" ? "forwards" : "none" },
+  );
 };
 
 /** Resolves once `page` cannot be seen, because its window is minimized or closed. */
@@ -147,6 +157,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
   const panels: Array<{
     readonly resume: () => void;
     readonly pause: () => void;
+    readonly dropping: (viewer: CadViewer, modelId: string) => void;
     readonly fail: (error: unknown) => void;
   }> = [];
   /** When a viewer first drew since the last loss, `Infinity` until one does. The first loss is free. */
@@ -188,7 +199,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
         if (isRepeated) panels.at(-1)?.fail(new CadViewerError({ reason: "lost" }));
         else panels.at(-1)?.resume();
       });
-      return { viewer, models: createGpuModels(viewer, input.gpuLimitBytes) };
+      const models = createGpuModels(viewer, input.gpuLimitBytes, (id) =>
+        panels.at(-1)?.dropping(viewer, id),
+      );
+      return { viewer, models };
     });
     created.catch(() => {
       if (loadedViewer === created) loadedViewer = null;
@@ -273,8 +287,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
     let live: {
       readonly viewer: CadViewer;
       readonly modelId: string;
-      /** Null once the viewer has dropped the model to make room for the next one. */
-      readonly request: CadModelRequest | null;
+      readonly request: CadModelRequest;
+      /** Once evicted, only the last picture remains. */
+      readonly resident: boolean;
     } | null = null;
     /** Where the user last looked from, kept because the viewer forgets it with a dropped model. */
     let view: CadCamera | null = null;
@@ -312,6 +327,13 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (live === null) return;
       view = live.viewer.camera() ?? view;
       live.viewer.canvas.style.visibility = "hidden";
+      // The viewer is shared. Release the robot's highlights only when its last
+      // frame leaves the panel, not while a replacement file is downloading.
+      if (live.request.source._tag === "assembly") {
+        live.viewer.select([]);
+        live.viewer.setFocus(null);
+        live.viewer.setPlaces(null);
+      }
       live = null;
       const page = host.ownerDocument;
       left = page.defaultView && { page, painted: painted(page.defaultView) };
@@ -332,7 +354,14 @@ export function createCadModelStore(input: CadModelStoreInput) {
       await saving;
     };
 
-    const waitForNext = () => onState({ phase: "loading", onScreen: live?.request ?? null });
+    const waitForNext = () =>
+      onState({
+        phase: "loading",
+        onScreen: live?.request ?? null,
+        select: (ids) => {
+          if (live?.request.source._tag === "assembly") live.viewer.select(ids);
+        },
+      });
 
     const start = async (request: CadModelRequest, signal: AbortSignal) => {
       const { source, revision } = request;
@@ -358,26 +387,14 @@ export function createCadModelStore(input: CadModelStoreInput) {
         if (current === null) waitForNext();
       }
 
-      // Before loading too, because dropping the model that was shown blanks the canvas.
+      // Wait for the page that last used this canvas to paint without it.
       const [{ viewer, models }] = await Promise.all([
         getViewer(),
         hasLeft(host.ownerDocument, signal),
       ]);
       if (signal.aborted) return;
-      // Loading may have to drop the model on screen to make room.
-      if (live) view = viewer.camera() ?? view;
-      /** The viewer drops models before it asks for the next one, or once it knows that one's real size. */
-      const noteDropped = () => {
-        if (!live?.request || models.has(live.modelId)) return;
-        live = { ...live, request: null };
-        waitForNext();
-      };
-      const download = (model: ModelFile) => {
-        noteDropped();
-        return input.download(thread, model, signal);
-      };
+      const download = (model: ModelFile) => input.download(thread, model, signal);
       await models.load(file, download, signal);
-      noteDropped();
       if (signal.aborted) return;
       // It may have been turned meanwhile, and dropped only now that the new one's real size is known.
       if (live) view = viewer.camera() ?? view;
@@ -386,27 +403,31 @@ export function createCadModelStore(input: CadModelStoreInput) {
       viewer.resume();
       // The thread's other model hands over its view, even mid-motion. Otherwise the last still says
       // where the user was looking, also when it is of an older model.
-      const canHandOver = live !== null && models.has(live.modelId);
+      const canHandOver = live?.resident === true && models.has(live.modelId);
       // The panel frames a robot itself, which arrives in pieces.
+      // A draft only needs a fit if the previous robot fit and the new one does not.
+      const assembling = source._tag === "assembly" && !source.draftModelId;
       const handOver =
-        request.isHeld || source._tag === "assembly" || (source._tag === "local" && source.preview)
+        request.isHeld || assembling || (source._tag === "local" && source.preview)
           ? "current"
-          : "in-view";
+          : source._tag === "assembly"
+            ? "assembly-draft"
+            : "in-view";
       const lookedFrom = canHandOver ? null : (still?.camera ?? view ?? last?.camera ?? null);
       const from = canHandOver ? handOver : lookedFrom;
       forgetDrawn();
       // A cut belongs to the panel or thread that was here before, and the same model would keep it.
       // Not when that left, or the model would show whole until the page has painted without it.
       if (live === null) viewer.setSection(null);
-      // A robot is framed by its panel, and the same model was left the way it is.
-      const hasChanged = !hasStill && source._tag !== "assembly";
+      const hasChanged = !hasStill && !assembling;
       const wasInView =
         hasChanged &&
         last !== null &&
         last.isWhole &&
         lookedFrom !== null &&
         looksSame(lookedFrom, last.camera);
-      await viewer.show(file.modelId, from, wasInView);
+      const keepSelection = source._tag === "assembly" && live?.request.source._tag === "assembly";
+      await viewer.show(file.modelId, from, wasInView, keepSelection);
       if (signal.aborted) {
         // Another one was asked for meanwhile, but this one is on the canvas by now.
         if (live?.viewer !== viewer) return;
@@ -414,14 +435,26 @@ export function createCadModelStore(input: CadModelStoreInput) {
         live = {
           viewer,
           modelId: file.modelId,
-          request: models.has(file.modelId) ? request : null,
+          request,
+          resident: models.has(file.modelId),
         };
         return waitForNext();
       }
       viewer.canvas.style.visibility = "";
-      if (live === null && still === null) fadeIn(viewer.canvas);
-      setStill(null);
-      live = { viewer, modelId: file.modelId, request };
+      if (live === null && still === null) fade(viewer.canvas, "in");
+      // The saved view covers the canvas until the new viewer has drawn, including after GPU loss.
+      const leaving = source._tag === "assembly" && still && fade(still.picture, "out");
+      if (leaving) {
+        const remove = () => {
+          signal.removeEventListener("abort", remove);
+          leaving.onfinish = null;
+          leaving.cancel();
+          setStill(null);
+        };
+        leaving.onfinish = remove;
+        signal.addEventListener("abort", remove, { once: true });
+      } else setStill(null);
+      live = { viewer, modelId: file.modelId, request, resident: true };
       view = null;
       lostDownloads = 0;
       drawingSince = Math.min(drawingSince, performance.now());
@@ -432,7 +465,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         stopCapturing: viewer.onCameraSettled(() => void capture()),
       };
       followSize();
-      onState({ phase: "live", viewer });
+      onState({ phase: "live", viewer, modelId: file.modelId });
       // The view may also have come from the thread's other model, and the still can be from before the
       // clay view was turned on or off. It was shown even so, because an empty panel would be worse, but
       // only this once.
@@ -514,6 +547,13 @@ export function createCadModelStore(input: CadModelStoreInput) {
     const panel = {
       pause,
       fail,
+      // Even a superseded upload can make the viewer forget this panel's camera.
+      dropping: (viewer: CadViewer, modelId: string) => {
+        if (live?.viewer !== viewer || !live.resident || live.modelId !== modelId) return;
+        view = viewer.camera() ?? view;
+        forgetDrawn();
+        live = { ...live, resident: false };
+      },
       resume: () => {
         // The viewer may be another one now.
         hideLive();
@@ -525,6 +565,26 @@ export function createCadModelStore(input: CadModelStoreInput) {
     return {
       show: (request) => {
         if (!panels.includes(panel)) return;
+        // A preview can become the checked shape, then Main, without changing a byte.
+        // Only hand over a settled live file. An in-flight viewer.show can still replace it.
+        if (
+          live &&
+          drawn &&
+          live.request === asked &&
+          live.modelId === request.modelId &&
+          isCurrent()
+        ) {
+          asked = request;
+          live = { ...live, request };
+          const key = stillKey(thread, request.source);
+          known.set(key, {
+            version: versionOf(request.source, request.revision),
+            modelId: live.modelId,
+          });
+          drawn = { ...drawn, key };
+          onState({ phase: "live", viewer: live.viewer, modelId: live.modelId });
+          return;
+        }
         asked = request;
         lostDownloads = 0;
         if (isCurrent()) run();

@@ -38,7 +38,7 @@ const Lines = Schema.Array(Schema.String);
 
 export const CadViewTool = Tool.make("cad_view", {
   description:
-    "See the model with your draft edits, at any time, also in the middle of an edit. Edits that Onshape has not built are rebuilt on this computer for the picture. If that ends early, you see how far it got, or the last shape Onshape built. The picture and the text always say which shape it is and what is missing from it. Look before placing something on a side or a face, and after an edit whose result its answer in numbers does not show. Parts and features go by id or part name. Drawn in perspective, so take exact positions from numbers. Drawn for you alone: the user's view does not change.",
+    "See the model with your draft edits, at any time, also in the middle of an edit. Edits that Onshape has not built are rebuilt on this computer for the picture. If that ends early, you see how far it got, or the last shape Onshape built. The picture and the text always say which shape it is and what is missing from it. Look before placing something on a side or a face. Skip this after a clean size edit unless the user asks for a view. Parts and features go by id or part name. Drawn in perspective, so take exact positions from numbers. Drawn for you alone: the user's view does not change.",
   parameters: Schema.Struct({
     views: Schema.optional(
       Schema.Array(CadPictureView)

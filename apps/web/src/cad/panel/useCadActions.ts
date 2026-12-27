@@ -254,12 +254,18 @@ export function useCadActions(
     /** Only for a thread without a part, because it does not ask about losing one. */
     startPart: () => run("start", startPart({ environmentId, input: { threadId } })),
     /** Sends the draft at `revision` to an empty Part Studio, which it then belongs to. `placing` as in `apply`. */
-    sendTo: (way: SendWay, url: string, revision: number, placing?: SeenPlacing) => {
+    sendTo: (
+      way: SendWay,
+      url: string,
+      revision: number,
+      placing?: SeenPlacing,
+      onLinked?: (from: number, to: number) => void,
+    ) => {
       const send = async () => {
         const linked = await setTarget({ environmentId, input: { threadId, revision, url } });
-        return linked._tag === "Failure"
-          ? linked
-          : apply(inputOf(way, linked.value.revision, placing));
+        if (linked._tag === "Failure") return linked;
+        onLinked?.(revision, linked.value.revision);
+        return apply(inputOf(way, linked.value.revision, placing));
       };
       return run("send", send());
     },

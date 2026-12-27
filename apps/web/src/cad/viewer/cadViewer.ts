@@ -61,6 +61,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
 
   let ended: CadViewerFailure | null = null;
   let calls = 0;
+  let focusReceipt = 0;
+  let onPaint: (() => void) | undefined;
   const pending = new Map<
     number,
     { resolve: (output: never) => void; reject: (cause: Error) => void }
@@ -105,6 +107,12 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       case "blank":
         drawn = null;
         return viewChange.emit();
+      case "focused": {
+        if (data.receipt !== focusReceipt) return;
+        const done = onPaint;
+        onPaint = undefined;
+        return done?.();
+      }
       case "settled":
         return settled.emit();
       case "hover":
@@ -216,28 +224,39 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     { passive: false },
   );
 
+  let selectedParts: readonly string[] = [];
   const animates = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   return {
     canvas,
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
-    show: async (modelId, camera, wasInView = false) => {
+    show: async (modelId, camera, wasInView = false, keepSelection = false) => {
       watchSize();
       const margin = fitMargin?.(canvas) ?? null;
-      await call("show", { modelId, camera, wasInView, animate: animates(), margin });
+      if (!keepSelection) selectedParts = [];
+      await call("show", {
+        modelId,
+        camera,
+        wasInView,
+        animate: animates(),
+        margin,
+        selectedParts,
+      });
     },
     camera: () => drawn && drawn.camera,
     model: () => drawn && model,
     pickInside: (outline) => call("pickInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
     spotsInside: (outline) =>
       call("spotsInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
+    cornersOfPart: (partId) => call("cornersOfPart", { partId }),
     boundsOf: (featureId) => call("boundsOf", { featureId }),
     crossings: (partId, rays) =>
       call("crossings", { partId, rays: rays.map(({ from, toward }) => ({ from, toward })) }),
     capture: () => call("capture", null),
     suspend: () => send({ type: "suspend" }),
     resume: () => send({ type: "resume" }),
-    release: (modelId) => send({ type: "release", modelId }),
+    release: (modelId, how) =>
+      send({ type: "release", modelId, keepPicture: how === "keep-picture" }),
     dispose: () => {
       end("disposed");
       sizes?.observer.disconnect();
@@ -257,8 +276,15 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     },
     isClay: () => isClay,
     outlineOf: (faceId, partId) => call("outlineOf", { faceId, partId }),
-    select: (ids, partId) => send({ type: "select", ids, partId }),
-    setFocus: (focus) => send({ type: "focus", focus }),
+    select: (ids, partId) => {
+      selectedParts = partId === undefined ? ids : [];
+      send({ type: "select", ids, partId });
+    },
+    setFocus: (focus, painted) => {
+      onPaint = painted;
+      focusReceipt++;
+      send({ type: "focus", focus, ...(painted && { receipt: focusReceipt }) });
+    },
     setPlaces: (places) => send({ type: "places", places }),
     setHint: (volumes) =>
       send({

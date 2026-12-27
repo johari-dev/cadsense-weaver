@@ -91,6 +91,7 @@ const makeOnshape = () => {
     withSizes: false,
     /** Every save makes a new one. */
     now: id("1"),
+    places: new Map<string, number[]>(),
     assemblies: { [ROBOT]: robot } as Record<string, ReadonlyArray<FakePiece>>,
     /** How long the part of a tab is, in meters. Another length is another shape. */
     lengths: {} as Record<string, number>,
@@ -127,7 +128,10 @@ const makeOnshape = () => {
       fullConfiguration: piece.configuration ?? "default",
     }));
     const place = { documentId: DOCUMENT, documentMicroversion: onshape.now, elementId: tab };
-    const occurrences = instances.map((one) => ({ path: [one.id], transform: UNMOVED }));
+    const occurrences = instances.map((one) => ({
+      path: [one.id],
+      transform: onshape.places.get(one.id) ?? UNMOVED,
+    }));
     const holds = onshape.mates && { features: onshape.mates, patterns: [] };
     return { rootAssembly: { ...place, ...holds, instances, occurrences }, subAssemblies: [] };
   };
@@ -2139,6 +2143,56 @@ const onTab = (tab: string) => ({
 const NOTHING = { pieces: [], shapes: [] };
 const placedIn = ({ robot }: { readonly robot: CadAssemblyStatus["robot"] }) =>
   robot?.placed.map(({ placedId }) => placedId);
+
+// A new shape can move its neighbours by their mates. Never mix the new shape
+// with old positions, another branch's answer, or a replacement instance.
+robotTest("uses the solved preview positions for the edited studio and its neighbours", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const before = yield* settled(assemblies);
+    const baseModelId = before.robot!.modelId;
+    const { assembly } = yield* assemblies.read({ threadId });
+    const preview = OnshapeMicroversionId.make(id("6"));
+    const draft = {
+      threadId,
+      baseModelId,
+      tab: { ...assembly.ref, elementId: OnshapeElementId.make(PLATE) },
+      draftRevision: 4,
+      modelId: (yield* extraOf(world, [], 0.55)).shapes[0]!,
+      partIds: new Map([["PART", "NEW"]]),
+      exact: true,
+      preview,
+    };
+    // A version other than the one requested must leave the last complete picture up.
+    assert.isNull(yield* assemblies.drawDraft(draft));
+    onshape.now = preview;
+    onshape.places.set("Arm", UNMOVED.with(11, 0.42));
+    onshape.places.set("Left", UNMOVED.with(3, 0.17));
+    const calls = onshape.calls.length;
+    const drawn = (yield* assemblies.drawDraft(draft))!;
+    assert.deepEqual(
+      onshape.calls.slice(calls).map(({ path }) => path),
+      [`/assemblies/d/${DOCUMENT}/m/${preview}/e/${ROBOT}`],
+    );
+    const header = headerIn(yield* world.fs.readFile(world.fileOf(drawn.modelId)));
+    assert.closeTo(header.parts.find((p) => p.partId === "Arm")!.transform[14]!, 0.42, 1e-6);
+    // The new mesh has a 0.1 m offset within its Part Studio.
+    assert.closeTo(header.parts.find((p) => p.partId === "Left")!.transform[12]!, 0.27, 1e-6);
+    assert.deepEqual(
+      drawn.moved?.map(({ id }) => id),
+      ["Left", "Arm"],
+    );
+    assert.deepEqual(yield* settled(assemblies), before);
+    assert.deepEqual((yield* assemblies.read({ threadId })).assembly, assembly);
+    onshape.assemblies[ROBOT] = robot.filter((p) => p.name !== "Arm");
+    onshape.now = id("7");
+    assert.isNull(
+      yield* assemblies.drawDraft({ ...draft, preview: OnshapeMicroversionId.make(onshape.now) }),
+    );
+  }),
+);
 
 // A draft must not become the synced file, change selection ids, drop placed pieces, or replace
 // another configuration or a linked version. A late read of the old drawing must fail after sync.

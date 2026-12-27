@@ -128,7 +128,7 @@ function PartName(props: {
       leave();
     };
   }, []);
-  const isTyping = typed !== null;
+  const isTyping = typed !== null && !isSaving;
   const startTyping = useEffectEvent(() => props.onTyping());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Send waits for text that is not saved, also if the field goes away
   useEffect(() => (isTyping ? startTyping() : undefined), [isTyping]);

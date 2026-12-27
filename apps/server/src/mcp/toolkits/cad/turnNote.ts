@@ -185,7 +185,9 @@ export const layer = Layer.effectDiscard(
             small &&
               draft &&
               (draftBrief(draft) ?? `[The draft is empty at revision ${draft.revision}.]`),
-            !small && draft && reread,
+            !small &&
+              draft &&
+              "[Use cad_read if you need the part's features. Panel changes supersede earlier messages.]",
             small && draft && (!assembly || assembly.sizes) && sharedValues(draft),
             changes &&
               `[Since your last turn: ${changes}. Use the current draft above. Do not restore removed work unless asked.]`,
