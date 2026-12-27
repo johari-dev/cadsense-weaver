@@ -411,7 +411,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           (batch?.agreed && hasBranch
             ? (find("local") ?? find("synced") ?? openingSource(shapes))
             : openingSource(shapes)));
-    const wanted = (isWanted ? find(picked.shape) : undefined) ?? opening;
+    // Choosing Now on an exact picture should follow that picture through Send.
+    const wanted =
+      isWanted && !(picked.shape === "local" && samePreview && !newer)
+        ? (find(picked.shape) ?? opening)
+        : opening;
     // Only what is needed to go on showing it, so also when the newest rebuild has no shape at all.
     const canStay = {
       synced: true,
@@ -594,7 +598,12 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               ? batch?.checkedModelId
               : source.modelId
         }
-        facts={{ source, localResult: result, milestone: isMilestoneShown ? milestone : null }}
+        facts={{
+          source,
+          ...(source._tag === "batch" && batch && { checkedBranch: batch.checkedBranch }),
+          localResult: result,
+          milestone: isMilestoneShown ? milestone : null,
+        }}
         isHeld={isFlipped}
       >
         {(phase, viewer, visibleShape, failure) => (
@@ -1055,7 +1064,13 @@ function OpenedPartStudio(props: {
   useLayoutEffect(() => {
     see();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the facts are a new object in every render, and only their content says that something else is on screen
-  }, [isCurrent, JSON.stringify(onScreen?.source), onScreen?.localResult, onScreen?.milestone]);
+  }, [
+    isCurrent,
+    JSON.stringify(onScreen?.source),
+    onScreen?.checkedBranch,
+    onScreen?.localResult,
+    onScreen?.milestone,
+  ]);
   const forget = useEffectEvent(() => props.onSee(null));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- nothing of it is on screen when the thread opens again
   useLayoutEffect(() => () => forget(), []);
@@ -1084,13 +1099,14 @@ function OpenedPartStudio(props: {
   const labelled =
     isOlderSync || (onScreen?.source._tag === "synced" && !copy?.onshape) ? null : onScreen;
   const from = copy?.onshape?.source;
-  // Cleanup retires the file, but the live request still identifies the checked revision.
+  // Identify the visible file even while the viewer is fetching a replacement.
   const mergedAt = latest && exactMerge(latest);
   const showsMerge =
     mergedAt &&
-    isCurrent &&
     latest &&
-    ((labelled?.source._tag === "batch" && labelled.source.batchId === latest.batchId) ||
+    ((labelled?.source._tag === "batch" &&
+      labelled.source.batchId === latest.batchId &&
+      labelled.checkedBranch === latest.checkedBranch) ||
       (labelled?.source._tag === "synced" &&
         from &&
         isSamePart(from, latest.plan.source) &&

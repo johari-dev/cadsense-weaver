@@ -39,6 +39,8 @@ export interface CadModelFailure {
 /** A shape, and what the panel says about it. */
 export interface CadShapeFacts {
   readonly source: CadModelSource;
+  /** A batch can be checked again while its previous file is still on screen. */
+  readonly checkedBranch?: CadBatch["checkedBranch"];
   /** The rebuild that made this computer's shape. */
   readonly localResult: CadLocalResult | null;
   readonly milestone: CadMilestone | null;

@@ -2911,3 +2911,43 @@ it("says so when the milestones cannot be read, instead of showing none", async 
     .element(page.getByRole("alert"))
     .toMatchTextContent(/^Your milestones could not be loaded\./);
 });
+
+it("keeps a selected exact preview through checking and a slower Main download", async () => {
+  const result = rebuiltHere(3, "bolts");
+  const preview = {
+    _tag: "ready",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "batch",
+    featureIds: {},
+  } as const;
+  await using app = await openPanel({
+    draft,
+    rebuild: { result, rebuilding: null, preview },
+  });
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await row.getByRole("button", { name: "Now, from Onshape" }).click();
+  await act(() =>
+    app.cad.set({
+      batch: batchOf({ _tag: "checking" }, { checkedBranch: null }),
+      ...rebuilt(result),
+    }),
+  );
+  await expect.element(page.getByText("Onshape preview")).toBeInTheDocument();
+  expect(app.model()).toBe("batch");
+  const merged = batchOf(
+    { _tag: "merged", mergedInto: SYNCED, microversionId: MOVED, unchecked: false },
+    { agreed: {}, finishing: "updating", hasBranchShape: true, checkedModelId: "batch" },
+  );
+  await act(() => app.cad.set({ batch: merged, ...rebuilt(null) }));
+  await expect.element(label).toHaveTextContent("Onshape Main");
+  const download = Promise.withResolvers<void>();
+  app.waiting.for = download.promise;
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4, MOVED), shapeModelId: "synced" }));
+  await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("synced");
+  expect(app.model()).toBe("batch");
+  await expect.element(label).toHaveTextContent("Onshape MainWithout your latest changes");
+  download.resolve();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(label).toHaveTextContent("Onshape MainWithout your latest changes");
+});
