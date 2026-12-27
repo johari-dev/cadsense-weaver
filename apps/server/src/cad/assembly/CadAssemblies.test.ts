@@ -1064,7 +1064,7 @@ robotTest("Q Sync retries incomplete shared sizes while shapes are still coming"
     yield* arm.release;
     yield* settled(assemblies);
     assert.deepEqual((yield* assemblies.read({ threadId })).studios, [
-      { elementId: MORE, name: "Sizes", variables: [] },
+      { elementId: OnshapeElementId.make(MORE), name: "Sizes", variables: [] },
     ]);
   }),
 );
