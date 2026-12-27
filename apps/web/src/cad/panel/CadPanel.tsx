@@ -60,7 +60,6 @@ import {
   isOfOtherPart,
   isOfPart,
   isOver,
-  locksDraft,
   modelRevision,
   openingSource,
   shapesOf,
@@ -989,7 +988,6 @@ function OpenedPartStudio(props: {
   /** Which names were not saved. The list can close with their fields in it, also when a batch takes its place. */
   const [lostNames, setLostNames] = useState<ReadonlyArray<string>>([]);
   const askBeforeSync = (question: SyncQuestion) => setAsked({ question, isOpen: true });
-  const isMerging = useIsMerging(threadRef);
   const isPreview = source._tag === "local" && !!source.preview;
   const isGone =
     ((props.milestone !== null || props.isFlipped) && phase === "empty") ||
@@ -1290,12 +1288,7 @@ function OpenedPartStudio(props: {
             const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
             return result._tag === "Success" ? result.value : null;
           }}
-          readOnly={
-            !!draft.documentHistory &&
-            batch !== null &&
-            !isOther &&
-            (isMerging || locksDraft(batch, draft))
-          }
+          readOnly={false}
           toolbar={toolbar}
           isBlank={isBlank}
           viewTools={viewTools}

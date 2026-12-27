@@ -877,7 +877,6 @@ function OpenedRobot(props: {
           robot={assembly}
           batch={batch}
           openEdits={props.openEdits}
-          isMerging={isMerging}
           card={{ isOpen: showsSizes, onOpen: openSizes, host: sizesHost }}
           wordsPlace={wordsPlace}
         />
