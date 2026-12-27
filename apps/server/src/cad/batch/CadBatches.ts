@@ -4661,7 +4661,7 @@ const make = Effect.gen(function* () {
   // its branch. A waiting Send owns only the frozen click until that decision.
   interface Drawing {
     readonly job: Job;
-    readonly finished: Deferred.Deferred<void>;
+    readonly finished: Deferred.Deferred<boolean>;
     release?: Deferred.Deferred<boolean>;
   }
   const drawingNow = new Map<OnshapeDocumentId, Drawing>();
@@ -5004,7 +5004,7 @@ const make = Effect.gen(function* () {
           next,
           previewFile(documentId),
         );
-        const active: Drawing = { job, finished: yield* Deferred.make<void>() };
+        const active: Drawing = { job, finished: yield* Deferred.make<boolean>() };
         drawingNow.set(documentId, active);
         return active;
       }),
@@ -5024,7 +5024,7 @@ const make = Effect.gen(function* () {
           Math.max(1, Math.round((end - start) / 1000)),
         );
       drawingNow.delete(documentId);
-      yield* Deferred.succeed(drawing.finished, undefined);
+      yield* Deferred.succeed(drawing.finished, true);
       if (drawing.release && !(yield* Deferred.await(drawing.release)))
         return {
           _tag: "unavailable",
@@ -5034,7 +5034,7 @@ const make = Effect.gen(function* () {
       return result;
     }).pipe(
       Effect.ensuring(Effect.sync(() => drawingNow.delete(documentId))),
-      Effect.ensuring(Deferred.succeed(drawing.finished, undefined)),
+      Effect.ensuring(Deferred.succeed(drawing.finished, false)),
     );
   });
 
@@ -5270,7 +5270,14 @@ const make = Effect.gen(function* () {
     const release = Deferred.makeUnsafe<boolean>();
     drawing.release = release;
     const resume = Effect.gen(function* () {
-      yield* Deferred.await(drawing.finished);
+      // On an initial save failure the lock is gone. The file may already
+      // belong to another preview. Neither take it nor retire it.
+      if (!(yield* Deferred.await(drawing.finished))) {
+        if (isTakenBack(waiting))
+          return yield* job.setState({ _tag: "discarded", mayBeInMain: false });
+        yield* startApply(job, waiting);
+        return;
+      }
       const taken = isTakenBack(waiting)
         ? null
         : yield* takePreview(threadId, ref, waiting, drawing);

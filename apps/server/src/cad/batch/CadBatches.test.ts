@@ -315,17 +315,17 @@ const startWorld = Effect.fn("startWorld")(function* (
         Effect.tap(() => (isDead() ? Deferred.succeed(died, undefined) : Effect.void)),
       );
     });
-  let beforeSave = (_to: string): Effect.Effect<void> => Effect.void;
+  let beforeSave = (_to: string) => Effect.succeed(false);
   const layerDyingFileSystem = Layer.effect(
     FileSystem.FileSystem,
     Effect.map(FileSystem.FileSystem, (fs) => ({
       ...fs,
       rename: (from: string, to: string) =>
         beforeSave(to).pipe(
-          Effect.andThen(
+          Effect.flatMap((fail) =>
             to === file
               ? counted(fs.rename(from, to), fs.rename(`${from}-the-disk-is-full`, to))
-              : fs.rename(from, to),
+              : fs.rename(fail ? `${from}-the-disk-is-full` : from, to),
           ),
         ),
       writeFileString: (path, data, options) =>
@@ -1364,11 +1364,11 @@ const startWorld = Effect.fn("startWorld")(function* (
           Effect.as(heard),
         );
     }),
-    holdSave: (preview: boolean, wait: Effect.Effect<void>) => {
+    holdSave: (preview: boolean, wait: Effect.Effect<void>, fail = false) => {
       beforeSave = (to) => {
-        if (preview ? !to.includes("cad-previews") : to !== file) return Effect.void;
-        beforeSave = () => Effect.void;
-        return wait;
+        if (preview ? !to.includes("cad-previews") : to !== file) return Effect.succeed(false);
+        beforeSave = () => Effect.succeed(false);
+        return wait.pipe(Effect.as(fail));
       };
     },
     failSavesAfter: Effect.fn("failSavesAfter")(function* (count: number) {
@@ -16487,6 +16487,37 @@ for (const first of ["preview", "send"] as const) {
     }),
   );
 }
+
+bigScenario(
+  "Preview: a failed initial save leaves the previous preview under its own lock",
+  (world) =>
+    Effect.gen(function* () {
+      world.changeVariable();
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      const previous = world.onshape.branches()[0]!;
+      world.undoVariable();
+      world.changeVariable("width", "60 mm");
+      yield* world.built();
+      const saving = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      world.holdSave(
+        true,
+        Deferred.succeed(saving, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        true,
+      );
+      const listener = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(saving).pipe(Effect.timeout("4 seconds"));
+      yield* world.sendAll.pipe(
+        Effect.timeout("2 seconds"),
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+      );
+      assert.strictEqual((yield* Fiber.join(listener))._tag, "unavailable");
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      assert.strictEqual(sizesIn(world)?.[0], "width 60 mm");
+      assert.isDefined(world.onshape.workspace(previous.id));
+    }),
+);
 
 // Hold the real preview across the click. A later local edit cannot change either
 // the branch we take or the values a fresh Send writes if the preview breaks.
