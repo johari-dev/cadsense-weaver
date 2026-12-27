@@ -13586,6 +13586,28 @@ const waits = Effect.fn("waits")(function* (
   return batch;
 });
 
+tableScenario("Preview: undo on another tab must not leave its edit on a reused branch", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(wider);
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    yield* world.built();
+    const first = yield* previewed(world);
+    if (first._tag !== "ready") return assert.fail(first._tag);
+    world.restoreOther((base) => base);
+    world.change(setValue("Fillet", "radius", "5 mm"));
+    yield* world.built();
+    const next = yield* previewed(world);
+    if (next._tag !== "ready") return assert.fail(next._tag);
+    assert.lengthOf(onshape.branches(), 1);
+    assert.strictEqual((yield* world.sendAll).batchId, next.batchId);
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+    assert.strictEqual(valueOf(onshape.main().studio.features[3], "radius"), "5 mm");
+    assert.strictEqual(valueOf(onshape.main().tabs[SIDE]?.features[3], "radius"), "3 mm");
+    assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+  }),
+);
+
 for (const mode of ["unchanged", "restored before Send", "restored before reopening"] as const) {
   tableScenario(`Preview: a second tab, ${mode}`, (world) =>
     Effect.gen(function* () {

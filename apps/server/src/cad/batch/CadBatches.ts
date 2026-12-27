@@ -4562,6 +4562,9 @@ const make = Effect.gen(function* () {
     const { batch, checked, start, versionAfter, ownVersions, historyRead, provenWrites } = old;
     const { branchWorkspaceId, checkedAgainst, plan } = batch;
     if (
+      // Replacing one size cannot undo an edit on another tab of the old branch.
+      old.siblings?.length ||
+      part.siblings?.length ||
       !branchWorkspaceId ||
       !start ||
       !versionAfter ||
