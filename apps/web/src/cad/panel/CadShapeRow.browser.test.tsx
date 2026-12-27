@@ -462,15 +462,26 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
   const preview = { _tag: "building", draftRevision: 3, estimateSeconds: 40 } as const;
   await using app = await openPanel({ draft, rebuild: { ...build, preview } });
   await expect.element(page.getByText(/Exact shape in about/), SLOW).toBeVisible();
-  await expect.element(page.getByText(/No preview of changes|Without your changes/)).not.toBeInTheDocument();
+  await expect
+    .element(page.getByText(/No preview of changes|Without your changes/))
+    .not.toBeInTheDocument();
   await expect.poll(app.model, SLOW).toBe("synced");
-  await act(() => app.cad.set({ rebuild: {
-    ...build, preview: { _tag: "ready", draftRevision: 3, batchId: ready.batchId, modelId: "checked" },
-  } }));
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        ...build,
+        preview: { _tag: "ready", draftRevision: 3, batchId: ready.batchId, modelId: "checked" },
+      },
+    }),
+  );
   await expect.poll(app.model, SLOW).toBe("batch");
-  await expect.element(row.getByRole("button", { name: "Now, from Onshape" })).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(row.getByRole("button", { name: "Now, from Onshape" }))
+    .toHaveAttribute("aria-pressed", "true");
   await expect.element(branch).not.toBeInTheDocument();
-  await expect.element(page.getByText(/Exact shape in about|Not checked by Onshape/)).not.toBeInTheDocument();
+  await expect
+    .element(page.getByText(/Exact shape in about|Not checked by Onshape/))
+    .not.toBeInTheDocument();
   await expect.element(page.getByText("Not sent")).toBeVisible();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/exact-preview.png" });
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4) }));
@@ -479,15 +490,30 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
 
 it("shows the feature refusal and the connection fallback in the same place", async () => {
   const build = { rebuilding: null, result: withoutPreview(3) };
-  const problem = { featureId: OnshapeFeatureId.make("round"), name: "Round top", featureType: "fillet",
-    status: "ERROR", reason: "Radius is too large.", parameterId: null, operationIndex: null, brokenBefore: false } as const;
-  await using app = await openPanel({ draft, rebuild: { ...build,
-    preview: { _tag: "failed", draftRevision: 3, problems: [problem] } } });
+  const problem = {
+    featureId: OnshapeFeatureId.make("round"),
+    name: "Round top",
+    featureType: "fillet",
+    status: "ERROR",
+    reason: "Radius is too large.",
+    parameterId: null,
+    operationIndex: null,
+    brokenBefore: false,
+  } as const;
+  await using app = await openPanel({
+    draft,
+    rebuild: { ...build, preview: { _tag: "failed", draftRevision: 3, problems: [problem] } },
+  });
   await expect.element(app.panel.getByText(/Round top.*Radius is too large/), SLOW).toBeVisible();
-  await act(() => app.cad.set({ rebuild: { ...build,
-    preview: { _tag: "unavailable", draftRevision: 3, reason: "offline" } } }));
+  await act(() =>
+    app.cad.set({
+      rebuild: { ...build, preview: { _tag: "unavailable", draftRevision: 3, reason: "offline" } },
+    }),
+  );
   await expect.element(app.panel.getByText(/cannot reach Onshape/)).toBeVisible();
-  await expect.element(app.panel.getByText(/Radius is too large|No preview of changes/)).not.toBeInTheDocument();
+  await expect
+    .element(app.panel.getByText(/Radius is too large|No preview of changes/))
+    .not.toBeInTheDocument();
 });
 
 it("says once that a part has no preview, and nothing more for each change", async () => {

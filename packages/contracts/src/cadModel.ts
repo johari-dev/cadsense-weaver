@@ -111,7 +111,8 @@ const SyncedSource = Schema.TaggedStruct("synced", { base: Schema.NullOr(CadMode
 const BatchSource = Schema.TaggedStruct("batch", { batchId: CadBatchId });
 const modelId = TrimmedNonEmptyString;
 const LocalSource = Schema.TaggedStruct("local", {
-  draftRevision: NonNegativeInt, modelId,
+  draftRevision: NonNegativeInt,
+  modelId,
   /** The draft tile can show its exact preview. Its bytes are read with the batch source. */
   previewBatchId: Schema.optionalKey(CadBatchId),
 });

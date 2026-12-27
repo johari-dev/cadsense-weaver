@@ -250,9 +250,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ? lastSelection.modelVersion === modelVersion
       : draft.workingFeatures.some(({ featureId }) => featureId === lastSelection?.featureId);
   // Face ids change with the model. Keep the selected feature without carrying over its old face.
-  const selection: Selection | null = isThere ? lastSelection :
-    shows === "preview" && lastSelection?.featureId && draft.workingFeatures.some(f => f.featureId === lastSelection.featureId)
-      ? { from: "list", featureId: lastSelection.featureId } : null;
+  const selection: Selection | null = isThere
+    ? lastSelection
+    : shows === "preview" &&
+        lastSelection?.featureId &&
+        draft.workingFeatures.some((f) => f.featureId === lastSelection.featureId)
+      ? { from: "list", featureId: lastSelection.featureId }
+      : null;
   const closeTool = () => {
     setOpen(null);
     if (open?.viewer === null) setMissed(open.modelVersion);

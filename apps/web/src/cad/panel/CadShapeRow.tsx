@@ -40,6 +40,7 @@ import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
+import { CadPreviewNote } from "./CadPreviewNote";
 import { differs } from "./CadShapeCheck";
 import { stopText } from "./cadErrorText";
 import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
@@ -173,6 +174,7 @@ export function CadShapeRow(props: {
   });
 
   /** The newest finished rebuild is of an older draft. */
+  const isExact = shapes.some((shape) => shape._tag === "local" && shape.previewBatchId);
   const isBehind =
     copy.operationCount > 0 &&
     rebuild.result !== null &&
@@ -196,7 +198,15 @@ export function CadShapeRow(props: {
     return (
       <Version
         name={name}
-        icon={shape === "local" ? LaptopIcon : shape === "synced" ? CloudIcon : GitBranchIcon}
+        icon={
+          shape === "local"
+            ? isExact
+              ? CloudIcon
+              : LaptopIcon
+            : shape === "synced"
+              ? CloudIcon
+              : GitBranchIcon
+        }
         aria-label={label}
         aria-pressed={shape === shown}
         // One stop for the Tab key, because there can be a hundred milestones. Arrows do the rest.
@@ -226,11 +236,15 @@ export function CadShapeRow(props: {
     partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts;
   const isWithoutPreview = rebuild.result?.originalStop !== undefined && partly === undefined;
   const isIncomplete =
-    rebuild.result !== null && rebuild.result.stop !== null && !isWithoutPreview && !isAllShown;
+    !rebuild.preview &&
+    rebuild.result !== null &&
+    rebuild.result.stop !== null &&
+    !isWithoutPreview &&
+    !isAllShown;
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
-  const isOnshapesTurn = isWithoutPreview && props.isSent;
+  const isOnshapesTurn = (isWithoutPreview || !!rebuild.preview) && props.isSent;
   const shownNews = !isDraftShown || isOnshapesTurn || (isOpen && !folded) ? null : news;
   // Warnings, forms and comparisons need their own space below the model.
   const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
@@ -311,14 +325,16 @@ export function CadShapeRow(props: {
               {version(
                 "local",
                 gt`Now`,
-                [
-                  gt`Now, from this computer`,
-                  isBehind ? gt`Without your latest changes` : null,
-                  isIncomplete ? gt`Incomplete` : null,
-                  gt`Not checked by Onshape`,
-                ]
-                  .filter((each) => each !== null)
-                  .join(". "),
+                isExact
+                  ? gt`Now, from Onshape`
+                  : [
+                      gt`Now, from this computer`,
+                      isBehind ? gt`Without your latest changes` : null,
+                      isIncomplete ? gt`Incomplete` : null,
+                      gt`Not checked by Onshape`,
+                    ]
+                      .filter((each) => each !== null)
+                      .join(". "),
                 isIncomplete ? (
                   <TileMark icon={TriangleAlertIcon} className="bg-warning text-black" />
                 ) : null,
@@ -563,7 +579,7 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
 }
 
 interface LocalNews {
-  readonly title: string;
+  readonly title: ReactNode;
   readonly text: string | null;
   readonly isProblem: boolean;
 }
@@ -572,7 +588,7 @@ interface LocalNews {
 function useLocalNews(
   copy: LocalCopy,
   batch: CadBatch | null,
-  { result }: CadLocalRebuild,
+  { result, preview }: CadLocalRebuild,
   shapes: ReadonlyArray<CadModelSource>,
   shown: CadShape,
   seen: Seen,
@@ -580,6 +596,14 @@ function useLocalNews(
   const gt = useGT();
   const messages = useMessages();
   if (copy.operationCount === 0) return null;
+  if (preview?.draftRevision === copy.draftRevision) {
+    if (preview._tag === "ready") return null;
+    return {
+      title: <CadPreviewNote key={preview.draftRevision} preview={preview} />,
+      text: null,
+      isProblem: preview._tag === "failed",
+    };
+  }
   // No change to such a part can be shown here. So it is said once, and stays as it is while more are made.
   const originalStop = result?.originalStop;
   if (originalStop !== undefined && result?.partly === undefined) {
@@ -612,7 +636,7 @@ function useLocalNews(
   }
   const hasShape = Boolean(result?.modelId ?? result?.partly);
   if (result === null || (!hasShape && result.draftRevision !== copy.draftRevision)) {
-    return { title: gt`Building the shape with your changes`, text: null, isProblem: false };
+    return { title: <CadPreviewNote key={copy.draftRevision} />, text: null, isProblem: false };
   }
   const { stop } = result;
   const hasModel = result.modelId !== null;
@@ -706,6 +730,7 @@ function useLocalNews(
 /** Says above the model where the shape on screen comes from and what it leaves out. */
 export function CadShapeLabel(props: {
   readonly shown: CadModelSource;
+  readonly isPreviewing: boolean;
   readonly copy: LocalCopy;
   /** The rebuild that made this computer's shape on screen. */
   readonly result: CadLocalResult | null;
@@ -717,7 +742,8 @@ export function CadShapeLabel(props: {
   const milestoneName = useMilestoneName();
   const gt = useGT();
   const isDraft = shown._tag === "local";
-  const isLocal = isDraft || shown._tag === "milestone";
+  const isExact = isDraft && !!shown.previewBatchId;
+  const isLocal = (isDraft && !isExact) || shown._tag === "milestone";
   const Icon =
     milestone !== null
       ? FlagIcon
@@ -730,28 +756,30 @@ export function CadShapeLabel(props: {
   const count =
     isLocal && result !== null ? (result.partly?.leftOut ?? missingFeatures(result)).length : 0;
   const isOlder = isDraft && shown.draftRevision !== copy.draftRevision;
-  const leavesOut = [
-    shown._tag === "synced" && copy.operationCount > 0 ? gt`Without your changes` : null,
-    isOlder ? gt`Without your latest changes` : null,
-    doubtful === 0
-      ? null
-      : gt`${plural(
-          { count: doubtful },
-          {
-            one: part`${{ count: doubtful }} part may be out of date`,
-            other: part`${{ count: doubtful }} parts may be out of date`,
-          },
-        )}`,
-    count === 0
-      ? null
-      : gt`${plural(
-          { count },
-          {
-            one: part`${{ count }} feature not shown`,
-            other: part`${{ count }} features not shown`,
-          },
-        )}`,
-  ].filter((each) => each !== null);
+  const leavesOut =
+    props.isPreviewing && !milestone
+      ? []
+      : [
+          isOlder ? gt`Without your latest changes` : null,
+          doubtful === 0
+            ? null
+            : gt`${plural(
+                { count: doubtful },
+                {
+                  one: part`${{ count: doubtful }} part may be out of date`,
+                  other: part`${{ count: doubtful }} parts may be out of date`,
+                },
+              )}`,
+          count === 0
+            ? null
+            : gt`${plural(
+                { count },
+                {
+                  one: part`${{ count }} feature not shown`,
+                  other: part`${{ count }} features not shown`,
+                },
+              )}`,
+        ].filter((each) => each !== null);
   // The shape of a message can be Onshape's own of that time, so an old one is said to be no more than old.
   const isOld = milestone?.canRestore === false;
   const source =
@@ -759,11 +787,13 @@ export function CadShapeLabel(props: {
       ? isOld
         ? milestoneName(milestone)
         : gt`${{ name: milestoneName(milestone) }} · Local only`
-      : isLocal
-        ? gt`Local only`
-        : shown._tag === "batch"
-          ? gt`Onshape · Temporary branch`
-          : gt`Onshape Main`;
+      : isExact
+        ? gt`Onshape preview`
+        : isLocal
+          ? gt`Local only`
+          : shown._tag === "batch"
+            ? gt`Onshape · Temporary branch`
+            : gt`Onshape Main`;
   const detail = isOld
     ? gt`From before the last sync, to look at only`
     : isLocal

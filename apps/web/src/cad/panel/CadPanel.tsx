@@ -117,7 +117,15 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const messages = useMessages();
   const localCopy = useEnvironmentQuery(cadEnvironment.localCopy(target));
   const batchQuery = useEnvironmentQuery(cadEnvironment.batch(target));
-  const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild({ environmentId, input: { threadId, preview: visible } }));
+  const panelRebuild = useEnvironmentQuery(
+    visible
+      ? cadEnvironment.localRebuild({ environmentId, input: { threadId, preview: true } })
+      : null,
+  );
+  // Read-only sessions can still build and inspect the local model.
+  const needsLocal = !visible || panelRebuild.error !== null;
+  const localRebuild = useEnvironmentQuery(needsLocal ? cadEnvironment.localRebuild(target) : null);
+  const rebuildQuery = needsLocal ? localRebuild : panelRebuild;
   // They are only in the row of shapes, and each edit makes the server read them again.
   const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
   const draft =
@@ -861,8 +869,8 @@ function OpenedPartStudio(props: {
   readonly hasRow: boolean;
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
-  /** The draft's last one, whatever is on screen. */
   readonly previewing: boolean;
+  /** The draft’s last one, whatever is on screen. */
   readonly lastRebuild: CadLocalResult | null;
   /** False for a server that does not rebuild drafts. */
   readonly canBuild: boolean;
@@ -980,7 +988,9 @@ function OpenedPartStudio(props: {
     props.isFlipped || source._tag === "milestone"
       ? null
       : source._tag === "local"
-        ? source.previewBatchId ? "preview" : props.localResult
+        ? source.previewBatchId
+          ? "preview"
+          : props.localResult
         : source._tag;
   const batch = shownBatch(latest, draft, dismissed);
   const isOther = batch !== null && !!copy && isOfOtherPart(batch, copy);

@@ -3207,7 +3207,9 @@ it("keeps a listed feature's buttons under the pointer while a typed size is sav
   const before = ask.element().getBoundingClientRect();
   await ask.click({ delay: 200 });
   await expect.poll(() => expressionIn(server.features, BORE, "holeDiameterV3")).toBe("9 mm");
-  await expect.element(screen.getByText(/^The model still shows the old shape/)).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByText(/^The model still shows the old shape/))
+    .not.toBeInTheDocument();
   expect(Math.abs(ask.element().getBoundingClientRect().top - before.top)).toBeLessThan(2);
   expect(asked.map(({ record }) => record.label)).toEqual(["Bore"]);
 });

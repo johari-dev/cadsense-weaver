@@ -4969,7 +4969,6 @@ it.each([
   await shot(`robot-mates-crowded-send-${width}-${height}`);
 });
 
-
 it("keeps the same selected occurrence as its local and exact drawings arrive", async () => {
   const assembly = robot();
   const baseModelId = assembly.status.robot!.modelId;
