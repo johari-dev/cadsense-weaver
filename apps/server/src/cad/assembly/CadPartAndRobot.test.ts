@@ -409,13 +409,11 @@ scenario("A robot that is synced again while the part is being read is followed 
     yield* shortenInOnshape(world);
     const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
     const first = onshape.now;
+    // Only the part asks who made the faces. Let the robot finish its shared download.
     onshape.before = (path) =>
-      path.includes(`/m/${first}/e/${PLATE}/gltf`) && onshape.now === first && !isRobotReading()
+      path.endsWith(`/m/${first}/e/${PLATE}/featurescript`)
         ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
         : Effect.void;
-    /** The robot asks for the same shape, and has to get through. */
-    let robotReads = 0;
-    const isRobotReading = () => (robotReads += 1) === 1;
     yield* together.syncRobot({ threadId });
     yield* Deferred.await(reached);
     yield* TestClock.adjust("1 second");

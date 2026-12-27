@@ -1462,8 +1462,9 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const world = yield* makeWorld;
         const { onshape, mirror, models } = world;
         const [reached, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        // Hold the first reader after the shared download, just before it can save.
         onshape.before = (path) =>
-          path.endsWith("/gltf")
+          path.endsWith("/featurescript")
             ? Effect.flatMap(Deferred.succeed(reached, undefined), (isFirst) =>
                 isFirst ? Deferred.await(answer) : Effect.void,
               )
