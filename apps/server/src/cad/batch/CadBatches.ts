@@ -177,6 +177,11 @@ export class CadBatches extends Context.Service<
     readonly discard: (input: CadDiscardInput) => Effect.Effect<CadBatch, CadError>;
     /** Follows the local rebuild and fills gaps on a private temporary branch. */
     readonly watchDraft: (input: CadThreadInput) => Stream.Stream<CadLocalRebuild>;
+    /** Serialize choosing a draft from the assembly with the user's send actions. */
+    readonly betweenActions: <A, E, R>(
+      threadId: ThreadId,
+      work: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
     readonly latest: (input: CadThreadInput) => Stream.Stream<CadBatch | null, CadLocalError>;
   }
 >()("t3/cad/batch/CadBatches") {}
@@ -5642,6 +5647,7 @@ const make = Effect.gen(function* () {
     stopSend,
     checkMerge,
     discard,
+    betweenActions: actions.withLock,
     latest: ({ threadId }) =>
       Stream.unwrap(
         Effect.map(open(threadId), (ref) =>

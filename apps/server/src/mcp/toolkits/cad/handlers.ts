@@ -31,6 +31,7 @@ import {
 } from "./looks.ts";
 import { type CadProblem, checkDraft, usersOf } from "./check.ts";
 import { changeLines, featureLine, featurePage, firstFew, variableLines } from "./describe.ts";
+import { fromBrief, inspectPart, readSizes, selectForEdit } from "./assemblyDraft.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { inTime } from "./inTime.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
@@ -253,9 +254,14 @@ const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
     ]),
   );
   const wanted = edits.flatMap((edit) => (edit.action === "set_variable" ? [edit] : []));
-  for (const { table, name: written, expression } of wanted) {
+  for (const { table, name: written, expression: raw } of wanted) {
+    const expression = fromBrief(raw);
     const name = written.replace(/^#/, "");
-    const named = variableStudios.filter((one) => one.elementId === table || one.name === table);
+    const named = variableStudios.filter((one) =>
+      table === undefined
+        ? one.variables.some((v) => v.name === name)
+        : one.elementId === table || one.name === fromBrief(table),
+    );
     const [studio] = named;
     if (studio === undefined || named.length > 1)
       return yield* invalid(
@@ -316,23 +322,37 @@ const handlersWith = (
           Effect.mapError((error) =>
             error._tag === "CadRequestError" && error.reason === "draft-has-edits"
               ? invalid(
-                  "This thread already has a part, and nothing was changed. For another one, ask the user to open a new thread.",
+                  "The draft already has a part. Use cad_read to inspect it or name an assembly part. Nothing changed.",
                 )
               : toFailure(error),
           ),
         );
     }),
   ),
-  cad_read: McpToolAccess.reads(({ featureId, search, cursor = 0 }) =>
+  cad_read: McpToolAccess.reads(({ part, variable, featureId, search, cursor = 0 }) =>
     Effect.gen(function* () {
+      const id = yield* threadId;
+      if (variable !== undefined) {
+        if (part !== undefined || featureId !== undefined)
+          return yield* invalid("Read a shared size or a part, one at a time.");
+        return yield* readSizes(id, variable, cursor);
+      }
       const { early, lag } = yield* settled;
-      const draft = yield* readDraft;
-      const { revision, workingFeatures, manifest, workingFilesProblem } = draft;
+      const named = part === undefined ? null : yield* inspectPart(id, part);
+      const remote = named && "features" in named ? named : null;
+      const draft = remote ? null : (named?.draft ?? (yield* readDraft));
+      const revision = named?.revision ?? draft!.revision;
+      const workingFeatures = remote?.features ?? draft!.workingFeatures;
+      const manifest = draft?.manifest;
+      const warnings = [
+        named?.about,
+        ...(draft
+          ? [early, lag?.words, draft.workingFilesProblem, yield* goingBack(draft.revision)]
+          : ["Shared sizes are listed separately by cad_read with variable."]),
+      ].flatMap((one) => one ?? []);
       if (featureId !== undefined) {
         const feature = workingFeatures.find((candidate) => candidate.featureId === featureId);
-        const why = [early, lag?.words, yield* goingBack(revision)]
-          .flatMap((one) => one ?? [])
-          .join(" ");
+        const why = warnings.join(" ");
         if (feature === undefined)
           return yield* invalid(`The draft has no feature ${featureId}. ${why}`.trim());
         return {
@@ -344,7 +364,7 @@ const handlersWith = (
       }
 
       const changed = new Map(
-        draft.operations.flatMap((operation) =>
+        (draft?.operations ?? []).flatMap((operation) =>
           operation._tag === "delete-feature"
             ? []
             : [
@@ -365,22 +385,22 @@ const handlersWith = (
           ? [featureLine(feature, index, change === undefined ? [] : [change])]
           : [];
       });
-      const variables = variableLines(draft, wanted, MAX_LINES);
+      const variables = draft ? variableLines(draft, wanted, MAX_LINES) : [];
       const end = cursor + FEATURES_PER_PAGE;
-      const warnings = [early, lag?.words, workingFilesProblem, yield* goingBack(revision)].flatMap(
-        (one) => one ?? [],
-      );
       const failed = workingFeatures.filter(
-        (feature) => manifest?.featureStatuses[feature.featureId] === "ERROR",
+        (feature) => (remote ?? manifest)?.featureStatuses[feature.featureId] === "ERROR",
       );
       return {
         revision,
-        partStudio:
-          manifest === null
+        partStudio: remote
+          ? "Source tab, " +
+            workingFeatures.length +
+            " features. Pass part and this revision to cad_edit."
+          : !manifest
             ? `New part, ${workingFeatures.length} features, only on this computer and not in Onshape yet`
             : `${manifest.name}, ${workingFeatures.length} features, synced ${manifest.syncedAt}, element ${manifest.source.elementId}, microversion ${manifest.source.microversionId}`,
         features: lines.slice(cursor, end).map(clip),
-        ...(cursor === 0 && (wanted === "" || variables.length > 0)
+        ...(draft && cursor === 0 && (wanted === "" || variables.length > 0)
           ? { variables: bounded(variables) }
           : {}),
         failedInOnshape: bounded(failed.map(nameOf)),
@@ -390,13 +410,27 @@ const handlersWith = (
     }).pipe(withUserWords),
   ),
   cad_edit: McpToolAccess.actsAsCaller(
-    ({ revision, edits: written, steps }) =>
+    ({ revision: asked, part, edits: written, steps }) =>
       Effect.gen(function* () {
         const startedAt = yield* Clock.currentTimeMillis;
         const mirror = yield* CadMirror.CadMirror;
         const thread = yield* threadId;
         const left = (byMs: number) =>
           Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, byMs - (now - startedAt)));
+        if ((steps === undefined) === (written === undefined))
+          return yield* invalid("Send either steps or edits. Nothing was saved.");
+        const { revision, tables } =
+          typeof asked === "number" && part === undefined
+            ? { revision: asked, tables: undefined }
+            : yield* selectForEdit(thread, asked, part, written ?? []).pipe(
+                Effect.timeoutOrElse({
+                  duration: "38 seconds",
+                  orElse: () =>
+                    Effect.fail(
+                      invalid("Reading that part took too long. No edit was saved. Read it again."),
+                    ),
+                }),
+              );
         // Saves nothing, so it can be left behind.
         const preparing = Effect.gen(function* () {
           const lag = yield* partLag;
@@ -404,8 +438,6 @@ const handlersWith = (
           // Before its edits are looked at, which may name features that are gone since.
           if (draft.revision !== revision)
             return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
-          if ((steps === undefined) === (written === undefined))
-            return yield* invalid("Send either steps or edits. Nothing was saved.");
           const read =
             steps === undefined
               ? Result.succeed(written ?? [])
@@ -415,7 +447,14 @@ const handlersWith = (
           if (Result.isFailure(read)) return yield* invalid(`${read.failure} Nothing was saved.`);
           const { operations, held } = yield* operationsFor(draft, read.success);
           const edits = read.success.flatMap((one) => (one.action === "replace" ? [] : [one]));
-          const variableChanges = yield* valuesFor(draft, edits);
+          const variableChanges = yield* valuesFor(
+            draft,
+            tables
+              ? edits.map((edit, i) =>
+                  edit.action === "set_variable" ? { ...edit, table: tables[i]! } : edit,
+                )
+              : edits,
+          );
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
           const isOnlyNames = read.success.every(({ action }) => action === "set_part");
           const { meant, refused, bodies } = yield* partsMeant(

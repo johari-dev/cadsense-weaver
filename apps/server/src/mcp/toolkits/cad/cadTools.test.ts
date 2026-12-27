@@ -31,6 +31,8 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
+import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
+import * as OnshapeBridge from "../../../cad/OnshapeBridge.ts";
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import { makeOnshapeShape } from "../../../cad/local/onshapeShape.testkit.ts";
@@ -50,7 +52,7 @@ import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { lengthOf, parseExpression } from "./expression.ts";
 import { inputsOf } from "./feature.ts";
-import { importParts } from "./localCopies.testkit.ts";
+import { noAssembly, importParts } from "./localCopies.testkit.ts";
 import * as CadLoaded from "./loaded.ts";
 import { blocks, packedPick, plate, plateIds, plateSketch, unbuilt } from "./plate.testkit.ts";
 import bracket from "./fixtures/bracket.json" with { type: "json" };
@@ -176,6 +178,18 @@ const connect = Effect.fn("connect")(function* (
     );
   yield* HttpRouter.serve(
     McpHttpServer.layerMcpTransport(McpHttpServer.layerCadToolkit, CadLoaded.loadedTools).pipe(
+      Layer.provide(noAssembly),
+      Layer.provide(
+        Layer.succeed(CadPlacedParts.CadPlacedParts)(
+          {} as CadPlacedParts.CadPlacedParts["Service"],
+        ),
+      ),
+      Layer.provide(
+        Layer.succeed(OnshapeBridge.OnshapeBridge)({
+          session: Stream.empty,
+          call: () => Effect.die("unexpected"),
+        }),
+      ),
       Layer.provide(
         // The real engine. Only where the models are kept is stood in for.
         CadLocalRebuilds.layer.pipe(
@@ -228,6 +242,7 @@ const connect = Effect.fn("connect")(function* (
         Layer.succeed(CadBatches.CadBatches)({
           sync: () => Effect.die("unused"),
           watchDraft: () => Stream.never,
+          betweenActions: (_, work) => work,
           latest: () => Stream.sync(() => batch),
           setTarget: () => Effect.die("unused"),
           apply: () => Effect.die("An agent never sends anything."),
@@ -2598,13 +2613,11 @@ live("refuses an edit made on an old revision, and stays in its own thread", () 
   }),
 );
 
-live("says who can import a part when the thread has none", () =>
+live("points to named assembly reads when no draft is selected", () =>
   Effect.gen(function* () {
     const agent = yield* connect(null);
     for (const tool of ["cad_read", "cad_check"])
-      expect(yield* agent.refusal(tool)).toMatch(
-        /Only the user can import one\. Tell them how: .* open CAD .* paste the link .* assembly .* Open part/,
-      );
+      expect(yield* agent.refusal(tool)).toMatch(/cad_read with part or variable.*cad_read_robot/);
   }),
 );
 

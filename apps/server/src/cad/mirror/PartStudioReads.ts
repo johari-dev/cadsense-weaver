@@ -357,6 +357,16 @@ export const make = (
       ),
     );
 
-  return { microversion, readTables, variables, features, names, geometry, faceMakers, sketchText };
+  return {
+    microversion,
+    ownTable,
+    readTables,
+    variables,
+    features,
+    names,
+    geometry,
+    faceMakers,
+    sketchText,
+  };
 };
 export type Reads = ReturnType<typeof make>;

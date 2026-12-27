@@ -58,6 +58,7 @@ export class CadPartAndRobot extends Context.Service<
       input: CadImportInput,
       /** With `onlyOver`, what holds the placed parts still while the part is replaced. */
       during?: OnlyInPlaceOf["during"],
+      expectedMicroversionId?: OnlyInPlaceOf["expectedMicroversionId"],
     ) => Effect.Effect<void, CadError>;
     readonly syncPart: CadMirror.CadMirror["Service"]["sync"];
     /**
@@ -390,12 +391,13 @@ const make = Effect.gen(function* () {
   const openPart = Effect.fn("CadPartAndRobot.openPart")(function* (
     input: CadImportInput,
     during: OnlyInPlaceOf["during"] = (replace) => replace,
+    expectedMicroversionId?: OnlyInPlaceOf["expectedMicroversionId"],
   ) {
     const read = ({ onlyOver, ...input }: CadImportInput) =>
       Effect.asVoid(
         mirror.importPartStudio(
           input,
-          onlyOver && { revision: onlyOver.draft, during, picked: true },
+          onlyOver && { revision: onlyOver.draft, during, expectedMicroversionId, picked: true },
         ),
       );
     yield* unlessTaken(andThenRefresh(read))(input);

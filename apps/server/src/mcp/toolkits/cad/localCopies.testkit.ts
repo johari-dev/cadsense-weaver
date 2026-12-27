@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type CadLocalError,
+  CadRequestError,
   type CadOperation,
   OnshapeFeature,
   OnshapeUserId,
@@ -15,11 +16,17 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as LocalCopies from "../../../cad/mirror/LocalCopies.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as OnshapeBridge from "../../../cad/OnshapeBridge.ts";
 import * as ServerConfig from "../../../config.ts";
+
+export const noAssembly = Layer.succeed(CadAssemblies.CadAssemblies)({
+  readFrom: () => Effect.succeed(null),
+  read: () => Effect.fail(new CadRequestError({ reason: "no-assembly" })),
+} as unknown as CadAssemblies.CadAssemblies["Service"]);
 
 const hexId = (index: number) => index.toString(16).padStart(24, "0");
 const accountId = OnshapeUserId.make(hexId(4));

@@ -12,7 +12,7 @@ import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as TurnNotes from "../../../orchestration-v2/TurnNotes.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
-import { importParts } from "./localCopies.testkit.ts";
+import { noAssembly, importParts } from "./localCopies.testkit.ts";
 import { blocks } from "./plate.testkit.ts";
 import * as TurnNote from "./turnNote.ts";
 import * as UserWords from "./userWords.ts";
@@ -69,6 +69,7 @@ it.effect("starts a message with the part as it is then, and only in its own thr
       const notes = yield* TurnNotes.TurnNotes;
       yield* Layer.build(
         TurnNote.layer.pipe(
+          Layer.provide(noAssembly),
           Layer.provide(Layer.succeed(CadMirror.CadMirror)(mirror)),
           Layer.provide(Layer.succeed(TurnNotes.TurnNotes)(notes)),
           Layer.provide(UserWords.layer),
@@ -136,6 +137,7 @@ it.effect("brings what the user wrote before until the agent has it, and then no
       const notes = yield* TurnNotes.TurnNotes;
       const context = yield* Layer.build(
         TurnNote.layer.pipe(
+          Layer.provide(noAssembly),
           Layer.provide(Layer.succeed(CadMirror.CadMirror)(copies.mirror)),
           Layer.provide(Layer.succeed(TurnNotes.TurnNotes)(notes)),
           Layer.provideMerge(UserWords.layer),

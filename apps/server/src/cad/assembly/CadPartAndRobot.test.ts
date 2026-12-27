@@ -1422,6 +1422,57 @@ scenario(
     }),
 );
 
+// A chat edit can mistake the version it inspected for a fresh check, take the cached plate
+// after it changed in Onshape and replace the selected arm with that stale copy.
+scenario("a named edit cannot reopen a cached part after main moved", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* world.openRobot;
+    yield* pick(world, PLATE, null);
+    const inspected = OnshapeMicroversionId.make(onshape.now);
+    yield* pick(world, ARM, (yield* world.draft).revision);
+    const arm = yield* world.draft;
+    onshape.heels[PLATE] = 88;
+    onshape.save(PLATE);
+    const reopen = together.openPart(
+      { threadId, url: linkTo(PLATE), onlyOver: { draft: arm.revision, placing: SEEN } },
+      undefined,
+      inspected,
+    );
+    assert.deepInclude(yield* Effect.flip(reopen), { reason: "main-keeps-changing" });
+    assert.deepEqual(yield* world.draft, arm);
+  }),
+);
+
+// A retained tab may match the inspection while main no longer does, or vice versa.
+// Neither refusal may replace the selected arm. A normal click still opens the local edit offline.
+scenario("only a named pick checks a retained tab against both main and the inspection", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* world.openRobot;
+    yield* pick(world, PLATE, null);
+    yield* world.edit(95);
+    const plate = yield* world.draft;
+    const inspected = OnshapeMicroversionId.make(onshape.now);
+    yield* pick(world, ARM, plate.revision);
+    const arm = yield* world.draft;
+    onshape.save(PLATE);
+    for (const version of [inspected, OnshapeMicroversionId.make(onshape.now)]) {
+      const reopen = together.openPart(
+        { threadId, url: linkTo(PLATE), onlyOver: { draft: arm.revision, placing: SEEN } },
+        undefined,
+        version,
+      );
+      assert.deepInclude(yield* Effect.flip(reopen), { reason: "main-keeps-changing" });
+      assert.deepEqual(yield* world.draft, arm);
+    }
+    onshape.calls.length = 0;
+    yield* pick(world, PLATE, arm.revision);
+    assert.isFalse(onshape.calls.some(({ path }) => path.endsWith("/currentmicroversion")));
+    assert.deepEqual((yield* world.draft).workingFeatures, plate.workingFeatures);
+  }),
+);
+
 scenario("a second pick refreshes a derived part when only its source tab changed", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
