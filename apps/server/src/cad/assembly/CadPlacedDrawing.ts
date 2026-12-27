@@ -286,6 +286,7 @@ const make = Effect.gen(function* () {
     );
     const places = new Map([
       ...assembly.pieces.map(({ path, transform }) => [pieceId(path), transform] as const),
+      ...(draft?.moved ?? []).map(({ id, place }) => [id, place] as const),
       ...parts.map(({ placedId, place }) => [placedId, place] as const),
     ]);
     const own = new Map(status.robot.placed.map((one) => [one.placedId, one.own]));
@@ -524,7 +525,9 @@ const make = Effect.gen(function* () {
       if (
         current &&
         ((!ready && current.exact) ||
-          (current.partModelId === modelId && current.exact === !!ready))
+          (current.partModelId === modelId &&
+            current.exact === !!ready &&
+            current.preview === ready?.microversionId))
       )
         return yield* stillCurrent(threadId, current);
       // Replacing just the posts of a frame can leave its rails floating in midair.
@@ -631,6 +634,7 @@ const make = Effect.gen(function* () {
         partIds,
         changed,
         exact: ready !== null,
+        ...(ready?.microversionId && { preview: ready.microversionId }),
       });
       return drawn && (yield* stillCurrent(threadId, drawn));
     },

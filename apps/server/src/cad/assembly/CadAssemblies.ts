@@ -55,7 +55,14 @@ import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import { readGeometry } from "../readGeometry.ts";
 import { standsAlone } from "../variableUsers.ts";
-import { keyOf, placeOf, readAssembly, readTabs, type TabVersions } from "./readAssembly.ts";
+import {
+  keyOf,
+  placeOf,
+  previewPositions,
+  readAssembly,
+  readTabs,
+  type TabVersions,
+} from "./readAssembly.ts";
 
 /** With recorded answer times, more bring nothing: by then it is the largest one that everybody waits for. */
 const SOURCES_AT_ONCE = 4;
@@ -176,7 +183,7 @@ export class CadAssemblies extends Context.Service<
     readonly readDraftDrawing: (
       input: DraftInput,
     ) => Effect.Effect<CadDraftDrawing | null, CadLocalError>;
-    /** A separate drawing. Only the occurrences named by the part id map change. */
+    /** A separate drawing with the draft meshes and, for previews, solved assembly positions. */
     readonly drawDraft: (
       input: DraftInput & {
         readonly modelId: string;
@@ -185,6 +192,7 @@ export class CadAssemblies extends Context.Service<
         readonly changed?: ReadonlySet<string>;
         /** A missing solid must never be filled in from the sync in an exact drawing. */
         readonly exact?: boolean;
+        readonly preview?: OnshapeMicroversionId;
       },
     ) => Effect.Effect<CadDraftDrawing | null, CadLocalError>;
     /** Optional, shared by everyone watching this first load. */
@@ -669,7 +677,28 @@ const make = Effect.gen(function* () {
       : null;
   });
 
+  type Draft = Parameters<CadAssemblies["Service"]["drawDraft"]>[0];
   const drawDraft: CadAssemblies["Service"]["drawDraft"] = Effect.fn("CadAssemblies.drawDraft")(
+    function* (input) {
+      const { threadId, preview } = input;
+      if (!input.exact) return yield* saveDraft(input);
+      const { saved } = yield* find(threadId);
+      if (!preview || !saved || saved.robot?.modelId !== input.baseModelId) return null;
+      const assembly = saved.assembly;
+      const moved = yield* OnshapeBridge.signedInAccount(bridge).pipe(
+        Effect.flatMap((accountId) =>
+          previewPositions({ bridge, accountId, tab: assembly.ref }, assembly, preview),
+        ),
+        Effect.retry({ times: 1, while: (error) => error._tag === "OnshapeUnavailableError" }),
+        Effect.timeout("12 seconds"),
+        Effect.orElseSucceed(() => null),
+      );
+      if (!moved) return null;
+      return yield* saveDraft({ ...input, solved: { assembly, moved } });
+    },
+  );
+
+  const saveDraft = Effect.fn("CadAssemblies.saveDraft")(
     function* ({
       threadId,
       tab,
@@ -679,11 +708,16 @@ const make = Effect.gen(function* () {
       changed,
       exact = false,
       draftRevision,
+      preview,
+      solved,
+    }: Draft & {
+      solved?: { assembly: CadAssembly; moved: NonNullable<CadDraftDrawing["moved"]> };
     }) {
       const opened = yield* find(threadId);
       const { saved, extra } = opened;
       if (
         !saved?.robot ||
+        (solved && saved.assembly !== solved.assembly) ||
         opened.isLoading ||
         saved.robot.modelId !== baseModelId ||
         saved.robot.revision !== saved.revision ||
@@ -721,7 +755,10 @@ const make = Effect.gen(function* () {
         return null;
       const shapes = [...saved.shapes.map((s) => s.modelId), ...extra.shapes];
       const replacements: Array<CadDraftDrawing["replacements"][number]> = [];
-      const shown = pieces.map((piece) => {
+      const positions = new Map(solved?.moved.map(({ id, place }) => [id, place]));
+      const shown = pieces.map((original) => {
+        const transform = positions.get(pieceId(original.path));
+        const piece = transform ? { ...original, transform } : original;
         if (piece.shape?.source !== source || piece.state !== "shown" || !piece.transform)
           return piece;
         const partId = partIds.get(piece.shape.partId);
@@ -755,6 +792,8 @@ const make = Effect.gen(function* () {
                 modelId: drawn,
                 partModelId: modelId,
                 replacements: drawnParts,
+                ...(preview && { preview }),
+                ...(solved?.moved.length && { moved: solved.moved }),
               },
             };
           }),

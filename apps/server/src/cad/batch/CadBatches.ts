@@ -4877,9 +4877,14 @@ const make = Effect.gen(function* () {
         : state._tag === "ready-to-merge"
           ? checked?.modelId
           : undefined;
-    if (modelId)
+    const microversionId =
+      state._tag === "draft" ? picture?.microversionId : checked?.microversionId;
+    if (modelId && microversionId)
       return {
         _tag: "ready",
+        // Only one studio's mesh is replaced in the synced assembly.
+        ...(batch.checkedAgainst === batch.plan.source.microversionId &&
+          !batch.plan.otherParts?.length && { microversionId }),
         draftRevision,
         batchId,
         modelId,

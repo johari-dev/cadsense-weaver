@@ -451,6 +451,7 @@ live("the assembly follows the partial and exact draft, never an old revision", 
         _tag: "ready",
         draftRevision,
         batchId: CadBatchId.make("preview"),
+        microversionId: OnshapeMicroversionId.make(world.onshape.now),
         featureIds: {},
         modelId: yield* world.saveSynced(BASE, "PART"),
       },
@@ -482,7 +483,7 @@ live("the assembly follows the partial and exact draft, never an old revision", 
     world.gate.rebuilt = Effect.succeed({ ...local.result, draftRevision: revision });
     expect(yield* drawing.latestDraft({ threadId })).toEqual({ ...first, draftRevision: revision });
     expect((yield* world.assemblies.readModel({ threadId })).modelId).toBe(baseModelId);
-    expect(world.onshape.calls).toBe(calls);
+    expect(world.onshape.calls).toBe(calls + 1);
   }),
 );
 
