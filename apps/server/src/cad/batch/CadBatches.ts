@@ -3126,6 +3126,7 @@ const make = Effect.gen(function* () {
       changedTables(job.saved).length
     ) {
       active.reads = {
+        awaitingFeatures: true,
         branchId,
         microversionId,
         parts,
@@ -3155,6 +3156,10 @@ const make = Effect.gen(function* () {
         ? list
         : yield* cancelled ? Effect.raceFirst(readList, cancelled) : readList);
     if (!now) return;
+    if (active?.job === job && active.reads) {
+      active.reads.awaitingFeatures = false;
+      if (yield* obsoletePreview(job)) return;
+    }
 
     const { saved } = job;
     if ((saved.siblings?.length || drawing || picture) && now.microversionId !== microversionId)
@@ -4839,6 +4844,7 @@ const make = Effect.gen(function* () {
     readonly job: Job;
     readonly joining: Deferred.Deferred<void>;
     reads?: {
+      awaitingFeatures: boolean;
       readonly branchId: OnshapeWorkspaceId;
       readonly microversionId: OnshapeMicroversionId;
       readonly parts: ReturnType<typeof readParts>;
@@ -5361,21 +5367,12 @@ const make = Effect.gen(function* () {
   ) {
     const { job } = drawing;
     const { documentId } = job.saved.batch.plan.source;
-    let current = yield* mirror.readDraft({ threadId: job.threadId });
+    const current = yield* mirror.readDraft({ threadId: job.threadId });
     if (current.revision === job.saved.batch.plan.draftRevision) return;
     if (notifiedRevision !== undefined && current.revision !== notifiedRevision) return;
-    if (
-      notifiedRevision !== undefined &&
-      current.variableChanges.length &&
-      valuesOf(job.saved).length
-    ) {
-      // Another shared size may be undone while the original check is in flight.
-      // Each newer revision makes its own decision, including a restored draft.
-      yield* Effect.sleep("3 seconds");
-      if (drawing.release || drawingNow.get(documentId) !== drawing) return;
-      current = yield* mirror.readDraft({ threadId: job.threadId });
-      if (current.revision !== notifiedRevision) return;
-    }
+    // The desktop holds its queue until the feature reply even if we cancel.
+    // Compare shared sizes then, before any further checks. Undo may restore them.
+    if (drawing.reads?.awaitingFeatures && current.variableChanges.length) return;
     if (current.manifest && !current.workingFilesProblem && current.variableChanges.length) {
       const part = yield* documentSnapshot(job.threadId, {
         ...current,

@@ -16603,18 +16603,23 @@ for (const pause of [
 
 // The picture may be visible while the feature list is still coming. An extra
 // size followed by Undo must not lose that check, even if Send comes later.
-// Keeping the extra size must still cancel the first check and merge both sizes.
-for (const when of ["immediately", "later", "without Undo"] as const) {
+// The desktop holds its queue until the reply, even if its caller has given up.
+// A real change must stop before verifying the old table and merge both sizes.
+for (const when of [
+  "immediately",
+  "later",
+  "after a slow Undo",
+  "after the reply",
+  "without Undo",
+] as const) {
   bigScenario(`Preview: Send ${when} after editing a visible but unchecked size`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       const release = yield* Deferred.make<void>();
-      const cancelled = yield* Deferred.make<void>();
+
       onshape.interfere({
         on: isListRead,
-        after: Deferred.await(release).pipe(
-          Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
-        ),
+        after: Effect.uninterruptible(Deferred.await(release)),
       });
       world.changeVariable();
       yield* world.built();
@@ -16633,10 +16638,14 @@ for (const when of ["immediately", "later", "without Undo"] as const) {
       assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
       yield* TestClock.adjust("1 second");
       const first = yield* Deferred.await(shown);
+      const branch = onshape.branches()[0]!;
+      const before = onshape.calls.length;
       world.changeVariable("height", "30 mm");
       yield* world.built();
       assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
-      yield* TestClock.adjust("1700 millis");
+      yield* TestClock.adjust(
+        when === "after a slow Undo" || when === "after the reply" ? "5900 millis" : "1700 millis",
+      );
       const undo = when !== "without Undo";
       if (undo) {
         world.undoVariable();
@@ -16645,12 +16654,18 @@ for (const when of ["immediately", "later", "without Undo"] as const) {
         assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
       }
       if (when !== "immediately") yield* TestClock.adjust("4 seconds");
-      if (!undo) yield* Deferred.await(cancelled);
-      assert.strictEqual(yield* Deferred.isDone(cancelled), !undo);
-      const sent = yield* world.sendAll;
-      yield* Deferred.succeed(release, undefined);
+      if (when === "after the reply" || !undo) {
+        yield* Deferred.succeed(release, undefined);
+        yield* TestClock.adjust("100 millis");
+      }
+      const sent = yield* world.sendAll.pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
       yield* world.refreshed;
       yield* Fiber.interrupt(watching);
+      if (!undo) {
+        const stale = onshape.calls.slice(before).filter((call) => call.path.includes(branch.id));
+        assert.isFalse(stale.some(isTableRead));
+        assert.isTrue(stale.some(isDeleteBranch));
+      }
       assert.strictEqual(sent.batchId === first, undo);
       assert.deepEqual(sizesIn(world)?.slice(0, 2), [
         "width 50 mm",
