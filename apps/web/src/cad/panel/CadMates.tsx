@@ -223,7 +223,6 @@ export function PartMates(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new list in every render
   }, [ids.join("\n")]);
   const summary = first && wordsOf(first, together.length);
-  const others = lines.length - Math.max(1, together.length);
   if (!summary || !first) return null;
   const { icon: Icon, text, detail, tone } = summary;
   return (
@@ -245,7 +244,6 @@ export function PartMates(props: {
           )}
         />
         <span className={expanded ? "wrap-anywhere" : "truncate"}>{text}</span>
-        {!expanded && others > 0 ? <span className="shrink-0">+{others}</span> : null}
         <ChevronDownIcon
           aria-hidden
           className={cn("ml-auto size-3.5 shrink-0", expanded && "rotate-180")}

@@ -1291,7 +1291,6 @@ function OpenedRobot(props: {
               actions={actions}
               isSignedIn={session?._tag !== "signed-out"}
               loading={loading}
-              keepingPicture={props.confirming && phase === "live"}
               isReplaced={isReplaced}
               // Of another part, which has to go first.
               waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}

@@ -481,6 +481,9 @@ it("R5.3 R5.7 says how far the loading is, and keeps what is lit up in every new
   await expect.element(loading).toHaveAttribute("aria-valuenow", "1");
   await expect.element(page.getByText("1 of 3 kinds")).toBeVisible();
   await expect.element(robotSource).not.toBeInTheDocument();
+  await app.click("arm b1");
+  await expect.element(button("Back to Parts")).toBeVisible();
+  await expect.element(page.getByText("Loading", { exact: true })).not.toBeInTheDocument();
   await app.click("arm p1");
   await backToParts();
   await expect.element(list.getByRole("button", { name: "Bolt Loading 4" })).toBeVisible();
@@ -866,7 +869,7 @@ it("says on a part's card what holds it, and lights up what a line is about", as
   await expect.element(button("Open part")).toBeVisible();
   await shot("robot-mates-card");
   const turns = button("Turns on Bumper. Arm pivot");
-  await expect.element(turns).toHaveTextContent("Turns on Bumper+1");
+  await expect.element(turns).toMatchTextContent(/^Turns on Bumper$/);
   const held = button(
     "Held with 2 parts. Fastened or grouped in Onshape, directly or through other parts.",
   );
@@ -1612,7 +1615,7 @@ it("shows only the selected part's first six reads from sixty sizes and counts i
     baseFeatures: features,
     workingFeatures: features,
     variableTables: [{ variableStudioReference: { referenceElementId: elementId }, variables }],
-    variableStudios: [{ elementId, name: "Rollers", variables }],
+    variableStudios: [{ elementId, name: "Rollers", variables, usedBy: ["Plate", "Cover"] }],
     variableChanges: [{ elementId, name: "pitch55", expression: "16 mm" }],
   };
   const wheels = Array.from({ length: 11 }, (_, index) =>
@@ -1621,9 +1624,12 @@ it("shows only the selected part's first six reads from sixty sizes and counts i
   const { pieces, status } = robot({}, [...PIECES, ...wheels]);
   const mates = {
     ...MATES,
-    features: wheels.map((_, index) =>
-      mateOf(`Pivot ${index}`, "revolute", ["arm p1", `wheel${index}`]),
-    ),
+    features: [
+      ...wheels.map((_, index) =>
+        mateOf(`Pivot ${index}`, "revolute", ["arm p1", `wheel${index}`]),
+      ),
+      mateOf("Slide", "slider", ["arm p1", "bumper"]),
+    ],
   };
   const assembly = { status, pieces: { ...pieces, assembly: { ...pieces.assembly, mates } } };
   await using app = await openRobot({ ...withNew([]), assembly, draft }, 360);
@@ -1659,7 +1665,7 @@ it("shows only the selected part's first six reads from sixty sizes and counts i
   fits();
   await expect.element(sizesCard.getByLabelText("#floorOD Value")).toHaveValue(formula);
   const summary = button(/^Turns on 11 parts/);
-  await expect.element(summary).toHaveTextContent("Turns on 11 parts");
+  await expect.element(summary).toMatchTextContent(/^Turns on 11 parts$/);
   await shot("assembly-sixty");
   const label = button(`${long} #floorOD`);
   const detail = page.getByRole("tooltip").getByText(`${long} #floorOD`);
@@ -1677,12 +1683,18 @@ it("shows only the selected part's first six reads from sixty sizes and counts i
   await summary.click();
   await expect.element(button(/^Turns on Entry wheel assembly long name <11>/)).toBeInTheDocument();
   await expect.element(detail).not.toBeInTheDocument();
+  await expect.element(button(/^Slides on Bumper/)).toBeInTheDocument();
   await shot("assembly-sixty-mates");
   await button(/^Turns on Entry wheel assembly long name <1>\./).click();
   await button(/^All sizes/).click();
   expect(names()).toHaveLength(60);
   fits();
+  const sharing = page.getByText("Also available in Plate and Cover");
+  await expect.element(sharing).not.toBeInTheDocument();
   await shot("assembly-sixty-all");
+  await button("Rollers").click();
+  await expect.element(sharing).toBeVisible();
+  await button("Rollers").click();
   await app.click(null);
   Object.assign(cadPanelSlots, { readEditBody: async () => null });
   await app.click("arm p1");
@@ -2237,7 +2249,13 @@ it("E1 changes a value that other parts use too, and says so", async () => {
   await using app = await openRobot({ ...withNew([]), draft });
   await app.click("arm p1");
   await button(/^All sizes/).click();
-  await expect.element(sizesCard.getByText("Other Part Studios may use it too.")).toBeVisible();
+  await sizesCard
+    .getByRole("region", { name: "Sizes" })
+    .getByRole("button", { name: "Sizes" })
+    .click();
+  await expect
+    .element(page.getByRole("tooltip").getByText("Other Part Studios may use it too."))
+    .toBeVisible();
   await userEvent.fill(sizesCard.getByLabelText("#span Value"), "100 mm");
   await userEvent.keyboard("{Enter}");
   const change = { elementId, name: "span", expression: "100 mm" };

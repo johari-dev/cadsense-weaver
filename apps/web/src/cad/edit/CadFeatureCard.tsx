@@ -370,6 +370,7 @@ function VariableGroup(props: {
   /** What kind of place it is, when the name does not say. */
   readonly kind?: string | undefined;
   readonly note?: string | null;
+  readonly tooltip?: string | null;
   readonly children: ReactNode;
 }) {
   const Icon = props.icon;
@@ -382,7 +383,13 @@ function VariableGroup(props: {
       <h3 className="flex items-center gap-2 px-2.5 text-xs font-medium [&>svg]:size-3.5">
         <Icon aria-hidden className="shrink-0 text-muted-foreground" />
         <span id={headingId} className="min-w-0 flex-1 truncate">
-          {props.name}
+          {props.tooltip ? (
+            <PartDetail label={props.name} detail={props.tooltip} className="min-w-0">
+              <span className="truncate">{props.name}</span>
+            </PartDetail>
+          ) : (
+            props.name
+          )}
         </span>
         {props.kind === undefined ? null : (
           <span className="shrink-0 font-normal text-muted-foreground">{props.kind}</span>
@@ -525,13 +532,15 @@ function Variables(props: CardProps) {
         overridden(r.name),
       ),
     );
+    const users = usersText(gt, studio);
     return rows.length || !props.isInColumn ? (
       <VariableGroup
         key={studio.elementId}
         icon={TablePropertiesIcon}
         kind={gt`Variable Studio`}
         name={studio.name}
-        note={usersText(gt, studio)}
+        note={props.isInColumn ? null : users}
+        tooltip={props.isInColumn ? users : null}
       >
         {rows}
       </VariableGroup>

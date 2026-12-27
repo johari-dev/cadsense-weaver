@@ -107,7 +107,6 @@ export function PickedPartCard(props: {
   /** Signed out, only the part that is open already can be shown. */
   readonly isSignedIn: boolean;
   readonly loading: ReturnType<typeof useLoadPicked>;
-  readonly keepingPicture: boolean;
   /** Its sizes were here, and another part has taken their place since. */
   readonly isReplaced: boolean;
   /** The open part, when this one's sizes cannot come before that one is sent. */
@@ -148,7 +147,7 @@ export function PickedPartCard(props: {
               {title}
             </PartDetail>
           )}
-          {note !== null && !(props.keepingPicture && note === "loading") ? (
+          {note !== null && note !== "loading" ? (
             <p className="text-muted-foreground wrap-anywhere">{m(PIECE_NOTES[note])}</p>
           ) : null}
           {loading.failed !== null ? (
