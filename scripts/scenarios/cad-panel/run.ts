@@ -1231,9 +1231,21 @@ const cardAfterTwo = async (from: number, what: string, title: string) => {
 const namesIn = ({ studio }: ReturnType<typeof onshape.fake.main>) =>
   studio.features.map(({ name }) => name);
 
+// A second fillet can need a preview before the click. Only Send should get the repeated write.
+const refuseFilletPreview = () => {
+  const preview = Schema.is(
+    Schema.Struct({ name: Schema.String.check(Schema.isPattern(/^weaver-preview-/)) }),
+  );
+  onshape.fake.interfere({
+    on: (call) => isCreateBranch(call) && "body" in call && preview(call.body),
+    answer: { status: 403, body: {} },
+  });
+};
+
 chapter("Every write sent twice: add", async () => {
   await step("Open the bracket", () => openBracket("Add twice"));
   await step("A feature that landed twice is never offered for a merge", async (page) => {
+    refuseFilletPreview();
     await editDraft(page, addFillet("Root fillet"));
     const from = onshape.fake.events.length;
     onshape.repeatWrite(isAdd);
@@ -1291,6 +1303,7 @@ chapter("Every write sent twice: delete a feature", async () => {
 chapter("Every write sent twice: move the rollback bar", async () => {
   await step("Open the bracket", () => openBracket("Rollback twice"));
   await step("A feature added in the middle lands where the draft has it", async (page) => {
+    refuseFilletPreview();
     await editDraft(page, addFillet("Boss"));
     const from = onshape.fake.events.length;
     onshape.repeatWrite((call) => call.path.endsWith("/features/rollback"));
