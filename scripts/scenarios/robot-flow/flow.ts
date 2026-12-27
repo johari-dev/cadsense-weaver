@@ -327,6 +327,8 @@ export async function playRobot(input: Input) {
           });
         });
       }
+      if (!first && input.quickReturn && reached)
+        problems.add("The return drawing arrived before the quick Send");
       dismissed = false;
       trace(name("Send"), { part });
       await send.click();
@@ -383,8 +385,6 @@ export async function playRobot(input: Input) {
       await shot(name("success"));
       await result.waitFor({ state: "hidden", timeout: 15_000 });
       trace(name("dismissed"));
-      if (!first && input.quickReturn && reached)
-        problems.add("The return drawing arrived before the result cleared");
       await wait(
         "Main confirmation",
         async () =>
