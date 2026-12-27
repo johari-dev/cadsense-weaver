@@ -1451,7 +1451,7 @@ scenario("a requested tab interrupts preparation of another before its turn", (w
         events.push(tab);
         if (tab === PLATE) {
           yield* Deferred.succeed(first, undefined);
-          yield* Effect.never.pipe(
+          return yield* Effect.never.pipe(
             Effect.onInterrupt(() =>
               Effect.sync(() => {
                 events.push("stopped");

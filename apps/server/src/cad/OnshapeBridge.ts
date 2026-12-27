@@ -203,7 +203,7 @@ export const withReadBudget = (bridge: OnshapeBridge["Service"]) => {
   return OnshapeBridge.of({
     ...bridge,
     canReadAhead: () => allowed,
-    call: (request) =>
+    call: Effect.fn("OnshapeBridge.observeAllowance")((request: OnshapeCall) =>
       bridge.call(request).pipe(
         Effect.tap(({ headers, status }) =>
           Effect.sync(() => {
@@ -217,6 +217,7 @@ export const withReadBudget = (bridge: OnshapeBridge["Service"]) => {
           }),
         ),
       ),
+    ),
   });
 };
 

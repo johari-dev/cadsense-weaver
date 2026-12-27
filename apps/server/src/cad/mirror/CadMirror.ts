@@ -583,11 +583,10 @@ const make = Effect.gen(function* () {
     if (known !== null) return;
     const reading = yield* Cache.getOption(textAhead, new Pick({ ...source, accountId })).pipe(
       Effect.orElseSucceed(Option.none),
-      Effect.flatMap(
-        Option.match({
-          onSome: Effect.succeed,
-          onNone: () => reads.sketchText(source.microversionId),
-        }),
+      Effect.flatMap((cached) =>
+        Option.isSome(cached)
+          ? Effect.succeed(cached.value)
+          : reads.sketchText(source.microversionId),
       ),
       Effect.timeout(TEXT_TIMEOUT),
       Effect.flatMap((bytes) =>
@@ -806,11 +805,8 @@ const make = Effect.gen(function* () {
     const pick = new Pick({ ...studio, accountId, microversionId: current });
     const pinned = Cache.getOption(listsAhead, pick).pipe(
       Effect.orElseSucceed(Option.none),
-      Effect.flatMap(
-        Option.match({
-          onSome: Effect.succeed,
-          onNone: () => Cache.get(listsAhead, pick),
-        }),
+      Effect.flatMap((cached) =>
+        Option.isSome(cached) ? Effect.succeed(cached.value) : Cache.get(listsAhead, pick),
       ),
     );
     const [variables, tabs, list] = yield* Effect.all(
