@@ -124,21 +124,23 @@ export function CadModelArea({
         {another}
       </div>
       <div className="flex min-h-0 flex-1 @max-[34rem]/model:flex-col">
-      <div
-        data-cad-frame
-        className="@container relative min-h-0 min-w-0 flex-1 pb-(--cad-row) pl-(--cad-rail)"
-      >
-        <div className="absolute inset-0">
-          <Below value={below}>
-            <Beside value={beside}><Header value={{ start, source, end }}>{children}</Header></Beside>
-          </Below>
+        <div
+          data-cad-frame
+          className="@container relative min-h-0 min-w-0 flex-1 pb-(--cad-row) pl-(--cad-rail)"
+        >
+          <div className="absolute inset-0">
+            <Below value={below}>
+              <Beside value={beside}>
+                <Header value={{ start, source, end }}>{children}</Header>
+              </Beside>
+            </Below>
+          </div>
         </div>
-      </div>
-      <div
-        ref={setBeside}
-        data-assembly-panel
-        className="my-2.5 mr-2.5 flex max-h-[calc(100%-1.25rem)] w-74 shrink-0 flex-col self-start overflow-y-auto overscroll-contain rounded-xl border bg-card/95 shadow-xl empty:hidden has-[>[data-robot-send]:only-child:empty]:hidden @max-[34rem]/model:mt-0 @max-[34rem]/model:max-h-[48%] @max-[34rem]/model:max-w-[calc(100%-1.25rem)] @max-[34rem]/model:self-end"
-      />
+        <div
+          ref={setBeside}
+          data-assembly-panel
+          className="my-2.5 mr-2.5 flex max-h-[calc(100%-1.25rem)] w-74 shrink-0 flex-col self-start overflow-y-auto overscroll-contain rounded-xl border bg-card/95 shadow-xl empty:hidden has-[>[data-robot-send]:only-child:empty]:hidden @max-[34rem]/model:mt-0 @max-[34rem]/model:max-h-[48%] @max-[34rem]/model:max-w-[calc(100%-1.25rem)] @max-[34rem]/model:self-end"
+        />
       </div>
       <div
         ref={setBelow}

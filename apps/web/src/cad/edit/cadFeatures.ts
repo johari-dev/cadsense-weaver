@@ -658,8 +658,12 @@ export async function partVariables(features: Features, faces: readonly OnshapeF
       // The last preceding definition wins. Its own formula can see the previous one.
       if (!shared.delete(name)) continue;
       local.add(feature.featureId);
-    } else if (scoped && !roots.has(feature.featureId) &&
-      !queries.some((query) => query.includes(feature.featureId))) continue;
+    } else if (
+      scoped &&
+      !roots.has(feature.featureId) &&
+      !queries.some((query) => query.includes(feature.featureId))
+    )
+      continue;
     const { sizes, typeKnown } = sizesOf(feature);
     for (const size of sizes) for (const used of usedVariables(size.expression)) shared.add(used);
     if (scoped || !typeKnown) {

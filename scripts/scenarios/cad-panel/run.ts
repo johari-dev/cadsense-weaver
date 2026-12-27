@@ -2461,7 +2461,7 @@ chapter("The whole robot", async () => {
     await loading().waitFor({ state: "detached" });
     await seesRobotSource();
     await seesLiveModel(page);
-    // It has grown since its first parts, and is framed as a whole. The list lies over its left side.
+    check("No panel before picking a part", await parts().count(), 0);
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
     const y = Math.round(canvas.y + canvas.height * 0.3);
     const edge = await pixels(page, {
@@ -2481,6 +2481,7 @@ chapter("The whole robot", async () => {
     ];
   });
   await step("A row lights up its part, and says where it is", async () => {
+    await button(/^\d+ parts\b/).click();
     await button("Open Arm").click();
     await row("Arm plate <2>").click();
     await button("Open part").waitFor();
@@ -2488,16 +2489,17 @@ chapter("The whole robot", async () => {
     await running.page.getByRole("tooltip").getByText("Arm plate <2>. In Arm.").waitFor();
   });
   await step("A click on the model finds the row", async (page) => {
+    await button("Close").click();
+    await until("the full canvas", async () => !(await button("Back to Parts").count()));
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
     const lit = () => parts().getByRole("button", { pressed: true });
-    await row("Arm plate <2>").click();
-    await until("nothing to be lit up", async () => (await lit().count()) === 0);
     await until("a part under the pointer", async () => {
       await page.mouse.click(canvas.x + canvas.width * 0.56, canvas.y + canvas.height * 0.56);
       await page.waitForTimeout(150);
       // Its group is lit up as well when there is nothing else in it.
-      return (await lit().count()) > 0;
+      return (await button("Back to Parts").count()) > 0;
     });
+    await button("Back to Parts").click();
     return [`It is ${await lit().last().textContent()}`];
   });
   await step("The search finds the motors", async () => {
@@ -2506,14 +2508,24 @@ chapter("The whole robot", async () => {
     await sees("4 × Drive motor");
   });
   await step("A click on the bracket brings its sizes", async (page) => {
+    await button("Back to Parts").click();
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
     await sizes().waitFor();
-    await button("Variables", sizes()).click();
+    await button("Sizes", sizes()).waitFor();
     await sizes().getByLabel("#width Value").waitFor();
     await seesRobotSource();
     await seesLiveModel(page);
-    return [check("The list of parts", await parts().count(), 1)];
+    const canvas = (await panel().locator("canvas").first().boundingBox())!;
+    const inspector = (await panel().locator("[data-assembly-panel]").boundingBox())!;
+    return [
+      check("The sizes replace the parts list", await parts().count(), 0),
+      check(
+        "The model has its own space",
+        canvas.x + canvas.width <= inspector.x || canvas.y + canvas.height <= inspector.y,
+        true,
+      ),
+    ];
   });
   await step("The bracket opens from the robot", async () => {
     await button("Open part").click();
@@ -2595,6 +2607,7 @@ chapter("The whole robot", async () => {
   await step("It can be changed as ever", () => draftSize("width", "90 mm"));
   await step("Switching to the battery keeps the bracket change", async () => {
     await button("Back to Practice robot").click();
+    await button(/^\d+ parts\b/).click();
     await parts().getByRole("searchbox").fill("battery");
     await row("Battery").click();
     await button("Back to Battery").waitFor();
@@ -2607,11 +2620,12 @@ chapter("The whole robot", async () => {
     await button("Back to Battery").waitFor();
   });
   await step("Its sizes can be changed right in the assembly", async (page) => {
+    await button("Back to Parts").click();
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
     await button("Back to Bracket").waitFor();
     await untilDraft("width", 90);
-    await button("Variables", sizes()).click();
+    await button("Sizes", sizes()).waitFor();
     const field = sizes().getByLabel("#width Value");
     await field.fill("94 mm");
     await field.press("Enter");
@@ -2622,6 +2636,7 @@ chapter("The whole robot", async () => {
     return [check("Changes", await panel().getByRole("img", { name: "1 change" }).count(), 1)];
   });
   await step("Asking about a part puts it in the chat box", async () => {
+    await button("Back to Parts").click();
     await parts().getByRole("searchbox").fill("arm plate");
     await row("Arm plate <2>").click();
     await button("Back to Arm plate").waitFor();
@@ -2718,6 +2733,7 @@ chapter("New parts on the robot", async () => {
     await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
     await button("Open").click();
     await seesRobotSource();
+    await button(/^\d+ parts\b/).click();
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
     await button("Open part").click();
@@ -2738,6 +2754,7 @@ chapter("New parts on the robot", async () => {
   await step(
     "The panel has both as new, and the pictures show them on a faded robot",
     async (page) => {
+      await button(/^\d+ parts\b/).click();
       await parts().getByRole("searchbox").fill("");
       await row("Tower brace <1>").waitFor();
       await seesLiveModel(page);
@@ -2768,8 +2785,6 @@ chapter("New parts on the robot", async () => {
   await step("One brace moves up by an arrow, and then exactly", async (page) => {
     await row("Tower brace <1>").click();
     await button("Tower brace <1>. New, not in Onshape. Placed by the agent.").waitFor();
-    // The parts list can lie over the selected brace and its arrows.
-    await parts().getByRole("button", { name: "Close", exact: true }).click();
     await dragUp(page);
     await until(
       "the arrow to have moved it up",
@@ -2849,8 +2864,6 @@ chapter("New parts on the robot", async () => {
     await sendDraft();
     await ready().waitFor();
     await ready().getByText("The 2 new parts are where you placed them.").waitFor();
-    // The panel is too narrow here for the card and the list side by side.
-    await parts().waitFor({ state: "hidden" });
     await ready().getByText("The new parts are loose. Hold them with mates in Onshape.").waitFor();
     return [
       check("On the robot in main before the merge", before.concat(robot.placed()).length, 0),
@@ -2934,6 +2947,7 @@ chapter("New parts with no part open", async () => {
     await button("Merge 1 new part").click();
     await card("Merged").waitFor();
     await waitForResultToClear();
+    await button(/^\d+ parts\b/).click();
     await parts().waitFor();
     return [check("On the robot in main", robot.placed(), [...before, "PART at 0, 60, 420"])];
   });
@@ -3025,6 +3039,7 @@ chapter("A new part for the robot", async () => {
     await button("Merge all").click();
     await card("Merged").waitFor();
     await waitForResultToClear();
+    await button(/^\d+ parts\b/).click();
     await parts().waitFor();
     await seesLiveModel(page);
     return [
@@ -3081,6 +3096,7 @@ chapter("Hundreds of new parts", async () => {
     await button("Open").click();
     await seesRobotSource();
     await seesLiveModel(page);
+    await button(/^\d+ parts\b/).click();
     const stop = await page.evaluateHandle(() => {
       let longest = 0;
       const observer = new PerformanceObserver((list) => {
@@ -3175,11 +3191,13 @@ chapter("A bought part on the robot", async () => {
       await button("Open").click();
       await seesRobotSource();
       // New parts go to Onshape together with an open part.
+      await button(/^\d+ parts\b/).click();
       await parts().getByRole("searchbox").fill("bracket");
       await row("Bracket <1>").click();
       await button("Open part").click();
       await button("14 features").waitFor();
       await button("Back to Practice robot").click();
+      await button(/^\d+ parts\b/).click();
       await button("Add a bought part").click();
       await panel().getByLabel("Link of a bought part").fill(GAS_SPRING_LINK);
       await button("Load").click();

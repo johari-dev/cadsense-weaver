@@ -19,7 +19,13 @@ import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
-import { BesideModel, CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
+import {
+  BesideModel,
+  CadModelArea,
+  CadToolRail,
+  HeaderButton,
+  InModelHeader,
+} from "../CadToolRail";
 import { IconButton } from "../edit/CadFeatureCard";
 import { stopLink } from "../chatLinks";
 import { usePanelKeys } from "../panelKeys";
@@ -300,7 +306,14 @@ function OpenedRobot(props: {
     setPickedBoughtId(null);
     setSelected([id]);
     // Keep an unfinished link or search available.
-    if (!root.current?.closest("[data-cad-frame]")?.parentElement?.querySelector("[data-parts-list][data-cad-in-use], [data-parts-list] [data-cad-in-use]")) setListOpen(false);
+    if (
+      !root.current
+        ?.closest("[data-cad-frame]")
+        ?.parentElement?.querySelector(
+          "[data-parts-list][data-cad-in-use], [data-parts-list] [data-cad-in-use]",
+        )
+    )
+      setListOpen(false);
   });
   // Without one, there is nothing to place it over, or the next file is still on its way to the screen.
   const hasNoPicture = phase === "failed" || (status.robot === null && !status.isLoading);
@@ -840,86 +853,94 @@ function OpenedRobot(props: {
             {isListCurrent ? <MatesMark assembly={assembly} onShow={showParts} /> : null}
           </div>
         </InModelHeader>
-      {picked === null ? null : (
-        <>
-       <div className="flex items-center justify-between border-b px-2 py-1">
-         <Button size="xs" variant="ghost" aria-label={gt`Back to Parts`} onClick={backToParts}>
-           <ChevronLeftIcon aria-hidden />
-           <T>Parts</T>
-         </Button>
-         <IconButton label={gt`Close`} icon={XIcon} onClick={closePanel} />
-       </div>
-      <PickedPartCard
-          threadRef={props.threadRef}
-          picked={picked}
-          assembly={assembly}
-          status={isListCurrent ? status : null}
-          copy={copy}
-          actions={actions}
-          isSignedIn={session?._tag !== "signed-out"}
-          loading={loading}
-          isReplaced={isReplaced}
-          // Of another part, which has to go first.
-          waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}
-          onOpen={(url, name) => {
-            setOpenedClick(click);
-            // An explicit open can beat the delayed pick. Both must keep the same drafts.
-            if (canLoad && isInRobotDocument && copy && newParts.placing) {
-              const { on, revision } = newParts.placing;
-              void actions
-                .openPart(url, false, undefined, {
-                  draft: copy.draftRevision,
-                  placing: { on, revision },
-                })
-                .then((result) => {
-                  if (result._tag === "Success") onShowPart();
-                });
-            } else void opening.open(url, name);
-          }}
-          onShowPart={onShowPart}
-          onPoint={setPointed}
-        />
-        <div ref={setSizesHost} data-part-sizes className="contents" />
-        </>
-      )}
-      {pickedNew.length === 0 ? null : (
-        <NewPartCard
-          threadRef={props.threadRef}
-          assembly={assembly}
-          pieces={newPieces}
-          picked={pickedNew}
-          newLabel={newLabel}
-          drawn={drawn}
-          onTakeBack={() => void newParts.takeBack(pickedNew)}
-        >
-          {move === null ? null : (
-            <MoveRow key={move.id} move={move} onDone={() => setSelected([])} />
-          )}
-          {newParts.canHold ? (
-            <HoldRow
+        {picked === null ? null : (
+          <>
+            <div className="flex items-center justify-between border-b px-2 py-1">
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-label={gt`Back to Parts`}
+                onClick={backToParts}
+              >
+                <ChevronLeftIcon aria-hidden />
+                <T>Parts</T>
+              </Button>
+              <IconButton label={gt`Close`} icon={XIcon} onClick={closePanel} />
+            </div>
+            <PickedPartCard
+              threadRef={props.threadRef}
+              picked={picked}
               assembly={assembly}
-              picked={pickedNew}
-              isChoosing={isHolding}
-              notChosen={isHolding ? holding.notChosen : null}
-              onChoose={(isOn) => (isOn ? choose(null) : setHolding(null))}
-              onLetGo={() => void newParts.hold(pickedNew, null)}
+              status={isListCurrent ? status : null}
+              copy={copy}
+              actions={actions}
+              isSignedIn={session?._tag !== "signed-out"}
+              loading={loading}
+              isReplaced={isReplaced}
+              // Of another part, which has to go first.
+              waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}
+              onOpen={(url, name) => {
+                setOpenedClick(click);
+                // An explicit open can beat the delayed pick. Both must keep the same drafts.
+                if (canLoad && isInRobotDocument && copy && newParts.placing) {
+                  const { on, revision } = newParts.placing;
+                  void actions
+                    .openPart(url, false, undefined, {
+                      draft: copy.draftRevision,
+                      placing: { on, revision },
+                    })
+                    .then((result) => {
+                      if (result._tag === "Success") onShowPart();
+                    });
+                } else void opening.open(url, name);
+              }}
+              onShowPart={onShowPart}
               onPoint={setPointed}
             />
-          ) : null}
-        </NewPartCard>
-      )}
-      {bought === null || pickedBought === null ? null : (
-        <BoughtPartCard
-          threadRef={props.threadRef}
-          part={pickedBought}
-          canPlace={canPlaceBought}
-          failure={bought.forgetFailureOf(pickedBought)}
-          label={bought.labelOf(pickedBought)}
-          onPlace={() => void placeBought(pickedBought)}
-          onForget={() => void bought.forget(pickedBought)}
-        />
-      )}
-        <div data-robot-send className="shrink-0 border-t first:border-t-0 empty:hidden [&>*]:rounded-none [&>*]:border-0 [&>*]:shadow-none">
+            <div ref={setSizesHost} data-part-sizes className="contents" />
+          </>
+        )}
+        {pickedNew.length === 0 ? null : (
+          <NewPartCard
+            threadRef={props.threadRef}
+            assembly={assembly}
+            pieces={newPieces}
+            picked={pickedNew}
+            newLabel={newLabel}
+            drawn={drawn}
+            onTakeBack={() => void newParts.takeBack(pickedNew)}
+          >
+            {move === null ? null : (
+              <MoveRow key={move.id} move={move} onDone={() => setSelected([])} />
+            )}
+            {newParts.canHold ? (
+              <HoldRow
+                assembly={assembly}
+                picked={pickedNew}
+                isChoosing={isHolding}
+                notChosen={isHolding ? holding.notChosen : null}
+                onChoose={(isOn) => (isOn ? choose(null) : setHolding(null))}
+                onLetGo={() => void newParts.hold(pickedNew, null)}
+                onPoint={setPointed}
+              />
+            ) : null}
+          </NewPartCard>
+        )}
+        {bought === null || pickedBought === null ? null : (
+          <BoughtPartCard
+            threadRef={props.threadRef}
+            part={pickedBought}
+            canPlace={canPlaceBought}
+            failure={bought.forgetFailureOf(pickedBought)}
+            label={bought.labelOf(pickedBought)}
+            onPlace={() => void placeBought(pickedBought)}
+            onForget={() => void bought.forget(pickedBought)}
+          />
+        )}
+        <div
+          data-robot-send
+          className="shrink-0 border-t first:border-t-0 empty:hidden [&>*]:rounded-none [&>*]:border-0 [&>*]:shadow-none"
+        >
           <RobotSend
             threadRef={props.threadRef}
             assembly={assembly}
@@ -937,9 +958,7 @@ function OpenedRobot(props: {
           />
         </div>
       </BesideModel>
-      <div
-        className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto"
-      >
+      <div className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
         {notes}
       </div>
       {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (
@@ -1261,11 +1280,7 @@ function Notices(props: {
       {props.children}
       <div className="flex flex-wrap justify-center gap-1.5 empty:hidden">
         {status.isLoading || withoutShape.length === 0 ? null : (
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => props.onShowParts(withoutShape)}
-          >
+          <Button size="xs" variant="outline" onClick={() => props.onShowParts(withoutShape)}>
             <T>Show in the list</T>
           </Button>
         )}
