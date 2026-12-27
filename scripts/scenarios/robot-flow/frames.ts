@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- decode the recording after the app is done
-import { execFileSync, spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 const width = 360;
 const height = 225;
@@ -33,7 +33,7 @@ interface Event {
  * then check the pixels that only the extension occupies, relative to that center.
  */
 export async function checkFrames(out: string) {
-  const events = readFileSync(join(out, "events.jsonl"), "utf8")
+  const events = NodeFS.readFileSync(NodePath.join(out, "events.jsonl"), "utf8")
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line) as Event);
@@ -56,10 +56,10 @@ export async function checkFrames(out: string) {
     const [x, y, w, h] = bounds;
     centers.add(Math.round((y + h / 2) / 4) * width + Math.round((x + w / 2) / 4));
   }
-  const first = execFileSync("ffmpeg", decode(join(out, "base.png")));
+  const first = NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, "base.png")));
   // After fitting the taller model, the view stays there for the second edit.
-  const base = execFileSync("ffmpeg", decode(join(out, "finished.png")));
-  const raised = execFileSync("ffmpeg", decode(join(out, "exact.png")));
+  const base = NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, "finished.png")));
+  const raised = NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, "exact.png")));
   const original: number[] = [];
   const fixed: number[] = [];
   const extra: number[] = [];
@@ -82,7 +82,7 @@ export async function checkFrames(out: string) {
     return { state, chassis, extension };
   };
   const reopened = classify(
-    execFileSync("ffmpeg", decode(join(out, "reopened.png"))),
+    NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, "reopened.png"))),
     at("reopened"),
   );
   const start = time("Enter"),
@@ -90,7 +90,7 @@ export async function checkFrames(out: string) {
     manual = time("return-Enter"),
     returned = time("return-Send"),
     end = time("return-refreshed");
-  const child = spawn("ffmpeg", decode(join(out, "window.mp4")), {
+  const child = NodeChildProcess.spawn("ffmpeg", decode(NodePath.join(out, "window.mp4")), {
     stdio: ["ignore", "pipe", "inherit"],
   });
   const exit = new Promise<number | null>((resolve, reject) => {
@@ -136,7 +136,7 @@ export async function checkFrames(out: string) {
   }
   const code = await exit;
   trace.push(JSON.stringify({ ms: time("reopened"), event: "reopened", ...reopened }));
-  writeFileSync(join(out, "frames.jsonl"), trace.join("\n") + "\n");
+  NodeFS.writeFileSync(NodePath.join(out, "frames.jsonl"), trace.join("\n") + "\n");
   if (code !== 0 || (frames * 1000) / 12 < end)
     throw new Error("The recording ended before the last refresh");
   if (failure) throw new Error(failure);

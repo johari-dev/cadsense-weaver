@@ -1,13 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- a disposable Xvfb display and the clock of the recording
-import { spawn } from "node:child_process";
-import { join } from "node:path";
+import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
 
 /** Only run on the dedicated virtual display created for the desktop scenario. */
 export async function record(out: string) {
   const display = process.env.DISPLAY;
   if (!display || !/^:[1-9]\d+$/.test(display)) throw new Error("Use xvfb-run for the recording.");
-  const movie = join(out, "window.mp4");
-  const processVideo = spawn(
+  const movie = NodePath.join(out, "window.mp4");
+  const processVideo = NodeChildProcess.spawn(
     "ffmpeg",
     [
       "-hide_banner",

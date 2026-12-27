@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-console, effecttsgo/global-timers -- drive the desktop and time the pictures against a recording
-import * as fs from "node:fs";
-import { join } from "node:path";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import type { Page } from "playwright-core";
 import { ThreadId } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
@@ -40,11 +40,11 @@ export async function playRobot(input: Input) {
   const time = () => Date.now() - startedAt;
   const trace = (event: string, details: object = {}) => {
     const entry = { ms: time(), event, ...details };
-    fs.appendFileSync(join(out, "events.jsonl"), JSON.stringify(entry) + "\n");
+    NodeFS.appendFileSync(NodePath.join(out, "events.jsonl"), JSON.stringify(entry) + "\n");
     if (event !== "screen") console.log(entry);
   };
   const shot = async (name: string) => {
-    await page.screenshot({ path: join(out, `${name}.png`) });
+    await page.screenshot({ path: NodePath.join(out, `${name}.png`) });
     trace(name, read());
   };
   const wait = async (what: string, ready: () => boolean | Promise<boolean>, seconds = 180) => {
@@ -76,8 +76,8 @@ export async function playRobot(input: Input) {
   let keepPick = false;
   await watchViewer(page, (frame) => {
     const { at, ...state } = frame;
-    fs.appendFileSync(
-      join(out, "events.jsonl"),
+    NodeFS.appendFileSync(
+      NodePath.join(out, "events.jsonl"),
       JSON.stringify({ ms: at - startedAt, ...state }) + "\n",
     );
     if (frame.event === "settled") fitting = false;
@@ -277,7 +277,7 @@ export async function playRobot(input: Input) {
     return problems;
   } catch (cause) {
     trace("failure", { reason: String(cause), status: last, ...read() });
-    await page.screenshot({ path: join(out, "failure.png") });
+    await page.screenshot({ path: NodePath.join(out, "failure.png") });
     throw cause;
   } finally {
     watching = false;

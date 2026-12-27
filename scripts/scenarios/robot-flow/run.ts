@@ -1,8 +1,8 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-console -- runs a disposable desktop and a simulated Onshape
-import * as fs from "node:fs";
-import * as net from "node:net";
-import * as path from "node:path";
-import { parseArgs } from "node:util";
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- runs a disposable desktop and a simulated Onshape
+import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
+import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 import { isCreateBranch, isMerge } from "../../../apps/server/src/cad/batch/FakeOnshape.testkit.ts";
 import {
   addProject,
@@ -18,14 +18,14 @@ import { checkFrames } from "./frames.ts";
 import { playRobot } from "./flow.ts";
 import { record } from "./record.ts";
 
-const { values } = parseArgs({ options: { out: { type: "string" } } });
-const out = path.resolve(values.out ?? ".cadsense-weaver/robot-flow");
-fs.mkdirSync(out, { recursive: true });
+const { values } = NodeUtil.parseArgs({ options: { out: { type: "string" } } });
+const out = NodePath.resolve(values.out ?? ".cadsense-weaver/robot-flow");
+NodeFS.mkdirSync(out, { recursive: true });
 const folder = makeTemporaryFolder();
 const home = prepareHome(folder);
 const port = await new Promise<number>((resolve, reject) => {
-  const server = net.createServer().listen(0, "127.0.0.1", () => {
-    const { port } = server.address() as net.AddressInfo;
+  const server = NodeNet.createServer().listen(0, "127.0.0.1", () => {
+    const { port } = server.address() as NodeNet.AddressInfo;
     server.close(() => resolve(port));
   });
   server.once("error", reject);
@@ -41,8 +41,8 @@ let shapes = 0;
 const counts = new Map<string, number>();
 let startedAt = Date.now();
 const trace = (event: object) =>
-  fs.appendFileSync(
-    path.join(out, "requests.jsonl"),
+  NodeFS.appendFileSync(
+    NodePath.join(out, "requests.jsonl"),
     JSON.stringify({ ms: Date.now() - startedAt, ...event }) + "\n",
   );
 const site = await start({
@@ -86,7 +86,12 @@ const site = await start({
 });
 try {
   const { robot } = site;
-  const app = await launch({ home, onshapePort: port, gpu: false, log: path.join(out, "app.log") });
+  const app = await launch({
+    home,
+    onshapePort: port,
+    gpu: false,
+    log: NodePath.join(out, "app.log"),
+  });
   try {
     const { page } = app;
     page.setDefaultTimeout(30_000);
@@ -131,12 +136,12 @@ try {
     } finally {
       await video.stop();
       trace({ requests, lists, shapes, counts: Object.fromEntries(counts) });
-      const edit = path.join(home.project, "edit.jsonl");
-      if (fs.existsSync(edit)) {
-        for (const row of fs.readFileSync(edit, "utf8").trim().split("\n")) {
+      const edit = NodePath.join(home.project, "edit.jsonl");
+      if (NodeFS.existsSync(edit)) {
+        for (const row of NodeFS.readFileSync(edit, "utf8").trim().split("\n")) {
           const { event, at } = JSON.parse(row) as { event: string; at: number };
-          fs.appendFileSync(
-            path.join(out, "events.jsonl"),
+          NodeFS.appendFileSync(
+            NodePath.join(out, "events.jsonl"),
             JSON.stringify({ ms: at - startedAt, event }) + "\n",
           );
         }
