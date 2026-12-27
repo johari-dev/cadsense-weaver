@@ -1972,6 +1972,48 @@ robotTest("D4 D5 D6 says what is in the file after a restart, and draws the newe
   }),
 );
 
+for (const syncFirst of [true, false]) {
+  robotTest(
+    `Q the newer Sync wins when it answers ${syncFirst ? "before" : "after"} a reopen`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        const assemblies = yield* world.start;
+        yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+        yield* settled(assemblies);
+        // Hold each tab list after the corresponding version has been read.
+        onshape.now = id("6");
+        const first = yield* hold(onshape, `/m/${onshape.now}/elements`);
+        const reopen = yield* Effect.forkChild(
+          Effect.result(assemblies.open({ threadId, url: linkTo(ROBOT) })),
+        );
+        yield* first.reached;
+        onshape.now = id("7");
+        const second = yield* hold(onshape, `/m/${onshape.now}/elements`);
+        const sync = yield* Effect.forkChild(assemblies.sync({ threadId }));
+        yield* second.reached;
+        if (syncFirst) {
+          yield* second.release;
+          yield* Fiber.join(sync);
+          yield* first.release;
+          yield* Fiber.join(reopen);
+        } else {
+          yield* first.release;
+          yield* Fiber.join(reopen);
+          yield* second.release;
+          yield* Fiber.join(sync);
+        }
+        yield* settled(assemblies);
+        for (const service of [assemblies, yield* world.start]) {
+          assert.strictEqual(
+            (yield* service.read({ threadId })).assembly.ref.microversionId,
+            onshape.now,
+          );
+        }
+      }),
+  );
+}
+
 robotTest("Q a local redraw goes through while Sync reads the assembly list", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;

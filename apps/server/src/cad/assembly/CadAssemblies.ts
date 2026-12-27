@@ -248,7 +248,14 @@ class Reading extends Data.Class<{
   readonly source: CadShapeSource;
 }> {}
 
+interface Opening {
+  readonly openingId: string | undefined;
+  readonly onSaved: ((revision: number) => void) | undefined;
+}
+
 interface Opened {
+  /** Order of the read that supplied this list. An older reply must not roll the same assembly back. */
+  lastRead: number;
   saved: Saved | null;
   openingId: string | undefined;
   extra: ExtraPieces;
@@ -304,7 +311,8 @@ const make = Effect.gen(function* () {
   const threadLock = yield* KeyedLock.make<ThreadId>();
   /** Only a second Sync waits for the first, so it can check `seen` again. */
   const syncing = yield* KeyedLock.make<ThreadId>();
-  const opening = new Map<ThreadId, { readonly openingId: string | undefined }>();
+  const opening = new Map<ThreadId, Opening>();
+  let readNumber = 0;
   /** Two threads that need the same source keep it one after the other. */
   const sourceLock = yield* KeyedLock.make<string>();
   const readLock = yield* KeyedLock.make<ThreadId>();
@@ -355,6 +363,7 @@ const make = Effect.gen(function* () {
       if (known) return known;
       const saved = yield* restore(threadId);
       const opened: Opened = {
+        lastRead: 0,
         saved,
         openingId: undefined,
         extra: NO_EXTRA,
@@ -763,29 +772,23 @@ const make = Effect.gen(function* () {
 
   const start = Effect.fn("CadAssemblies.start")(function* (
     input: CadOpenAssemblyInput,
-    isCurrent: () => boolean,
-    onSaved?: (revision: number) => void,
+    request?: Opening,
   ) {
     const tab = Option.getOrNull(PartStudioReads.parseTabUrl(input.url));
     if (tab === null) return yield* refuse("not-an-assembly");
+    const order = ++readNumber;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const read = yield* readAssembly({ bridge, tab, accountId });
-    // A cancel or a newer open may have won while the list was on its way.
-    return yield* threadLock.withLock(
+    // Save and tell the caller together even if cancellation crosses the reply.
+    yield* threadLock.withLock(
       input.threadId,
-      Effect.suspend(() => {
-        if (!isCurrent()) return Effect.succeed(false);
-        // Save and tell the caller together even if cancellation crosses the reply.
-        return replaceWith(input, accountId, read).pipe(
-          Effect.tap((revision) => Effect.sync(() => onSaved?.(revision))),
-          Effect.as(true),
-          Effect.uninterruptible,
-        );
-      }),
+      Effect.uninterruptible(replaceWith(input, request, order, accountId, read)),
     );
   });
   const replaceWith = Effect.fnUntraced(function* (
     { threadId, url, openingId }: CadOpenAssemblyInput,
+    request: Opening | undefined,
+    order: number,
     accountId: OnshapeUserId,
     {
       assembly,
@@ -795,6 +798,13 @@ const make = Effect.gen(function* () {
     }: Effect.Success<ReturnType<typeof readAssembly>>,
   ) {
     const opened = yield* find(threadId);
+    const current = opened.saved;
+    const sameTab = current !== null && sameJson(placeOf(current.assembly), placeOf(assembly));
+    if (request) {
+      // A newer Sync of the old tab must not prevent opening a different tab.
+      if (opening.get(threadId) !== request || (sameTab && order < opened.lastRead))
+        return yield* refuse("no-assembly");
+    } else if (!sameTab || order < opened.lastRead) return;
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
     const among = surroundings && (yield* hashOf(surroundings));
 
@@ -803,8 +813,7 @@ const make = Effect.gen(function* () {
     // Only after a whole robot. One that has shown nothing yet is cancelled by its revision, and one that
     // lacks shapes must be told from the next reading, which can lack others.
     const isUnchanged = before?.robot?.isWhole === true && sameJson(before.assembly, assembly);
-    const isSamePlace = before !== null && sameJson(placeOf(before.assembly), placeOf(assembly));
-    const robot = isSamePlace ? before.robot : null;
+    const robot = sameTab ? (before?.robot ?? null) : null;
     const now = yield* Clock.currentTimeMillis;
     const saved: Saved = {
       formatVersion: 1,
@@ -823,9 +832,10 @@ const make = Effect.gen(function* () {
     yield* save(saved);
     const next = Object.assign(opened, {
       saved,
+      lastRead: order,
       openingId,
       isLoading: true,
-      extra: isSamePlace ? opened.extra : NO_EXTRA,
+      extra: sameTab ? opened.extra : NO_EXTRA,
     });
     opened.loading = yield* load(threadId, accountId, next, { tabVersions, among }).pipe(
       Effect.ensuring(
@@ -838,21 +848,18 @@ const make = Effect.gen(function* () {
       Effect.forkIn(scope),
     );
     yield* announce(threadId);
-    return saved.revision;
+    request?.onSaved?.(saved.revision);
   });
 
   const open: CadAssemblies["Service"]["open"] = (input, onSaved) => {
     const { threadId, openingId } = input;
     return Effect.acquireUseRelease(
       Effect.sync(() => {
-        const request = { openingId };
+        const request = { openingId, onSaved };
         opening.set(threadId, request);
         return request;
       }),
-      (request) =>
-        start(input, () => opening.get(threadId) === request, onSaved).pipe(
-          Effect.flatMap((saved) => (saved ? Effect.void : Effect.fail(refuse("no-assembly")))),
-        ),
+      (request) => start(input, request),
       (request) =>
         Effect.sync(() => {
           if (opening.get(threadId) === request) opening.delete(threadId);
@@ -862,14 +869,10 @@ const make = Effect.gen(function* () {
 
   const sync: CadAssemblies["Service"]["sync"] = ({ threadId, seen }) =>
     find(threadId).pipe(
-      Effect.flatMap((opened) => {
-        const { saved } = opened;
+      Effect.flatMap(({ saved }) => {
         if (saved === null) return Effect.fail(refuse("no-assembly"));
         if (seen !== undefined && seen !== saved.revision) return Effect.void;
-        // Redrawing changes the record. Only replacement or cancellation changes the list.
-        return Effect.asVoid(
-          start({ threadId, url: saved.url }, () => opened.saved?.assembly === saved.assembly),
-        );
+        return start({ threadId, url: saved.url });
       }),
       (effect) => syncing.withLock(threadId, effect),
     );
