@@ -31,7 +31,12 @@ export type CadModelState =
    * Nothing shown is known to be this model. A model shown before it stays until it is replaced:
    * `onScreen` is that one, or null when there is none.
    */
-  | { readonly phase: "loading"; readonly onScreen: CadModelRequest | null }
+  | {
+      readonly phase: "loading";
+      readonly onScreen: CadModelRequest | null;
+      /** The visible robot can still have a selection while its new file loads. */
+      readonly select?: (ids: readonly string[]) => void;
+    }
   /** The picture is this model, and cannot be turned yet. */
   | { readonly phase: "still" }
   | { readonly phase: "live"; readonly viewer: CadViewer }
@@ -122,8 +127,6 @@ export interface OpenCadModel {
    * `revision` must be what the server last pushed, because a still it matches is shown at once.
    */
   readonly show: (request: CadModelRequest) => void;
-  /** The visible robot can still have a selection while its new file loads. */
-  readonly select: (ids: readonly string[]) => void;
   readonly close: () => void;
 }
 
@@ -346,7 +349,14 @@ export function createCadModelStore(input: CadModelStoreInput) {
       await saving;
     };
 
-    const waitForNext = () => onState({ phase: "loading", onScreen: live?.request ?? null });
+    const waitForNext = () =>
+      onState({
+        phase: "loading",
+        onScreen: live?.request ?? null,
+        select: (ids) => {
+          if (live?.request.source._tag === "assembly") live.viewer.select(ids);
+        },
+      });
 
     const start = async (request: CadModelRequest, signal: AbortSignal) => {
       const { source, revision } = request;
@@ -534,9 +544,6 @@ export function createCadModelStore(input: CadModelStoreInput) {
     panels.push(panel);
     const isCurrent = () => panels.at(-1) === panel;
     return {
-      select: (ids) => {
-        if (live?.request.source._tag === "assembly" && isCurrent()) live.viewer.select(ids);
-      },
       show: (request) => {
         if (!panels.includes(panel)) return;
         asked = request;
