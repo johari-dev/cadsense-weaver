@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { ThreadId } from "@t3tools/contracts";
+import { watchViewer } from "./viewer.ts";
 import { ask } from "../cad-panel/app.ts";
 
 interface Input {
@@ -10,6 +11,8 @@ interface Input {
   readonly link: string;
   readonly prompt: string;
   readonly part: string;
+  readonly size: string;
+  readonly restore: string;
   readonly before: number;
   readonly after: number;
   readonly read: () => {value:number; merges:number; previews:number; refreshes:number};
@@ -44,38 +47,39 @@ export async function playRobot(input: Input) {
   const threadId=ThreadId.make(await page.evaluate(()=>decodeURIComponent(location.hash.split("/").at(-1)!)));
   const problems=new Set<string>();
   let watching=false;
-  let exact=false;
-  let changed=false;
   let last="";
-  let seen="";
-  await page.exposeFunction("robotFrame",(screen:{at:number;live:boolean;assembly:boolean;status:string;bounds:number[];picked:string})=>{
-    const {at,...state}=screen;
-    fs.appendFileSync(join(out,"events.jsonl"), JSON.stringify({ms:at-startedAt,event:"screen",...state})+"\n");
-    last=screen.status;
-    if(!watching)return;
-    if(!screen.live)problems.add("The live model disappeared");
-    if(!screen.assembly)problems.add("The assembly was replaced by a part");
-    if(/Loading the (model|newest model)|no model to show/i.test(screen.status))problems.add("The panel went back to loading");
-    if(changed && !exact && /Local only|Exact shape/.test(last) && seen!==last){trace("preview",{status:last}); seen=last;}
-    if(exact && screen.picked==="")problems.add("The selected part was lost");
-  });
-  await page.evaluate(()=>{
-    const root=document.querySelector('section[aria-label^="CAD"]')!;
-    let previous="";
-    const observe=()=>{
-      const canvas=Array.from(root.querySelectorAll("canvas")).find((one)=>!one.closest('[role="group"]') && one.style.position!=="absolute" && one.checkVisibility());
-      const box=canvas?.getBoundingClientRect();
-      const status=Array.from(root.querySelectorAll<HTMLElement>('[role="status"],[role="alert"]')).map(one=>one.innerText).join(" ");
-      const picked=root.querySelector('[data-cad-in-use="picked"]')?.getAttribute('data-cad-in-use')??"";
-      const state={live:!!box?.width,assembly:!!root.querySelector('[data-parts-list], [aria-label*=" parts"], [data-part-sizes], [data-cad-in-use]'),picked,status,bounds:box?[box.x,box.y,box.width,box.height]:[]};
-      const line=JSON.stringify(state);
-      if(line!==previous){
-        previous=line;
-        void (window as unknown as {robotFrame:(state:object)=>Promise<void>}).robotFrame({...state,at:Date.now()});
+  let top=0;
+  let base=0;
+  let parts=0;
+  let positions=0;
+  let expectHeight: "raised" | "base" | null=null;
+  let camera="";
+  let picked=false;
+  let keepPick=false;
+  await watchViewer(page,frame=>{
+    const {at,...state}=frame;
+    fs.appendFileSync(join(out,"events.jsonl"),JSON.stringify({ms:at-startedAt,...state})+"\n");
+    if(frame.event==="drawn"){
+      top=frame.top;
+      parts=frame.parts;
+      if(!watching)camera=JSON.stringify(frame.camera);
+      else {
+        if(parts<positions)problems.add("The assembly was replaced by a part or lost pieces");
+        if(JSON.stringify(frame.camera)!==camera)problems.add("Camera changed during the edit");
+        if(expectHeight==="raised" && top<base+0.5)problems.add("The old shape returned");
+        if(expectHeight==="base" && Math.abs(top-base)>0.001)problems.add("The raised shape returned");
       }
-      requestAnimationFrame(observe);
-    };
-    observe();
+    }
+    if(frame.event==="screen"){
+      last=frame.status;
+      picked=frame.picked;
+      if(!watching)return;
+      if(!frame.live)problems.add("The live canvas disappeared");
+      if(!frame.assembly)problems.add("The assembly panel disappeared");
+      if(/Loading the (model|newest model)|no model to show/i.test(last))problems.add("The panel went back to loading");
+      if(keepPick && !picked)problems.add("The selected part was lost");
+    }
+    if(watching && (frame.event==="blank"||frame.event==="lost"))problems.add("The viewer went blank");
   });
   try {
     await linkBox.fill(link);
@@ -86,34 +90,74 @@ export async function playRobot(input: Input) {
     trace("assembly",{parts:assembly.pieces.length,sources:assembly.sources.length});
     if(assembly.pieces.length < 350 || assembly.sources.length < 18)throw new Error("Expected a robot-sized assembly");
     if(read().value!==before)throw new Error("Unexpected initial dimension");
+    await wait("the assembled model",()=>parts>=350 && top>0,15);
+    base=top;
+    positions=parts;
     await shot("base");
     watching=true;
+    const cycle=async (turn:1|2)=>{
+      const first=turn===1;
+      const was=first?before:after;
+      const target=first?after:before;
+      const name=(step:string)=>first?step:"return-"+step;
+      const restore=panel.getByRole("button",{name:"Back to "+assembly.name,exact:true});
+      await wait("the draft",async()=>{
+        if(await restore.isVisible()){
+          problems.add("The edit left the assembly");
+          await restore.click();
+        }
+        return send.isVisible();
+      });
+      const draft=await ask(page,client=>client["cad.readDraft"]({threadId}));
+      trace(name("edit"),{revision:draft.revision,features:draft.workingFeatures.length,changes:draft.variableChanges.length});
+      if(draft.workingFeatures.length<180 || draft.variableChanges.length!==1 || draft.variableChanges[0]?.name!==input.size)throw new Error("The large draft did not receive the shared size edit");
+      await shot(name("draft"));
+      await wait("the preview branch",()=>read().previews>=turn);
+      await wait("the exact assembly",async()=>parts>=positions && (first?top>base+0.5:Math.abs(top-base)<0.001) && !(await main.isVisible()) && !/Exact shape|Local only|last synced|Loading|unavailable|could not|Without your latest/i.test(last) && await send.isEnabled());
+      expectHeight=first?"raised":"base";
+      await shot(name("exact"));
+      if(read().value!==was || read().merges!==turn-1)throw new Error("Main changed before Send");
+      trace(name("Send"),{part});
+      await send.click();
+      await wait("the merge",()=>read().merges>=turn);
+      await shot(name("merge"));
+      await result.waitFor({timeout:120_000});
+      await shot(name("success"));
+      await result.waitFor({state:"hidden",timeout:120_000});
+      trace(name("dismissed"));
+      await wait("Main confirmation",async()=>read().refreshes>=turn && await main.isVisible() && !/Not confirmed|From before|Loading/.test(last));
+      await shot(name("refreshed"));
+      const final=read();
+      if(final.value!==target || final.merges!==turn || final.previews!==turn)problems.add("Expected one preview and one merge per edit");
+    };
     const composer=page.getByTestId("composer-editor");
-    await composer.fill(prompt);
+    await composer.click();
+    await page.keyboard.type(prompt);
     trace("Enter");
-    changed=true;
     await composer.press("Enter");
-    await send.waitFor({timeout:180_000});
-    const draft=await ask(page,client=>client["cad.readDraft"]({threadId}));
-    trace("edit",{revision:draft.revision,features:draft.workingFeatures.length,changes:draft.variableChanges.length});
-    if(draft.workingFeatures.length<180 || draft.variableChanges.length!==1)throw new Error("The large draft did not receive the shared size edit");
-    await shot("draft");
-    await wait("the preview branch",()=>read().previews>0);
-    await wait("the exact drawing",async()=>!(await main.isVisible()) && !/Exact shape|Local only|last synced|Loading|unavailable|could not/i.test(last) && await send.isEnabled());
-    await shot("exact");
-    if(read().value!==before || read().merges!==0)throw new Error("Main changed before Send");
-    trace("Send",{part});
-    await send.click();
-    await wait("one merge",()=>read().merges>0);
-    await shot("merge");
-    await result.waitFor({timeout:120_000});
-    await shot("success");
-    await result.waitFor({state:"hidden",timeout:120_000});
-    trace("dismissed");
-    await wait("Main confirmation",async()=>read().refreshes>0 && await main.isVisible() && !/Not confirmed|From before|Loading/.test(last));
-    await shot("refreshed");
-    const final=read();
-    if(final.value!==after || final.merges!==1 || final.previews!==1)problems.add("Expected one preview and one merge of the new dimension");
+    await cycle(1);
+    const list=panel.getByRole("region",{name:"Parts",exact:true});
+    await panel.getByRole("button",{name:/^(Parts|\d+ parts\b)/}).first().click();
+    await list.getByRole("searchbox").fill(part);
+    await list.getByRole("button").filter({hasText:part}).first().click();
+    const sizes=panel.getByRole("region",{name:"Features and variables"});
+    await sizes.getByRole("button",{name:/^All sizes/}).click();
+    await sizes.getByRole("searchbox").fill("#"+input.size);
+    const value=sizes.getByLabel("#"+input.size+" Value");
+    await value.waitFor();
+    keepPick=true;
+    await shot("sizes");
+    await value.fill(input.restore);
+    expectHeight=null;
+    trace("return-Enter");
+    await value.press("Enter");
+    await cycle(2);
+    keepPick=false;
+    await panel.getByRole("button",{name:"Back to Parts"}).click();
+    await list.waitFor();
+    await page.keyboard.press("Escape");
+    await list.waitFor({state:"hidden"});
+    await shot("finished");
     if(problems.size)throw new Error([...problems].join(", "));
   } catch (cause) {
     trace("failure",{reason:String(cause),status:last,...read()});

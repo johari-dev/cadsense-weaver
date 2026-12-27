@@ -31,7 +31,11 @@ export function liftFeatures(template: ReadonlyArray<OnshapeFeature>) {
     featureId: OnshapeFeatureId.make(`Ffinish${n}_0`),
     featureType,
     name: ["Derived rail", "Lightening pockets", "Finish edges"][n]!,
-    parameters: [],
+    parameters: n === 0 ? [{
+      btType: "BTMParameterReferencePartStudio-3302",
+      parameterId: "partStudio",
+      namespace: `e${"b1".repeat(12)}::m${"b1".repeat(12)}`,
+    }] : [],
   }));
   return [...base, ...stations, ...finish];
 }

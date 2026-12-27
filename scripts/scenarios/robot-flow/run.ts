@@ -24,6 +24,8 @@ const port = await new Promise<number>((resolve, reject) => {
 });
 const seen = new Set<string>();
 let refreshes = 0;
+let merges = 0;
+let initial: string | undefined;
 let requests = 0;
 let startedAt = Date.now();
 const trace = (event: object) => fs.appendFileSync(path.join(out,"requests.jsonl"), JSON.stringify({ms:Date.now()-startedAt,...event})+"\n");
@@ -33,12 +35,14 @@ const site = await start({
     const id = ++requests;
     const list = isLift && method === "GET" && path.endsWith("/features");
     const shape = isLift && path.endsWith("/gltf");
-    const confirmation = path.startsWith("/assemblies/") && method === "GET" && version === main && site.robot.fake.calls.some(isMerge);
+    initial ??= main;
+    const confirmation = path.startsWith("/assemblies/") && method === "GET" && version === main && merges > refreshes;
     const first = list && version !== undefined && !seen.has(version);
     if(first) seen.add(version);
-    const delay = first ? 45_000 : shape ? 20_000 : confirmation ? 5_000 : path.endsWith("/merge") ? 1_000 : path.endsWith("/gltf") ? 1_500 : 100 + (id*127)%650;
+    const delay = first ? (version === initial ? 5000 : 45_000) : shape ? 20_000 : confirmation ? 5_000 : path.endsWith("/merge") ? 1_000 : path.endsWith("/gltf") ? 1_500 : 100 + (id*127)%650;
     trace({id,method,path,delay,version,main});
     done((status) => {
+      if(path.endsWith("/merge") && status < 300) merges++;
       if (confirmation && status === 200) refreshes++;
       trace({id,status,refreshes});
     });
@@ -67,13 +71,18 @@ try {
     startedAt=video.startedAt;
     try {
       await playRobot({
-        page,link:ROBOT_LINK,part:lift.part,prompt:"Raise the lift to 1500 mm",before:lift.before,after:lift.after,out,startedAt,
+        page,link:ROBOT_LINK,part:lift.part,size:lift.size,restore:"900 mm",prompt:"Raise the lift to 1500 mm",before:lift.before,after:lift.after,out,startedAt,
         read:()=>({value:robot.height(),merges:robot.fake.calls.filter(isMerge).length,previews:robot.fake.calls.filter(isCreateBranch).length,refreshes}),
       });
     } finally {
       await video.stop();
       const edit=path.join(home.project,"edit.jsonl");
-      if (fs.existsSync(edit)) fs.copyFileSync(edit,path.join(out,"edit.jsonl"));
+      if (fs.existsSync(edit)) {
+        for (const row of fs.readFileSync(edit,"utf8").trim().split("\n")){
+          const {event,at}=JSON.parse(row) as {event:string;at:number};
+          fs.appendFileSync(path.join(out,"events.jsonl"),JSON.stringify({ms:at-startedAt,event})+"\n");
+        }
+      }
     }
   } finally {
     await app.kill();
