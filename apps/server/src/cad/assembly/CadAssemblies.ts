@@ -276,7 +276,7 @@ class LoadStopped extends Schema.TaggedError<LoadStopped>()("LoadStopped", {
  * Those with the most different parts first. They take Onshape longest, and nothing is shown before the last
  * one is here, so a long one must not begin when all others are done.
  */
-const orderOf = ({ sources, pieces }: CadAssembly) => {
+export const orderOf = ({ sources, pieces }: CadAssembly) => {
   const parts = sources.map(() => new Set<string>());
   for (const { shape } of pieces) if (shape) parts[shape.source]!.add(shape.partId);
   return sources.map((_, index) => index).toSorted((a, b) => parts[b]!.size - parts[a]!.size);

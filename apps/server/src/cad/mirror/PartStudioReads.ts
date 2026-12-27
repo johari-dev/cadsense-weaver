@@ -194,6 +194,18 @@ export const make = (
     return null;
   });
 
+  const readTables = Effect.gen(function* () {
+    const { body } = yield* get(`/variables/${workspace}/e/${studio.elementId}/variables`, {
+      includeValuesAndReferencedVariables: "true",
+    });
+    return yield* decodeAnsweredTables(body).pipe(
+      Effect.map(listedTables),
+      // In the order that the copy on disk has its fields in, so that a save does not write them again.
+      Effect.flatMap(decodeVariableTables),
+      Effect.catch(unexpected),
+    );
+  });
+
   /**
    * Onshape serves variables for a workspace only, so main is checked again after reading them.
    * Returns the microversion they belong to, which is where the other reads must be pinned. A
@@ -202,18 +214,12 @@ export const make = (
   const variables = Effect.fn("PartStudioReads.variables")(function* (
     current: OnshapeMicroversionId,
     needed: ReadonlyArray<OnshapeElementId>,
+    first: typeof readTables = readTables,
   ) {
     let before = current;
     for (let attempt = 0; attempt < VARIABLE_READ_ATTEMPTS; attempt += 1) {
-      const { body } = yield* get(`/variables/${workspace}/e/${studio.elementId}/variables`, {
-        includeValuesAndReferencedVariables: "true",
-      });
-      const variableTables = yield* decodeAnsweredTables(body).pipe(
-        Effect.map(listedTables),
-        // In the order that the copy on disk has its fields in, so that a save does not write them again.
-        Effect.flatMap(decodeVariableTables),
-        Effect.catch(unexpected),
-      );
+      // A workspace change invalidates every early answer, even if the earlier tab still exists.
+      const variableTables = yield* attempt === 0 ? first : readTables;
       const used = new Set(variableTables.flatMap((table) => changeableStudioOf(table) ?? []));
       const own = yield* Effect.forEach(used, (table) =>
         needed.includes(table)
@@ -272,7 +278,7 @@ export const make = (
   /** The name of the Part Studio, and of these other tabs. */
   const names = Effect.fn("PartStudioReads.names")(function* (
     microversionId: OnshapeMicroversionId,
-    others: ReadonlyArray<OnshapeElementId>,
+    others: ReadonlyArray<OnshapeElementId> | "all",
   ) {
     const { body } = yield* get(
       `${document}/m/${microversionId}/elements`,
@@ -347,6 +353,16 @@ export const make = (
       ),
     );
 
-  return { microversion, ownTable, variables, features, names, geometry, faceMakers, sketchText };
+  return {
+    microversion,
+    ownTable,
+    readTables,
+    variables,
+    features,
+    names,
+    geometry,
+    faceMakers,
+    sketchText,
+  };
 };
 export type Reads = ReturnType<typeof make>;
