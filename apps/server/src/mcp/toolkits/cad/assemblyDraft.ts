@@ -73,9 +73,9 @@ const viewOf = (robot: Robot, draft: CadDraft | null) => {
   return { ...robot, draft, variables, revisionKey: `A${robot.revision}-${draft?.revision ?? 0}` };
 };
 type View = ReturnType<typeof viewOf>;
-const view = Effect.fnUntraced(function* (threadId: ThreadId) {
+const view = Effect.fnUntraced(function* (threadId: ThreadId, waitForSizes = false) {
   const assemblies = yield* CadAssemblies.CadAssemblies;
-  const robot = yield* assemblies.read({ threadId }).pipe(Effect.mapError(failure));
+  const robot = yield* assemblies.read({ threadId, waitForSizes }).pipe(Effect.mapError(failure));
   return viewOf(robot, yield* draftOrNone(threadId));
 });
 
@@ -332,7 +332,10 @@ export const selectForEdit = Effect.fn("selectForEdit")(function* (
   part: string | undefined,
   edits: ReadonlyArray<CadEdit>,
 ) {
-  const seen = yield* view(threadId);
+  // Check both revisions after the wait, before choosing a part or changing the draft.
+  const shared =
+    part === undefined && edits.length > 0 && edits.every((e) => e.action === "set_variable");
+  const seen = yield* view(threadId, shared);
   const { draft, assembly, revisionKey } = seen;
   const { documentId, workspaceId, microversionId } = assembly.ref;
   const current = sameDocument(draft, assembly) ? draft?.manifest?.source : undefined;

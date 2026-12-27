@@ -36,6 +36,7 @@ interface Event {
 }
 
 const compositorMs = 3000;
+const shapeProgress = /exact shape (is coming|in about)/i;
 
 // A screen event records a change, so its status lasts until the next event.
 // Match the worker handoff to the first draw of the requested height, even on return.
@@ -48,17 +49,18 @@ function progressError(events: Event[], start: number, draw: number, pixels: num
   for (const [i, screen] of screens.entries()) {
     if (i < first) continue;
     const line = screen.bottom ?? "";
-    const pending = /exact shape (is coming|in about)/i.test(line);
+    const pending = shapeProgress.test(line);
     const active = /Sending to Onshape|In Onshape/.test(line);
     if (pending !== active) continue;
-    // Send can paint one frame before the draft replaces the Main label.
+    // Send reads the saved draft. The copy status that replaces Main with shape progress
+    // can arrive separately, so allow one second for that first transition only.
     const next = screens[i + 1];
     if (
       i === first &&
       !line &&
       screen.status === "Onshape Main" &&
       next &&
-      next.ms - screen.ms <= 250
+      next.ms - screen.ms <= (shapeProgress.test(next.bottom ?? "") ? 1000 : 250)
     )
       continue;
     if (

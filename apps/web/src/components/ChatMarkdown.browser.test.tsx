@@ -11,6 +11,7 @@ import "../index.css";
 import { filesystemEnvironment } from "../state/filesystem";
 import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { markdownTree } from "../markdown/wordsHast";
+import { getSyntaxHighlighterPromise } from "../lib/syntaxHighlighting";
 
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
@@ -369,6 +370,36 @@ describe("Markdown fence previews", () => {
     },
   );
 });
+
+it.each(["fence closes", "reply ends"])(
+  "releases the tokenizer and preserves the selection when the %s",
+  async (finish) => {
+    setup();
+    const highlighter = await getSyntaxHighlighterPromise("typescript");
+    using createTokenizer = vi.spyOn(highlighter, "createStreamTokenizer");
+    const source = "```typescript\nconst count = 42;\n";
+    const message = (text: string, isStreaming: boolean) => (
+      <ChatMarkdown cwd="/tmp/project" text={text} isStreaming={isStreaming} streamingId={finish} />
+    );
+    await using screen = await render(message(source, true));
+    await vi.waitFor(() => expect(createTokenizer).toHaveBeenCalledTimes(1));
+    const result = createTokenizer.mock.results[0];
+    if (result?.type !== "return") throw new Error("Expected a stream tokenizer");
+    using dispose = vi.spyOn(result.value, "dispose");
+    const line = screen.container.querySelector(".chat-markdown-shiki .line")!;
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(line);
+    expect(selection.toString()).toBe("const count = 42;");
+
+    const closed = finish === "fence closes";
+    const text = closed ? source + "```\n\nMore text" : source;
+    await screen.rerender(message(text, closed));
+    expect(dispose).toHaveBeenCalledTimes(1);
+    await screen.rerender(message(text, false));
+    expect(createTokenizer).toHaveBeenCalledTimes(1);
+    expect(selection.toString()).toBe("const count = 42;");
+  },
+);
 
 describe("ChatMarkdown code block language", () => {
   it("labels a gitignore fence as gitignore while it highlights as ini", async () => {
