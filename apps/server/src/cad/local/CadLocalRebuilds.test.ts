@@ -395,6 +395,8 @@ it.live("D1 D5 S4 rebuilds an edited draft without touching the draft or Onshape
 
       yield* world.edit(mine, [thickness("20 mm")]);
       const draft = yield* world.mirror.readDraft({ threadId: mine });
+      const rebuilding = yield* world.until(mine, (state) => state.rebuilding === draft.revision);
+      assert.notProperty(rebuilding, "original");
       const second = yield* world.rebuild();
       assert.isNull(second.stop, JSON.stringify(second.stop));
       assert.deepInclude(second, { draftRevision: draft.revision, leftOut: [] });
@@ -541,10 +543,14 @@ it.live(
           return yield* world.until(mine, ({ result }) => result?.draftRevision === revision);
         });
         const prepared = yield* world.watchForFile(".prepared");
+        const clean = yield* world.until(mine, (state) => state.rebuilding !== null);
+        assert.notProperty(clean, "original");
         yield* waitForDraft;
         yield* prepared;
         assert.strictEqual(yield* calls, "w");
         yield* world.edit(mine, [thickness("20 mm")]);
+        const rebuilding = yield* world.until(mine, (state) => state.rebuilding !== null);
+        assert.propertyVal(rebuilding, "original", "incomplete");
         yield* waitForDraft;
         assert.strictEqual(yield* calls, "wd");
         const draft = yield* world.mirror.readDraft({ threadId: mine });
@@ -1103,6 +1109,8 @@ it.live("W3 a part that could not be compared for lack of text is compared once 
 
       yield* world.haveText(textOf(borePoint));
       yield* world.edit(mine, [thickness("20 mm")]);
+      const rebuilding = yield* world.until(mine, (state) => state.rebuilding !== null);
+      assert.propertyVal(rebuilding, "original", "unknown");
       assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
     }),
   ),
