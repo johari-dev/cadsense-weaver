@@ -4178,6 +4178,63 @@ const SPARES = [1, 2].map((nth): CadPlacedPart => {
 });
 const send = button(/^Send to Onshape/);
 
+// The first click must reach the displayed draft exactly once. A concurrent import or
+// a server that doesn't distinguish the background shape must still block it.
+it("sends from the robot while only the old shape is loading", async () => {
+  await using app = await openRobot({
+    assembly: robot(),
+    draft: partOf("4", 932),
+    syncing: true,
+    readingShapeOnly: true,
+  });
+  await expect.element(send).toBeEnabled();
+  await act(() => app.cad.set({ readingShapeOnly: false }));
+  await expect.element(send).toBeDisabled();
+  await act(() => app.cad.set({ readingShapeOnly: true }));
+  await send.click();
+  await vi.waitFor(() =>
+    expect(sent(app, "apply")).toMatchObject([{ input: { revision: 932, mergesWhenClean: true } }]),
+  );
+});
+
+// A copy of a body from the open draft still needs the shape to find that body.
+it("waits for the shape when sending a placed body from this draft", async () => {
+  await using app = await openRobot({ ...sendable(BRACES), syncing: true, readingShapeOnly: true });
+  await expect.element(send).toBeDisabled();
+  await button(/^Back to /).click();
+  await expect.element(page.getByText("Also sends 2 new parts in the assembly.")).toBeVisible();
+  await expect.element(send).toBeDisabled();
+  await act(() => app.cad.set({ syncing: false, readingShapeOnly: false }));
+  await expect.element(send).toBeEnabled();
+});
+
+it("keeps Send enabled when blur saves while the old shape is loading", async () => {
+  await using app = await openRobot({
+    ...withNew([]),
+    draft: partOf("4", 933),
+    syncing: true,
+    readingShapeOnly: true,
+  });
+  await expect.element(button(/^Back to Bracket/)).toBeVisible();
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+  const arrives = Promise.withResolvers<void>();
+  app.cad.holdDrafts(arrives.promise);
+  try {
+    await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Bore lead-in/ }), "0.06 in");
+    // Focus leaves the field before the click. Its own save is already in the status stream.
+    await act(() => send.element().focus());
+    await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(934));
+    await expect.element(send).toBeEnabled();
+    await send.click();
+  } finally {
+    arrives.resolve();
+  }
+  await vi.waitFor(() =>
+    expect(sent(app, "apply")).toMatchObject([{ input: { revision: 934, mergesWhenClean: true } }]),
+  );
+});
+
 it("explains a part read only on the disabled Send button", async () => {
   await using app = await openRobot({ assembly: robot(), draft: partOf("4", 302), syncing: true });
   const reason = "Your part is being read from Onshape.";

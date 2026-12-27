@@ -8,6 +8,7 @@ import type {
   CadMilestone,
   CadModelSource,
   CadPartStudioRef,
+  CadPlacing,
 } from "@t3tools/contracts";
 
 import { changeCount } from "./cadChanges";
@@ -25,6 +26,25 @@ export const isSamePart = (
   one.documentId === other.documentId &&
   one.workspaceId === other.workspaceId &&
   one.elementId === other.elementId;
+
+/** A shape read leaves the draft ready to send. A save on blur can advance the
+ * revision before the click. OpenEdits settles those saves on this same base. */
+export const waitsForDraft = (
+  syncing: boolean,
+  copy: LocalCopy | null | undefined,
+  draft: CadDraft | null,
+  placing: CadPlacing | null,
+) => {
+  if (!syncing) return false;
+  if (!copy?.readingShapeOnly || !copy.onshape || !draft?.manifest) return true;
+  // Placed bodies from this draft are identified in the shape before Send.
+  if (placing?.parts.some(({ part }) => part._tag === "draft")) return true;
+  const { source } = copy.onshape;
+  return (
+    !isSamePart(source, draft.manifest.source) ||
+    source.microversionId !== draft.manifest.source.microversionId
+  );
+};
 
 /** Only a merge of the checked branch onto the original Main can carry its picture forward. */
 export const exactMerge = ({ state, checkedAgainst, checkedBranch, plan }: CadBatch) =>
