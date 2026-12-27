@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
 import { holdsOf, mateId } from "@t3tools/shared/cadHolds";
+import { holdTargetOf } from "@t3tools/shared/cadHoldTarget";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -618,4 +619,28 @@ it.effect(
       const rest = yield* read({ instances: gone, occurrences, features: [three] });
       assert.deepEqual(rest.bodies, [["Frame", "Plate"]]);
     }),
+);
+
+it.effect("can hold a part to one that hangs on a module, whose own mates have no state", () =>
+  Effect.gen(function* () {
+    const inside = mate("Inside", "FASTENED", ["Shaft", "Plate"], { status: undefined });
+    const outside = mate("Outside", "FASTENED", ["Frame", "Left Plate"]);
+    const targetWith = (more: Json) =>
+      Effect.gen(function* () {
+        const { pieces, sources, mates } = yield* readWith(() =>
+          Effect.succeed(
+            definitionOf({
+              instances: [part("Frame"), module("Left")],
+              occurrences: [at("Frame"), at("Left"), at("Left Shaft"), at("Left Plate")],
+              features: [{ ...outside, ...more }],
+              inside: { instances: [part("Shaft"), part("Plate")], features: [inside] },
+            }),
+          ),
+        );
+        return holdTargetOf({ pieces, sources, mates: mates! }, "Frame");
+      });
+    assert.isObject(yield* targetWith({}));
+    // Of one at the top itself it has to be known.
+    assert.strictEqual(yield* targetWith({ status: undefined }), "mates-not-known");
+  }),
 );

@@ -108,6 +108,10 @@
       "types": "./src/cadAssembly.ts",
       "import": "./src/cadAssembly.ts"
     },
+    "./cadHoldTarget": {
+      "types": "./src/cadHoldTarget.ts",
+      "import": "./src/cadHoldTarget.ts"
+    },
     "./cadHolds": {
       "types": "./src/cadHolds.ts",
       "import": "./src/cadHolds.ts"

@@ -206,6 +206,7 @@ live("K1 K3 refuses an edit of an old list, and one of a part that is gone", (se
       movedTooLate: [],
       canUndo: false,
       canRedo: false,
+      canHold: true,
     });
     const one = yield* edit(service, 0, [place(0.1, "Left"), place(0.2, "Right")]);
     expect(yield* reasonOf(edit(service, 0, [place(0.3)]))).toBe("places-changed");
@@ -662,6 +663,7 @@ live(
 
       // A Weaver that holds nothing takes no new hold.
       const without = yield* world.startWithoutHolds;
+      expect(yield* without.read({ threadId })).not.toHaveProperty("canHold");
       const tried = edit(without, back.revision, [{ _tag: "hold", placedId, to: "Tower" }]);
       expect(yield* reasonOf(tried)).toBe("not-holdable");
 

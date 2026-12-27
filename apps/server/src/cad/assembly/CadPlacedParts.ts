@@ -30,7 +30,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
 import { CanHold } from "../enabled.ts";
-import { holdTargetOf } from "../mates/holdTarget.ts";
+import { holdTargetOf } from "@t3tools/shared/cadHoldTarget";
 import { sameJson } from "../mirror/featureList.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
 import { placeOf } from "./readAssembly.ts";
@@ -192,19 +192,6 @@ const storedOf = ({ parts, before, after, ...others }: Saved): typeof Stored.Typ
 
 const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
-const shown = (
-  assembly: CadAssembly,
-  { revision, parts, before, after, movedTooLate = [], agentEditedAt }: Saved,
-): CadPlacing => ({
-  on: placeOf(assembly),
-  revision,
-  parts,
-  movedTooLate,
-  ...(agentEditedAt !== undefined && { agentEditedAt }),
-  canUndo: before.length > 0,
-  canRedo: after.length > 0,
-});
-
 /** A copy of somebody else's part can only go in at a version, or it would change by itself. */
 const canGoOn = ({ documentId }: CadPlacedOn, { part }: Pick<CadPlacedPart, "part">) =>
   part._tag === "draft" || part.source.versionId !== null || part.source.documentId === documentId;
@@ -231,6 +218,19 @@ const isSound = (on: CadPlacedOn, { parts, before, after }: Saved) => {
 
 const make = Effect.gen(function* () {
   const canHold = yield* CanHold;
+  const shown = (
+    assembly: CadAssembly,
+    { revision, parts, before, after, movedTooLate = [], agentEditedAt }: Saved,
+  ): CadPlacing => ({
+    on: placeOf(assembly),
+    revision,
+    parts,
+    movedTooLate,
+    ...(agentEditedAt !== undefined && { agentEditedAt }),
+    canUndo: before.length > 0,
+    canRedo: after.length > 0,
+    ...(canHold && { canHold: true }),
+  });
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const assemblies = yield* CadAssemblies.CadAssemblies;
   const fs = yield* FileSystem.FileSystem;
