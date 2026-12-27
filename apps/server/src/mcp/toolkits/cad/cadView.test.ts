@@ -238,6 +238,7 @@ const connect = Effect.fn("connect")(function* (
             previewFor: () => Stream.die("No assembly preview in a tool call."),
             betweenActions: (_, work) => work,
             latest: () => Stream.make(world.batch),
+            lastSend: () => Effect.die("Looking needs no Send details."),
             setTarget: () => Effect.die("Looking links nothing."),
             apply: () => Effect.die("Looking applies nothing."),
             merge: () => Effect.die("Looking merges nothing."),

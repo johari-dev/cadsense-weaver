@@ -148,6 +148,7 @@ export const readSizes = Effect.fnUntraced(function* (
   );
   const end = cursor + 60;
   return {
+    draft: sameDocument(robot.draft, robot.assembly) ? robot.draft : null,
     revision: revisionKey,
     ...(warning && { warning }),
     variables: matches.slice(cursor, end).map((v) => sizeLine(v).slice(0, 500)),

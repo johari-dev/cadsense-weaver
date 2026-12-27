@@ -1,10 +1,13 @@
 import type { CadBatch, CadDraft, CadShapePlace, ThreadId } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
+import * as Result from "effect/Result";
 
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
+import { diffFeatures } from "../../../cad/batch/featureDiff.ts";
+import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import { sameJson } from "../../../cad/mirror/featureList.ts";
+import { featureChangeLines, sizeChanges } from "./describe.ts";
 
 /** Enough to see what they have in common. */
 const MAX_PLACES = 12;
@@ -16,30 +19,60 @@ const MATERIAL = {
   other: "Onshape's surface is another one",
 } satisfies Record<CadShapePlace["material"], string>;
 
-/** The last send of this draft, as long as it waits for the user's merge, and whether its shape is the one built here. */
-const describeSent = (
-  {
-    plan,
-    state,
-    featureIds,
-    mayBeInMain,
-  }: Pick<CadBatch, "plan" | "state" | "featureIds" | "mayBeInMain">,
-  { manifest, revision, workingFeatures }: CadDraft,
+const status = ({ state, agreed, mayBeInMain }: CadBatch): string => {
+  if (mayBeInMain || (state._tag === "discarded" && state.mayBeInMain))
+    return "An earlier merge got no reply and nobody knows whether main has it. Do not send again.";
+  switch (state._tag) {
+    case "draft":
+      return "Planned. Nothing sent yet.";
+    case "applying":
+    case "checking":
+      return `Still running, ${state._tag} on a temporary branch. ${agreed ? "Do not send again." : "Automatic merge is off."}`;
+    case "ready-to-merge":
+      return agreed
+        ? "Still running. Onshape rebuilt the temporary branch. Do not send again."
+        : "Stopped before merge. Onshape rebuilt the temporary branch and is waiting for the user.";
+    case "merging":
+      return "Still running, merging into main. Do not send again.";
+    case "merged-unverified":
+      return "Already in Onshape. Merge contents still unverified. Do not send again.";
+    case "merged":
+    case "merged-broken":
+      return [
+        "Already in Onshape.",
+        state._tag === "merged-broken" && "Rebuild failed.",
+        state.unchecked && "The exact changes in main are unconfirmed.",
+        state.lacksLooks && "Names or colors may be missing.",
+        state.lacksHolds && "Part holds are unconfirmed.",
+        state.overwritten?.length && "Other edits may have been overwritten.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    case "failed":
+      return "Failed. The Send did not reach main.";
+    case "conflicted":
+      return "Stopped before merge due to conflicts.";
+    case "interrupted":
+      return state.during === "merging"
+        ? "Merge outcome unknown. Do not send again."
+        : "Stopped during application to a temporary branch.";
+    case "discarded":
+      return "Stopped. The branch was discarded.";
+  }
+};
+
+const shapeLines = (
+  { plan, state, featureIds }: CadBatch,
+  revision: number,
+  workingFeatures: CadDraft["workingFeatures"],
 ): ReadonlyArray<string> => {
-  if (state._tag !== "ready-to-merge") return [];
-  // An import can bring another part while the last one's branch is still open.
-  if (manifest?.source.elementId !== plan.source.elementId) return [];
+  if (state._tag !== "ready-to-merge" || !state.shape) return [];
   const { shape } = state;
-  const landed = mayBeInMain
-    ? "A merge of it was sent, and nobody knows whether main has it."
-    : "It is not merged.";
-  const sent = `The user sent revision ${plan.draftRevision} of this draft, and Onshape rebuilt it on a temporary branch. ${landed}`;
   const since =
     revision === plan.draftRevision ? [] : ["The draft has changed since, so this may be fixed."];
-  if (shape === undefined) return [sent];
-  if (shape._tag === "same") return [sent, "Its shape there is the one that this computer built."];
+  if (shape._tag === "same") return ["Its shape there is the one that this computer built."];
   if (shape._tag === "not-compared")
-    return [sent, "Weaver could not compare Onshape's shape with one from this computer."];
+    return ["Weaver could not compare Onshape's shape with one from this computer."];
 
   const names = new Map<string, string>(
     workingFeatures.map((feature) => [feature.featureId, shownName(feature)]),
@@ -52,7 +85,6 @@ const describeSent = (
   const { places, placeCount, parts } = shape;
   const shown = places.slice(0, MAX_PLACES);
   return [
-    sent,
     ...since,
     `Onshape's shape there differs from the one built here from the same features, in ${placeCount} ${placeCount === 1 ? "place" : "places"}. Onshape's is the real one, so a merge brings something the user did not see here.`,
     ...(parts.here === parts.onshape
@@ -69,22 +101,110 @@ const describeSent = (
       ? [`${placeCount - shown.length} more places are not shown.`]
       : []),
     "Find what makes the difference, such as a pick that finds more in Onshape than it does here, and change the draft so that both agree.",
-    mayBeInMain
-      ? "Before anything is sent again, the user has to look in Onshape what main has."
-      : "Then the user can discard the branch and send again.",
   ];
 };
+
+type Send = NonNullable<Effect.Success<ReturnType<CadBatches.CadBatches["Service"]["lastSend"]>>>;
+
+const sizes = (
+  draft: Pick<CadDraft, "variableStudios" | "variableChanges">,
+  previous?: CadDraft["variableChanges"],
+) =>
+  sizeChanges(draft, previous).map(
+    ({ row, studio, before, after }) =>
+      `#${row.name} ${before} -> ${after} (${studio.name}${typeof row.description === "string" && row.description ? ", " + row.description : ""})`,
+  );
+
+/** Before the post-merge refresh, even undoing an edit is a change relative to the click.
+ * After it, compare to the new base so we don't report Onshape's changes as local edits. */
+const laterChanges = (
+  draft: CadDraft,
+  tab: Send["tabs"][number] | undefined,
+  { plan }: CadBatch,
+) => {
+  if (draft.revision <= plan.draftRevision) return [];
+  const sameBase =
+    draft.manifest?.source.microversionId === (tab?.plan ?? plan).source.microversionId;
+  const before = sameBase ? tab : undefined;
+  const diff = before
+    ? diffFeatures(before.workingFeatures, draft.workingFeatures)
+    : Result.succeed(draft.operations);
+  return [
+    ...sizes(draft, sameBase ? plan.variableChanges : undefined),
+    ...(Result.isSuccess(diff)
+      ? featureChangeLines({
+          baseFeatures: before?.workingFeatures ?? draft.baseFeatures,
+          operations: diff.success,
+        })
+      : ["The feature order changed."]),
+    ...(!sameJson(before?.plan.partLooks ?? [], draft.partLooks ?? [])
+      ? ["Part names or colors changed."]
+      : []),
+  ];
+};
+
+const describeSent = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  { batch, accountId, tabs, variableStudios }: Send,
+  draft: CadDraft,
+) {
+  const { manifest } = draft;
+  const { plan, queuedRevision } = batch;
+  if (
+    !manifest ||
+    manifest.accountId !== accountId ||
+    manifest.source.documentId !== plan.source.documentId ||
+    manifest.source.workspaceId !== plan.source.workspaceId
+  )
+    return [];
+  // A document Send covers parked tabs too. Only compare drafts from the revision we read.
+  let drafts: readonly CadDraft[] = [draft];
+  if (draft.documentHistory && draft.revision > plan.draftRevision) {
+    const mirror = yield* CadMirror.CadMirror;
+    const current = yield* mirror.readDocument({ threadId }).pipe(Effect.orElseSucceed(() => []));
+    if (current[0]?.revision === draft.revision) drafts = current;
+  }
+  const tabOf = (d: CadDraft) =>
+    tabs.find(({ plan }) => plan.source.elementId === d.manifest?.source.elementId);
+  if (
+    !drafts.some(
+      (d) =>
+        tabOf(d) ||
+        variableStudios.some((t) => d.variableStudios.some((v) => v.elementId === t.elementId)),
+    )
+  )
+    return [];
+  const later = new Set(drafts.flatMap((d) => laterChanges(d, tabOf(d), batch)));
+  const included = [
+    ...sizes({ variableStudios, variableChanges: plan.variableChanges ?? [] }),
+    ...tabs.flatMap(({ baseFeatures, plan }) => [
+      ...featureChangeLines({ baseFeatures, operations: plan.operations }),
+      ...(plan.partLooks ?? []).map((look) =>
+        `Part ${look.nth + 1} of ${look.madeBy}: ${look.name ?? ""} ${look.color?.join(", ") ?? ""}`.trim(),
+      ),
+    ]),
+    ...(plan.placed ? [`${plan.placed.count} placements on ${plan.placed.assembly}`] : []),
+  ];
+  return [
+    `User's Send of revision ${plan.draftRevision} (${batch.createdAt}). ${status(batch)}`,
+    ...(queuedRevision === undefined
+      ? []
+      : [`A separate Send of revision ${queuedRevision} is queued.`]),
+    ...included.map((line) => `In this Send: ${line}`),
+    ...Array.from(later, (line) => `Not included in this Send: ${line}`),
+    ...shapeLines(batch, draft.revision, tabs[0]!.workingFeatures),
+  ];
+});
 
 export const sentLines = Effect.fn("CadToolkit.sentLines")(function* (
   threadId: ThreadId,
   draft: CadDraft,
 ) {
   const batches = yield* CadBatches.CadBatches;
-  const batch = yield* batches.latest({ threadId }).pipe(
-    Stream.runHead,
-    Effect.map((latest) => Option.getOrNull(latest)),
-    // It is no reason to fail the check of the draft.
-    Effect.orElseSucceed(() => null),
+  return yield* batches.lastSend({ threadId }).pipe(
+    Effect.flatMap((send) => (send ? describeSent(threadId, send, draft) : Effect.succeed([]))),
+    Effect.orElseSucceed(() => [
+      "Cannot read the last Send. Its outcome is unknown. Do not send again.",
+    ]),
   );
-  return batch === null ? [] : describeSent(batch, draft);
 });
