@@ -66,8 +66,27 @@ export type CadPartLook = typeof CadPartLook.Type;
 /** One for each body at most. Absent when there are none, and from a server that knows none. */
 const partLooks = Schema.optionalKey(Schema.Array(CadPartLook));
 
+/** Changes in other Part Studios included in the same document Send. Shared values count once. */
+const otherParts = Schema.optionalKey(
+  Schema.Array(
+    Schema.Struct({
+      source: CadPartStudioRef,
+      name: Schema.String,
+      count: NonNegativeInt,
+    }),
+  ),
+);
+
 /** The local copy a user and an agent edit together. */
 export const CadDraft = Schema.Struct({
+  otherParts,
+  documentHistory: Schema.optionalKey(
+    Schema.Struct({
+      undo: Schema.Boolean,
+      redo: Schema.Boolean,
+      undoPart: Schema.Boolean,
+    }),
+  ),
   /** Null for a part that was started here and has never been in Onshape. */
   manifest: Schema.NullOr(CadManifest),
   /** In build order. */
@@ -126,6 +145,7 @@ export type CadDraftVersion = typeof CadDraftVersion.Type;
 
 /** What Apply sends, fixed at the moment the user clicked it. */
 export const CadPlan = Schema.Struct({
+  otherParts,
   source: CadPartStudioRef,
   draftRevision: NonNegativeInt,
   operations: Schema.Array(CadOperation),

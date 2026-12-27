@@ -453,7 +453,9 @@ function OpenedRobot(props: {
   /** Something of the open part would be lost or left behind if another one took its place. */
   const holdsOpenPart =
     copy !== null &&
-    (copy.onshape === null || copy.operationCount > 0 || copy.workingFilesProblem !== null);
+    (copy.onshape === null ||
+      (!isInRobotDocument && copy.operationCount > 0) ||
+      copy.workingFilesProblem !== null);
   /** Something of the last send is still to be done, or to be decided, with the part it is of. */
   const isSending =
     batch !== null &&
@@ -655,7 +657,18 @@ function OpenedRobot(props: {
           waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}
           onOpen={(url, name) => {
             setOpenedClick(click);
-            void opening.open(url, name);
+            // An explicit open can beat the delayed pick. Both must keep the same drafts.
+            if (canLoad && isInRobotDocument && copy && newParts.placing) {
+              const { on, revision } = newParts.placing;
+              void actions
+                .openPart(url, false, undefined, {
+                  draft: copy.draftRevision,
+                  placing: { on, revision },
+                })
+                .then((result) => {
+                  if (result._tag === "Success") onShowPart();
+                });
+            } else void opening.open(url, name);
           }}
           onShowPart={onShowPart}
           onPoint={setPointed}

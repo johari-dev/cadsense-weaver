@@ -582,14 +582,29 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     return resultOf(isThere);
   });
 
+  // Switching parts releases the synced model. Keep only proof of the exact bases
+  // already compared here, so a later Send can still check a hidden part's preview.
+  const trusted = new Set<string>();
+  const proofOf = (threadId: ThreadId, draft: CadDraft, { onshape: _, ...request }: BaseRequest) =>
+    NodeCrypto.createHash("sha256")
+      .update(encodeParts([threadId, draft.manifest?.source, request]))
+      .digest("hex");
+
   const baseRequest = Effect.fnUntraced(function* (
     threadId: ThreadId,
     draft: CadDraft,
     { onshapePath, synced }: OnshapeShape,
+    hidden = false,
   ): Effect.fn.Return<BaseRequest, CadLocalError> {
     const { baseFeatures: features, manifest } = draft;
     const wordless = wordlessReferences(features);
-    const textPath = wordless.size === 0 ? null : yield* mirror.sketchText({ threadId });
+    const textPath =
+      wordless.size === 0
+        ? null
+        : yield* mirror.sketchText({
+            threadId,
+            ...(hidden && manifest && { source: manifest.source }),
+          });
     return {
       features,
       variables: insertedVariables({ ...draft, variableChanges: [] }),
@@ -666,7 +681,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     });
     const source = { _tag: "local", draftRevision: revision } as const;
     const work = rebuildAs(threadId, source, entry.modelPath, base, draft).pipe(
-      Effect.tap((built) => SubscriptionRef.set(entry.state, { rebuilding: null, result: built })),
+      Effect.tap((built) => {
+        if (built.modelId && draft.manifest && base.comparison?.result === "same") {
+          const key = proofOf(threadId, draft, base.request);
+          trusted.delete(key);
+          if (trusted.size >= 128) trusted.delete(trusted.values().next().value!);
+          trusted.add(key);
+        }
+        return SubscriptionRef.set(entry.state, { rebuilding: null, result: built });
+      }),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>
@@ -820,13 +843,17 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     "CadLocalRebuilds.compareSent",
   )(
     function* ({ threadId, base: sentFrom, draft: sent, isOnNewerMain, onshape }) {
-      const now = yield* mirror.readDraft({ threadId });
-      const source = now.manifest?.source ?? null;
-      if (
-        source?.elementId !== sentFrom.elementId ||
-        source.microversionId !== sentFrom.microversionId
-      )
-        return notCompared("copy-changed");
+      const selected = yield* mirror.readDraft({ threadId });
+      const matches = (draft: CadDraft) =>
+        draft.manifest?.source.elementId === sentFrom.elementId &&
+        draft.manifest.source.microversionId === sentFrom.microversionId;
+      const now = matches(selected)
+        ? selected
+        : selected.documentHistory
+          ? (yield* mirror.readDocument({ threadId })).find(matches)
+          : undefined;
+      if (!now?.manifest) return notCompared("copy-changed");
+      const source = now.manifest.source;
       // The new version can have other values in the Variable Studios, and nobody has read those.
       if (isOnNewerMain && now.variableTables.some((table) => table.variableStudioReference))
         return notCompared("newer-main");
@@ -838,20 +865,28 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         return notCompared("no-shape");
       const draft = { ...now, ...sent };
       const entry = yield* entryOf(threadId);
-      const base = yield* baseOf(threadId, entry, draft, yield* models.shapesOf(threadId, source));
       // Its own, because the live rebuild and a milestone write to theirs at any time.
       const modelPath = `${entry.modelPath}.sent`;
-      yield* judgeBase(threadId, modelPath, base);
-      if (base.comparison?.result !== "same") return notCompared("not-built-here");
-      // Join only after the shared base check passes. A part-by-part drawing can never
-      // answer this question. If an edit interrupts the preview, rebuild the sent draft.
-      const { running } = entry;
-      const finished =
-        running?.base === base && running.madeOf === previewKey(draft)
-          ? yield* Fiber.await(running.fiber)
-          : null;
-      const preview = finished && Exit.isSuccess(finished) ? finished.value : null;
-      const { threadId: _, ...request } = toBuild(threadId, modelPath, base.request, draft);
+      const shape = yield* models.shapesOf(threadId, source);
+      let from: BaseRequest;
+      let preview: CadLocalResult | null = null;
+      if (now !== selected) {
+        from = yield* baseRequest(threadId, draft, shape, true);
+        if (!trusted.has(proofOf(threadId, draft, from))) return notCompared("not-built-here");
+      } else {
+        const base = yield* baseOf(threadId, entry, draft, shape);
+        yield* judgeBase(threadId, modelPath, base);
+        if (base.comparison?.result !== "same") return notCompared("not-built-here");
+        from = base.request;
+        // Only the selected tab has a live preview. Join it after the base check passes.
+        // If a later edit interrupts the preview, rebuild the sent draft.
+        const { running } = entry;
+        if (running?.base === base && running.madeOf === previewKey(draft)) {
+          const finished = yield* Fiber.await(running.fiber);
+          if (Exit.isSuccess(finished)) preview = finished.value;
+        }
+      }
+      const { threadId: _, ...request } = toBuild(threadId, modelPath, from, draft);
       const built = yield* builder.build({
         ...request,
         draft: threadId,

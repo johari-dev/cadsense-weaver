@@ -2435,24 +2435,19 @@ chapter("The whole robot", async () => {
     return [check("Calls to Onshape since", onshape.asked() - before, 0)];
   });
   await step("It can be changed as ever", () => draftSize("width", "90 mm"));
-  await step("Back at the robot, another part would drop that change, so Weaver asks", async () => {
+  await step("Switching to the battery keeps the bracket change", async () => {
     await button("Back to Practice robot").click();
     await parts().getByRole("searchbox").fill("battery");
     await row("Battery").click();
-    await button("Open part").click();
-    await dialog().getByText("Open Battery and drop your changes?").waitFor();
-  });
-  await step("The change is still there", async (page) => {
-    await confirm("Cancel");
-    await button("Back to Bracket").click();
-    await button("1 change").waitFor();
-    await seesLiveModel(page);
-    await button("Back to Practice robot").click();
-    await seesLiveModel(page);
+    await button("Back to Battery").waitFor();
+    await panel().getByRole("img", { name: "1 change, Bracket", exact: true }).waitFor();
+    return [check("Drop changes questions", await dialog().count(), 0)];
   });
   await step("Its sizes can be changed right in the assembly", async (page) => {
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
+    await button("Back to Bracket").waitFor();
+    await untilDraft("width", 90);
     await button("Variables", sizes()).click();
     const field = sizes().getByLabel("#width Value");
     await field.fill("94 mm");
@@ -2466,6 +2461,7 @@ chapter("The whole robot", async () => {
   await step("Asking about a part puts it in the chat box", async () => {
     await parts().getByRole("searchbox").fill("arm plate");
     await row("Arm plate <2>").click();
+    await button("Back to Arm plate").waitFor();
     await button("Ask about this").click();
     await running.page.getByTestId("composer-editor").getByText("Arm plate <2>").waitFor();
   });

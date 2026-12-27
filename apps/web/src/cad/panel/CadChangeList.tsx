@@ -1,4 +1,4 @@
-import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
+import type { CadOperation, CadPlan, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
@@ -221,6 +221,7 @@ function PartName(props: {
 /** Every change in the draft, in the order they are sent, whether a person or an agent made it. */
 export function CadChangeList(props: {
   readonly operations: ReadonlyArray<CadOperation>;
+  readonly otherParts?: CadPlan["otherParts"];
   readonly baseFeatures: ReadonlyArray<OnshapeFeature>;
   /** What it does to sizes in Variable Studios. */
   readonly values: ReadonlyArray<ValueChange>;
@@ -266,6 +267,15 @@ export function CadChangeList(props: {
           <span>{additions.length}</span>
         </li>
       )}
+      {props.otherParts?.map(({ source, name, count }) => (
+        <li key={source.elementId} className={ROW_CLASS}>
+          <PencilIcon aria-hidden className="size-3.5 shrink-0" />
+          <span className="truncate" dir={textDirection(name)}>
+            {name}
+          </span>
+          {count > 0 ? <span className={DETAIL_CLASS}>{count}</span> : null}
+        </li>
+      ))}
       {props.values.map(({ elementId, table, name, from, to }) => (
         <li key={`${elementId} ${name}`} className={ROW_CLASS}>
           <VariableIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
