@@ -14,6 +14,7 @@ import {
   commonOf,
   runOn,
   fromList,
+  toList,
   ShapeSet,
   subShapes,
   surfaceKind,
@@ -137,14 +138,8 @@ function zRange(oc: Oc, shape: Shape): [number, number] {
   return [box.GetZMin(), box.GetZMax()];
 }
 
-/**
- * The passages of a cylinder of `radius` around `axis` through `body`, in axis order, skipping any
- * wholly behind the axis point. Measured in the axis frame (z along the axis), on the edges where
- * the cylinder's wall meets the body: the material lies above an entering edge and below a leaving
- * one. The first entrance is the cylinder's first contact anywhere (a dome inside the radius comes
- * before the wall's rim); a body the cylinder swallows whole uses its own extent.
- */
-function passages(oc: Oc, body: Shape, axis: Axis, radius: number, reach: number): Passage[] {
+/** Coordinates in which a hole's axis is Z and its starting point is the origin. */
+function inFrame(oc: Oc, body: Shape, axis: Axis): Shape {
   const frame = new oc.gp_Trsf();
   frame.SetTransformation(
     new oc.gp_Ax3(
@@ -153,16 +148,72 @@ function passages(oc: Oc, body: Shape, axis: Axis, radius: number, reach: number
       new oc.gp_Dir(...axis.x),
     ),
   );
-  const local = new oc.BRepBuilderAPI_Transform(body, frame, true, false).Shape();
+  return new oc.BRepBuilderAPI_Transform(body, frame, true, false).Shape();
+}
+
+/**
+ * Intersect a target with all the measuring cylinders at once when their boxes are disjoint.
+ * Only the small pieces inside them then need moving into each hole's frame. If a piece can't be
+ * attributed to exactly one cylinder, measure each axis separately as for overlapping cylinders.
+ */
+function separatedProbes(
+  oc: Oc,
+  axes: readonly Axis[],
+  radius: number,
+  reaches: readonly number[],
+) {
+  if (axes.length < 2) return null;
+  const boxOf = (shape: Shape) => {
+    const box = new oc.Bnd_Box();
+    oc.BRepBndLib.Add(shape, box, false);
+    box.Enlarge(1e-6);
+    return box;
+  };
+  const cylinders = axes.map((axis, i) => {
+    const reach = reaches[i]!;
+    const start = new oc.gp_Pnt(...along(axis, 0, -reach));
+    return new oc.BRepPrimAPI_MakeCylinder(
+      new oc.gp_Ax2(start, new oc.gp_Dir(...axis.direction), new oc.gp_Dir(...axis.x)),
+      radius,
+      2 * reach,
+    ).Shape();
+  });
+  const boxes = cylinders.map(boxOf);
+  for (const [i, box] of boxes.entries())
+    for (let j = 0; j < i; j++) if (!box.IsOut(boxes[j]!)) return null;
+  return (body: Shape) => {
+    const common = new oc.BRepAlgoAPI_Common();
+    common.SetArguments(toList(oc, [body]));
+    common.SetTools(toList(oc, cylinders));
+    runOn(oc, common);
+    if (common.HasErrors() || common.HasWarnings()) return null;
+    const groups = axes.map((): Shape[] => []);
+    for (const piece of subShapes(oc, common.Shape(), "SOLID")) {
+      const box = boxOf(piece);
+      const matches = boxes.flatMap((other, i) => (box.IsOut(other) ? [] : [i]));
+      if (matches.length !== 1) return null;
+      const index = matches[0]!;
+      groups[index]!.push(inFrame(oc, piece, axes[index]!));
+    }
+    return groups;
+  };
+}
+
+function singleProbe(oc: Oc, body: Shape, axis: Axis, radius: number, reach: number) {
+  const local = inFrame(oc, body, axis);
   const cylinder = new oc.BRepPrimAPI_MakeCylinder(
     new oc.gp_Ax2(new oc.gp_Pnt(0, 0, -reach), new oc.gp_Dir(0, 0, 1)),
     radius,
     2 * reach,
   ).Shape();
   const common = commonOf(oc, local, cylinder);
-  if (common.HasErrors()) return [];
+  return common.HasErrors() ? [] : subShapes(oc, common.Shape(), "SOLID");
+}
+
+/** Measure each passage along local Z at the cylinder's entering and leaving edges. */
+function passages(oc: Oc, pieces: readonly Shape[], radius: number): Passage[] {
   const found: Passage[] = [];
-  for (const piece of subShapes(oc, common.Shape(), "SOLID")) {
+  for (const piece of pieces) {
     const entering: number[] = [];
     const leaving: number[] = [];
     for (const face of subShapes(oc, piece, "FACE")) {
@@ -632,14 +683,19 @@ export const HOLE_BUILTINS = {
     const results: FsValue[] = [];
     const tools: { tool: Tool }[] = [];
     let firstError: string | null = null;
-    axes.forEach((axis, i) => {
-      const reach =
+    const reaches = axes.map(
+      (axis) =>
         1.5 *
           Math.max(0, ...corners.map((c) => Math.hypot(...c.map((v, k) => v - axis.origin[k]!)))) +
         radius +
-        1e-3;
-      const hits = targets.flatMap((target): Hit[] => {
-        const found = passages(oc, target.shape, axis, radius, reach);
+        1e-3,
+    );
+    const probe = targets.length ? separatedProbes(oc, axes, radius, reaches) : null;
+    const groups = targets.map(({ shape }) => probe?.(shape));
+    axes.forEach((axis, i) => {
+      const hits = targets.flatMap((target, j): Hit[] => {
+        const pieces = groups[j]?.[i] ?? singleProbe(oc, target.shape, axis, radius, reaches[i]!);
+        const found = passages(oc, pieces, radius);
         return found.length ? [{ target, passages: found }] : [];
       });
       const placement = place(
