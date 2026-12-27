@@ -709,7 +709,7 @@ const make = Effect.gen(function* () {
                 if (!previewFor || local.preview || revision === undefined) return Stream.empty;
                 return previewFor(threadId, revision).pipe(
                   Stream.flatMap((preview) => {
-                    if (!preview) return Stream.empty;
+                    if (!preview) return Stream.make(first);
                     const next = { ...local, preview };
                     if (preview._tag !== "ready") return Stream.make(next);
                     return Stream.fromEffect(draw(next)).pipe(

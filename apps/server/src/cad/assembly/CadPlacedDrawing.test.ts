@@ -415,10 +415,12 @@ live("the assembly follows the partial and exact draft, never an old revision", 
       .withDraft(
         { threadId },
         Stream.make({ rebuilding: null, result: ambiguous }),
-        (_, revision) => Stream.make({ _tag: "building", draftRevision: revision }),
+        (_, revision) => Stream.make({ _tag: "building" as const, draftRevision: revision }, null),
       )
-      .pipe(Stream.take(2), Stream.runCollect, Effect.timeout("5 seconds"));
+      .pipe(Stream.take(3), Stream.runCollect, Effect.timeout("5 seconds"));
     expect(fallback[1]?.preview).toEqual({ _tag: "building", draftRevision });
+    // Send took over while the preview waited. Its progress must disappear.
+    expect(fallback[2]).toEqual({ rebuilding: null, result: ambiguous });
     const started = yield* Deferred.make<void>();
     const resume = yield* Deferred.make<void>();
     world.gate.rebuilt = Deferred.succeed(started, undefined).pipe(
