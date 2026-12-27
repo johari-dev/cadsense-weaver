@@ -4970,6 +4970,49 @@ it.each([
   await shot(`robot-mates-crowded-send-${width}-${height}`);
 });
 
+// An agent can open the studio before its shape exists. Neither the edit nor a late
+// studio shape should unmount the assembly, lose the pick or frame it again.
+it("stays in the assembly when the agent changes a shared size of its parts", async () => {
+  const assembly = robot();
+  const baseModelId = assembly.status.robot!.modelId;
+  await using app = await openRobot({ assembly, shapeStoredAt: null });
+  await app.click("arm p1");
+  app.turn();
+  const { fits } = app.asked;
+  await act(() => noteUserMessage(thread.id, minute(1)));
+  const draft = {
+    ...partOf("4", 302, []),
+    variableChanges: [
+      { elementId: OnshapeElementId.make(id("8")), name: "width", expression: "90 mm" },
+    ],
+  };
+  const rebuild = {
+    rebuilding: null,
+    result: rebuiltHere(302),
+    preview: { _tag: "building", draftRevision: 302, estimateSeconds: 40 } as const,
+  };
+  await act(() => app.cad.set({ draft, draftEditedAt: minute(2), rebuild }));
+  await expect.element(button(/^Back to Bracket/)).toBeVisible();
+  await expect.element(page.getByText(/Exact shape in about/)).toBeVisible();
+  expect(app.asked.models.at(-1)).toBe(baseModelId);
+  await act(() => app.cad.set({ shapeStoredAt: minute(3), draftEditedAt: minute(4) }));
+  await expect.element(button(/^Back to Bracket/)).toBeVisible();
+  const drawing = {
+    baseModelId,
+    draftRevision: 302,
+    modelId: "exact robot",
+    exact: true,
+    partModelId: "exact part",
+    replacements: [{ id: "arm p1", partId: "p1" }],
+  };
+  await act(() => app.cad.set({ rebuild: { ...rebuild, drawing } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  expect(app.asked.lit).toEqual(["arm p1"]);
+  expect(app.asked.fits).toBe(fits);
+  await button(/^Back to Bracket/).click();
+  await onPart();
+});
+
 it("keeps the same selected occurrence as its local and exact drawings arrive", async () => {
   const assembly = robot();
   const baseModelId = assembly.status.robot!.modelId;
