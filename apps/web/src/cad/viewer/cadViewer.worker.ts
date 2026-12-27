@@ -462,7 +462,7 @@ function focused(
 
 function show(input: CadViewerCalls["show"]["input"], call: number) {
   const { modelId, camera: asked, wasInView, animate, margin } = input;
-  const keeps = asked === "current" || asked === "in-view";
+  const keeps = typeof asked === "string";
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
   if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));

@@ -387,19 +387,22 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // The thread's other model hands over its view, even mid-motion. Otherwise the last still says
       // where the user was looking, also when it is of an older model.
       const canHandOver = live !== null && models.has(live.modelId);
-      // The panel frames a robot itself, which arrives in pieces.
+      // The panel frames the robot as its pieces arrive. A draft, like an edited part,
+      // should only move the camera if the previous model fit and the new one does not.
+      const assembling = source._tag === "assembly" && !source.draftModelId;
       const handOver =
-        request.isHeld || source._tag === "assembly" || (source._tag === "local" && source.preview)
+        request.isHeld || (source._tag === "local" && source.preview)
           ? "current"
-          : "in-view";
+          : assembling
+            ? "assembly"
+            : "in-view";
       const lookedFrom = canHandOver ? null : (still?.camera ?? view ?? last?.camera ?? null);
       const from = canHandOver ? handOver : lookedFrom;
       forgetDrawn();
       // A cut belongs to the panel or thread that was here before, and the same model would keep it.
       // Not when that left, or the model would show whole until the page has painted without it.
       if (live === null) viewer.setSection(null);
-      // A robot is framed by its panel, and the same model was left the way it is.
-      const hasChanged = !hasStill && source._tag !== "assembly";
+      const hasChanged = !hasStill && !assembling;
       const wasInView =
         hasChanged &&
         last !== null &&

@@ -131,7 +131,7 @@ function createFakeViewer(
       await frame();
       const model = loaded.get(modelId);
       if (!model) throw new Error("not loaded");
-      camera = (next !== "current" && next !== "in-view" ? next : blank ? null : camera) ?? view(0);
+      camera = (typeof next !== "string" ? next : blank ? null : camera) ?? view(0);
       blank = false;
       shown = modelId;
       color = model.color;
@@ -571,6 +571,34 @@ it.each([
     expect(app.fake.shows.at(-1)).toEqual({ modelId, camera: view(2) });
   },
 );
+
+// A robot that arrived in pieces is the baseline for a taller draft. A later
+// confirmation must not ask for another fit. Eviction must keep the same rule.
+it.each([1, 3])("keeps a growing draft in view with space for %i models", async (count) => {
+  await using app = await setUp({ limit: MODEL_BYTES * count });
+  app.models.set("a", "red");
+  app.open("a", robot, "red");
+  await app.until("live");
+  app.models.set("a", "blue");
+  app.show(robot, "blue");
+  await app.until("live");
+  app.fake.orbit(2);
+  await app.saved();
+  app.models.set("a", "green");
+  app.show({ _tag: "assembly", draftModelId: "green" }, "green");
+  await app.until("live");
+  expect(app.fake.shows.at(-1)).toEqual({
+    modelId: "green",
+    ...(count === 1 ? { camera: view(2), wasInView: true } : { camera: "in-view" }),
+  });
+  app.models.set("a", "black");
+  app.show(robot, "black");
+  await app.until("live");
+  expect(app.fake.shows.at(-1)).toEqual({
+    modelId: "black",
+    camera: count === 1 ? view(2) : "assembly",
+  });
+});
 
 it("shows no newer assembly before the panel has heard of it", async () => {
   await using app = await setUp();

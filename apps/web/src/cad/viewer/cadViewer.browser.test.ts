@@ -2730,6 +2730,20 @@ it("V1 V3 fits a part that has outgrown the view from the same side, and no smal
   expect(await restingCamera(viewer)).toEqual(fitted);
 });
 
+it("fits a draft against the last whole assembly, respecting a close-up of that assembly", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  // The first pieces fit. The full assembly no longer does. The user keeps this close-up.
+  await viewer.show("large", "assembly");
+  await viewer.show("huge", "in-view");
+  expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+  // The smaller robot fits again. A tower that grows out of view follows it.
+  await viewer.show("cubes", "assembly");
+  await viewer.show("large", "in-view");
+  expect((await restingCamera(viewer)).azimuth).toBe(FRONT_CAMERA.azimuth);
+  expect(isInPicture(viewer, pair(0.05))).toBe(true);
+});
+
 it("V2 stays with somebody who has moved closer", async () => {
   using opened = await openPair();
   const { viewer } = opened;

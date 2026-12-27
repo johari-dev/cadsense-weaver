@@ -187,9 +187,10 @@ export const CAMERA_MOVED_BY_USER = "cadcameramovedbyuser";
 /**
  * How another version takes over from the one on screen. "current" keeps the view, whatever its size.
  * "in-view" goes on to fit a version that is not all in view, if the one before was. Versions that were
- * only looked at with "current" do not count as the one before.
+ * only looked at with "current" do not count as the one before. "assembly" keeps the camera while
+ * pieces arrive, but counts the result as the baseline for the next draft.
  */
-export type CadKeptCamera = "current" | "in-view";
+export type CadKeptCamera = "current" | "in-view" | "assembly";
 
 /**
  * One canvas and one GPU context, drawn from a worker. It draws only when something changes.
