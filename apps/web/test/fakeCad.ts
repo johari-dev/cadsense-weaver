@@ -269,6 +269,7 @@ export interface CadWorld {
   /** What this computer makes of each milestone, by its id. One that is not here takes forever. */
   readonly milestoneShapes: Readonly<Record<string, CadLocalResult | CadLocalError>>;
   readonly shapeStoredAt: string | null;
+  readonly shapeModelId?: string;
   readonly partsWithoutShape: number;
   readonly isOlderThanRobot: boolean;
   /** The robot, and what it is made of. A list of an older revision than the status is given out only later. */
@@ -335,6 +336,7 @@ const statusOf = ({
   draftEditedAt,
   syncing,
   shapeStoredAt,
+  shapeModelId,
   partsWithoutShape,
   isOlderThanRobot,
 }: CadWorld): CadLocalCopyStatus => ({
@@ -351,6 +353,7 @@ const statusOf = ({
     workingFilesProblem: draft.workingFilesProblem,
     faceMakersKnown: true,
     shapeStoredAt,
+    ...(shapeModelId && { shapeModelId }),
     partsWithoutShape,
     ...(isOlderThanRobot && { isOlderThanRobot }),
   },
