@@ -971,6 +971,41 @@ it("gives the viewer to the panel opened last and back when that closes", async 
   expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: view(0), wasInView: true });
 });
 
+it.each(["reopening", "another panel"] as const)(
+  "keeps the last view across %s even when its picture is still on the way",
+  async (interruption) => {
+    await using app = await setUp();
+    app.models.set("a", "red").set("b", "blue");
+    app.open("a");
+    await app.until("live");
+    // The old view is available before the user turns the model.
+    expect(await app.tile("a")).toBe("red");
+
+    const { viewer } = app.fake;
+    const capture = viewer.capture;
+    const picture = Promise.withResolvers<void>();
+    vi.spyOn(viewer, "capture").mockImplementationOnce(async () => {
+      const taken = capture();
+      await picture.promise;
+      return taken;
+    });
+    app.fake.orbit(5);
+    const beside = interruption === "another panel" ? app.openBeside("b") : null;
+    if (!beside) app.open("a");
+    // Another thread can draw immediately. This one must not flash the old view.
+    await beside?.until("live");
+    expect(app.seen()).toBeNull();
+    picture.resolve();
+    if (beside) {
+      await app.until("still");
+      expect(app.seen()).toBe("red");
+      beside.close();
+    }
+    await app.until("live");
+    expect(viewer.camera()).toEqual(view(5));
+  },
+);
+
 it("comes back at the last view after another panel had the viewer", async () => {
   await using app = await setUp();
   app.models.set("a", "red").set("b", "blue");
