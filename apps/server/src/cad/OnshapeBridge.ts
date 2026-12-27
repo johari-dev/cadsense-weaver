@@ -133,7 +133,11 @@ const makeFromInput = Effect.fn("OnshapeBridge.makeFromInput")(function* (
     const id = nextId++;
     const unparsed =
       request.route === "read" && request.method === "GET" && request.accept !== undefined;
-    const maxBytes = unparsed ? MAX_UNPARSED_BYTES : MAX_PARSED_BYTES;
+    const maxBytes = !unparsed
+      ? MAX_PARSED_BYTES
+      : request.accept === "image/*"
+        ? 512 * 1024
+        : MAX_UNPARSED_BYTES;
     const line = yield* encodeCommand({ id, call: request, maxBytes }).pipe(
       Effect.catch(() => unavailable({ maybeSent: false }, "The call is not valid.")),
     );

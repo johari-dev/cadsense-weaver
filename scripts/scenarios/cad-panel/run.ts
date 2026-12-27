@@ -2260,13 +2260,43 @@ chapter("The whole robot", async () => {
     await loading().waitFor();
   };
   const arrived = async () => Number(await loading().getAttribute("aria-valuenow"));
-  await step("While an assembly is being read, nothing of it can be seen or used", async (page) => {
+  const thumbnail = () => panel().getByRole("img", { name: "Practice robot", exact: true });
+  const tab = new URL(Onshape.ROBOT_LINK).pathname.replace("/documents/", "/thumbnails/d/");
+  const thumbnailPath = `${tab}/s/300x300`;
+  await step("While the robot loads, only its thumbnail is shown", async (page) => {
     robot.slowDown(700);
     robot.withhold("Cross tube");
     robot.slowEdges(true);
     await openThread("Practice robot");
     await openCadPanel();
-    await open();
+    // A top view of the practice chassis. The next opening has no thumbnail.
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 300;
+      const ctx = canvas.getContext("2d")!;
+      ctx.lineWidth = 16;
+      ctx.strokeStyle = "#6384a3";
+      ctx.strokeRect(45, 32, 210, 236);
+      ctx.fillStyle = "#808890";
+      for (const x of [41, 235]) {
+        for (const y of [46, 128, 210]) ctx.fillRect(x, y, 24, 44);
+      }
+      return canvas.toDataURL().split(",")[1]!;
+    });
+    onshape.site.replies.set(thumbnailPath, (request, response) => {
+      response.writeHead(200, {
+        "content-type": "image/png",
+        "x-api-version": "v17",
+        "set-cookie": onshape.site.cookiesFor(request),
+      });
+      response.end(Buffer.from(png, "base64"));
+    });
+    try {
+      await open();
+      await thumbnail().waitFor();
+    } finally {
+      onshape.site.replies.delete(thumbnailPath);
+    }
     await until("a few of its parts", async () => (await arrived()) >= 4);
     await sees("Opening Practice robot");
     await seesNoModel(page);
@@ -2279,10 +2309,29 @@ chapter("The whole robot", async () => {
     await panel().getByLabel("Onshape link").waitFor();
     const reads = () => onshape.reads.filter((one) => one === "gltf").length;
     const from = reads();
-    await open();
+    // An ordinary refusal is local to the picture. An account limit or firewall block still stops all reads.
+    let refused = false;
+    onshape.site.replies.set(thumbnailPath, (request, response) => {
+      refused = true;
+      onshape.site.json(
+        response,
+        403,
+        { message: "No access" },
+        {
+          "set-cookie": onshape.site.cookiesFor(request),
+        },
+      );
+    });
+    try {
+      await open();
+      await until("a refused thumbnail", () => refused);
+    } finally {
+      onshape.site.replies.delete(thumbnailPath);
+    }
     await until("what was here before", async () => (await arrived()) >= before);
     // Only those that it goes on with. Reading the others again would come before them.
     check("Reads of what was here", Math.max(0, reads() - from - 4), 0);
+    check("Old thumbnail", await thumbnail().count(), 0);
     await seesNoModel(page);
     return [`${before} kinds were here before`];
   });

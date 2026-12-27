@@ -525,6 +525,49 @@ it("P1.1 shows nothing of a robot before all of it is here, and can be cancelled
   await expect.element(waiting).not.toBeInTheDocument();
 });
 
+// A picture can obscure Cancel, disappear before the viewer is ready, or stay for the next assembly.
+it("P1.14 the tab picture stays through browser loading and leaves with the wait", async () => {
+  const first = robot({ isLoading: true, shapes: ["ready", "waiting", "waiting"], robot: null });
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 300;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#6384a3";
+  context.roundRect(20, 95, 260, 110, 18);
+  for (const x of [55, 245]) {
+    context.moveTo(x + 13, 150);
+    context.arc(x, 150, 13, 0, 2 * Math.PI);
+  }
+  context.fill("evenodd");
+  const thumbnail = canvas.toDataURL();
+  await using app = await openRobot({ assembly: { ...first, thumbnail } }, 360);
+  const image = page.getByRole("img", { name: "Practice robot" });
+  await expect.element(image).toBeVisible();
+  await expect.element(image).toHaveAttribute("src", thumbnail);
+  const progress = page.getByRole("progressbar", { name: "Loading parts" });
+  expect(image.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    progress.element().getBoundingClientRect().top,
+  );
+  await expect.element(button("Cancel")).toBeVisible();
+  await expect.element(list).not.toBeInTheDocument();
+  await shot("robot-first-thumbnail");
+  const next = robot({ revision: first.status.revision });
+  await act(() => useLate.setState({ late: next.status.robot!.modelId }));
+  await act(() => app.cad.set({ assembly: next }));
+  await expect.element(button("Cancel")).not.toBeInTheDocument();
+  await expect.element(image).toBeVisible();
+  await act(() => useLate.setState({ late: null }));
+  await expect.element(list).toBeVisible();
+  await expect.element(image).not.toBeInTheDocument();
+
+  const another = robot({ isLoading: true, robot: null });
+  const invalid = "data:image/png;base64,AA==";
+  await act(() => app.cad.set({ assembly: { ...another, thumbnail: invalid } }));
+  await expect.element(button("Cancel")).toBeVisible();
+  const broken = page.getByAltText("Practice robot");
+  await expect.element(broken).toHaveAttribute("src", invalid);
+  await expect.element(broken).not.toBeVisible();
+});
+
 it("P1.1 a robot that was here before opens without that wait", async () => {
   const known = robot();
   useLate.setState({ late: null });
