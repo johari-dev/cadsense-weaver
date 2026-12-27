@@ -18,6 +18,8 @@ export interface BuildRequest extends Omit<DraftToBuild, "references"> {
     readonly path: string | null;
     /** Every place where they differ is wanted, and not only that they do. */
     readonly asksWhere?: true;
+    /** The complete preview of this very draft. Rebuild if the file has gone or changed. */
+    readonly preview?: { readonly path: string; readonly modelId: string };
   } | null;
   /**
    * For a part that this computer does not rebuild as Onshape has it: the features before the draft, and

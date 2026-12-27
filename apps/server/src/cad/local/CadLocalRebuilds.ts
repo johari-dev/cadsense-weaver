@@ -23,6 +23,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -73,7 +74,10 @@ export class CadLocalRebuilds extends Context.Service<
       readonly threadId: ThreadId;
       /** What the draft was made from when it was sent. */
       readonly base: CadModelBase;
-      readonly draft: Pick<CadDraft, "workingFeatures" | "variableChanges" | "operations">;
+      readonly draft: Pick<
+        CadDraft,
+        "revision" | "workingFeatures" | "variableChanges" | "operations"
+      >;
       /** Main had moved on from `base` by then, though with the same features in this Part Studio. */
       readonly isOnNewerMain: boolean;
       /** Onshape's shape of it. `partIds` are all that it lists, also those it may not have drawn. */
@@ -134,7 +138,11 @@ interface Rebuilding {
   readonly state: SubscriptionRef.SubscriptionRef<CadLocalRebuild>;
   base: Base | null;
   /** The last rebuild, which may be done. */
-  running: Fiber.Fiber<void> | null;
+  running: {
+    readonly base: Base;
+    readonly madeOf: string;
+    readonly fiber: Fiber.Fiber<CadLocalResult | null>;
+  } | null;
 }
 
 const EMPTY: CadLocalRebuild = { rebuilding: null, result: null };
@@ -279,6 +287,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
 
   /** Two that ask at once, such as the panel and an agent, start one rebuild. */
   const starting = yield* KeyedLock.make<ThreadId>();
+  const judging = yield* KeyedLock.make<Base>();
   const buildingMilestone = yield* KeyedLock.make<ThreadId>();
   const threads = new Map<ThreadId, Rebuilding>();
   const entryOf = Effect.fnUntraced(function* (threadId: ThreadId) {
@@ -328,19 +337,18 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   });
 
   /** Settles, once for each base, whether this computer builds it as Onshape does. */
-  const judgeBase = Effect.fnUntraced(function* (
-    threadId: ThreadId,
-    modelPath: string,
-    base: Base,
-  ) {
-    const { features, onshape } = base.request;
-    yield* fs.makeDirectory(folder, { recursive: true });
-    if (features.length === 0) {
-      // Nothing is built from no features, here as in Onshape. A part started here begins like this.
-      base.comparison = { result: onshape?.path === null ? "same" : "not-compared" };
-    }
-    if (base.comparison === null && !base.isInVain) yield* compareBase(threadId, modelPath, base);
-  });
+  const judgeBase = Effect.fnUntraced(
+    function* (threadId: ThreadId, modelPath: string, base: Base) {
+      const { features, onshape } = base.request;
+      yield* fs.makeDirectory(folder, { recursive: true });
+      if (features.length === 0) {
+        // Nothing is built from no features, here as in Onshape. A part started here begins like this.
+        base.comparison = { result: onshape?.path === null ? "same" : "not-compared" };
+      }
+      if (base.comparison === null && !base.isInVain) yield* compareBase(threadId, modelPath, base);
+    },
+    (effect, _threadId, _modelPath, base) => judging.withLock(base, effect),
+  );
 
   /** What to build of a draft, for a part whose base is known. */
   const toBuild = (
@@ -629,6 +637,21 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         } satisfies Base);
   });
 
+  // The base object already identifies the original features, shape and sketch text. The
+  // revision alone can repeat after a new import. Keep no second copy of a large feature list.
+  const previewKey = (draft: CadDraft) =>
+    NodeCrypto.createHash("sha256")
+      .update(
+        encodeParts([
+          draft.manifest?.source,
+          draft.revision,
+          draft.workingFeatures,
+          insertedVariables(draft),
+          [...changedIds(draft)],
+        ]),
+      )
+      .digest("hex");
+
   /** Takes `draft` in hand instead of an older one. Does nothing if that is done or under way. */
   const take = Effect.fn("CadLocalRebuilds.take")(function* (
     threadId: ThreadId,
@@ -643,7 +666,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const { rebuilding } = yield* SubscriptionRef.get(entry.state);
     if (isSameBase && rebuilding === revision) return;
     // Before anything is changed for the new one, or the older could still have the last word.
-    if (entry.running !== null) yield* Fiber.interrupt(entry.running);
+    if (entry.running !== null) yield* Fiber.interrupt(entry.running.fiber);
     const last = (yield* SubscriptionRef.get(entry.state)).result;
     // Its shape goes when Onshape's is replaced or dropped, and then the rest is of another part.
     const hasFile = Boolean(last?.modelId ?? last?.partly);
@@ -658,7 +681,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     });
     const source = { _tag: "local", draftRevision: revision } as const;
     const work = rebuildAs(threadId, source, entry.modelPath, base, draft).pipe(
-      Effect.flatMap((built) => {
+      Effect.tap((built) => {
         if (built.modelId && draft.manifest && base.comparison?.result === "same") {
           const key = proofOf(threadId, draft, base.request);
           trusted.delete(key);
@@ -674,12 +697,17 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             Effect.andThen(
               SubscriptionRef.update(entry.state, (state) => ({ ...state, rebuilding: null })),
             ),
+            Effect.as(null),
           ),
       ),
       // Only interruption is left, but its type still names the errors handled above.
       Effect.orDie,
     );
-    entry.running = yield* Effect.forkIn(Effect.interruptible(work), scope);
+    entry.running = {
+      base,
+      madeOf: previewKey(draft),
+      fiber: yield* Effect.forkIn(Effect.interruptible(work), scope),
+    };
   }, Effect.uninterruptible);
 
   /** Starts on the draft as it is now, and says which one that is. */
@@ -841,6 +869,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const modelPath = `${entry.modelPath}.sent`;
       const shape = yield* models.shapesOf(threadId, source);
       let from: BaseRequest;
+      let preview: CadLocalResult | null = null;
       if (now !== selected) {
         from = yield* baseRequest(threadId, draft, shape, true);
         if (!trusted.has(proofOf(threadId, draft, from))) return notCompared("not-built-here");
@@ -849,13 +878,31 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         yield* judgeBase(threadId, modelPath, base);
         if (base.comparison?.result !== "same") return notCompared("not-built-here");
         from = base.request;
+        // Only the selected tab has a live preview. Join it after the base check passes.
+        // If a later edit interrupts the preview, rebuild the sent draft.
+        const { running } = entry;
+        if (running?.base === base && running.madeOf === previewKey(draft)) {
+          const finished = yield* Fiber.await(running.fiber);
+          if (Exit.isSuccess(finished)) preview = finished.value;
+        }
       }
       const { threadId: _, ...request } = toBuild(threadId, modelPath, from, draft);
       const built = yield* builder.build({
         ...request,
         draft: threadId,
         looks: [],
-        onshape: { path: onshapePath, asksWhere: true },
+        onshape: {
+          path: onshapePath,
+          asksWhere: true,
+          ...(preview?.modelId &&
+            !preview.stop &&
+            !preview.partly && {
+              preview: {
+                path: cadModelPath(path, stateDir, preview.modelId),
+                modelId: preview.modelId,
+              },
+            }),
+        },
       });
       if (built.type === "ended")
         return notCompared(built.reason === "out-of-time" ? "out-of-time" : "not-built-here");
