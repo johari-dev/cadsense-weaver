@@ -332,7 +332,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
     }
     /** Not of changes that a sync has discarded, whose result can stay until the next one is done. */
-    const isOfDraft = (made: CadLocalResult | null | undefined) =>
+    const isOfDraft = (made: Pick<CadLocalResult, "draftRevision"> | null | undefined) =>
       made != null && (historySince === null || made.draftRevision >= historySince);
     const answer = rebuildQuery.data;
     const expired =
@@ -378,7 +378,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const canStay = {
       synced: true,
       // Also once the last change was taken back, or while the next rebuild has nothing yet after a sync.
-      local: isOfDraft(held?.result),
+      local: isOfDraft(held?.source._tag === "local" ? (held.source.preview ?? held.result) : null),
       batch: hasBranch,
       // Nothing on it is in use for longer than a click, because there is nothing to edit.
       milestone: false,

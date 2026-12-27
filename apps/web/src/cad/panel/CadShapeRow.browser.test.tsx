@@ -518,6 +518,28 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
   await expect.poll(app.cad.previewSubscriptions, SLOW).toBe(0);
 });
 
+it("holds a measurement started on an exact picture while the original is rebuilding", async () => {
+  const preview = {
+    _tag: "ready",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "checked",
+    featureIds: {},
+  } as const;
+  await using app = await openPanel({ draft, rebuild: { rebuilding: 3, result: null, preview } });
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await button("Measure").click();
+  await app.clickModel();
+  const measured = page.getByRole("status").filter({ hasText: /^(Area|Length)/ });
+  await expect.element(measured, SLOW).toBeInTheDocument();
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4)) }));
+  await expect.element(page.getByText("Without your latest changes").first()).toBeVisible();
+  expect(app.model()).toBe("batch");
+  await expect.element(measured).toBeInTheDocument();
+  await button("Measure").click();
+  await expect.poll(app.model, SLOW).toBe("local");
+});
+
 it("keeps a measurement and labels the local drawing until the exact download finishes", async () => {
   const result = rebuiltHere(3, "bolts");
   const build = { result, rebuilding: null };
