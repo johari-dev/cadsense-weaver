@@ -885,6 +885,22 @@ const make = Effect.gen(function* () {
       }
       yield* requireRevision(copy, input.keep?.revision ?? discardRevision);
       if (input.keep && copy.hasRefusedEdits) return yield* refuse("draft-changed");
+      // A parked tab still uses its pinned table. Do not publish a new shape or offer to
+      // discard the document when an edited row cannot be shared across the two versions.
+      if (input.keep && copy.document) {
+        for (const other of copy.document.others) {
+          const shared = other.variableStudios.filter(
+            ({ elementId }) =>
+              other.variableChanges.some((row) => row.elementId === elementId) &&
+              variableStudios.some((table) => table.elementId === elementId),
+          );
+          if (
+            !hasSameTables(variableStudios, shared) ||
+            !hasSameTables(copy.variableStudios, shared)
+          )
+            return yield* refuse("shared-table-changed");
+        }
+      }
       if (discardRevision !== undefined && hasEdits(copy)) return startOver;
       // Only another tab changed, so the edits still fit, and so do the versions to undo or redo to.
       // The base stays the one they were made on, apart from ids it was missing.
