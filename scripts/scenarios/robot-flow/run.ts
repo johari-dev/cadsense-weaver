@@ -86,12 +86,14 @@ const site = await start({
 });
 try {
   const { robot } = site;
-  const app = await launch({
-    home,
-    onshapePort: port,
-    gpu: false,
-    log: NodePath.join(out, "app.log"),
-  });
+  const open = () =>
+    launch({
+      home,
+      onshapePort: port,
+      gpu: false,
+      log: NodePath.join(out, "app.log"),
+    });
+  let app = await open();
   try {
     const { page } = app;
     page.setDefaultTimeout(30_000);
@@ -112,6 +114,14 @@ try {
     try {
       problems = await playRobot({
         page,
+        restart: async () => {
+          await app.quit();
+          app = await open();
+          return app.page;
+        },
+        other: { name: "station0", expression: "12 mm" },
+        question: "What lift height did I send?",
+        answer: "The lift height is 1500 mm.",
         link: ROBOT_LINK,
         part: lift.part,
         tops: [
