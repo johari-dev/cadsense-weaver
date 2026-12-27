@@ -2443,6 +2443,12 @@ const loadPracticeRobot = async (parts: Locator, loading: Locator) => {
 };
 
 chapter("The whole robot", async () => {
+  // A CSS translation can add a fractional pixel to the bounding box without resizing the canvas.
+  const canvasWidth = () =>
+    panel()
+      .locator("canvas")
+      .first()
+      .evaluate((canvas) => canvas.clientWidth);
   let original = { x: 0, width: 0 };
   // The red bumper stays below the card. Its vertical extent detects a refit even
   // if the canvas keeps its width or the drawing slides to uncover the pick.
@@ -2488,7 +2494,7 @@ chapter("The whole robot", async () => {
     await seesLiveModel(page);
     check("No panel before picking a part", await parts().count(), 0);
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
-    original = canvas;
+    original = { x: canvas.x, width: await canvasWidth() };
     fitted = await bumperHeight(page);
     const y = Math.round(canvas.y + canvas.height * 0.3);
     const edge = await pixels(page, {
@@ -2515,9 +2521,8 @@ chapter("The whole robot", async () => {
     await button("Arm plate <2>. In Arm.").waitFor();
     await running.page.mouse.move(300, 200);
     await running.page.waitForTimeout(300);
-    const picked = (await panel().locator("canvas").first().boundingBox())!;
     return [
-      check("Picking the right arm keeps the canvas width", picked.width, original.width),
+      check("Picking the right arm keeps the canvas width", await canvasWidth(), original.width),
       check(
         "The bumper stays at its original scale",
         Math.abs((await bumperHeight(running.page)) - fitted) <= 2,
@@ -2557,13 +2562,12 @@ chapter("The whole robot", async () => {
     await sizes().getByLabel("#width Value").waitFor();
     await seesRobotSource();
     await seesLiveModel(page);
-    const canvas = (await panel().locator("canvas").first().boundingBox())!;
     await sizes().getByText("Bracket width").waitFor();
     await page.mouse.move(300, 200);
     await page.waitForTimeout(300);
     return [
       check("The sizes replace the parts list", await parts().count(), 0),
-      check("The model stays at full scale", canvas.width, original.width),
+      check("The model stays at full scale", await canvasWidth(), original.width),
     ];
   });
   await step("The bracket opens from the robot", async () => {
