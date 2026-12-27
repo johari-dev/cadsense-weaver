@@ -37,6 +37,7 @@ import {
   isDeleteFeature,
   isListRead,
   isMerge,
+  isTableWrite,
   isUpdate,
   valueOf,
   withParameter,
@@ -3226,6 +3227,69 @@ chapter("One click into main", async () => {
       ),
     ];
   });
+});
+
+chapter("An exact draft before Send", async () => {
+  const { shared } = onshape;
+  const { fake } = shared;
+  const from = fake.calls.length;
+  const calls = () => fake.calls.slice(from);
+  let original = 0;
+  const release = Promise.withResolvers<void>();
+  try {
+    await step("Open a bracket with a custom base driven by a shared width", async (page) => {
+      fake.edit(fake.mainId, "makes the base with a custom feature", (features) =>
+        features.map((feature) =>
+          feature.name === "Base" ? { ...feature, featureType: "customBase" } : feature,
+        ),
+      );
+      shared.editWidth("80 mm");
+      await openThread("Preview a shared size");
+      await openCadPanel();
+      await panel().getByLabel("Onshape link").fill(Onshape.SHARED_LINK);
+      await button("Open").click();
+      await button("14 features").waitFor();
+      original = await widthOnScreen(page);
+    });
+    await step("A chat edit waits on the preview branch and leaves main alone", async () => {
+      fake.interfere({ on: isTableWrite, before: Effect.promise(() => release.promise) });
+      await draftSize("plate_width", "60 mm");
+      await sees(/Exact shape is coming|Exact shape in about/);
+      await until("the preview branch", () => fake.branches().length === 1);
+      return [
+        check("Main's width", shared.width(), 80),
+        check("Merges", calls().filter(isMerge).length, 0),
+      ];
+    });
+    await step("The actual drawing gets narrower without sending", async (page) => {
+      release.resolve();
+      await panel()
+        .getByRole("button", { name: "Now, from Onshape", pressed: true })
+        .waitFor({ timeout: 60_000 });
+      const narrower = await widthOnScreen(page);
+      return [
+        `Width as a share of the view's height: ${original}% before, ${narrower}% after`,
+        check("The bracket got narrower", narrower < original - 2, true),
+        check("Main's width", shared.width(), 80),
+        check("Merges", calls().filter(isMerge).length, 0),
+        check("Branch tiles", await button("Branch, from Onshape").count(), 0),
+      ];
+    });
+    await step("One click uses that very check and removes the branch", async () => {
+      await sendAndMerge();
+      await card("In Onshape's main").waitFor({ timeout: 60_000 });
+      await until("the branch to be deleted", () => fake.branches().length === 0);
+      return [
+        check("Main's width", shared.width(), 60),
+        check("Branches created", calls().filter(isCreateBranch).length, 1),
+        check("Table writes", calls().filter(isTableWrite).length, 1),
+        check("Merges", calls().filter(isMerge).length, 1),
+      ];
+    });
+  } finally {
+    release.resolve();
+    fake.clearInterference();
+  }
 });
 
 /** What the first chapter leaves behind for the others. */
