@@ -16501,6 +16501,8 @@ for (const [stage, on] of [
 ] as const) {
   for (const outcome of [
     "later edit",
+    "invalid edit",
+    "stale version",
     "stop",
     "failed preview",
     "different draft",
@@ -16532,6 +16534,12 @@ for (const [stage, on] of [
         const sent = yield* world.sendAll.pipe(Effect.timeout("2 seconds"));
         assert.strictEqual((yield* world.read)?.batchId, sent.batchId);
         if (outcome === "stop") yield* world.stopSend;
+        if (outcome === "invalid edit") world.breakWorkingFile();
+        if (outcome === "stale version")
+          onshape.interfere({
+            on: onBranch(world, isVersionRead),
+            answer: { status: 200, body: { microversion: onshape.main().microversion } },
+          });
         if (outcome === "later edit" || outcome === "failed preview") change();
         if (outcome === "changed main")
           onshape.editTable(onshape.mainId, SIZES, (rows) =>
@@ -16554,7 +16562,7 @@ for (const [stage, on] of [
         yield* Fiber.interrupt(preview);
         const writes = onshape.calls.filter(isTableWrite);
         assert.strictEqual(new Set(writes.map(({ path }) => path)).size, writes.length);
-        const merged = ["later edit", "different draft", "failed preview"].includes(outcome);
+        const merged = !["stop", "changed main", "wrong row"].includes(outcome);
         assert.lengthOf(onshape.calls.filter(isMerge), merged ? 1 : 0, describeState(state));
         if (merged) {
           assert.strictEqual(state._tag, "merged", describeState(state));
@@ -16574,6 +16582,8 @@ for (const [stage, on] of [
             assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), 1);
           }
         }
+        if (outcome === "changed main")
+          assert.strictEqual(state._tag, "conflicted", describeState(state));
         if (outcome === "wrong row") assert.strictEqual(stopReason(state), "unexpected-result");
       }),
     );

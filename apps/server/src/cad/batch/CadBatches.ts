@@ -4977,6 +4977,7 @@ const make = Effect.gen(function* () {
         yield* retirePreview(old).pipe(Effect.catch(() => movePreview(old, "pending")));
       if ((yield* mirror.readDraft({ threadId })).revision !== current.revision) return null;
     }
+    const { source } = current.manifest;
     // Send publishes under actions. Make the last look and registration one
     // decision with it, then release actions before saving or going to Onshape.
     const drawing = yield* actions.withLock(
@@ -4985,7 +4986,7 @@ const make = Effect.gen(function* () {
         const sent = yield* SubscriptionRef.get(yield* open(threadId));
         if (
           sent &&
-          isFrom(sent, part.batch.plan.source) &&
+          isFrom(sent, source) &&
           sent.batch.plan.draftRevision === current.revision &&
           sent.batch.state._tag !== "discarded"
         )
@@ -5187,16 +5188,21 @@ const make = Effect.gen(function* () {
     }
     const version = (id: OnshapeWorkspaceId) =>
       job.onshape.microversion(id).pipe(Effect.orElseSucceed(() => null));
-    const branch = yield* version(branchWorkspaceId);
+    const branch = drawing
+      ? yield* readVersion(job, branchWorkspaceId).pipe(Effect.orElseSucceed(() => null))
+      : yield* version(branchWorkspaceId);
     if (branch && branch !== shown.microversionId) return "branch-changed" as const;
     if (!branch || (yield* version(job.mainId)) !== batch.checkedAgainst) return null;
-    const tabs = yield* mirror.readDocument({ threadId });
-    // The preview already matched the frozen click. Later edits and picks are for the next send.
-    if (
-      !matchesSend(next, [partOf(next), ...(next.siblings ?? [])], tabs) ||
-      tabs.some((tab) => tab.revision < plan.draftRevision || tab.workingFilesProblem !== null)
-    )
-      return yield* requestError("draft-changed");
+    // A joined Send has already accepted and saved the click. Later changes
+    // to working files cannot replace that click or interrupt its checks.
+    if (!drawing) {
+      const tabs = yield* mirror.readDocument({ threadId });
+      if (
+        !matchesSend(next, [partOf(next), ...(next.siblings ?? [])], tabs) ||
+        tabs.some((tab) => tab.revision < plan.draftRevision || tab.workingFilesProblem !== null)
+      )
+        return yield* requestError("draft-changed");
+    }
     if (isTakenBack(next)) return null;
     const kept = yield* models.keepPreview({ threadId, batchId, modelId: shown.modelId }).pipe(
       Effect.catchCauseIf(
