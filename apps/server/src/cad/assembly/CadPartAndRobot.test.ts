@@ -218,13 +218,24 @@ const passTime = <A, E>(work: Effect.Effect<A, E>) =>
 const makeWorld = Effect.gen(function* () {
   const { onshape, bridge } = makeOnshape();
   /** What comes between a look at the part and what is done about it. */
-  const hooks = { afterLook: (): Effect.Effect<void> => Effect.void };
+  const hooks = {
+    afterLook: (): Effect.Effect<void> => Effect.void,
+    prepare: (_tab: string): Effect.Effect<void> => Effect.void,
+  };
   const context = yield* Layer.build(
     CadPlacedSends.layer.pipe(
       Layer.provide(CadPlacedDrawing.layer),
       Layer.provide(CadPlacedParts.layer),
       Layer.provideMerge(
         CadPartAndRobot.layer.pipe(
+          Layer.provide(
+            Layer.effect(CadLocalRebuilds.CadLocalRebuilds)(
+              Effect.map(CadLocalRebuilds.CadLocalRebuilds, (real) => ({
+                ...real,
+                preparePart: ({ source }) => hooks.prepare(source.elementId),
+              })),
+            ),
+          ),
           Layer.provide(
             Layer.effect(CadMirror.CadMirror)(
               Effect.map(CadMirror.CadMirror, (real) => ({
@@ -1354,6 +1365,91 @@ const SEEN = {
 const pick = (world: World, tab: string, draft: number | null) =>
   world.together.openPart({ threadId, url: linkTo(tab), onlyOver: { draft, placing: SEEN } });
 
+// Opening must not wait for a build, prepare two tabs at once, or install a draft.
+// A pick must cut short a different tab, join the same read, and recover from a failed one.
+scenario(
+  "opening alone prepares the assembly in order and a pick reuses the pinned list",
+  (world) =>
+    Effect.gen(function* () {
+      const started: string[] = [];
+      const first = yield* Deferred.make<void>();
+      const next = yield* Deferred.make<void>();
+      const both = yield* Deferred.make<void>();
+      world.hooks.prepare = (tab) =>
+        Effect.gen(function* () {
+          started.push(tab);
+          if (tab === PLATE) {
+            yield* Deferred.succeed(first, undefined);
+            yield* Deferred.await(next);
+          } else yield* Deferred.succeed(both, undefined);
+        });
+      yield* world.openRobot;
+      yield* Deferred.await(first);
+      assert.isNull(yield* world.status);
+      assert.deepEqual(started, [PLATE]);
+      yield* Deferred.succeed(next, undefined);
+      yield* Deferred.await(both);
+      assert.deepEqual(started, [PLATE, ARM]);
+      yield* pick(world, PLATE, null);
+      assert.deepEqual(yield* world.heel, OLD);
+      assert.lengthOf(
+        world.askedOf(PLATE).filter((read) => read === "features"),
+        1,
+      );
+    }),
+);
+
+scenario("a requested tab interrupts preparation of another before its turn", (world) =>
+  Effect.gen(function* () {
+    const first = yield* Deferred.make<void>();
+    const picked = yield* Deferred.make<void>();
+    const events: string[] = [];
+    world.hooks.prepare = (tab) =>
+      Effect.gen(function* () {
+        events.push(tab);
+        if (tab === PLATE) {
+          yield* Deferred.succeed(first, undefined);
+          yield* Effect.never.pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                events.push("stopped");
+              }),
+            ),
+          );
+        } else yield* Deferred.succeed(picked, undefined);
+      });
+    yield* world.openRobot;
+    yield* Deferred.await(first);
+    yield* pick(world, ARM, null);
+    yield* Deferred.await(picked);
+    assert.deepEqual(events, [PLATE, "stopped", ARM]);
+    assert.lengthOf(
+      world.askedOf(ARM).filter((read) => read === "features"),
+      1,
+    );
+  }),
+);
+
+scenario("a failed early feature read leaves the pick free to try again", (world) =>
+  Effect.gen(function* () {
+    const failed = yield* Deferred.make<void>();
+    world.onshape.fails = (path) =>
+      path.endsWith(`/e/${PLATE}/features`)
+        ? new OnshapeUnavailableError({ maybeSent: true })
+        : null;
+    world.hooks.prepare = () => Effect.asVoid(Deferred.succeed(failed, undefined));
+    yield* world.openRobot;
+    yield* Deferred.await(failed);
+    world.onshape.fails = () => null;
+    yield* pick(world, PLATE, null);
+    assert.deepEqual(yield* world.heel, OLD);
+    assert.lengthOf(
+      world.askedOf(PLATE).filter((read) => read === "features"),
+      2,
+    );
+  }),
+);
+
 scenario(
   "a pick joins the variables already being read, while the features come separately",
   (world) =>
@@ -1495,18 +1591,14 @@ scenario(
     Effect.gen(function* () {
       const { onshape } = world;
       yield* world.openRobot;
-      const features = yield* Deferred.make<void>();
+      // Main moves after the version at the click, before the variables are confirmed.
       let checks = 0;
       onshape.before = (path) =>
-        path.endsWith("/currentmicroversion") && ++checks === 2
-          ? Deferred.await(features)
-          : Effect.void;
-      onshape.after = (path) =>
-        Effect.gen(function* () {
-          if (!path.endsWith(`/e/${PLATE}/features`) || checks > 2) return;
-          onshape.heels[PLATE] = 88;
-          onshape.save(PLATE);
-          yield* Deferred.succeed(features, undefined);
+        Effect.sync(() => {
+          if (path.endsWith("/currentmicroversion") && ++checks === 2) {
+            onshape.heels[PLATE] = 88;
+            onshape.save(PLATE);
+          }
         });
       yield* pick(world, PLATE, null);
       assert.deepEqual(yield* world.heel, NEW);

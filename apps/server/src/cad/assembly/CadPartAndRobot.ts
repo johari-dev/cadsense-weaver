@@ -12,6 +12,7 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -19,6 +20,8 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
+import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
+import { parseTabUrl, type PartStudio } from "../mirror/PartStudioReads.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import type { OnlyInPlaceOf } from "../mirror/CadMirror.ts";
 import { sameJson } from "../mirror/featureList.ts";
@@ -105,6 +108,7 @@ const make = Effect.gen(function* () {
   const mirror = yield* CadMirror.CadMirror;
   const assemblies = yield* CadAssemblies.CadAssemblies;
   const scope = yield* Effect.scope;
+  const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
 
   /**
    * Which of the two shows an older state of the open part, null when neither does, from what is on this
@@ -332,24 +336,81 @@ const make = Effect.gen(function* () {
         return Effect.fail(now.stoppedBy ?? new CadRequestError({ reason: "no-model" }));
       }),
     );
+  const priority = new Map<ThreadId, (tab: PartStudio) => Effect.Effect<void>>();
   /** Only on opening, never on a sync. Start with the tabs with the most distinct pieces. */
   const preparePicks = Effect.fnUntraced(function* (threadId: ThreadId, revision: number) {
     const { assembly, revision: now } = yield* assemblies.read({ threadId });
     if (revision !== now) return;
     const { ref, sources } = assembly;
-    const tabs = new Set<OnshapeElementId>();
+    const tabs = new Map<OnshapeElementId, number>();
     for (const index of CadAssemblies.orderOf(assembly)) {
       const source = sources[index]!;
       if (
         source.versionId !== null ||
         source.documentId !== ref.documentId ||
-        source.microversionId !== ref.microversionId
+        source.microversionId !== ref.microversionId ||
+        source.configuration !== "default"
       )
         continue;
-      tabs.add(source.elementId);
+      tabs.set(source.elementId, index);
       if (tabs.size === 3) break;
     }
-    yield* mirror.preparePicks(Array.from(tabs, (elementId) => ({ ...ref, elementId })));
+    if (!tabs.size) return;
+    const queue = [...tabs.keys()].map((elementId) => ({ ...ref, elementId }));
+    const read = yield* mirror.preparePicks(queue);
+    const status = assemblies.status({ threadId });
+    const replaced = status.pipe(
+      Stream.filter((now) => now?.revision !== revision),
+      Stream.runHead,
+    );
+    const work = Effect.gen(function* () {
+      let picked = false;
+      while (queue.length) {
+        const source = queue.shift()!;
+        const index = tabs.get(source.elementId)!;
+        const cancel = yield* Deferred.make<void>();
+        // Once a tab is wanted, leave the worker to it. Let its own comparison finish.
+        const choose = (tab: PartStudio) => {
+          const wanted =
+            tab.documentId === ref.documentId && tab.workspaceId === ref.workspaceId
+              ? tab.elementId
+              : null;
+          picked = true;
+          const next = queue.find((one) => one.elementId === wanted);
+          queue.length = 0;
+          if (wanted === source.elementId) return Effect.void;
+          if (next) queue.push(next);
+          return Effect.asVoid(Deferred.succeed(cancel, undefined));
+        };
+        priority.set(threadId, choose);
+        const shape = status.pipe(
+          Stream.filter(
+            (now) =>
+              now?.revision !== revision || !now.isLoading || now.shapes[index] !== "waiting",
+          ),
+          Stream.runHead,
+          Effect.flatMap((ready) => {
+            const now = Option.getOrNull(ready);
+            return now?.revision === revision && now.shapes[index] === "ready"
+              ? assemblies.shapeOf({ threadId, source: sources[index]! })
+              : Effect.succeed(null);
+          }),
+        );
+        const prepare = Effect.gen(function* () {
+          const [inputs, modelId] = yield* Effect.all([read(source), shape], { concurrency: 2 });
+          if (modelId !== null)
+            yield* rebuilds.preparePart({ ...inputs, threadId, modelId, isPicked: () => picked });
+        });
+        yield* Effect.raceFirst(prepare.pipe(Effect.ignore), Deferred.await(cancel)).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (priority.get(threadId) === choose) priority.delete(threadId);
+            }),
+          ),
+        );
+      }
+    });
+    yield* Effect.raceFirst(work, replaced);
   });
 
   const openRobot = (input: CadOpenAssemblyInput): Effect.Effect<void, CadError> =>
@@ -393,13 +454,17 @@ const make = Effect.gen(function* () {
     during: OnlyInPlaceOf["during"] = (replace) => replace,
     expectedMicroversionId?: OnlyInPlaceOf["expectedMicroversionId"],
   ) {
-    const read = ({ onlyOver, ...input }: CadImportInput) =>
-      Effect.asVoid(
+    const read = Effect.fnUntraced(function* ({ onlyOver, ...input }: CadImportInput) {
+      const tab = parseTabUrl(input.url);
+      const choose = priority.get(input.threadId);
+      if (choose && Option.isSome(tab)) yield* choose(tab.value);
+      yield* Effect.asVoid(
         mirror.importPartStudio(
           input,
           onlyOver && { revision: onlyOver.draft, during, expectedMicroversionId, picked: true },
         ),
       );
+    });
     yield* unlessTaken(andThenRefresh(read))(input);
   });
   /** The last `followMerge` of each thread. */

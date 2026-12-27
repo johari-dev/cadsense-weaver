@@ -10,6 +10,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
+import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuildRequest } from "./workerMessages.ts";
 
@@ -153,7 +154,26 @@ it.live("uses the prepared original after the worker exits, only for the same in
         features: bracket.features.slice(0, -1),
         variables: [{ name: "added", value: "0.01 meter" }],
       };
-      const warm = yield* builder.build({ ...request, prepareOnly: true });
+      // The assembly has no face makers, and sketch text has a temporary path. Only
+      // the selected part has the makers. Its comparison must survive both differences.
+      const from = readShapeFile(yield* fs.readFile(modelPath));
+      const assembly = modelPath + ".assembly";
+      const file = (withMakers: boolean) =>
+        joinParts(
+          from.header.parts.map((part) => ({
+            from,
+            part: withMakers ? part : { ...part, faceFeatureIds: part.faceIds.map(() => []) },
+          })),
+        )!;
+      yield* fs.writeFile(modelPath, file(true));
+      yield* fs.writeFile(assembly, file(false));
+      const path = modelPath + ".sketch";
+      yield* fs.writeFileString(path, "[]");
+      const warm = yield* builder.build({
+        ...request,
+        prepareOnly: true,
+        original: { ...original, onshapePath: assembly, sketchText: { path, keys: [] } },
+      });
       if (warm.type !== "built") return assert.fail(warm.reason);
       assert.isNull(warm.modelId);
       assert.isFalse(yield* fs.exists(request.modelPath));

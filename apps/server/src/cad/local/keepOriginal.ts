@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeV8 from "node:v8";
 
+import { readShapeFile } from "../models/joinParts.ts";
 import type { JudgedOriginal, Original } from "./buildDraft.ts";
 import type { BuildRequest } from "./workerMessages.ts";
 
@@ -39,10 +40,23 @@ const write = (path: string, key: string, judged: JudgedOriginal) => {
 export const keepOriginal = (prepare: (draft: string, original: Original) => JudgedOriginal) => {
   let last: { key: string; judged: JudgedOriginal } | undefined;
   return (draft: string, original: Original, cache: BuildRequest["cache"]) => {
-    const { onshape, ...inputs } = original;
+    // The assembly has the same geometry without face makers. knownParts only pairs
+    // geometry and part ids. partByPart always uses the newly synced makers for trust.
+    const { features, variables, mayFail, references, onshape } = original;
+    const { header, data } = readShapeFile(onshape);
+    const parts = header.parts.map(({ faceFeatureIds: _, ...part }) => part);
     const key = NodeCrypto.createHash("sha256")
-      .update(JSON.stringify([cache?.engineId, inputs]))
-      .update(onshape)
+      .update(
+        JSON.stringify([
+          cache?.engineId,
+          features,
+          variables,
+          mayFail,
+          references,
+          { ...header, parts },
+        ]),
+      )
+      .update(data)
       .digest("hex");
     const saved = last?.key === key ? last.judged : cache && read(cache.path, key);
     const judged = saved ?? prepare(draft, original);

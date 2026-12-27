@@ -57,6 +57,14 @@ import type { BuildRequest, Comparison } from "./workerMessages.ts";
 export class CadLocalRebuilds extends Context.Service<
   CadLocalRebuilds,
   {
+    /** Prepare a comparison only, without opening a draft or publishing a result. */
+    readonly preparePart: (
+      input: CadMirror.PickInputs &
+        CadThreadInput & {
+          readonly modelId: string;
+          readonly isPicked: () => boolean;
+        },
+    ) => Effect.Effect<void>;
     /**
      * The current state, then every change. Rebuilds the draft after each edit while anyone listens.
      * Stays open without a local copy, or with one that cannot be read.
@@ -415,6 +423,67 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     };
   });
 
+  const cacheFor = Effect.fnUntraced(function* (source: CadPartStudioRef | null) {
+    // Keep the last version per Part Studio outside the temporary model folder.
+    const part = NodeCrypto.createHash("sha256")
+      .update(encodeParts([source?.documentId, source?.workspaceId, source?.elementId]))
+      .digest("hex");
+    return { path: path.join(stateDir, "cad", "originals", part), engineId: yield* engineId };
+  });
+
+  const allowedFailures = (
+    features: Features,
+    statuses: CadMirror.PickInputs["featureStatuses"] | undefined,
+  ) => features.map(({ featureId }) => featureId).filter((id) => statuses?.[id] === "ERROR");
+
+  const preparePart: CadLocalRebuilds["Service"]["preparePart"] = Effect.fn(
+    "CadLocalRebuilds.preparePart",
+  )(
+    function* ({
+      threadId,
+      source,
+      features,
+      featureStatuses,
+      variableTables,
+      text,
+      modelId,
+      isPicked,
+    }) {
+      if (!features.length) return;
+      let sketchText: BuildRequest["sketchText"] = null;
+      if (text !== null) {
+        yield* fs.makeDirectory(folder, { recursive: true });
+        const file = yield* fs.makeTempFileScoped({ directory: folder });
+        yield* fs.writeFile(file, text);
+        sketchText = { path: file, keys: [...wordlessReferences(features).keys()] };
+      }
+      const original = {
+        features,
+        variables: insertedVariables({ variableTables, variableStudios: [], variableChanges: [] }),
+        mayFail: allowedFailures(features, featureStatuses),
+        sketchText,
+        onshapePath: cadModelPath(path, stateDir, modelId),
+      };
+      yield* builder.prepare(
+        {
+          draft: threadId,
+          original,
+          cache: yield* cacheFor(source),
+          features: [],
+          variables: [],
+          looks: [],
+          mayFail: [],
+          sketchText: null,
+          onshape: null,
+          modelPath: "",
+        },
+        isPicked,
+      );
+    },
+    Effect.scoped,
+    Effect.ignore({ log: true }),
+  );
+
   const partialRequest = Effect.fnUntraced(function* (
     { threadId, ...request }: ToBuild,
     base: Base,
@@ -422,16 +491,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   ) {
     const { onshape, ...original } = base.request;
     if (typeof onshape?.path !== "string" || base.endedInParts > 1) return null;
-    // Keep the last version per Part Studio outside the temporary model folder.
-    const part = NodeCrypto.createHash("sha256")
-      .update(encodeParts([source?.documentId, source?.workspaceId, source?.elementId]))
-      .digest("hex");
     return {
       ...request,
       draft: threadId,
       onshape: null,
       original: { ...original, onshapePath: onshape.path },
-      cache: { path: path.join(stateDir, "cad", "originals", part), engineId: yield* engineId },
+      cache: yield* cacheFor(source),
     };
   });
 
@@ -640,9 +705,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     return {
       features,
       variables: insertedVariables({ ...draft, variableChanges: [] }),
-      mayFail: features
-        .map(({ featureId }) => featureId)
-        .filter((featureId) => manifest?.featureStatuses[featureId] === "ERROR"),
+      mayFail: allowedFailures(features, manifest?.featureStatuses),
       sketchText: textPath === null ? null : { path: textPath, keys: [...wordless.keys()] },
       // Without features there is nothing that could come out differently.
       onshape: synced !== "other" || features.length === 0 ? { path: onshapePath } : null,
@@ -1050,6 +1113,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   );
 
   return CadLocalRebuilds.of({
+    preparePart,
     watch,
     rebuild,
     headerForSend,

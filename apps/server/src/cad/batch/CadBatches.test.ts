@@ -851,6 +851,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         watch: () => SubscriptionRef.changes(local),
         rebuild: () => Effect.die("A batch needs no preview."),
         rebuildMilestone: () => Effect.die("A batch needs no milestone."),
+        preparePart: () => Effect.die("unused"),
         compareSent: (input) =>
           Effect.gen(function* () {
             comparing.asked.push(input);

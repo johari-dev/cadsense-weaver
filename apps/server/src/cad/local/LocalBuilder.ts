@@ -231,11 +231,12 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
 
   // Speculative work takes only an idle worker. An edit of this part needs that same
   // comparison, so let it finish. Other drafts should never have to wait for it.
-  let warming: { draft: string; cancel: Deferred.Deferred<void> } | null = null;
+  let warming: { draft: string; isPicked: () => boolean; cancel: Deferred.Deferred<void> } | null =
+    null;
   const prepare = Effect.fn("LocalBuilder.prepare")(
-    function* (request: Omit<BuildRequest, "id">) {
+    function* (request: Omit<BuildRequest, "id">, isPicked: () => boolean = () => true) {
       const cancel = yield* Deferred.make<void>();
-      warming = { draft: request.draft, cancel };
+      warming = { draft: request.draft, cancel, isPicked };
       yield* Effect.raceFirst(execute({ ...request, prepareOnly: true }), Deferred.await(cancel));
     },
     Effect.ensuring(
@@ -247,7 +248,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     Effect.asVoid,
   );
   const build = Effect.fn("LocalBuilder.build")(function* (request: Omit<BuildRequest, "id">) {
-    if (warming && warming.draft !== request.draft)
+    if (warming && (warming.draft !== request.draft || !warming.isPicked()))
       yield* Deferred.succeed(warming.cancel, undefined);
     return yield* oneAtATime.withPermit(execute(request));
   });

@@ -213,6 +213,7 @@ const connect = Effect.fn("connect")(function* (
           }),
           Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
             watch: () => Stream.never,
+            preparePart: () => Effect.die("unused"),
             compareSent: () => Effect.die("Looking compares nothing."),
             headerForSend: () => Effect.die("unused"),
             whyNotCompared: () => Effect.die("Looking compares nothing."),

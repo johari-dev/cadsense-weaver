@@ -124,14 +124,23 @@ export interface OnlyInPlaceOf {
   readonly during: <A, E>(replace: Effect.Effect<A, E>) => Effect.Effect<A, E | CadLocalError>;
 }
 
+/** Inputs for a speculative rebuild only. Opening still verifies the workspace and reads the shape. */
+export interface PickInputs {
+  readonly source: CadPartStudioRef;
+  readonly features: CadDraft["baseFeatures"];
+  readonly featureStatuses: CadManifest["featureStatuses"];
+  readonly variableTables: CadDraft["variableTables"];
+  readonly text: Uint8Array | null;
+}
+
 /** Each thread's local copy of a Part Studio and the draft edited in it. */
 export class CadMirror extends Context.Service<
   CadMirror,
   {
-    /** Gets just the Part Studio variables while the assembly loads. Never opens or changes a draft. */
+    /** Starts the variable reads together and returns a reader for each tab in turn. */
     readonly preparePicks: (
       sources: ReadonlyArray<CadPartStudioRef>,
-    ) => Effect.Effect<void, CadError>;
+    ) => Effect.Effect<(source: CadPartStudioRef) => Effect.Effect<PickInputs, CadError>, CadError>;
     /** Answers with the revision of the new copy. */
     readonly importPartStudio: (
       input: CadImportInput,
@@ -562,6 +571,7 @@ const make = Effect.gen(function* () {
     reads: ReturnType<typeof PartStudioReads.make>,
     source: CadManifest["source"],
     features: LocalCopies.OpenCopy["baseFeatures"],
+    accountId: OnshapeUserId,
   ) {
     const older = readingText.get(threadId);
     if (older !== undefined) yield* Fiber.interrupt(older);
@@ -570,7 +580,14 @@ const make = Effect.gen(function* () {
     // The same version can be synced again, and its text is the same.
     const known = yield* Effect.orElseSucceed(copies.sketchTextPath(threadId, source), () => null);
     if (known !== null) return;
-    const reading = yield* reads.sketchText(source.microversionId).pipe(
+    const reading = yield* Cache.getOption(textAhead, new Pick({ ...source, accountId })).pipe(
+      Effect.orElseSucceed(Option.none),
+      Effect.flatMap(
+        Option.match({
+          onSome: Effect.succeed,
+          onNone: () => reads.sketchText(source.microversionId),
+        }),
+      ),
       Effect.timeout(TEXT_TIMEOUT),
       Effect.flatMap((bytes) =>
         bytes === null ? Effect.void : copies.saveSketchText(threadId, source, bytes),
@@ -633,16 +650,48 @@ const make = Effect.gen(function* () {
       timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
     },
   );
+  // Both answers are pinned. A failed read or one missing pick ids must leave
+  // the next selection free to ask again.
+  const listsAhead = yield* Cache.makeWith(
+    ({ accountId, ...source }: Pick) =>
+      PartStudioReads.make(bridge, source, accountId).features(source.microversionId),
+    {
+      capacity: 3,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && !lacksIds(exit.value.features) ? Duration.infinity : Duration.zero,
+    },
+  );
+  const textAhead = yield* Cache.makeWith(
+    ({ accountId, ...source }: Pick) =>
+      PartStudioReads.make(bridge, source, accountId).sketchText(source.microversionId),
+    {
+      capacity: 3,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && exit.value !== null ? Duration.infinity : Duration.zero,
+    },
+  );
   const preparePicks = Effect.fn("CadMirror.preparePicks")(function* (
     sources: ReadonlyArray<CadPartStudioRef>,
   ) {
-    if (sources.length === 0) return;
     const accountId = yield* signedInAccount;
     yield* Effect.forEach(
       sources,
       (source) => Cache.get(ahead, new Pick({ ...source, accountId })).pipe(Effect.ignore),
       { concurrency: 3, discard: true },
-    );
+    ).pipe(Effect.forkIn(scope));
+    return Effect.fnUntraced(function* (source: CadPartStudioRef) {
+      const key = new Pick({ ...source, accountId });
+      const { features, featureStatuses } = yield* Cache.get(listsAhead, key);
+      const text =
+        wordlessReferences(features).size === 0
+          ? null
+          : yield* Cache.get(textAhead, key).pipe(
+              Effect.timeout(TEXT_TIMEOUT),
+              Effect.orElseSucceed(() => null),
+            );
+      const variableTables = yield* Cache.get(ahead, key);
+      return { source, features, featureStatuses, variableTables, text };
+    });
   });
 
   /** Main at one microversion, without its shapes. */
@@ -756,8 +805,18 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.orElseSucceed(Option.none));
       return Option.isSome(prepared) ? prepared.value : yield* reads.readTables;
     });
+    const pick = new Pick({ ...studio, accountId, microversionId: current });
+    const pinned = Cache.getOption(listsAhead, pick).pipe(
+      Effect.orElseSucceed(Option.none),
+      Effect.flatMap(
+        Option.match({
+          onSome: Effect.succeed,
+          onNone: () => Cache.get(listsAhead, pick),
+        }),
+      ),
+    );
     const [variables, tabs, list] = yield* Effect.all(
-      [reads.variables(current, needed, first), names, reads.features(current)],
+      [reads.variables(current, needed, first), names, pinned],
       { concurrency: 3 },
     );
     const { microversionId } = variables;
@@ -848,7 +907,7 @@ const make = Effect.gen(function* () {
             );
             yield* leaveShape(threadId);
             yield* readShapeLater(threadId, reads, base, tab.baseFeatures);
-            yield* readSketchText(threadId, reads, base, tab.baseFeatures);
+            yield* readSketchText(threadId, reads, base, tab.baseFeatures, input.accountId);
             return revision;
           }).pipe(Effect.uninterruptible),
         ),
@@ -1170,7 +1229,7 @@ const make = Effect.gen(function* () {
           return versions.versions[newer]!.revision;
         });
       }
-      yield* readSketchText(threadId, reads, manifest.source, baseFeatures);
+      yield* readSketchText(threadId, reads, manifest.source, baseFeatures, manifest.accountId);
       return revision;
     }).pipe(
       (replace) => input.only?.during(replace) ?? replace,
@@ -1399,7 +1458,7 @@ const make = Effect.gen(function* () {
       sent.onRebased?.(revisionAt);
       yield* leaveShape(threadId);
       yield* readShapeLater(threadId, reads, manifest.source, baseFeatures);
-      yield* readSketchText(threadId, reads, manifest.source, baseFeatures);
+      yield* readSketchText(threadId, reads, manifest.source, baseFeatures, manifest.accountId);
     }).pipe(Effect.uninterruptible, (work) => copyLock.withLock(threadId, work));
   });
 
