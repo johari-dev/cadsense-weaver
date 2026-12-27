@@ -304,8 +304,8 @@ export const CadImportInput = Schema.Struct({
   ...discardFields,
   /**
    * For a part that the user has only clicked in the assembly: what they saw then. Refused with `draft-changed`
-   * unless `draft` is the revision of the open part, null for none, with `draft-has-edits` where there is work, and
-   * with `places-changed` when other parts are placed. Returns once the features are here, and the shape follows.
+   * unless `draft` is the revision of the open part, null for none. Keeps other tabs of the same workspace.
+   * Refused with `draft-has-edits` if work would be lost, or `places-changed` when placement changed. Returns once the features are here, and the shape follows.
    */
   onlyOver: Schema.optionalKey(
     Schema.Struct({
@@ -402,6 +402,8 @@ export const CadUpdateDraftInput = Schema.Struct({
   ...CadThreadInput.fields,
   revision: NonNegativeInt,
   operations: Schema.Array(CadOperation),
+  /** One document history step, by itself. undo-part takes the selected tab's last edit. */
+  step: Schema.optionalKey(Schema.Literals(["undo", "redo", "undo-part"])),
   /** Every changed value the draft has afterwards. Without it they stay as they are. */
   variableChanges: Schema.optionalKey(Schema.Array(CadVariableChange)),
   /** The same for the names and colors of parts. */

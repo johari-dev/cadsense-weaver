@@ -778,8 +778,20 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const current = history[0];
   const undoTo = current?.undoTo ?? null;
   const redoTo = current?.redoTo ?? null;
-  const undo = () => goTo(([latest]) => latest?.undoTo ?? null);
-  const redo = () => goTo(([latest]) => latest?.redoTo ?? null);
+  const documentStep = (step: "undo" | "redo" | "undo-part") =>
+    void editOrNotify(
+      ({ draft: latest, isOwn }) => {
+        if (latest.revision !== draft.revision && !isOwn(latest.revision))
+          return { problem: changedElsewhere(gt) };
+        return { operations: [], step };
+      },
+      { historyProblem: gt`The version list did not load. Try again.` },
+    );
+  const stepsOfDocument = draft.documentHistory;
+  const undo = () =>
+    stepsOfDocument ? documentStep("undo") : goTo(([latest]) => latest?.undoTo ?? null);
+  const redo = () =>
+    stepsOfDocument ? documentStep("redo") : goTo(([latest]) => latest?.redoTo ?? null);
 
   /** With its card closed, the assembly has the keys. */
   const hasKeys = props.card?.isOpen !== false;
@@ -926,21 +938,29 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const steps = (
     <>
       <StepButton
-        disabled={readOnly || undoTo === null}
+        disabled={readOnly || (stepsOfDocument ? !stepsOfDocument.undo : undoTo === null)}
         kind="undo"
         onClick={undo}
+        onAlternate={
+          !stepsOfDocument
+            ? undefined
+            : stepsOfDocument.undoPart
+              ? () => documentStep("undo-part")
+              : null
+        }
+        partName={draft.manifest?.name}
         step={
-          current === undefined || undoTo === null
+          stepsOfDocument || current === undefined || undoTo === null
             ? null
             : versions.step(undoTo, current.revision, readVersion, draft.variableStudios)
         }
       />
       <StepButton
-        disabled={readOnly || redoTo === null}
+        disabled={readOnly || (stepsOfDocument ? !stepsOfDocument.redo : redoTo === null)}
         kind="redo"
         onClick={redo}
         step={
-          current === undefined || redoTo === null
+          stepsOfDocument || current === undefined || redoTo === null
             ? null
             : versions.step(current.revision, redoTo, readVersion, draft.variableStudios)
         }
@@ -1347,6 +1367,8 @@ function PickedFace(props: {
 
 function StepButton(props: {
   readonly kind: PanelStep;
+  readonly onAlternate?: (() => void) | null | undefined;
+  readonly partName?: string | undefined;
   /** Null when there is nothing to go to. */
   readonly step: Promise<DraftStep | null> | null;
   readonly disabled: boolean;
@@ -1364,7 +1386,13 @@ function StepButton(props: {
     </>
   );
   return (
-    <CadStepButton disabled={props.disabled} label={label} onClick={props.onClick} step={kind} />
+    <CadStepButton
+      disabled={props.disabled}
+      label={label}
+      onClick={props.onClick}
+      step={kind}
+      alternate={props.onAlternate && { onClick: props.onAlternate, label: props.partName }}
+    />
   );
 }
 

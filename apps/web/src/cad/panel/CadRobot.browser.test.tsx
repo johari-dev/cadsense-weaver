@@ -1277,7 +1277,12 @@ it("fits the part controls beside the way back to the robot on touch screens", a
 });
 
 it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on screen", async () => {
-  await using app = await openRobot({ assembly: robot(), draft: partOf("7", 311) });
+  const elsewhere = (revision: number, operations = CHANGES) => {
+    const part = partOf("7", revision, operations);
+    const source = { ...part.manifest.source, documentId: OnshapeDocumentId.make(id("f")) };
+    return { ...part, manifest: { ...part.manifest, source } };
+  };
+  await using app = await openRobot({ assembly: robot(), draft: elsewhere(311) });
   await expect.element(list).toBeVisible();
   await app.click("arm p2");
   await button("Open part").click();
@@ -1287,7 +1292,7 @@ it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on scree
   expect(app.cad.calls).toEqual([]);
 
   // Nothing is changed any more, and only the server knows of versions that undo leads to.
-  await act(() => app.cad.set({ draft: partOf("7", 310, []) }));
+  await act(() => app.cad.set({ draft: elsewhere(310, []) }));
   app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
   await button("Open part").click();
   await expect.element(dialog).toBeVisible();
@@ -1296,11 +1301,11 @@ it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on scree
   await expect.element(dialog).not.toBeInTheDocument();
   expect(app.cad.calls).toHaveLength(1);
 
-  await act(() => app.cad.set({ draft: partOf("7", 311) }));
+  await act(() => app.cad.set({ draft: elsewhere(311) }));
   await button("Open part").click();
   await expect.element(dialog).toBeVisible();
   // An agent goes on meanwhile. The user agreed to lose what they saw.
-  await act(() => app.cad.set({ draft: partOf("7", 312) }));
+  await act(() => app.cad.set({ draft: elsewhere(312) }));
   app.cad.refuse(new CadRequestError({ reason: "draft-changed" }));
   await dialog.getByRole("button", { name: "Drop changes and open" }).click();
   const input = { threadId: thread.id, url: PLATE_LINK, discardRevision: 311 };
@@ -1405,17 +1410,35 @@ it("E11 says beside what holds a part that its sizes are read, and moves nothing
   expect(openPart.element().getBoundingClientRect()).toEqual(before);
 });
 
-it("E2 E12 leaves unsent changes alone, and says what to do first", async () => {
-  await using app = await openRobot({ ...withNew([]), draft: partOf("7", 421) });
+it("E2 E12 picks another tab with unsent changes and sends both at the revision shown", async () => {
+  const first = partOf("7", 421);
+  await using app = await openRobot({ ...withNew([]), draft: first });
   await app.click("arm p1");
-  await expect
-    .element(page.getByText(/^Bracket has changes that are not in Onshape\. Send them first/))
-    .toBeVisible();
-  await shot("robot-part-waits");
-  await act(() => app.cad.set({ draft: partOf("7", 422, []) }));
+  await vi.waitFor(() => expect(imports(app)).toEqual([readOver(PLATE_LINK, 421)]));
+  const second = {
+    ...partOf("4", 422, []),
+    documentHistory: { undo: true, redo: false, undoPart: false },
+    otherParts: [{ source: first.manifest.source, name: "Arm", count: 3 }],
+  };
+  await act(() => app.cad.set({ draft: second }));
+  await expect.element(sizesCard).toBeVisible();
+  await expect.element(button(/^Send to Onshape/)).toHaveAccessibleDescription("3 changes, Arm");
+  await shot("assembly-changes-on-another-tab");
+  // Alt targets only the selected tab. There is nothing to undo here.
+  await sizesCard.getByRole("button", { name: /^Undo/ }).click({ modifiers: ["Alt"] });
+  await button(/^Send to Onshape/).click();
+  await vi.waitFor(() =>
+    expect(sent(app, "apply").at(-1)?.input).toMatchObject({
+      revision: 422,
+      mergesWhenClean: true,
+    }),
+  );
+});
+
+it("E2 keeps the previous tab if the server cannot preserve its history", async () => {
+  await using app = await openRobot({ ...withNew([]), draft: partOf("7", 422, []) });
   app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
-  await vi.waitFor(() => expect(imports(app)).toEqual([readOver(PLATE_LINK, 422)]));
-  // Only the server knows of steps to undo.
+  await app.click("arm p1");
   await expect.element(page.getByText(/^Bracket still has steps to undo\./)).toBeVisible();
   expect(imports(app)).toHaveLength(1);
 });

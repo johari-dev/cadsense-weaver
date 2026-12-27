@@ -224,12 +224,22 @@ export function useCadActions(
      * Opens a part of the robot instead of the one that is open. The answer can be `wouldDropWork`, which
      * is a failure like any other unless the caller `canAsk` about it.
      */
-    openPart: (url: string, canAsk: boolean, discardRevision?: number) =>
+    openPart: (
+      url: string,
+      canAsk: boolean,
+      discardRevision?: number,
+      onlyOver?: { draft: number; placing: SeenPlacing },
+    ) =>
       run(
         "open-part",
         importPartStudio({
           environmentId,
-          input: { threadId, url, ...(discardRevision === undefined ? {} : { discardRevision }) },
+          input: {
+            threadId,
+            url,
+            ...(discardRevision === undefined ? {} : { discardRevision }),
+            ...(onlyOver && { onlyOver }),
+          },
         }),
         (result) => canAsk && wouldDropWork(result),
       ),

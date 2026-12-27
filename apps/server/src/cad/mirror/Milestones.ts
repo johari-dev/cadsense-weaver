@@ -44,11 +44,14 @@ export type StoredMilestone = typeof StoredMilestone.Type;
 
 /**
  * The state that the draft had before a message changed it is kept like a milestone, in a folder of its
- * own. One for each message, so its id says which.
+ * own. One per message and part, keeping the original id for single-part edits.
  */
-export const requestStateId = (messageId: MessageId) =>
+export const requestStateId = (messageId: MessageId, elementId?: string) =>
   CadMilestoneId.make(
-    `request-${NodeCrypto.createHash("sha256").update(messageId).digest("hex").slice(0, 32)}`,
+    `request-${NodeCrypto.createHash("sha256")
+      .update(elementId === undefined ? messageId : JSON.stringify([messageId, elementId]))
+      .digest("hex")
+      .slice(0, 32)}`,
   );
 
 class DamagedFileError extends Schema.TaggedError<DamagedFileError>()("DamagedFileError", {

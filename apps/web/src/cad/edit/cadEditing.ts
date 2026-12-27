@@ -154,7 +154,7 @@ interface Shown {
 }
 
 /** Without `variableChanges` or `partLooks`, the draft's new values, names and colors stay as they are. */
-type Edit = Pick<CadUpdateDraftInput, "operations" | "variableChanges" | "partLooks">;
+type Edit = Pick<CadUpdateDraftInput, "operations" | "variableChanges" | "partLooks" | "step">;
 
 /** Works out an edit from the draft as it is when the edit's turn comes, or says why it cannot. */
 type BuildEdit = (
@@ -237,7 +237,7 @@ export class DraftWriter {
         operations.length === 0 &&
         Equal.equals(variableChanges, draft.variableChanges) &&
         Equal.equals(partLooks, looksNow);
-      if (isSame) return null;
+      if (isSame && !edit.step) return null;
       const { revision } = draft;
       const saved = await input.updateDraft({
         threadId: input.threadId,
@@ -246,6 +246,12 @@ export class DraftWriter {
       });
       if (saved._tag === "Failure") return input.explain(saved);
       this.#own.add(saved.value.revision);
+      // A document step can change another tab and shared values. Only the server
+      // knows the result, so the next queued edit must wait for that revision.
+      if (edit.step) {
+        const arrived = await this.#until(() => this.#shown.draft.revision >= saved.value.revision);
+        return arrived ? null : (input.historyProblem ?? null);
+      }
       if (saved.value.revision > this.#latest.revision) {
         const workingFeatures = applyOperations(draft.workingFeatures, operations);
         this.#latest = {
