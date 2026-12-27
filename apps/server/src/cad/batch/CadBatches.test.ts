@@ -16513,10 +16513,12 @@ const bigScenario = (
   });
 // Undo before a write must leave only foreign workspaces after restart.
 // After a write, record its proof but skip obsolete reads that could delay Send.
+// A version still behind that proof must not strand our workspace as foreign.
 for (const pause of [
   "workspace list",
   "foreign edit",
   "write history",
+  "write with late version",
   "write after rebuild",
 ] as const) {
   bigScenario(`Preview: early Undo during ${pause} retires only our workspace`, (world) =>
@@ -16532,6 +16534,7 @@ for (const pause of [
         world.changeVariable("width", "60 mm");
         yield* world.built();
         assert.strictEqual((yield* previewed(world))._tag, "ready");
+        if (pause === "write with late version") onshape.answerLate(isVersionRead, 2);
       }
       onshape.interfere({
         on: written

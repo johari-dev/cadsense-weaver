@@ -4924,7 +4924,11 @@ const make = Effect.gen(function* () {
         );
         if (history) job.remember(looked(job.saved, history));
       }
-      const current = yield* job.onshape.microversion(workspaceId).pipe(
+      // Right after Undo, history may prove our write before the version read sees it.
+      const current = yield* untilConfirmed(
+        job.onshape.microversion(workspaceId),
+        (version) => workspaceId === id && isBeforeOurs(job.saved, version),
+      ).pipe(
         Effect.catchIf(
           (error) => BatchOnshape.isRejected(error) && error.status === 404,
           () => Effect.succeed(null),
