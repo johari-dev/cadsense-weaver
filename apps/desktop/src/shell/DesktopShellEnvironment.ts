@@ -166,6 +166,13 @@ const trimNonEmpty = (value: string | null | undefined): Option.Option<string> =
 const nonEmptyPath = (value: string | null | undefined): Option.Option<string> =>
   Option.fromNullishOr(value).pipe(Option.filter((entry) => entry.length > 0));
 
+// A language over 11 bytes can leave macOS ICU without a default locale and crash Electron.
+// ICU counts an i- or x- prefix (including the underscore forms) as part of the language.
+const hasSafeMacOSLanguage = (locale: string): boolean => {
+  const language = /^(?:[ix][_-])?[^_.@-]*/iu.exec(locale)?.[0] ?? "";
+  return Buffer.byteLength(language) <= 11;
+};
+
 const readEnvPath = (env: NodeJS.ProcessEnv): Option.Option<string> =>
   nonEmptyPath(env.PATH ?? env.Path ?? env.path);
 
@@ -607,7 +614,9 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       LOCALE_ENV_NAMES.every((name) => Option.isNone(trimNonEmpty(config.env[name])))
     ) {
       for (const name of LOCALE_ENV_NAMES) {
-        const value = trimNonEmpty(shellEnvironment[name]);
+        const value = trimNonEmpty(shellEnvironment[name]).pipe(
+          Option.filter(hasSafeMacOSLanguage),
+        );
         if (Option.isSome(value)) {
           config.env[name] = value.value;
         }
