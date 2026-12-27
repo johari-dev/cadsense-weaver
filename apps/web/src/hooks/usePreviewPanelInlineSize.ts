@@ -20,10 +20,14 @@ const PREVIEW_PANEL_DEFAULT_WIDTH = 540;
 // A wide sidebar can leave too little room even above the window's sheet breakpoint.
 export const CadCoversChat = createContext(false);
 
+export function hasRoomForSplit(row: HTMLElement | null) {
+  return row === null || row.clientWidth >= PREVIEW_PANEL_MIN_WIDTH + SIBLING_COLUMN_MIN_WIDTH;
+}
+
 export function useRoomForSplit(row: HTMLElement | null) {
   return useSyncExternalStore(
     (notify) => (row ? observeResize(row, notify) : () => {}),
-    () => row === null || row.clientWidth >= PREVIEW_PANEL_MIN_WIDTH + SIBLING_COLUMN_MIN_WIDTH,
+    () => hasRoomForSplit(row),
     () => true,
   );
 }
