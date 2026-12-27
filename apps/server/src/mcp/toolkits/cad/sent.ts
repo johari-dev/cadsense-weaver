@@ -109,11 +109,19 @@ type Send = NonNullable<Effect.Success<ReturnType<CadBatches.CadBatches["Service
 const sizes = (
   draft: Pick<CadDraft, "variableStudios" | "variableChanges">,
   previous?: CadDraft["variableChanges"],
+  seen = new Set<string>(),
 ) =>
-  sizeChanges(draft, previous).map(
-    ({ row, studio, before, after }) =>
-      `#${row.name} ${before} -> ${after} (${studio.name}${typeof row.description === "string" && row.description ? ", " + row.description : ""})`,
-  );
+  sizeChanges(draft, previous)
+    .filter(({ studio, row }) => {
+      const key = `${studio.elementId} ${row.name}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map(
+      ({ row, studio, before, after }) =>
+        `#${row.name} ${before} -> ${after} (${studio.name}, ${studio.elementId}${typeof row.description === "string" && row.description ? ", " + row.description : ""})`,
+    );
 
 /** Before the post-merge refresh, even undoing an edit is a change relative to the click.
  * After it, compare to the new base so we don't report Onshape's changes as local edits. */
@@ -121,16 +129,18 @@ const laterChanges = (
   draft: CadDraft,
   tab: Send["tabs"][number] | undefined,
   { plan }: CadBatch,
+  seen: Set<string>,
 ) => {
   if (draft.revision <= plan.draftRevision) return [];
+  // An unrelated sync advances the microversion but continues the same edit history.
   const sameBase =
+    draft.historySince <= plan.draftRevision ||
     draft.manifest?.source.microversionId === (tab?.plan ?? plan).source.microversionId;
   const before = sameBase ? tab : undefined;
   const diff = before
     ? diffFeatures(before.workingFeatures, draft.workingFeatures)
     : Result.succeed(draft.operations);
-  return [
-    ...sizes(draft, sameBase ? plan.variableChanges : undefined),
+  const features = [
     ...(Result.isSuccess(diff)
       ? featureChangeLines({
           baseFeatures: before?.workingFeatures ?? draft.baseFeatures,
@@ -141,12 +151,20 @@ const laterChanges = (
       ? ["Part names or colors changed."]
       : []),
   ];
+  return [
+    ...sizes(draft, sameBase ? plan.variableChanges : undefined, seen),
+    ...features.map(
+      (line) => `${draft.manifest?.name} (${draft.manifest?.source.elementId}): ${line}`,
+    ),
+  ];
 };
 
 const describeSent = Effect.fnUntraced(function* (
   threadId: ThreadId,
   { batch, accountId, tabs, variableStudios }: Send,
   draft: CadDraft,
+  limit: number,
+  retained?: readonly CadDraft[],
 ) {
   const { manifest } = draft;
   const { plan, queuedRevision } = batch;
@@ -158,8 +176,8 @@ const describeSent = Effect.fnUntraced(function* (
   )
     return [];
   // A document Send covers parked tabs too. Only compare drafts from the revision we read.
-  let drafts: readonly CadDraft[] = [draft];
-  if (draft.documentHistory && draft.revision > plan.draftRevision) {
+  let drafts = retained ?? [draft];
+  if (!retained && draft.documentHistory && draft.revision > plan.draftRevision) {
     const mirror = yield* CadMirror.CadMirror;
     const current = yield* mirror.readDocument({ threadId }).pipe(Effect.orElseSucceed(() => []));
     if (current[0]?.revision === draft.revision) drafts = current;
@@ -174,35 +192,60 @@ const describeSent = Effect.fnUntraced(function* (
     )
   )
     return [];
-  const later = new Set(drafts.flatMap((d) => laterChanges(d, tabOf(d), batch)));
+  const seen = new Set<string>();
+  const later = drafts.flatMap((d) => laterChanges(d, tabOf(d), batch, seen));
   const included = [
     ...sizes({ variableStudios, variableChanges: plan.variableChanges ?? [] }),
-    ...tabs.flatMap(({ baseFeatures, plan }) => [
-      ...featureChangeLines({ baseFeatures, operations: plan.operations }),
-      ...(plan.partLooks ?? []).map((look) =>
-        `Part ${look.nth + 1} of ${look.madeBy}: ${look.name ?? ""} ${look.color?.join(", ") ?? ""}`.trim(),
-      ),
-    ]),
+    ...tabs.flatMap(({ baseFeatures, plan: part }) => {
+      const id = part.source.elementId;
+      const name =
+        drafts.find((d) => d.manifest?.source.elementId === id)?.manifest?.name ??
+        plan.otherParts?.find((p) => p.source.elementId === id)?.name ??
+        "Part Studio";
+      return [
+        ...featureChangeLines({ baseFeatures, operations: part.operations }),
+        ...(part.partLooks ?? []).map((look) =>
+          `Part ${look.nth + 1} of ${look.madeBy}: ${look.name ?? ""} ${look.color?.join(", ") ?? ""}`.trim(),
+        ),
+      ].map((line) => `${name} (${id}): ${line}`);
+    }),
     ...(plan.placed ? [`${plan.placed.count} placements on ${plan.placed.assembly}`] : []),
   ];
-  return [
+  const header = [
     `User's Send of revision ${plan.draftRevision} (${batch.createdAt}). ${status(batch)}`,
     ...(queuedRevision === undefined
       ? []
       : [`A separate Send of revision ${queuedRevision} is queued.`]),
-    ...included.map((line) => `In this Send: ${line}`),
-    ...Array.from(later, (line) => `Not included in this Send: ${line}`),
     ...shapeLines(batch, draft.revision, tabs[0]!.workingFeatures),
+  ];
+  // Keep warnings and room for each side even when one list fills the response.
+  const room = limit - header.length;
+  const section = (title: string, lines: string[], other: number) => {
+    const count = Math.max(Math.floor(room / 2), room - other);
+    const shown =
+      lines.length > count
+        ? [...lines.slice(0, count - 1), `${lines.length - count + 1} more not shown.`]
+        : lines;
+    return shown.map((line) => `${title}: ${line}`);
+  };
+  return [
+    ...header,
+    ...section("In this Send", included, later.length),
+    ...section("Not included in this Send", later, included.length),
   ];
 });
 
 export const sentLines = Effect.fn("CadToolkit.sentLines")(function* (
   threadId: ThreadId,
   draft: CadDraft,
+  limit: number,
+  retained?: readonly CadDraft[],
 ) {
   const batches = yield* CadBatches.CadBatches;
   return yield* batches.lastSend({ threadId }).pipe(
-    Effect.flatMap((send) => (send ? describeSent(threadId, send, draft) : Effect.succeed([]))),
+    Effect.flatMap((send) =>
+      send ? describeSent(threadId, send, draft, limit, retained) : Effect.succeed([]),
+    ),
     Effect.orElseSucceed(() => [
       "Cannot read the last Send. Its outcome is unknown. Do not send again.",
     ]),

@@ -103,8 +103,12 @@ const bounded = (lines: ReadonlyArray<string>) =>
   lines.length > MAX_LINES
     ? [...lines.slice(0, MAX_LINES).map(clip), `${lines.length - MAX_LINES} more not shown.`]
     : lines.map(clip);
-const lastSend = Effect.fnUntraced(function* (id: ThreadId, draft: CadDraft | null) {
-  const sent = draft ? yield* sentLines(id, draft) : [];
+const lastSend = Effect.fnUntraced(function* (
+  id: ThreadId,
+  draft: CadDraft | null,
+  tabs?: readonly CadDraft[],
+) {
+  const sent = draft ? yield* sentLines(id, draft, MAX_LINES, tabs) : [];
   return sent.length ? { sent: bounded(sent) } : {};
 });
 
@@ -358,7 +362,7 @@ const handlersWith = (
       const revision = named?.revision ?? draft!.revision;
       const workingFeatures = remote?.features ?? draft!.workingFeatures;
       const manifest = draft?.manifest;
-      const sent = yield* lastSend(id, draft);
+      const sent = yield* lastSend(id, draft, named?.tabs);
       const warnings = [
         named?.about,
         ...(draft

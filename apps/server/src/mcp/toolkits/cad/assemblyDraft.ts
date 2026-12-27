@@ -234,7 +234,7 @@ export const inspectPart = Effect.fn("inspectPart")(function* (threadId: ThreadI
     const tabs = yield* mirror.readDocument({ threadId }).pipe(Effect.mapError(failure));
     const retained = tabs.find((tab) => tab.manifest?.source.elementId === elementId);
     if (!retained || retained.revision !== draft.revision) return yield* invalid(changed);
-    return { draft: retained, about, revision: `${revisionKey}-${key}` } as const;
+    return { draft: retained, tabs, about, revision: `${revisionKey}-${key}` } as const;
   }
   const bridge = yield* OnshapeBridge.OnshapeBridge;
   const account = yield* OnshapeBridge.signedInAccount(bridge).pipe(Effect.mapError(failure));
