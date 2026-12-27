@@ -5849,6 +5849,41 @@ it("holds a restored shared size through Send when it reuses the exact preview",
   expect(app.asked.models.at(-1)).toBe("exact robot");
 });
 
+it("shows a late feature failure beside the early branch drawing", async () => {
+  const { assembly, draft, rebuild } = previewedRobot();
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { ...rebuild, preview: { ...rebuild.preview, checking: true } },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        ...rebuild,
+        preview: {
+          _tag: "failed",
+          draftRevision: draft.revision,
+          problems: [
+            {
+              featureId: OnshapeFeatureId.make("fillet"),
+              name: "Round corners",
+              featureType: "fillet",
+              status: "ERROR",
+              reason: "The radius is too large",
+              brokenBefore: false,
+              operationIndex: 0,
+              parameterId: "radius",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await expect.element(page.getByText(/Round corners.*radius is too large/)).toBeVisible();
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+});
+
 it("ends the wait when the part is ready but the assembly positions could not be read", async () => {
   const { assembly, draft, rebuild } = previewedRobot();
   await using app = await openRobot({
