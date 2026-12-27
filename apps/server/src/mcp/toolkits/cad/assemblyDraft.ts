@@ -73,15 +73,15 @@ const viewOf = (robot: Robot, draft: CadDraft | null) => {
   return { ...robot, draft, variables, revisionKey: `A${robot.revision}-${draft?.revision ?? 0}` };
 };
 type View = ReturnType<typeof viewOf>;
-const view = Effect.fnUntraced(function* (threadId: ThreadId, waitForSizesMs = 0) {
+const view = Effect.fnUntraced(function* (threadId: ThreadId) {
   const assemblies = yield* CadAssemblies.CadAssemblies;
-  const robot = yield* assemblies.read({ threadId, waitForSizesMs }).pipe(Effect.mapError(failure));
+  const robot = yield* assemblies.read({ threadId }).pipe(Effect.mapError(failure));
   return viewOf(robot, yield* draftOrNone(threadId));
 });
 
 const sizesWarning = (robot: Robot) =>
   robot.sizes === "loading"
-    ? "Shared sizes are still loading. Use cad_read with variable."
+    ? "Shared sizes are still loading. Use the draft revision for sizes already in the draft. Other sizes will appear in cad_read with variable."
     : robot.sizes === "incomplete"
       ? "Some shared sizes were unavailable at the last sync. For a listed size pass its table id."
       : undefined;
@@ -139,7 +139,7 @@ export const readSizes = Effect.fnUntraced(function* (
   variable: string,
   cursor: number,
 ) {
-  const robot = yield* view(threadId, 5000);
+  const robot = yield* view(threadId);
   const { variables, revisionKey } = robot;
   const warning = sizesWarning(robot);
   const wanted = fromBrief(variable).toLowerCase().replace(/^#/, "");
@@ -247,6 +247,7 @@ const targetForSizes = Effect.fnUntraced(function* (seen: View, edits: ReadonlyA
           fromBrief(edit.table) === table.name),
     );
     const [one] = matches;
+    if (!one && seen.sizes) return yield* invalid(`${sizesWarning(seen)} Nothing changed.`);
     if (!one || matches.length !== 1 || (seen.sizes && edit.table !== one.table.elementId))
       return yield* invalid(
         "No unique shared size matches. Use cad_read with variable and specify its table id.",
@@ -313,7 +314,7 @@ export const selectForEdit = Effect.fn("selectForEdit")(function* (
   part: string | undefined,
   edits: ReadonlyArray<CadEdit>,
 ) {
-  const seen = yield* view(threadId, part === undefined ? 5000 : 0);
+  const seen = yield* view(threadId);
   const { draft, assembly, revisionKey } = seen;
   const { documentId, workspaceId, microversionId } = assembly.ref;
   const current = sameDocument(draft, assembly) ? draft?.manifest?.source : undefined;

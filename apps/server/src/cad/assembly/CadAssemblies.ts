@@ -97,8 +97,8 @@ export class CadAssemblies extends Context.Service<
      * yet. Its shapes stay on this computer for a while, for whoever opens it again. Else does nothing.
      */
     readonly cancel: (input: CadCancelAssemblyInput) => Effect.Effect<void, CadLocalError>;
-    /** Fails with `no-assembly` when there is none. */
-    readonly read: (input: CadThreadInput & { readonly waitForSizesMs?: number }) => Effect.Effect<
+    /** The local snapshot, even while shared sizes are loading. Fails with `no-assembly` when there is none. */
+    readonly read: (input: CadThreadInput) => Effect.Effect<
       {
         readonly revision: number;
         readonly assembly: CadAssembly;
@@ -265,7 +265,7 @@ interface Opened {
   expected: { readonly tab: CadPartStudioRef; readonly modelId: string } | null;
   isLoading: boolean;
   loading: Fiber.Fiber<void> | null;
-  sizesReady: Deferred.Deferred<void> | null;
+  loadingSizes: boolean;
 }
 
 /** Ends a whole load, unlike one shape that Onshape refuses. */
@@ -367,7 +367,7 @@ const make = Effect.gen(function* () {
         expected: null,
         isLoading: false,
         loading: null,
-        sizesReady: null,
+        loadingSizes: false,
       };
       threads.set(threadId, opened);
       return opened;
@@ -827,8 +827,7 @@ const make = Effect.gen(function* () {
     });
     // Load sizes alongside geometry. A later sync interrupts both, and only the same assembly
     // can receive the answer. Serialize file saves with drawing, just like a new picture.
-    const ready = yield* Deferred.make<void>();
-    opened.sizesReady = ready;
+    opened.loadingSizes = true;
     const sizes = readStudios.pipe(
       Effect.flatMap(({ studios, incomplete }) =>
         opened.drawing.withPermit(
@@ -842,8 +841,8 @@ const make = Effect.gen(function* () {
       ),
       Effect.ensuring(
         Effect.sync(() => {
-          opened.sizesReady = null;
-        }).pipe(Effect.andThen(Deferred.succeed(ready, undefined))),
+          opened.loadingSizes = false;
+        }),
       ),
     );
     opened.loading = yield* Effect.all(
@@ -906,17 +905,14 @@ const make = Effect.gen(function* () {
 
   const read: CadAssemblies["Service"]["read"] = Effect.fn("CadAssemblies.read")(function* ({
     threadId,
-    waitForSizesMs,
   }) {
     const opened = yield* find(threadId);
-    if (waitForSizesMs && opened.sizesReady && !opened.saved?.studios)
-      yield* Deferred.await(opened.sizesReady).pipe(Effect.timeoutOption(waitForSizesMs));
     const { saved } = opened;
     if (saved === null) return yield* refuse("no-assembly");
     return {
       revision: saved.revision,
       ...((!saved.studios || saved.missingSizes) && {
-        sizes: opened.sizesReady ? ("loading" as const) : ("incomplete" as const),
+        sizes: opened.loadingSizes ? ("loading" as const) : ("incomplete" as const),
       }),
       assembly: saved.assembly,
       ...(saved.studios && { studios: saved.studios }),

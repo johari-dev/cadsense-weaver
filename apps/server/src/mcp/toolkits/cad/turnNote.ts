@@ -84,9 +84,11 @@ const sharedValues = (draft: CadDraft) => {
   );
   if (!rows.length) return null;
   const text = rows.slice(0, 24).join("\n");
-  return rows.length > 24 || text.length > 1800
-    ? text.slice(0, 1800) + "\nMore shared sizes omitted. Use cad_read."
-    : text;
+  const values =
+    rows.length > 24 || text.length > 1800
+      ? text.slice(0, 1800) + "\nMore shared sizes omitted. Use cad_read."
+      : text;
+  return `[Shared sizes in draft revision ${draft.revision}:\n${values}]`;
 };
 
 /**
@@ -154,7 +156,7 @@ export const layer = Layer.effectDiscard(
         reading.add(threadId);
         return yield* Effect.gen(function* () {
           const assembly = yield* assemblies
-            .read({ threadId, waitForSizesMs: 850 })
+            .read({ threadId })
             .pipe(Effect.orElseSucceed(() => null));
           const small = yield* mirror.hasSmallPart({ threadId });
           const reread =
@@ -184,7 +186,7 @@ export const layer = Layer.effectDiscard(
               draft &&
               (draftBrief(draft) ?? `[The draft is empty at revision ${draft.revision}.]`),
             !small && draft && reread,
-            small && draft && !assembly && sharedValues(draft),
+            small && draft && (!assembly || assembly.sizes) && sharedValues(draft),
             changes &&
               `[Since your last turn: ${changes}. Use the current draft above. Do not restore removed work unless asked.]`,
           ]
