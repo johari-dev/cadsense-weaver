@@ -475,7 +475,6 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     {
       show: { ...during({ _tag: "merged", ...merge }, cleared), draft: synced },
       says: "caused no new errors in this Part Studio. Other tabs were not checked.",
-      next: "Done",
     },
     {
       name: "merged-with-other-edits",
@@ -1289,7 +1288,10 @@ it("says that a new part is merged when its copy moved on under the send", async
   await using _app = await openPanel(WIDE);
   await expect.element(page.getByRole("region", { name: "Merged" })).toBeVisible();
   await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
-  await button("Done").click();
+  await expect.element(button("Done")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("region", { name: "Merged" }), { timeout: 9000 })
+    .not.toBeInTheDocument();
   // Put away, it can still be asked for another place, and the server says why there is none.
   await button("3 changes").click();
   await button("Use another link").click();
@@ -1407,7 +1409,46 @@ it("does not take an unfinished batch of another part for this one's", async () 
   expect(cad.calls).toEqual([]);
 });
 
-it("lists every added feature in the merge question", async () => {
+it.each([true, false])("Continue preserves the interrupted send choice (%s)", async (send) => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const batch = batchOf({ _tag: "interrupted", during: "applying" }, send ? { agreed: {} } : {});
+  using cad = installFakeCad({ draft, batch });
+  await using _app = await openPanel(WIDE);
+  await button(send ? "Continue and merge if clean" : "Check and continue").click();
+  await vi.waitFor(() => expect(cad.calls).toHaveLength(1));
+  expect(cad.calls[0]).toMatchObject({
+    method: "apply",
+    input: { revision: batch.plan.draftRevision },
+  });
+  expect(cad.calls[0]!.input).not.toHaveProperty("mergesWhenClean");
+  if (send) expect(cad.calls[0]!.input).toMatchObject({ resumeSend: batch.batchId });
+  else expect(cad.calls[0]!.input).not.toHaveProperty("resumeSend");
+});
+
+it("keeps the only notice of a skipped name after cleanup", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using _cad = installFakeCad({
+    draft: synced,
+    batch: batchOf(
+      { _tag: "merged", ...merge },
+      {
+        ...cleared,
+        batchId: CadBatchId.make("skipped-look"),
+        agreed: { missingLooks: ["Bearing"] },
+      },
+    ),
+  });
+  await using _app = await openPanel(WIDE);
+  await expect.element(page.getByText("Skipped names or colors for Bearing.")).toBeVisible();
+  await button("Done").click();
+  await expect
+    .element(page.getByText("Skipped names or colors for Bearing."))
+    .not.toBeInTheDocument();
+});
+
+it("lists every added feature on the checked branch before merging", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
   const operations = Array.from({ length: 33 }, (_, n) => ({
@@ -1421,13 +1462,13 @@ it("lists every added feature in the merge question", async () => {
     batch: { ...batch, plan: { ...batch.plan, operations } },
   });
   await using _app = await openPanel(WIDE);
-  await button("Merge 33 changes").click();
-  const dialog = page.getByRole("alertdialog");
-  const changes = dialog.getByRole("list", { name: "Changes" });
+  const ready = page.getByRole("region", { name: "Ready to merge" });
+  await ready.getByText("Changes", { exact: true }).click();
+  const changes = ready.getByRole("list", { name: "Changes" });
   await expect.element(changes.getByText("Rib 1", { exact: true })).toBeInViewport();
   expect(changes.getByRole("listitem").elements()).toHaveLength(33);
   await expect.element(changes.getByText("33", { exact: true })).toBeInViewport();
-  await dialog.screenshot({ path: "__screenshots__/cad-panel/merge-additions.png" });
+  await ready.screenshot({ path: "__screenshots__/cad-panel/merge-additions.png" });
   changes.element().focus();
   await userEvent.keyboard("{End}");
   await expect.element(changes.getByText("Rib 33")).toBeInViewport();
@@ -1436,7 +1477,7 @@ it("lists every added feature in the merge question", async () => {
   expect(cad.calls).toEqual([]);
 });
 
-it("merges and discards only after a second, deliberate step", async () => {
+it("merges in one click and still confirms a discard", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
   using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }));
@@ -1446,20 +1487,19 @@ it("merges and discards only after a second, deliberate step", async () => {
     .getByRole("button", { name: "Merge 3 changes" });
 
   await expect.element(merge).toBeVisible();
-  merge.element().focus();
-  await userEvent.keyboard("{Enter}");
   const dialog = page.getByRole("alertdialog");
-  await expect.element(dialog).toMatchTextContent(/Hole 4/);
-  await dialog.screenshot({ path: "__screenshots__/cad-panel/merge-review.png" });
-  // Pressing Enter again backs out.
-  await cancelWithEnter();
+  const ready = page.getByRole("region", { name: "Ready to merge" });
+  await ready.getByText("Changes", { exact: true }).click();
+  await expect.element(ready).toMatchTextContent(/Hole 4/);
+  await ready.screenshot({ path: "__screenshots__/cad-panel/merge-review.png" });
   await button("Discard").click();
   await userEvent.keyboard("{Escape}");
   await expect.element(dialog).not.toBeInTheDocument();
   expect(cad.calls).toEqual([]);
 
-  await merge.click();
-  await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+  merge.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(dialog).not.toBeInTheDocument();
   const { batchId } = batchOf({ _tag: "merging" });
   await vi.waitFor(() =>
     expect(cad.calls).toMatchObject([
@@ -1510,23 +1550,14 @@ it("marks where Onshape built something else, and asks before that is merged", a
     boxes: [{ min: [0.01, 0.01, 0.006] }],
   });
 
-  await card.getByRole("button", { name: "Merge anyway" }).click();
-  const dialog = page.getByRole("alertdialog");
-  await expect.element(dialog).toMatchTextContent(/differs from your preview/);
-  await cancelWithEnter();
-  expect(cad.calls).toEqual([]);
-
-  // The next check finds nothing. A question that is still open is about what the user saw.
-  await card.getByRole("button", { name: "Merge anyway" }).click();
+  await expect.element(card).toMatchTextContent(/differs from your preview/);
   await act(() => cad.set(ready({ _tag: "same" })));
   await vi.waitFor(() => expect(focus).toBeNull());
-  await expect.element(dialog).toMatchTextContent(/differs from your preview/);
-  await cancelWithEnter();
   await expect.element(page.getByRole("region", { name: "Ready to merge" })).toBeVisible();
-
+  expect(cad.calls).toEqual([]);
   await act(() => cad.set(ready(CUT_CORNERS)));
   await card.getByRole("button", { name: "Merge anyway" }).click();
-  await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "merge" }]));
 });
 
@@ -1652,8 +1683,10 @@ it("does not offer merged changes again before the local copy has caught up", as
   await act(() =>
     cad.set({ draft: synced, batch: batchOf({ _tag: "merged", ...merge }, cleared) }),
   );
-  await button("Done").click();
-  await expect.element(page.getByRole("region", { name: "Merged" })).not.toBeInTheDocument();
+  await expect.element(button("Done")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("region", { name: "Merged" }), { timeout: 9000 })
+    .not.toBeInTheDocument();
 
   // The server still has the batch, and going away and coming back must not bring its card back.
   await act(() => useRightPanelStore.getState().open(CAD_THREAD, "files"));
@@ -1845,10 +1878,9 @@ it("keeps saying that main may hold an earlier merge, in every state until it is
   await expect
     .element(page.getByRole("status").filter({ hasText: /^Ready to merge\. Weaver could not/ }))
     .toBeInTheDocument();
-  // Merging again is the moment it matters most.
-  await button("Merge 3 changes").click();
-  await expect.element(page.getByRole("alertdialog")).toHaveAccessibleDescription(warning);
-  await cancelWithEnter();
+  await expect
+    .element(page.getByRole("region", { name: "Ready to merge" }))
+    .toMatchTextContent(warning);
 
   await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }));
   await expect.element(shown).not.toBeInTheDocument();
@@ -2209,17 +2241,15 @@ it("counts only unreadable edits as lost when everything else was merged", async
     );
 });
 
-it("confirms the branch the user was asked about, even if a newer one passes its check meanwhile", async () => {
+it("merges the checked branch at the click, even if a newer one passes its check meanwhile", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
   using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }));
   await using _app = await openPanel(WIDE);
   await button("Merge 3 changes").click();
-  const dialog = page.getByRole("alertdialog");
   await act(() =>
     cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }, { checkedBranch: MOVED }) }),
   );
-  await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
   // The server refuses it, because this branch is no longer the checked one.
   await vi.waitFor(() =>
     expect(cad.calls).toMatchObject([
@@ -2322,8 +2352,8 @@ it("P6 counts, lists and sends a new value for a shared size like any other chan
       draft: both,
     }),
   );
-  await button("Merge 2 changes").click();
-  const question = page.getByRole("alertdialog");
+  const question = page.getByRole("region", { name: "Ready to merge" });
+  await question.getByText("Changes", { exact: true }).click();
   await expect.element(question.getByRole("listitem")).toHaveLength(2);
   await expect.element(question).toMatchTextContent(/#width/);
 });
@@ -2372,7 +2402,6 @@ it("does not call a merge failed when only its answer was lost", async () => {
   using _unanswered = answerRpc(CAD_WS_METHODS.merge, () => Effect.never);
   await using _app = await openPanel(WIDE);
   await button("Merge 3 changes").click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Merge 3 changes" }).click();
   await expect.element(button("Merge 3 changes")).toBeDisabled();
   await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
   await act(() => socket.drop());
@@ -2418,11 +2447,12 @@ it("lists, counts and sends names and colors of parts, and says which one goes t
   );
   await act(() => cad.set({ batch: ready }));
   await expect.element(page.getByText(/could not tell which: Bearing bore\./)).toBeVisible();
-  await button("Merge 1 change").click();
+  const readyCard = page.getByRole("region", { name: "Ready to merge" });
+  await readyCard.getByText("Changes", { exact: true }).click();
+  const list = readyCard.getByRole("list", { name: "Changes" });
+  await expect.element(list.getByText("Side plate")).toBeVisible();
+  await expect.element(list.getByText("Bearing bore")).not.toBeInTheDocument();
   const question = page.getByRole("alertdialog");
-  await expect.element(question.getByText("Side plate")).toBeVisible();
-  await expect.element(question.getByText("Bearing bore")).not.toBeInTheDocument();
-  await question.getByRole("button", { name: "Cancel" }).click();
 
   // The merge left one behind. Whoever syncs then has to know that it goes from the draft as well.
   const unverified = { _tag: "merged-unverified", ...merge, lacksLooks: true } as const;

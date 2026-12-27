@@ -2585,7 +2585,6 @@
       }
     ]
   ],
-  "c48605b120b24f1f": "Fusionner dans votre espace de travail principal ?",
   "b1b9bdf047f19a96": "Toutes les personnes qui peuvent ouvrir ce document verront ces modifications.",
   "351e448945b7d9a3": "Supprimer la branche temporaire",
   "2991857777d30ac2": [
@@ -2661,6 +2660,7 @@
     ["names"],
     ". Vérifie si c'est toujours le cas, trouve pourquoi et corrige-les dans le brouillon."
   ],
+  "e16dc233bfb56002": "Continuer et fusionner si tout est en ordre",
   "f615a29453a4740b": "Vérifier et continuer",
   "2d83267f45347171": "Weaver n'a pas pu confirmer ce qu'est devenue une fusion précédente. Certaines de ces modifications sont peut-être déjà dans votre espace de travail principal.",
   "d5dd03e1977ecd1b": "Cela ne modifie pas votre espace de travail principal.",

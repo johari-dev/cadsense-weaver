@@ -2563,7 +2563,6 @@
       }
     ]
   ],
-  "c48605b120b24f1f": "Merge into your main workspace?",
   "b1b9bdf047f19a96": "Everyone who can open this document will see these changes.",
   "351e448945b7d9a3": "Delete temporary branch",
   "2991857777d30ac2": [
@@ -2639,6 +2638,7 @@
     ["names"],
     ". Check whether they still are, find out why and fix them in the draft."
   ],
+  "e16dc233bfb56002": "Continue and merge if clean",
   "f615a29453a4740b": "Check and continue",
   "2d83267f45347171": "Weaver could not confirm what became of an earlier merge. Some of these changes may already be in your main workspace.",
   "d5dd03e1977ecd1b": "This does not change your main workspace.",

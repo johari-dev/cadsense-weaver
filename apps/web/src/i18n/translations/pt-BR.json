@@ -2601,7 +2601,6 @@
       }
     ]
   ],
-  "c48605b120b24f1f": "Mesclar no seu espaço de trabalho principal?",
   "b1b9bdf047f19a96": "Todos que podem abrir este documento verão estas alterações.",
   "351e448945b7d9a3": "Excluir ramificação temporária",
   "2991857777d30ac2": [
@@ -2677,6 +2676,7 @@
     ["names"],
     ". Verifique se ainda estão com erro, descubra o motivo e corrija-os no rascunho."
   ],
+  "e16dc233bfb56002": "Continuar e mesclar se estiver tudo certo",
   "f615a29453a4740b": "Verificar e continuar",
   "2d83267f45347171": "O Weaver não conseguiu confirmar o que aconteceu com uma mesclagem anterior. Algumas destas alterações podem já estar no seu espaço de trabalho principal.",
   "d5dd03e1977ecd1b": "Isto não altera seu espaço de trabalho principal.",

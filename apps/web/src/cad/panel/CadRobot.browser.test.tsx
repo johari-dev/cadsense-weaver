@@ -1563,7 +1563,7 @@ it.each([
   { says: "Send and merge", asks: { reason: "others-changed", names: ["Their fillet"] } as const },
   // Also when the newer draft takes so long that the field no longer waits for it.
   { says: "Merge 3 changes", asks: undefined },
-])("E8 $says asks about a size that was still being typed", async ({ says, asks }) => {
+])("E8 $says stops for a size that was still being typed", async ({ says, asks }) => {
   const draft = partOf("4", 491);
   const { source } = draft.manifest!;
   const batch = batchOf(
@@ -1584,7 +1584,7 @@ it.each([
   expect(app.cad.draft()?.revision).toBe(492);
   if (asks) arrives.resolve();
   await expect
-    .element(dialog.getByText(/^The draft changed after this check\. Merging leaves/))
+    .element(page.getByText(/^The draft changed after this check\. Merging leaves/))
     .toBeVisible();
   arrives.resolve();
   expect(sent(app, "merge")).toEqual([]);
@@ -1700,7 +1700,7 @@ it("E9 keeps the sizes locked while a merge is asked for, whichever view is open
   const answer = Promise.withResolvers<void>();
   app.cad.holdMerges(answer.promise);
   await button("Merge 3 changes").click();
-  await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(radius).not.toBeInTheDocument();
   // The batch does not say so yet.
   await act(() => app.cad.set({ batch }));
@@ -1730,7 +1730,7 @@ it("E9 frees the sizes when the send is ready again on another branch, without a
   const answer = Promise.withResolvers<void>();
   app.cad.holdMerges(answer.promise);
   await button("Merge 3 changes").click();
-  await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(radius).not.toBeInTheDocument();
   // Main had moved. The news between the two was for another chat.
   const checkedBranch = OnshapeMicroversionId.make(id("f"));
@@ -3059,10 +3059,9 @@ it("N13 N14 N15 sends the part and its new parts from the robot with one click, 
     .element(ready.getByText("The new parts are loose. Hold them with mates in Onshape."))
     .toBeVisible();
   await shot("robot-new-ready");
+  await expect.element(ready.getByText("2 new parts go on Practice robot.")).toBeVisible();
   await button("Merge all").click();
-  const question = page.getByRole("alertdialog");
-  await expect.element(question.getByText("2 new parts go on Practice robot.")).toBeVisible();
-  await question.getByRole("button", { name: "Merge all" }).click();
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   await vi.waitFor(() => expect(sent(app, "merge")).toHaveLength(1));
 });
 
@@ -3390,14 +3389,14 @@ it("P6 says the one reason first, and what others changed is one more click", as
   await button("Send and merge").click();
   await vi.waitFor(() => expect(sent(app, "merge")).toHaveLength(1));
   await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
-  // Any other reason keeps its question.
+  // An assembly warning also needs just one decision.
   await act(() => app.cad.set({ batch: waiting({ reason: "assembly", names: [] }) }));
   await expect
     .element(ready.getByText("This waits for you because an assembly may lose a part."))
     .toBeVisible();
   await button("Merge all").click();
-  await expect.element(page.getByRole("alertdialog")).toBeVisible();
-  expect(sent(app, "merge")).toHaveLength(1);
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(sent(app, "merge")).toHaveLength(2));
 });
 
 const mergedState = (more: object = {}) =>
@@ -3461,7 +3460,7 @@ it("does not write a request for the agent into the answer to its question", asy
   expect(chat.text).toBe("Fix it.");
 });
 
-it("P6 a send for another robot says so, hides nothing of this one, and is not one click away", async () => {
+it("P6 a send for another robot names it and leaves the open one visible", async () => {
   const world = sendable(BRACES);
   const sentThere = sentBatch(world);
   const on = { ...world.placing.on, elementId: OnshapeElementId.make(id("6")) };
@@ -3481,7 +3480,7 @@ it("P6 a send for another robot says so, hides nothing of this one, and is not o
   await expect.element(send).toHaveAccessibleDescription(/^Finish the last send first/);
 });
 
-it("P6 what goes to the robot from before is not one click away while the next one loads", async () => {
+it("P6 names the earlier robot while the next one loads", async () => {
   const world = sendable(BRACES);
   const asks = { reason: "others-changed", names: ["Theirs"] } as const;
   await using app = await openRobot({ ...world, batch: { ...sentBatch(world), asks } });
@@ -3497,7 +3496,7 @@ it("P6 what goes to the robot from before is not one click away while the next o
   await expect.element(button("Send and merge")).not.toBeInTheDocument();
 });
 
-it("P6 another shape is never one click away, whatever the reason was", async () => {
+it("P6 another shape needs an explicit Merge anyway, whatever the reason was", async () => {
   const world = sendable(BRACES);
   const parts = { here: 1, onshape: 1 };
   const shape = { _tag: "differs", places: [], placeCount: 0, parts } as const;
@@ -3508,8 +3507,8 @@ it("P6 another shape is never one click away, whatever the reason was", async ()
     batch: { ...sentBatch(world, null, state), asks },
   });
   await button("Merge anyway").click();
-  await expect.element(page.getByRole("alertdialog")).toBeVisible();
-  expect(sent(app, "merge")).toEqual([]);
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(sent(app, "merge")).toHaveLength(1));
 });
 
 it("P1 offers Send beside the part while the result of the last one is still there", async () => {

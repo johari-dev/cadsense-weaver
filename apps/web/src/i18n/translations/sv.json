@@ -2577,7 +2577,6 @@
       }
     ]
   ],
-  "c48605b120b24f1f": "Slå samman till din huvudarbetsyta?",
   "b1b9bdf047f19a96": "Alla som kan öppna det här dokumentet kommer att se ändringarna.",
   "351e448945b7d9a3": "Ta bort tillfällig gren",
   "2991857777d30ac2": [
@@ -2653,6 +2652,7 @@
     ["names"],
     ". Kontrollera om de fortfarande är trasiga, ta reda på varför och rätta dem i utkastet."
   ],
+  "e16dc233bfb56002": "Fortsätt och slå ihop om allt är i ordning",
   "f615a29453a4740b": "Kontrollera och fortsätt",
   "2d83267f45347171": "Weaver kunde inte bekräfta vad som hände med en tidigare sammanslagning. Vissa av de här ändringarna kan redan finnas i din huvudarbetsyta.",
   "d5dd03e1977ecd1b": "Det här ändrar inte din huvudarbetsyta.",
