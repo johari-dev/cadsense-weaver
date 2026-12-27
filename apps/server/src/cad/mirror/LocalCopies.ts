@@ -103,6 +103,7 @@ type Step = typeof Step.Type;
 const Document = Schema.Struct({
   others: Schema.Array(StoredTab),
   undo: Schema.Array(Step),
+  undoPartBlocked: Schema.optionalKey(Schema.Boolean),
   redo: Schema.Array(Step),
 });
 type Document = typeof Document.Type;
@@ -418,6 +419,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     const root = path.dirname(files);
     const working = path.join(files, "working");
     return {
+      threadId,
       stored: path.join(root, "local-copy.json"),
       staged: path.join(root, "next-working.json"),
       repair: path.join(root, "repaired-working.json"),
@@ -625,6 +627,41 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     return copy;
   });
 
+  const readVersion = Effect.fn("LocalCopies.readVersion")(function* (
+    threadId: ThreadId,
+    contentId: string,
+  ) {
+    const text = yield* fs
+      .readFileString(path.join(pathsOf(threadId).versions, `${contentId}.json`))
+      .pipe(Effect.catch(storageFailed));
+    const version = decodeVersion(text);
+    if (Result.isFailure(version)) return yield* storageFailed(Cause.squash(version.failure));
+    return "features" in version.success
+      ? version.success
+      : { features: version.success, variableChanges: [] };
+  });
+
+  const valuesAfterStep = (
+    target: StoredTab,
+    before: Pick<CadDraft, "variableChanges">,
+    after: Pick<CadDraft, "variableChanges">,
+  ) => {
+    const key = ({ elementId, name }: CadDraft["variableChanges"][number]) =>
+      JSON.stringify([elementId, name]);
+    const values = new Map(target.variableChanges.map((one) => [key(one), one]));
+    const was = new Map(before.variableChanges.map((one) => [key(one), one]));
+    const next = new Map(after.variableChanges.map((one) => [key(one), one]));
+    for (const row of new Set([...was.keys(), ...next.keys()])) {
+      const value = next.get(row);
+      if (sameJson(was.get(row), value)) continue;
+      // A later change to the very same shared row cannot be undone out of order.
+      if (!sameJson(values.get(row), was.get(row))) return null;
+      if (value) values.set(row, value);
+      else values.delete(row);
+    }
+    return variableChangesOn(target.variableStudios, [...values.values()]);
+  };
+
   const commit = Effect.fn("LocalCopies.commit")(function* (
     paths: Paths,
     wanted: StoredCopy,
@@ -656,6 +693,18 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         const rest = joined ? document.undo.slice(1) : document.undo;
         document = { ...document, undo: [step, ...rest].slice(0, MAX_VERSIONS), redo: [] };
       }
+    }
+    if (document && next.variableStudios.length) {
+      const move = document.undo.find((step) => step.elementId === next.manifest?.source.elementId);
+      const blocked =
+        move &&
+        move !== document.undo[0] &&
+        (yield* Effect.gen(function* () {
+          const before = yield* readVersion(paths.threadId, move.after);
+          const after = yield* readVersion(paths.threadId, move.before);
+          return valuesAfterStep(next, before, after) === null;
+        }).pipe(Effect.orElseSucceed(() => true)));
+      document = { ...document, undoPartBlocked: !!blocked };
     }
     const copy = { ...next, ...(document && { document }) };
     yield* writeAtomically(paths.staged, workingText(copy)).pipe(Effect.catch(storageFailed));
@@ -934,20 +983,6 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       });
   }, Effect.uninterruptible);
 
-  const readVersion = Effect.fn("LocalCopies.readVersion")(function* (
-    threadId: ThreadId,
-    contentId: string,
-  ) {
-    const text = yield* fs
-      .readFileString(path.join(pathsOf(threadId).versions, `${contentId}.json`))
-      .pipe(Effect.catch(storageFailed));
-    const version = decodeVersion(text);
-    if (Result.isFailure(version)) return yield* storageFailed(Cause.squash(version.failure));
-    return "features" in version.success
-      ? version.success
-      : { features: version.success, variableChanges: [] };
-  });
-
   /** Move one edit, leaving the selected part and unrelated table rows alone. */
   const step = Effect.fn("LocalCopies.step")(function* (
     threadId: ThreadId,
@@ -969,20 +1004,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     if (!target) return yield* invalid;
     const before = yield* readVersion(threadId, redo ? move.before : move.after);
     const after = yield* readVersion(threadId, redo ? move.after : move.before);
-    const key = ({ elementId, name }: CadDraft["variableChanges"][number]) =>
-      JSON.stringify([elementId, name]);
-    const values = new Map(target.variableChanges.map((one) => [key(one), one]));
-    const was = new Map(before.variableChanges.map((one) => [key(one), one]));
-    const next = new Map(after.variableChanges.map((one) => [key(one), one]));
-    for (const row of new Set([...was.keys(), ...next.keys()])) {
-      const value = next.get(row);
-      if (sameJson(was.get(row), value)) continue;
-      // A later change to the very same shared row cannot be undone out of order.
-      if (!sameJson(values.get(row), was.get(row))) return yield* invalid;
-      if (value) values.set(row, value);
-      else values.delete(row);
-    }
-    const variableChanges = variableChangesOn(target.variableStudios, [...values.values()]);
+    const variableChanges = valuesAfterStep(target, before, after);
     if (!variableChanges) return yield* invalid;
     const revision = current.revision + 1;
     const changed = {

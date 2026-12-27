@@ -392,9 +392,9 @@ const draftOf = (copy: LocalCopies.StoredTab & Partial<LocalCopies.OpenCopy>): C
     documentHistory: {
       undo: copy.document.undo.length > 0,
       redo: copy.document.redo.length > 0,
-      undoPart: copy.document.undo.some(
-        ({ elementId }) => elementId === copy.manifest?.source.elementId,
-      ),
+      undoPart:
+        !copy.document.undoPartBlocked &&
+        copy.document.undo.some(({ elementId }) => elementId === copy.manifest?.source.elementId),
     },
   }),
   manifest: copy.manifest,

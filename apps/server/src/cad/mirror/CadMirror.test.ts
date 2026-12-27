@@ -654,6 +654,27 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     }),
   );
 
+  // A later edit from another part to the same row must be undone first.
+  it.effect("document drafts: do not offer independent undo across a shared row", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      const pick = (url: string, revision: number) =>
+        world.mirror.importPartStudio(
+          { threadId, url },
+          { revision, picked: true, during: (replace) => replace },
+        );
+      const first = yield* world.setValues(yield* world.import(), change("width", "65 mm"));
+      const other = yield* pick(URL.replace(ELEMENT, OTHER_TAB), first.revision);
+      const second = yield* world.setValues(other, change("width", "75 mm"));
+      const revision = yield* pick(URL, second.revision);
+      expect((yield* world.draft).documentHistory?.undoPart).toBe(false);
+      yield* world.mirror.updateDraft({ threadId, revision, operations: [], step: "undo" }, "user");
+      expect((yield* world.draft).documentHistory?.undoPart).toBe(true);
+      expect((yield* world.draft).variableChanges).toEqual([change("width", "65 mm")]);
+    }),
+  );
+
   it.effect("never parks work in another workspace or when the placement guard fails", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
