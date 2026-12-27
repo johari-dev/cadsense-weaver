@@ -507,6 +507,16 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
       camera: kept?.camera ?? camera ?? NO_CAMERA,
     };
   } else shown = { ...before, isLookedAt, camera: camera ?? before.camera };
+  // Main can replace a draft immediately, even while a fit would still be moving.
+  // Draw the whole robot from the first frame if the last one was entirely in view.
+  if (kept && asked === "assembly-draft" && !dragging && !nextView) {
+    const from = goal ?? kept.camera;
+    if (isInView(cornersOf(kept), from, keptSize ?? size)) {
+      if (!goal) fitFrom = { camera: from, margin };
+      else if (hasSize() && !isInView(cornersOf(shown), goal))
+        goal = fitted(shown.model, goal, shown.explode, margin);
+    }
+  }
   // Not out of the hand of somebody who is turning it.
   arriving = kept && asked === "in-view" && !dragging ? { animate, margin } : null;
   hoverPending = true;

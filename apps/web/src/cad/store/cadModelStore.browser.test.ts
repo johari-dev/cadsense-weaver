@@ -589,14 +589,14 @@ it.each([1, 3])("keeps a growing draft in view with space for %i models", async 
   await app.until("live");
   expect(app.fake.shows.at(-1)).toEqual({
     modelId: "green",
-    ...(count === 1 ? { camera: view(2), wasInView: true } : { camera: "in-view" }),
+    ...(count === 1 ? { camera: view(2), wasInView: true } : { camera: "assembly-draft" }),
   });
   app.models.set("a", "black");
   app.show(robot, "black");
   await app.until("live");
   expect(app.fake.shows.at(-1)).toEqual({
     modelId: "black",
-    camera: count === 1 ? view(2) : "assembly",
+    camera: count === 1 ? view(2) : "current",
   });
 });
 

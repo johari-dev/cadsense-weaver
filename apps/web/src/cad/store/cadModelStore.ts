@@ -391,10 +391,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // A draft only needs a fit if the previous robot fit and the new one does not.
       const assembling = source._tag === "assembly" && !source.draftModelId;
       const handOver =
-        request.isHeld || (source._tag === "local" && source.preview)
+        request.isHeld || assembling || (source._tag === "local" && source.preview)
           ? "current"
-          : assembling
-            ? "assembly"
+          : source._tag === "assembly"
+            ? "assembly-draft"
             : "in-view";
       const lookedFrom = canHandOver ? null : (still?.camera ?? view ?? last?.camera ?? null);
       const from = canHandOver ? handOver : lookedFrom;

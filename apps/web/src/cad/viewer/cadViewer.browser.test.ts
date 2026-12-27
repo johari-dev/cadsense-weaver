@@ -2734,14 +2734,17 @@ it("fits a draft against the last whole assembly, respecting a close-up of that 
   using opened = await openPair();
   const { viewer } = opened;
   // The first pieces fit. The full assembly no longer does. The user keeps this close-up.
-  await viewer.show("large", "assembly");
-  await viewer.show("huge", "in-view");
+  await viewer.show("large", "current");
+  await viewer.show("huge", "assembly-draft");
   expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
   // The smaller robot fits again. A tower that grows out of view follows it.
-  await viewer.show("cubes", "assembly");
-  await viewer.show("large", "in-view");
-  expect((await restingCamera(viewer)).azimuth).toBe(FRONT_CAMERA.azimuth);
+  await viewer.show("cubes", "current");
+  await viewer.show("large", "assembly-draft");
+  // Main can take over immediately, even evicting this drawing before another frame.
   expect(isInPicture(viewer, pair(0.05))).toBe(true);
+  const first = viewer.camera()!;
+  expect(first.azimuth).toBe(FRONT_CAMERA.azimuth);
+  expect(await restingCamera(viewer)).toEqual(first);
 });
 
 it("V2 stays with somebody who has moved closer", async () => {
