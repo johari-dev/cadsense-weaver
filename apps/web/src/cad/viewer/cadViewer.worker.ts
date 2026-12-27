@@ -571,7 +571,8 @@ function answer(message: CadViewerCall) {
       return post({ type: "answer", call, output });
     }
     case "outlineOf": {
-      const output = shown && faceOutline(shown.model.geometry, message.input.faceId);
+      const output =
+        shown && faceOutline(shown.model.geometry, message.input.faceId, message.input.partId);
       return post({ type: "answer", call, output });
     }
     case "capture": {
@@ -719,7 +720,7 @@ function receive(message: CadViewerMessage) {
         ...shown,
         highlights: {
           ...shown.highlights,
-          selected: findEntities(shown.model.geometry, message.ids),
+          selected: findEntities(shown.model.geometry, message.ids, message.partId),
         },
       };
       return requestFrame();
