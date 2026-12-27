@@ -296,6 +296,13 @@ export class FeatureScriptRuntime {
     const model = modelOf(context);
     model.startPicks();
     const before = model.snapshot();
+    // Give each replayed feature a range of transient ids. Adding a region to an earlier sketch
+    // then leaves later independent bodies reusable. The range is a head start, never a limit:
+    // if a feature runs through it, keep counting so no id is reused and creation order still holds.
+    if (step.id !== undefined && model.oc) {
+      const first = (index + 1) * 1_000_000;
+      if (model.geometry.next < first) model.geometry = { ...model.geometry, next: first };
+    }
     const consoleStart = this.interpreter.console.length;
     const noticesStart = this.interpreter.notices.length;
     const id = this.callStd("context.fs", "makeId", [step.id ?? `Feature${index + 1}`]);
