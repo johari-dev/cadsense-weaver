@@ -372,6 +372,7 @@ live("the assembly follows the partial and exact draft, never an old revision", 
         _tag: "ready",
         draftRevision,
         batchId: CadBatchId.make("preview"),
+        featureIds: {},
         modelId: yield* world.saveSynced(BASE, "PART"),
       },
     } satisfies CadLocalRebuild;
@@ -846,12 +847,19 @@ live("mate targets never use a previous draft when no panel follows the drawing"
     yield* drawing.draw({ threadId });
     yield* world.robotWhen(has(placedId));
     const query = drawing.mateTargets({ threadId, id: placedId });
+    const pictured = drawing.mateTargets({ threadId, id: placedId, forPicture: "moving" });
     const before = yield* query;
+    expect((yield* pictured)?.targets).toEqual(before?.targets);
     expect(before?.targets.length).toBeGreaterThan(0);
     yield* world.editAsUser(threadId, [thickness("20 mm")]);
     const after = yield* query;
     expect(after?.targets.length).toBeGreaterThan(0);
     expect(after?.targets).not.toEqual(before?.targets);
+    expect(yield* pictured).toBeNull();
+    yield* drawing.draw({ threadId });
+    const updated = yield* pictured;
+    expect(updated?.targets).toEqual(after?.targets);
+    expect(updated?.others?.map((one) => one.id)).toEqual(["Own"]);
     yield* world.editAsUser(
       threadId,
       bracket.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),

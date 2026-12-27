@@ -4530,6 +4530,15 @@
   "b2b5ab84bf342e8b": "nicht platziert",
   "5b9a5d5bab8d0285": "Diese Baugruppe ist leer.",
   "207fdb9952893c4f": "Kein Teil heißt so.",
+  "61862c3aac765897": "Onshape konnte diese Änderung nicht umsetzen.",
+  "4458ef1aab8f8e9f": ["Onshape konnte „", ["name"], "“ nicht neu aufbauen."],
+  "0630a37b03b01027": "Onshape hat keinen Vorschauzweig zugelassen. Einige Änderungen sind eventuell nicht sichtbar.",
+  "15978b0d6140220d": "Weaver kann Onshape nicht erreichen. Einige Änderungen sind eventuell nicht sichtbar.",
+  "f5be91ceb4f97045": "Wähle ein Onshape-Dokument, um die genaue Form zu sehen.",
+  "aff2406a1c7f8e88": "Die genaue Form ist nicht verfügbar. Einige Änderungen sind eventuell nicht sichtbar.",
+  "9309859aa4acd396": ["Genaue Form in etwa ", ["seconds"], " s"],
+  "0c72087c33a332e7": "Die genaue Form wird erstellt",
+  "93d94259f5c34d20": "Die Baugruppe wird wie zuletzt synchronisiert angezeigt.",
   "896f557e8904de2c": "Neu, nicht in Onshape.",
   "8eb9a8b86ee1bb28": "Neu, vielleicht in Onshape.",
   "71e76e863097aec0": "Aus einem anderen Dokument",
@@ -4678,6 +4687,7 @@
   "ef6f611a8b8e79d2": [["name"], ", ein Meilenstein, unvollständig"],
   "8bd5ce82663e99dc": [["name"], ", ein Meilenstein"],
   "22f257d19888e1d5": "Jetzt",
+  "c4f47b229e38c9f0": "Jetzt, aus Onshape",
   "37b39a68244cb4ed": "Jetzt, von diesem Computer",
   "289cfba8e660964f": "Ohne deine neuesten Änderungen",
   "3d08eca2d7d43f67": "Unvollständig",
@@ -4691,7 +4701,6 @@
   "851798a4c85015c2": "Wird geprüft",
   "47ec6adb824e5a49": "Unklar",
   "d9fb5f81e4193e31": "Nicht gesendet",
-  "ef196b88665d0acc": "Die Form mit deinen Änderungen wird aufgebaut",
   "5522011431d59715": "Kein Volumenkörper zum Anzeigen",
   "44c7316361d0f52c": "Dein Entwurf enthält keinen Volumenkörper, deshalb gibt es keine Form mit deinen Änderungen.",
   "e3322339261f2414": [
@@ -4716,7 +4725,6 @@
     ]
   ],
   "6b379747af34ddfc": "Dieser Computer kann deine Änderungen nicht anzeigen",
-  "5d9e5761a8da788b": "Ohne deine Änderungen",
   "2db5e9a83c7753e1": [
     [
       "count",
@@ -4728,6 +4736,7 @@
     ]
   ],
   "f0d29dafad886cbb": [["name"], " · Nur lokal"],
+  "50b404f4f3b359f3": "Onshape-Vorschau",
   "7e9756c206a36d27": "Nur lokal",
   "c58dc54e828821d8": "Onshape · Temporärer Zweig",
   "69ad56722096e4e5": "Onshape Main",
@@ -8023,8 +8032,6 @@
   "3ce16d8258e56cfd": ["Nicht gespeichert. ", ["reason"]],
   "3fffa7ab4089a713": "Dieses Feature hat keine Maße zum Eingeben.",
   "507903ff9c26a4c0": "Weaver kennt diesen Feature-Typ nicht, daher werden einige davon möglicherweise nicht verwendet.",
-  "311c896b0e9b3674": "Noch nicht am Modell. Es erscheint nach dem Senden.",
-  "2a252dcacf5752d9": "Das Modell zeigt noch die alte Form. Sie wird nach dem Senden aktualisiert.",
   "4ace8febc4d333dc": "Onshape hat diese Kante nicht benannt. Wähle eine Fläche daneben.",
   "a0508f4bffb5b320": "Unbekannt, welches Feature diese Fläche erstellt hat",
   "18f83bc13e9f8871": "Features anzeigen",

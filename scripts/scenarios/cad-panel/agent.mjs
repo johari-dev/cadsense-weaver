@@ -211,7 +211,7 @@ const runTurn = async (threadId, turnId, input) => {
       const { problems } = await use("cad_check", {});
       await say(
         problems.length === 0
-          ? `I set #${name} to ${value} in the draft. ${table ? `${changes[0]}. ` : ""}Click Send to rebuild it in Onshape.`
+          ? `I set #${name} to ${value} in the draft. ${table ? `${changes[0]}. ` : ""}Main stays unchanged until you click Send.`
           : `The check found: ${JSON.stringify(problems)}`,
       );
     } else if (part) {

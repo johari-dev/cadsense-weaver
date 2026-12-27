@@ -4,6 +4,7 @@ import type {
   CadAssemblyStatus,
   CadBoughtPart,
   CadLocalCopyStatus,
+  CadLocalRebuild,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { combined, pieceId } from "@t3tools/shared/cadAssembly";
@@ -30,6 +31,7 @@ import {
   type CadViewer,
   type Vec3,
 } from "../viewer/cadViewerTypes";
+import { CadPreviewNote } from "./CadPreviewNote";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText, needsOnshapeOpened } from "./cadErrorText";
 import {
@@ -95,6 +97,7 @@ export function CadRobot(props: {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
   readonly status: CadAssemblyStatus;
+  readonly rebuild: CadLocalRebuild | null;
   /** The part that is open beside it, null when there is none. */
   readonly copy: CadLocalCopyStatus["copy"];
   /** Whether that part is being read from Onshape. */
@@ -115,6 +118,10 @@ export function CadRobot(props: {
   /** A small one can be read before its list is here. */
   const [isFirstRead, setFirstRead] = useState(false);
   if (isBeingOpened(status) && !isFirstRead) setFirstRead(true);
+  const [previous, setPrevious] = useState<{
+    base: string;
+    drawing: NonNullable<CadLocalRebuild["drawing"]>;
+  } | null>(null);
   if (pieces.data === null) {
     return pieces.error === null ? (
       <Centered title={gt`Loading`} />
@@ -129,6 +136,51 @@ export function CadRobot(props: {
     );
   }
   const { assembly, revision } = pieces.data;
+  const { drawing, preview } = props.rebuild ?? {};
+  const changed =
+    copy && copy.operationCount > 0 && copy.onshape?.source.documentId === assembly.ref.documentId;
+  const current =
+    changed &&
+    !status.isLoading &&
+    drawing &&
+    drawing.baseModelId === status.robot?.modelId &&
+    drawing.draftRevision === copy.draftRevision
+      ? drawing
+      : null;
+  const base = JSON.stringify([copy?.onshape?.source, status.robot?.modelId]);
+  if (current && (current !== previous?.drawing || previous.base !== base))
+    setPrevious({ base, drawing: current });
+  else if (previous && (!changed || status.isLoading || previous.base !== base)) setPrevious(null);
+  const older =
+    !current &&
+    changed &&
+    !status.isLoading &&
+    previous?.base === base &&
+    previous.drawing.draftRevision < copy.draftRevision
+      ? previous.drawing
+      : null;
+  const shown = current ?? older;
+  const note =
+    changed && preview?.draftRevision === copy.draftRevision && !current?.exact ? (
+      preview._tag === "ready" ? (
+        older ? (
+          gt`Without your latest changes`
+        ) : current ? (
+          gt`Local only`
+        ) : (
+          gt`Showing the assembly as last synced.`
+        )
+      ) : (
+        <>
+          {older ? <>{gt`Without your latest changes`} · </> : null}
+          <CadPreviewNote key={preview.draftRevision} preview={preview} />
+        </>
+      )
+    ) : older ? (
+      gt`Without your latest changes`
+    ) : current && !current.exact ? (
+      gt`Local only`
+    ) : null;
   return (
     <CadModelArea
       another={<CadOpenAnother threadRef={threadRef} />}
@@ -137,14 +189,16 @@ export function CadRobot(props: {
       <cadPanelSlots.Robot
         threadRef={threadRef}
         visible={props.visible}
-        source={SHOWN}
-        revision={status.robot?.modelId ?? NO_ROBOT}
+        source={shown ? { ...SHOWN, draftModelId: shown.modelId } : SHOWN}
+        revision={shown?.modelId ?? status.robot?.modelId ?? NO_ROBOT}
         facts={null}
       >
         {(phase, viewer, _onScreen, failure) => (
           <OpenedRobot
             threadRef={threadRef}
             status={status}
+            draftNote={current?.exact && phase === "loading" ? <CadPreviewNote /> : note}
+            isDraft={!!shown}
             assembly={assembly}
             // The list comes a moment after the status, whose states are for the pieces of its own revision.
             isListCurrent={revision === status.revision}
@@ -173,6 +227,8 @@ const IN_USE = "[data-cad-in-use]";
 
 /** Everything that floats over the robot. */
 function OpenedRobot(props: {
+  readonly draftNote: ReactNode;
+  readonly isDraft: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly status: CadAssemblyStatus;
   readonly assembly: CadAssembly;
@@ -571,7 +627,7 @@ function OpenedRobot(props: {
     const box = viewer?.model() ?? null;
     const isSame = last !== null && last.robot?.modelId === robot?.modelId;
     if (!isSame) noteRobotView(viewed, { last: { robot, box } });
-    if (viewer === null || last === null || isTheirs) return;
+    if (viewer === null || last === null || isTheirs || props.isDraft) return;
     const isGrowing = last.robot?.isWhole === false && last.robot.revision === robot?.revision;
     // As when a sync brings the shapes that Onshape did not give before.
     const isLarger = box !== null && (last.box === null || outgrows(box, last.box));
@@ -762,7 +818,11 @@ function OpenedRobot(props: {
           )}
         </div>
       ) : null}
-      {status.isLoading ? null : (hasNew || isGoneDrawn) && phase === "live" ? (
+      {props.draftNote ? (
+        <p role="status" className={CAD_NOTE_CLASS}>
+          {props.draftNote}
+        </p>
+      ) : status.isLoading || props.isDraft ? null : (hasNew || isGoneDrawn) && phase === "live" ? (
         // Not all on screen is from Onshape, and the new parts have their own badge.
         isOlder ? (
           <p role="status" className={cn(CAD_NOTE_CLASS, "text-warning-foreground")}>

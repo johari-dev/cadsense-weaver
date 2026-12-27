@@ -480,7 +480,10 @@ const startWorld = Effect.fn("startWorld")(function* (
       part: { _tag: "draft", madeBy, nth: 0, since: draft.placementSince ?? historySince },
     }));
   const isExtrude = ({ featureType }: OnshapeFeature) => featureType === "extrude";
-  const syncPart: CadPartAndRobot.CadPartAndRobot["Service"]["syncPart"] = ({
+  type SyncPart = CadPartAndRobot.CadPartAndRobot["Service"]["syncPart"];
+  let lastSent: Parameters<SyncPart>[0]["sent"];
+  const syncPart: SyncPart = ({
+    sent,
     discardRevision,
     expectedMicroversionId,
     keep,
@@ -512,6 +515,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         return;
       }
       if (discardRevision === undefined) return yield* syncKeepingEdits;
+      lastSent = sent;
       yield* Queue.offer(syncs, discardRevision);
       if (draft.manifest === null) {
         return yield* new CadRequestError({ reason: "not-in-onshape" });
@@ -936,6 +940,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         },
       }),
     draft: () => draft,
+    lastSent: () => lastSent,
     syncKeeping: Effect.suspend(() =>
       batches().sync({ threadId, keep: { revision: draft.revision } }),
     ),
@@ -953,6 +958,10 @@ const startWorld = Effect.fn("startWorld")(function* (
         manifest: { ...manifest, source, name: "Arm" },
         workingFeatures: change(draft.baseFeatures),
       };
+    },
+    restoreOtherHistory: () => {
+      if (!sibling?.documentHistory) return assert.fail("No earlier draft to restore");
+      draft = { ...draft, revision: draft.revision + 1, documentHistory: sibling.documentHistory };
     },
     // Restoring a different copy of the same revision leaves the tab name and change count intact.
     restoreOther: (change: Change) => {
@@ -6859,6 +6868,34 @@ for (const [title, prepare] of [
           world.onshape.editElsewhere(world.onshape.mainId);
           assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
         }
+      }),
+  );
+}
+
+// The refresh could use the live draft instead of the click, or forget the new ids
+// after recovering a merge whose reply was lost.
+for (const lost of [false, true]) {
+  scenario(
+    `edits after Send: refresh gets the frozen draft and assigned ids, lost=${lost}`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(pocket);
+        const click = world.draft();
+        yield* world.apply;
+        const checked = yield* world.settled;
+        world.change(setValue("Fillet", "radius", "8 mm"));
+        if (lost) world.onshape.interfere({ on: isMerge, lose: "answer" });
+        yield* world.merge;
+        if (lost) {
+          yield* world.settled;
+          yield* world.restart;
+          yield* world.merge;
+        }
+        yield* world.refreshed;
+        assert.strictEqual(world.onshape.calls.filter(isMerge).length, 1);
+        assert.deepEqual(world.lastSent()?.workingFeatures, click.workingFeatures);
+        assert.deepEqual(world.lastSent()?.plan, checked.plan);
+        assert.deepEqual(world.lastSent()?.featureIds, checked.featureIds);
       }),
   );
 }
@@ -13792,6 +13829,33 @@ tableScenario("document Send: only the other tab changed", (world) =>
     assert.lengthOf(onshape.calls.filter(isMerge), 1);
     assert.strictEqual(valueOf(onshape.main().studio.features[3], "radius"), "3 mm");
     assert.strictEqual(valueOf(onshape.main().tabs[SIDE]?.features[3], "radius"), "7 mm");
+  }),
+);
+
+// A clean tab drops out of the next batch. Restoring its add after restart must still
+// detect the id assigned by the earlier merge before sending a second copy to the branch.
+tableScenario("document Send: remembers an add across a send of another part", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const add = addLast(fillet("new-fillet", "Boss fillet", "Boss", "1 mm"));
+    world.editOther(SIDE, add);
+    yield* applyAndMerge(world);
+    const added = () =>
+      onshape.main().tabs[SIDE]!.features.filter(({ name }) => name === "Boss fillet");
+    assert.lengthOf(added(), 1);
+    world.change(wider);
+    yield* applyAndMerge(world);
+    yield* world.restart;
+    world.restoreOtherHistory();
+    const before = onshape.calls.filter(isAdd).length;
+    const { state } = yield* applyAndSettle(world);
+    assert.strictEqual(state._tag, "failed", describeState(state));
+    assert.lengthOf(onshape.calls.filter(isAdd), before);
+    assert.strictEqual(
+      problemsOf(state)[0]!.reason,
+      "An earlier send already put this into the main workspace.",
+    );
+    assert.lengthOf(added(), 1);
   }),
 );
 

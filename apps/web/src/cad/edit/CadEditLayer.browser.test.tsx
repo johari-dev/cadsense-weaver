@@ -469,7 +469,7 @@ it("promises nothing after sending when the server sees no change", async () => 
   await expect.element(screen.getByText(/still shows the old shape/)).not.toBeInTheDocument();
 });
 
-it("types a size on the clicked face, keeps its unit and marks the shape as old", async () => {
+it("types a size on the clicked face and keeps its unit without promising a send", async () => {
   await using panel = await open();
   await panel.viewer.clickFace([BORE]);
   const size = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
@@ -483,7 +483,7 @@ it("types a size on the clicked face, keeps its unit and marks the shape as old"
     .element(
       panel.screen.getByText("The model still shows the old shape. It updates after you send."),
     )
-    .toBeVisible();
+    .not.toBeInTheDocument();
   expect(panel.viewer.selected).toEqual(["JUC"]);
 });
 
@@ -1044,6 +1044,33 @@ it("says what was not saved when the server refuses it after its field is gone",
     );
 });
 
+it("keeps a picked feature selected when its exact preview replaces the local model", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await page.viewport(900, 700);
+  await using screen = await render(<Panel server={server} viewer={viewer} />);
+  await viewer.clickFace([BORE]);
+  const bore = screen.getByRole("textbox", { name: "Bore Diameter" });
+  await expect.element(bore).toBeVisible();
+  const preview = {
+    _tag: "ready",
+    draftRevision: 1,
+    batchId: batchOf(server, { _tag: "ready-to-merge", problems: [] }, {}).batchId,
+    modelId: "exact",
+    featureIds: {},
+  } as const;
+  await screen.rerender(<Panel server={server} viewer={null} shows={preview} />);
+  await screen.rerender(<Panel server={server} viewer={viewer} shows={preview} />);
+  await expect.element(bore).toBeVisible();
+  expect(viewer.selected).toEqual([BORE]);
+  await viewer.clickFace([BORE]);
+  const local = rebuiltHere(server);
+  await screen.rerender(<Panel server={server} viewer={null} shows={local} />);
+  await screen.rerender(<Panel server={server} viewer={viewer} shows={local} />);
+  await expect.element(bore).toBeVisible();
+  expect(viewer.selected).toEqual([BORE]);
+});
+
 it("takes focus only for a click on the model", async () => {
   const server = new StandInServer();
   const viewer = new StandInViewer();
@@ -1398,7 +1425,7 @@ it("adds a hole where the face was clicked, as one step, once nothing is missing
   await expect.element(panel.screen.getByRole("button", { name: /^Hole 1 ⌀/ })).toHaveFocus();
   await expect
     .element(panel.screen.getByText("Not on the model yet. It appears after you send."))
-    .toBeVisible();
+    .not.toBeInTheDocument();
   await expect
     .element(panel.screen.getByRole("button", { name: "Undo: Add Hole 1" }))
     .toBeVisible();
@@ -1617,7 +1644,7 @@ it("warns about a hole that Onshape reports as fine but built somewhere else", a
   expect(screen.container.querySelector("[role=alert]")).toBeNull();
 });
 
-it("marks the rebuilt model as old when a size goes back to what main has", async () => {
+it("avoids a second progress note when a size goes back to what main has", async () => {
   const server = new StandInServer();
   const viewer = new StandInViewer();
   await page.viewport(900, 700);
@@ -1635,7 +1662,7 @@ it("marks the rebuilt model as old when a size goes back to what main has", asyn
     .toHaveValue("9.5 mm");
   await expect.element(old).not.toBeInTheDocument();
   await act(() => server.save("user", bracket));
-  await expect.element(old).toBeVisible();
+  await expect.element(old).not.toBeInTheDocument();
 });
 
 it("knows a new hole by a click on the rebuilt model, before and after the next sync", async () => {
@@ -1655,6 +1682,16 @@ it("knows a new hole by a click on the rebuilt model, before and after the next 
 
   // Onshape calls it by an id of its own, which the draft has never heard of.
   const batch = batchOf(server, ready, { [placeholder]: "FBuiltHole" });
+  const preview = {
+    _tag: "ready",
+    draftRevision: 1,
+    batchId: batch.batchId,
+    modelId: "exact",
+    featureIds: batch.featureIds,
+  } as const;
+  await screen.rerender(<Panel server={server} viewer={viewer} shows={preview} />);
+  await viewer.clickFace(["FBuiltHole"]);
+  await expect.element(screen.getByRole("textbox", { name: "Hole 1 Diameter" })).toBeVisible();
   await screen.rerender(<Panel server={server} viewer={viewer} batch={batch} shows="batch" />);
   await viewer.clickFace(["FBuiltHole"]);
   await expect.element(screen.getByText("Hole 1", { exact: true }).first()).toBeVisible();
@@ -1664,7 +1701,7 @@ it("knows a new hole by a click on the rebuilt model, before and after the next 
   await expect.element(screen.getByText(/still shows the old shape/)).not.toBeInTheDocument();
   await screen.getByRole("textbox", { name: "Hole 1 Diameter" }).fill("4 mm");
   await userEvent.keyboard("{Enter}");
-  await expect.element(screen.getByText(/still shows the old shape/)).toBeVisible();
+  await expect.element(screen.getByText(/still shows the old shape/)).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Delete Hole 1" }).click();
   await expect.element(screen.getByText("Made by Hole 1, which the draft deletes")).toBeVisible();
   await act(() => server.save("user", draftWithHole));
@@ -3202,12 +3239,14 @@ it("keeps a listed feature's buttons under the pointer while a typed size is sav
   await screen.getByRole("button", { name: /^Bore ⌀/ }).click();
   await userEvent.click(screen.getByRole("textbox", { name: "Bore Diameter" }));
   await userEvent.keyboard("{Control>}a{/Control}9 mm");
-  // Pressing the mouse leaves the field and saves it, which adds a note about the old shape.
+  // Pressing the mouse leaves the field and saves it.
   const ask = screen.getByRole("button", { name: "Ask about this" });
   const before = ask.element().getBoundingClientRect();
   await ask.click({ delay: 200 });
   await expect.poll(() => expressionIn(server.features, BORE, "holeDiameterV3")).toBe("9 mm");
-  await expect.element(screen.getByText(/^The model still shows the old shape/)).toBeVisible();
+  await expect
+    .element(screen.getByText(/^The model still shows the old shape/))
+    .not.toBeInTheDocument();
   expect(Math.abs(ask.element().getBoundingClientRect().top - before.top)).toBeLessThan(2);
   expect(asked.map(({ record }) => record.label)).toEqual(["Bore"]);
 });
@@ -3409,7 +3448,7 @@ it("P1 P2 saves a shared size to its table, and undo and redo follow", async () 
     .toMatchTextContent(/#span\s*Before: 80 mm/);
   await expect
     .element(screen.getByText("The model still shows the old shape. It updates after you send."))
-    .toBeVisible();
+    .not.toBeInTheDocument();
 
   await act(() => server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm")));
   await screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" }).click();
