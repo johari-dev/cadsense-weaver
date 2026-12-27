@@ -55,15 +55,12 @@ export class CadPlacedDrawing extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<Whereabouts>, CadLocalError>;
     /** The geometry of one drawn occurrence, as it lies now. Null while the drawing is behind. */
     readonly mateTargets: (
-      input: CadThreadInput & { readonly id: string; readonly revision?: number },
-    ) => Effect.Effect<
-      {
-        readonly name: string;
-        readonly hasEdges: boolean;
-        readonly targets: ReadonlyArray<MateTarget>;
-      } | null,
-      CadLocalError
-    >;
+      input: CadThreadInput & {
+        readonly id: string;
+        readonly revision?: number;
+        readonly forPicture?: "moving" | "fixed";
+      },
+    ) => Effect.Effect<MateGeometry | null, CadLocalError>;
     /**
      * These parts as the draft names them now, without those that it does not make, and its bodies, which are
      * rebuilt for it if any of them is a part of the draft. Fails with `draft-changed` unless all of that is of
@@ -97,6 +94,20 @@ export class CadPlacedDrawing extends Context.Service<
     readonly follow: (input: CadThreadInput) => Stream.Stream<never>;
   }
 >()("t3/cad/assembly/CadPlacedDrawing") {}
+
+export interface MateGeometry {
+  readonly name: string;
+  readonly modelId: string;
+  readonly placingRevision: number;
+  /** Boxes of the other pieces from this same snapshot, for a moving part. */
+  readonly others?: ReadonlyArray<Whereabouts>;
+  /** The occurrence, then the mesh as drawn (including its placement inside the source part). */
+  readonly place: CadPlace;
+  readonly transform: CadPlace;
+  readonly bounds: Box;
+  readonly hasEdges: boolean;
+  readonly targets: ReadonlyArray<MateTarget>;
+}
 
 export interface Whereabouts extends Box {
   readonly id: string;
@@ -222,7 +233,7 @@ const make = Effect.gen(function* () {
     );
   const currentDrawing = Effect.fn("CadPlacedDrawing.currentDrawing")(function* (
     threadId: ThreadId,
-    ids: ReadonlyArray<string>,
+    ids: ReadonlyArray<string> | null,
   ) {
     const status = Option.getOrNull(
       Option.flatten(
@@ -232,7 +243,7 @@ const make = Effect.gen(function* () {
       ),
     );
     const { assembly, revision } = yield* assemblies.read({ threadId });
-    const { parts } = yield* placed.read({ threadId });
+    const { parts, revision: placingRevision } = yield* placed.read({ threadId });
     const { modelId } = yield* assemblies.readModel({ threadId });
     // During a sync the file is still of the robot before it, whose pieces were in other places.
     if (status?.robot?.modelId !== modelId || status.robot.revision !== revision) return null;
@@ -247,28 +258,34 @@ const make = Effect.gen(function* () {
       ...parts.map(({ placedId, place }) => [placedId, place] as const),
     ]);
     const own = new Map(status.robot.placed.map((one) => [one.placedId, one.own]));
+    const wanted = ids && new Set(ids);
     const pieces = model.header.parts.flatMap((part) => {
       const id = part.partId;
       const place = places.get(id);
-      if (!place || !ids.includes(id)) return [];
+      if (!place || (wanted && !wanted.has(id))) return [];
       const transform = own.has(id) ? combined(place, own.get(id)!) : part.transform;
       return [{ part: { ...part, transform }, place, mesh: model.header.meshes[part.mesh]! }];
     });
-    return { model, revision, pieces, parts };
+    return { model, modelId, revision, pieces, parts, placingRevision };
   });
 
-  const whereabouts: CadPlacedDrawing["Service"]["whereabouts"] = Effect.fn(
-    "CadPlacedDrawing.whereabouts",
-  )(function* ({ threadId, ids }) {
-    const drawn = yield* currentDrawing(threadId, ids);
-    return (
-      drawn?.pieces.map(({ part, place, mesh }) => ({
+  const boxesOf = (
+    drawn: NonNullable<Effect.Success<ReturnType<typeof currentDrawing>>>,
+    except?: string,
+  ) =>
+    drawn.pieces
+      .filter(({ part }) => part.partId !== except)
+      .map(({ part, place, mesh }) => ({
         id: part.partId,
         name: part.name,
         place,
         ...boxAt(part.transform, mesh.bounds),
-      })) ?? []
-    );
+      }));
+  const whereabouts: CadPlacedDrawing["Service"]["whereabouts"] = Effect.fn(
+    "CadPlacedDrawing.whereabouts",
+  )(function* ({ threadId, ids }) {
+    const drawn = yield* currentDrawing(threadId, ids);
+    return drawn ? boxesOf(drawn) : [];
   }, Effect.scoped);
 
   /** Null without an open part, and when it could not be tried. */
@@ -303,10 +320,10 @@ const make = Effect.gen(function* () {
 
   const mateTargets: CadPlacedDrawing["Service"]["mateTargets"] = Effect.fn(
     "CadPlacedDrawing.mateTargets",
-  )(function* ({ threadId, id, revision }) {
-    const drawn = yield* currentDrawing(threadId, [id]);
+  )(function* ({ threadId, id, revision, forPicture }) {
+    const drawn = yield* currentDrawing(threadId, forPicture === "moving" ? null : [id]);
     if (!drawn || (revision !== undefined && revision !== drawn.revision)) return null;
-    const [piece] = drawn.pieces;
+    const piece = drawn.pieces.find((one) => one.part.partId === id);
     if (!piece) return null;
     let { model } = drawn;
     let { part } = piece;
@@ -330,7 +347,25 @@ const make = Effect.gen(function* () {
     const shape = yield* readMesh(model, model.header.meshes[part.mesh]!).pipe(
       Effect.catch(storageFailed),
     );
+    // A picture uses the assembled file. A rebuild during drawing can have left an older mesh
+    // there, even if its bounding box and the number of faces are unchanged.
+    if (forPicture && model !== drawn.model) {
+      if (!sameJson(part.transform, piece.part.transform)) return null;
+      const visible = yield* readMesh(drawn.model, piece.mesh).pipe(Effect.catch(storageFailed));
+      for (const key of Object.keys(shape) as Array<keyof typeof shape>) {
+        const values = shape[key];
+        const previous = visible[key];
+        if (values.length !== previous.length || !values.every((n, i) => n === previous[i]))
+          return null;
+      }
+    }
     return {
+      modelId: drawn.modelId,
+      placingRevision: drawn.placingRevision,
+      ...(forPicture === "moving" && { others: boxesOf(drawn, id) }),
+      place: piece.place,
+      transform: part.transform,
+      bounds: model.header.meshes[part.mesh]!.bounds,
       name: piece.part.name,
       hasEdges: part.edgeIds.length > 0 && part.edgeIds.every(Boolean),
       targets: targetsOf(shape, part),

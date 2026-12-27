@@ -93,11 +93,13 @@ export function matePose(current: CadPlace, moving: MateSeat, fixed: MateSeat, f
   const destination = add(to.at, to.z, offset);
   const shift = add(destination, turn(from.at), -1);
   const rotation = [...turn([1, 0, 0]), 0, ...turn([0, 1, 0]), 0, ...turn([0, 0, 1]), 0];
-  const place = rigidPlace(combined([...rotation, ...shift, 1], original));
+  const delta = [...rotation, ...shift, 1];
+  const place = rigidPlace(combined(delta, original));
   if (!place) return null;
   const cosine = (rotation[0]! + rotation[5]! + rotation[10]! - 1) / 2;
   return {
     place,
+    delta,
     meters: length(add(destination, from.at, -1)),
     radians: Math.acos(Math.max(-1, Math.min(1, cosine))),
     free: ({ fastened: "none", revolute: "turn", slider: "slide" } as const)[fit.kind],
