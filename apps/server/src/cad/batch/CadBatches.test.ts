@@ -16453,7 +16453,7 @@ bigScenario("Preview: late Stop after a failed handoff brings the shape back", (
     world.comparing.before = NOT_HERE;
     world.failKeeping();
     yield* world.built();
-    yield* Effect.forkScoped(previewed(world).pipe(Effect.exit));
+    const showing = yield* Effect.forkScoped(previewed(world));
     yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
     yield* world.sendAll;
     beforeMerge(
@@ -16465,6 +16465,7 @@ bigScenario("Preview: late Stop after a failed handoff brings the shape back", (
       ),
     );
     yield* Deferred.succeed(release, undefined);
+    assert.strictEqual((yield* Fiber.join(showing))._tag, "unavailable");
     yield* world.latest.pipe(
       Stream.filter((batch) => batch?.state._tag === "ready-to-merge" && world.shape() !== null),
       Stream.runHead,

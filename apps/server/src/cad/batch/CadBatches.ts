@@ -5015,15 +5015,30 @@ const make = Effect.gen(function* () {
         yield* forgetPreview(job.file).pipe(
           logOnly("Could not remove the preview record after Send"),
         );
-        if (
-          picture &&
-          (yield* models.keepPreview({
-            threadId,
-            batchId: batch.batchId,
-            modelId: picture.modelId,
-          }))
-        )
+        if (picture) {
+          const kept = yield* models
+            .keepPreview({
+              threadId,
+              batchId: batch.batchId,
+              modelId: picture.modelId,
+            })
+            .pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                (cause) =>
+                  Effect.logWarning("Could not retain the preview for Send.", cause).pipe(
+                    Effect.as(false),
+                  ),
+              ),
+            );
+          if (!kept)
+            return {
+              _tag: "unavailable",
+              reason: "unknown",
+              draftRevision: current.revision,
+            } satisfies CadDraftPreview;
           yield* Deferred.succeed(drawing.ready, picture);
+        }
       }
       return result;
     }).pipe(
