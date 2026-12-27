@@ -69,7 +69,7 @@ const NEEDS_NEW_VIEWER: ReadonlySet<CadViewerFailure> = new Set([
   "out-of-memory",
   "unexpected",
 ]);
-/** Only for a model that comes where there was nothing to see. */
+/** Fade in the first model or fade away its saved picture. */
 const FADE_MS = 240;
 /** A panel being dragged wider settles before its new size is captured. */
 const RESIZE_SETTLE_MS = 300;
@@ -102,10 +102,10 @@ const painted = (view: Window) =>
     view.requestAnimationFrame(() => view.requestAnimationFrame(() => resolve()));
   });
 
-const fadeIn = (canvas: HTMLCanvasElement) => {
+const fade = (canvas: HTMLCanvasElement, opacity: number[]) => {
   const view = canvas.ownerDocument.defaultView;
   if (view?.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  canvas.animate({ opacity: [0, 1] }, { duration: FADE_MS, easing: "ease-out" });
+  return canvas.animate({ opacity }, { duration: FADE_MS, easing: "ease-out" });
 };
 
 /** Resolves once `page` cannot be seen, because its window is minimized or closed. */
@@ -419,8 +419,19 @@ export function createCadModelStore(input: CadModelStoreInput) {
         return waitForNext();
       }
       viewer.canvas.style.visibility = "";
-      if (live === null && still === null) fadeIn(viewer.canvas);
-      setStill(null);
+      if (live === null && still === null) fade(viewer.canvas, [0, 1]);
+      // The saved view covers the canvas until the new viewer has drawn, including after GPU loss.
+      const leaving = source._tag === "assembly" && still && fade(still.picture, [1, 0]);
+      if (leaving) {
+        const remove = () => {
+          signal.removeEventListener("abort", remove);
+          leaving.onfinish = null;
+          leaving.cancel();
+          setStill(null);
+        };
+        leaving.onfinish = remove;
+        signal.addEventListener("abort", remove, { once: true });
+      } else setStill(null);
       live = { viewer, modelId: file.modelId, request };
       view = null;
       lostDownloads = 0;

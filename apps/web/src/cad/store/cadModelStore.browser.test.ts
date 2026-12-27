@@ -945,12 +945,27 @@ it("ends on the last thread opened, however fast", async () => {
 it("draws the open model again after the GPU is lost", async () => {
   await using app = await setUp();
   app.models.set("a", "red");
-  app.open("a");
+  app.open("a", robot, "red");
   await app.until("live");
   await app.saved();
+  // Recovery may have the whole file long before the replacement viewer has finished drawing.
+  const resume = app.holdDownloads();
   app.fake.lose();
-  expect(app.states.at(-1)).not.toBe("live");
+  await app.until("still");
+  await vi.waitFor(() => expect(app.viewers).toHaveLength(2));
+  const replacement = app.fake;
+  const drawn = replacement.holdAnswers();
+  resume();
+  await replacement.drew("red");
+  expect(app.states.at(-1)).toBe("still");
+  expect(app.seen()).toBe("red");
+  const picture = app.host.lastElementChild!;
+  expect(picture.getAnimations()).toHaveLength(0);
+  drawn();
   await app.until("live");
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+    expect(picture.getAnimations()).toHaveLength(1);
+  await vi.waitFor(() => expect(picture.isConnected).toBe(false));
   expect(app.seen()).toBe("red");
   expect(app.downloads).toEqual(["red", "red"]);
 });

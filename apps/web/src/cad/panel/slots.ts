@@ -71,7 +71,7 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   ) => ReactNode;
 }
 export type CadModelSlotProps = CadShownSlotProps<CadModelSource, CadShapeFacts>;
-export type CadRobotSlotProps = CadShownSlotProps<CadAssemblyModelFile["source"], null>;
+export type CadRobotSlotProps = CadShownSlotProps<CadAssemblyModelFile["source"], string | null>;
 
 export interface CadEditCard {
   readonly isOpen: boolean;

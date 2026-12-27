@@ -12,7 +12,14 @@ import { holdTargetOf } from "@t3tools/shared/cadHoldTarget";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CloudIcon, RefreshCwIcon } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Button } from "../../components/ui/button";
@@ -191,9 +198,9 @@ export function CadRobot(props: {
         visible={props.visible}
         source={shown ? { ...SHOWN, draftModelId: shown.modelId } : SHOWN}
         revision={shown?.modelId ?? status.robot?.modelId ?? NO_ROBOT}
-        facts={null}
+        facts={shown?.modelId ?? status.robot?.modelId ?? null}
       >
-        {(phase, viewer, _onScreen, failure) => (
+        {(phase, viewer, onScreen, failure) => (
           <OpenedRobot
             threadRef={threadRef}
             status={status}
@@ -203,6 +210,7 @@ export function CadRobot(props: {
             // The list comes a moment after the status, whose states are for the pieces of its own revision.
             isListCurrent={revision === status.revision}
             phase={phase}
+            hasPicture={onScreen !== null}
             failure={failure}
             viewer={viewer}
             isFirstRead={isFirstRead}
@@ -234,6 +242,7 @@ function OpenedRobot(props: {
   readonly assembly: CadAssembly;
   readonly isListCurrent: boolean;
   readonly phase: CadModelPhase;
+  readonly hasPicture: boolean;
   readonly failure: CadModelFailure | null;
   readonly viewer: CadViewer | null;
   /** Whether nobody had seen this robot when the panel showed it first. */
@@ -282,7 +291,9 @@ function OpenedRobot(props: {
   const isReading = isBeingOpened(status);
   const [isOpening, setOpening] = useState(isReading || props.isFirstRead);
   // Not whenever it loads: one that is here already must not make room for this when the thread opens.
-  if (isReading ? !isOpening : isOpening && phase !== "loading") setOpening(isReading);
+  const waitingForFrame = phase === "loading" && !props.hasPicture;
+  if (isReading ? !isOpening : isOpening && !waitingForFrame && phase !== "live")
+    setOpening(isReading);
 
   const newParts = useNewParts(props.threadRef, assembly);
   const bought = useBoughtParts(props.threadRef, assembly);
@@ -308,6 +319,20 @@ function OpenedRobot(props: {
     setPickedBoughtId(id);
   });
   const root = useRef<HTMLDivElement>(null);
+  // Crossfade the opening picture with the viewer's first frame, including after a GPU restart.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer owns the canvas animation outside React
+  useLayoutEffect(() => {
+    const overlay = root.current;
+    if (!overlay || !isOpening || isReading || phase !== "live") return;
+    const view = overlay.ownerDocument.defaultView;
+    if (!view || view.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setOpening(false);
+      return;
+    }
+    const fade = overlay.animate({ opacity: [1, 0] }, { duration: 240, easing: "ease-out" });
+    fade.onfinish = () => setOpening(false);
+    return () => fade.cancel();
+  }, [isOpening, isReading, phase]);
   /** Tells the list how tall the notes are, which it would cover. */
   const tellNotes = useStableCallback((notes: HTMLDivElement | null) => {
     if (notes === null) return;
@@ -681,7 +706,9 @@ function OpenedRobot(props: {
     );
   const notes = (
     <>
-      {status.isLoading ? <LoadingTag status={status} /> : null}
+      {status.isLoading || phase === "still" || waitingForFrame ? (
+        <LoadingTag status={status} />
+      ) : null}
       <Notices
         status={status}
         withoutShape={isListCurrent ? shapelessParts(assembly, status) : []}
@@ -1102,7 +1129,6 @@ function FirstLoad(props: { readonly status: CadAssemblyStatus; readonly actions
   );
   // All of it is here, and only the browser still loads it. There is nothing left to cancel.
   const inBrowser = status.robot !== null;
-  if (inBrowser && (!data || shown !== data)) return <Centered title={gt`Opening ${{ name }}`} />;
   return (
     <Centered
       title={gt`Opening ${{ name }}`}

@@ -125,7 +125,12 @@ let frame = 0;
 let movedAt: number | null = null;
 let dirty = false;
 /** A `show` waiting for its picture to reach the canvas. `keeps` is whether it keeps the camera. */
-let showing: { call: number; drawn: boolean; keeps: boolean } | null = null;
+let showing: {
+  call: number;
+  drawn: boolean;
+  keeps: boolean;
+  fence?: ReturnType<NonNullable<typeof renderer>["fencePicture"]>;
+} | null = null;
 /** A `setView` waiting for the canvas to have a size and for `show` to have drawn its own camera. */
 let nextView: Extract<CadViewerMessage, { type: "view" }> | null = null;
 
@@ -155,13 +160,27 @@ function requestFrame(redraw = true) {
   if (frame === 0 && !suspended) frame = requestAnimationFrame(onFrame);
 }
 
+function acknowledgePicture() {
+  if (!showing?.drawn) return;
+  showing.fence?.dispose();
+  post({ type: "answer", call: showing.call, output: null });
+  showing = null;
+}
+
 function onFrame(now: number) {
   frame = 0;
-  if (showing?.drawn) {
-    // A new frame begins once the last one was handed over for display.
-    post({ type: "answer", call: showing.call, output: null });
-    showing = null;
+  // Leave the thumbnail or saved view in place until the first picture is ready.
+  // Poll without blocking input, replacement or context loss on this worker.
+  if (showing?.fence) {
+    try {
+      if (!showing.fence.ready()) return requestFrame(false);
+    } catch (cause) {
+      // webglcontextlost restarts the viewer. A failure here would dismiss the picture first.
+      if (isCadViewerError(cause) && cause.reason === "lost") return;
+      return abandonShow(cause);
+    }
   }
+  acknowledgePicture();
   if (!renderer || !shown || !hasSize()) return;
 
   let settled = false;
@@ -216,7 +235,9 @@ function onFrame(now: number) {
     dirty = false;
     try {
       renderer.draw(shown.model, { ...shown, clay }, size);
+      if (showing && !showing.keeps) showing.fence = renderer.fencePicture();
     } catch (cause) {
+      if (isCadViewerError(cause) && cause.reason === "lost") return;
       const outOfMemory = isCadViewerError(cause) && cause.reason === "out-of-memory";
       if (!showing && !outOfMemory) throw cause;
       // The last picture stays, and the next change tries again.
@@ -260,6 +281,7 @@ function reportPicture({ modelId, model, camera, explode, section }: Shown) {
 
 /** Goes back to what `show` replaced, because what it asked for will never be drawn. */
 function abandonShow(cause: unknown) {
+  showing?.fence?.dispose();
   if (showing) fail(showing.call)(cause);
   showing = null;
   goal = replaced?.goal ?? null;
@@ -465,6 +487,7 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
   const keeps = asked === "current" || asked === "in-view";
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
+  showing?.fence?.dispose();
   if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
   const neverDrawn = showing !== null && !showing.drawn;
   if (!neverDrawn) {

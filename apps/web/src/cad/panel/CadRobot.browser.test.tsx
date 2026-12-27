@@ -195,7 +195,9 @@ const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces: CadAssembly["pie
 };
 
 /** The file that the browser is still loading, while the one before it stays on screen. */
-const useLate = create<{ readonly late: string | null }>(() => ({ late: null }));
+const useLate = create<{ readonly late: string | null; readonly previous?: string | null }>(() => ({
+  late: null,
+}));
 
 /** Why the browser could not show the robot, for as long as that is so. */
 const useBroken = create<{ readonly error: Error | null }>(() => ({ error: null }));
@@ -292,6 +294,7 @@ async function openRobot(
     Robot: ({ revision, children }: CadRobotSlotProps) => {
       if (asked.models.at(-1) !== revision) asked.models.push(revision);
       const isLate = useLate(({ late }) => late === revision);
+      const previous = useLate(({ previous }) => previous);
       const { error } = useBroken();
       const isLive = revision !== "none" && !isLate && error === null;
       const phase = isLive ? "live" : isLate ? "loading" : error ? "failed" : "empty";
@@ -305,7 +308,7 @@ async function openRobot(
             }}
           />
           <OwnerWindowContext value={shownIn}>
-            {children(phase, isLive ? viewer : null, null, failure)}
+            {children(phase, isLive ? viewer : null, isLate ? (previous ?? null) : null, failure)}
           </OwnerWindowContext>
         </>
       );
@@ -318,7 +321,7 @@ async function openRobot(
     for (const choice of ["cad-shows-robot", "cad-parts-list", "cad-view", "cad-followed"])
       localStorage.removeItem(`t3code:${choice}:${scopedThreadKey(ref)}`);
   useComposerDraftStore.getState().clearComposerContent(ref);
-  useLate.setState({ late: null });
+  useLate.setState({ late: null, previous: null });
   useBroken.setState({ error: null });
   localStorage.setItem(
     `t3code:preview-panel-width:${scopedThreadKey(ref)}`,
@@ -509,6 +512,7 @@ it("P1.1 shows nothing of a robot before all of it is here, and can be cancelled
   const whole = { ...status, shapes, isLoading: false, robot: made };
   await act(() => app.cad.set({ assembly: { pieces, status: whole } }));
   await expect.element(waiting).toBeVisible();
+  await expect.element(page.getByText("3 of 3 kinds")).toBeVisible();
   await expect.element(button("Cancel")).not.toBeInTheDocument();
   await expect.element(list).not.toBeInTheDocument();
   await act(() => useLate.setState({ late: null }));
@@ -556,6 +560,7 @@ it("P1.14 the tab picture stays through browser loading and leaves with the wait
   await act(() => app.cad.set({ assembly: next }));
   await expect.element(button("Cancel")).not.toBeInTheDocument();
   await expect.element(image).toBeVisible();
+  await expect.element(progress).toBeVisible();
   await act(() => useLate.setState({ late: null }));
   await expect.element(list).toBeVisible();
   await expect.element(image).not.toBeInTheDocument();
@@ -569,6 +574,25 @@ it("P1.14 the tab picture stays through browser loading and leaves with the wait
   await expect.element(broken).not.toBeVisible();
 });
 
+it("P1.16 a replacement during the fade never brings back the opening screen", async () => {
+  const first = robot({ isLoading: true, robot: null });
+  await using app = await openRobot({ assembly: first });
+  const opening = page.getByRole("heading", { name: "Opening Practice robot" });
+  await expect.element(opening).toBeVisible();
+  const ready = robot({ revision: first.status.revision });
+  await act(() => app.cad.set({ assembly: ready }));
+  const next = robot();
+  await act(() =>
+    useLate.setState({ late: next.status.robot!.modelId, previous: ready.status.robot!.modelId }),
+  );
+  await act(() => app.cad.set({ assembly: next }));
+  await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  await expect.element(opening).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("progressbar", { name: "Loading parts" }))
+    .not.toBeInTheDocument();
+});
+
 it("P1.1 a robot that was here before opens without that wait", async () => {
   const known = robot();
   useLate.setState({ late: null });
@@ -576,6 +600,7 @@ it("P1.1 a robot that was here before opens without that wait", async () => {
   await act(() => useLate.setState({ late: known.status.robot!.modelId }));
   await act(() => app.cad.set({ assembly: known }));
   await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  await expect.element(page.getByRole("progressbar", { name: "Loading parts" })).toBeVisible();
   await expect.element(list).toBeVisible();
   await expect.element(page.getByText(/^Opening/)).not.toBeInTheDocument();
 });
