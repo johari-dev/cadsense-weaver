@@ -3,7 +3,7 @@
 /** The built desktop app with its own server, on a throwaway home. Its pages reach only the local Onshape. */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
-import { once } from "node:events";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -204,10 +204,10 @@ export const launch = async (input: {
     const page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: 60_000 }));
     await page.evaluate(() => window.resizeTo(1440, 900));
     const quit = async () => {
-      const done = once(child, "exit", { signal: AbortSignal.timeout(15_000) });
+      const done = NodeEvents.once(child, "exit", { signal: AbortSignal.timeout(15_000) });
       await page.close({ runBeforeUnload: true });
       // On a Mac, closing the last window leaves the app running.
-      if (process.platform === "darwin") child.kill("SIGTERM");
+      if (NodeOS.platform() === "darwin") child.kill("SIGTERM");
       await done;
       process.off("exit", killTree);
     };
