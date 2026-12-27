@@ -132,6 +132,12 @@ export class CadMirror extends Context.Service<
     readonly preparePicks: (
       sources: ReadonlyArray<CadPartStudioRef>,
     ) => Effect.Effect<void, CadError>;
+    /** Prepared tabs that reference every requested table. Hints only until the guarded pick verifies main. */
+    readonly preparedUsers: (
+      source: CadPartStudioRef,
+      accountId: OnshapeUserId,
+      tables: ReadonlySet<OnshapeElementId>,
+    ) => Effect.Effect<ReadonlySet<OnshapeElementId>>;
     /** Answers with the revision of the new copy. */
     readonly importPartStudio: (
       input: CadImportInput,
@@ -295,8 +301,21 @@ const requireMain = (main: OnshapeMicroversionId, expected: OnshapeMicroversionI
 const noted = (unseenReferences: References) =>
   Object.keys(unseenReferences).length === 0 ? {} : { unseenReferences };
 
-const operationsOf = (copy: Pick<CadDraft, "baseFeatures" | "workingFeatures">) =>
-  diffFeatures(copy.baseFeatures, copy.workingFeatures);
+// Status and draft readers share the same immutable feature lists on an unchanged copy.
+const diffs = new WeakMap<
+  CadDraft["workingFeatures"],
+  Pick<CadDraft, "baseFeatures" | "operations">
+>();
+const operationsOf = ({
+  baseFeatures,
+  workingFeatures,
+}: Pick<CadDraft, "baseFeatures" | "workingFeatures">) => {
+  const known = diffs.get(workingFeatures);
+  if (known?.baseFeatures === baseFeatures) return known.operations;
+  const operations = diffFeatures(baseFeatures, workingFeatures);
+  diffs.set(workingFeatures, { baseFeatures, operations });
+  return operations;
+};
 
 const looksOf = ({ partLooks = [] }: Pick<CadDraft, "partLooks">) => partLooks;
 /** The last for each body counts. Without its feature there is no body, and undo brings both back. */
@@ -627,7 +646,7 @@ const make = Effect.gen(function* () {
   // The assembly supplies the first, and variables checks again even if the click joins a running read.
   class Pick extends Data.Class<CadPartStudioRef & { readonly accountId: OnshapeUserId }> {}
   const ahead = yield* Cache.makeWith(
-    ({ accountId, ...source }: Pick) => PartStudioReads.make(bridge, source, accountId).readTables,
+    ({ accountId, ...source }: Pick) => PartStudioReads.make(bridge, source, accountId).readPick,
     {
       capacity: 12,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
@@ -754,7 +773,7 @@ const make = Effect.gen(function* () {
         ahead,
         new Pick({ ...studio, accountId, microversionId: current }),
       ).pipe(Effect.orElseSucceed(Option.none));
-      return Option.isSome(prepared) ? prepared.value : yield* reads.readTables;
+      return Option.isSome(prepared) ? prepared.value.tables : yield* reads.readTables;
     });
     const [variables, tabs, list] = yield* Effect.all(
       [reads.variables(current, needed, first), names, reads.features(current)],
@@ -2161,6 +2180,23 @@ const make = Effect.gen(function* () {
 
   return CadMirror.of({
     preparePicks,
+    preparedUsers: Effect.fn("CadMirror.preparedUsers")(function* (source, accountId, tables) {
+      const users = new Set<OnshapeElementId>();
+      // Only completed reads. A different tab can still be loading.
+      for (const [pick, answer] of yield* Cache.entries(ahead)) {
+        if (
+          !answer.unambiguous ||
+          pick.accountId !== accountId ||
+          pick.documentId !== source.documentId ||
+          pick.workspaceId !== source.workspaceId ||
+          pick.microversionId !== source.microversionId
+        )
+          continue;
+        const used = new Set(answer.tables.map(changeableStudioOf));
+        if ([...tables].every((id) => used.has(id))) users.add(pick.elementId);
+      }
+      return users;
+    }),
     hasPart: Effect.fn("CadMirror.hasPart")(({ threadId }) =>
       Effect.map(copies.sizeOf(threadId), (bytes) => bytes !== null),
     ),

@@ -82,23 +82,33 @@ const usersOf = ({ usedBy }: CadVariableStudio) =>
       ? "no other Part Studio uses it"
       : `also available in ${firstFew(usedBy, MAX_CHANGES)}`;
 
-/** The draft against Onshape's last synced list, one line for each value and each feature. */
-export const changeLines = ({
-  baseFeatures,
-  operations,
-  variableStudios,
-  variableChanges,
-}: CadDraft): ReadonlyArray<string> => {
-  const base = new Map(baseFeatures.map((feature) => [feature.featureId, feature]));
-  const values = variableChanges.flatMap(({ elementId, name, expression }) => {
+/** A row restored to its synced value disappears from variableChanges. Compare both drafts. */
+export const sizeChangeLines = (
+  { variableStudios, variableChanges }: CadDraft,
+  previous: CadDraft["variableChanges"] = [],
+) => {
+  const rows = (changes: CadDraft["variableChanges"]) =>
+    new Map(changes.map((row) => [`${row.elementId} ${row.name}`, row]));
+  const from = rows(previous);
+  const to = rows(variableChanges);
+  return [...new Map([...to, ...from])].flatMap(([key, { elementId, name }]) => {
     const studio = variableStudios.find((one) => one.elementId === elementId);
-    const before = studio?.variables.find((one) => one.name === name)?.expression;
-    return studio === undefined || before === undefined
+    const synced = studio?.variables.find((one) => one.name === name)?.expression;
+    if (!studio || synced === undefined) return [];
+    const before = from.get(key)?.expression ?? synced;
+    const after = to.get(key)?.expression ?? synced;
+    return before === after
       ? []
       : [
-          `Set #${name} in Variable Studio "${studio.name}" (${usersOf(studio)}): ${before} -> ${expression}`,
+          `Set #${name} in Variable Studio "${studio.name}" (${usersOf(studio)}): ${before} -> ${after}`,
         ];
   });
+};
+
+/** The draft against Onshape's last synced list, one line for each value and each feature. */
+export const changeLines = (draft: CadDraft): ReadonlyArray<string> => {
+  const { baseFeatures, operations } = draft;
+  const base = new Map(baseFeatures.map((feature) => [feature.featureId, feature]));
   const features = operations.map((operation) => {
     if (operation._tag === "delete-feature") {
       const deleted = base.get(operation.featureId);
@@ -110,7 +120,7 @@ export const changeLines = ({
       ? `Added ${feature.featureType} "${shownName(feature)}" ${firstFew(sizesOf(feature), MAX_SIZES)}`.trim()
       : `Edited "${shownName(before)}" ${editsBetween(before, feature)}`;
   });
-  return [...values, ...features];
+  return [...sizeChangeLines(draft), ...features];
 };
 
 interface VariableRows {
