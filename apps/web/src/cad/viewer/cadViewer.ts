@@ -61,6 +61,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
 
   let ended: CadViewerFailure | null = null;
   let calls = 0;
+  let focusReceipt = 0;
+  let onPaint: (() => void) | undefined;
   const pending = new Map<
     number,
     { resolve: (output: never) => void; reject: (cause: Error) => void }
@@ -105,6 +107,12 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       case "blank":
         drawn = null;
         return viewChange.emit();
+      case "focused": {
+        if (data.receipt !== focusReceipt) return;
+        const done = onPaint;
+        onPaint = undefined;
+        return done?.();
+      }
       case "settled":
         return settled.emit();
       case "hover":
@@ -258,7 +266,11 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     isClay: () => isClay,
     outlineOf: (faceId, partId) => call("outlineOf", { faceId, partId }),
     select: (ids, partId) => send({ type: "select", ids, partId }),
-    setFocus: (focus) => send({ type: "focus", focus }),
+    setFocus: (focus, painted) => {
+      onPaint = painted;
+      focusReceipt++;
+      send({ type: "focus", focus, ...(painted && { receipt: focusReceipt }) });
+    },
     setPlaces: (places) => send({ type: "places", places }),
     setHint: (volumes) =>
       send({

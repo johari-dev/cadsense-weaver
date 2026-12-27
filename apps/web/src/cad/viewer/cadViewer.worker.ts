@@ -168,6 +168,13 @@ function acknowledgePicture() {
   showing = null;
 }
 
+/** Only the latest highlight needs a receipt. Keep drawing and taking input while it renders. */
+let focusing: { receipt: number; fence?: ReturnType<CadRenderer["fencePicture"]> } | null = null;
+function clearFocusReceipt() {
+  focusing?.fence?.dispose();
+  focusing = null;
+}
+
 function onFrame(now: number) {
   frame = 0;
   // Leave the thumbnail or saved view in place until the first picture is ready.
@@ -182,6 +189,18 @@ function onFrame(now: number) {
     }
   }
   acknowledgePicture();
+  if (focusing?.fence) {
+    try {
+      if (focusing.fence.ready()) {
+        post({ type: "focused", receipt: focusing.receipt });
+        clearFocusReceipt();
+      } else requestFrame(false);
+    } catch {
+      // A lost context gets another viewer. Never leave an untimed mark on a working one.
+      post({ type: "focused", receipt: focusing.receipt });
+      clearFocusReceipt();
+    }
+  }
   if (!renderer || !shown || !hasSize()) return;
 
   let settled = false;
@@ -236,7 +255,10 @@ function onFrame(now: number) {
     dirty = false;
     try {
       renderer.draw(shown.model, { ...shown, clay }, size);
-      if (showing && !showing.keeps) showing.fence = renderer.fencePicture();
+      // Live also clears the progress line over an older assembly. Wait for the
+      // new mesh to reach the GPU even when it inherits the previous camera.
+      if (showing && (!showing.keeps || shown.model !== onCanvas?.model))
+        showing.fence = renderer.fencePicture();
     } catch (cause) {
       if (isCadViewerError(cause) && cause.reason === "lost") return;
       const outOfMemory = isCadViewerError(cause) && cause.reason === "out-of-memory";
@@ -245,6 +267,15 @@ function onFrame(now: number) {
       goal = null;
       if (showing) abandonShow(cause);
       return;
+    }
+    if (focusing && !focusing.fence) {
+      try {
+        focusing.fence = renderer.fencePicture();
+        requestFrame(false);
+      } catch {
+        post({ type: "focused", receipt: focusing.receipt });
+        clearFocusReceipt();
+      }
     }
     if (showing) showing.drawn = true;
     keptSize ??= size;
@@ -675,6 +706,7 @@ function receive(message: CadViewerMessage) {
       if (showing || arriving) return requestFrame(false);
       return judgeSize();
     case "suspend":
+      clearFocusReceipt();
       suspended = true;
       cancelAnimationFrame(frame);
       frame = 0;
@@ -749,6 +781,8 @@ function receive(message: CadViewerMessage) {
       };
       return requestFrame();
     case "focus": {
+      clearFocusReceipt();
+      if (message.receipt !== undefined) focusing = { receipt: message.receipt };
       const { focus } = message;
       const looks = focused(shown.model.geometry, focus, shown.hint);
       shown = { ...shown, focus, highlights: { ...shown.highlights, ...looks } };

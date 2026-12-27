@@ -78,7 +78,7 @@ export type CadViewerMessage =
   | { type: "pickMode"; mode: CadPickMode }
   | { type: "clay"; on: boolean }
   | { type: "select"; ids: ReadonlyArray<string>; partId: string | undefined }
-  | { type: "focus"; focus: CadFocus | null }
+  | { type: "focus"; focus: CadFocus | null; receipt?: number }
   | { type: "places"; places: CadPlaces | null }
   | { type: "hint"; volumes: ReadonlyArray<CadHintVolume> | null }
   | { type: "section"; section: CadSection | null }
@@ -112,6 +112,7 @@ export type CadViewerReply =
   /** The canvas shows nothing. */
   | { type: "blank" }
   | { type: "settled" }
+  | { type: "focused"; receipt: number }
   | { type: "hover"; pick: CadPick | null }
   | { type: "select"; pick: CadPick | null }
   | { type: "measure"; measurement: CadMeasurement | null }

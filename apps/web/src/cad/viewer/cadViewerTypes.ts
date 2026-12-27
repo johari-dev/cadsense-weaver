@@ -258,7 +258,7 @@ export interface CadViewer {
    * Fades all but some parts, or none. Ids the model does not have are ignored. Changes nothing about
    * what can be picked, and a selected part looks selected as ever.
    */
-  setFocus(focus: CadFocus | null): void;
+  setFocus(focus: CadFocus | null, painted?: () => void): void;
   /**
    * Puts parts at other places than the file has them, until the next call, which replaces all of them.
    * Cheap enough to call for every frame of a drag. Ids the model does not have are ignored. From then

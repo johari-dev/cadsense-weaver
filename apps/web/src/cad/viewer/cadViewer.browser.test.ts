@@ -1661,7 +1661,9 @@ it("fades parts that are not in focus, which still hide what is behind them", as
   const shot = () => pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
   const before = shot();
   // The blue one is right behind the red one, and the green one is beside them.
-  viewer.setFocus({ clear: ["behind", "unknown"], marked: ["beside"] });
+  const painted = Promise.withResolvers<void>();
+  viewer.setFocus({ clear: ["behind", "unknown"], marked: ["beside"] }, painted.resolve);
+  await painted.promise;
   await until(() => expect(coverAt(viewer, 200, 150)[3]).toBeLessThan(110));
   const [red, green, blue, cover] = coverAt(viewer, 200, 150);
   expect(cover).toBeGreaterThan(60);
