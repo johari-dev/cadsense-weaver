@@ -453,6 +453,29 @@ const partOf = (saved: SavedBatch): Tab => ({
   featureIds: saved.batch.featureIds,
 });
 
+/** The selected plan only names the other tabs and counts their changes. A restored copy
+ * can have the same revision and counts but different edits on one of those tabs. */
+const samePreviewInputs = (saved: SavedBatch, next: SavedBatch) => {
+  const sameTab = (a: Tab, b: Tab) =>
+    a.historySince === b.historySince &&
+    a.isRolledToEnd === b.isRolledToEnd &&
+    sameJson(a.plan, b.plan) &&
+    sameJson(a.baseFeatures, b.baseFeatures) &&
+    sameJson(a.workingFeatures, b.workingFeatures) &&
+    sameJson(a.unseenReferences, b.unseenReferences) &&
+    sameJson(a.earlierFeatureIds ?? [], b.earlierFeatureIds ?? []);
+  const before = saved.siblings ?? [];
+  const after = next.siblings ?? [];
+  return (
+    saved.accountId === next.accountId &&
+    saved.apiVersion === next.apiVersion &&
+    before.length === after.length &&
+    sameTab(partOf(saved), partOf(next)) &&
+    before.every((tab, index) => sameTab(tab, after[index]!)) &&
+    sameJson(saved.tables?.base, next.tables?.base)
+  );
+};
+
 /** Exchange just the tab-local fields. Exchanging twice restores the selected tab. */
 const atTab = (saved: SavedBatch, index: number): SavedBatch => {
   const siblings = saved.siblings!;
@@ -4534,8 +4557,10 @@ const make = Effect.gen(function* () {
     if (old) {
       if (
         old.threadId === threadId &&
-        old.saved.accountId === part.accountId &&
-        sameJson(old.saved.batch.plan, part.batch.plan) &&
+        samePreviewInputs(
+          old.saved,
+          withEarlierTabs(part, yield* SubscriptionRef.get(yield* open(threadId))),
+        ) &&
         old.saved.checked?.modelId
       ) {
         lastUse.set(documentId, yield* Clock.currentTimeMillis);
@@ -4637,16 +4662,8 @@ const make = Effect.gen(function* () {
       !checked?.modelId ||
       !branchWorkspaceId ||
       batch.state._tag !== "ready-to-merge" ||
-      saved.accountId !== next.accountId ||
-      saved.apiVersion !== next.apiVersion ||
       !isOfThisApp(saved) ||
-      saved.historySince !== next.historySince ||
-      !sameJson(batch.plan, plan) ||
-      !sameJson(saved.baseFeatures, next.baseFeatures) ||
-      !sameJson(saved.workingFeatures, next.workingFeatures) ||
-      !sameJson(saved.tables?.base, next.tables?.base) ||
-      !sameJson(saved.unseenReferences, next.unseenReferences) ||
-      !sameJson(saved.earlierFeatureIds ?? [], next.earlierFeatureIds ?? []) ||
+      !samePreviewInputs(saved, next) ||
       !isAllProven(saved) ||
       batch.checkedAgainst !== plan.source.microversionId
     )

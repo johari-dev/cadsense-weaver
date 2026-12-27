@@ -918,6 +918,11 @@ const startWorld = Effect.fn("startWorld")(function* (
         workingFeatures: change(draft.baseFeatures),
       };
     },
+    // Restoring a different copy of the same revision leaves the tab name and change count intact.
+    restoreOther: (change: Change) => {
+      if (!sibling) throw new Error("No second tab");
+      sibling = { ...sibling, workingFeatures: change(sibling.baseFeatures) };
+    },
     merges,
     placing,
     comparing,
@@ -13482,6 +13487,35 @@ const waits = Effect.fn("waits")(function* (
   assert.isFalse(world.onshape.calls.some(isMerge));
   return batch;
 });
+
+for (const mode of ["unchanged", "restored before Send", "restored before reopening"] as const) {
+  tableScenario(`Preview: a second tab, ${mode}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.changeVariable();
+      world.change(wider);
+      world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+      yield* world.built();
+      const first = yield* previewed(world);
+      if (first._tag !== "ready") return assert.fail(first._tag);
+      if (mode !== "unchanged") world.restoreOther(setValue("Fillet", "radius", "8 mm"));
+      if (mode === "restored before reopening") {
+        const next = yield* previewed(world);
+        if (next._tag !== "ready") return assert.fail(next._tag);
+        assert.notStrictEqual(next.batchId, first.batchId);
+      }
+      const sent = yield* world.sendAll;
+      assert.strictEqual(sent.batchId === first.batchId, mode === "unchanged");
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      assert.lengthOf(onshape.calls.filter(isMerge), 1);
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), mode === "unchanged" ? 1 : 2);
+      assert.strictEqual(
+        valueOf(onshape.main().tabs[SIDE]?.features[3], "radius"),
+        mode === "unchanged" ? "7 mm" : "8 mm",
+      );
+    }),
+  );
+}
 
 // The same feature ids occur in both tabs. No partial merge, even on a late refusal,
 // no second write of a shared row, no second branch or merge, no lost tab on restart.
