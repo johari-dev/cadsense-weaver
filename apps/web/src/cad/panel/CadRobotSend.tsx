@@ -425,11 +425,9 @@ export function RobotSend(props: {
             </Button>
           ),
         }
-      : props.syncing && actions.pending === null
-        ? { text: gt`Your part is being read from Onshape.` }
-        : actions.pending === "apply" && !isReady
-          ? { text: gt`Getting ready. This can take a moment.` }
-          : null;
+      : actions.pending === "apply" && !isReady
+        ? { text: gt`Getting ready. This can take a moment.` }
+        : null;
   return (
     <>
       {lastSend}
@@ -495,6 +493,11 @@ export function RobotSend(props: {
                 <CadSendButton
                   threadRef={actions.threadRef}
                   aria-describedby={reason === null ? summaryId : `${reasonId} ${summaryId}`}
+                  disabledReason={
+                    !reason && props.syncing && actions.pending === null
+                      ? gt`Your part is being read from Onshape.`
+                      : undefined
+                  }
                   disabled={
                     isBusyWithSend ||
                     stuck.length > 0 ||
