@@ -37,14 +37,15 @@ export const readMesh = Effect.fn("cad.readMesh")(function* (
     const { start: offset, count } = spanOf(key, mesh);
     const { byteOffset, length } = header.sections[key];
     const Type = SECTIONS[key].array;
-    if (offset + count > length) return yield* Effect.fail(new Error("Mesh outside its section"));
+    const invalid = Effect.fail({ _tag: "IncompleteMesh", section: key } as const);
+    if (offset + count > length) return yield* invalid;
     const values = new Type(count);
     if (count > 0) {
       yield* file.seek(BigInt(start + byteOffset + offset * Type.BYTES_PER_ELEMENT), "start");
       const bytes = new Uint8Array(values.buffer);
       for (let filled = 0; filled < bytes.length;) {
         const size = Number(yield* file.read(bytes.subarray(filled)));
-        if (size === 0) return yield* Effect.fail(new Error("Incomplete mesh"));
+        if (size === 0) return yield* invalid;
         filled += size;
       }
     }

@@ -661,8 +661,8 @@ live("mate targets follow the selected copy, even when the drawing file has not 
     const targets = (id: string) => drawing.mateTargets({ threadId, id });
     const original = yield* targets("Own");
     expect(original?.targets.filter((one) => one.kind === "flat")).toHaveLength(6);
-    const rims = original!.targets.filter((one) => one.kind === "hole");
-    expect(rims).toHaveLength(2);
+    const rims = original!.targets.filter((one) => one.kind !== "flat");
+    expect(rims.map((one) => one.kind)).toEqual(["hole", "hole"]);
     expect(rims[0]!.radius).toBeCloseTo(0.0125, 7);
     expect(rims.map(({ at }) => at.map((n) => Math.round(n * 1e3)))).toEqual([
       [-20, 5, 5],
