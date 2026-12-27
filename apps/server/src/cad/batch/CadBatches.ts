@@ -19,6 +19,7 @@ import {
   CadPlacedId,
   CadPlacedPart,
   type CadSetTargetInput,
+  type CadSyncInput,
   type CadUpdateDraftResult,
   CadVariableStudio,
   type CadBatchState,
@@ -150,6 +151,8 @@ import { listParts } from "../readGeometry.ts";
 export class CadBatches extends Context.Service<
   CadBatches,
   {
+    /** A user sync must check past sends before accepting new feature ids into the base. */
+    readonly sync: (input: CadSyncInput) => Effect.Effect<void, CadError>;
     /**
      * Says where a part goes that was never merged, or changes that. Refused while a batch is open, and
      * for good once one has landed.
@@ -4277,7 +4280,7 @@ const make = Effect.gen(function* () {
       baseFeatures: now.baseFeatures,
       workingFeatures: now.workingFeatures,
       ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
-      historySince: now.historySince,
+      historySince: now.placementSince ?? now.historySince,
       start: null,
       ...(base.length > 0 && { tables: { base, start: null, isSent: false, checked: [] } }),
       ...(now.manifest.unseenReferences && { unseenReferences: now.manifest.unseenReferences }),
@@ -5324,7 +5327,34 @@ const make = Effect.gen(function* () {
   const discard: CadBatches["Service"]["discard"] = (input) =>
     actions.withLock(input.threadId, discardNow(input));
 
+  const sync = Effect.fn("CadBatches.sync")(
+    function* (input: CadSyncInput) {
+      const ref = yield* open(input.threadId);
+      const previous = yield* SubscriptionRef.get(ref);
+      if (!previous) return yield* together.syncPart(input);
+      return yield* together.syncPart({
+        ...input,
+        alreadyAdded: (source, baseFeatures, operations, main) => {
+          const tab = previousTab(previous, source);
+          if (!tab) return false;
+          const earlierFeatureIds = partFeatureIds(tab);
+          return (
+            earlierFeatureIds.length > 0 &&
+            addedBefore(
+              { earlierFeatureIds, baseFeatures, ...(tab.madeFor && { madeFor: tab.madeFor }) },
+              operations,
+              main,
+            ).length > 0
+          );
+        },
+      });
+    },
+    (effect, input) =>
+      input.keep ? actions.withLock(input.threadId, effect) : together.syncPart(input),
+  );
+
   return CadBatches.of({
+    sync,
     watchDraft,
     setTarget,
     apply,

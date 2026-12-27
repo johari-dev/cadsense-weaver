@@ -13,6 +13,7 @@ import {
 import {
   CadBatch,
   CadBatchId,
+  CadConflict,
   CadDraft,
   CadDraftVersion,
   CadDraftVersionSummary,
@@ -98,6 +99,14 @@ export class CadNotAvailableError extends Schema.TaggedError<CadNotAvailableErro
 
 /** The request could not be carried out for this thread. Nothing was changed. */
 export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadRequestError", {
+  /** Only a user sync can ask which of two edits to keep. Neither copy has changed yet. */
+  syncHistoryAt: Schema.optionalKey(OnshapeMicroversionId),
+  syncConflict: Schema.optionalKey(
+    Schema.Struct({
+      microversionId: OnshapeMicroversionId,
+      conflicts: Schema.Array(CadConflict),
+    }),
+  ),
   reason: Schema.Literals([
     "not-a-document",
     "company-address",
@@ -129,6 +138,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "already-in-onshape",
     "has-a-cad",
     "draft-has-edits",
+    "shared-table-changed",
     "draft-changed",
     "unknown-feature",
     "invalid-edit",
@@ -212,6 +222,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "This thread has a part or an assembly by now, which stays.";
       case "draft-has-edits":
         return "The draft has edits that this would discard.";
+      case "shared-table-changed":
+        return "The parts use different versions of a shared Variable Studio. Sync would drop edits.";
       case "draft-changed":
         return "The draft changed since you last read it. Read it again and retry.";
       case "unknown-feature":
@@ -393,6 +405,20 @@ export const CadSetTargetInput = Schema.Struct({
 export type CadSetTargetInput = typeof CadSetTargetInput.Type;
 
 export const CadSyncInput = Schema.Struct({
+  /** Fit unsent edits on main. A choice applies only to conflicts on these two versions. */
+  keep: Schema.optionalKey(
+    Schema.Struct({
+      revision: NonNegativeInt,
+      /** Only the older versions may be left behind, and only on this main. */
+      restartHistoryAt: Schema.optionalKey(OnshapeMicroversionId),
+      resolution: Schema.optionalKey(
+        Schema.Struct({
+          microversionId: OnshapeMicroversionId,
+          use: Schema.Literals(["main", "local"]),
+        }),
+      ),
+    }),
+  ),
   ...CadThreadInput.fields,
   ...discardFields,
 });

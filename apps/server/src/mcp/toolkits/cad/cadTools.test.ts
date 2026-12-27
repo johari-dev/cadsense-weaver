@@ -240,6 +240,7 @@ const connect = Effect.fn("connect")(function* (
       ),
       Layer.provide(
         Layer.succeed(CadBatches.CadBatches)({
+          sync: () => Effect.die("unused"),
           watchDraft: () => Stream.never,
           betweenActions: (_, work) => work,
           latest: () => Stream.sync(() => batch),
