@@ -28,6 +28,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -1043,6 +1044,69 @@ robotTest("Q Sync retries a broken drawing even while the load is still running"
     assert.isFalse((yield* statusOf(assemblies))!.isDrawingBroken);
     yield* held.release;
     assert.deepEqual(placedIn(yield* settled(assemblies)), ["new-1"]);
+  }),
+);
+
+robotTest("a shared edit waits for the opening table once, independently of shapes", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    const builds = yield* holdBuilds(world);
+    onshape.withSizes = true;
+    const table = yield* hold(onshape, `/e/${MORE}/variables`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* table.reached;
+    const pending = yield* assemblies
+      .read({ threadId, waitForSizes: true })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    const first = yield* assemblies.read({ threadId });
+    assert.strictEqual(first.sizes, "loading");
+    assert.isUndefined(pending.pollUnsafe());
+    yield* table.release;
+    const ready = yield* Fiber.join(pending);
+    assert.strictEqual(ready.revision, first.revision);
+    assert.isUndefined(ready.sizes);
+    assert.strictEqual(ready.studios?.[0]?.elementId, MORE);
+    assert.lengthOf(
+      onshape.calls.filter(({ path }) => path.endsWith("/variables")),
+      1,
+    );
+    assert.isTrue((yield* statusOf(assemblies))?.isLoading);
+    yield* builds.release;
+  }),
+);
+
+robotTest("cancelling before the size request starts releases a waiting shared edit", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.withSizes = true;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT), openingId: "chat" });
+    const pending = yield* reasonOf(assemblies.read({ threadId, waitForSizes: true })).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    assert.isUndefined(pending.pollUnsafe());
+    yield* assemblies.cancel({ threadId, openingId: "chat" });
+    assert.isFalse(onshape.calls.some(({ path }) => path.endsWith("/variables")));
+    yield* Effect.yieldNow;
+    assert.isDefined(pending.pollUnsafe());
+    assert.strictEqual(yield* Fiber.join(pending), "no-assembly");
+  }).pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true)),
+);
+
+robotTest("a shared edit sees incomplete sizes when the opening table times out", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.withSizes = true;
+    const table = yield* hold(onshape, `/e/${MORE}/variables`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* table.reached;
+    const pending = yield* assemblies
+      .read({ threadId, waitForSizes: true })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("5 seconds");
+    assert.strictEqual((yield* Fiber.join(pending)).sizes, "incomplete");
   }),
 );
 
