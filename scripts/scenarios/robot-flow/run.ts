@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- runs a disposable desktop and a simulated Onshape
 import * as NodeFS from "node:fs";
-import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { isCreateBranch, isMerge } from "../../../apps/server/src/cad/batch/FakeOnshape.testkit.ts";
@@ -23,13 +22,6 @@ const out = NodePath.resolve(values.out ?? ".cadsense-weaver/robot-flow");
 NodeFS.mkdirSync(out, { recursive: true });
 const folder = makeTemporaryFolder();
 const home = prepareHome(folder);
-const port = await new Promise<number>((resolve, reject) => {
-  const server = NodeNet.createServer().listen(0, "127.0.0.1", () => {
-    const { port } = server.address() as NodeNet.AddressInfo;
-    server.close(() => resolve(port));
-  });
-  server.once("error", reject);
-});
 let problems: Set<string>;
 const seen = new Set<string>();
 let refreshes = 0;
@@ -47,7 +39,7 @@ const trace = (event: object) =>
   );
 const site = await start({
   folder,
-  port,
+  port: 0,
   bolts: 373,
   robotFlow: ({ method, path, version, main, isLift, done }) => {
     const id = ++requests;
@@ -89,7 +81,7 @@ try {
   const open = () =>
     launch({
       home,
-      onshapePort: port,
+      onshapePort: site.site.port,
       gpu: false,
       log: NodePath.join(out, "app.log"),
     });
