@@ -16511,6 +16511,89 @@ const bigScenario = (
     withSizes(onshape);
     for (let at = 0; at < 9; at += 1) onshape.forceState(`Old ${at}`, "INFO");
   });
+// Undo while the workspace list is in flight must leave no write or spare
+// workspace, even across restart. A foreign edit must survive that cleanup.
+// After a write, finish recording its proof but never start the obsolete
+// feature or shape reads, or make Send wait for them. The same edit can
+// arrive while rebuilding locally or just after that rebuild falls short.
+for (const pause of [
+  "workspace list",
+  "foreign edit",
+  "write history",
+  "write after rebuild",
+] as const) {
+  bigScenario(`Preview: early Undo during ${pause} retires only our workspace`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const written = pause.startsWith("write");
+      const foreign = pause === "foreign edit";
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const undone = yield* Deferred.make<void>();
+      const retired = yield* Deferred.make<void>();
+      if (written) {
+        world.changeVariable("width", "60 mm");
+        yield* world.built();
+        assert.strictEqual((yield* previewed(world))._tag, "ready");
+      }
+      onshape.interfere({
+        on: written
+          ? isHistoryRead
+          : (call) => call.method === "GET" && call.path.endsWith("/workspaces"),
+        after: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      world.changeVariable("height", "30 mm");
+      if (pause === "write after rebuild") yield* world.built();
+      else yield* world.rebuilding("incomplete");
+      const changed = world.draft().revision;
+      const watching = yield* world.watch().pipe(
+        Stream.runForEach(({ result }) =>
+          result && result.draftRevision > changed
+            ? Deferred.succeed(undone, undefined)
+            : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      const branch = onshape.branches()[0]!;
+      assert.lengthOf(onshape.calls.filter(isTableWrite), written ? 2 : 0);
+      const beforeUndo = onshape.calls.length;
+      if (foreign) onshape.editElsewhere(branch.id);
+      onshape.interfere({
+        on: (call) =>
+          call.path.includes(branch.id) && (foreign ? isVersionRead(call) : isDeleteBranch(call)),
+        after: Deferred.succeed(retired, undefined).pipe(Effect.asVoid),
+      });
+      world.undoVariable();
+      if (written) world.changeVariable("width", "60 mm");
+      yield* world.built(true);
+      yield* Deferred.await(undone).pipe(Effect.timeout("2 seconds"));
+      if (written) yield* world.sendAll;
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.await(retired).pipe(Effect.timeout("2 seconds"));
+      yield* Fiber.interrupt(watching);
+      assert.isFalse(
+        onshape.calls
+          .slice(beforeUndo)
+          .some((call) => call.path.includes(branch.id) && (isListRead(call) || isFaces(call))),
+      );
+      if (written) {
+        yield* world.refreshed;
+        assert.deepEqual(sizesIn(world)?.slice(0, 2), ["width 60 mm", "height 20 mm"]);
+        assert.lengthOf(onshape.calls.filter(isMerge), 1);
+      } else {
+        assert.isFalse(onshape.calls.some(isTableWrite));
+        assert.isFalse(onshape.calls.some(isMerge));
+      }
+      yield* world.restart;
+      assert.deepEqual(
+        onshape.branches().map(({ id }) => id),
+        foreign ? [branch.id] : [],
+      );
+    }),
+  );
+}
+
 // Undo or a newer edit must free the document for the next drawing, but a
 // click that already claimed the draft still owns that exact check.
 for (const slow of ["list", "shape"] as const) {

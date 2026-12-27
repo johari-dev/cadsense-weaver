@@ -5127,11 +5127,7 @@ const make = Effect.gen(function* () {
   const previewSeconds = new Map<string, number>();
   const partKey = ({ documentId, workspaceId, elementId }: CadPartStudioRef) =>
     [documentId, workspaceId, elementId].join("/");
-  const preview = Effect.fn("CadBatches.preview")(function* (
-    threadId: ThreadId,
-    part: SavedBatch,
-    early: boolean,
-  ) {
+  const preview = Effect.fn("CadBatches.preview")(function* (threadId: ThreadId, part: SavedBatch) {
     const { documentId } = part.batch.plan.source;
     const current = yield* mirror.readDraft({ threadId });
     if (
@@ -5201,7 +5197,7 @@ const make = Effect.gen(function* () {
           yield* SubscriptionRef.make<SavedBatch | null>(null),
           next,
           previewFile(documentId),
-          early ? Deferred.makeUnsafe<void>() : undefined,
+          yield* Deferred.make<void>(),
         );
         const active: Drawing = {
           job,
@@ -5219,6 +5215,14 @@ const make = Effect.gen(function* () {
       const start = yield* Clock.currentTimeMillis;
       yield* settle(job, applyBatch(job, 0));
       const end = yield* Clock.currentTimeMillis;
+      drawingNow.delete(documentId);
+      // A superseded preview was never claimed by Send. Retire it under the
+      // document lock once its last write is recorded, before caching a result.
+      if (job.obsolete && (yield* Deferred.isDone(job.obsolete))) {
+        if (job.saved.creatingBranch) yield* movePreview(job, "pending");
+        else yield* retirePreview(job).pipe(Effect.catch(() => movePreview(job, "pending")));
+        return null;
+      }
       lastUse.set(documentId, end);
       const result = previewResult(job.saved);
       if (result._tag === "ready")
@@ -5226,7 +5230,6 @@ const make = Effect.gen(function* () {
           partKey(part.batch.plan.source),
           Math.max(1, Math.round((end - start) / 1000)),
         );
-      drawingNow.delete(documentId);
       yield* Deferred.succeed(drawing.finished, true);
       if (drawing.release && !(yield* Deferred.await(drawing.release)))
         return {
@@ -5289,7 +5292,7 @@ const make = Effect.gen(function* () {
         // Cancelling a listener must never interrupt a write between Onshape's reply and our
         // record of it. Queued jobs re-read the revision under the lock before doing anything.
         const running = yield* Effect.forkIn(
-          previews.withLock(manifest.source.documentId, preview(threadId, part, early)),
+          previews.withLock(manifest.source.documentId, preview(threadId, part)),
           scope,
         );
         const result = yield* Fiber.join(running);
