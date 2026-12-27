@@ -7,6 +7,7 @@ import {
   type CadError,
   CadModelHeader,
   OnshapeBlockedError,
+  OnshapeTooLargeError,
   type OnshapeCall,
   type OnshapeError,
   OnshapeDocumentId,
@@ -86,6 +87,8 @@ const UNMOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 const makeOnshape = () => {
   const onshape = {
+    signedIn: accountId,
+    withSizes: false,
     /** Every save makes a new one. */
     now: id("1"),
     assemblies: { [ROBOT]: robot } as Record<string, ReadonlyArray<FakePiece>>,
@@ -150,6 +153,9 @@ const makeOnshape = () => {
             name: `Robot ${one[0]}`,
             elementType: "ASSEMBLY",
           })),
+          ...(onshape.withSizes
+            ? [{ id: MORE, name: "Sizes", elementType: "VARIABLESTUDIO" }]
+            : []),
           ...onshape.studios.map((one) => ({ id: one, name: "Studio", elementType: "PARTSTUDIO" })),
           ...Object.entries(onshape.tabVersions).map(([one, microversionId]) => ({
             id: one,
@@ -158,6 +164,8 @@ const makeOnshape = () => {
           })),
         ],
       };
+    if (path.endsWith("/variables"))
+      return { body: [{ variableStudioReference: null, variables: [] }] };
     if (path.endsWith("/currentmicroversion")) return { body: { microversion: onshape.now } };
     if (path.endsWith("/features"))
       return { body: { isComplete: true, features: onshape.features[tab] ?? [] } };
@@ -185,7 +193,9 @@ const makeOnshape = () => {
         const status = onshape.status(path);
         return { status, headers: {}, ...(status === 200 ? answer(path) : { body: {} }) };
       }),
-    session: Stream.make({ _tag: "signed-in", accountId, name: "Someone" } as never),
+    session: Stream.suspend(() =>
+      Stream.make({ _tag: "signed-in", accountId: onshape.signedIn, name: "Someone" } as never),
+    ),
   });
   const shapeReads = () => onshape.calls.filter(({ path }) => path.endsWith("/gltf"));
   return { onshape, bridge, shapeReads };
@@ -908,6 +918,197 @@ robotTest("R2.25 keeps what is on screen when nothing likely has the part", (wor
     const after = yield* settled(assemblies);
     assert.strictEqual(after.robot?.revision, after.revision);
     assert.deepEqual(after.robot?.missing, []);
+  }),
+);
+
+// Ways a second sync can go wrong while the first still reads: what it has waited for is asked for again; the first goes on
+// although there is something newer; a shape that could not be had is not tried again; or the assembly never ends loading.
+robotTest("R2.17 a sync joins one that is reading the same state, and no other", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    const first = yield* hold(onshape, `/e/${ARM}/gltf`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* first.reached;
+    const { revision } = (yield* statusOf(assemblies))!;
+    const reads = () => shapeReads().filter(({ path }) => path.includes(ARM)).length;
+    yield* assemblies.sync({ threadId });
+    yield* assemblies.sync({ threadId });
+    assert.strictEqual(reads(), 1);
+    yield* first.release;
+    const joined = yield* settled(assemblies);
+    assert.deepEqual(joined.shapes, ["ready", "ready", "ready"]);
+    assert.strictEqual(joined.revision, revision);
+    assert.strictEqual(joined.robot?.revision, revision);
+    assert.strictEqual(reads(), 1);
+
+    onshape.now = id("7");
+    const second = yield* hold(onshape, `/m/${onshape.now}/e/${ARM}/gltf`);
+    yield* assemblies.sync({ threadId });
+    yield* second.reached;
+    // Somebody saves while it reads.
+    onshape.now = id("8");
+    onshape.lengths[ARM] = 0.7;
+    yield* assemblies.sync({ threadId });
+    yield* second.release;
+    const newer = yield* settled(assemblies);
+    assert.strictEqual(newer.ref.microversionId, onshape.now);
+    assert.isNotNull(newer.robot);
+    assert.notStrictEqual(newer.robot?.modelId, joined.robot?.modelId);
+  }),
+);
+
+robotTest("Q a joining Sync supersedes an older open and keeps Cancel by revision", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    const shape = yield* hold(onshape, `/e/${ARM}/gltf`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT), openingId: "chat" });
+    yield* shape.reached;
+    const revision = yield* revisionOf(assemblies);
+    const list = yield* hold(onshape, `/e/${ROBOT}`);
+    const reopen = yield* Effect.forkChild(
+      Effect.result(assemblies.open({ threadId, url: linkTo(ROBOT) })),
+    );
+    yield* list.reached;
+    yield* assemblies.sync({ threadId, seen: revision });
+    yield* assemblies.cancel({ threadId, openingId: "chat" });
+    yield* list.release;
+    yield* Fiber.join(reopen);
+    assert.strictEqual(yield* revisionOf(assemblies), revision);
+    assert.lengthOf(
+      shapeReads().filter(({ path }) => path.includes(ARM)),
+      1,
+    );
+    yield* assemblies.cancel({ threadId, revision });
+    yield* shape.release;
+    assert.isNull(yield* statusOf(assemblies));
+    assert.isNull(yield* statusOf(yield* world.start));
+  }),
+);
+
+robotTest("R2.21 a sync joins no load that a limit has ended, though it still builds", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    const builds = yield* holdBuilds(world);
+    const limited = new OnshapeBlockedError({ reason: "limited" });
+    const asking = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
+    // The sixth reply waits until five builds and another read are in flight. Only the
+    // interrupted read tells us that the loader has actually acted on the limit.
+    onshape.before = (path) => {
+      if (!path.endsWith("/gltf") || shapeReads().length <= 5) return Effect.void;
+      if (shapeReads().length === 6) return Effect.andThen(builds.until(5), Deferred.await(asking));
+      return Deferred.succeed(asking, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() => Effect.asVoid(Deferred.succeed(stopped, undefined))),
+      );
+    };
+    onshape.fails = (path) => (path.endsWith("/gltf") && held >= 5 ? limited : null);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* Deferred.await(stopped);
+    onshape.before = () => Effect.void;
+    // Nothing is asked for any more, and what came before the limit waits to be built.
+    assert.deepInclude(yield* statusOf(assemblies), { isLoading: true, stoppedBy: null });
+    onshape.fails = () => null;
+    yield* assemblies.sync({ threadId });
+    yield* builds.release;
+    const status = yield* settled(assemblies);
+    assert.isNull(status.stoppedBy);
+    assert.deepEqual(new Set(status.shapes), new Set(["ready"]));
+  }),
+);
+
+robotTest("Q Sync retries a broken drawing even while the load is still running", (world) =>
+  Effect.gen(function* () {
+    const { onshape, fs, fileOf } = world;
+    const assemblies = yield* world.start;
+    const held = yield* hold(onshape, `/e/${ARM}/gltf`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* held.reached;
+    const extra = yield* extraOf(world, ["new-1"]);
+    const folder = fileOf("").replace(/cad-models.*$/, "cad-assemblies/threads");
+    yield* fs.rename(folder, `${folder}-away`);
+    yield* fs.writeFileString(folder, "in the way");
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra });
+    assert.isTrue((yield* statusOf(assemblies))!.isDrawingBroken);
+    yield* fs.remove(folder);
+    yield* fs.rename(`${folder}-away`, folder);
+    yield* assemblies.sync({ threadId });
+    assert.isFalse((yield* statusOf(assemblies))!.isDrawingBroken);
+    yield* held.release;
+    assert.deepEqual(placedIn(yield* settled(assemblies)), ["new-1"]);
+  }),
+);
+
+robotTest("Q Sync retries incomplete shared sizes while shapes are still coming", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    const arm = yield* hold(onshape, `/e/${ARM}/gltf`);
+    onshape.withSizes = true;
+    onshape.status = (path) => (path.endsWith("/variables") ? 404 : 200);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* arm.reached;
+    yield* assemblies.read({ threadId }).pipe(
+      Effect.repeat({
+        until: ({ sizes }) => sizes !== "loading",
+        schedule: Schedule.spaced("5 millis"),
+      }),
+      TestClock.withLive,
+    );
+    assert.strictEqual((yield* assemblies.read({ threadId })).sizes, "incomplete");
+    onshape.status = () => 200;
+    yield* assemblies.sync({ threadId });
+    yield* arm.release;
+    yield* settled(assemblies);
+    assert.deepEqual((yield* assemblies.read({ threadId })).studios, [
+      { elementId: MORE, name: "Sizes", variables: [] },
+    ]);
+  }),
+);
+
+robotTest("R2.22 a sync joins no load that asks for somebody else", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    const held = yield* hold(onshape, `/e/${ARM}/gltf`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* held.reached;
+    onshape.signedIn = OnshapeUserId.make(id("7"));
+    yield* assemblies.sync({ threadId });
+    yield* held.release;
+    yield* settled(assemblies);
+    const last = shapeReads().filter(({ path }) => path.includes(ARM));
+    assert.deepEqual(
+      last.map((call) => call.accountId),
+      [accountId, onshape.signedIn],
+    );
+  }),
+);
+
+robotTest("R2.18 a sync tries a shape again that failed while the others still arrive", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    const held = yield* hold(onshape, `/e/${ARM}/gltf`);
+    onshape.fails = (path) =>
+      path.includes(PLATE) && path.includes("/partstudios/")
+        ? new OnshapeTooLargeError({ limitBytes: 1 })
+        : null;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* held.reached;
+    yield* assemblies.status({ threadId }).pipe(
+      Stream.filter((status) => status?.shapes[1] === "failed"),
+      Stream.runHead,
+    );
+    onshape.fails = () => null;
+    onshape.calls.length = 0;
+    yield* assemblies.sync({ threadId });
+    yield* held.release;
+    assert.deepEqual((yield* settled(assemblies)).shapes, ["ready", "ready", "ready"]);
+    assert.isTrue(shapeReads().some(({ path }) => path.includes(PLATE)));
   }),
 );
 
