@@ -3,13 +3,13 @@
 /** The built desktop app with its own server, on a throwaway home. Its pages reach only the local Onshape. */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
-import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { CommandId, type DesktopBridge, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { chromium, type Page } from "playwright-core";
 
@@ -204,11 +204,10 @@ export const launch = async (input: {
     const page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: 60_000 }));
     await page.evaluate(() => window.resizeTo(1440, 900));
     const quit = async () => {
-      const done = NodeEvents.once(child, "exit", { signal: AbortSignal.timeout(15_000) });
       await page.close({ runBeforeUnload: true });
       // On a Mac, closing the last window leaves the app running.
-      if (NodeOS.platform() === "darwin") child.kill("SIGTERM");
-      await done;
+      if (HostProcess.Platform.defaultValue() === "darwin") child.kill("SIGTERM");
+      await runPromise(Effect.promise(() => exited).pipe(Effect.timeout("15 seconds")));
       process.off("exit", killTree);
     };
     return { page, quit, kill };
