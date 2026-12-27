@@ -1167,6 +1167,31 @@ const leaveFor = async (
   await vi.waitFor(() => expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId));
 };
 
+it("does not frame a taller draft again when Main confirms its size", async () => {
+  const assembly = robot();
+  await using app = await openRobot({ assembly });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  Object.assign(app.asked.sizes, { raised: [1, 1, 3], confirmed: [1, 1, 3] });
+  const draft = partOf("4", 302);
+  const drawing = {
+    baseModelId: assembly.status.robot!.modelId,
+    draftRevision: draft.revision,
+    modelId: "raised",
+    exact: true,
+    partModelId: "part",
+    replacements: [{ id: "arm p1", partId: "JHD" }],
+  };
+  await act(() =>
+    app.cad.set({ draft, rebuild: { rebuilding: null, result: rebuiltHere(302), drawing } }),
+  );
+  await expect.poll(() => app.asked.models.at(-1)).toBe("raised");
+  await act(() =>
+    app.cad.set({ draft: partOf("4", 303, []), assembly: drawnAs(assembly, "confirmed", FULL) }),
+  );
+  await expect.poll(() => app.asked.models.at(-1)).toBe("confirmed");
+  expect(app.asked.fits).toBe(0);
+});
+
 it("R5.20 frames the robot when a sync makes it much larger, unless the user turned it", async () => {
   const whole = robot();
   await using app = await openRobot({ assembly: drawnAs(whole, "motor", EMPTY) });

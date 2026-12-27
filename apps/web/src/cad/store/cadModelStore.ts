@@ -387,8 +387,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // The thread's other model hands over its view, even mid-motion. Otherwise the last still says
       // where the user was looking, also when it is of an older model.
       const canHandOver = live !== null && models.has(live.modelId);
-      // The panel frames the robot as its pieces arrive. A draft, like an edited part,
-      // should only move the camera if the previous model fit and the new one does not.
+      // The panel frames a robot itself, which arrives in pieces.
+      // A draft only needs a fit if the previous robot fit and the new one does not.
       const assembling = source._tag === "assembly" && !source.draftModelId;
       const handOver =
         request.isHeld || (source._tag === "local" && source.preview)

@@ -619,14 +619,16 @@ function OpenedRobot(props: {
     return () => panel?.removeEventListener(CAMERA_MOVED_BY_USER, take);
   }, [viewed]);
   const { robot } = status;
+  // The draft can grow while the base file stays the same. Main should be compared
+  // with the size already on screen when it replaces that drawing.
+  const box = viewer?.model() ?? null;
   /** Frames a robot that has grown, until the user has turned or moved it. */
   const frameAnew = useEffectEvent(() => {
     // The next file is still on its way.
     if (viewer === null && robot !== null) return;
     const { isTheirs, isFraming, last } = robotViewOf(viewed);
-    const box = viewer?.model() ?? null;
     const isSame = last !== null && last.robot?.modelId === robot?.modelId;
-    if (!isSame) noteRobotView(viewed, { last: { robot, box } });
+    if (!isSame || last.box !== box) noteRobotView(viewed, { last: { robot, box } });
     if (viewer === null || last === null || isTheirs || props.isDraft) return;
     const isGrowing = last.robot?.isWhole === false && last.robot.revision === robot?.revision;
     // As when a sync brings the shapes that Onshape did not give before.
@@ -642,7 +644,7 @@ function OpenedRobot(props: {
     frameAnew();
     return stop;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once for each file that is on screen
-  }, [viewer, viewed, robot?.modelId]);
+  }, [viewer, viewed, robot?.modelId, box]);
 
   // After an uncertain merge a sync may already include the same placements.
   const count = mayBeSent && hasNew ? null : countParts(assembly) + newPieces.length;
