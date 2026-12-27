@@ -434,7 +434,6 @@ const handlersWith = (
         // Saves nothing, so it can be left behind.
         const preparing = Effect.gen(function* () {
           const lag = yield* partLag;
-          if (lag?.canEdit === false) return yield* invalid(`${lag.words} Nothing was changed.`);
           const draft = yield* readDraft;
           // Before its edits are looked at, which may name features that are gone since.
           if (draft.revision !== revision)
@@ -477,8 +476,7 @@ const handlersWith = (
           if (first !== undefined && isOnlyNames)
             return yield* invalid(`${first.why} Nothing was saved.`);
           // Looking for the bodies can take long, and the robot can have been synced meanwhile.
-          const late = yield* partLag;
-          if (late?.canEdit === false) return yield* invalid(`${late.words} Nothing was changed.`);
+          const late = (yield* partLag) ?? lag;
           const looks = isOnlyNames ? looksWith(draft, meant, bodies).looks : null;
           return { operations, held, variableChanges, meant, refused, late, looks, bodies };
         });

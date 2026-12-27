@@ -140,6 +140,7 @@ import {
   showsReferences,
   toSend,
 } from "./featureDiff.ts";
+import { afterSend, type Sent } from "../mirror/afterSend.ts";
 import { whyAsk } from "./whyAsk.ts";
 import { listParts } from "../readGeometry.ts";
 
@@ -231,7 +232,13 @@ const Single = Schema.Struct({
   formatVersion: Schema.Literals([1, 2]),
   /** Without what `published` works out from the rest. */
   batch: Schema.Struct(
-    Struct.omit(CadBatch.fields, ["checkedBranch", "replacedBranchIds", "finishing"]),
+    Struct.omit(CadBatch.fields, [
+      "checkedBranch",
+      "replacedBranchIds",
+      "finishing",
+      "queuedRevision",
+      "canQueue",
+    ]),
   ),
   accountId: OnshapeUserId,
   /** Of the lists. A version of Weaver that speaks another one starts over instead of going on. */
@@ -465,7 +472,8 @@ const SavedBatch = Schema.Struct({
     ),
   ),
 });
-type SavedBatch = typeof SavedBatch.Type;
+// A queued click is deliberately absent from the on-disk schema. It cannot survive a restart.
+type SavedBatch = typeof SavedBatch.Type & { readonly queued?: CadDraft };
 
 const partOf = (saved: SavedBatch): Tab => ({
   ...Struct.pick(saved, tabFields),
@@ -905,6 +913,7 @@ const published = ({
   agreed,
   asks,
   siblings,
+  queued,
 }: SavedBatch): CadBatch => {
   const { mayBeInMain, ...rest } = batch;
   const { plan, state } = batch;
@@ -918,6 +927,7 @@ const published = ({
     : plan.operations;
   return {
     ...rest,
+    ...(queued && { queuedRevision: queued.revision }),
     ...(mayBeInMain === true && !hasLanded(state) ? { mayBeInMain } : {}),
     plan: { ...plan, operations },
     checkedBranch: checked?.microversionId ?? null,
@@ -984,7 +994,7 @@ const whyAskAfter = (
 const isReadyUnseen = ({ batch, checked }: SavedBatch) =>
   batch.state._tag === "ready-to-merge" && checked?.isUnseen === true;
 
-const withoutYes = ({ agreed: _, ...saved }: SavedBatch): SavedBatch => saved;
+const withoutYes = ({ agreed: _, queued: _queued, ...saved }: SavedBatch): SavedBatch => saved;
 
 /** The states in which nobody has to decide anything. A yes from before holds for no other. */
 const KEEPS_YES: ReadonlySet<CadBatchState["_tag"]> = new Set([
@@ -1538,9 +1548,27 @@ const make = Effect.gen(function* () {
       return withoutYes(saved);
     });
 
+  // The running job has its own snapshot. Carry a concurrent click forward only
+  // while this exact agreement is still proceeding without user intervention.
+  // Only the original merge can consume a second click. A later manual Check cannot.
+  const takingNext = new Set<CadBatchId>();
+  const acceptsNext = ({ agreed, batch: { state, batchId } }: SavedBatch) =>
+    agreed !== undefined &&
+    (["applying", "checking", "ready-to-merge", "merging"].includes(state._tag) ||
+      ((state._tag === "merged" || state._tag === "merged-unverified") &&
+        !state.unchecked &&
+        takingNext.has(batchId)));
+  const publish = (ref: Ref, { queued: _, ...next }: SavedBatch) =>
+    SubscriptionRef.update(ref, (before) => {
+      const saved = asAgreed(next);
+      return before?.queued && acceptsNext(saved) && before.agreed?.yesId === saved.agreed?.yesId
+        ? { ...saved, queued: before.queued }
+        : saved;
+    });
+
   /** Clients never see a state that a crash could undo. */
   const save = (file: string, ref: Ref, wanted: SavedBatch) => {
-    const saved = asAgreed(wanted);
+    const { queued: _, ...saved } = asAgreed(wanted);
     return encodeSaved(saved).pipe(
       Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
       // It holds them all now. Any that stay behind are no longer the next ones.
@@ -1548,7 +1576,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.catch(storageFailed),
-      Effect.andThen(SubscriptionRef.set(ref, saved)),
+      Effect.andThen(publish(ref, saved)),
       Effect.uninterruptible,
       Effect.as(saved),
     );
@@ -1568,7 +1596,7 @@ const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       if (now - shownAt < PROGRESS_EVERY_MS) return;
       shownAt = now;
-      yield* SubscriptionRef.set(ref, asAgreed(current));
+      yield* publish(ref, current);
     });
     const set = (next: SavedBatch) =>
       save(file, ref, next).pipe(Effect.tap(() => Effect.sync(() => (current = next))));
@@ -3759,6 +3787,18 @@ const make = Effect.gen(function* () {
     return jobFor(threadId, ref, saved);
   });
 
+  const clearQueue = ({ threadId, batchId }: CadBatchInput) =>
+    Effect.suspend(() => {
+      const closed = takingNext.delete(batchId);
+      const ref = refs.get(threadId);
+      if (!ref) return Effect.void;
+      return SubscriptionRef.update(ref, (saved) => {
+        if (!saved || saved.batch.batchId !== batchId || (!closed && !saved.queued)) return saved;
+        const { queued: _, ...rest } = saved;
+        return rest;
+      });
+    });
+
   /**
    * Brings the merged result into the local copy, keeping any newer edits to the same part,
    * and into the robot it is on in any case. Then removes the branches. Runs only when main holds the whole
@@ -3776,20 +3816,26 @@ const make = Effect.gen(function* () {
       // With something placed on it, `finishMerge` has set that off.
       if (plan.placed === undefined)
         yield* together.followMerge({ threadId, source, isPartNext: true });
-      const sync = together
-        .syncPart({
-          threadId,
-          discardRevision: plan.draftRevision,
-          ...(job.saved.historySince !== undefined && {
-            sent: {
+      let revisionAt: ((before: number) => number) | undefined;
+      const sent: Sent | undefined =
+        job.saved.historySince === undefined
+          ? undefined
+          : {
               plan,
               featureIds: job.saved.batch.featureIds,
               workingFeatures: job.saved.workingFeatures,
               historySince: job.saved.historySince,
               accountId: job.saved.accountId,
               apiVersion: job.saved.apiVersion,
-            },
-          }),
+              onRebased: (map) => {
+                revisionAt = map;
+              },
+            };
+      const sync = together
+        .syncPart({
+          threadId,
+          discardRevision: plan.draftRevision,
+          ...(sent && { sent }),
           // Only this main was seen to hold the draft. Someone may have restored an older one since.
           expectedMicroversionId: microversionId,
         })
@@ -3806,9 +3852,32 @@ const make = Effect.gen(function* () {
       yield* sync.pipe(Effect.ensuring(dropShape(job)));
       if (state._tag === "merged" && !state.unchecked) {
         yield* removeBranches(job, { onlyUnchanged: true });
+        takingNext.delete(input.batchId);
+        const { queued } = (yield* jobOf(input)).saved;
+        if (queued && sent && revisionAt) {
+          const main = yield* mirror.readDraft({ threadId });
+          const { manifest } = main;
+          if (
+            !manifest ||
+            !sameJson(manifest.source, source) ||
+            manifest.accountId !== sent.accountId ||
+            manifest.apiVersion !== sent.apiVersion ||
+            main.workingFilesProblem !== null ||
+            (main.placementSince ?? main.historySince) !== sent.historySince
+          )
+            return yield* requestError("draft-changed");
+          const move = afterSend(sent, queued, { ...main, source });
+          const edits = yield* move(queued);
+          const revision = revisionAt(queued.revision);
+          yield* applyNow(
+            { threadId, revision, mergesWhenClean: true },
+            { ...main, ...edits, partLooks: edits.partLooks ?? [], revision },
+          );
+        }
       }
     },
-    (effect, { threadId }) => actions.withLock(threadId, effect),
+    (effect, input) =>
+      actions.withLock(input.threadId, effect.pipe(Effect.ensuring(clearQueue(input)))),
     // The merge itself is done and saved. What is left over, the user can sync or discard.
     (effect) =>
       Effect.catch(effect, (error) =>
@@ -4848,7 +4917,16 @@ const make = Effect.gen(function* () {
     )
       return null;
     const draft = yield* mirror.readDraft({ threadId });
-    if (draft.revision !== plan.draftRevision || draft.workingFilesProblem !== null)
+    // The preview already matched the frozen click. A later edit is for the next send.
+    if (
+      !draft.manifest ||
+      !isFrom(next, draft.manifest.source) ||
+      draft.manifest.accountId !== next.accountId ||
+      draft.manifest.apiVersion !== next.apiVersion ||
+      (draft.placementSince ?? draft.historySince) !== next.historySince ||
+      draft.revision < plan.draftRevision ||
+      draft.workingFilesProblem !== null
+    )
       return yield* requestError("draft-changed");
     if (!(yield* models.keepPreview({ threadId, batchId, modelId: checked.modelId }))) return null;
     const sent: SavedBatch = {
@@ -4866,15 +4944,54 @@ const make = Effect.gen(function* () {
     return answer;
   });
 
-  const apply = Effect.fn("CadBatches.apply")(
-    function* ({
-      threadId,
-      revision,
-      placing,
-      closes,
-      mergesWhenClean,
-      resumeSend,
-    }: CadApplyInput) {
+  const queue = Effect.fn("CadBatches.queue")(function* (input: CadApplyInput) {
+    const { threadId, queueAfter, revision, placing, closes, mergesWhenClean, resumeSend } = input;
+    if (
+      !mergesWhenClean ||
+      placing ||
+      closes !== undefined ||
+      resumeSend !== undefined ||
+      revision === undefined
+    )
+      return yield* requestError("batch-changed");
+    const ref = yield* open(threadId);
+    const draft = yield* mirror.readDraft({ threadId });
+    if (draft.documentHistory || draft.revision !== revision)
+      return yield* requestError("draft-changed");
+    if (
+      draft.workingFilesProblem !== null ||
+      misleadingProblem(draft.baseFeatures, draft.workingFeatures) !== null
+    )
+      return yield* requestError("invalid-edit");
+    const { manifest } = draft;
+    // No actions lock here. It can be held while Onshape checks or refreshes the first send.
+    return yield* SubscriptionRef.modify(
+      ref,
+      (saved): [Effect.Effect<CadBatch, CadRequestError>, SavedBatch | null] => {
+        if (!saved || saved.batch.batchId !== queueAfter || !acceptsNext(saved))
+          return [Effect.fail(requestError("batch-changed")), saved];
+        if (saved.queued) return [Effect.fail(requestError("batch-in-progress")), saved];
+        if (
+          !manifest ||
+          !isFrom(saved, manifest.source) ||
+          saved.accountId !== manifest.accountId ||
+          saved.apiVersion !== manifest.apiVersion ||
+          revision <= saved.batch.plan.draftRevision ||
+          saved.historySince !== (draft.placementSince ?? draft.historySince)
+        )
+          return [Effect.fail(requestError("draft-changed")), saved];
+        const next = { ...saved, queued: draft };
+        return [Effect.succeed(published(next)), next];
+      },
+    ).pipe(Effect.flatten);
+  });
+
+  /** Already under actions. A follow-up uses the frozen click on the new base, never the live tips. */
+  const applyNow: (input: CadApplyInput, frozen?: CadDraft) => Effect.Effect<CadBatch, CadError> =
+    Effect.fn("CadBatches.apply")(function* (
+      { threadId, revision, placing, closes, mergesWhenClean, resumeSend }: CadApplyInput,
+      frozen?: CadDraft,
+    ) {
       const ref = yield* open(threadId);
       if (resumeSend !== undefined && (revision === undefined || mergesWhenClean))
         return yield* requestError("batch-changed");
@@ -4883,7 +5000,7 @@ const make = Effect.gen(function* () {
       const draft =
         revision === undefined && placing !== undefined
           ? yield* openForPlaces(threadId, ref, placing, closes)
-          : yield* mirror.readDraft({ threadId });
+          : (frozen ?? (yield* mirror.readDraft({ threadId })));
       if (revision !== undefined && draft.revision !== revision)
         return yield* requestError("draft-changed");
       // The draft leaves out edits the user made to its files, so it is not what they expect to send.
@@ -4976,9 +5093,7 @@ const make = Effect.gen(function* () {
       const count = taken?.parts.length ?? 0;
       const held = taken?.parts.filter(({ hold }) => hold !== undefined).length ?? 0;
       const bodies =
-        partLooks.length === 0
-          ? null
-          : yield* placedSends.draftBodies({ threadId, draftRevision: now.revision });
+        partLooks.length === 0 ? null : yield* placedSends.draftBodies({ threadId, draft: now });
       const isEmpty =
         !part.siblings?.length &&
         operations.length + variableChanges.length + partLooks.length + count === 0;
@@ -5031,9 +5146,11 @@ const make = Effect.gen(function* () {
         if (Option.isSome(taken) && taken.value) return taken.value;
       }
       return yield* startApply(jobFor(threadId, ref, next), next);
-    },
-    (effect, { threadId }) => actions.withLock(threadId, effect),
-  );
+    });
+  const apply = (input: CadApplyInput) =>
+    input.queueAfter === undefined
+      ? actions.withLock(input.threadId, applyNow(input))
+      : queue(input);
 
   /** Merges whose result is being read back right now. */
   const verifying = new Map<ThreadId, Deferred.Deferred<void>>();
@@ -5105,6 +5222,7 @@ const make = Effect.gen(function* () {
   ) {
     const verified = yield* Deferred.make<void>();
     verifying.set(input.threadId, verified);
+    takingNext.add(input.batchId);
     let mayRefresh = false;
     const verify = settle(
       job,
@@ -5154,6 +5272,7 @@ const make = Effect.gen(function* () {
               : Effect.void,
           ),
         ),
+        Effect.ensuring(clearQueue(input)),
       ),
     );
   });
@@ -5547,7 +5666,7 @@ const make = Effect.gen(function* () {
           if (saved === null) return null;
           const batch = published(saved);
           return step !== undefined && hasLanded(batch.state)
-            ? { ...batch, finishing: step }
+            ? { ...batch, finishing: step, ...(acceptsNext(saved) && { canQueue: true as const }) }
             : batch;
         }),
       ),

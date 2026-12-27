@@ -748,7 +748,7 @@ it("warns before Merge about a new hole that is not where the user clicked", asy
 
 // The tools during and after a send. The failures (T1 to T12) are in the lane's list.
 const EDITING = ["Add hole", "Extrude a face"];
-it("T2 T3 T4 T8 T9 looks at the part during a send, and edits nothing", async () => {
+it("T2 T3 T4 T8 T9 measures, edits and undoes in the local draft throughout a send", async () => {
   await using app = await openBlock(760, 55);
   await app.lookFromTop();
   await app.clickModel();
@@ -773,18 +773,13 @@ it("T2 T3 T4 T8 T9 looks at the part during a send, and edits nothing", async ()
     await expect.element(page.getByText(said).last()).toBeVisible();
     await expect.element(button("Measure"), SLOW).toHaveAttribute("aria-pressed", "true");
     for (const name of EDITING) {
-      await expect.element(button(name)).toHaveAttribute("aria-disabled", "true");
-      // Forced, because a click otherwise waits until the button is no longer off.
-      await button(name).click({ force: true });
-      await expect.element(page.getByText(/^Nothing can be added until/)).toBeVisible();
-      await expect.element(button(name)).toHaveAttribute("aria-pressed", "false");
+      await expect.element(button(name)).not.toHaveAttribute("aria-disabled", "true");
     }
-    for (const name of [/^Undo/, /^Redo/]) await expect.element(button(name)).toBeDisabled();
-    await userEvent.keyboard("{Control>}z{/Control}");
-    await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+    await expect.element(button(/^Undo/)).toBeEnabled();
     for (const name of ["Section", "Views"]) await expect.element(button(name), SLOW).toBeEnabled();
   }
-  expect(app.cad.draft()?.revision).toBe(revision);
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(revision + 1));
 
   // It is on, so Escape is for it and does not stop the agent.
   const used: Array<boolean> = [];

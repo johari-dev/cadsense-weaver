@@ -11,6 +11,7 @@ import {
   CadRequestError,
   type CadMilestoneId,
   type CadModelBase,
+  type CadModelHeader,
   type CadReadMilestoneInput,
   type CadShapeCheck,
   type CadThreadInput,
@@ -62,6 +63,10 @@ export class CadLocalRebuilds extends Context.Service<
     readonly watch: (input: CadThreadInput) => Stream.Stream<CadLocalRebuild>;
     /** The result for the draft as it is now, or a newer one if it is edited meanwhile. */
     readonly rebuild: (input: CadThreadInput) => Effect.Effect<CadLocalResult, CadLocalError>;
+    /** Bodies to name or color, built from the click even if the live draft has advanced. */
+    readonly headerForSend: (
+      input: CadThreadInput & { readonly draft: CadDraft },
+    ) => Effect.Effect<CadModelHeader | null, CadLocalError>;
     /** Of the draft that going back to it would give. Ending the call ends the rebuild. */
     readonly rebuildMilestone: (
       input: CadReadMilestoneInput,
@@ -835,6 +840,35 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }),
     );
 
+  // Send is serialized per thread. Never publish this shape as the live draft or a milestone.
+  const headerForSend: CadLocalRebuilds["Service"]["headerForSend"] = Effect.fn(
+    "CadLocalRebuilds.headerForSend",
+  )(
+    function* ({ threadId, draft }) {
+      const entry = yield* entryOf(threadId);
+      const shape = yield* models.shapesOf(threadId, draft.manifest?.source ?? null);
+      const base = yield* baseOf(threadId, entry, draft, shape);
+      const modelPath = `${entry.modelPath}.looks`;
+      yield* judgeBase(threadId, modelPath, base);
+      if (base.comparison?.result === "same") {
+        const built = yield* build({
+          ...toBuild(threadId, modelPath, base.request, draft),
+          looks: [],
+        });
+        if (built.modelId !== null) return yield* readModelHeader(modelPath);
+        if (built.stop === null) return null;
+      }
+      // As for drawing the part, use the synced shape when this computer could not build it.
+      return shape.onshapePath === null ? null : yield* readModelHeader(shape.onshapePath);
+    },
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not read the parts of a send.", { cause }).pipe(
+        Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
+      ),
+    ),
+  );
+
   const notCompared = (
     reason: Extract<CadShapeCheck, { readonly _tag: "not-compared" }>["reason"],
   ): CadShapeCheck => ({ _tag: "not-compared", reason });
@@ -954,7 +988,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     ),
   );
 
-  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone, compareSent, whyNotCompared });
+  return CadLocalRebuilds.of({
+    watch,
+    rebuild,
+    headerForSend,
+    rebuildMilestone,
+    compareSent,
+    whyNotCompared,
+  });
 });
 
 export const layerWith = (options: LocalBuilder.LocalBuilderOptions) =>

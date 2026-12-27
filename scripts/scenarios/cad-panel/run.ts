@@ -3302,9 +3302,41 @@ chapter("One click into main", async () => {
       check("Shapes not compared", await panel().getByText("Nobody could compare").count(), 0),
     ];
   });
+  await step(
+    "While Onshape waits the agent edits twice, and only the queued click follows",
+    async () => {
+      await waitForResultToClear();
+      const held = Promise.withResolvers<void>();
+      await draftSize("width", "86 mm");
+      onshape.fake.interfere({ on: isUpdate, before: Effect.promise(() => held.promise) });
+      from = onshape.fake.events.length;
+      await sendAndMerge();
+      try {
+        await line().waitFor();
+        await draftSize("width", "84 mm");
+        await sendAndMerge();
+        await sees("Next send queued");
+        await sendMessage("Set #width to 82 mm");
+        await sees("Newer edits stay in the draft.");
+      } finally {
+        held.resolve();
+      }
+      await until(
+        "both sends to finish",
+        () => times(from, "MERGE") === 2 && onshape.fake.branches().length === 0,
+      );
+      await button("Send to Onshape and merge").waitFor();
+      await untilDraft("width", 82);
+      return [
+        check("Main stopped at the second click", onshape.mainSize("width"), 84),
+        check("Merges", times(from, "MERGE"), 2),
+      ];
+    },
+  );
   await step("Continue finishes the original send with one merge", async () => {
     await waitForResultToClear();
     await draftSize("width", "87 mm");
+    await untilDraft("width", 87);
     onshape.fake.interfere({ on: isUpdate, lose: "request" });
     from = onshape.fake.events.length;
     await sendAndMerge();

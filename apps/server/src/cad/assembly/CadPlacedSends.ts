@@ -1,5 +1,6 @@
 import {
   type CadAssembly,
+  type CadDraft,
   type CadLocalError,
   type CadPlacedOn,
   type CadPlacedPart,
@@ -16,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../../config.ts";
+import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
@@ -74,10 +76,10 @@ export class CadPlacedSends extends Context.Service<
 
     /**
      * The draft's bodies as they are here, to find the ones that get a name. None when this computer has no
-     * shape of it. Fails with `draft-changed` at another revision.
+     * shape of the clicked draft.
      */
     readonly draftBodies: (
-      input: CadThreadInput & { readonly draftRevision: number },
+      input: CadThreadInput & { readonly draft: CadDraft },
     ) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
     /** The bodies of a shape that Onshape made, in the order of these features. */
     readonly bodiesIn: (input: {
@@ -101,6 +103,7 @@ const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const assemblies = yield* CadAssemblies.CadAssemblies;
   const together = yield* CadPartAndRobot.CadPartAndRobot;
+  const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
   const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
   const placed = yield* CadPlacedParts.CadPlacedParts;
   const fs = yield* FileSystem.FileSystem;
@@ -162,7 +165,13 @@ const make = Effect.gen(function* () {
     placed.whileRight({ ...onRobot, isRight: isStill(parts) }, work);
 
   const bodiesOfDraft: CadPlacedSends["Service"]["draftBodies"] = (input) =>
-    drawing.bodiesAt(input);
+    rebuilds.headerForSend(input).pipe(
+      Effect.map((header) => {
+        const { workingFeatures, historySince, placementSince = historySince } = input.draft;
+        const order = workingFeatures.map(({ featureId }) => featureId);
+        return header ? draftBodies(header, order, placementSince) : [];
+      }),
+    );
 
   const bodiesIn: CadPlacedSends["Service"]["bodiesIn"] = ({ modelId, buildOrder }) =>
     readModelHeader(cadModelPath(path, stateDir, modelId)).pipe(

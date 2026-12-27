@@ -4235,6 +4235,8 @@
   "6be0ba08a9c11595": "Every change is on the temporary branch, and trying again goes on from there.",
   "b17654c8ef0d2da0": "They cannot be merged from here.",
   "319f3e14499b8c5b": "The temporary branch in Onshape has them until you discard it.",
+  "7bcabacb69fa25e3": "Next send queued",
+  "5bd422a0ff3a9754": "Newer edits stay in the draft.",
   "0be6b2546df12f66": "Stop",
   "2006b2e85991d03b": "Open in Onshape",
   "82a976a5a4560d1e": "Onshape rebuilt everything without new errors. Nobody could compare its shape with the one here, so look at it once.",

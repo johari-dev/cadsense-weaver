@@ -1261,7 +1261,7 @@ it("knows the part's own batch, whatever news of it comes first", async () => {
   const { plan } = batchOf({ _tag: "checking" });
   const batch = batchOf({ _tag: "checking" }, { plan: { ...plan, draftRevision: 74 } });
   const isOwn = async () => {
-    await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
+    await expect.element(page.getByText("Draft open")).toBeInTheDocument();
     await expect.element(page.getByText(/are for another Part Studio/)).not.toBeInTheDocument();
   };
   // Before the panel knows of the link, then while the draft is read again.
@@ -1388,7 +1388,7 @@ it("does not take an unfinished batch of another part for this one's", async () 
   await act(() => cad.set({ batch: batchOf({ _tag: "merging" }) }));
   await expect.element(page.getByText("Draft open")).toBeInTheDocument();
   await act(() => cad.set({ draft }));
-  await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
+  await expect.element(page.getByText("Draft open")).toBeInTheDocument();
 
   // Every workspace of a document has the same element ids.
   const { manifest } = draft;
@@ -1856,7 +1856,30 @@ it("asks before a sync drops what changed in the draft since the merge", async (
   );
 });
 
-it("locks the draft while edits to it would be lost", async () => {
+it("queues exactly the revision shown after undo, even with no changes from old main", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const batch = batchOf({ _tag: "checking" }, { agreed: {} });
+  using cad = installFakeCad({ session: signedIn, draft, batch });
+  await using _app = await openPanel(WIDE);
+  await expect.element(button("Send to Onshape and merge")).not.toBeInTheDocument();
+  await act(() => cad.set({ draft: draftOf([], 4) }));
+  await button("Send to Onshape and merge").click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([
+      {
+        method: "apply",
+        input: { revision: 4, queueAfter: batch.batchId, mergesWhenClean: true },
+      },
+    ]),
+  );
+  await act(() => cad.set({ batch: { ...batch, queuedRevision: 4 }, draft: draftOf(CHANGES, 5) }));
+  await expect.element(page.getByText("Next send queued")).toBeVisible();
+  await expect.element(button("Send to Onshape and merge")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Draft open")).toBeInTheDocument();
+});
+
+it("keeps the draft open through merge, interruption and refresh", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
   using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }));
@@ -1870,7 +1893,7 @@ it("locks the draft while edits to it would be lost", async () => {
     await act(() => cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }));
     await expect.element(page.getByText("Draft open")).toBeInTheDocument();
     await act(() => cad.set({ batch: batchOf(state) }));
-    await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
+    await expect.element(page.getByText("Draft open")).toBeInTheDocument();
   }
   await act(() => cad.set({ draft: synced }));
   await expect.element(page.getByText("Draft open")).toBeInTheDocument();
@@ -2468,7 +2491,7 @@ it("does not call a merge failed when only its answer was lost", async () => {
   await using _app = await openPanel(WIDE);
   await button("Merge 3 changes").click();
   await expect.element(button("Merge 3 changes")).toBeDisabled();
-  await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
+  await expect.element(page.getByText("Draft open")).toBeInTheDocument();
   await act(() => socket.drop());
   await expect.element(button("Merge 3 changes")).toBeEnabled();
   await expect.element(page.getByText(/Could not merge/)).not.toBeInTheDocument();
