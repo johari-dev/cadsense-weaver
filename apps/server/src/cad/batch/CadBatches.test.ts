@@ -5487,6 +5487,40 @@ scenario(
 // Reusing the workspace must not reuse an old answer, leave a reverted change behind,
 // write over another person's work, or drop the proof needed by Send and crash cleanup.
 scenario(
+  "Preview: a pick that was ignored never passes as a second edit of the same size",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(repick);
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      world.change((features) =>
+        features.map((one) => (one.featureId === "ById" ? pickedById("JC") : one)),
+      );
+      onshape.interfere({ on: isUpdate, answer: answersUnchanged(world) });
+      yield* world.built();
+      assert.notStrictEqual((yield* previewed(world))._tag, "ready");
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+      assert.isFalse(onshape.calls.some(isMerge));
+    }),
+  [...plate, pickedById("JA")],
+);
+
+scenario("Preview: a deleted workspace is replaced on the next size edit", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    onshape.removeWorkspace(onshape.branches()[0]!.id);
+    world.change(setValue("Boss", "depth", "7 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+  }),
+);
+
+scenario(
   "Preview: repeated shared sizes rebuild on one branch and Send uses the last check",
   (world) =>
     Effect.gen(function* () {
@@ -5495,6 +5529,16 @@ scenario(
       yield* world.built();
       const first = yield* previewed(world);
       if (first._tag !== "ready") return assert.fail(first._tag);
+      // The first read after the next write still sees the previous preview.
+      const variables = sizes.map((row) => ({
+        ...row,
+        expression: row.name === "height" ? "24 mm" : row.expression,
+        value: "worked out",
+      }));
+      onshape.interfere({
+        on: (call) => isTableRead(call) && onshape.calls.filter(isTableWrite).length === 2,
+        answer: { status: 200, body: [{ variableStudioReference: null, variables }] },
+      });
       world.sync();
       world.changeVariable();
       yield* world.built();

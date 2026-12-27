@@ -94,7 +94,7 @@ import {
 import { CanHold } from "../enabled.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
-import { isAsAnswered } from "./sameFeatureJson.ts";
+import { isAsAnswered, isJsonObject } from "./sameFeatureJson.ts";
 import {
   findValueConflicts,
   hasAllExpressions,
@@ -242,6 +242,8 @@ const Single = Schema.Struct({
       base: Schema.Array(CadVariableStudio),
       /** As they were on the branch before it was written to, which is as main had them. */
       start: Schema.NullOr(Schema.Array(CadVariableStudio)),
+      /** The previous preview can still be returned briefly after its replacement. */
+      previous: Schema.optionalKey(CadVariableStudio),
       isSent: Schema.Boolean,
       /** A write may be on its way, and its version is not known yet. Nothing more goes to that branch then. */
       isSending: Schema.optionalKey(Schema.Boolean),
@@ -3237,7 +3239,8 @@ const make = Effect.gen(function* () {
       now.every(
         (table, index) =>
           sameRows(table, expected[index]!) ||
-          (start?.[index] !== undefined && sameRows(table, start[index])),
+          (start?.[index] !== undefined && sameRows(table, start[index])) ||
+          (tables.previous !== undefined && sameRows(table, tables.previous)),
       );
     const now = yield* untilConfirmed(
       readTables(job, branchId).pipe(rejected("check")),
@@ -3355,7 +3358,16 @@ const make = Effect.gen(function* () {
       const isAllSent = !hasStepsLeft(job.saved);
       // Then only the last move of the bar can still be on its way.
       const isSettled = isAllSent && !job.saved.movedRollbackBar;
-      const asLeft = yield* findAsLeft(job, isSettled ? 0 : wait);
+      const asLeft = yield* findAsLeft(job, isSettled ? 0 : wait).pipe(
+        Effect.catchIf(
+          (error) =>
+            !!job.saved.previewThread &&
+            isStopped(error) &&
+            error.failure._tag === "rejected" &&
+            error.failure.status === 404,
+          () => Effect.succeed(null),
+        ),
+      );
       if (asLeft === null) yield* job.set(startedOver(job.saved));
       else if (isAllSent) yield* job.set({ ...job.saved, firstSeen: asLeft });
     }
@@ -4588,13 +4600,31 @@ const make = Effect.gen(function* () {
         part.batch.plan.operations.length
       )
         return null;
-      const replacing = { ...next, tables: { ...part.tables, start: old.tables.start } };
+      const [previous] = withValues(old.tables.start, valuesOf(old));
+      if (!previous) return null;
+      const replacing = { ...next, tables: { ...part.tables, start: old.tables.start, previous } };
       return changedTables(replacing).length === 1 ? replacing : null;
     }
+    // Picks, even when they are parameters too, can keep ids from the previous edit.
+    // Require the whole feature, including parameter order and presence, to match its base.
+    const withoutSizes = (feature: OnshapeFeature) => ({
+      ...feature,
+      parameters: Array.isArray(feature.parameters)
+        ? feature.parameters.map((parameter: Schema.Json) =>
+            isJsonObject(parameter) &&
+            parameter.btType === "BTMParameterQuantity-147" &&
+            typeof parameter.expression === "string"
+              ? { ...parameter, expression: "" }
+              : parameter,
+          )
+        : feature.parameters,
+    });
     const update = (saved: SavedBatch) => {
       const { steps } = stepsOf(saved, start);
       const [one] = steps;
-      return steps.length === 1 && one?._tag === "update" && changesOnlyParameters(one.from, one.to)
+      return steps.length === 1 &&
+        one?._tag === "update" &&
+        sameJson(withoutSizes(one.from), withoutSizes(one.to))
         ? one.to.featureId
         : null;
     };
