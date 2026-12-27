@@ -97,6 +97,8 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
     movedTooLate: placing?.movedTooLate ?? NONE,
     canUndo: placing?.canUndo ?? false,
     canRedo: placing?.canRedo ?? false,
+    /** Whether a new part can be held to one of the assembly. */
+    canHold: placing?.canHold === true,
     /** Of the last thing the user did. */
     failure,
     /** The list could not be read. What is known of it stays, and may be old. */
@@ -139,6 +141,17 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
           return new CadRequestError({ reason: "places-changed" });
         const edits = [{ _tag: "move", placedId, place } as const];
         return update({ environmentId, input: { threadId, on, revision, edits } });
+      }),
+    /** Holds them to a part of the assembly as it is on screen, or lets them go with null. One step for all. */
+    hold: (these: ReadonlyArray<CadPlacedPart>, to: string | null) =>
+      run(({ on, revision, parts }) => {
+        const known = new Set(parts.map(({ placedId }) => placedId));
+        const edits = these.flatMap(({ placedId }) =>
+          known.has(placedId) ? [{ _tag: "hold", placedId, to } as const] : [],
+        );
+        const robotAt = assembly.ref.microversionId;
+        const input = { threadId, on, revision, robotAt, edits };
+        return edits.length === 0 ? null : update({ environmentId, input });
       }),
     /**
      * On what the edits before it left, which the buttons may not know yet. Nothing if nothing is left, or

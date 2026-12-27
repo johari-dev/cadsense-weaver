@@ -448,3 +448,58 @@ describe("sizes with PI", () => {
     expect(rebuilt(...box(depth)).why).toMatch(/expression.*is not supported/);
   });
 });
+
+describe("copies of a whole part", () => {
+  // A rod repeated by its feature, which std does by patterning all of its faces.
+  const rods = (distance: string) => [
+    sketch("Rod", circle("rod", [0, 0], 5)),
+    extrude("Raised", "Rod", "10 mm"),
+    feature("Row", "linearPattern", [
+      choice("patternType", "PatternType", "FEATURE"),
+      {
+        btType: "BTMParameterFeatureList-1749",
+        parameterId: "instanceFunction",
+        featureIds: ["Raised"],
+      },
+      written("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+      amount("distance", distance),
+      { ...amount("instanceCount", "3"), isInteger: true },
+      flag("oppositeDirection", false),
+      flag("isCentered", false),
+      flag("hasSecondDir", false),
+    ]),
+  ];
+  const ROD = 250 * Math.PI;
+  const copyOf = (instanceName: string) =>
+    made("COPY", "BODY", "Row/faces/opPattern", {
+      instanceName,
+      derivedFrom: made(
+        "SWEPT_BODY",
+        "BODY",
+        "Raised/opExtrude",
+        from(made("SKETCH_ENTITY", "EDGE", "Rod/wireOp", { sketchEntityId: "rod" })),
+      ),
+    });
+  const bore = (scope: Saved) => [
+    // Another size in each, so that a volume tells which one was cut.
+    sketch("Bores", circle("a", [0, 0], 1), circle("b", [20, 0], 2), circle("c", [40, 0], 3)),
+    extrude("Bored", "Bores", "10 mm", picks("booleanScope", scope)),
+  ];
+
+  it("finds each by its number and by the part it is of", () => {
+    expect(volumes(...rods("20 mm"))).toEqual(near(ROD, ROD, ROD));
+    expect(volumes(...rods("20 mm"), ...bore(copyOf("1")))).toEqual(
+      near(ROD, ROD, ROD - 40 * Math.PI),
+    );
+    expect(volumes(...rods("20 mm"), ...bore(copyOf("2")))).toEqual(
+      near(ROD, ROD, ROD - 90 * Math.PI),
+    );
+    expect(rebuilt(...rods("20 mm"), ...bore(copyOf("3"))).run.complete).toBe(false);
+  });
+
+  it("doesn't make parts of copies that overlap", () => {
+    // Two overlaps, each of two circles of 5 mm with their middles 8 mm apart.
+    const overlap = 10 * (50 * Math.acos(0.8) - 24);
+    expect(volumes(...rods("8 mm"))).toEqual(near(3 * ROD - 2 * overlap));
+  });
+});

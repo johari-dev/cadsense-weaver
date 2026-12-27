@@ -182,11 +182,8 @@ export function useCadActions(
     threadRef,
     pending: state.pending,
     failed: stillApplies ? failed : null,
-    /**
-     * Opens whatever the link leads to in a thread without a CAD: an assembly, or else a Part Studio. With
-     * `untilShown`, an assembly is only open once there is something to show, and `stopOpening` ends it until then.
-     */
-    open: (url: string, untilShown = false) => {
+    /** Opens an assembly once its parts are known, or a Part Studio, in a thread without a CAD. */
+    open: (url: string, openingId?: string) => {
       const { signal } = (opening.current = new AbortController());
       const openEither = async () => {
         const link = await readLink({ environmentId, input: { url } }, { signal });
@@ -199,8 +196,17 @@ export function useCadActions(
           environmentId,
           input: { threadId, url: link.value.url, onlyIfEmpty: true },
         };
+        // A stop can cross the answer. After the server returns, interrupting the call alone does nothing.
+        if (openingId)
+          signal.addEventListener(
+            "abort",
+            () => {
+              void cancelAssembly({ environmentId, input: { threadId, openingId } });
+            },
+            { once: true },
+          );
         const opened = await openAssembly(
-          untilShown ? { ...input, input: { ...input.input, untilShown } } : input,
+          openingId ? { environmentId, input: { ...input.input, openingId } } : input,
           { signal },
         );
         return isRefusedFor(opened, "not-an-assembly")
@@ -218,12 +224,22 @@ export function useCadActions(
      * Opens a part of the robot instead of the one that is open. The answer can be `wouldDropWork`, which
      * is a failure like any other unless the caller `canAsk` about it.
      */
-    openPart: (url: string, canAsk: boolean, discardRevision?: number) =>
+    openPart: (
+      url: string,
+      canAsk: boolean,
+      discardRevision?: number,
+      onlyOver?: { draft: number; placing: SeenPlacing },
+    ) =>
       run(
         "open-part",
         importPartStudio({
           environmentId,
-          input: { threadId, url, ...(discardRevision === undefined ? {} : { discardRevision }) },
+          input: {
+            threadId,
+            url,
+            ...(discardRevision === undefined ? {} : { discardRevision }),
+            ...(onlyOver && { onlyOver }),
+          },
         }),
         (result) => canAsk && wouldDropWork(result),
       ),
@@ -256,9 +272,14 @@ export function useCadActions(
     /** With the new parts on the robot as they were on screen, if any. */
     apply: (way: SendWay, revision: number, placing?: SeenPlacing) =>
       run("apply", apply(inputOf(way, revision, placing))),
-    /** Goes on with a send that was cut off. The yes to a merge from before that does not hold any more. */
-    resume: (revision: number, placing?: SeenPlacing) =>
-      run("apply", apply(inputOf("check", revision, placing))),
+    /** A check stays a check. Continuing a send cannot approve a different batch. */
+    resume: ({ batchId, agreed, plan }: CadBatch) => {
+      const { input } = inputOf("check", plan.draftRevision, plan.placed);
+      return run(
+        "apply",
+        apply({ environmentId, input: { ...input, ...(agreed && { resumeSend: batchId }) } }),
+      );
+    },
     /**
      * Sends the new parts on the robot without an open part of its document. `closes` is the draft of an open
      * part of another one, which the user agreed to close.

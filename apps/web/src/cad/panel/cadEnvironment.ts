@@ -30,7 +30,7 @@ const rereadOnNewRevision = {
 
 /**
  * The CAD calls a client makes. Only `readLink`, `openLink`, `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge`,
- * `discard`, `openAssembly` and `syncAssembly` reach Onshape.
+ * `discard`, `openAssembly`, `readAssemblyThumbnail` and `syncAssembly` reach Onshape.
  */
 export const cadEnvironment = {
   session: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
@@ -58,6 +58,12 @@ export const cadEnvironment = {
         assembly(target),
         (result) => AsyncResult.getOrElse(result, () => null)?.revision ?? null,
       ),
+  }),
+  assemblyThumbnail: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:assembly-thumbnail",
+    tag: CAD_WS_METHODS.readAssemblyThumbnail,
+    staleTimeMs: Number.POSITIVE_INFINITY,
+    idleTtlMs: 0,
   }),
   /** What a pasted link leads to. Changes nothing. */
   readLink: createEnvironmentRpcCommand(connectionAtomRuntime, {

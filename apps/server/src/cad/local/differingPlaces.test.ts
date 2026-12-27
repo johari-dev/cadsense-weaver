@@ -128,7 +128,7 @@ const rounded = (of: string, radius: number) => ({
 
 let builder: Promise<ReturnType<typeof makeBuilder>> | undefined;
 const shapeOf = async (...features: ReadonlyArray<object>) => {
-  const build = await (builder ??= FeatureScriptRuntime.withGeometry().then((runtime) =>
+  const { build } = await (builder ??= FeatureScriptRuntime.withGeometry().then((runtime) =>
     makeBuilder(runtime, { onFeature: () => undefined, onDrawing: () => undefined }),
   ));
   const { model, stop } = build({

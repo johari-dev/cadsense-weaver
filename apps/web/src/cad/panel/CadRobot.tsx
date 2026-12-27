@@ -7,6 +7,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { combined, pieceId } from "@t3tools/shared/cadAssembly";
+import { holdTargetOf } from "@t3tools/shared/cadHoldTarget";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CloudIcon, RefreshCwIcon } from "lucide-react";
@@ -46,6 +47,7 @@ import {
   PartsCount,
   RobotVisibility,
 } from "./CadNewParts";
+import { HoldRow, type NotChosen } from "./CadHoldPart";
 import { MatesMark } from "./CadMates";
 import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadOpenAnother } from "./CadOpenAnother";
@@ -318,12 +320,10 @@ function OpenedRobot(props: {
         )
       : [];
   // Only where the robot on screen is the one that was checked, or they would be orange in their old places.
+  const isDrawnAsListed =
+    viewer !== null && isListCurrent && status.robot?.revision === status.revision;
   const isChecked =
-    viewer !== null &&
-    isListCurrent &&
-    !status.isLoading &&
-    status.robot?.revision === status.revision &&
-    assembly.ref.microversionId === batch?.checkedAgainst;
+    isDrawnAsListed && !status.isLoading && assembly.ref.microversionId === batch?.checkedAgainst;
   const inSight = new Set(
     isChecked
       ? assembly.pieces.flatMap((piece) =>
@@ -406,13 +406,56 @@ function OpenedRobot(props: {
     moving,
   );
   const hasPick = lit.length > 0 || pickedBought !== null;
+  const litIds = new Set(lit);
+  const pickedNew = newParts.parts.filter(({ placedId }) => litIds.has(placedId));
+  /** The new parts for which the next click says what holds them, by their ids. Letting go of them ends it. */
+  const [holding, setHolding] = useState<{
+    readonly of: string;
+    /** What the user chooses from: the version of the assembly, and whether the model shows it yet. */
+    readonly from: string;
+    readonly notChosen: NotChosen | null;
+  } | null>(null);
+  const holdingOf = pickedNew.map(({ placedId }) => placedId).join(" ");
+  const isHolding = newParts.canHold && holdingOf !== "" && holding?.of === holdingOf;
+  // Or it would go on by itself once they are picked again.
+  if (holding !== null && !isHolding) setHolding(null);
+  const isDrawnNow = isDrawnAsListed && isConfirmed;
+  const choosesFrom = `${assembly.ref.microversionId} ${isDrawnNow}`;
+  const choose = (notChosen: NotChosen | null) =>
+    setHolding({ of: holdingOf, from: choosesFrom, notChosen });
+  const holderOf = ([id, ...others]: ReadonlyArray<string>, from: "model" | "list") => {
+    // The row of the picked part itself gives none, because it lets go of it at any other time.
+    if (id === undefined || newParts.parts.some(({ placedId }) => placedId === id))
+      return "a-new-part";
+    if (others.length > 0) return "a-group";
+    // The one that is drawn can be another than the one that has this id by now.
+    if (from === "model" && !isDrawnNow) return "not-as-drawn";
+    // A sync, or the model it brings, can come between the look and the click.
+    if (holding?.from !== choosesFrom) return "changed-meanwhile";
+    return holdTargetOf(assembly, id);
+  };
+  /** Whether a click on these parts was the answer to that, so that it picks nothing. */
+  const takeHold = useStableCallback((ids: ReadonlyArray<string>, from: "model" | "list") => {
+    if (!isHolding) return false;
+    // Beside everything.
+    if (ids.length === 0 && from === "model") return true;
+    const holder = holderOf(ids, from);
+    if (typeof holder === "string") choose(holder);
+    else {
+      setHolding(null);
+      void newParts.hold(pickedNew, holder.to);
+    }
+    return true;
+  });
   const picked = pickedPart(assembly, lit);
   const studio = picked && studioOf(assembly, picked.piece);
   const isPickedOpen = isOpenHere(copy, studio);
   /** Something of the open part would be lost or left behind if another one took its place. */
   const holdsOpenPart =
     copy !== null &&
-    (copy.onshape === null || copy.operationCount > 0 || copy.workingFilesProblem !== null);
+    (copy.onshape === null ||
+      (!isInRobotDocument && copy.operationCount > 0) ||
+      copy.workingFilesProblem !== null);
   /** Something of the last send is still to be done, or to be decided, with the part it is of. */
   const isSending =
     batch !== null &&
@@ -468,7 +511,8 @@ function OpenedRobot(props: {
     escape: () => {
       // An open row of the sizes closes first, and then the part is let go of.
       if (sizesHost?.querySelector('[data-feature][aria-expanded="true"]')) return false;
-      if (hasPick) letGo();
+      if (isHolding) setHolding(null);
+      else if (hasPick) letGo();
       // Without a robot it only waits to go on.
       else if (measuring && viewer !== null) setMeasuring(false);
       else if (cutting) setCutting(false);
@@ -487,6 +531,8 @@ function OpenedRobot(props: {
   useEffect(() => {
     if (viewer === null) return;
     const stop = viewer.onSelect((pick) => {
+      // The viewer has lit up what was clicked already.
+      if (takeHold(pick === null ? [] : [pick.partId], "model")) return showLit();
       setClicks((count) => count + 1);
       setPickedBoughtId(null);
       setSelected(pick === null ? [] : [pick.partId]);
@@ -499,7 +545,7 @@ function OpenedRobot(props: {
       viewer.setFocus(null);
       viewer.setPlaces(null);
     };
-  }, [viewer]);
+  }, [viewer, takeHold]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a setting of the viewer, which a Part Studio after this one needs back as it was
   useEffect(() => {
     // A face's id says nothing here, because every copy of a part has the same ones.
@@ -555,8 +601,6 @@ function OpenedRobot(props: {
     if (clicked && "newParts" in clicked) setClicked(null);
     setListOpen(false);
   };
-  const litIds = new Set(lit);
-  const pickedNew = newParts.parts.filter(({ placedId }) => litIds.has(placedId));
   /** Parts that were taken back, or sent, and are in the robot's file until it is made anew. */
   const isGoneDrawn = drawnNew.length < drawn.size;
   // The robot from before stays for as long as the next one loads, with the new parts it had then. One that is
@@ -575,7 +619,7 @@ function OpenedRobot(props: {
   };
   if (isOpening)
     return (
-      <div ref={root} className="absolute inset-0">
+      <div ref={root} className="absolute inset-0 [container-type:size]">
         <FirstLoad status={status} actions={actions} />
       </div>
     );
@@ -613,7 +657,18 @@ function OpenedRobot(props: {
           waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}
           onOpen={(url, name) => {
             setOpenedClick(click);
-            void opening.open(url, name);
+            // An explicit open can beat the delayed pick. Both must keep the same drafts.
+            if (canLoad && isInRobotDocument && copy && newParts.placing) {
+              const { on, revision } = newParts.placing;
+              void actions
+                .openPart(url, false, undefined, {
+                  draft: copy.draftRevision,
+                  placing: { on, revision },
+                })
+                .then((result) => {
+                  if (result._tag === "Success") onShowPart();
+                });
+            } else void opening.open(url, name);
           }}
           onShowPart={onShowPart}
           onPoint={setPointed}
@@ -632,6 +687,17 @@ function OpenedRobot(props: {
           {move === null ? null : (
             <MoveRow key={move.id} move={move} onDone={() => setSelected([])} />
           )}
+          {newParts.canHold ? (
+            <HoldRow
+              assembly={assembly}
+              picked={pickedNew}
+              isChoosing={isHolding}
+              notChosen={isHolding ? holding.notChosen : null}
+              onChoose={(isOn) => (isOn ? choose(null) : setHolding(null))}
+              onLetGo={() => void newParts.hold(pickedNew, null)}
+              onPoint={setPointed}
+            />
+          ) : null}
         </NewPartCard>
       )}
       {bought === null || pickedBought === null ? null : (
@@ -777,11 +843,13 @@ function OpenedRobot(props: {
             pickedBought={pickedBoughtId}
             onLoadBought={pickLoaded}
             onPickBought={(id) => {
+              if (isHolding) return choose("a-bought-part");
               setPickedBoughtId(id);
               setSelected([]);
               setClicked(null);
             }}
             onSelect={(ids) => {
+              if (takeHold(ids, "list")) return;
               setClicks((count) => count + 1);
               setPickedBoughtId(null);
               setSelected(ids);
@@ -953,19 +1021,42 @@ const progressOf = ({ shapes }: CadAssemblyStatus) => ({
 function FirstLoad(props: { readonly status: CadAssemblyStatus; readonly actions: CadActions }) {
   const { status, actions } = props;
   const gt = useGT();
-  const { name } = status;
+  const { name, revision } = status;
+  const { environmentId, threadId } = actions.threadRef;
+  const { data } = useEnvironmentQuery(
+    cadEnvironment.assemblyThumbnail({ environmentId, input: { threadId, revision } }),
+  );
+  // Leave the progress and Cancel where they are if the response cannot be displayed.
+  const [shown, setShown] = useState<string | null>(null);
+  const picture = data && (
+    <img
+      src={data}
+      alt={name}
+      draggable={false}
+      hidden={shown !== data}
+      className="max-h-[min(300px,max(0px,100cqh-15rem))] max-w-full object-contain"
+      onLoad={({ currentTarget }) => {
+        if (currentTarget.naturalWidth === 300 && currentTarget.naturalHeight === 300)
+          setShown(data);
+      }}
+    />
+  );
   // All of it is here, and only the browser still loads it. There is nothing left to cancel.
-  if (status.robot !== null) return <Centered title={gt`Opening ${{ name }}`} />;
+  const inBrowser = status.robot !== null;
+  if (inBrowser && (!data || shown !== data)) return <Centered title={gt`Opening ${{ name }}`} />;
   return (
     <Centered
       title={gt`Opening ${{ name }}`}
       text={gt`It appears as a whole once every part is here.`}
     >
+      {picture}
       <LoadingTag status={status} />
+      {/* Reserve its space so the picture stays still until the first frame. */}
       <Button
         size="xs"
         variant="outline"
-        disabled={actions.pending !== null}
+        className={inBrowser ? "invisible" : undefined}
+        disabled={inBrowser || actions.pending !== null}
         onClick={() => {
           // Also when it has just come: no message that waits for it may go after this.
           stopLink(actions.threadRef);

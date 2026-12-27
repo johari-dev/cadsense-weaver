@@ -207,6 +207,131 @@ const without = (gone: FeatureJson, features = all) => features.filter((one) => 
 const idsFrom = (first: FeatureJson, features = all) =>
   features.slice(features.indexOf(first)).map(({ featureId }) => featureId);
 
+/**
+ * Ways this goes wrong: a feature that names what's missing is built without it; one that would set a
+ * variable leaves the old value to those after it; something a feature got done before it stopped stays;
+ * a rebuild that ends at the first stop takes over what one that goes on had built past it, or the
+ * reverse; one says it's complete, or doesn't name everything that's missing.
+ */
+describe("leaving out what can't be built", () => {
+  const custom = { ...boss, namespace: "d0123456789abcdef01234567::v1::m2" };
+  const gone = (features: readonly FeatureJson[], studio = runtime.partStudio()) => {
+    const list = { features };
+    const ran: string[] = [];
+    const result = studio.rebuild(list, { leaveOut: true, onFeature: (_, id) => ran.push(id) });
+    const fresh = runtime.partStudio().rebuild(list, { leaveOut: true });
+    expect(outcomes(result)).toEqual(outcomes(fresh));
+    expect(shapeOf(result)).toEqual(shapeOf(fresh));
+    expect(result.leftOut).toEqual(fresh.leftOut);
+    expect(result.features.map(({ featureId }) => featureId)).toEqual(
+      features.map(({ featureId }) => featureId),
+    );
+    expect(result.complete).toBe(result.leftOut.length === 0);
+    return { ...result, volumes: solidVolumes(result), ran };
+  };
+
+  it("goes on past a feature it has no way to build, and builds the rest", () => {
+    const result = gone(replaced(custom));
+    expect(result.leftOut).toEqual(["Boss_2"]);
+    expect(result.features[4]!.fault?.message).toMatch(/custom feature/);
+    expect(result.volumes).toEqual([expect.closeTo(volume(10, 2, 3, 0), 6)]);
+    expect(gone(all).leftOut).toEqual([]);
+  });
+
+  it("leaves out what names something that's missing, and what errors in Onshape too", () => {
+    const top = 'qCapEntity(makeId("Boss_2"), CapType.END, EntityType.FACE)';
+    const onBoss = sketchOn("Top_1", top, [circle("top", [30, 28], 3)]);
+    const higher = extrude("Top_2", "Top_1", "ADD", "5 mm");
+    const empty = {
+      ...hole,
+      featureId: "Empty_1",
+      parameters: hole.parameters.map((old) =>
+        old.parameterId === "entities" ? { ...old, queries: [] } : old,
+      ),
+    };
+    const result = gone([...replaced(custom), onBoss, higher, empty]);
+    expect(result.leftOut).toEqual(["Boss_2", "Top_1", "Top_2", "Empty_1"]);
+    expect(result.volumes).toEqual([expect.closeTo(volume(10, 2, 3, 0), 6)]);
+  });
+
+  it("doesn't build on what a variable was before a feature that sets it was left out", () => {
+    const again = { ...variable("thk", "3 widgets"), featureId: "V_again" };
+    const result = gone([thick, outline, again, plate, round]);
+    expect(result.leftOut).toEqual(["V_again", "Plate_2", "Boss_1"]);
+    expect(result.volumes).toEqual([]);
+    // One that names another variable leaves this one alone.
+    const other = { ...variable("other", "3 widgets") };
+    expect(gone([thick, outline, other, plate]).volumes).toEqual([expect.closeTo(60 * 40 * 10, 6)]);
+  });
+
+  it("forgets a variable that wasn't set, also after a rebuild that ended there", () => {
+    const again = { ...variable("thk", "3 widgets"), featureId: "V_again" };
+    const studio = runtime.partStudio();
+    rebuild(studio, [thick, outline, again, plate]);
+    expect(gone([thick, outline, again, plate], studio).leftOut).toEqual(["V_again", "Plate_2"]);
+    // Someone's feature may set any it has the name of. Another name is another feature.
+    const setter = (name: string) => ({
+      ...variable(name, "1 mm"),
+      featureId: "Setter",
+      namespace: custom.namespace,
+    });
+    gone([thick, outline, setter("other"), plate], studio);
+    expect(gone([thick, outline, setter("thk"), plate], studio).leftOut).toEqual([
+      "Setter",
+      "Plate_2",
+    ]);
+    // Also where the name is in a list of inputs.
+    const listed = {
+      ...setter("thk"),
+      parameters: [
+        {
+          btType: "BTMParameterArray-2025",
+          parameterId: "rows",
+          items: [{ parameters: setter("thk").parameters }],
+        },
+      ],
+    };
+    expect(gone([thick, outline, listed, plate], studio).leftOut).toEqual(["Setter", "Plate_2"]);
+    // What a variable is called by its description isn't one.
+    const described = {
+      ...variable("other", "3 widgets"),
+      parameters: [
+        ...variable("other", "3 widgets").parameters,
+        { btType: "BTMParameterString-149", parameterId: "description", value: "thk" },
+      ],
+    };
+    expect(gone([thick, outline, described, plate], studio).leftOut).toEqual(["V_other"]);
+  });
+
+  it("leaves out a pattern of features when one of them is", () => {
+    const pattern = {
+      ...row,
+      parameters: row.parameters.map((one) =>
+        one.parameterId === "instanceFunction" ? { ...one, featureIds: ["Hole_2", "Boss_2"] } : one,
+      ),
+    };
+    const result = gone([...replaced(custom).slice(0, 7), pattern]);
+    expect(result.leftOut).toEqual(["Boss_2", "Row_1"]);
+    expect(result.volumes).toEqual([expect.closeTo(volume(10, 2, 1, 0, 0), 6)]);
+  });
+
+  it("keeps what's unchanged, and ends at the first stop again when it's told to", () => {
+    const studio = runtime.partStudio();
+    const features = replaced(custom);
+    expect(gone(features, studio).ran).toEqual(idsFrom(thick));
+    const wider = sketchOn("Hole_1", TOP, [circle("hole", [10, 10], 3)]);
+    const second = gone(replaced(wider, features), studio);
+    expect(second.ran).toEqual(idsFrom(dot));
+    expect(second.volumes).toEqual([expect.closeTo(volume(10, 3, 3, 0), 6)]);
+    const strict = rebuild(studio, replaced(wider, features));
+    expect(strict.ran).toEqual([]);
+    expect(strict.features.at(-1)!.featureId).toBe("Boss_2");
+    expect(strict.leftOut).toEqual([]);
+    expect(gone(replaced(wider, features), studio).ran).toEqual(idsFrom(dot));
+    expect(rebuild(studio, all).ran).toEqual(idsFrom(boss));
+  });
+});
+
 describe("rebuilding a Part Studio", () => {
   it("runs again from a changed size on, and nothing for a rename", () => {
     const studio = runtime.partStudio();

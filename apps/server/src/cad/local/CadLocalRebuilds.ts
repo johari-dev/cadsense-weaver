@@ -79,6 +79,15 @@ export class CadLocalRebuilds extends Context.Service<
       /** Onshape's shape of it. `partIds` are all that it lists, also those it may not have drawn. */
       readonly onshape: { readonly modelId: string; readonly partIds: ReadonlyArray<string> };
     }) => Effect.Effect<CadShapeCheck>;
+    /**
+     * What `compareSent` is going to say of a draft made from this, whatever Onshape's shape turns out to be, because
+     * the unedited part was built here already and is not as Onshape has it. Null when that is not known. Builds
+     * nothing.
+     */
+    readonly whyNotCompared: (input: {
+      readonly threadId: ThreadId;
+      readonly base: CadModelBase;
+    }) => Effect.Effect<Extract<CadShapeCheck, { readonly _tag: "not-compared" }> | null>;
   }
 >()("t3/cad/local/CadLocalRebuilds") {}
 
@@ -115,6 +124,8 @@ interface Base {
   endedAt: OnshapeFeatureId | null | undefined;
   /** It ended there twice, so trying again would only cost time. */
   isInVain: boolean;
+  /** How often the worker ended while it built a draft of it part by part. After two, it is left at that. */
+  endedInParts: number;
 }
 
 interface Rebuilding {
@@ -385,6 +396,31 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     };
   });
 
+  /**
+   * Builds a draft part by part, for a part that this computer does not rebuild as a whole. Null when it
+   * has none of its solids as Onshape does, and for a part without a shape of Onshape's.
+   */
+  const buildInParts = Effect.fn("CadLocalRebuilds.buildInParts")(function* (
+    { threadId, ...request }: ToBuild,
+    base: Base,
+  ) {
+    const { onshape, ...original } = base.request;
+    if (typeof onshape?.path !== "string" || base.endedInParts > 1) return null;
+    const answer = yield* builder.build({
+      ...request,
+      draft: threadId,
+      onshape: null,
+      original: { ...original, onshapePath: onshape.path },
+    });
+    if (answer.type === "ended") {
+      base.endedInParts += 1;
+      return null;
+    }
+    base.endedInParts = 0;
+    const { modelId, partly } = answer;
+    return partly && modelId !== null ? { ...partly, modelId } : null;
+  });
+
   /** False once another part has taken the place of this one, or its Variable Studios have changed. */
   const isCurrent = Effect.fnUntraced(function* (threadId: ThreadId, draft: CadDraft) {
     const history = yield* mirror.readHistory({ threadId });
@@ -429,7 +465,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           )
         : [];
     const looks = [...(lastLooks ?? []), ...(draft.partLooks ?? [])];
-    const built = yield* build({ ...toBuild(threadId, modelPath, base.request, draft), looks });
+    const wanted = { ...toBuild(threadId, modelPath, base.request, draft), looks };
+    const built = yield* build(wanted);
 
     if (isBuiltAsInBase(draft, built, base.endedAt)) {
       base.endedAt = undefined;
@@ -438,11 +475,17 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     }
 
     // Only a part that is known to be built here as in Onshape has a shape to show.
-    let isTrusted = base.comparison?.result === "same";
-    const modelId = isTrusted ? built.modelId : null;
+    const isWhole = base.comparison?.result === "same";
+    const inParts =
+      of._tag === "local" && originalStopOf(base, null) !== null
+        ? yield* buildInParts(wanted, base)
+        : null;
+    /** Whether what was built is saved, to be looked at. */
+    let isThere = isWhole || inParts !== null;
+    const modelId = isWhole ? built.modelId : (inParts?.modelId ?? null);
     // Before the file is given away. Without them only their names cannot be changed, so nothing fails for it.
     const ownParts =
-      modelId === null
+      modelId === null || inParts !== null
         ? []
         : yield* readModelHeader(modelPath).pipe(
             Effect.map((header) => ownPartsIn(header, draft)),
@@ -455,7 +498,31 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           );
     const syncedFaces = base.comparison?.result === "same" ? base.comparison.names : undefined;
     const originalStop = originalStopOf(base, built.stop);
-    const resultOf = (isTrusted: boolean) => {
+    const partlyOf = ({
+      features,
+      made,
+      doubtful,
+      missesParts,
+      modelId,
+    }: NonNullable<typeof inParts>) => {
+      const there = new Set(
+        features.flatMap(({ featureId, status }) => (status === "NOT_BUILT" ? [] : [featureId])),
+      );
+      // What a deleted feature did to a part that is not built here is told by that part.
+      const leftOut = leftOutOf(draft, there, true).filter(({ change }) => change !== "deleted");
+      // A change that is left out tells of it already.
+      const isUntold = missesParts && leftOut.length === 0;
+      return {
+        modelId,
+        features,
+        made,
+        doubtful,
+        leftOut,
+        ...(isUntold && { missesParts: true as const }),
+      };
+    };
+    const resultOf = (isThere: boolean): CadLocalResult => {
+      const isTrusted = isThere && isWhole;
       const stop = isTrusted ? built.stop : withoutShape(base, built.stop);
       const inShape = new Set(
         built.features.flatMap(({ featureId, status }) =>
@@ -473,6 +540,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ...(isTrusted && ownParts !== null && ownParts.length > 0 && { ownParts }),
         ...(isTrusted && modelId !== null && { namedFaces: built.namedFaces }),
         ...(isTrusted && syncedFaces !== undefined && { syncedFaces }),
+        ...(isThere && inParts !== null && { partly: partlyOf(inParts) }),
       } satisfies CadLocalResult;
     };
     /** What a milestone has stays to look at once its base is gone, so nothing is changed after that. */
@@ -491,28 +559,44 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         // names and colors can have them.
         ...(lastLooks !== null &&
           ownParts !== null &&
+          isWhole &&
           !(built.stop && built.stop.reason in ENDED) && {
             keep: { madeOf: madeOf ?? "", result: resultOf(true) },
           }),
       });
-      isTrusted = (yield* inPlace(save)) ?? false;
+      isThere = (yield* inPlace(save)) ?? false;
       // Parts without a base are compared with the same nothing, so that cannot tell them apart.
-      if (isTrusted && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
+      if (isThere && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
         yield* models.dropLocal(threadId, of);
-        isTrusted = false;
+        isThere = false;
       }
     }
-    return resultOf(isTrusted);
+    return resultOf(isThere);
   });
+
+  // Switching parts releases the synced model. Keep only proof of the exact bases
+  // already compared here, so a later Send can still check a hidden part's preview.
+  const trusted = new Set<string>();
+  const proofOf = (threadId: ThreadId, draft: CadDraft, { onshape: _, ...request }: BaseRequest) =>
+    NodeCrypto.createHash("sha256")
+      .update(encodeParts([threadId, draft.manifest?.source, request]))
+      .digest("hex");
 
   const baseRequest = Effect.fnUntraced(function* (
     threadId: ThreadId,
     draft: CadDraft,
     { onshapePath, synced }: OnshapeShape,
+    hidden = false,
   ): Effect.fn.Return<BaseRequest, CadLocalError> {
     const { baseFeatures: features, manifest } = draft;
     const wordless = wordlessReferences(features);
-    const textPath = wordless.size === 0 ? null : yield* mirror.sketchText({ threadId });
+    const textPath =
+      wordless.size === 0
+        ? null
+        : yield* mirror.sketchText({
+            threadId,
+            ...(hidden && manifest && { source: manifest.source }),
+          });
     return {
       features,
       variables: insertedVariables({ ...draft, variableChanges: [] }),
@@ -541,6 +625,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           stop: null,
           endedAt: undefined,
           isInVain: false,
+          endedInParts: 0,
         } satisfies Base);
   });
 
@@ -561,7 +646,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (entry.running !== null) yield* Fiber.interrupt(entry.running);
     const last = (yield* SubscriptionRef.get(entry.state)).result;
     // Its shape goes when Onshape's is replaced or dropped, and then the rest is of another part.
-    const isKept = !last?.modelId || localRevision === last.draftRevision;
+    const hasFile = Boolean(last?.modelId ?? last?.partly);
+    const isKept = !hasFile || localRevision === last?.draftRevision;
     const result = isSameBase && isKept ? last : null;
     if (result?.draftRevision === revision) return;
 
@@ -572,9 +658,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     });
     const source = { _tag: "local", draftRevision: revision } as const;
     const work = rebuildAs(threadId, source, entry.modelPath, base, draft).pipe(
-      Effect.flatMap((built) =>
-        SubscriptionRef.set(entry.state, { rebuilding: null, result: built }),
-      ),
+      Effect.flatMap((built) => {
+        if (built.modelId && draft.manifest && base.comparison?.result === "same") {
+          const key = proofOf(threadId, draft, base.request);
+          trusted.delete(key);
+          if (trusted.size >= 128) trusted.delete(trusted.values().next().value!);
+          trusted.add(key);
+        }
+        return SubscriptionRef.set(entry.state, { rebuilding: null, result: built });
+      }),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>
@@ -723,13 +815,17 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     "CadLocalRebuilds.compareSent",
   )(
     function* ({ threadId, base: sentFrom, draft: sent, isOnNewerMain, onshape }) {
-      const now = yield* mirror.readDraft({ threadId });
-      const source = now.manifest?.source ?? null;
-      if (
-        source?.elementId !== sentFrom.elementId ||
-        source.microversionId !== sentFrom.microversionId
-      )
-        return notCompared("copy-changed");
+      const selected = yield* mirror.readDraft({ threadId });
+      const matches = (draft: CadDraft) =>
+        draft.manifest?.source.elementId === sentFrom.elementId &&
+        draft.manifest.source.microversionId === sentFrom.microversionId;
+      const now = matches(selected)
+        ? selected
+        : selected.documentHistory
+          ? (yield* mirror.readDocument({ threadId })).find(matches)
+          : undefined;
+      if (!now?.manifest) return notCompared("copy-changed");
+      const source = now.manifest.source;
       // The new version can have other values in the Variable Studios, and nobody has read those.
       if (isOnNewerMain && now.variableTables.some((table) => table.variableStudioReference))
         return notCompared("newer-main");
@@ -741,12 +837,20 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         return notCompared("no-shape");
       const draft = { ...now, ...sent };
       const entry = yield* entryOf(threadId);
-      const base = yield* baseOf(threadId, entry, draft, yield* models.shapesOf(threadId, source));
       // Its own, because the live rebuild and a milestone write to theirs at any time.
       const modelPath = `${entry.modelPath}.sent`;
-      yield* judgeBase(threadId, modelPath, base);
-      if (base.comparison?.result !== "same") return notCompared("not-built-here");
-      const { threadId: _, ...request } = toBuild(threadId, modelPath, base.request, draft);
+      const shape = yield* models.shapesOf(threadId, source);
+      let from: BaseRequest;
+      if (now !== selected) {
+        from = yield* baseRequest(threadId, draft, shape, true);
+        if (!trusted.has(proofOf(threadId, draft, from))) return notCompared("not-built-here");
+      } else {
+        const base = yield* baseOf(threadId, entry, draft, shape);
+        yield* judgeBase(threadId, modelPath, base);
+        if (base.comparison?.result !== "same") return notCompared("not-built-here");
+        from = base.request;
+      }
+      const { threadId: _, ...request } = toBuild(threadId, modelPath, from, draft);
       const built = yield* builder.build({
         ...request,
         draft: threadId,
@@ -777,7 +881,33 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     Effect.orDie,
   );
 
-  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone, compareSent });
+  const whyNotCompared: CadLocalRebuilds["Service"]["whyNotCompared"] = Effect.fn(
+    "CadLocalRebuilds.whyNotCompared",
+  )(
+    function* ({ threadId, base: sentFrom }) {
+      const known = threads.get(threadId);
+      if (known === undefined || known.base === null) return null;
+      const draft = yield* mirror.readDraft({ threadId });
+      const source = draft.manifest?.source ?? null;
+      const isOfSent =
+        source?.elementId === sentFrom.elementId &&
+        source.microversionId === sentFrom.microversionId;
+      if (!isOfSent) return null;
+      const base = yield* baseOf(threadId, known, draft, yield* models.shapesOf(threadId, source));
+      // Without Onshape's shape of the unedited part there was nothing to compare with, and it can still come.
+      const isJudged = base === known.base && base.request.onshape?.path != null;
+      return isJudged && base.comparison !== null && base.comparison.result !== "same"
+        ? ({ _tag: "not-compared", reason: "not-built-here" } as const)
+        : null;
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not tell whether a shape can be compared.", { cause }).pipe(
+        Effect.as(null),
+      ),
+    ),
+  );
+
+  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone, compareSent, whyNotCompared });
 });
 
 export const layerWith = (options: LocalBuilder.LocalBuilderOptions) =>

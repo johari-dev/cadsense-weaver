@@ -140,6 +140,7 @@ const RPC_AGGREGATES = {
   [CAD_WS_METHODS.syncAssembly]: "cad",
   [CAD_WS_METHODS.cancelAssembly]: "cad",
   [CAD_WS_METHODS.readAssembly]: "cad",
+  [CAD_WS_METHODS.readAssemblyThumbnail]: "cad",
   [CAD_WS_METHODS.readAssemblyModel]: "cad",
   [CAD_WS_METHODS.subscribeAssembly]: "cad",
   [CAD_WS_METHODS.subscribeDrive]: "cad",

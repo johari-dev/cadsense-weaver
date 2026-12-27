@@ -33,9 +33,11 @@ import {
   CadNotAvailableError,
   type CadLink,
   type CadOpenAssemblyInput,
+  type CadCancelAssemblyInput,
   type CadReadLinkInput,
   type CadOperation,
   CadPlacedId,
+  type CadPlacedPart,
   type CadPlacing,
   type CadPlacingEdit,
   type CadReadDraftVersionInput,
@@ -57,6 +59,7 @@ import {
   type CadRequestState,
   type ThreadId,
 } from "@t3tools/contracts";
+import { holdTargetOf } from "@t3tools/shared/cadHoldTarget";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -271,6 +274,7 @@ export interface CadWorld {
   /** The robot, and what it is made of. A list of an older revision than the status is given out only later. */
   readonly assembly: {
     readonly status: CadAssemblyStatus;
+    readonly thumbnail?: string;
     /** Null when they cannot be read. */
     readonly pieces: { readonly revision: number; readonly assembly: CadAssembly } | null;
   } | null;
@@ -313,7 +317,7 @@ type OnshapeWork =
   | { readonly method: "loadBoughtPart"; readonly input: LoadBought }
   | { readonly method: "openAssembly"; readonly input: CadOpenAssemblyInput }
   | { readonly method: "syncAssembly"; readonly input: CadThreadInput }
-  | { readonly method: "cancelAssembly"; readonly input: CadThreadInput & { revision: number } }
+  | { readonly method: "cancelAssembly"; readonly input: CadCancelAssemblyInput }
   | { readonly method: "import"; readonly input: CadImportInput }
   | { readonly method: "startPart"; readonly input: CadStartPartInput }
   | { readonly method: "stopSend"; readonly input: CadBatchInput }
@@ -440,6 +444,12 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   /** What undo and redo of placed parts lead to, the next step last. */
   const placedBefore: Array<CadPlacing["parts"]> = [];
   const placedAfter: Array<CadPlacing["parts"]> = [];
+  /** As the server does it, for a part that can hold one. */
+  const heldTo = ({ hold: _, ...loose }: CadPlacedPart, to: string | null): CadPlacedPart => {
+    const assembly = SubscriptionRef.getUnsafe(world).assembly?.pieces?.assembly;
+    const hold = to === null || !assembly ? null : holdTargetOf(assembly, to);
+    return hold === null || typeof hold === "string" ? loose : { ...loose, hold };
+  };
   const changePlacing = (
     on: CadPlacing["on"],
     revision: number,
@@ -481,6 +491,12 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     answerRpc(CAD_WS_METHODS.subscribeAssembly, ({ threadId }: CadThreadInput) =>
       pick((state) => (isIn(threadId, state) ? (state.assembly?.status ?? null) : null)),
     ),
+    answerRpc(CAD_WS_METHODS.readAssemblyThumbnail, ({ revision }: { revision: number }) =>
+      Effect.sync(() => {
+        const { assembly } = SubscriptionRef.getUnsafe(world);
+        return assembly?.status.revision === revision ? (assembly.thumbnail ?? null) : null;
+      }),
+    ),
     answerRpc(CAD_WS_METHODS.readAssembly, () =>
       // Late, as long as the list a test gives is older than the status.
       pick(({ assembly }) => assembly).pipe(
@@ -520,7 +536,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     answerRpc(CAD_WS_METHODS.syncAssembly, (input: CadThreadInput) =>
       work({ method: "syncAssembly", input }, Effect.void),
     ),
-    answerRpc(CAD_WS_METHODS.cancelAssembly, (input: CadThreadInput & { revision: number }) =>
+    answerRpc(CAD_WS_METHODS.cancelAssembly, (input: CadCancelAssemblyInput) =>
       work({ method: "cancelAssembly", input }, Effect.void),
     ),
     answerRpc(
@@ -563,9 +579,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
                   ? now.map((one) =>
                       one.placedId === edit.placedId ? { ...one, place: edit.place } : one,
                     )
-                  : // Nothing in the panel holds a part yet.
-                    edit._tag === "hold"
-                    ? now
+                  : edit._tag === "hold"
+                    ? now.map((one) =>
+                        one.placedId === edit.placedId ? heldTo(one, edit.to) : one,
+                      )
                     : now.concat({
                         placedId: CadPlacedId.make(`placed-${now.length + 1}`),
                         part: edit.part,

@@ -330,6 +330,7 @@ const connect = Effect.fn("connect")(function* (
             studioFor: () => Effect.die("unused"),
             sync: () => Effect.die("An agent syncs nothing."),
             cancel: () => Effect.die("An agent cancels nothing."),
+            readThumbnail: () => Effect.die("unused"),
             readModel: () => Effect.die("unused"),
             drawWith: () => Effect.die("unused"),
             shapeOf: () => Effect.die("unused"),
@@ -352,6 +353,7 @@ const connect = Effect.fn("connect")(function* (
           }),
           Layer.succeed(CadMirror.CadMirror)({
             hasPart: () => Effect.die("unused"),
+            preparePicks: () => Effect.die("unused"),
             hasSmallPart: () => Effect.die("unused"),
             learnTabVersion: () => Effect.die("unused"),
             importPartStudio: () => Effect.die("An agent opens nothing."),
@@ -374,6 +376,7 @@ const connect = Effect.fn("connect")(function* (
             requests: () => Stream.die("unused"),
             wentBackTo: () => Effect.succeed(null),
             noteMerge: () => Effect.void,
+            readDocument: () => Effect.die("unused"),
             readDraft: () =>
               world?.draft
                 ? Effect.succeed(world.draft)
