@@ -315,11 +315,16 @@ const startWorld = Effect.fn("startWorld")(function* (
         Effect.tap(() => (isDead() ? Deferred.succeed(died, undefined) : Effect.void)),
       );
     });
+  let onPreviewLookup = Effect.void;
   let beforeSave = (_to: string) => Effect.succeed(false);
   const layerDyingFileSystem = Layer.effect(
     FileSystem.FileSystem,
     Effect.map(FileSystem.FileSystem, (fs) => ({
       ...fs,
+      exists: (path: string) =>
+        path.includes("cad-previews/")
+          ? onPreviewLookup.pipe(Effect.andThen(fs.exists(path)))
+          : fs.exists(path),
       rename: (from: string, to: string) =>
         beforeSave(to).pipe(
           Effect.flatMap((fail) =>
@@ -1364,6 +1369,15 @@ const startWorld = Effect.fn("startWorld")(function* (
           Effect.as(heard),
         );
     }),
+    duringPreviewLookup: (change: () => void) =>
+      Effect.gen(function* () {
+        const looking = yield* Deferred.make<void>();
+        onPreviewLookup = Deferred.succeed(looking, undefined).pipe(Effect.asVoid);
+        yield* batches().betweenActions(
+          threadId,
+          Deferred.await(looking).pipe(Effect.andThen(Effect.sync(change))),
+        );
+      }),
     holdSave: (preview: boolean, wait: Effect.Effect<void>, fail = false) => {
       beforeSave = (to) => {
         if (preview ? !to.includes("cad-previews") : to !== file) return Effect.succeed(false);
@@ -16608,6 +16622,34 @@ bigScenario(
     }),
 );
 
+for (const changed of ["revision", "source", "file"] as const) {
+  bigScenario(
+    `Preview: a changed ${changed} while waiting for actions prevents a stale write`,
+    (world) =>
+      Effect.gen(function* () {
+        world.changeVariable();
+        yield* world.built();
+        const running = yield* Effect.forkScoped(
+          world.watch().pipe(
+            Stream.dropWhile(({ preview }) => preview?._tag !== "building"),
+            Stream.drop(1),
+            Stream.runHead,
+          ),
+        );
+        yield* world
+          .duringPreviewLookup(() => {
+            if (changed === "revision") world.undoVariable();
+            if (changed === "source") world.selectClean(SIDE);
+            if (changed === "file") world.breakWorkingFile();
+          })
+          .pipe(Effect.timeout("4 seconds"));
+        yield* Fiber.join(running).pipe(Effect.timeout("3 seconds"));
+        assert.isFalse(world.onshape.calls.some(isCreateBranch));
+        assert.isFalse(world.onshape.calls.some(isTableWrite));
+      }),
+  );
+}
+
 // Hold the real preview across the click. A later local edit cannot change either
 // the branch we take or the values a fresh Send writes if the preview breaks.
 for (const [stage, on] of [
@@ -16624,6 +16666,9 @@ for (const [stage, on] of [
     "invalid edit",
     "stale version",
     "stop",
+    "stop failed preview",
+    "stop failed check",
+    "stop foreign edit",
     "failed preview",
     "different draft",
     "changed main",
@@ -16639,7 +16684,9 @@ for (const [stage, on] of [
           before: Deferred.succeed(waiting, undefined).pipe(
             Effect.andThen(Deferred.await(release)),
           ),
-          ...(outcome === "failed preview" && { answer: { status: 503, body: {} } }),
+          ...((outcome === "failed preview" || outcome === "stop failed preview") && {
+            answer: { status: 403, body: {} },
+          }),
         });
         world.keepLaterEdits();
         world.changeVariable();
@@ -16653,7 +16700,10 @@ for (const [stage, on] of [
         if (outcome === "different draft") change();
         const sent = yield* world.sendAll.pipe(Effect.timeout("2 seconds"));
         assert.strictEqual((yield* world.read)?.batchId, sent.batchId);
-        if (outcome === "stop") yield* world.stopSend;
+        if (outcome.startsWith("stop")) {
+          yield* world.stopSend;
+          change();
+        }
         if (outcome === "invalid edit") world.breakWorkingFile();
         if (outcome === "stale version")
           onshape.interfere({
@@ -16665,7 +16715,11 @@ for (const [stage, on] of [
           onshape.editTable(onshape.mainId, SIZES, (rows) =>
             rows.map((row) => (row.name === "width" ? { ...row, expression: "55 mm" } : row)),
           );
-        if (outcome === "wrong row") {
+        if (
+          outcome === "wrong row" ||
+          outcome === "stop failed check" ||
+          outcome === "stop foreign edit"
+        ) {
           let reads = 0;
           const variables = sizes.map((row) => ({
             ...row,
@@ -16674,6 +16728,9 @@ for (const [stage, on] of [
           }));
           onshape.interfere({
             on: (call) => onBranch(world, isTableRead)(call) && ++reads === 2,
+            ...(outcome === "stop foreign edit" && {
+              after: Effect.sync(() => onshape.editElsewhere(onshape.branches()[0]!.id)),
+            }),
             answer: { status: 200, body: [{ variableStudioReference: null, variables }] },
           });
         }
@@ -16682,7 +16739,8 @@ for (const [stage, on] of [
         yield* Fiber.interrupt(preview);
         const writes = onshape.calls.filter(isTableWrite);
         assert.strictEqual(new Set(writes.map(({ path }) => path)).size, writes.length);
-        const merged = !["stop", "changed main", "wrong row"].includes(outcome);
+        const merged =
+          !outcome.startsWith("stop") && !["changed main", "wrong row"].includes(outcome);
         assert.lengthOf(onshape.calls.filter(isMerge), merged ? 1 : 0, describeState(state));
         if (merged) {
           assert.strictEqual(state._tag, "merged", describeState(state));
@@ -16696,8 +16754,23 @@ for (const [stage, on] of [
           assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
         } else if (outcome !== "changed main") {
           assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
-          if (outcome === "stop") assert.isEmpty(onshape.branches());
-          else {
+          if (outcome.startsWith("stop")) {
+            const current = (yield* world.read)!;
+            assert.isUndefined(current.agreed);
+            if (outcome === "stop") {
+              assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
+              assert.lengthOf(onshape.branches(), 1);
+              assert.strictEqual(current.branchWorkspaceId, onshape.branches()[0]!.id);
+              assert.isNotNull(current.checkedBranch);
+              assert.isDefined(current.checkedModelId);
+              yield* world.discard;
+            }
+            if (outcome === "stop foreign edit") {
+              assert.lengthOf(onshape.branches(), 1);
+              assert.strictEqual(current.branchWorkspaceId, onshape.branches()[0]!.id);
+            } else assert.isEmpty(onshape.branches());
+            assert.strictEqual(world.draft().variableChanges[0]?.expression, "60 mm");
+          } else {
             assert.lengthOf(writes, 1);
             assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), 1);
           }

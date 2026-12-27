@@ -3919,21 +3919,33 @@ const make = Effect.gen(function* () {
   /** With `onlyUnchanged`, leaves branches that no longer have the version kept for them. */
   const removeBranches = Effect.fn("CadBatches.removeBranches")(function* (
     job: Job,
-    { onlyUnchanged }: { readonly onlyUnchanged: boolean },
+    {
+      onlyUnchanged,
+      preview,
+    }: { readonly onlyUnchanged: boolean; readonly preview?: SavedBatch["picture"] },
   ) {
     for (const { workspaceId, microversionId, isProven } of branchesOf(job.saved)) {
       if (onlyUnchanged) {
         // Others can have worked there, and the user has only agreed to the branch that was merged.
         // An older version did not note it, and that is no proof.
         if (isProven !== true) continue;
+        // An abandoned preview may have passed its own check before the
+        // full Send check failed. Match only its proven last write.
+        const expected =
+          preview &&
+          workspaceId === job.saved.batch.branchWorkspaceId &&
+          isAllProven(job.saved) &&
+          job.saved.versionAfter === preview.microversionId
+            ? preview.microversionId
+            : microversionId;
         const now = yield* job.onshape.microversion(workspaceId).pipe(
           Effect.catchIf(
             (error) => BatchOnshape.isRejected(error) && error.status === 404,
             // Already gone, which deleting it confirms.
-            () => Effect.succeed(microversionId),
+            () => Effect.succeed(expected),
           ),
         );
-        if (now !== microversionId) continue;
+        if (now !== expected) continue;
       }
       yield* job.onshape.deleteBranch(workspaceId);
       const { saved } = job;
@@ -5038,7 +5050,6 @@ const make = Effect.gen(function* () {
         replacement = null;
       if (!replacement)
         yield* retirePreview(old).pipe(Effect.catch(() => movePreview(old, "pending")));
-      if ((yield* mirror.readDraft({ threadId })).revision !== current.revision) return null;
     }
     const { source } = current.manifest;
     // Send publishes under actions. Make the last look and registration one
@@ -5046,6 +5057,16 @@ const make = Effect.gen(function* () {
     const drawing = yield* actions.withLock(
       threadId,
       Effect.gen(function* () {
+        const latest = yield* mirror.readDraft({ threadId });
+        if (
+          latest.revision !== current.revision ||
+          latest.workingFilesProblem !== null ||
+          !latest.manifest ||
+          latest.manifest.accountId !== part.accountId ||
+          latest.manifest.apiVersion !== part.apiVersion ||
+          !isFrom(part, latest.manifest.source)
+        )
+          return null;
         const sent = yield* SubscriptionRef.get(yield* open(threadId));
         if (
           sent &&
@@ -5072,7 +5093,7 @@ const make = Effect.gen(function* () {
         return active;
       }),
     );
-    if ("sent" in drawing) return drawing;
+    if (!drawing || "sent" in drawing) return drawing;
     const { job } = drawing;
     return yield* Effect.gen(function* () {
       yield* job.set(job.saved);
@@ -5282,7 +5303,6 @@ const make = Effect.gen(function* () {
       )
         return yield* requestError("draft-changed");
     }
-    if (isTakenBack(next)) return null;
     const kept = yield* models.keepPreview({ threadId, batchId, modelId: shown.modelId }).pipe(
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
@@ -5291,7 +5311,6 @@ const make = Effect.gen(function* () {
       ),
     );
     if (!kept && (!drawing || !picture)) return null;
-    if (isTakenBack(next)) return null;
     const sent: SavedBatch = {
       ...next,
       ...saved,
@@ -5311,7 +5330,19 @@ const make = Effect.gen(function* () {
               yield* checkBranch(other, branchWorkspaceId, other.saved.start!, null, true, picture);
             const preview = kept ? picture : undefined;
             yield* checkBranch(owned, branchWorkspaceId, saved.start!, null, false, preview);
-          }),
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                if (!drawing || !isTakenBack(next)) return yield* error;
+                yield* removeBranches(owned, { onlyUnchanged: true, preview: picture }).pipe(
+                  rejected("discard"),
+                );
+                if (branchesOf(owned.saved).length) return yield* error;
+                yield* dropModel(owned);
+                yield* owned.setState({ _tag: "discarded", mayBeInMain: false });
+              }),
+            ),
+          ),
         )
       : noteNewIds(threadId, sent);
     const answer = yield* startWork(
@@ -5357,16 +5388,21 @@ const make = Effect.gen(function* () {
         yield* startApply(job, waiting);
         return;
       }
-      const taken = isTakenBack(waiting)
-        ? null
-        : yield* takePreview(threadId, ref, waiting, drawing);
+      // Stop withdraws permission to merge. A valid branch still finishes
+      // checking and belongs to the card until the user merges or discards it.
+      const taken = yield* takePreview(threadId, ref, waiting, drawing);
       if (taken && taken !== "branch-changed") return;
       // The preview was never ours. Retire only proven work. If it failed,
       // apply the frozen click from scratch, never to a half-written workspace.
       // A lost creation reply needs a grace period. The sweep can wait for it.
-      const retire = drawing.job.saved.creatingBranch
-        ? movePreview(drawing.job, "pending")
-        : retirePreview(drawing.job).pipe(Effect.catch(() => movePreview(drawing.job, "pending")));
+      const abandoned = drawing.job;
+      const retire =
+        abandoned.saved.creatingBranch && !abandoned.saved.batch.branchWorkspaceId
+          ? movePreview(abandoned, "pending")
+          : Effect.gen(function* () {
+              if (abandoned.saved.creatingBranch) yield* adoptBranches(abandoned);
+              yield* retirePreview(abandoned);
+            }).pipe(Effect.catch(() => movePreview(abandoned, "pending")));
       yield* retire.pipe(logOnly("Could not retire a preview after Send"));
       if (isTakenBack(waiting))
         return yield* job.setState({ _tag: "discarded", mayBeInMain: false });
