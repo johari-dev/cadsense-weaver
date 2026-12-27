@@ -253,6 +253,18 @@ const connect = Effect.fn("connect")(function* (
                         } as const,
                       }));
                     }),
+              mateTargets: ({ id }) =>
+                Effect.succeed(
+                  id === "arm p1"
+                    ? {
+                        name: "Arm plate <1>",
+                        targets: [
+                          { kind: "hole", index: 5, radius: 0.004, at: [0, 0, 0.2], z: [0, 0, 1] },
+                          { kind: "flat", index: 2, area: 0.001, at: [0, 0, 0.2], z: [0, 0, 1] },
+                        ],
+                      }
+                    : null,
+                ),
               whereabouts: ({ ids }) =>
                 Effect.succeed(
                   ids
@@ -1360,6 +1372,23 @@ const heldMates = matesWith(
     mateOf("Old", "fastened", ["nut", "frame"], { isOff: true }),
   ],
   { fixed: [["frame"]] },
+);
+
+live("find mate targets on exactly one copy, including its working mate frames", () =>
+  Effect.gen(function* () {
+    const { mates } = yield* connect({ status, pieces: held, mates: heldMates });
+    expect((yield* mates({ only: "targets" })).isError).toBe(true);
+    expect((yield* mates({ only: "targets", of: ["arm p1", "nut"] })).isError).toBe(true);
+    const { lines } = (yield* mates({ only: "targets", of: ["arm p1"] })).structuredContent;
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toContain('connector of "Pivot"');
+    expect(lines[0]).toContain("0, 310, 455 mm");
+    expect(lines[2]).toContain("8 mm hole");
+    expect(lines[3]).toContain("1000 mm² flat face");
+    expect((yield* mates({ only: "targets", of: ["Arm plate"] })).structuredContent.lines).toEqual(
+      [],
+    );
+  }),
 );
 
 live("A3 A4 says what each mate allows, where, and what is broken, and never that it moves", () =>

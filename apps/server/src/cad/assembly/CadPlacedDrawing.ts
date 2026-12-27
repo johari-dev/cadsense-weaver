@@ -21,11 +21,12 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
+import { mateTargets as targetsOf, type MateTarget } from "../mates/mateTargets.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import * as CadModels from "../models/CadModels.ts";
 import { cadModelPath } from "../models/modelPath.ts";
-import { readModelHeader } from "../models/readModelHeader.ts";
+import { openModel, readMesh, readModelHeader } from "../models/readModelHeader.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
 import * as CadPlacedParts from "./CadPlacedParts.ts";
 import { asInDraft, type Box, boxAt, type DraftBody, draftBodies } from "./draftBodies.ts";
@@ -52,6 +53,13 @@ export class CadPlacedDrawing extends Context.Service<
     readonly whereabouts: (
       input: CadThreadInput & { readonly ids: ReadonlyArray<string> },
     ) => Effect.Effect<ReadonlyArray<Whereabouts>, CadLocalError>;
+    /** The geometry of one drawn occurrence, as it lies now. Null while the drawing is behind. */
+    readonly mateTargets: (
+      input: CadThreadInput & { readonly id: string; readonly revision?: number },
+    ) => Effect.Effect<
+      { readonly name: string; readonly targets: ReadonlyArray<MateTarget> } | null,
+      CadLocalError
+    >;
     /**
      * These parts as the draft names them now, without those that it does not make, and its bodies, which are
      * rebuilt for it if any of them is a part of the draft. Fails with `draft-changed` unless all of that is of
@@ -204,9 +212,14 @@ const make = Effect.gen(function* () {
     (effect, threadId) => drawing.withLock(threadId, effect),
   );
 
-  const whereabouts: CadPlacedDrawing["Service"]["whereabouts"] = Effect.fn(
-    "CadPlacedDrawing.whereabouts",
-  )(function* ({ threadId, ids }) {
+  const storageFailed = (cause: unknown) =>
+    Effect.logError("Could not read a robot's file.", { cause }).pipe(
+      Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
+    );
+  const currentDrawing = Effect.fn("CadPlacedDrawing.currentDrawing")(function* (
+    threadId: ThreadId,
+    ids: ReadonlyArray<string>,
+  ) {
     const status = Option.getOrNull(
       Option.flatten(
         yield* assemblies
@@ -218,31 +231,52 @@ const make = Effect.gen(function* () {
     const { parts } = yield* placed.read({ threadId });
     const { modelId } = yield* assemblies.readModel({ threadId });
     // During a sync the file is still of the robot before it, whose pieces were in other places.
-    if (status?.robot?.modelId !== modelId || status.robot.revision !== revision) return [];
+    if (status?.robot?.modelId !== modelId || status.robot.revision !== revision) return null;
     // It can have parts as they were, with another size by now, though their new shape may be here already.
-    if (status.robot.isUnconfirmed) return [];
-    const { parts: drawn, meshes } = yield* readModelHeader(
-      cadModelPath(path, stateDir, modelId),
-    ).pipe(
+    if (status.robot.isUnconfirmed) return null;
+    const model = yield* openModel(cadModelPath(path, stateDir, modelId)).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.catch((cause) =>
-        Effect.logError("Could not read a robot's file.", { cause }).pipe(
-          Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
-        ),
-      ),
+      Effect.catch(storageFailed),
     );
     const places = new Map([
       ...assembly.pieces.map(({ path, transform }) => [pieceId(path), transform] as const),
       ...parts.map(({ placedId, place }) => [placedId, place] as const),
     ]);
     const own = new Map(status.robot.placed.map((one) => [one.placedId, one.own]));
-    return drawn.flatMap(({ partId: id, name, mesh, transform }) => {
+    const pieces = model.header.parts.flatMap((part) => {
+      const id = part.partId;
       const place = places.get(id);
       if (!place || !ids.includes(id)) return [];
-      const lies = own.has(id) ? combined(place, own.get(id)!) : transform;
-      return [{ id, name, place, ...boxAt(lies, meshes[mesh]!.bounds) }];
+      const transform = own.has(id) ? combined(place, own.get(id)!) : part.transform;
+      return [{ part: { ...part, transform }, place, mesh: model.header.meshes[part.mesh]! }];
     });
+    return { model, revision, pieces };
   });
+
+  const whereabouts: CadPlacedDrawing["Service"]["whereabouts"] = Effect.fn(
+    "CadPlacedDrawing.whereabouts",
+  )(function* ({ threadId, ids }) {
+    const drawn = yield* currentDrawing(threadId, ids);
+    return (
+      drawn?.pieces.map(({ part, place, mesh }) => ({
+        id: part.partId,
+        name: part.name,
+        place,
+        ...boxAt(part.transform, mesh.bounds),
+      })) ?? []
+    );
+  }, Effect.scoped);
+
+  const mateTargets: CadPlacedDrawing["Service"]["mateTargets"] = Effect.fn(
+    "CadPlacedDrawing.mateTargets",
+  )(function* ({ threadId, id, revision }) {
+    const drawn = yield* currentDrawing(threadId, [id]);
+    if (!drawn || (revision !== undefined && revision !== drawn.revision)) return null;
+    const [piece] = drawn.pieces;
+    if (!piece) return null;
+    const shape = yield* readMesh(drawn.model, piece.mesh).pipe(Effect.catch(storageFailed));
+    return { name: piece.part.name, targets: targetsOf(shape, piece.part) };
+  }, Effect.scoped);
 
   /** Null without an open part, and when it could not be tried. */
   const rebuilt = (threadId: ThreadId) =>
@@ -341,7 +375,16 @@ const make = Effect.gen(function* () {
     );
   };
 
-  return CadPlacedDrawing.of({ inDraft, bodies, bodiesIn, bodiesAt, whereabouts, draw, follow });
+  return CadPlacedDrawing.of({
+    inDraft,
+    bodies,
+    bodiesIn,
+    bodiesAt,
+    whereabouts,
+    mateTargets,
+    draw,
+    follow,
+  });
 });
 
 export const layer = Layer.effect(CadPlacedDrawing, make);

@@ -8,6 +8,8 @@ import type {
 import { combined, pieceId } from "@t3tools/shared/cadAssembly";
 import * as Schema from "effect/Schema";
 
+import { type SectionName, SECTIONS, spanOf } from "../models/meshSections.ts";
+
 /**
  * For the model worker. `shapes` are the sources' model files by path, null for one that is not there.
  * `movable` are ids of pieces whose place can change without a new file.
@@ -27,26 +29,7 @@ export const RobotAnswer = Schema.Struct({
 });
 export type RobotAnswer = typeof RobotAnswer.Type;
 
-/** What each section of a model file holds, and how it lies there. See `cadModel.ts`. */
-const SECTIONS = {
-  positions: { range: "positions", array: Float32Array },
-  normals: { range: "positions", array: Int16Array },
-  indices: { range: "indices", array: Uint32Array },
-  faceEnds: { range: "faces", array: Uint32Array },
-  edgePoints: { range: "edgePoints", array: Float32Array },
-  edgeEnds: { range: "edges", array: Uint32Array },
-} as const satisfies Record<
-  keyof CadModelHeader["sections"],
-  { readonly range: keyof CadMesh; readonly array: unknown }
->;
-type SectionName = keyof typeof SECTIONS;
 const NAMES = Object.keys(SECTIONS) as ReadonlyArray<SectionName>;
-
-/** A normal has four numbers where a position has three. */
-const spanOf = (name: SectionName, mesh: CadMesh) => {
-  const { start, count } = mesh[SECTIONS[name].range];
-  return name === "normals" ? { start: (start / 3) * 4, count: (count / 3) * 4 } : { start, count };
-};
 
 const readShapeFile = (file: Uint8Array) => {
   const headerLength = new DataView(file.buffer, file.byteOffset).getUint32(4, true);
