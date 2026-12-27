@@ -1264,6 +1264,23 @@ it.layer(layerTest)("CadModels", (it) => {
     }),
   );
 
+  it.effect("retains the exact preview taken over by a Send when a later preview arrives", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const threadId = thread("preview");
+      const first = yield* save("preview", synthetic([plate]), {
+        source: batch("one"),
+        preview: true,
+      });
+      const take = { threadId, batchId: CadBatchId.make("one"), modelId: first.modelId };
+      expect(yield* models.keepPreview({ ...take, modelId: "other" })).toBe(false);
+      expect(yield* models.keepPreview(take)).toBe(true);
+      const second = yield* saveRecorded("preview", { source: batch("two"), preview: true });
+      expect((yield* read("preview", batch("one"))).modelId).toBe(first.modelId);
+      expect((yield* read("preview", batch("two"))).modelId).toBe(second.modelId);
+    }),
+  );
+
   it.effect("gives a batch's model the names and colors that its parts got later", () =>
     Effect.gen(function* () {
       const models = yield* CadModels.CadModels;

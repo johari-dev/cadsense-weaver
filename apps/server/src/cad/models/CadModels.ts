@@ -83,6 +83,10 @@ interface OnshapeShape {
 export class CadModels extends Context.Service<
   CadModels,
   {
+    /** Moves the checked shape into the Send slot, so a later preview cannot replace it. */
+    readonly keepPreview: (
+      input: CadBatchInput & { readonly modelId: string },
+    ) => Effect.Effect<boolean>;
     readonly read: (input: CadReadModelInput) => Effect.Effect<CadModelFile, CadLocalError>;
     /**
      * Builds a model from Onshape's answers, unparsed and both at the same level of detail. A thread
@@ -738,6 +742,22 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const keepPreview: CadModels["Service"]["keepPreview"] = Effect.fn("CadModels.keepPreview")(
+    function* ({ threadId, batchId, modelId }) {
+      const { preview } = yield* readThreadModels(yield* threadPath(threadId));
+      if (
+        preview?.batchId !== batchId ||
+        preview.modelId !== modelId ||
+        !(yield* fs.exists(modelPath(modelId)))
+      )
+        return false;
+      yield* update(threadId, (models) => ({ ...models, batch: preview, preview: null }));
+      return true;
+    },
+    files.withPermit,
+    Effect.orElseSucceed(() => false),
+  );
+
   const lookBatch: CadModels["Service"]["lookBatch"] = Effect.fn("CadModels.lookBatch")(
     function* ({ threadId, batchId, looks }) {
       const recordPath = yield* threadPath(threadId);
@@ -1164,6 +1184,7 @@ const make = Effect.gen(function* () {
     CadModels.of({
       read,
       save,
+      keepPreview,
       lookBatch,
       saveLocal,
       dropLocal,

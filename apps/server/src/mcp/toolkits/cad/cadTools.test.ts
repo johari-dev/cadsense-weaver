@@ -183,6 +183,7 @@ const connect = Effect.fn("connect")(function* (
             Layer.succeed(CadModels.CadModels)({
               read: () => Effect.die("unused"),
               save: () => Effect.die("unused"),
+              keepPreview: () => Effect.die("unused"),
               lookBatch: () => Effect.die("unused"),
               dropBatch: () => Effect.void,
               dropSynced: () => Effect.void,
