@@ -284,7 +284,7 @@ const chain = (tab: StoredTab, way: "undoTo" | "redoTo") => {
 /** A tab owns only the rows of the tables it can edit. Others keep their values. */
 export const sharedValues = (
   tab: Pick<NextCopy, "variableStudios">,
-  others: readonly NextCopy[],
+  others: readonly Pick<NextCopy, "variableStudios" | "variableChanges">[],
 ) => {
   const ids = new Set(tab.variableStudios.map(({ elementId }) => elementId));
   const values = new Map<string, CadDraft["variableChanges"][number]>();
@@ -304,7 +304,10 @@ export const sharedValues = (
   return variableChangesOn(tab.variableStudios, [...values.values()]);
 };
 
-const project = (source: NextCopy, target: StoredTab) => {
+export const project = (
+  source: Pick<NextCopy, "variableStudios" | "variableChanges">,
+  target: StoredTab,
+) => {
   const ids = new Set(source.variableStudios.map(({ elementId }) => elementId));
   const untouched = target.variableChanges.filter(({ elementId }) => !ids.has(elementId));
   const values = sharedValues(target, [source]);
@@ -1104,7 +1107,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       { contentId: string; fileId: string; changesVariables: boolean }
     >();
     // A parked tab's last authored version can predate shared edits projected into it.
-    const current = parked ? undefined : previous.history[0];
+    const current = parked && !restart ? undefined : previous.history[0];
     // Document steps can still refer to a file that has fallen out of the tab's own history.
     const stage = Effect.fnUntraced(function* (id: string, baseline = false) {
       const saved = known.get(id);
@@ -1146,7 +1149,10 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         : [...versions.filter((one) => one.revision > restart.after), versions.at(-1)!];
     for (const version of toMove.toReversed()) {
       const { changesVariables: _before, fileId: _old, ...summary } = version;
-      const baseline = typeof restart !== "boolean" && history.length === 0;
+      // A tab may have inherited an edit in its very first version. A restart
+      // replaces that baseline too, even if its old row no longer exists.
+      const baseline =
+        restart !== false && history.length === 0 && (restart !== true || version !== current);
       const moved = yield* stage(versionFile(version), baseline);
       history.unshift({
         ...summary,
@@ -1181,7 +1187,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     threadId: ThreadId,
     previous: OpenCopy,
     next: Edits & Pick<NextCopy, "baseFeatures">,
-    restart: boolean,
+    restart: boolean | { readonly after: number },
     move: (edits: Edits) => Effect.Effect<Edits, CadRequestError>,
     parked: readonly StoredTab[] = [],
     accepted: Edits["variableChanges"] = [],

@@ -364,7 +364,7 @@ const holdsWork = (copy: LocalCopies.OpenCopy) =>
  * Whether the draft, or a version that undo or redo leads to, has a value for one of the tables. Then they
  * are part of what the draft was made from: on other tables, it could replace somebody else's value unseen.
  */
-const changesVariables = (copy: LocalCopies.OpenCopy) =>
+const changesVariables = (copy: LocalCopies.StoredTab) =>
   copy.history.some((version) => version.changesVariables);
 
 const isOf = (
@@ -946,7 +946,8 @@ const make = Effect.gen(function* () {
       if (
         known !== null &&
         sameFeatureJson(known, features) &&
-        ((!changesVariables(copy) && !(input.keep && copy.document)) ||
+        ((!changesVariables(copy) &&
+          !(input.keep && copy.document?.others.some(changesVariables))) ||
           hasSameTables(variableStudios, copy.variableStudios))
       )
         return {
@@ -1037,8 +1038,14 @@ const make = Effect.gen(function* () {
     // A parked tab needs its own inserted variables and shape source at the same version.
     // Read only the tabs sharing a changed table, before taking the copy lock.
     const parked: LocalCopies.StoredTab[] = [];
-    if (typeof planned.history === "function" && input.opened?.document) {
+    if (input.keep && typeof planned.history === "function" && input.opened?.document) {
       for (const other of input.opened.document.others) {
+        if (
+          !changesVariables(other) &&
+          !changesVariables(input.opened) &&
+          !other.variableChanges.length
+        )
+          continue;
         const shared = other.variableStudios.filter(({ elementId }) =>
           variableStudios.some((table) => table.elementId === elementId),
         );
@@ -1061,24 +1068,29 @@ const make = Effect.gen(function* () {
           !hasSameTables(fresh.variableStudios, expected)
         )
           return yield* refuse("shared-table-changed");
-        parked.push({
-          ...other,
-          manifest: {
-            ...fresh.manifest,
-            ...noted(
-              joinReferences([
-                other.manifest.unseenReferences,
-                referencesWithoutIds(other.baseFeatures),
-              ]),
-            ),
-            syncedAt: DateTime.formatIso(yield* DateTime.now),
+        const refreshed = LocalCopies.project(
+          { variableStudios, variableChanges: planned.variableChanges },
+          {
+            ...other,
+            manifest: {
+              ...fresh.manifest,
+              ...noted(
+                joinReferences([
+                  other.manifest.unseenReferences,
+                  referencesWithoutIds(other.baseFeatures),
+                ]),
+              ),
+              syncedAt: DateTime.formatIso(yield* DateTime.now),
+            },
+            baseFeatures: withIdsFrom(fresh.features, other.baseFeatures),
+            variableTables: fresh.variableTables,
+            variableStudios: fresh.variableStudios,
+            tablesRead: fresh.tablesRead,
+            faceMakersKnown: false,
           },
-          baseFeatures: withIdsFrom(fresh.features, other.baseFeatures),
-          variableTables: fresh.variableTables,
-          variableStudios: fresh.variableStudios,
-          tablesRead: fresh.tablesRead,
-          faceMakersKnown: false,
-        });
+        );
+        if (!refreshed) return yield* refuse("shared-table-changed");
+        parked.push(refreshed);
       }
     }
 
