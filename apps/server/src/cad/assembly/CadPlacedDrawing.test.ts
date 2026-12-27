@@ -372,6 +372,7 @@ live("the assembly follows the partial and exact draft, never an old revision", 
         _tag: "ready",
         draftRevision,
         batchId: CadBatchId.make("preview"),
+        featureIds: {},
         modelId: yield* world.saveSynced(BASE, "PART"),
       },
     } satisfies CadLocalRebuild;

@@ -260,8 +260,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         draft.workingFeatures.some((f) => f.featureId === lastSelection.featureId)
       ? { from: "list", featureId: lastSelection.featureId }
       : null;
-  if (selection?.from === "list" && lastSelection?.from === "model" && !props.measuring)
+  if (selection?.from === "list" && lastSelection?.from === "model" && !props.measuring) {
     setSelection(selection);
+    // Its sizes used to be on the picked face. Keep them open in the feature list.
+    setOwnCardOpen(true);
+  }
   const closeTool = () => {
     setOpen(null);
     if (open?.viewer === null) setMissed(open.modelVersion);

@@ -557,7 +557,7 @@ chapter("The ordinary way", async () => {
   });
   await step("The synced shape is one click away, and narrower", async (page) => {
     await button("Main, from Onshape").click();
-    await sees("Without your changes");
+    await panel().getByText("Onshape Main", { exact: true }).first().waitFor({ state: "attached" });
     const synced = await widthOnScreen(page);
     // Seen at an angle, 80 mm instead of 100 takes about 14% off the whole bracket's width.
     const share = synced / rebuilt;
