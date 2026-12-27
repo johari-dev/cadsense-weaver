@@ -1483,8 +1483,10 @@ it("shows only the selected body’s sizes, with changes first and a searchable 
   await shot("assembly-sizes");
   await page.getByTestId("composer-editor").hover();
   for (const name of ["Features", "Versions"]) {
-    await sizesCard.getByRole("button", { name }).hover();
-    await expect.element(page.getByRole("tooltip")).toHaveTextContent(name);
+    const tab = sizesCard.getByRole("button", { name });
+    await tab.hover();
+    await expect.element(tab).toHaveAccessibleDescription(name);
+    await expect.element(page.getByText(name, { exact: true })).toBeVisible();
   }
   const height = sizesCard.getByLabelText("#height Value");
   await height.fill("97 mm");

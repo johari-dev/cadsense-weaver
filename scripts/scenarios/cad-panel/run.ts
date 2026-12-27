@@ -2672,6 +2672,7 @@ chapter("The whole robot", async () => {
     await seesLiveModel(page);
     await button(/^Undo/, sizes()).click();
     await untilDraft("width", 90);
+    await seesLiveModel(page);
     return [check("Changes", await panel().getByRole("img", { name: "1 change" }).count(), 1)];
   });
   await step("Asking about a part puts it in the chat box", async () => {
