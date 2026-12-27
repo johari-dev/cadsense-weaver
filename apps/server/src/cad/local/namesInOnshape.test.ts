@@ -19,7 +19,7 @@ import { measureModel, shapeDifference } from "./shapeDifference.ts";
 const decodeFeatures = Schema.decodeUnknownSync(Schema.Array(OnshapeFeature));
 const runtime = await FeatureScriptRuntime.withGeometry();
 const rebuild = (features: ReadonlyArray<unknown>) =>
-  makeBuilder(runtime, { onFeature: () => {}, onDrawing: () => {} })({
+  makeBuilder(runtime, { onFeature: () => {}, onDrawing: () => {} }).build({
     draft: "test",
     features: decodeFeatures(features),
     variables: [],

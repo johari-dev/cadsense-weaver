@@ -27,7 +27,7 @@ const runtime = await FeatureScriptRuntime.withGeometry(
 );
 /** The last file read. A draft's stays the same from edit to edit. */
 let text: { readonly path: string; readonly references: ReadonlyMap<string, string> } | null = null;
-const referencesFor = ({ sketchText }: BuildRequest) => {
+const referencesFor = ({ sketchText }: Pick<BuildRequest, "sketchText">) => {
   if (sketchText === null) return [];
   const { path, keys } = sketchText;
   if (text?.path !== path) {
@@ -50,7 +50,7 @@ const referencesFor = ({ sketchText }: BuildRequest) => {
 };
 
 let id = 0;
-const build = makeBuilder(runtime, {
+const { build, buildPartly } = makeBuilder(runtime, {
   onFeature: (featureId) => send({ type: "feature", id, featureId }),
   onDrawing: () => send({ type: "drawing", id }),
 });
@@ -77,12 +77,38 @@ send({ type: "ready" });
 for await (const line of NodeReadline.createInterface({ input: process.stdin })) {
   const request = JSON.parse(line) as BuildRequest;
   id = request.id;
-  const { model, ...built } = build({ ...request, references: referencesFor(request) });
-  let modelId: string | null = null;
-  if (model !== null) {
+  const save = (model: Uint8Array | null) => {
+    if (model === null) return null;
     NodeFS.writeFileSync(request.modelPath, model, { flush: true });
-    modelId = NodeCrypto.createHash("sha256").update(model).digest("hex");
+    return NodeCrypto.createHash("sha256").update(model).digest("hex");
+  };
+  if (request.original !== undefined) {
+    const { onshapePath, ...original } = request.original;
+    const partly = buildPartly(
+      { ...request, references: referencesFor(request) },
+      {
+        ...original,
+        references: referencesFor(original),
+        onshape: NodeFS.readFileSync(onshapePath),
+      },
+    );
+    const { file = null, ...rest } = partly ?? {};
+    send({
+      type: "built",
+      id,
+      features: partly?.features ?? [],
+      stop: null,
+      namedFaces: [],
+      reused: 0,
+      modelId: save(file),
+      comparison: { result: "not-compared" },
+      partly: partly && (rest as Omit<typeof partly, "file">),
+      memoryBytes: runtime.memoryBytes(),
+    });
+    continue;
   }
+  const { model, ...built } = build({ ...request, references: referencesFor(request) });
+  const modelId = save(model);
   send({
     type: "built",
     id,
