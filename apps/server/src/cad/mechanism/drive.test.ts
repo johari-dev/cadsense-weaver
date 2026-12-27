@@ -165,6 +165,7 @@ const setup = Effect.gen(function* () {
       Effect.sync(() => {
         world.drawn = extra.pieces.map(({ path }) => path[0]!);
       }),
+    readThumbnail: unused,
     readModel: () =>
       Effect.succeed({
         modelId: "bench",

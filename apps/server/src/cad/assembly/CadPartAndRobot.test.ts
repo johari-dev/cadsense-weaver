@@ -1344,6 +1344,123 @@ const SEEN = {
   },
   revision: 0,
 };
+// A read ahead can hold up the assembly, be repeated on click, or give a new version old sizes.
+// Coming back can also bypass the checks for intervening edits or keep a failed answer.
+const pick = (world: World, tab: string, draft: number | null) =>
+  world.together.openPart({ threadId, url: linkTo(tab), onlyOver: { draft, placing: SEEN } });
+
+scenario(
+  "a pick joins the variables already being read, while the features come separately",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const [asked, release, features] = [
+        yield* Deferred.make<void>(),
+        yield* Deferred.make<void>(),
+        yield* Deferred.make<void>(),
+      ];
+      onshape.before = (path) => {
+        if (path.endsWith(`/e/${PLATE}/variables`))
+          return Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(release)));
+        if (path.endsWith(`/e/${PLATE}/features`))
+          return Effect.asVoid(Deferred.succeed(features, undefined));
+        return Effect.void;
+      };
+      yield* world.openRobot;
+      yield* Deferred.await(asked);
+      const opening = yield* Effect.forkChild(pick(world, PLATE, null));
+      yield* Deferred.await(features);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(opening);
+      assert.deepEqual(yield* world.heel, OLD);
+      assert.lengthOf(
+        world.askedOf(PLATE).filter((what) => what === "variables"),
+        1,
+      );
+    }),
+);
+
+scenario(
+  "a second pick checks main but reads no sizes twice, including after another tab changed",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.openRobot;
+      yield* pick(world, PLATE, null);
+      const back = Effect.gen(function* () {
+        yield* pick(world, ARM, (yield* world.draft).revision);
+        onshape.calls.length = 0;
+        yield* pick(world, PLATE, (yield* world.draft).revision);
+        assert.isTrue(onshape.calls.some(({ path }) => path.endsWith("/currentmicroversion")));
+        assert.deepEqual(yield* world.heel, OLD);
+        return world.askedOf(PLATE);
+      });
+      const same = yield* back;
+      assert.notInclude(same, "variables");
+      assert.notInclude(same, "features");
+      onshape.save(LOOSE);
+      const moved = yield* back;
+      assert.notInclude(moved, "variables");
+      assert.include(moved, "features");
+      yield* pick(world, ARM, (yield* world.draft).revision);
+      onshape.heels[PLATE] = 88;
+      onshape.save(PLATE);
+      yield* pick(world, PLATE, (yield* world.draft).revision);
+      assert.deepEqual(yield* world.heel, NEW);
+      yield* world.edit(95);
+      const draft = yield* world.draft;
+      yield* pick(world, ARM, draft.revision);
+      onshape.calls.length = 0;
+      yield* pick(world, PLATE, (yield* world.draft).revision);
+      assert.deepEqual((yield* world.draft).workingFeatures, draft.workingFeatures);
+      assert.notInclude(world.askedOf(PLATE), "features");
+    }),
+);
+
+scenario("a second pick refreshes a derived part when only its source tab changed", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.more = { featureType: "importDerived" };
+    yield* world.openRobot;
+    yield* pick(world, PLATE, null);
+    yield* pick(world, ARM, (yield* world.draft).revision);
+    onshape.heels[PLATE] = 88;
+    onshape.save(LOOSE);
+    onshape.calls.length = 0;
+    yield* pick(world, PLATE, (yield* world.draft).revision);
+    assert.include(world.askedOf(PLATE), "variables");
+    assert.deepEqual(yield* world.heel, NEW);
+  }),
+);
+
+scenario(
+  "a pick follows main when it changes during the read and discards both old answers",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.openRobot;
+      const features = yield* Deferred.make<void>();
+      let checks = 0;
+      onshape.before = (path) =>
+        path.endsWith("/currentmicroversion") && ++checks === 2
+          ? Deferred.await(features)
+          : Effect.void;
+      onshape.after = (path) =>
+        Effect.gen(function* () {
+          if (!path.endsWith(`/e/${PLATE}/features`) || checks > 2) return;
+          onshape.heels[PLATE] = 88;
+          onshape.save(PLATE);
+          yield* Deferred.succeed(features, undefined);
+        });
+      yield* pick(world, PLATE, null);
+      assert.deepEqual(yield* world.heel, NEW);
+      assert.strictEqual(
+        (yield* world.draft).manifest?.source.microversionId as string,
+        onshape.now,
+      );
+    }),
+);
+
 // The other E's are of the panel. E2: a part that was only clicked takes the place of one with work, or of another one.
 scenario("E2 a part that was only clicked takes no place that nobody has seen", (world) =>
   Effect.gen(function* () {
@@ -1364,15 +1481,12 @@ scenario("E2 a part that was only clicked takes no place that nobody has seen", 
     assert.strictEqual(yield* isOpen, PLATE);
     yield* world.edit(95);
     const edited = yield* world.draft;
-    const refused = yield* Effect.flip(click(ARM, edited.revision));
-    assert.deepInclude(refused, { reason: "draft-has-edits" });
-    // Steps to undo are work too.
-    yield* world.edit(110);
-    const undone = yield* world.draft;
-    assert.deepInclude(yield* Effect.flip(click(ARM, undone.revision)), {
-      reason: "draft-has-edits",
-    });
-    assert.deepEqual(yield* world.draft, undone);
+    yield* click(ARM, edited.revision);
+    const arm = yield* world.draft;
+    assert.strictEqual(yield* isOpen, ARM);
+    yield* click(PLATE, arm.revision);
+    assert.deepEqual((yield* world.draft).workingFeatures, edited.workingFeatures);
+    assert.isTrue((yield* world.draft).documentHistory?.undo);
   }),
 );
 
@@ -1461,14 +1575,19 @@ scenario("E a new part that is begun after the look is not replaced", (world) =>
   }),
 );
 
-/** As the chat opens it. `reached` is when Onshape is asked for the first shape, which comes once `released`. */
-const openShown = Effect.fnUntraced(function* ({ onshape, together }: World) {
+/** `reached` is when Onshape is asked for the first shape, which comes once `released`. */
+const openShown = Effect.fnUntraced(function* ({ onshape, together }: World, untilShown = true) {
   const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
   onshape.before = (path) =>
     path.endsWith("/gltf")
       ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
       : Effect.void;
-  const input = { threadId, url: linkTo(ROBOT), onlyIfEmpty: true, untilShown: true };
+  const input = {
+    threadId,
+    url: linkTo(ROBOT),
+    onlyIfEmpty: true,
+    ...(untilShown ? { untilShown } : { openingId: "chat" }),
+  };
   const opening = yield* together
     .openRobot(input)
     .pipe(
@@ -1478,6 +1597,39 @@ const openShown = Effect.fnUntraced(function* ({ onshape, together }: World) {
     );
   return { reached, released, opening };
 });
+
+// A chat can send too early, wait for a slow shape, or leave an assembly behind on a cancelled save.
+scenario("S the chat can read the parts while every shape is still on its way", (world) =>
+  Effect.gen(function* () {
+    const { reached, released, opening } = yield* openShown(world, false);
+    yield* Deferred.await(reached);
+    yield* Fiber.join(opening);
+    const { assembly } = yield* world.assemblies.read({ threadId });
+    assert.isNotEmpty(assembly.pieces);
+    const now = yield* Stream.runHead(world.assemblies.status({ threadId }));
+    assert.deepInclude(Option.getOrThrow(now), { isLoading: true, robot: null });
+    yield* Deferred.succeed(released, undefined);
+    assert.isOk((yield* world.robotStatus)?.robot);
+  }),
+);
+
+// An interrupt that crosses the answer no longer has a running call to stop. Only this opening can go.
+scenario("S a late stop from chat closes just its own loading assembly", (world) =>
+  Effect.gen(function* () {
+    const { assemblies } = world;
+    const { reached, opening } = yield* openShown(world, false);
+    yield* Deferred.await(reached);
+    yield* Fiber.join(opening);
+    yield* assemblies.cancel({ threadId, openingId: "chat" });
+    assert.isUndefined(yield* world.robotShows);
+
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT), openingId: "next" });
+    yield* assemblies.cancel({ threadId, openingId: "chat" });
+    assert.isDefined(yield* world.robotShows);
+    yield* assemblies.cancel({ threadId, openingId: "next" });
+    assert.isUndefined(yield* world.robotShows);
+  }),
+);
 
 // S: whoever waits for a robot hears of another one, too early, or never; whoever gives up leaves it there.
 scenario("S answers once the robot is there, also with a part begun meanwhile", (world) =>
@@ -1542,7 +1694,7 @@ scenario("S giving up while it is being saved takes it away as well", (world) =>
           : Effect.void
         ).pipe(Effect.andThen(rename(from, to))),
     });
-    const { opening } = yield* openShown(world);
+    const { opening } = yield* openShown(world, false);
     yield* Deferred.await(saving);
     const stopping = yield* Effect.forkChild(Fiber.interrupt(opening));
     yield* Effect.yieldNow;

@@ -94,6 +94,7 @@ const makeOnshape = () => {
     /** What the part of a tab is called now. */
     partIds: {} as Record<string, string>,
     calls: [] as Array<OnshapeCall>,
+    thumbnail: new Uint8Array(),
     before: (_path: string): Effect.Effect<void> => Effect.void,
     fails: (_path: string, _query?: OnshapeCall["query"]): OnshapeError | null => null,
     status: (_path: string): number => 200,
@@ -139,6 +140,7 @@ const makeOnshape = () => {
     ]);
   const answer = (path: string) => {
     const tab = /\/e\/([0-9a-f]{24})/.exec(path)?.[1] ?? "";
+    if (path.startsWith("/thumbnails/")) return { bytes: onshape.thumbnail };
     if (path.startsWith("/assemblies/")) return { body: definition(tab) };
     if (path.endsWith("/elements"))
       return {
@@ -1083,6 +1085,89 @@ robotTest("P1.1 shows nothing of a robot before all of it is here", (world) =>
     assert.isTrue(whole?.isWhole);
     assert.deepEqual(placedIn({ robot: whole }), ["new-1"]);
     assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm", "new-1"]);
+  }),
+);
+
+// The thumbnail can block a load, leak into another opening, be requested for every update, or fail the model.
+// A restart with one changed tab must keep the old model on screen and fetch only the new shape.
+const smallPicture = `/thumbnails/d/${DOCUMENT}/w/${WORKSPACE}/e/${ROBOT}/s/300x300`;
+robotTest("P1.14 one picture while loading, then the kept model across a one-tab change", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
+    onshape.features = { [ARM]: [importOf(false)] };
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    onshape.thumbnail = Uint8Array.from(Buffer.from(png, "base64"));
+    const held = yield* hold(onshape, `/e/${PLATE}/gltf`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* held.reached;
+    const { revision } = yield* assemblies.read({ threadId });
+    const picture = assemblies.readThumbnail({ threadId, revision });
+    assert.isNull(yield* assemblies.readThumbnail({ threadId, revision: revision - 1 }));
+    assert.deepEqual(
+      yield* Effect.all([picture, picture], { concurrency: 2 }),
+      Array(2).fill(`data:image/png;base64,${png}`),
+    );
+    assert.deepEqual(
+      onshape.calls.filter(({ path }) => path.startsWith("/thumbnails/")),
+      [
+        {
+          route: "read",
+          method: "GET",
+          accountId,
+          path: smallPicture,
+          accept: "image/*",
+          query: { skipDefaultImage: "true", rejectEmpty: "true" },
+        },
+      ],
+    );
+    yield* held.release;
+    const first = (yield* settled(assemblies)).robot!;
+    assert.isNull(yield* picture);
+
+    onshape.calls.length = 0;
+    const restarted = yield* world.start;
+    assert.equal((yield* restarted.readModel({ threadId })).modelId, first.modelId);
+    assert.isEmpty(onshape.calls);
+    onshape.now = id("7");
+    onshape.tabVersions[PLATE] = "a2".repeat(12);
+    onshape.lengths[PLATE] = 0.5;
+    const changed = yield* hold(onshape, `/e/${PLATE}/gltf`);
+    yield* restarted.open({ threadId, url: linkTo(ROBOT) });
+    yield* changed.reached;
+    const during = (yield* statusOf(restarted))!;
+    assert.isTrue(during.isLoading);
+    assert.equal((yield* restarted.readModel({ threadId })).modelId, first.modelId);
+    assert.isNull(yield* restarted.readThumbnail({ threadId, revision: during.revision }));
+    yield* changed.release;
+    const after = (yield* settled(restarted)).robot!;
+    assert.isTrue(after.isWhole);
+    assert.notEqual(after.modelId, first.modelId);
+    assert.deepEqual(
+      shapeReads().map(({ path }) => path),
+      [`/partstudios/d/${DOCUMENT}/m/${onshape.now}/e/${PLATE}/gltf`],
+    );
+    assert.isFalse(onshape.calls.some(({ path }) => path.startsWith("/thumbnails/")));
+  }),
+);
+
+robotTest("P1.15 a late thumbnail cannot hold up the model or replace it", (world) =>
+  Effect.gen(function* () {
+    const assemblies = yield* world.start;
+    const held = yield* hold(world.onshape, "/gltf");
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* held.reached;
+    const { revision } = yield* assemblies.read({ threadId });
+    const late = yield* hold(world.onshape, smallPicture);
+    world.onshape.thumbnail = Uint8Array.of(255, 216, 255, 224);
+    const picture = yield* Effect.forkChild(assemblies.readThumbnail({ threadId, revision }));
+    yield* late.reached;
+    yield* held.release;
+    assert.isTrue((yield* settled(assemblies)).robot?.isWhole);
+    yield* late.release;
+    assert.isNull(yield* Fiber.join(picture));
   }),
 );
 

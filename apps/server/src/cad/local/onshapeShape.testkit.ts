@@ -17,7 +17,7 @@ const builtHere = async (
   { baseFeatures: features, variableTables }: Unedited,
   sketchText: string | null,
 ) => {
-  const build = makeBuilder(await (engine ??= FeatureScriptRuntime.withGeometry()), {
+  const { build } = makeBuilder(await (engine ??= FeatureScriptRuntime.withGeometry()), {
     onFeature: () => undefined,
     onDrawing: () => undefined,
   });

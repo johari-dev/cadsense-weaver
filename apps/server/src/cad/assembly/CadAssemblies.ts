@@ -1,6 +1,8 @@
 import {
   CadAssembly,
   type CadAssemblyModelFile,
+  type CadCancelAssemblyInput,
+  type CadOpenAssemblyInput,
   CadAssemblyStatus,
   type CadError,
   type CadLocalError,
@@ -78,7 +80,7 @@ export class CadAssemblies extends Context.Service<
      * revision as soon as it is there, also when the caller is interrupted in that moment.
      */
     readonly open: (
-      input: CadThreadInput & { readonly url: string },
+      input: CadOpenAssemblyInput,
       onSaved?: (revision: number) => void,
     ) => Effect.Effect<void, CadError>;
     /**
@@ -90,12 +92,10 @@ export class CadAssemblies extends Context.Service<
       input: CadThreadInput & { readonly seen?: number },
     ) => Effect.Effect<void, CadError>;
     /**
-     * Closes the assembly that has this revision, as if it had never been opened, if it has nothing to show
+     * Closes the assembly that has this revision or opening id, as if it had never been opened, if it has nothing to show
      * yet. Its shapes stay on this computer for a while, for whoever opens it again. Else does nothing.
      */
-    readonly cancel: (
-      input: CadThreadInput & { readonly revision: number },
-    ) => Effect.Effect<void, CadLocalError>;
+    readonly cancel: (input: CadCancelAssemblyInput) => Effect.Effect<void, CadLocalError>;
     /** Fails with `no-assembly` when there is none. */
     readonly read: (
       input: CadThreadInput,
@@ -175,6 +175,10 @@ export class CadAssemblies extends Context.Service<
         /** Part id as last synced to the id of its replacement in the draft model. */
         readonly partIds: ReadonlyMap<string, string>;
       },
+    ) => Effect.Effect<string | null, CadLocalError>;
+    /** Optional, shared by everyone watching this first load. */
+    readonly readThumbnail: (
+      input: CadThreadInput & { readonly revision: number },
     ) => Effect.Effect<string | null, CadLocalError>;
     /** The file of `CadAssemblyStatus.robot`. Fails with `no-model` when that is null. */
     readonly readModel: (
@@ -260,6 +264,8 @@ class Reading extends Data.Class<{
 
 interface Opened {
   saved: Saved | null;
+  openingId: string | undefined;
+  thumbnail: Effect.Effect<string | null> | null;
   extra: ExtraPieces;
   readonly drawing: Semaphore.Semaphore;
   /** What the file on disk was put together from, null when that is not known. */
@@ -279,7 +285,7 @@ class LoadStopped extends Schema.TaggedError<LoadStopped>()("LoadStopped", {
  * Those with the most different parts first. They take Onshape longest, and nothing is shown before the last
  * one is here, so a long one must not begin when all others are done.
  */
-const orderOf = ({ sources, pieces }: CadAssembly) => {
+export const orderOf = ({ sources, pieces }: CadAssembly) => {
   const parts = sources.map(() => new Set<string>());
   for (const { shape } of pieces) if (shape) parts[shape.source]!.add(shape.partId);
   return sources.map((_, index) => index).toSorted((a, b) => parts[b]!.size - parts[a]!.size);
@@ -362,6 +368,8 @@ const make = Effect.gen(function* () {
       const saved = yield* restore(threadId);
       const opened: Opened = {
         saved,
+        openingId: undefined,
+        thumbnail: null,
         extra: NO_EXTRA,
         drawing: yield* Semaphore.make(1),
         drawn: null,
@@ -824,25 +832,60 @@ const make = Effect.gen(function* () {
     yield* draw(threadId, opened);
   });
 
+  // Only a panel asks for this. Keep a single read alive across remounts, independent of the model.
+  const thumbnailFor = Effect.fnUntraced(function* (
+    accountId: OnshapeUserId,
+    { documentId, workspaceId, elementId }: CadAssembly["ref"],
+  ) {
+    const picture = bridge
+      .call({
+        route: "read",
+        method: "GET",
+        accountId,
+        path: `/thumbnails/d/${documentId}/w/${workspaceId}/e/${elementId}/s/300x300`,
+        query: { skipDefaultImage: "true", rejectEmpty: "true" },
+        accept: "image/*",
+      })
+      .pipe(
+        Effect.timeout("5 seconds"),
+        Effect.map(({ status, bytes }) => {
+          if (status !== 200 || !bytes) return null;
+          const data = Buffer.from(bytes).toString("base64");
+          if (data.startsWith("iVBORw0KGgo")) return `data:image/png;base64,${data}`;
+          if (data.startsWith("/9j/")) return `data:image/jpeg;base64,${data}`;
+          return null;
+        }),
+        Effect.orElseSucceed(() => null),
+      );
+    const once = yield* Effect.cached(Effect.forkIn(picture, scope));
+    return Effect.flatMap(once, Fiber.join);
+  });
+
+  const readThumbnail: CadAssemblies["Service"]["readThumbnail"] = Effect.fn(
+    "CadAssemblies.readThumbnail",
+  )(function* ({ threadId, revision }) {
+    const opened = yield* find(threadId);
+    const { thumbnail, saved } = opened;
+    if (!thumbnail || saved?.revision !== revision || saved.robot !== null) return null;
+    const picture = yield* thumbnail;
+    return opened.thumbnail === thumbnail && opened.saved?.robot === null ? picture : null;
+  });
+
   const start = Effect.fn("CadAssemblies.start")(function* (
-    threadId: ThreadId,
-    url: string,
+    input: CadOpenAssemblyInput,
     onSaved?: (revision: number) => void,
   ) {
-    const tab = Option.getOrNull(PartStudioReads.parseTabUrl(url));
+    const tab = Option.getOrNull(PartStudioReads.parseTabUrl(input.url));
     if (tab === null) return yield* refuse("not-an-assembly");
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const read = yield* readAssembly({ bridge, tab, accountId });
     // Whoever cancels now gets the whole of it, or it would be open after a restart only.
     yield* Effect.uninterruptible(
-      replaceWith(threadId, url, accountId, read).pipe(
-        Effect.map((revision) => onSaved?.(revision)),
-      ),
+      replaceWith(input, accountId, read).pipe(Effect.map((revision) => onSaved?.(revision))),
     );
   });
   const replaceWith = Effect.fnUntraced(function* (
-    threadId: ThreadId,
-    url: string,
+    { threadId, url, openingId }: CadOpenAssemblyInput,
     accountId: OnshapeUserId,
     {
       assembly,
@@ -880,6 +923,8 @@ const make = Effect.gen(function* () {
     yield* save(saved);
     const next = Object.assign(opened, {
       saved,
+      openingId,
+      thumbnail: robot === null ? yield* thumbnailFor(accountId, assembly.ref) : null,
       isLoading: true,
       extra: isSamePlace ? opened.extra : NO_EXTRA,
     });
@@ -887,6 +932,7 @@ const make = Effect.gen(function* () {
       Effect.ensuring(
         Effect.suspend(() => {
           opened.isLoading = false;
+          opened.thumbnail = null;
           return announce(threadId);
         }),
       ),
@@ -897,8 +943,8 @@ const make = Effect.gen(function* () {
     return saved.revision;
   });
 
-  const open: CadAssemblies["Service"]["open"] = ({ threadId, url }, onSaved) =>
-    threadLock.withLock(threadId, start(threadId, url, onSaved));
+  const open: CadAssemblies["Service"]["open"] = (input, onSaved) =>
+    threadLock.withLock(input.threadId, start(input, onSaved));
 
   const sync: CadAssemblies["Service"]["sync"] = ({ threadId, seen }) =>
     find(threadId).pipe(
@@ -907,16 +953,23 @@ const make = Effect.gen(function* () {
         // Looked at under the lock, so whoever read it meanwhile is through.
         return seen !== undefined && seen !== saved.revision
           ? Effect.void
-          : start(threadId, saved.url);
+          : start({ threadId, url: saved.url });
       }),
       (effect) => threadLock.withLock(threadId, effect),
     );
 
   const cancel: CadAssemblies["Service"]["cancel"] = Effect.fn("CadAssemblies.cancel")(
-    function* ({ threadId, revision }) {
+    function* (input) {
+      const { threadId } = input;
       const opened = yield* find(threadId);
       // Another one can have been opened since the click, or the last shape have come.
-      if (opened.saved?.revision !== revision || opened.saved.robot !== null) return;
+      if (opened.saved?.robot !== null) return;
+      if (
+        "revision" in input
+          ? opened.saved.revision !== input.revision
+          : opened.openingId !== input.openingId
+      )
+        return;
       // First, so that nobody hears of an assembly that is no longer read and still there.
       Object.assign(opened, { saved: null, extra: NO_EXTRA, expected: null });
       yield* announce(threadId);
@@ -1111,6 +1164,7 @@ const make = Effect.gen(function* () {
     shapeOf,
     loadShape,
     expectShape,
+    readThumbnail,
     readModel,
     status,
   });

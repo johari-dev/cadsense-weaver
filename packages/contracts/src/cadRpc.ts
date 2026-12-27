@@ -73,6 +73,7 @@ export const CAD_WS_METHODS = {
   syncAssembly: "cad.syncAssembly",
   cancelAssembly: "cad.cancelAssembly",
   readAssembly: "cad.readAssembly",
+  readAssemblyThumbnail: "cad.readAssemblyThumbnail",
   readAssemblyModel: "cad.readAssemblyModel",
   subscribeAssembly: "cad.subscribeAssembly",
   subscribeDrive: "cad.subscribeDrive",
@@ -304,8 +305,8 @@ export const CadImportInput = Schema.Struct({
   ...discardFields,
   /**
    * For a part that the user has only clicked in the assembly: what they saw then. Refused with `draft-changed`
-   * unless `draft` is the revision of the open part, null for none, with `draft-has-edits` where there is work, and
-   * with `places-changed` when other parts are placed. Returns once the features are here, and the shape follows.
+   * unless `draft` is the revision of the open part, null for none. Keeps other tabs of the same workspace.
+   * Refused with `draft-has-edits` if work would be lost, or `places-changed` when placement changed. Returns once the features are here, and the shape follows.
    */
   onlyOver: Schema.optionalKey(
     Schema.Struct({
@@ -371,6 +372,8 @@ export const CadOpenAssemblyInput = Schema.Struct({
    * that takes the assembly away again.
    */
   untilShown: Schema.optionalKey(Schema.Boolean),
+  /** A chat can stop its own opening before it learns the saved revision. */
+  openingId: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type CadOpenAssemblyInput = typeof CadOpenAssemblyInput.Type;
 
@@ -400,6 +403,8 @@ export const CadUpdateDraftInput = Schema.Struct({
   ...CadThreadInput.fields,
   revision: NonNegativeInt,
   operations: Schema.Array(CadOperation),
+  /** One document history step, by itself. undo-part takes the selected tab's last edit. */
+  step: Schema.optionalKey(Schema.Literals(["undo", "redo", "undo-part"])),
   /** Every changed value the draft has afterwards. Without it they stay as they are. */
   variableChanges: Schema.optionalKey(Schema.Array(CadVariableChange)),
   /** The same for the names and colors of parts. */
@@ -490,6 +495,8 @@ export const CadApplyInput = Schema.Struct({
   closes: Schema.optionalKey(NonNegativeInt),
   /** The user's click is also the yes to the merge of just this, if the check finds nothing to decide. */
   mergesWhenClean: Schema.optionalKey(Schema.Boolean),
+  /** Continue this interrupted send under its original agreement. Never starts a new send. */
+  resumeSend: Schema.optionalKey(CadBatchId),
   /** The placed parts the user reviewed, to send them too. Any others fail with `places-changed`. */
   placing: Schema.optionalKey(
     Schema.Struct({ on: CadPlacing.fields.on, revision: CadPlacing.fields.revision }),
@@ -768,15 +775,15 @@ const CadSyncAssemblyRpc = Rpc.make(CAD_WS_METHODS.syncAssembly, {
   error,
 });
 
-/**
- * Closes the assembly whose status has this revision, if it has nothing to show yet. The thread then has
- * none. Does nothing to any other one. Never contacts Onshape.
- */
+const CadCancelAssemblyInput = Schema.Union([
+  Schema.Struct({ ...CadThreadInput.fields, revision: CadAssemblyStatus.fields.revision }),
+  Schema.Struct({ ...CadThreadInput.fields, openingId: Schema.NonEmptyString }),
+]);
+export type CadCancelAssemblyInput = typeof CadCancelAssemblyInput.Type;
+
+/** Closes only this opening, and only while there is nothing to show. Never contacts Onshape. */
 const CadCancelAssemblyRpc = Rpc.make(CAD_WS_METHODS.cancelAssembly, {
-  payload: Schema.Struct({
-    ...CadThreadInput.fields,
-    revision: CadAssemblyStatus.fields.revision,
-  }),
+  payload: CadCancelAssemblyInput,
   error: localError,
 });
 
@@ -784,6 +791,13 @@ const CadCancelAssemblyRpc = Rpc.make(CAD_WS_METHODS.cancelAssembly, {
 const CadReadAssemblyRpc = Rpc.make(CAD_WS_METHODS.readAssembly, {
   payload: CadThreadInput,
   success: Schema.Struct({ revision: NonNegativeInt, assembly: CadAssembly }),
+  error: localError,
+});
+
+/** The small tab picture while opening, if Onshape has one. Never sent with progress updates. */
+const CadReadAssemblyThumbnailRpc = Rpc.make(CAD_WS_METHODS.readAssemblyThumbnail, {
+  payload: Schema.Struct({ ...CadThreadInput.fields, revision: NonNegativeInt }),
+  success: Schema.NullOr(Schema.String.check(Schema.isPattern(/^data:image\/(png|jpeg);base64,/))),
   error: localError,
 });
 
@@ -904,6 +918,7 @@ export const CadAssemblyRpcGroup = RpcGroup.make(
   CadSyncAssemblyRpc,
   CadCancelAssemblyRpc,
   CadReadAssemblyRpc,
+  CadReadAssemblyThumbnailRpc,
   CadReadAssemblyModelRpc,
   CadSubscribeAssemblyRpc,
   CadSubscribeDriveRpc,
