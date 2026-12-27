@@ -5178,11 +5178,9 @@ const make = Effect.gen(function* () {
     }
     const version = (id: OnshapeWorkspaceId) =>
       job.onshape.microversion(id).pipe(Effect.orElseSucceed(() => null));
-    if (
-      (yield* version(branchWorkspaceId)) !== shown.microversionId ||
-      (yield* version(job.mainId)) !== batch.checkedAgainst
-    )
-      return null;
+    const branch = yield* version(branchWorkspaceId);
+    if (branch && branch !== shown.microversionId) return "branch-changed" as const;
+    if (!branch || (yield* version(job.mainId)) !== batch.checkedAgainst) return null;
     const tabs = yield* mirror.readDocument({ threadId });
     // The preview already matched the frozen click. Later edits and picks are for the next send.
     if (
@@ -5258,15 +5256,20 @@ const make = Effect.gen(function* () {
     drawing.release = release;
     const resume = Effect.gen(function* () {
       yield* Deferred.await(drawing.finished);
-      if (!isTakenBack(waiting) && (yield* takePreview(threadId, ref, waiting, drawing))) return;
+      const taken = isTakenBack(waiting)
+        ? null
+        : yield* takePreview(threadId, ref, waiting, drawing);
+      if (taken && taken !== "branch-changed") return;
       // The preview was never ours. Retire only proven work. If it failed,
       // apply the frozen click from scratch, never to a half-written workspace.
-      yield* retirePreview(drawing.job).pipe(
-        Effect.catch(() => movePreview(drawing.job, "pending")),
-        logOnly("Could not retire a preview after Send"),
-      );
+      // A lost creation reply needs a grace period. The sweep can wait for it.
+      const retire = drawing.job.saved.creatingBranch
+        ? movePreview(drawing.job, "pending")
+        : retirePreview(drawing.job).pipe(Effect.catch(() => movePreview(drawing.job, "pending")));
+      yield* retire.pipe(logOnly("Could not retire a preview after Send"));
       if (isTakenBack(waiting))
         return yield* job.setState({ _tag: "discarded", mayBeInMain: false });
+      if (taken === "branch-changed") return yield* stopped("branch-changed");
       const { state } = drawing.job.saved.batch;
       if (
         state._tag === "failed" &&
@@ -5499,7 +5502,8 @@ const make = Effect.gen(function* () {
           source.documentId,
           takePreview(threadId, ref, next),
         );
-        if (Option.isSome(taken) && taken.value) return taken.value;
+        if (Option.isSome(taken) && taken.value && taken.value !== "branch-changed")
+          return taken.value;
       }
       return yield* startApply(jobFor(threadId, ref, next), next);
     });

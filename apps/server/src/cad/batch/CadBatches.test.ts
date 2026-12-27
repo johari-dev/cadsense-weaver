@@ -16577,9 +16577,13 @@ for (const during of ["unchanged", "branch changed"] as const) {
       if (during === "branch changed") onshape.editElsewhere(branch.id);
       yield* Deferred.succeed(release, undefined);
       const shown = yield* Fiber.join(result);
-      if (shown._tag !== "ready") return assert.fail(shown._tag);
-      assert.strictEqual(sent.batchId, shown.batchId);
-      const { state } = yield* world.rested;
+      const { state, checkedModelId } = yield* world.rested;
+      if (during === "branch changed") assert.strictEqual(shown._tag, "unavailable");
+      else {
+        if (shown._tag !== "ready") return assert.fail(shown._tag);
+        assert.strictEqual(sent.batchId, shown.batchId);
+        assert.strictEqual(checkedModelId, shown.modelId);
+      }
       assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
       assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
       assert.lengthOf(onshape.calls.filter(isMerge), during === "unchanged" ? 1 : 0);
