@@ -171,7 +171,9 @@ export function PartSizes(props: {
         return result._tag === "Success" ? result.value : null;
       }}
       // Also before the batch is known here, such as right after a change of chats.
-      readOnly={props.isMerging || (own !== null && locksDraft(own, draft))}
+      readOnly={
+        !!draft.documentHistory && (props.isMerging || (own !== null && locksDraft(own, draft)))
+      }
       toolbar={false}
       isBlank={false}
       card={props.card}

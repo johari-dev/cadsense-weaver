@@ -523,6 +523,8 @@ export const CadApplyInput = Schema.Struct({
   mergesWhenClean: Schema.optionalKey(Schema.Boolean),
   /** Continue this interrupted send under its original agreement. Never starts a new send. */
   resumeSend: Schema.optionalKey(CadBatchId),
+  /** Save this click for after this specific send has merged and refreshed the draft. */
+  queueAfter: Schema.optionalKey(CadBatchId),
   /** The placed parts the user reviewed, to send them too. Any others fail with `places-changed`. */
   placing: Schema.optionalKey(
     Schema.Struct({ on: CadPlacing.fields.on, revision: CadPlacing.fields.revision }),

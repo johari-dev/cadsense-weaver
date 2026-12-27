@@ -587,6 +587,10 @@ export const CadBatch = Schema.Struct({
    * reason. Never saved, so that nothing seems to go on after a restart.
    */
   finishing: Schema.optionalKey(Schema.Literals(["checking", "updating"])),
+  /** Only in memory, and only until the first send finishes or needs a decision. */
+  queuedRevision: Schema.optionalKey(NonNegativeInt),
+  /** The original send still takes another click while reading main back. */
+  canQueue: Schema.optionalKey(Schema.Literal(true)),
   /** After a merge, while the server still has the shape of the temporary branch to look at. */
   hasBranchShape: Schema.optionalKey(Schema.Literal(true)),
   /** It goes on to the merge without the shape of the temporary branch, so there is none to look at. */
