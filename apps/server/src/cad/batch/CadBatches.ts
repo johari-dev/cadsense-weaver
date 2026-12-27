@@ -3024,6 +3024,8 @@ const make = Effect.gen(function* () {
     if (
       !current.manifest ||
       !isFrom(sent, current.manifest.source) ||
+      current.manifest.accountId !== sent.accountId ||
+      current.manifest.apiVersion !== sent.apiVersion ||
       current.workingFilesProblem ||
       current.revision !== plan.draftRevision
     )
@@ -3072,37 +3074,19 @@ const make = Effect.gen(function* () {
       job.saved.batch.checkedAgainst === job.saved.batch.plan.source.microversionId;
     const parts =
       pending?.parts ?? (yield* Effect.cached(readParts(job, microversionId, SHAPE_TIMEOUT)));
-    const forPanel =
-      pending?.faces ??
-      (visible
-        ? yield* Effect.forkIn(
-            saveShape(job, branchId, microversionId, [], parts, false, true).pipe(
-              Effect.tap((model) =>
-                model
-                  ? showDrawing(job, microversionId, model.modelId).pipe(
-                      logOnly("Could not show the sent drawing"),
-                    )
-                  : Effect.void,
-              ),
-            ),
-            scope,
-          )
-        : null);
-    // Both reads trigger the same rebuild. Ask for the faces immediately, pinned to our write.
-    const faces =
-      drawing && !sibling
-        ? yield* Effect.forkChild(
-            saveShape(job, branchId, microversionId, [], parts).pipe(
-              Effect.tap((model) =>
-                model
-                  ? showDrawing(job, microversionId, model.modelId).pipe(
-                      logOnly("Could not show the preview"),
-                    )
-                  : Effect.void,
-              ),
-            ),
-          )
-        : null;
+    // Both reads trigger the same rebuild. Keep the preview under the document
+    // lock. An independent Send can merge before its display-only download ends.
+    const draw = saveShape(job, branchId, microversionId, [], parts, false, true).pipe(
+      Effect.tap((model) =>
+        model
+          ? showDrawing(job, microversionId, model.modelId).pipe(
+              logOnly("Could not show the drawing"),
+            )
+          : Effect.void,
+      ),
+    );
+    const forPanel = pending?.faces ?? (visible ? yield* Effect.forkIn(draw, scope) : null);
+    const faces = drawing && !sibling ? yield* Effect.forkChild(draw) : null;
     // Beside the features, which can take a minute. Nobody looks at it before they are judged.
     const askedUsers =
       sibling || drawing ? null : yield* Effect.forkChild(findUsers(job, branchId, microversionId));
@@ -3956,7 +3940,10 @@ const make = Effect.gen(function* () {
     {
       onlyUnchanged,
       preview,
-    }: { readonly onlyUnchanged: boolean; readonly preview?: SavedBatch["picture"] },
+    }: {
+      readonly onlyUnchanged: boolean;
+      readonly preview?: { readonly microversionId: OnshapeMicroversionId };
+    },
   ) {
     for (const { workspaceId, microversionId, isProven } of branchesOf(job.saved)) {
       if (onlyUnchanged) {
@@ -5420,9 +5407,10 @@ const make = Effect.gen(function* () {
               Effect.catch((error) =>
                 Effect.gen(function* () {
                   if (!drawing || !isTakenBack(next)) return yield* error;
-                  yield* removeBranches(owned, { onlyUnchanged: true, preview: picture }).pipe(
-                    rejected("discard"),
-                  );
+                  yield* removeBranches(owned, {
+                    onlyUnchanged: true,
+                    preview: { microversionId: versionShown },
+                  }).pipe(rejected("discard"));
                   if (branchesOf(owned.saved).length) return yield* error;
                   yield* dropModel(owned);
                   yield* owned.setState({ _tag: "discarded", mayBeInMain: false });
@@ -5465,8 +5453,8 @@ const make = Effect.gen(function* () {
     // Claim synchronously, before the preview can leave the document lock.
     const release = Deferred.makeUnsafe<boolean>();
     drawing.release = release;
-    yield* Deferred.succeed(drawing.joining, undefined);
     const resume = Effect.gen(function* () {
+      yield* Deferred.succeed(drawing.joining, undefined);
       // On an initial save failure the lock is gone. The file may already
       // belong to another preview. Neither take it nor retire it.
       if (!(yield* Deferred.await(drawing.finished))) {

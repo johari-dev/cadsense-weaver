@@ -393,7 +393,11 @@ export function CadRobot(props: {
               if (keeping && heldId) setPrevious({ ...keeping, retired: true });
             }}
             pendingShape={
-              phase === "live" && (current?.exact || complete || onMain) ? null : pending
+              phase === "live" &&
+              picture?._tag !== "failed" &&
+              (current?.exact || complete || onMain)
+                ? null
+                : pending
             }
             isDraft={!!shown}
             assembly={assembly}
