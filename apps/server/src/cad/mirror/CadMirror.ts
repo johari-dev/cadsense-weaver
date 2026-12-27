@@ -78,7 +78,7 @@ import * as CadRequests from "./CadRequests.ts";
 import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
-import { afterSend, type Sent } from "./afterSend.ts";
+import { afterSend, matchesSend, type Sent, sentForTab } from "./afterSend.ts";
 import { type AlreadyAdded, rebaseExternal } from "./rebaseExternal.ts";
 import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
 
@@ -1227,6 +1227,106 @@ const make = Effect.gen(function* () {
     }).pipe((run) => whileSyncing(threadId, run));
   });
 
+  /** A switch or edit after the click changes which tab owns the working files. Read every
+   * retained tab at the verified merge, then stage the still-current document under the copy lock. */
+  const refreshDocument = Effect.fn("CadMirror.refreshDocument")(function* (
+    threadId: ThreadId,
+    sent: Sent,
+    expected: OnshapeMicroversionId,
+  ) {
+    const openTabs = Effect.fnUntraced(function* () {
+      const copy = yield* openSynced(threadId);
+      const tabs = [copy, ...(copy.document?.others ?? [])];
+      const drafts = tabs.map(draftOf);
+      if (
+        !copy.document ||
+        copy.problem !== null ||
+        copy.hasRefusedEdits ||
+        copy.revision <= sent.plan.draftRevision ||
+        !matchesSend(sent, [sent, ...(sent.siblings ?? [])], drafts)
+      )
+        return yield* refuse("draft-changed");
+      const parts = yield* Effect.forEach(tabs, (before, index) => {
+        const click = sentForTab(sent, drafts[index]!);
+        return click ? Effect.succeed({ before, click }) : Effect.fail(refuse("draft-changed"));
+      });
+      return { copy, parts };
+    });
+    const { parts } = yield* copyLock.withLock(threadId, openTabs());
+    const current = yield* PartStudioReads.make(bridge, sent.plan.source, sent.accountId)
+      .microversion;
+    yield* requireMain(current, expected);
+    const answers = yield* Effect.forEach(
+      parts,
+      ({ before, click }) => {
+        const { microversionId: _, ...studio } = click.plan.source;
+        return readMain(studio, sent.accountId, current, {
+          expected,
+          neededTables: before.variableStudios.map((table) => table.elementId),
+          asksForUsers: false,
+        });
+      },
+      { concurrency: 2 },
+    );
+    const syncedAt = DateTime.formatIso(yield* DateTime.now);
+    yield* Effect.gen(function* () {
+      const { copy, parts: latest } = yield* openTabs();
+      const tabs = yield* Effect.forEach(
+        latest,
+        Effect.fnUntraced(function* ({ before, click }) {
+          const answer = answers.find(
+            (one) => one.manifest.source.elementId === click.plan.source.elementId,
+          );
+          if (!answer) return yield* refuse("draft-changed");
+          const { features, manifest, variableTables, variableStudios, tablesRead } = answer;
+          const baseFeatures = withIdsFrom(before.baseFeatures, features);
+          const move = afterSend(click, before, {
+            baseFeatures,
+            variableStudios,
+            source: manifest.source,
+          });
+          const edits = yield* move(before);
+          const unseen = joinReferences([
+            before.manifest?.unseenReferences,
+            referencesWithoutIds(before.baseFeatures),
+          ]);
+          return {
+            before,
+            next: {
+              ...edits,
+              baseFeatures,
+              variableTables,
+              variableStudios,
+              tablesRead,
+              faceMakersKnown: false,
+              manifest: { ...manifest, ...noted(unseen), syncedAt },
+            },
+            move: (old: Parameters<typeof move>[0]) => move(old, "history"),
+          };
+        }),
+      );
+      const { manifest, baseFeatures } = tabs[0]!.next;
+      const reads = PartStudioReads.make(bridge, manifest.source, sent.accountId);
+      const drop = models.dropSynced({
+        threadId,
+        base: manifest.source,
+        partsWithoutShape: null,
+        isSamePart: true,
+      });
+      const revisionAt = yield* copies.saveSentDocument(
+        threadId,
+        copy,
+        sent.plan.draftRevision,
+        drop,
+        tabs,
+      );
+      sent.onRebased?.(revisionAt);
+      yield* leaveShape(threadId);
+      yield* readShapeLater(threadId, reads, manifest.source, baseFeatures);
+      yield* readSketchText(threadId, reads, manifest.source, baseFeatures);
+    }).pipe(Effect.uninterruptible, (work) => copyLock.withLock(threadId, work));
+  });
+
   const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
     const { threadId, discardRevision, leavesWork, keep, sent } = input;
     if (
@@ -1294,7 +1394,17 @@ const make = Effect.gen(function* () {
           { author: "user", history: "start over", discardDocument: true },
         );
       }).pipe((finish) => copyLock.withLock(threadId, finish));
-    }).pipe((run) => whileSyncing(threadId, run));
+    }).pipe(
+      Effect.catchIf(
+        (error) =>
+          error._tag === "CadRequestError" &&
+          error.reason === "draft-changed" &&
+          !!sent &&
+          !!expectedMicroversionId,
+        () => refreshDocument(threadId, sent!, expectedMicroversionId!),
+      ),
+      (run) => whileSyncing(threadId, run),
+    );
   });
 
   const noteMerge: CadMirror["Service"]["noteMerge"] = Effect.fn("CadMirror.noteMerge")(
@@ -1436,7 +1546,7 @@ const make = Effect.gen(function* () {
       const { history } = yield* copyLock.withLock(threadId, openExisting(threadId));
       const kept = new Set<number | null>(history.map(({ revision }) => revision));
       // Undo and redo end where the history does.
-      return history.map(({ requests: _own, fileId: _file, ...version }) => ({
+      return history.map(({ requests: _own, fileId: _file, documentStep: _step, ...version }) => ({
         ...version,
         undoTo: kept.has(version.undoTo) ? version.undoTo : null,
         redoTo: kept.has(version.redoTo) ? version.redoTo : null,

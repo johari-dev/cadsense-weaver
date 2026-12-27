@@ -1850,13 +1850,21 @@ function NextSend({
   unreadableEdits,
 }: BatchCardProps) {
   const gt = useGT();
+  const here = draft?.manifest?.source;
+  const sameDocument =
+    here &&
+    here.documentId === batch.plan.source.documentId &&
+    here.workspaceId === batch.plan.source.workspaceId &&
+    !(batch.state._tag === "merged" && here.microversionId === batch.state.microversionId) &&
+    draft?.documentHistory;
+  const isHere = isCopyBehind(batch, draft) || sameDocument;
   if (batch.queuedRevision !== undefined)
     return (
       <>
         <p role="status">
           <T>Next send queued</T>
         </p>
-        {draft && draft.revision > batch.queuedRevision && isCopyBehind(batch, draft) ? (
+        {draft && draft.revision > batch.queuedRevision && isHere ? (
           <p>
             <T>Newer edits stay in the draft.</T>
           </p>
@@ -1867,8 +1875,7 @@ function NextSend({
     !batch.agreed ||
     (!isUnderWay(batch) && !batch.canQueue) ||
     !draft ||
-    draft.documentHistory ||
-    !isCopyBehind(batch, draft) ||
+    !isHere ||
     draft.revision <= batch.plan.draftRevision
   )
     return null;

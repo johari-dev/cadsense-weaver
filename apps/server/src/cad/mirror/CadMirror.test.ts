@@ -1815,7 +1815,12 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
   // a sent add, forget an undo back to the old value, or carry another draft onto main.
   // A broken working file and a moved main must still stop it, even after a lost reply.
   describe("edits after Send", () => {
-    const refresh = (world: Effect.Success<typeof makeWorld>, click: CadDraft, featureIds = {}) => {
+    const refresh = (
+      world: Effect.Success<typeof makeWorld>,
+      click: CadDraft,
+      featureIds = {},
+      others: CadDraft[] = [],
+    ) => {
       const { source, accountId, apiVersion } = click.manifest!;
       return world.mirror.sync({
         threadId,
@@ -1829,6 +1834,17 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
             variableChanges: click.variableChanges,
             partLooks: click.partLooks ?? [],
           },
+          siblings: others.map((tab) => ({
+            plan: {
+              source: tab.manifest!.source,
+              draftRevision: click.revision,
+              operations: tab.operations,
+              partLooks: tab.partLooks ?? [],
+            },
+            featureIds: {},
+            workingFeatures: tab.workingFeatures,
+            historySince: tab.placementSince ?? tab.historySince,
+          })),
           workingFeatures: click.workingFeatures,
           historySince: click.placementSince ?? click.historySince,
           featureIds,
@@ -1837,6 +1853,116 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         },
       });
     };
+
+    // Leaving the clean tab that started a send must not strand a sent sibling.
+    // Undoing a post-click change must keep redo, including when the step changed
+    // both a shared row and a feature on a different tab from the selected one.
+    it.effect.each(["leave clean", "undo", "undo both", "undo and redo sent"])(
+      "retains document steps: %s",
+      (mode) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          const pick = (url: string, revision: number) =>
+            world.mirror.importPartStudio(
+              { threadId, url },
+              { revision, during: (work) => work, picked: true },
+            );
+          const sentFeature = renamed(sketch, "Sent");
+          const left = yield* world.update(yield* world.import(), update(sentFeature));
+          const second = yield* pick(URL.replace(ELEMENT, OTHER_TAB), left.revision);
+          const [click, sibling] = yield* world.mirror.readDocument({ threadId });
+          const combined = mode === "undo both";
+          let at = second;
+          if (combined || mode === "leave clean") at = yield* pick(URL, at);
+          const step = (revision: number, step: "undo" | "redo") =>
+            world.mirror.updateDraft({ threadId, revision, operations: [], step }, "user");
+          if (mode === "undo and redo sent") {
+            const undone = yield* step(at, "undo");
+            yield* step(undone.revision, "redo");
+          } else if (mode !== "leave clean") {
+            const changed = yield* world.mirror.updateDraft(
+              {
+                threadId,
+                revision: at,
+                operations: [update(renamed(fillet, "Later"))],
+                ...(combined && { variableChanges: [change("width", "70 mm")] }),
+              },
+              "user",
+            );
+            at = combined
+              ? yield* pick(URL.replace(ELEMENT, OTHER_TAB), changed.revision)
+              : changed.revision;
+            yield* step(at, "undo");
+          }
+          world.onshape.edit(base.with(1, sentFeature));
+          yield* refresh(world, click!, {}, [sibling!]);
+          const now = yield* world.draft;
+          expect(now.manifest?.source.microversionId).toBe(world.onshape.microversion);
+          expect(now.documentHistory?.undo).toBeFalsy();
+          if (mode === "leave clean" || mode === "undo and redo sent") return;
+          expect(now.documentHistory?.redo).toBe(true);
+          yield* step(now.revision, "redo");
+          const all = yield* world.mirror.readDocument({ threadId });
+          expect(all[combined ? 1 : 0]!.workingFeatures[3]!.name).toBe("Later");
+          if (combined)
+            for (const tab of all) expect(tab.variableChanges).toEqual([change("width", "70 mm")]);
+        }),
+    );
+
+    // The selected tab can change before the reply. A rejected hidden tab must leave the
+    // whole document untouched. Undo must stop at the click and never replay sent rows.
+    it.effect.each([false, true])(
+      "updates both tabs after switching, hidden read fails %s",
+      (fail) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          const pick = (url: string, revision: number) =>
+            world.mirror.importPartStudio(
+              { threadId, url },
+              { revision, during: (replace) => replace, picked: true },
+            );
+          const right = URL.replace(ELEMENT, OTHER_TAB);
+          const first = yield* world.setValues(yield* world.import(), change("width", "50 mm"));
+          const second = yield* pick(right, first.revision);
+          const click = yield* world.draft;
+          const later = yield* world.update(second, update(renamed(fillet, "Right")));
+          const back = yield* pick(URL, later.revision);
+          const edited = yield* world.update(back, update(renamed(sketch, "Left")));
+          yield* world.setValues(edited.revision, change("width", "60 mm"));
+          const before = yield* world.mirror.readDocument({ threadId });
+          world.onshape.editTable([row("width", "50 mm"), row("height", "30 mm"), SIZES[2]!]);
+          if (fail) {
+            world.onshape.status = (path) =>
+              path.endsWith(`/e/${OTHER_TAB}/features`) ? 500 : 200;
+            yield* Effect.flip(refresh(world, click));
+            expect(yield* world.mirror.readDocument({ threadId })).toEqual(before);
+            return;
+          }
+          yield* refresh(world, click);
+          const again = yield* world.restart;
+          const check = (left: string, rightName: string, width: string | null) =>
+            Effect.gen(function* () {
+              const all = yield* again.readDocument({ threadId });
+              expect(all.map((t) => t.manifest?.source.elementId)).toEqual([ELEMENT, OTHER_TAB]);
+              for (const tab of all) {
+                expect(tab.manifest?.source.microversionId).toBe(world.onshape.microversion);
+                expect(tab.variableChanges).toEqual(width ? [change("width", width)] : []);
+              }
+              expect(all[0]!.workingFeatures[1]!.name).toBe(left);
+              expect(all[1]!.workingFeatures[3]!.name).toBe(rightName);
+              return all[0]!.revision;
+            });
+          const undo = (revision: number) =>
+            again.updateDraft({ threadId, revision, operations: [], step: "undo" }, "user");
+          yield* undo(yield* check("Left", "Right", "60 mm"));
+          yield* undo(yield* check("Left", "Right", null));
+          yield* undo(yield* check(sketch.name, "Right", null));
+          yield* check(sketch.name, fillet.name, null);
+          expect((yield* again.readDraft({ threadId })).documentHistory?.undo).toBe(false);
+        }),
+    );
 
     it.effect.each(["62 mm", "40 mm"])("keeps a later shared width of %s after restart", (width) =>
       Effect.gen(function* () {

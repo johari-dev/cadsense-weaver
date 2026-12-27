@@ -95,7 +95,7 @@ import {
 import { CanHold } from "../enabled.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
-import { isAsAnswered, isJsonObject } from "./sameFeatureJson.ts";
+import { isAsAnswered, isEdited, isJsonObject } from "./sameFeatureJson.ts";
 import {
   findValueConflicts,
   hasAllExpressions,
@@ -140,7 +140,7 @@ import {
   showsReferences,
   toSend,
 } from "./featureDiff.ts";
-import { afterSend, type Sent } from "../mirror/afterSend.ts";
+import { afterSend, matchesSend, type Sent, sentForTab } from "../mirror/afterSend.ts";
 import { whyAsk } from "./whyAsk.ts";
 import { listParts } from "../readGeometry.ts";
 
@@ -473,7 +473,8 @@ const SavedBatch = Schema.Struct({
   ),
 });
 // A queued click is deliberately absent from the on-disk schema. It cannot survive a restart.
-type SavedBatch = typeof SavedBatch.Type & { readonly queued?: CadDraft };
+type Queued = { readonly selected: CadDraft; readonly others: readonly CadDraft[] };
+type SavedBatch = typeof SavedBatch.Type & { readonly queued?: Queued };
 
 const partOf = (saved: SavedBatch): Tab => ({
   ...Struct.pick(saved, tabFields),
@@ -927,7 +928,7 @@ const published = ({
     : plan.operations;
   return {
     ...rest,
-    ...(queued && { queuedRevision: queued.revision }),
+    ...(queued && { queuedRevision: queued.selected.revision }),
     ...(mayBeInMain === true && !hasLanded(state) ? { mayBeInMain } : {}),
     plan: { ...plan, operations },
     checkedBranch: checked?.microversionId ?? null,
@@ -3822,6 +3823,16 @@ const make = Effect.gen(function* () {
           ? undefined
           : {
               plan,
+              ...(job.saved.siblings && {
+                siblings: job.saved.siblings.map(
+                  ({ plan, workingFeatures, featureIds, historySince }) => ({
+                    plan,
+                    workingFeatures,
+                    featureIds,
+                    historySince: historySince ?? -1,
+                  }),
+                ),
+              }),
               featureIds: job.saved.batch.featureIds,
               workingFeatures: job.saved.workingFeatures,
               historySince: job.saved.historySince,
@@ -3855,24 +3866,58 @@ const make = Effect.gen(function* () {
         takingNext.delete(input.batchId);
         const { queued } = (yield* jobOf(input)).saved;
         if (queued && sent && revisionAt) {
-          const main = yield* mirror.readDraft({ threadId });
-          const { manifest } = main;
-          if (
-            !manifest ||
-            !sameJson(manifest.source, source) ||
-            manifest.accountId !== sent.accountId ||
-            manifest.apiVersion !== sent.apiVersion ||
-            main.workingFilesProblem !== null ||
-            (main.placementSince ?? main.historySince) !== sent.historySince
-          )
-            return yield* requestError("draft-changed");
-          const move = afterSend(sent, queued, { ...main, source });
-          const edits = yield* move(queued);
-          const revision = revisionAt(queued.revision);
-          yield* applyNow(
-            { threadId, revision, mergesWhenClean: true },
-            { ...main, ...edits, partLooks: edits.partLooks ?? [], revision },
+          const revision = revisionAt(queued.selected.revision);
+          const mains = yield* mirror.readDocument({ threadId });
+          const frozen = [queued.selected, ...queued.others];
+          const mainOf = (tab: CadDraft) =>
+            mains.find(
+              (one) =>
+                one.manifest?.source.elementId === tab.manifest?.source.elementId &&
+                (one.placementSince ?? one.historySince) ===
+                  (tab.placementSince ?? tab.historySince),
+            );
+          // Only an untouched tab can disappear on a switch. Every shared undo still
+          // needs a surviving tab from the click that can carry it onto main.
+          const retained = frozen.filter(mainOf);
+          const tables = new Set(
+            retained.flatMap((tab) => tab.variableStudios.map((t) => t.elementId)),
           );
+          if (sent.plan.variableChanges?.some((row) => !tables.has(row.elementId)))
+            return yield* requestError("draft-changed");
+          for (const tab of frozen) {
+            if (retained.includes(tab)) continue;
+            const click = sentForTab(sent, tab);
+            if (
+              !click ||
+              click.plan.operations.length ||
+              click.plan.partLooks?.length ||
+              tab.variableChanges.length ||
+              tab.partLooks?.length ||
+              isEdited(tab.baseFeatures, tab.workingFeatures)
+            )
+              return yield* requestError("draft-changed");
+          }
+          const rebase = Effect.fnUntraced(function* (tab: CadDraft) {
+            const click = sentForTab(sent, tab);
+            const main = mainOf(tab);
+            const manifest = main?.manifest;
+            if (
+              !click ||
+              !main ||
+              !manifest ||
+              !sameJson(manifest.source, { ...click.plan.source, microversionId }) ||
+              manifest.accountId !== sent.accountId ||
+              manifest.apiVersion !== sent.apiVersion ||
+              main.workingFilesProblem !== null ||
+              (main.placementSince ?? main.historySince) !== click.historySince
+            )
+              return yield* requestError("draft-changed");
+            const edits = yield* afterSend(click, tab, { ...main, source: manifest.source })(tab);
+            return { ...main, ...edits, partLooks: edits.partLooks ?? [], revision };
+          });
+          const [selected, ...others] = yield* Effect.forEach(retained, rebase);
+          if (!selected) return;
+          yield* applyNow({ threadId, revision, mergesWhenClean: true }, { selected, others });
         }
       }
     },
@@ -4422,10 +4467,13 @@ const make = Effect.gen(function* () {
   const documentSnapshot = Effect.fn("CadBatches.documentSnapshot")(function* (
     threadId: ThreadId,
     selected: CadDraft & { readonly manifest: CadManifest },
+    frozen?: readonly CadDraft[],
   ) {
     const first = yield* snapshot(selected);
-    if (!selected.documentHistory) return first;
-    const [current, ...others] = yield* mirror.readDocument({ threadId });
+    if (!selected.documentHistory && !frozen?.length) return first;
+    const [current, ...others] = frozen
+      ? [selected, ...frozen]
+      : yield* mirror.readDocument({ threadId });
     if (current?.revision !== selected.revision) return yield* requestError("draft-changed");
     const tabs: Tab[] = [];
     const summary: NonNullable<CadDraft["otherParts"]>[number][] = [];
@@ -4916,16 +4964,11 @@ const make = Effect.gen(function* () {
       (yield* version(job.mainId)) !== batch.checkedAgainst
     )
       return null;
-    const draft = yield* mirror.readDraft({ threadId });
-    // The preview already matched the frozen click. A later edit is for the next send.
+    const tabs = yield* mirror.readDocument({ threadId });
+    // The preview already matched the frozen click. Later edits and picks are for the next send.
     if (
-      !draft.manifest ||
-      !isFrom(next, draft.manifest.source) ||
-      draft.manifest.accountId !== next.accountId ||
-      draft.manifest.apiVersion !== next.apiVersion ||
-      (draft.placementSince ?? draft.historySince) !== next.historySince ||
-      draft.revision < plan.draftRevision ||
-      draft.workingFilesProblem !== null
+      !matchesSend(next, [partOf(next), ...(next.siblings ?? [])], tabs) ||
+      tabs.some((tab) => tab.revision < plan.draftRevision || tab.workingFilesProblem !== null)
     )
       return yield* requestError("draft-changed");
     if (!(yield* models.keepPreview({ threadId, batchId, modelId: checked.modelId }))) return null;
@@ -4955,15 +4998,17 @@ const make = Effect.gen(function* () {
     )
       return yield* requestError("batch-changed");
     const ref = yield* open(threadId);
-    const draft = yield* mirror.readDraft({ threadId });
-    if (draft.documentHistory || draft.revision !== revision)
-      return yield* requestError("draft-changed");
+    const [selected, ...others] = yield* mirror.readDocument({ threadId });
+    if (!selected || selected.revision !== revision) return yield* requestError("draft-changed");
+    const tabs = [selected, ...others];
     if (
-      draft.workingFilesProblem !== null ||
-      misleadingProblem(draft.baseFeatures, draft.workingFeatures) !== null
+      tabs.some(
+        (tab) =>
+          tab.workingFilesProblem !== null ||
+          misleadingProblem(tab.baseFeatures, tab.workingFeatures) !== null,
+      )
     )
       return yield* requestError("invalid-edit");
-    const { manifest } = draft;
     // No actions lock here. It can be held while Onshape checks or refreshes the first send.
     return yield* SubscriptionRef.modify(
       ref,
@@ -4972,35 +5017,33 @@ const make = Effect.gen(function* () {
           return [Effect.fail(requestError("batch-changed")), saved];
         if (saved.queued) return [Effect.fail(requestError("batch-in-progress")), saved];
         if (
-          !manifest ||
-          !isFrom(saved, manifest.source) ||
-          saved.accountId !== manifest.accountId ||
-          saved.apiVersion !== manifest.apiVersion ||
           revision <= saved.batch.plan.draftRevision ||
-          saved.historySince !== (draft.placementSince ?? draft.historySince)
+          !matchesSend(saved, [partOf(saved), ...(saved.siblings ?? [])], tabs)
         )
           return [Effect.fail(requestError("draft-changed")), saved];
-        const next = { ...saved, queued: draft };
+        const next = { ...saved, queued: { selected, others } };
         return [Effect.succeed(published(next)), next];
       },
     ).pipe(Effect.flatten);
   });
 
   /** Already under actions. A follow-up uses the frozen click on the new base, never the live tips. */
-  const applyNow: (input: CadApplyInput, frozen?: CadDraft) => Effect.Effect<CadBatch, CadError> =
+  const applyNow: (input: CadApplyInput, frozen?: Queued) => Effect.Effect<CadBatch, CadError> =
     Effect.fn("CadBatches.apply")(function* (
       { threadId, revision, placing, closes, mergesWhenClean, resumeSend }: CadApplyInput,
-      frozen?: CadDraft,
+      frozen?: Queued,
     ) {
       const ref = yield* open(threadId);
       if (resumeSend !== undefined && (revision === undefined || mergesWhenClean))
         return yield* requestError("batch-changed");
       if (revision === undefined && placing === undefined)
         return yield* requestError("nothing-to-apply");
-      const draft =
-        revision === undefined && placing !== undefined
-          ? yield* openForPlaces(threadId, ref, placing, closes)
-          : (frozen ?? (yield* mirror.readDraft({ threadId })));
+      const [draft, ...others] = frozen
+        ? [frozen.selected, ...frozen.others]
+        : revision === undefined && placing !== undefined
+          ? [yield* openForPlaces(threadId, ref, placing, closes)]
+          : yield* mirror.readDocument({ threadId });
+      if (!draft) return yield* requestError("no-local-copy");
       if (revision !== undefined && draft.revision !== revision)
         return yield* requestError("draft-changed");
       // The draft leaves out edits the user made to its files, so it is not what they expect to send.
@@ -5084,7 +5127,10 @@ const make = Effect.gen(function* () {
 
       if (draft.baseFeatures.length === 0) yield* requireWithCopies(threadId, source);
       const now = yield* asThisAppReadsIt(threadId, { ...draft, manifest });
-      const part = withEarlierTabs(yield* documentSnapshot(threadId, now), previous);
+      const part = withEarlierTabs(
+        yield* documentSnapshot(threadId, now, revision === now.revision ? others : undefined),
+        previous,
+      );
       const { operations, variableChanges = [], partLooks = [] } = part.batch.plan;
       if (previous !== null) yield* noteNewIds(threadId, previous);
       const taken =

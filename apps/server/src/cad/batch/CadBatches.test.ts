@@ -65,7 +65,7 @@ import { rigidPlace } from "../assembly/rigidPlace.ts";
 import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
-import { afterSend } from "../mirror/afterSend.ts";
+import { afterSend, sentForTab } from "../mirror/afterSend.ts";
 import { rebaseExternal } from "../mirror/rebaseExternal.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
@@ -354,6 +354,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const clicks = { merge: 0, discard: 0 };
   let draft: CadDraft;
   let sibling: CadDraft | undefined;
+  let clean: CadDraft | undefined;
   /** Another document of the same user, empty. */
   const elsewhere = makeFakeOnshape([]);
   const places = {
@@ -526,9 +527,28 @@ const startWorld = Effect.fn("startWorld")(function* (
       if (sent && keepLater && discardRevision < draft.revision) {
         const old = draft;
         importMain(old.revision + 2);
-        const move = afterSend(sent, old, { ...draft, source: draft.manifest!.source });
+        const move = afterSend(sentForTab(sent, old)!, old, {
+          ...draft,
+          source: draft.manifest!.source,
+        });
         const later = yield* move(old);
         draft = { ...draft, ...later, placementSince: old.placementSince ?? old.historySince };
+        if (sibling?.manifest) {
+          const source = {
+            ...sibling.manifest.source,
+            microversionId: draft.manifest!.source.microversionId,
+          };
+          const baseFeatures = onshape.main().tabs[source.elementId]!.features;
+          const tab = sentForTab(sent, sibling)!;
+          const edits = yield* afterSend(tab, sibling, { ...draft, baseFeatures, source })(sibling);
+          sibling = {
+            ...sibling,
+            ...edits,
+            baseFeatures,
+            manifest: { ...sibling.manifest, source },
+          };
+          draft = { ...draft, documentHistory: old.documentHistory! };
+        }
         sent.onRebased?.((before) => (before === old.revision ? draft.revision : old.revision + 1));
         return;
       }
@@ -754,13 +774,21 @@ const startWorld = Effect.fn("startWorld")(function* (
         requests: () => Stream.empty,
         wentBackTo: () => Effect.succeed(null),
         readDocument: () =>
-          Effect.sync(() =>
-            sibling ? [draft, { ...sibling, revision: draft.revision }] : [draft],
+          Effect.suspend(() =>
+            isPartOpen
+              ? Effect.succeed(
+                  clean
+                    ? [clean, draft]
+                    : sibling
+                      ? [draft, { ...sibling, revision: draft.revision }]
+                      : [draft],
+                )
+              : Effect.fail(new CadRequestError({ reason: "no-local-copy" })),
           ),
         readDraft: () =>
           Effect.suspend(() =>
             isPartOpen
-              ? Effect.succeed(draft)
+              ? Effect.succeed(clean ?? draft)
               : Effect.fail(new CadRequestError({ reason: "no-local-copy" })),
           ),
         noteMerge: ({ draftRevision }) => Effect.sync(() => void merges.add(draftRevision)),
@@ -959,6 +987,31 @@ const startWorld = Effect.fn("startWorld")(function* (
     syncKeeping: Effect.suspend(() =>
       batches().sync({ threadId, keep: { revision: draft.revision } }),
     ),
+    changeOther: (change: Change) => {
+      draft = { ...draft, revision: draft.revision + 1 };
+      sibling = { ...sibling!, workingFeatures: change(sibling!.workingFeatures) };
+    },
+    otherDraft: () => sibling!,
+    selectClean: (tab?: string) => {
+      draft = {
+        ...draft,
+        revision: draft.revision + 1,
+        documentHistory: { undo: true, redo: false, undoPart: true },
+      };
+      clean = undefined;
+      if (!tab) return;
+      onshape.addEditable(tab);
+      const manifest = draft.manifest!;
+      clean = {
+        ...draft,
+        manifest: {
+          ...manifest,
+          source: { ...manifest.source, elementId: OnshapeElementId.make(tab) },
+        },
+        workingFeatures: draft.baseFeatures,
+        historySince: draft.revision,
+      };
+    },
     editOther: (tab: string, change: Change) => {
       onshape.addEditable(tab);
       const manifest = draft.manifest!;
@@ -1032,6 +1085,9 @@ const startWorld = Effect.fn("startWorld")(function* (
       const elementId = OnshapeElementId.make(tab);
       const variableChanges = [...draft.variableChanges, { elementId, name, expression }];
       draft = { ...draft, variableChanges, revision: draft.revision + 1 };
+    },
+    undoVariable: () => {
+      draft = { ...draft, variableChanges: [], revision: draft.revision + 1 };
     },
     /** Someone saves a working file that is no valid edit. The next read sets it aside and says so. */
     breakWorkingFile: () => {
@@ -5765,6 +5821,30 @@ scenario("Preview: the branch changes after Send takes it over but before Merge"
     });
     assert.isFalse(onshape.calls.some(isMerge));
     assert.isDefined(onshape.workspace(id));
+  }),
+);
+
+// A new selected tab during the version reads must not replace the previewed tab.
+scenario("Preview: switch tabs during the handoff", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    const shown = yield* previewed(world);
+    if (shown._tag !== "ready") return assert.fail(shown._tag);
+    world.onshape.interfere({
+      on: (call) => call.path.endsWith("/currentmicroversion"),
+      after: Effect.sync(() => world.selectClean(SIDE)),
+    });
+    const sent = yield* world.sendAll;
+    assert.strictEqual(sent.batchId, shown.batchId);
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+    assert.isTrue(
+      sameFeatureJson(
+        world.onshape.main().studio.features,
+        setValue("Boss", "depth", "6 mm")(plate),
+      ),
+    );
   }),
 );
 
@@ -14670,6 +14750,100 @@ for (const rename of [false, true])
         assert.isTrue(sameFeatureJson(world.draft().workingFeatures, later(plate)));
       }),
   );
+
+// B also uses the shared table but has no work of its own after Undo. Dropping
+// B cannot skip the queued return to 40 mm or send a later change to 60 mm.
+tableScenario("queued send: leave a clean user of a shared table after undo", (world) =>
+  Effect.gen(function* () {
+    world.keepLaterEdits();
+    world.changeVariable();
+    const held = yield* Deferred.make<void>();
+    const goOn = yield* Deferred.make<void>();
+    world.comparing.meanwhile = Effect.andThen(
+      Deferred.succeed(held, undefined),
+      Deferred.await(goOn),
+    );
+    const { batchId } = yield* world.sendAll;
+    yield* Deferred.await(held);
+    world.undoVariable();
+    world.selectClean(SIDE);
+    yield* world.queueAfter(batchId);
+    world.selectClean();
+    world.changeVariable("width", "60 mm");
+    yield* Deferred.succeed(goOn, undefined);
+    yield* world.refreshed;
+    assert.notStrictEqual((yield* world.read)?.batchId, batchId);
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+    yield* world.refreshed;
+    assert.lengthOf(world.onshape.calls.filter(isMerge), 2);
+    assert.strictEqual(sizesIn(world)?.[0], "width 40 mm");
+    assert.strictEqual(world.draft().variableChanges[0]?.expression, "60 mm");
+  }),
+);
+
+// A clean selection is not retained on a switch. Losing it must neither reject a
+// second click nor silently drop it on promotion. The dirty tab still has to match.
+for (const when of ["first", "second"]) {
+  tableScenario(`queued send: leave a clean tab after the ${when} click`, (world) =>
+    Effect.gen(function* () {
+      world.keepLaterEdits();
+      const depth = (mm: number) => setValue("Boss", "depth", mm + " mm");
+      world.change(depth(6));
+      if (when === "first") world.selectClean(SIDE);
+      const held = yield* Deferred.make<void>();
+      const goOn = yield* Deferred.make<void>();
+      world.comparing.meanwhile = Effect.andThen(
+        Deferred.succeed(held, undefined),
+        Deferred.await(goOn),
+      );
+      const { batchId } = yield* world.sendAll;
+      yield* Deferred.await(held);
+      if (when === "first") world.selectClean();
+      world.change(depth(7));
+      if (when === "second") world.selectClean(SIDE);
+      yield* world.queueAfter(batchId);
+      if (when === "second") world.selectClean();
+      world.change(depth(8));
+      yield* Deferred.succeed(goOn, undefined);
+      yield* world.refreshed;
+      assert.notStrictEqual((yield* world.read)?.batchId, batchId);
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      yield* world.refreshed;
+      assert.lengthOf(world.onshape.calls.filter(isMerge), 2);
+      assert.isTrue(sameFeatureJson(world.onshape.main().studio.features, depth(7)(plate)));
+      assert.isTrue(sameFeatureJson(world.draft().workingFeatures, depth(8)(plate)));
+    }),
+  );
+}
+
+// The hidden tab can move again before the queued click runs. Neither skipping the
+// second merge nor sending the latest draft would honour that click.
+tableScenario("queued send: freeze both parts at the second click", (world) =>
+  Effect.gen(function* () {
+    world.keepLaterEdits();
+    world.change(wider);
+    world.editOther(SIDE, setValue("Fillet", "radius", "5 mm"));
+    const held = yield* Deferred.make<void>();
+    const goOn = yield* Deferred.make<void>();
+    world.comparing.meanwhile = Effect.andThen(
+      Deferred.succeed(held, undefined),
+      Deferred.await(goOn),
+    );
+    const { batchId } = yield* world.sendAll;
+    yield* Deferred.await(held);
+    world.changeOther(setValue("Fillet", "radius", "6 mm"));
+    yield* world.queueAfter(batchId);
+    world.changeOther(setValue("Fillet", "radius", "7 mm"));
+    yield* Deferred.succeed(goOn, undefined);
+    yield* world.refreshed;
+    assert.notStrictEqual((yield* world.read)?.batchId, batchId);
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+    yield* world.refreshed;
+    assert.lengthOf(world.onshape.calls.filter(isMerge), 2);
+    assert.strictEqual(valueOf(world.onshape.main().tabs[SIDE]?.features[3], "radius"), "6 mm");
+    assert.strictEqual(valueOf(world.otherDraft().workingFeatures[3], "radius"), "7 mm");
+  }),
+);
 
 scenario("queued send: a later manual check cannot revive an unconfirmed queue", (world) =>
   Effect.gen(function* () {

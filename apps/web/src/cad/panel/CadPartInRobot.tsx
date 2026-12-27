@@ -23,7 +23,7 @@ import { cn } from "../../lib/utils";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { RetryButton } from "./CadNotes";
-import { isOfOtherPart, isSamePart, locksDraft } from "./cadStage";
+import { isOfOtherPart, isSamePart } from "./cadStage";
 import type { OpenEdits } from "./openEdits";
 import { type CadEditCard, cadPanelSlots } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
@@ -124,8 +124,6 @@ export function PartSizes(props: {
   readonly robot: CadAssembly;
   readonly batch: CadBatch | null;
   readonly openEdits: OpenEdits;
-  /** The changes are on their way into main, which the batch says only later. */
-  readonly isMerging: boolean;
   readonly card: CadEditCard;
   /** Where it says things, below the assembly. */
   readonly wordsPlace: HTMLElement | null;
@@ -170,10 +168,7 @@ export function PartSizes(props: {
         const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
         return result._tag === "Success" ? result.value : null;
       }}
-      // Also before the batch is known here, such as right after a change of chats.
-      readOnly={
-        !!draft.documentHistory && (props.isMerging || (own !== null && locksDraft(own, draft)))
-      }
+      readOnly={false}
       toolbar={false}
       isBlank={false}
       card={props.card}
