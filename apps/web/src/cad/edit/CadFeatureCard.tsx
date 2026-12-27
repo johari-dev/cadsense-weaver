@@ -495,7 +495,7 @@ function Variables(props: CardProps) {
         overridden(r.name),
       ),
     );
-    return rows.length ? (
+    return rows.length || !props.isInColumn ? (
       <VariableGroup
         key={studio.elementId}
         icon={TablePropertiesIcon}
@@ -541,7 +541,7 @@ function Variables(props: CardProps) {
         overridden(v.name, uncertain.has(v.name)),
       ),
     );
-    return rows.length ? (
+    return rows.length || !props.isInColumn ? (
       <VariableGroup
         // oxlint-disable-next-line react/no-array-index-key -- Onshape does not name them, and nothing in them has state
         key={index}

@@ -830,7 +830,7 @@ it("says on a part's card what holds it, and lights up what a line is about", as
   await expect.element(button("Open part")).toBeVisible();
   await shot("robot-mates-card");
   const turns = button("Turns on Bumper. What Arm pivot allows in Onshape. Weaver did not try it.");
-  await expect.element(turns).toHaveTextContent("Turns on Bumper");
+  await expect.element(turns).toHaveTextContent("Turns on Bumper+1");
   const held = button(
     "Held with 2 parts. Fastened or grouped in Onshape, directly or through other parts.",
   );
@@ -1481,15 +1481,16 @@ it("shows only the selected body’s sizes, with changes first and a searchable 
   ]);
   expect(width()).toBe(full);
   await shot("assembly-sizes");
+  await page.getByTestId("composer-editor").hover();
+  for (const name of ["Features", "Versions"]) {
+    await sizesCard.getByRole("button", { name }).hover();
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent(name);
+  }
   const height = sizesCard.getByLabelText("#height Value");
   await height.fill("97 mm");
   await act(() => app.cad.set({ draft: { ...draft, workingFeatures: [...features] } }));
   await expect.element(height).toHaveValue("97 mm");
   await userEvent.keyboard("{Escape}");
-  for (const name of ["Features", "Versions"]) {
-    await sizesCard.getByRole("button", { name }).hover();
-    await expect.element(page.getByRole("tooltip")).toHaveTextContent(name);
-  }
   await button(/^All sizes/).click();
   const search = sizesCard.getByRole("searchbox");
   await search.fill("PLATE");
@@ -4984,6 +4985,7 @@ it("says why a part cannot hold a new one, and waits for another click", async (
   expect(heldTo(app)).toEqual([null, null]);
   // Not choosing any more, a click picks again.
   await app.click("bumper");
+  await button(/^Turns on/).click();
   await expect.element(button(/^Fixed\. /)).toBeVisible();
 });
 
@@ -5065,6 +5067,7 @@ it("stops choosing with the part let go, and does not go on when it is picked ag
   await app.click("placed-1");
   await expect.element(button("Hold")).toBeVisible();
   await app.click("bumper");
+  await button(/^Turns on/).click();
   await expect.element(button(/^Fixed\. /)).toBeVisible();
   expect(heldTo(app)).toEqual([null, null]);
 });

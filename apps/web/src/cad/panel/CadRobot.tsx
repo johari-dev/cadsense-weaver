@@ -1017,7 +1017,7 @@ function OpenedRobot(props: {
         )}
         <div
           data-robot-send
-          className="@container shrink-0 border-t first:border-t-0 empty:hidden [&>*]:rounded-none [&>*]:border-0 [&>*]:shadow-none"
+          className="@container flex min-h-0 flex-col overflow-y-auto border-t first:border-t-0 empty:hidden [&>*]:rounded-none [&>*]:border-0 [&>*]:shadow-none"
         >
           <RobotSend
             threadRef={props.threadRef}
