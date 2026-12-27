@@ -959,11 +959,12 @@ export const CadAssemblyRpcGroup = RpcGroup.make(
 
 /**
  * Sends the current state first, then every change. While someone is subscribed, each edit to the
- * draft is rebuilt on this computer. Never contacts Onshape. Stays open without a local copy, or
+ * draft is rebuilt on this computer. The panel can also request a temporary Onshape preview when
+ * the local result leaves changes out. Stays open without a local copy, or
  * with one that cannot be read.
  */
 const CadSubscribeLocalRebuildRpc = Rpc.make(CAD_WS_METHODS.subscribeLocalRebuild, {
-  payload: CadThreadInput,
+  payload: Schema.Struct({ ...CadThreadInput.fields, preview: Schema.optionalKey(Schema.Boolean) }),
   success: CadLocalRebuild,
   error: localError,
   stream: true,

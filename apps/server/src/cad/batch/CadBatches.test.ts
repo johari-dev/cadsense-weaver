@@ -12,6 +12,7 @@ import {
   type CadAskReason,
   type CadManifest,
   type CadLocalRebuild,
+  type CadLocalResult,
   type CadBatch,
   CadBatchId,
   type CadBatchState,
@@ -920,7 +921,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
     watch: () => batches().watchDraft({ threadId }),
-    built: (complete = false) =>
+    built: (complete = false, partly?: CadLocalResult["partly"]) =>
       SubscriptionRef.set(local, {
         rebuilding: null,
         result: {
@@ -928,6 +929,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           features: [],
           leftOut: [],
           modelId: complete ? "here" : null,
+          ...(partly && { partly }),
           stop: complete
             ? null
             : { featureId: null, reason: "not-supported", message: "Custom feature" },
@@ -5360,6 +5362,29 @@ scenario("Preview: a complete rebuild and an unchanged draft make no calls", (wo
     const complete = yield* world.watch().pipe(Stream.take(1), Stream.runCollect);
     assert.isUndefined(complete[0]?.preview);
     assert.deepEqual(world.onshape.calls, []);
+  }),
+);
+
+scenario("Preview: only the changes missing from a partial drawing need Onshape", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    const solid = { partId: "one", name: "Plate" };
+    const partial = { modelId: "built", made: [solid], doubtful: [], features: [], leftOut: [] };
+    yield* world.built(false, partial);
+    const heard = yield* world.watch().pipe(Stream.take(1), Stream.runCollect);
+    assert.isUndefined(heard[0]?.preview);
+    assert.deepEqual(world.onshape.calls, []);
+    yield* world.built(false, { ...partial, doubtful: [{ ...solid, partId: "two" }] });
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    world.change(setValue("Boss", "depth", "7 mm"));
+    yield* world.built(false, { ...partial, missesParts: true });
+    const states = yield* world.watch().pipe(Stream.take(2), Stream.runCollect);
+    assert.isDefined(
+      states[0]?.preview?._tag === "building" ? states[0].preview.estimateSeconds : undefined,
+    );
+    assert.strictEqual(states[1]?.preview?._tag, "ready");
+    assert.lengthOf(world.onshape.calls.filter(isUpdate), 2);
+    assert.lengthOf(world.onshape.branches(), 1);
   }),
 );
 
