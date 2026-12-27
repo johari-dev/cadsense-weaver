@@ -5808,6 +5808,22 @@ it("holds a restored shared size through Send when it reuses the exact preview",
   expect(app.asked.models.at(-1)).toBe("exact robot");
 });
 
+it("ends the wait when the part is ready but the assembly positions could not be read", async () => {
+  const { assembly, draft, rebuild } = previewedRobot();
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: {
+      rebuilding: 302,
+      result: null,
+      preview: { ...rebuild.preview, assemblyUnavailable: true },
+    },
+  });
+  await expect.element(page.getByText(/exact shape is unavailable/i)).toBeVisible();
+  await expect.element(page.getByText(/exact shape is coming/i)).not.toBeInTheDocument();
+  expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+});
+
 it("keeps explaining the old height after a quick Send until the new robot arrives", async () => {
   const { assembly, draft, batch, loading } = previewedRobot();
   const sent = { ...batch, batchId: CadBatchId.make("before-drawing") };

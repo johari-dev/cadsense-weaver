@@ -341,13 +341,17 @@ export function CadRobot(props: {
     (result.stop === null ||
       (partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts));
   // A quick Send may finish before any new drawing. The retained base still needs progress.
+  const picture: CadDraftPreview | undefined =
+    preview?._tag === "ready" && preview.assemblyUnavailable
+      ? { _tag: "unavailable", reason: "unknown", draftRevision: preview.draftRevision }
+      : preview;
   const pending =
     changed &&
     !onMain &&
     (!keeping || copy.draftRevision > (batch?.plan.draftRevision ?? keeping.draftRevision))
       ? {
           revision: copy.draftRevision,
-          preview: preview?.draftRevision === copy.draftRevision ? preview : undefined,
+          preview: picture?.draftRevision === copy.draftRevision ? picture : undefined,
         }
       : (keeping || confirmed) &&
           !(keeping ?? confirmed)?.drawing &&
