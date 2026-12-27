@@ -387,12 +387,8 @@ export function RobotSend(props: {
       else if (isElsewhere) setToClose({ of: copy, placing: now, way, isOpen: true });
       else await actions.applyPlaces(way, now);
     };
-    try {
-      if (draft) await openEdits.settle(draft.revision, apply);
-      else await apply(null);
-    } finally {
-      setSaving(false);
-    }
+    const sending = draft ? openEdits.settle(draft.revision, apply) : apply(null);
+    await sending.finally(() => setSaving(false));
   };
   /** A part of the robot's own document cannot be added as a bought one. */
   const toKeep =

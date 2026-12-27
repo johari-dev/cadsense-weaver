@@ -1580,13 +1580,9 @@ function DraftControls(props: {
   const [isWaiting, setWaiting] = useState(false);
   const sendBy = async (way: SendWay) => {
     setWaiting(true);
-    try {
-      await props.openEdits.settle(draft.revision, (revision) =>
-        actions.apply(way, revision, placing ?? undefined),
-      );
-    } finally {
-      setWaiting(false);
-    }
+    await props.openEdits
+      .settle(draft.revision, (revision) => actions.apply(way, revision, placing ?? undefined))
+      .finally(() => setWaiting(false));
   };
   const send =
     !canSend || !props.canApply || count + parts === 0 ? null : (

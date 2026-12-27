@@ -140,12 +140,10 @@ export function CadFirstSend(props: {
       if (result._tag === "Success") onClose();
       else setUnsure(isAtomCommandOutcomeUnknown(result));
     };
-    try {
-      if (props.openEdits) await props.openEdits.settle(draft.revision, apply);
-      else await apply(draft.revision);
-    } finally {
-      setSettling(false);
-    }
+    const sending = props.openEdits
+      ? props.openEdits.settle(draft.revision, apply)
+      : apply(draft.revision);
+    await sending.finally(() => setSettling(false));
   };
   const { signIn } = cadPanelSlots;
   return (

@@ -21,6 +21,48 @@ interface Edits {
   sending: Promise<void> | null;
 }
 
+/** Hold later saves until this click is accepted or fails, even if the request rejects. */
+async function settleEdits(
+  edits: Edits,
+  shown: number,
+  stop: () => null,
+  setSettling: (active: boolean) => void,
+  send?: (revision: number) => Promise<unknown>,
+) {
+  const pending = [...edits.running];
+  const taken = Promise.withResolvers<void>();
+  edits.sending = taken.promise;
+  setSettling(true);
+  try {
+    if (pending.length) {
+      const timeout = Promise.withResolvers<null>();
+      const timer = setTimeout(() => timeout.resolve(null), MOST_TO_WAIT);
+      const answers = await Promise.race([
+        Promise.all(pending.map((edit) => edit.done)),
+        timeout.promise,
+      ]);
+      clearTimeout(timer);
+      if (!answers) {
+        for (const edit of pending) {
+          edit.isGivenUp = true;
+          edits.running.delete(edit);
+        }
+        return stop();
+      }
+      if (answers.includes(false)) return stop();
+    }
+    let revision = shown;
+    // A gap belongs to a different writer. Leave the server's exact revision check in force.
+    while (edits.saved.has(revision + 1)) revision += 1;
+    if (send) await send(revision);
+    return revision;
+  } finally {
+    edits.sending = null;
+    setSettling(false);
+    taken.resolve();
+  }
+}
+
 /**
  * What the user has typed in the part and the draft does not have yet. A click on Send leaves the field, which
  * saves it only then, so the draft on screen is the one from before.
@@ -101,38 +143,11 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
         return null;
       };
       if ([...edits.fields].some((isSaving) => !isSaving())) return stop();
-      const pending = [...edits.running];
-      const taken = Promise.withResolvers<void>();
-      edits.sending = taken.promise;
-      setSettlingIn(threadKey);
-      try {
-        if (pending.length) {
-          const timeout = Promise.withResolvers<null>();
-          const timer = setTimeout(() => timeout.resolve(null), MOST_TO_WAIT);
-          const answers = await Promise.race([
-            Promise.all(pending.map((edit) => edit.done)),
-            timeout.promise,
-          ]);
-          clearTimeout(timer);
-          if (!answers) {
-            for (const edit of pending) {
-              edit.isGivenUp = true;
-              edits.running.delete(edit);
-            }
-            return stop();
-          }
-          if (answers.includes(false)) return stop();
-        }
-        let revision = shown;
-        // A gap belongs to a different writer. Leave the server's exact revision check in force.
-        while (edits.saved.has(revision + 1)) revision += 1;
-        if (send) await send(revision);
-        return revision;
-      } finally {
-        edits.sending = null;
-        setSettlingIn((key) => (key === threadKey ? null : key));
-        taken.resolve();
-      }
+      const setSettling = (active: boolean) => {
+        if (active) setSettlingIn(threadKey);
+        else setSettlingIn((key) => (key === threadKey ? null : key));
+      };
+      return settleEdits(edits, shown, stop, setSettling, send);
     },
   };
 }
