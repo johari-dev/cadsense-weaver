@@ -1459,7 +1459,7 @@ function OpenedPartStudio(props: {
               hidden={props.isFlipped || !!onScreen?.milestone}
               draft={draft}
               syncing={syncing}
-              waitingForPart={waitsForDraft(syncing, copy, draft)}
+              waitingForPart={waitsForDraft(syncing, copy, draft, props.newOnRobot)}
               syncedAt={props.syncedAt}
               signedOut={signedOut}
               canApply={!props.link.isAsking && !props.leavesCopies}

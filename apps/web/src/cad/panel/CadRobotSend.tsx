@@ -366,7 +366,7 @@ export function RobotSend(props: {
     pressed.current = null;
     return await newParts.asOnScreen(seen);
   };
-  const waitingForPart = waitsForDraft(props.syncing, copy, draft);
+  const waitingForPart = waitsForDraft(props.syncing, copy, draft, placing);
   const isReady = canSendWith(copy, assembly);
   /** An open part that cannot go into the robot's document any more. */
   const isElsewhere = hasNew && copy !== null && !isReady && !needsLink;
