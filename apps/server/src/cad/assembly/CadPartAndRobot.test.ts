@@ -1102,6 +1102,41 @@ scenario("H the robot follows a merge that newer work kept out of the part", (wo
   }),
 );
 
+// The picked part and its assembly can both need the same new geometry. A shared
+// download must keep the part's face lookup and give both readers the new version.
+scenario("H a slow Main shape is fetched once for both views after Send", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* shortenInOnshape(world);
+    const { revision, manifest } = yield* world.draft;
+    const source = { ...manifest!.source, microversionId: OnshapeMicroversionId.make(onshape.now) };
+    const reached = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    onshape.before = (path) =>
+      path.endsWith(`/e/${PLATE}/gltf`)
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)))
+        : Effect.void;
+    yield* together.followMerge({ threadId, source, isPartNext: true });
+    yield* Deferred.await(reached).pipe(passTime);
+    const syncing = yield* Effect.forkChild(
+      together.syncPart({ threadId, discardRevision: revision }),
+    );
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.succeed(release, undefined);
+    yield* passTime(Fiber.join(syncing));
+    yield* together.settled({ threadId }).pipe(passTime);
+    assert.strictEqual(yield* world.robotShows, onshape.now);
+    assert.deepEqual(yield* world.heel, NEW);
+    const calls = onshape.calls.filter(({ path }) => path.includes(`/m/${onshape.now}/e/${PLATE}`));
+    for (const suffix of ["/gltf", "/tessellatededges", "/featurescript", `/e/${PLATE}`])
+      assert.lengthOf(
+        calls.filter(({ path }) => path.endsWith(suffix)),
+        1,
+        suffix,
+      );
+  }),
+);
+
 scenario(
   "H the robot is here before a merge has been read into the part, and each is read once",
   (world) =>
