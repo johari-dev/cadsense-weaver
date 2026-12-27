@@ -100,7 +100,7 @@ const makeOnshape = () => {
     partIds: {} as Record<string, string>,
     calls: [] as Array<OnshapeCall>,
     thumbnail: new Uint8Array(),
-    before: (_path: string): Effect.Effect<void> => Effect.void,
+    before: (_path: string, _query?: OnshapeCall["query"]): Effect.Effect<void> => Effect.void,
     fails: (_path: string, _query?: OnshapeCall["query"]): OnshapeError | null => null,
     status: (_path: string): number => 200,
     /** The version of a tab alone, as the list of tabs says it. None unless a test sets one. */
@@ -184,7 +184,7 @@ const makeOnshape = () => {
       Effect.gen(function* () {
         const { path } = call;
         onshape.calls.push(call);
-        yield* onshape.before(path);
+        yield* onshape.before(path, call.query);
         const error = onshape.fails(path, call.query);
         if (error) return yield* error;
         const level = call.query?.["precomputedLevelOfDetail"];
@@ -513,6 +513,48 @@ robotTest("R2.10 draws a tab that lacks a level, and waits for no edges for long
     assert.deepEqual((yield* passTime(settled(assemblies))).shapes, ["ready", "ready", "ready"]);
   }),
 );
+
+// A failed fallback must neither discard the original download nor hide a parts limit.
+for (const limited of [false, true]) {
+  robotTest(
+    limited
+      ? "a failed fallback does not hide a later parts limit"
+      : "a failed fallback does not discard a slow assembly shape",
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape, shapeReads } = world;
+        const assemblies = yield* world.start;
+        const started = yield* Deferred.make<void>();
+        const limit = new OnshapeBlockedError({ reason: "limited" });
+        onshape.unprepared = [PLATE];
+        onshape.lacks = "FINE";
+        onshape.before = (path, query) =>
+          path.endsWith(`/e/${PLATE}/gltf`) && query?.["angleTolerance"]
+            ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.sleep(71_692)))
+            : Effect.void;
+        onshape.fails = (path, query) => {
+          if (query?.["precomputedLevelOfDetail"] === "MEDIUM")
+            return new OnshapeUnavailableError({ maybeSent: true });
+          return limited && path.startsWith("/parts/") && path.endsWith(PLATE) ? limit : null;
+        };
+        yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("72 seconds");
+        const status = yield* settled(assemblies);
+        assert.lengthOf(
+          shapeReads().filter(({ query }) => query?.["precomputedLevelOfDetail"] === "MEDIUM"),
+          3,
+        );
+        if (limited) {
+          assert.deepEqual(status.stoppedBy, limit);
+          assert.equal(status.shapes[1], "waiting");
+        } else {
+          assert.isNull(status.stoppedBy);
+          assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
+        }
+      }),
+  );
+}
 
 robotTest("R2.11 a limit on the edges ends the load, and says so", (world) =>
   Effect.gen(function* () {
