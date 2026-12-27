@@ -118,14 +118,18 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const localCopy = useEnvironmentQuery(cadEnvironment.localCopy(target));
   const batchQuery = useEnvironmentQuery(cadEnvironment.batch(target));
   const panelRebuild = useEnvironmentQuery(
-    visible
-      ? cadEnvironment.localRebuild({ environmentId, input: { threadId, preview: true } })
-      : null,
+    visible ? cadEnvironment.preview({ environmentId, input: { threadId, preview: true } }) : null,
   );
   // Read-only sessions can still build and inspect the local model.
-  const needsLocal = !visible || panelRebuild.error !== null;
+  const needsLocal = visible && panelRebuild.error !== null;
   const localRebuild = useEnvironmentQuery(needsLocal ? cadEnvironment.localRebuild(target) : null);
-  const rebuildQuery = needsLocal ? localRebuild : panelRebuild;
+  const active = needsLocal ? localRebuild : panelRebuild;
+  // The panel slides away with the drawing it had when it was closed.
+  const [last, setLast] = useState({ threadId, environmentId, data: active.data });
+  const sameThread = last.threadId === threadId && last.environmentId === environmentId;
+  if (!sameThread || (visible && active.data !== last.data))
+    setLast({ threadId, environmentId, data: active.data });
+  const rebuildQuery = !visible && sameThread ? { ...active, data: last.data } : active;
   // They are only in the row of shapes, and each edit makes the server read them again.
   const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
   const draft =
@@ -247,7 +251,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     lookingAt?.isWanted === true,
   );
   /** What can be seen, as the model says. While a shape loads, that is still the one before it. */
-  const [seen, setSeen] = useState<(SeenShape & { readonly threadKey: string }) | null>(null);
+  const base = JSON.stringify([partNow?.onshape?.source, historySince]);
+  const [seen, setSeen] = useState<
+    (SeenShape & { readonly threadKey: string; readonly base: string }) | null
+  >(null);
   const onScreen = seen?.threadKey === threadKey ? seen : null;
   const shownId = (visible && onScreen?.facts.milestone?.milestoneId) || null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat says beside the message which one is on screen
@@ -385,7 +392,24 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     if (isFlipped && !canFlip) setFlippedTo(null);
     const isMilestoneShown = isFlipped && canFlip ? flippedTo === "version" : isMilestoneChosen;
     const draftSource = isFlipped && canFlip ? now : wanted;
-    const source = isHeld ? held.source : isMilestoneShown ? milestoneSource! : draftSource;
+    // Leave a visible preview in place while a newer change has no drawing of its own.
+    const before = onScreen?.facts.source;
+    const keepPrevious =
+      hasChanges &&
+      onScreen?.base === base &&
+      before?._tag === "local" &&
+      before.preview &&
+      before.draftRevision < copy.draftRevision &&
+      draftSource._tag === "synced" &&
+      !find("local") &&
+      !(isWanted && picked.shape === "synced");
+    const source = isHeld
+      ? held.source
+      : isMilestoneShown
+        ? milestoneSource!
+        : keepPrevious
+          ? before
+          : draftSource;
     const result = isHeld
       ? held.result
       : isMilestoneShown
@@ -489,7 +513,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           shapes={shapes}
           // What the user has chosen. The label over the model says what they see while they hold a button.
           shown={!isFlipped ? source._tag : isMilestoneChosen ? "milestone" : wanted._tag}
-          seen={onScreen && { shape: onScreen.facts.source._tag, isCurrent: onScreen.isCurrent }}
+          seen={onScreen && { source: onScreen.facts.source, isCurrent: onScreen.isCurrent }}
           onShow={showShape}
         />
       ) : null;
@@ -520,7 +544,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             isMilestoneChosen={isMilestoneChosen}
             hasRow={row !== null}
             localResult={result}
-            previewing={rebuild?.preview?.draftRevision === copy.draftRevision}
+            previewing={
+              rebuild?.preview?._tag === "building" &&
+              rebuild.preview.draftRevision === copy.draftRevision
+            }
             lastRebuild={rebuild?.result ?? null}
             canBuild={rebuild !== null}
             onShowNow={
@@ -530,7 +557,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             }
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
-            onSee={(next) => setSeen(next && { ...next, threadKey })}
+            onSee={(next) => setSeen(next && { ...next, threadKey, base })}
             onCompare={hasBranch && row === null ? showShape : null}
             newOnRobot={
               assembly !== null && newOnRobot > 0 && canSendWith(copy, assembly) ? placing : null
@@ -988,9 +1015,7 @@ function OpenedPartStudio(props: {
     props.isFlipped || source._tag === "milestone"
       ? null
       : source._tag === "local"
-        ? source.previewBatchId
-          ? "preview"
-          : props.localResult
+        ? (source.preview ?? props.localResult)
         : source._tag;
   const batch = shownBatch(latest, draft, dismissed);
   const isOther = batch !== null && !!copy && isOfOtherPart(batch, copy);
@@ -1269,7 +1294,11 @@ function OpenedPartStudio(props: {
               // Then it has to say which one is on screen, and to keep its place, or the model would jump.
               !props.isComparing &&
               labelled.milestone === null &&
-              labelled.source._tag === source._tag
+              labelled.source._tag === source._tag &&
+              (source._tag !== "local" ||
+                (labelled.source._tag === "local" &&
+                  source.modelId === labelled.source.modelId &&
+                  source.draftRevision === copy.draftRevision))
             }
           />
         ) : null}

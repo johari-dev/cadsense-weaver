@@ -461,6 +461,7 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
   const build = { rebuilding: null, result };
   const preview = { _tag: "building", draftRevision: 3, estimateSeconds: 40 } as const;
   await using app = await openPanel({ draft, rebuild: { ...build, preview } });
+  await expect.poll(app.cad.previewSubscriptions, SLOW).toBe(1);
   await expect.element(page.getByText(/Exact shape in about/), SLOW).toBeVisible();
   await expect
     .element(page.getByText(/No preview of changes|Without your changes/))
@@ -470,7 +471,13 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
     app.cad.set({
       rebuild: {
         ...build,
-        preview: { _tag: "ready", draftRevision: 3, batchId: ready.batchId, modelId: "checked" },
+        preview: {
+          _tag: "ready",
+          draftRevision: 3,
+          batchId: ready.batchId,
+          modelId: "checked",
+          featureIds: {},
+        },
       },
     }),
   );
@@ -485,7 +492,10 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
   await expect.element(page.getByText("Not sent")).toBeVisible();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/exact-preview.png" });
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4) }));
-  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(page.getByText("Without your latest changes").first()).toBeVisible();
+  expect(app.model()).toBe("batch");
+  await act(() => useRightPanelStore.getState().close(ref));
+  await expect.poll(app.cad.previewSubscriptions, SLOW).toBe(0);
 });
 
 it("shows the feature refusal and the connection fallback in the same place", async () => {

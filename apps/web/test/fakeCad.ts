@@ -385,6 +385,7 @@ const world = Effect.runSync(SubscriptionRef.make(EMPTY));
 export function installFakeCad(initial: Partial<CadWorld> = {}) {
   Effect.runSync(SubscriptionRef.set(world, { ...EMPTY, ...initial }));
   const calls: OnshapeWork[] = [];
+  let previewSubscriptions = 0;
   const reviews: Array<EnvironmentRpcInput<typeof CAD_WS_METHODS.reviewDrive>> = [];
   let refusal: CadError | CadLocalError | null = null;
   let losesAnswers = false;
@@ -661,13 +662,25 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         Stream.changes,
       ),
     ),
-    answerRpc(CAD_WS_METHODS.subscribeLocalRebuild, () =>
+    answerRpc(CAD_WS_METHODS.subscribeLocalRebuild, ({ preview }: { preview?: boolean }) =>
       // All tests share the world, and one without rebuilds must not end what another thread still follows.
       Stream.unwrap(
         Effect.map(SubscriptionRef.get(world), ({ rebuild }) =>
           rebuild === null
             ? Stream.fail(new CadNotAvailableError())
-            : pick((state) => state.rebuild).pipe(Stream.filter((one) => one !== null)),
+            : pick((state) => state.rebuild).pipe(
+                Stream.filter((one) => one !== null),
+                Stream.onStart(
+                  Effect.sync(() => {
+                    if (preview) previewSubscriptions++;
+                  }),
+                ),
+                Stream.ensuring(
+                  Effect.sync(() => {
+                    if (preview) previewSubscriptions--;
+                  }),
+                ),
+              ),
         ),
       ),
     ),
@@ -863,6 +876,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   return {
     /** Everything the panel asked for beyond edits to the draft, oldest first. */
     calls,
+    previewSubscriptions: () => previewSubscriptions,
     reviews,
     /** Milestones asked to be rebuilt, and those whose rebuild was given up. */
     milestonesBuilding,

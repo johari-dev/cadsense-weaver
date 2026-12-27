@@ -5,6 +5,7 @@ import type {
   CadDraft,
   CadDraftVersionSummary,
   CadLocalResult,
+  CadReadyPreview,
   OnshapeFeature,
   OnshapeFeatureId,
   ScopedThreadRef,
@@ -112,7 +113,7 @@ export interface CadEditLayerProps {
   /** The thread's latest batch. */
   readonly batch: CadBatch | null;
   /** The model on screen: as last synced, or as that batch rebuilt it, or as this computer did. */
-  readonly shows: "synced" | "batch" | "preview" | CadLocalResult;
+  readonly shows: "synced" | "batch" | CadReadyPreview | CadLocalResult;
   /** False while there is no model to use it on. */
   readonly toolbar: boolean;
   /** For the assembly, which has its own toolbar. Undo and redo are in the card then. */
@@ -210,7 +211,9 @@ export function CadEditLayer(props: CadEditLayerProps) {
 function ThreadEditLayer(props: CadEditLayerProps) {
   const { draft, history, readVersion, viewer, readOnly, updateDraft, shows } = props;
   /** Onshape does not know this shape's faces and edges, so none may reach a feature or an agent. */
-  const local = typeof shows === "string" ? null : shows;
+  const local = typeof shows === "string" || "_tag" in shows ? null : shows;
+  const preview = typeof shows === "object" && "_tag" in shows ? shows : null;
+  const ids = preview ?? props.batch;
   const gt = useGT();
   const m = useMessages();
   const root = useRef<HTMLDivElement>(null);
@@ -242,8 +245,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     shape === null
       ? (draft.manifest?.source.microversionId ?? "none")
       : `this computer, ${shape.draftRevision}`;
-  const isBranch = shows === "batch" || shows === "preview";
-  const modelVersion = shows === "preview" ? `preview ${draft.revision}` : versionOf(local);
+  const isBranch = shows === "batch" || preview !== null;
+  const modelVersion = preview ? `preview ${preview.batchId}` : versionOf(local);
   // The pick can be something else on another model, and the feature can be gone from the list.
   const isThere =
     lastSelection?.from === "model"
@@ -252,11 +255,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   // Face ids change with the model. Keep the selected feature without carrying over its old face.
   const selection: Selection | null = isThere
     ? lastSelection
-    : shows === "preview" &&
+    : preview !== null &&
         lastSelection?.featureId &&
         draft.workingFeatures.some((f) => f.featureId === lastSelection.featureId)
       ? { from: "list", featureId: lastSelection.featureId }
       : null;
+  if (selection?.from === "list" && lastSelection?.from === "model" && !props.measuring)
+    setSelection(selection);
   const closeTool = () => {
     setOpen(null);
     if (open?.viewer === null) setMissed(open.modelVersion);
@@ -333,12 +338,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       : (found.reason ?? gt`This feature did not rebuild in Onshape.`);
   };
   const modelFeatures =
-    local === null && shows !== "preview"
+    local === null && preview === null
       ? featuresOnModel(draft, shows === "batch" ? props.batch : null)
       : draft.workingFeatures;
   /** The draft's id and, for a feature that an Apply added, Onshape's. The model knows one of them. */
   const lightUp = (featureId: string) => {
-    const built = Object.entries(props.batch?.featureIds ?? {}).find(([id]) => id === featureId);
+    const built = Object.entries(ids?.featureIds ?? {}).find(([id]) => id === featureId);
     viewer?.select(built === undefined ? [featureId] : [featureId, built[1]]);
   };
   /** With a name for its face, which is all that a feature can use of this computer's shape. */
@@ -488,7 +493,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   };
   const onPick = useEffectEvent((clicked: CadEditPick | null) => {
     if (props.measuring) return;
-    const named = clicked === null ? null : inDraftIds(clicked, props.batch, draft);
+    const named = clicked === null ? null : inDraftIds(clicked, ids, draft);
     // This computer's shape can be older than the draft, and name a feature that is gone.
     const pick =
       named === null || local === null

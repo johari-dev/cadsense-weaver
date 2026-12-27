@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadBatchId } from "./cadBatch.ts";
+import { CadReadyPreview } from "./cadLocalRebuild.ts";
 import { CadMilestoneId } from "./cadMilestone.ts";
 import { OnshapeElementId, OnshapeFeatureId, OnshapeMicroversionId } from "./cadDocument.ts";
 
@@ -114,7 +115,7 @@ const LocalSource = Schema.TaggedStruct("local", {
   draftRevision: NonNegativeInt,
   modelId,
   /** The draft tile can show its exact preview. Its bytes are read with the batch source. */
-  previewBatchId: Schema.optionalKey(CadBatchId),
+  preview: Schema.optionalKey(CadReadyPreview),
 });
 const MilestoneSource = Schema.TaggedStruct("milestone", { milestoneId: CadMilestoneId, modelId });
 

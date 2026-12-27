@@ -180,7 +180,7 @@ export const shapesOf = (
       _tag: "local",
       draftRevision: preview.draftRevision,
       modelId: preview.modelId,
-      previewBatchId: preview.batchId,
+      preview,
     });
   } else if (copy.operationCount > 0 && local && modelId) {
     shapes.push({ _tag: "local", draftRevision: local.draftRevision, modelId });

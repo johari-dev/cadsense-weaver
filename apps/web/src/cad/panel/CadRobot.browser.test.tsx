@@ -4986,5 +4986,6 @@ it("keeps the same selected occurrence as its local and exact drawings arrive", 
   await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
   expect(app.asked.lit).toEqual(lit);
   await act(() => app.cad.set({ draft: partOf("4", 303) }));
-  await expect.poll(() => app.asked.models.at(-1)).toBe(baseModelId);
+  await expect.element(page.getByText("Without your latest changes")).toBeVisible();
+  expect(app.asked.models.at(-1)).toBe("exact robot");
 });

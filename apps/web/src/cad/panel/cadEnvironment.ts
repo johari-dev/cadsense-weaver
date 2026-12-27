@@ -30,7 +30,7 @@ const rereadOnNewRevision = {
 
 /**
  * The CAD calls a client makes. Only `readLink`, `openLink`, `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge`,
- * `discard`, `openAssembly`, `readAssemblyThumbnail` and `syncAssembly` reach Onshape.
+ * `discard`, `openAssembly`, `readAssemblyThumbnail`, `syncAssembly` and the visible panel’s preview subscription reach Onshape.
  */
 export const cadEnvironment = {
   session: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
@@ -122,6 +122,12 @@ export const cadEnvironment = {
   localRebuild: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:local-rebuild",
     tag: CAD_WS_METHODS.subscribeLocalRebuild,
+  }),
+  /** Stop requesting remote work as soon as the last visible panel closes. */
+  preview: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:preview",
+    tag: CAD_WS_METHODS.subscribeLocalRebuild,
+    idleTtlMs: 0,
   }),
   draft: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:draft",

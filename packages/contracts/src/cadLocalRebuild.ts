@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { CadBatchId, CadFeatureProblem, CadPartLook } from "./cadBatch.ts";
+import { CadBatch, CadBatchId, CadFeatureProblem, CadPartLook } from "./cadBatch.ts";
 import { OnshapeFeatureId } from "./cadDocument.ts";
 
 /** How one feature of the draft came out on this computer. Onshape has not seen it. */
@@ -184,17 +184,21 @@ export const CadLocalResult = Schema.Struct({
 );
 export type CadLocalResult = typeof CadLocalResult.Type;
 
+export const CadReadyPreview = Schema.TaggedStruct("ready", {
+  draftRevision: NonNegativeInt,
+  batchId: CadBatchId,
+  featureIds: CadBatch.fields.featureIds,
+  modelId: TrimmedNonEmptyString,
+});
+export type CadReadyPreview = typeof CadReadyPreview.Type;
+
 /** A temporary Onshape rebuild of exactly one draft. It gives no permission to merge. */
 export const CadDraftPreview = Schema.Union([
   Schema.TaggedStruct("building", {
     draftRevision: NonNegativeInt,
     estimateSeconds: Schema.optionalKey(NonNegativeInt),
   }),
-  Schema.TaggedStruct("ready", {
-    draftRevision: NonNegativeInt,
-    batchId: CadBatchId,
-    modelId: TrimmedNonEmptyString,
-  }),
+  CadReadyPreview,
   Schema.TaggedStruct("failed", {
     draftRevision: NonNegativeInt,
     problems: Schema.Array(CadFeatureProblem),

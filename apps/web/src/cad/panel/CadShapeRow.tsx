@@ -56,7 +56,7 @@ import { cadPanelSlots, type CadPictureSlotProps } from "./slots";
 type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
 /** What is on screen, and whether that is what was chosen last, or still loads. Null for nothing. */
-type Seen = { readonly shape: CadShape; readonly isCurrent: boolean } | null;
+type Seen = { readonly source: CadModelSource; readonly isCurrent: boolean } | null;
 
 /** Whether the user has folded the row of shapes away, in every chat. */
 export const useShapesFolded = () =>
@@ -174,7 +174,13 @@ export function CadShapeRow(props: {
   });
 
   /** The newest finished rebuild is of an older draft. */
-  const isExact = shapes.some((shape) => shape._tag === "local" && shape.previewBatchId);
+  const now = shapes.find((shape) => shape._tag === "local");
+  const isExact = !!now?.preview;
+  const waitingForExact =
+    isExact &&
+    shown === "local" &&
+    (props.seen?.source._tag !== "local" ||
+      props.seen.source.preview?.batchId !== now.preview?.batchId);
   const isBehind =
     copy.operationCount > 0 &&
     rebuild.result !== null &&
@@ -208,7 +214,7 @@ export function CadShapeRow(props: {
               : GitBranchIcon
         }
         aria-label={label}
-        aria-pressed={shape === shown}
+        aria-pressed={shape === shown && !(shape === "local" && waitingForExact)}
         // One stop for the Tab key, because there can be a hundred milestones. Arrows do the rest.
         tabIndex={shape === tabStop ? 0 : -1}
         disabled={source === undefined}
@@ -245,7 +251,12 @@ export function CadShapeRow(props: {
   const isDraftShown = shown === "synced" || shown === "local";
   // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
   const isOnshapesTurn = (isWithoutPreview || !!rebuild.preview) && props.isSent;
-  const shownNews = !isDraftShown || isOnshapesTurn || (isOpen && !folded) ? null : news;
+  const shownNews =
+    !isDraftShown || isOnshapesTurn || (isOpen && !folded)
+      ? null
+      : waitingForExact && !props.seen?.isCurrent
+        ? { title: <CadPreviewNote />, isProblem: false, text: null }
+        : news;
   // Warnings, forms and comparisons need their own space below the model.
   const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
   /** The buttons beside the shapes stand level with their words, which are the first line of the card. */
@@ -623,7 +634,7 @@ function useLocalNews(
           : originalStop.unbuildable === undefined
             ? originalStop.message
             : gt`Weaver cannot build “${{ name: originalStop.unbuildable }}” on this computer yet.`,
-        shown === "synced" && seen?.shape === "synced" && seen.isCurrent
+        shown === "synced" && seen?.source._tag === "synced" && seen.isCurrent
           ? gt`So you see the part without your changes.`
           : null,
         // What becomes of them beside a batch is for its card to say.
@@ -705,7 +716,7 @@ function useLocalNews(
         ? seen === null
           ? gt`So there is no shape to show.`
           : null
-        : shown === "synced" && seen?.shape === "synced" && seen.isCurrent
+        : shown === "synced" && seen?.source._tag === "synced" && seen.isCurrent
           ? gt`So you see the part as it is in Onshape, without your changes.`
           : null;
   const hint = stop.reason === "failed" ? null : gt`Onshape may still build what is missing here.`;
@@ -742,7 +753,7 @@ export function CadShapeLabel(props: {
   const milestoneName = useMilestoneName();
   const gt = useGT();
   const isDraft = shown._tag === "local";
-  const isExact = isDraft && !!shown.previewBatchId;
+  const isExact = isDraft && !!shown.preview;
   const isLocal = (isDraft && !isExact) || shown._tag === "milestone";
   const Icon =
     milestone !== null

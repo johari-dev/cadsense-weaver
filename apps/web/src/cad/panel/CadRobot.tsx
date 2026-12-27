@@ -118,6 +118,10 @@ export function CadRobot(props: {
   /** A small one can be read before its list is here. */
   const [isFirstRead, setFirstRead] = useState(false);
   if (isBeingOpened(status) && !isFirstRead) setFirstRead(true);
+  const [previous, setPrevious] = useState<{
+    base: string;
+    drawing: NonNullable<CadLocalRebuild["drawing"]>;
+  } | null>(null);
   if (pieces.data === null) {
     return pieces.error === null ? (
       <Centered title={gt`Loading`} />
@@ -143,10 +147,25 @@ export function CadRobot(props: {
     drawing.draftRevision === copy.draftRevision
       ? drawing
       : null;
+  const base = JSON.stringify([copy?.onshape?.source, status.robot?.modelId]);
+  if (current && (current !== previous?.drawing || previous.base !== base))
+    setPrevious({ base, drawing: current });
+  else if (previous && (!changed || status.isLoading || previous.base !== base)) setPrevious(null);
+  const older =
+    !current &&
+    changed &&
+    !status.isLoading &&
+    previous?.base === base &&
+    previous.drawing.draftRevision < copy.draftRevision
+      ? previous.drawing
+      : null;
+  const shown = current ?? older;
   const note =
     changed && preview?.draftRevision === copy.draftRevision && !current?.exact ? (
       preview._tag === "ready" ? (
-        current ? (
+        older ? (
+          gt`Without your latest changes`
+        ) : current ? (
           gt`Local only`
         ) : (
           gt`Showing the assembly as last synced.`
@@ -154,6 +173,8 @@ export function CadRobot(props: {
       ) : (
         <CadPreviewNote key={preview.draftRevision} preview={preview} />
       )
+    ) : older ? (
+      gt`Without your latest changes`
     ) : current && !current.exact ? (
       gt`Local only`
     ) : null;
@@ -165,16 +186,16 @@ export function CadRobot(props: {
       <cadPanelSlots.Robot
         threadRef={threadRef}
         visible={props.visible}
-        source={current ? { ...SHOWN, draftModelId: current.modelId } : SHOWN}
-        revision={current?.modelId ?? status.robot?.modelId ?? NO_ROBOT}
+        source={shown ? { ...SHOWN, draftModelId: shown.modelId } : SHOWN}
+        revision={shown?.modelId ?? status.robot?.modelId ?? NO_ROBOT}
         facts={null}
       >
         {(phase, viewer, _onScreen, failure) => (
           <OpenedRobot
             threadRef={threadRef}
             status={status}
-            draftNote={note}
-            isDraft={!!current}
+            draftNote={current?.exact && phase === "loading" ? <CadPreviewNote /> : note}
+            isDraft={!!shown}
             assembly={assembly}
             // The list comes a moment after the status, whose states are for the pieces of its own revision.
             isListCurrent={revision === status.revision}

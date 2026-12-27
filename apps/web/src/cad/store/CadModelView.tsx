@@ -83,8 +83,8 @@ const cadModels = createCadModelStore({
               input: {
                 threadId,
                 source:
-                  source._tag === "local" && source.previewBatchId
-                    ? { _tag: "batch", batchId: source.previewBatchId }
+                  source._tag === "local" && source.preview
+                    ? { _tag: "batch", batchId: source.preview.batchId }
                     : source,
               },
             },

@@ -1044,6 +1044,27 @@ it("says what was not saved when the server refuses it after its field is gone",
     );
 });
 
+it("keeps a picked feature selected when its exact preview replaces the local model", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await page.viewport(900, 700);
+  await using screen = await render(<Panel server={server} viewer={viewer} />);
+  await viewer.clickFace([BORE]);
+  const bore = screen.getByRole("textbox", { name: "Bore Diameter" });
+  await expect.element(bore).toBeVisible();
+  const preview = {
+    _tag: "ready",
+    draftRevision: 1,
+    batchId: batchOf(server, { _tag: "ready-to-merge", problems: [] }, {}).batchId,
+    modelId: "exact",
+    featureIds: {},
+  } as const;
+  await screen.rerender(<Panel server={server} viewer={null} shows={preview} />);
+  await screen.rerender(<Panel server={server} viewer={viewer} shows={preview} />);
+  await expect.element(bore).toBeVisible();
+  expect(viewer.selected).toEqual([BORE]);
+});
+
 it("takes focus only for a click on the model", async () => {
   const server = new StandInServer();
   const viewer = new StandInViewer();
@@ -1655,6 +1676,16 @@ it("knows a new hole by a click on the rebuilt model, before and after the next 
 
   // Onshape calls it by an id of its own, which the draft has never heard of.
   const batch = batchOf(server, ready, { [placeholder]: "FBuiltHole" });
+  const preview = {
+    _tag: "ready",
+    draftRevision: 1,
+    batchId: batch.batchId,
+    modelId: "exact",
+    featureIds: batch.featureIds,
+  } as const;
+  await screen.rerender(<Panel server={server} viewer={viewer} shows={preview} />);
+  await viewer.clickFace(["FBuiltHole"]);
+  await expect.element(screen.getByRole("textbox", { name: "Hole 1 Diameter" })).toBeVisible();
   await screen.rerender(<Panel server={server} viewer={viewer} batch={batch} shows="batch" />);
   await viewer.clickFace(["FBuiltHole"]);
   await expect.element(screen.getByText("Hole 1", { exact: true }).first()).toBeVisible();

@@ -4621,7 +4621,13 @@ const make = Effect.gen(function* () {
       plan: { draftRevision },
     } = batch;
     if (state._tag === "ready-to-merge" && checked?.modelId)
-      return { _tag: "ready", draftRevision, batchId, modelId: checked.modelId };
+      return {
+        _tag: "ready",
+        draftRevision,
+        batchId,
+        modelId: checked.modelId,
+        featureIds: batch.featureIds,
+      };
     if (state._tag === "interrupted")
       return { _tag: "unavailable", draftRevision, reason: "offline" };
     if (state._tag === "failed") {
