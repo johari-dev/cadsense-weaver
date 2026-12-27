@@ -5343,7 +5343,8 @@ scenario("Preview: only the changes missing from a partial drawing need Onshape"
       states[0]?.preview?._tag === "building" ? states[0].preview.estimateSeconds : undefined,
     );
     assert.strictEqual(states[1]?.preview?._tag, "ready");
-    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 2);
+    assert.lengthOf(world.onshape.calls.filter(isUpdate), 2);
+    assert.lengthOf(world.onshape.branches(), 1);
   }),
 );
 
