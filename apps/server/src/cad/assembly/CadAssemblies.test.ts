@@ -1046,6 +1046,51 @@ robotTest("Q Sync retries a broken drawing even while the load is still running"
   }),
 );
 
+robotTest("a shared edit waits for the opening table once, independently of shapes", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    const builds = yield* holdBuilds(world);
+    onshape.withSizes = true;
+    const table = yield* hold(onshape, `/e/${MORE}/variables`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* table.reached;
+    const pending = yield* assemblies
+      .read({ threadId, waitForSizes: true })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    const first = yield* assemblies.read({ threadId });
+    assert.strictEqual(first.sizes, "loading");
+    assert.isUndefined(pending.pollUnsafe());
+    yield* table.release;
+    const ready = yield* Fiber.join(pending);
+    assert.strictEqual(ready.revision, first.revision);
+    assert.isUndefined(ready.sizes);
+    assert.strictEqual(ready.studios?.[0]?.elementId, MORE);
+    assert.lengthOf(
+      onshape.calls.filter(({ path }) => path.endsWith("/variables")),
+      1,
+    );
+    assert.isTrue((yield* statusOf(assemblies))?.isLoading);
+    yield* builds.release;
+  }),
+);
+
+robotTest("a shared edit sees incomplete sizes when the opening table times out", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.withSizes = true;
+    const table = yield* hold(onshape, `/e/${MORE}/variables`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* table.reached;
+    const pending = yield* assemblies
+      .read({ threadId, waitForSizes: true })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("5 seconds");
+    assert.strictEqual((yield* Fiber.join(pending)).sizes, "incomplete");
+  }),
+);
+
 robotTest("Q Sync retries incomplete shared sizes while shapes are still coming", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
