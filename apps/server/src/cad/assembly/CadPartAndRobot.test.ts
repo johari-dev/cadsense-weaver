@@ -1409,10 +1409,11 @@ scenario(
       assert.deepEqual(yield* world.heel, NEW);
       yield* world.edit(95);
       const draft = yield* world.draft;
-      assert.deepInclude(yield* Effect.flip(pick(world, ARM, draft.revision)), {
-        reason: "draft-has-edits",
-      });
-      assert.deepEqual(yield* world.draft, draft);
+      yield* pick(world, ARM, draft.revision);
+      onshape.calls.length = 0;
+      yield* pick(world, PLATE, (yield* world.draft).revision);
+      assert.deepEqual((yield* world.draft).workingFeatures, draft.workingFeatures);
+      assert.notInclude(world.askedOf(PLATE), "features");
     }),
 );
 

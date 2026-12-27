@@ -31,6 +31,7 @@ import * as Schema from "effect/Schema";
 import { type ParseError, parse as parseJsonWithErrors } from "jsonc-parser";
 
 import * as ServerConfig from "../../config.ts";
+import { isEdited } from "../batch/sameFeatureJson.ts";
 import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
 import { contentIdOf, regainIds, sameJson, workingListProblem } from "./featureList.ts";
 
@@ -315,11 +316,24 @@ const park = (
     ...current
   }: OpenCopy,
   selected: StoredTab | undefined,
-): Document => ({
-  others: [current, ...(document?.others ?? []).filter((tab) => tab !== selected)],
-  undo: document?.undo ?? chain(current, "undoTo"),
-  redo: document?.redo ?? chain(current, "redoTo"),
-});
+): Document | undefined => {
+  const undo = document?.undo ?? chain(current, "undoTo");
+  const redo = document?.redo ?? chain(current, "redoTo");
+  const others = (document?.others ?? []).filter((tab) => tab !== selected);
+  // A clean tab without any history can follow main on the next click. In particular
+  // a derived part can change when a different tab is edited in Onshape.
+  const belongs = (step: Step) => step.elementId === current.manifest?.source.elementId;
+  if (
+    current.variableChanges.length ||
+    current.partLooks?.length ||
+    current.requests.length ||
+    undo.some(belongs) ||
+    redo.some(belongs) ||
+    isEdited(current.baseFeatures, current.workingFeatures)
+  )
+    others.unshift(current);
+  return others.length || undo.length || redo.length ? { others, undo, redo } : undefined;
+};
 
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 /**
