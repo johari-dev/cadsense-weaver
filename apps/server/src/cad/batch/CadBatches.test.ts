@@ -353,6 +353,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let faceMakers: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
   const clicks = { merge: 0, discard: 0 };
   let draft: CadDraft;
+  // A refresh leaves this tab available for restore, outside the live document.
   let sibling: CadDraft | undefined;
   let clean: CadDraft | undefined;
   /** Another document of the same user, empty. */
@@ -779,7 +780,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               ? Effect.succeed(
                   clean
                     ? [clean, draft]
-                    : sibling
+                    : draft.documentHistory && sibling
                       ? [draft, { ...sibling, revision: draft.revision }]
                       : [draft],
                 )
