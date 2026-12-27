@@ -448,6 +448,18 @@ export const start = async (options: {
   let addsHole = false;
   let refusesScripts = false;
   let cutNextWrite: (() => void) | undefined;
+  // The first message releases two more existing tabs. Count each preparation GET
+  // once, even if it races the opening. A duplicate or a call for the new part still counts.
+  const openingVersion = documents[NEW_ROBOT]!.fake.main().microversion;
+  const preparation = new Set(
+    robot.tabs
+      .filter(({ name }) => ["Frame rail", "Belly pan", "Bumper"].includes(name))
+      .flatMap(({ id }) => [
+        `/partstudios/d/${NEW_ROBOT}/m/${openingVersion}/e/${id}/features`,
+        `/variables/d/${NEW_ROBOT}/w/${WID}/e/${id}/variables`,
+      ]),
+  );
+  let prepared = 0;
   let asked = 0;
   let robotDelay = 0;
   let everyDelay = 0;
@@ -467,6 +479,7 @@ export const start = async (options: {
     api: async (path, request, response) => {
       const headers = { "set-cookie": site.cookiesFor(request) };
       asked += 1;
+      if (request.method === "GET" && preparation.delete(path)) prepared += 1;
       if (path.endsWith("/gltf")) shapeRequests.push(path.split("/").at(-2)!);
       if (everyDelay > 0) await new Promise((resolve) => setTimeout(resolve, everyDelay).unref());
       const body = await bodyOf(request);
@@ -729,7 +742,11 @@ export const start = async (options: {
       slowDown: (milliseconds: number) => void (robotDelay = milliseconds),
     },
     /** The robot whose document has an empty Part Studio. */
-    newRobot: { fake: documents[NEW_ROBOT]!.fake, placed: () => placedIn(NEW_ROBOT) },
+    newRobot: {
+      fake: documents[NEW_ROBOT]!.fake,
+      placed: () => placedIn(NEW_ROBOT),
+      preparationReads: () => prepared,
+    },
     reads,
     shapeRequests,
     /** How many calls the app has made, to any document. */

@@ -3010,6 +3010,7 @@ chapter("A new part for the robot", async () => {
     await button("Open").click();
     await seesRobotSource();
     const before = onshape.asked();
+    const prepared = newRobot.preparationReads();
     await sendMessage("Build written-bracket.json as a new part");
     // The panel goes along: to the part that the agent draws, and back when it places that.
     await button("Back to Practice robot").waitFor();
@@ -3056,7 +3057,11 @@ chapter("A new part for the robot", async () => {
       .waitFor();
     await newPartsBadge(2).waitFor();
     await seesLiveModel(page);
-    return [check("Calls to Onshape since", onshape.asked() - before, 0)];
+    const background = newRobot.preparationReads() - prepared;
+    return [
+      `Reads to prepare existing parts: ${background}`,
+      check("Other calls to Onshape", onshape.asked() - before - background, 0),
+    ];
   });
   await step("A link of another document is refused, and nothing is sent", async (page) => {
     await startSending(page);
