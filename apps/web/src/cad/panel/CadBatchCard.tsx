@@ -370,6 +370,7 @@ const sentCount = ({ state, plan }: CadBatch) => {
   const total = changeCount(plan);
   if (state._tag !== "applying") return state._tag === "checking" ? total : 0;
   const { appliedOperations } = state;
+  if (plan.otherParts?.length) return appliedOperations + (plan.variableChanges?.length ?? 0);
   return appliedOperations === 0 ? 0 : appliedOperations + (total - plan.operations.length);
 };
 

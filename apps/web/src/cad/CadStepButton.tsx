@@ -14,7 +14,11 @@ export function CadStepButton(props: {
   readonly label: ReactNode;
   readonly disabled: boolean;
   readonly onClick: () => void;
-  readonly alternate?: { readonly onClick: () => void; readonly label: ReactNode } | undefined;
+  /** Null reserves Alt-click when this part has no independent step. */
+  readonly alternate?:
+    | { readonly onClick: () => void; readonly label: ReactNode }
+    | null
+    | undefined;
 }) {
   const { step, label, disabled } = props;
   const Icon = ICONS[step];
@@ -26,7 +30,7 @@ export function CadStepButton(props: {
             aria-disabled={disabled}
             onClick={(event) => {
               if (disabled) return;
-              if (event.altKey && props.alternate) props.alternate.onClick();
+              if (event.altKey && props.alternate !== undefined) props.alternate?.onClick();
               else props.onClick();
             }}
             size="icon-xs"

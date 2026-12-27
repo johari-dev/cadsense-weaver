@@ -13371,11 +13371,32 @@ for (const mode of ["one click", "restart", "lost answer", "refuse second tab"] 
       assert.strictEqual(valueOf(main.studio.features[3], "radius"), failed ? "3 mm" : "4 mm");
       assert.strictEqual(valueOf(main.tabs[SIDE]?.features[3], "radius"), failed ? "3 mm" : "7 mm");
       if (failed) {
+        if (end.state._tag !== "failed" || end.state.failure._tag !== "rebuild-failed")
+          return assert.fail(describeState(end.state));
+        assert.match(end.state.failure.problems[0]!.name, /^Arm \/ /);
+        assert.isNull(end.state.failure.problems[0]!.operationIndex);
         assert.deepEqual(main.tables[SIZES], sizes);
         assert.strictEqual(valueOf(world.draft().workingFeatures[3], "radius"), "4 mm");
       } else assert.deepEqual(sizesIn(world), newSizes);
     }),
   );
+
+// A refusal must not identify an unrelated operation on the selected tab.
+tableScenario("document Send: a sibling rejection has no selected feature index", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+    world.onshape.interfere({
+      on: (call) => isUpdate(call) && call.path.includes(SIDE),
+      answer: { status: 403 },
+    });
+    yield* world.sendAll;
+    const { state } = yield* waits(world, "failed");
+    if (state._tag !== "failed" || state.failure._tag !== "rejected")
+      return assert.fail(describeState(state));
+    assert.isNull(state.failure.operationIndex);
+  }),
+);
 
 // Selecting an unchanged tab must neither hide the work nor require a second click.
 tableScenario("document Send: only the other tab changed", (world) =>

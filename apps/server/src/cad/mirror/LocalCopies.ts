@@ -936,6 +936,8 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       revision,
       replacedText: previous?.absorbed ?? null,
     };
+    if (selecting?.wentBack)
+      about = { ...about, wentBack: { ...selecting.wentBack, requests: requestsIn(selecting) } };
     yield* commit(paths, copy, author, about, selecting === undefined);
     return revision;
   }, Effect.uninterruptible);
@@ -1071,7 +1073,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       `sketch-text-${elementId}-${microversionId}.json`,
     );
 
-  /** Keeps the text for one version of main, and drops the one before. */
+  /** Hidden previews still depend on the exact sketch text of their own saved base. */
   const saveSketchText = Effect.fn("LocalCopies.saveSketchText")(function* (
     threadId: ThreadId,
     source: SketchTextOf,
@@ -1081,8 +1083,12 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     const folder = path.dirname(file);
     yield* fs.writeFile(`${file}.new`, bytes);
     yield* fs.rename(`${file}.new`, file);
+    const copy = yield* read(pathsOf(threadId));
+    const keep = new Set([path.basename(file)]);
+    for (const tab of copy?.document?.others ?? [])
+      if (tab.manifest) keep.add(path.basename(sketchTextFile(threadId, tab.manifest.source)));
     for (const name of yield* fs.readDirectory(folder))
-      if (name.startsWith("sketch-text-") && name !== path.basename(file))
+      if (name.startsWith("sketch-text-") && !keep.has(name))
         yield* fs.remove(path.join(folder, name));
   });
 

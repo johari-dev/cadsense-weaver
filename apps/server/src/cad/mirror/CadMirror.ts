@@ -824,6 +824,7 @@ const make = Effect.gen(function* () {
             );
             yield* leaveShape(threadId);
             yield* readShapeLater(threadId, reads, base, tab.baseFeatures);
+            yield* readSketchText(threadId, reads, base, tab.baseFeatures);
             return revision;
           }).pipe(Effect.uninterruptible),
         ),

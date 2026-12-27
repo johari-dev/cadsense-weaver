@@ -1527,12 +1527,25 @@ const make = Effect.gen(function* () {
       ),
     };
   };
-  type Job = ReturnType<typeof jobFor>;
+  type Job = ReturnType<typeof jobFor> & { readonly otherPart?: string | undefined };
+
+  // Only the selected tab's operation indexes can be used in the panel.
+  const problemsIn = (job: Job, problems: readonly CadFeatureProblem[]) =>
+    job.otherPart === undefined
+      ? problems
+      : problems.map((problem) => ({
+          ...problem,
+          name: job.otherPart + " / " + problem.name,
+          operationIndex: null,
+        }));
 
   /** A view of the one durable job. A tab has no independent branch, save file or merge. */
   const otherJobs = (job: Job): Job[] =>
     (job.saved.siblings ?? []).map(({ plan }, index) => ({
       ...job,
+      otherPart: job.saved.batch.plan.otherParts?.find(
+        ({ source }) => source.elementId === plan.source.elementId,
+      )?.name,
       onshape: BatchOnshape.make({ bridge, source: plan.source, accountId: job.saved.accountId }),
       get saved() {
         return atTab(job.saved, index);
@@ -1787,6 +1800,7 @@ const make = Effect.gen(function* () {
     job: Job,
     branchId: OnshapeWorkspaceId,
     start: Features,
+    earlierOperations = 0,
   ) {
     const { steps } = stepsOf(job.saved, start);
     const working = job.saved.workingFeatures;
@@ -1849,7 +1863,7 @@ const make = Effect.gen(function* () {
             BatchOnshape.isRejected(error) && REFUSES_THE_CHANGE.has(error.status),
           ({ message }) => leaveOut(index, step, message).pipe(Effect.as(null)),
         ),
-        rejected("operation", step.operationIndex),
+        rejected("operation", job.otherPart === undefined ? step.operationIndex : null),
       );
     const leaveOut = Effect.fnUntraced(function* (
       index: number,
@@ -1871,8 +1885,8 @@ const make = Effect.gen(function* () {
         if (read !== null) yield* job.set(looked(job.saved, read));
       }
       const { featureIds } = job.saved.batch;
-      yield* job.progress(step.operationIndex);
-      const sent = rejected("operation", step.operationIndex);
+      yield* job.progress(earlierOperations + step.operationIndex);
+      const sent = rejected("operation", job.otherPart === undefined ? step.operationIndex : null);
       const feature = featureIn(step);
       const needed = feature && findNeeded(feature, missing, working);
       if (needed !== undefined) {
@@ -2758,7 +2772,9 @@ const make = Effect.gen(function* () {
 
     const { problems } = yield* findProblems(job, branchId, now, stillLost);
     if (problems.some(blocks)) {
-      return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems } });
+      return yield* new BatchStopped({
+        failure: { _tag: "rebuild-failed", problems: problemsIn(job, problems) },
+      });
     }
     // One entry for each feature. The doubt is what is new, so it leads.
     const others = new Map(problems.map((problem) => [problem.featureId, problem]));
@@ -3202,10 +3218,18 @@ const make = Effect.gen(function* () {
         });
       const repeated = addedBefore(other.saved, other.saved.batch.plan.operations, initial);
       if (repeated.length)
-        return yield* new BatchStopped({ failure: { _tag: "rebuild-failed", problems: repeated } });
+        return yield* new BatchStopped({
+          failure: { _tag: "rebuild-failed", problems: problemsIn(other, repeated) },
+        });
       const steps = stepsOf(other.saved, initial);
       if (steps.conflicts.length)
-        return yield* job.setState({ _tag: "conflicted", conflicts: steps.conflicts });
+        return yield* job.setState({
+          _tag: "conflicted",
+          conflicts: steps.conflicts.map((conflict) => ({
+            ...conflict,
+            name: other.otherPart ? other.otherPart + " / " + conflict.name : conflict.name,
+          })),
+        });
       if (steps.hasMissingPick) return yield* stopped("pick-missing");
       if (steps.unreadable.length) return yield* stopped("picks-unreadable");
     }
@@ -3259,7 +3283,11 @@ const make = Effect.gen(function* () {
       yield* job.record(job.saved.landedSteps, isAsLeft ? version : null, { _tag: "bar-moved" });
     } else {
       yield* sendSteps(job, branchId, start);
-      for (const other of siblings) yield* sendSteps(other, branchId, other.saved.start!);
+      let sent = job.saved.batch.plan.operations.length;
+      for (const other of siblings) {
+        yield* sendSteps(other, branchId, other.saved.start!, sent);
+        sent += other.saved.batch.plan.operations.length;
+      }
     }
     // Rebuild checks see all writes, including later tabs and shared values. The primary
     // check is last so only its model and the complete decision reach the panel.
@@ -3429,7 +3457,7 @@ const make = Effect.gen(function* () {
     let isBlocked = first.isBlocked;
     for (const { tab, main } of others) {
       const result = yield* findProblems(tab, job.mainId, main);
-      problems.push(...result.problems);
+      problems.push(...problemsIn(tab, result.problems));
       isBlocked ||= result.isBlocked;
     }
     yield* job.setState(

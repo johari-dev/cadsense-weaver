@@ -3833,7 +3833,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           );
           expect(there).toHaveLength(1);
           expect(there[0]?.before.milestoneId).not.toEqual(here[0]?.before.milestoneId);
-          yield* mirror.restoreMilestone({
+          const restored = yield* mirror.restoreMilestone({
             threadId,
             revision: back,
             milestoneId: there[0]!.before.milestoneId,
@@ -3841,6 +3841,9 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           expect((yield* mirror.readDocument({ threadId }))[1]?.workingFeatures[1]?.name).toBe(
             "Right",
           );
+          const away = yield* pick(URL.replace(ELEMENT, OTHER_TAB), restored.revision);
+          yield* pick(URL, away);
+          expect(yield* mirror.wentBackTo({ threadId })).toMatchObject({ _tag: "message" });
           return;
         }
         if (how === "sync") yield* mirror.sync({ threadId, discardRevision: last.revision });
@@ -5150,6 +5153,36 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     ],
   });
   const isTextRead = ({ path }: OnshapeCall) => path.endsWith("/featurescriptrepresentation");
+
+  // A hidden comparison must still find the text used in the preview. A missed read
+  // must be retried on return, without fetching a sibling's text a second time.
+  it.effect("document drafts: retain each sketch source and recover missing text on return", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, onshape, fs } = world;
+      onshape.edit([...base, wordless("Pin")]);
+      yield* world.import();
+      const first = yield* mirror.sketchText({ threadId });
+      const source = (yield* world.draft).manifest!.source;
+      const pick = (url: string, revision: number) =>
+        mirror.importPartStudio(
+          { threadId, url },
+          { revision, during: (replace) => replace, picked: true },
+        );
+      const edit = yield* addFeature(mirror, "Left");
+      const picked = yield* pick(URL.replace(ELEMENT, OTHER_TAB), edit.revision);
+      const second = yield* mirror.sketchText({ threadId });
+      assert.include(yield* fs.readFileString(second!), OTHER_TAB);
+      assert.strictEqual(yield* mirror.sketchText({ threadId, source }), first);
+      yield* fs.remove(first!);
+      const other = yield* world.update(picked, update(renamed(sketch, "Second plate")));
+      yield* pick(URL, other.revision);
+      assert.strictEqual(yield* mirror.sketchText({ threadId }), first);
+      assert.include(yield* fs.readFileString(first!), ELEMENT);
+      assert.isTrue(yield* fs.exists(second!));
+      assert.lengthOf(onshape.calls.filter(isTextRead), 3);
+    }),
+  );
 
   it.effect(
     "asks for the text of sketch references only when one lacks it, last, once a sync",

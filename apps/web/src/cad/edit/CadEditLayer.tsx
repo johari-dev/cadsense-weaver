@@ -941,7 +941,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         disabled={readOnly || (stepsOfDocument ? !stepsOfDocument.undo : undoTo === null)}
         kind="undo"
         onClick={undo}
-        onAlternate={stepsOfDocument?.undoPart ? () => documentStep("undo-part") : undefined}
+        onAlternate={
+          !stepsOfDocument
+            ? undefined
+            : stepsOfDocument.undoPart
+              ? () => documentStep("undo-part")
+              : null
+        }
         partName={draft.manifest?.name}
         step={
           stepsOfDocument || current === undefined || undoTo === null
@@ -1361,7 +1367,7 @@ function PickedFace(props: {
 
 function StepButton(props: {
   readonly kind: PanelStep;
-  readonly onAlternate?: (() => void) | undefined;
+  readonly onAlternate?: (() => void) | null | undefined;
   readonly partName?: string | undefined;
   /** Null when there is nothing to go to. */
   readonly step: Promise<DraftStep | null> | null;

@@ -1424,6 +1424,8 @@ it("E2 E12 picks another tab with unsent changes and sends both at the revision 
   await expect.element(sizesCard).toBeVisible();
   await expect.element(button(/^Send to Onshape/)).toHaveAccessibleDescription("3 changes, Arm");
   await shot("assembly-changes-on-another-tab");
+  // Alt targets only the selected tab. There is nothing to undo here.
+  await sizesCard.getByRole("button", { name: /^Undo/ }).click({ modifiers: ["Alt"] });
   await button(/^Send to Onshape/).click();
   await vi.waitFor(() =>
     expect(sent(app, "apply").at(-1)?.input).toMatchObject({
