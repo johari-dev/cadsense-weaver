@@ -5344,6 +5344,36 @@ const make = Effect.gen(function* () {
   const coversEdit = ({ stop, partly }: CadLocalResult) =>
     !stop || (partly && !partly.doubtful.length && !partly.leftOut.length && !partly.missesParts);
 
+  const supersede = Effect.fn("CadBatches.supersede")(function* (
+    drawing: Drawing,
+    revision: number,
+  ) {
+    const { job } = drawing;
+    const { documentId } = job.saved.batch.plan.source;
+    let current = yield* mirror.readDraft({ threadId: job.threadId });
+    if (current.revision !== revision) return;
+    if (current.variableChanges.length && valuesOf(job.saved).length) {
+      // Another shared size may be undone while the original check is in flight.
+      // Each newer revision makes its own decision, including a restored draft.
+      yield* Effect.sleep("3 seconds");
+      if (drawing.release || drawingNow.get(documentId) !== drawing) return;
+      current = yield* mirror.readDraft({ threadId: job.threadId });
+      if (current.revision !== revision) return;
+    }
+    if (current.manifest && !current.workingFilesProblem && current.variableChanges.length) {
+      const part = yield* documentSnapshot(job.threadId, {
+        ...current,
+        manifest: current.manifest,
+      });
+      const sent = yield* SubscriptionRef.get(yield* open(job.threadId));
+      if (samePreviewInputs(job.saved, withEarlierTabs(part, sent))) return;
+    }
+    // A click may have claimed the drawing while we read the draft.
+    if (drawing.release || drawingNow.get(documentId) !== drawing || !job.obsolete) return;
+    drawingNow.delete(documentId);
+    yield* Deferred.succeed(job.obsolete, undefined);
+  });
+
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -5365,8 +5395,7 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const revision = rebuilding ?? result?.draftRevision;
               if (revision === undefined) return;
-              // A click claims the check before releasing the action lock. A newer
-              // edit can only supersede an unclaimed, speculative drawing.
+              // Stop before the next write. Only reads can wait for Undo.
               for (const [id, drawing] of drawingNow) {
                 const { job, release } = drawing;
                 if (
@@ -5376,6 +5405,13 @@ const make = Effect.gen(function* () {
                   revision <= job.saved.batch.plan.draftRevision
                 )
                   continue;
+                if (job.saved.batch.state._tag === "checking") {
+                  const check = supersede(drawing, revision).pipe(
+                    logOnly("Could not compare a changed preview"),
+                  );
+                  yield* Effect.forkIn(check, scope);
+                  continue;
+                }
                 drawingNow.delete(id);
                 yield* Deferred.succeed(job.obsolete, undefined);
               }

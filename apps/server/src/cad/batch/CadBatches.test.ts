@@ -16594,6 +16594,69 @@ for (const pause of [
   );
 }
 
+// The picture may be visible while the feature list is still coming. An extra
+// size followed by Undo must not lose that check, even if Send comes later.
+// Keeping the extra size must still cancel the first check and merge both sizes.
+for (const when of ["immediately", "later", "without Undo"] as const) {
+  bigScenario(`Preview: Send ${when} after editing a visible but unchecked size`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const release = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isListRead,
+        after: Deferred.await(release).pipe(
+          Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+        ),
+      });
+      world.changeVariable();
+      yield* world.built();
+      const shown = yield* Deferred.make<string>();
+      const edits = yield* Queue.unbounded<number>();
+      const watching = yield* world.watch().pipe(
+        Stream.runForEach(({ result, preview }) => {
+          if (preview?._tag === "ready" && preview.checking)
+            return Deferred.succeed(shown, preview.batchId);
+          if (preview?._tag === "building" && result)
+            return Queue.offer(edits, result.draftRevision);
+          return Effect.void;
+        }),
+        Effect.forkScoped,
+      );
+      assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
+      yield* TestClock.adjust("1 second");
+      const first = yield* Deferred.await(shown);
+      world.changeVariable("height", "30 mm");
+      yield* world.built();
+      assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
+      yield* TestClock.adjust("1700 millis");
+      const undo = when !== "without Undo";
+      if (undo) {
+        world.undoVariable();
+        world.changeVariable();
+        yield* world.built();
+        assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
+      }
+      if (when !== "immediately") yield* TestClock.adjust("4 seconds");
+      if (!undo) yield* Deferred.await(cancelled);
+      assert.strictEqual(yield* Deferred.isDone(cancelled), !undo);
+      const sent = yield* world.sendAll;
+      yield* Deferred.succeed(release, undefined);
+      yield* world.refreshed;
+      yield* Fiber.interrupt(watching);
+      assert.strictEqual(sent.batchId === first, undo);
+      assert.deepEqual(sizesIn(world)?.slice(0, 2), [
+        "width 50 mm",
+        undo ? "height 20 mm" : "height 30 mm",
+      ]);
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), undo ? 1 : 2);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), undo ? 1 : 2);
+      assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), undo ? 1 : 2);
+      assert.lengthOf(onshape.calls.filter(isMerge), 1);
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("8 seconds")),
+  );
+}
+
 // Undo or a newer edit must free the document for the next drawing, but a
 // click that already claimed the draft still owns that exact check.
 for (const slow of ["list", "shape"] as const) {
