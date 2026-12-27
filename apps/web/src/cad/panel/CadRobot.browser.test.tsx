@@ -3609,6 +3609,8 @@ it("keeps a queued send visible and pauses dismissal while reading the result", 
     ...agreedBatch(world, mergedState(), {
       alsoChanges: { partStudios: ["Side plate"], notChecked: [], assemblies: ["Gearbox"] },
     }),
+    // Auto-dismissal remembers this id across panel restarts.
+    batchId: CadBatchId.make("queued-result"),
     branchWorkspaceId: null,
   };
   using _timers = fakeTimers();
