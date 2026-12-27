@@ -5240,7 +5240,7 @@ it("keeps the exact robot unconfirmed when Main returns no file after a failure"
       },
     }),
   );
-  await expect.element(page.getByText(/could not be loaded/)).toBeVisible();
+  await expect.element(page.getByText(/3 kinds of parts could not be loaded/)).toBeVisible();
   await expect.element(page.getByText("Not confirmed by Onshape yet")).toBeVisible();
   expect(app.asked.models.at(-1)).toBe("exact robot");
 });
