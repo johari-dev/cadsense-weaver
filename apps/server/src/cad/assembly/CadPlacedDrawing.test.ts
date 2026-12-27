@@ -88,6 +88,7 @@ const makeWorld = Effect.gen(function* () {
   const onshape = {
     now: id("1"),
     length: 0.2,
+    offset: 0,
     isEmpty: false,
     calls: 0,
     recorded: null as Uint8Array | null,
@@ -123,7 +124,7 @@ const makeWorld = Effect.gen(function* () {
       };
       const instances = [{ ...place, ...piece, id: "Own", name: "Plate <1>" }];
       const occurrences = [
-        { path: ["Own"], transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+        { path: ["Own"], transform: [1, 0, 0, onshape.offset, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
       ];
       return {
         body: {
@@ -456,6 +457,16 @@ live("the assembly follows the partial and exact draft, never an old revision", 
         modelId: yield* world.saveSynced(BASE, "PART"),
       },
     } satisfies CadLocalRebuild;
+    // No solved positions for this version. Keep the Part Studio usable and end the assembly wait.
+    const wrong = {
+      ...exact,
+      preview: { ...exact.preview, microversionId: OnshapeMicroversionId.make(id("7")) },
+    };
+    const failed = yield* drawing
+      .withDraft({ threadId }, Stream.make(wrong))
+      .pipe(Stream.take(2), Stream.runCollect, Effect.timeout("5 seconds"));
+    expect(failed[1]?.preview).toEqual({ ...wrong.preview, assemblyUnavailable: true });
+    world.onshape.offset = 0.048;
     // A late synced shape has restarted the local worker. The preview already has all the parts.
     const ready = yield* shown({ ...exact, rebuilding: draftRevision, result: null });
     expect(yield* shown(exact)).toEqual(ready);
@@ -470,7 +481,9 @@ live("the assembly follows the partial and exact draft, never an old revision", 
     expect(yield* Fiber.join(waiting)).toEqual(ready);
     world.gate.rebuilt = Effect.die("A closed panel should still have its exact drawing");
     expect(yield* drawing.latestDraft({ threadId })).toEqual(ready);
-    expect((yield* targets)?.modelId).toBe(ready.modelId);
+    const pick = yield* targets;
+    expect(pick?.modelId).toBe(ready.modelId);
+    expect(pick?.place[12]).toBeCloseTo(0.048);
     world.gate.rebuilt = Effect.succeed(local.result);
     yield* world.editAsUser(threadId, [thickness("15 mm")]);
     const old = yield* drawing
@@ -483,7 +496,7 @@ live("the assembly follows the partial and exact draft, never an old revision", 
     world.gate.rebuilt = Effect.succeed({ ...local.result, draftRevision: revision });
     expect(yield* drawing.latestDraft({ threadId })).toEqual({ ...first, draftRevision: revision });
     expect((yield* world.assemblies.readModel({ threadId })).modelId).toBe(baseModelId);
-    expect(world.onshape.calls).toBe(calls + 1);
+    expect(world.onshape.calls).toBe(calls + 2);
   }),
 );
 
