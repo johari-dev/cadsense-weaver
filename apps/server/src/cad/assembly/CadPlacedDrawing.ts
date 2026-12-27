@@ -2,6 +2,7 @@ import {
   type CadAssemblyPiece,
   type CadDraft,
   type CadDraftDrawing,
+  type CadDraftPreview,
   type CadLocalError,
   type CadLocalResult,
   type CadLocalRebuild,
@@ -102,6 +103,10 @@ export class CadPlacedDrawing extends Context.Service<
     readonly withDraft: (
       input: CadThreadInput,
       results: Stream.Stream<CadLocalRebuild>,
+      previewFor?: (
+        threadId: ThreadId,
+        draftRevision: number,
+      ) => Stream.Stream<CadDraftPreview | null>,
     ) => Stream.Stream<CadLocalRebuild>;
     /** Keeps placed parts drawn through edits and syncs of the assembly. */
     readonly follow: (input: CadThreadInput) => Stream.Stream<never>;
@@ -530,23 +535,70 @@ const make = Effect.gen(function* () {
         (!partly || partly.doubtful.length || partly.leftOut.length || partly.missesParts)
       )
         return null;
-      if (!modelId) return null;
+      const { assembly } = yield* assemblies.read({ threadId });
+      if (
+        assembly.ref.documentId !== tab.documentId ||
+        assembly.ref.workspaceId !== tab.workspaceId ||
+        assembly.ref.microversionId !== tab.microversionId
+      )
+        return null;
+      const index = assembly.sources.findIndex(
+        (one) =>
+          one.documentId === tab.documentId &&
+          one.elementId === tab.elementId &&
+          one.microversionId === tab.microversionId &&
+          one.versionId === null &&
+          one.configuration === "default",
+      );
+      const visible = assembly.pieces.flatMap(({ state, shape }) =>
+        state === "shown" && shape?.source === index ? [shape.partId] : [],
+      );
+      if (!visible.length) return null;
+      if (!modelId) return "unmatched" as const;
       const header = (id: string) =>
         readModelHeader(cadModelPath(path, stateDir, id)).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.catch(storageFailed),
         );
       const partIds = new Map<string, string>();
+      const unchanged = new Set<string>();
+      const changed = new Set<string>();
+      const nextModel = yield* header(modelId);
       if (ready) {
-        for (const { partId } of (yield* header(modelId)).parts) partIds.set(partId, partId);
+        const original = yield* assemblies.shapeOf({ threadId, source: assembly.sources[index]! });
+        const before = original && (yield* header(original).pipe(Effect.orElseSucceed(() => null)));
+        const boxes = new Map(
+          before
+            ? before.parts.map(
+                ({ partId, transform, mesh }) =>
+                  [partId, boxAt(transform, before.meshes[mesh]!.bounds)] as const,
+              )
+            : [],
+        );
+        for (const { partId, transform, mesh } of nextModel.parts) {
+          partIds.set(partId, partId);
+          const old = boxes.get(partId);
+          if (!old) continue;
+          const box = boxAt(transform, nextModel.meshes[mesh]!.bounds);
+          // A new tessellation can move a curved edge slightly without any edit.
+          if (
+            [...box.min, ...box.max].some(
+              (v, i) => Math.abs(v - [...old.min, ...old.max][i]!) > 0.0005,
+            )
+          )
+            changed.add(partId);
+        }
       } else if (partly) {
+        // The partial file contains the untouched synced bodies alongside the new solids.
+        const made = new Set(partly.made.map(({ partId }) => partId));
+        for (const { partId } of nextModel.parts) if (!made.has(partId)) unchanged.add(partId);
         for (const { partId, syncedPartId } of partly.made)
           if (syncedPartId) partIds.set(syncedPartId, partId);
       } else {
-        if (!sameOutlines(draft.baseFeatures, draft.workingFeatures)) return null;
+        if (!sameOutlines(draft.baseFeatures, draft.workingFeatures)) return "unmatched" as const;
         const synced = yield* models.read({ threadId, source: { _tag: "synced", base: tab } });
         const bodies = draftBodies(
-          yield* header(modelId),
+          nextModel,
           draft.workingFeatures.map((f) => f.featureId),
           draft.historySince,
         );
@@ -568,11 +620,14 @@ const make = Effect.gen(function* () {
           if (next) partIds.set(partId, next.partId);
         }
       }
+      if (!ready && visible.some((id) => !partIds.has(id) && !unchanged.has(id)))
+        return "unmatched" as const;
       if (!partIds.size) return null;
       const drawn = yield* assemblies.drawDraft({
         ...input,
         modelId,
         partIds,
+        changed,
         exact: ready !== null,
       });
       return drawn && (yield* stillCurrent(threadId, drawn));
@@ -600,10 +655,15 @@ const make = Effect.gen(function* () {
       return late && (yield* stillCurrent(threadId, late));
     }
     if (result.draftRevision !== draftRevision) return null;
-    return yield* drawDraft(threadId, baseModelId, { rebuilding: null, result });
+    const answer = yield* drawDraft(threadId, baseModelId, { rebuilding: null, result });
+    return answer === "unmatched" ? null : answer;
   });
 
-  const withDraft: CadPlacedDrawing["Service"]["withDraft"] = ({ threadId }, results) => {
+  const withDraft: CadPlacedDrawing["Service"]["withDraft"] = (
+    { threadId },
+    results,
+    previewFor,
+  ) => {
     const base = assemblies.status({ threadId }).pipe(
       Stream.map((status) =>
         status && !status.isLoading ? (status.robot?.modelId ?? null) : null,
@@ -626,20 +686,37 @@ const make = Effect.gen(function* () {
             ? { ...local, drawing: last }
             : local;
         // A large assembly can take another moment to put together. Emit the part immediately.
-        const drawing = drawDraft(threadId, baseModelId, local).pipe(
-          Effect.catch((cause) =>
-            Effect.logDebug("Could not draw a draft in its assembly.", { cause }).pipe(
-              Effect.as(null),
+        const draw = (state: CadLocalRebuild) =>
+          drawDraft(threadId, baseModelId, state).pipe(
+            Effect.catch((cause) =>
+              Effect.logDebug("Could not draw a draft in its assembly.", { cause }).pipe(
+                Effect.as(null),
+              ),
             ),
-          ),
-        );
+          );
+        const show = (state: CadLocalRebuild, answer: CadDraftDrawing) => {
+          last = answer;
+          return { ...state, drawing: answer };
+        };
         return Stream.make(first).pipe(
           Stream.concat(
-            Stream.fromEffect(drawing).pipe(
-              Stream.filter((answer) => answer !== null),
-              Stream.map((answer) => {
-                last = answer;
-                return { ...local, drawing: answer };
+            Stream.fromEffect(draw(local)).pipe(
+              Stream.flatMap((answer): Stream.Stream<CadLocalRebuild> => {
+                if (!answer) return Stream.empty;
+                if (answer !== "unmatched") return Stream.make(show(local, answer));
+                if (!previewFor || local.preview || revision === undefined) return Stream.empty;
+                return previewFor(threadId, revision).pipe(
+                  Stream.flatMap((preview) => {
+                    if (!preview) return Stream.empty;
+                    const next = { ...local, preview };
+                    if (preview._tag !== "ready") return Stream.make(next);
+                    return Stream.fromEffect(draw(next)).pipe(
+                      Stream.map((exact) =>
+                        exact && exact !== "unmatched" ? show(next, exact) : next,
+                      ),
+                    );
+                  }),
+                );
               }),
             ),
           ),

@@ -397,6 +397,28 @@ live("the assembly follows the partial and exact draft, never an old revision", 
       expect(yield* drawing.latestDraft({ threadId })).toBeNull();
       expect(yield* targets).toBeNull();
     }
+    // An apparently complete result has a mapping for a different body, but
+    // cannot attach the one the assembly uses. Ask for the same exact preview.
+    const ambiguous = {
+      ...local.result,
+      partly: {
+        ...local.result.partly,
+        made: [
+          { name: "Arm", partId: "arm", syncedPartId: "OTHER" },
+          { name: "Plate", partId: "OLD" },
+        ],
+      },
+    };
+    world.gate.rebuilt = Effect.succeed(ambiguous);
+    expect(yield* drawing.latestDraft({ threadId })).toBeNull();
+    const fallback = yield* drawing
+      .withDraft(
+        { threadId },
+        Stream.make({ rebuilding: null, result: ambiguous }),
+        (_, revision) => Stream.make({ _tag: "building", draftRevision: revision }),
+      )
+      .pipe(Stream.take(2), Stream.runCollect, Effect.timeout("5 seconds"));
+    expect(fallback[1]?.preview).toEqual({ _tag: "building", draftRevision });
     const started = yield* Deferred.make<void>();
     const resume = yield* Deferred.make<void>();
     world.gate.rebuilt = Deferred.succeed(started, undefined).pipe(
@@ -439,7 +461,7 @@ live("the assembly follows the partial and exact draft, never an old revision", 
       baseModelId,
       exact: true,
       partModelId: exact.preview.modelId,
-      replacements: [{ id: "Own", partId: "PART" }],
+      replacements: [{ id: "Own", partId: "PART", changed: true }],
     });
     yield* Deferred.succeed(resume, undefined);
     expect(yield* Fiber.join(waiting)).toEqual(ready);

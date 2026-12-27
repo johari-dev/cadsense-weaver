@@ -182,6 +182,7 @@ export class CadAssemblies extends Context.Service<
         readonly modelId: string;
         /** Part id as last synced to the id of its replacement in the draft model. */
         readonly partIds: ReadonlyMap<string, string>;
+        readonly changed?: ReadonlySet<string>;
         /** A missing solid must never be filled in from the sync in an exact drawing. */
         readonly exact?: boolean;
       },
@@ -669,7 +670,16 @@ const make = Effect.gen(function* () {
   });
 
   const drawDraft: CadAssemblies["Service"]["drawDraft"] = Effect.fn("CadAssemblies.drawDraft")(
-    function* ({ threadId, tab, baseModelId, modelId, partIds, exact = false, draftRevision }) {
+    function* ({
+      threadId,
+      tab,
+      baseModelId,
+      modelId,
+      partIds,
+      changed,
+      exact = false,
+      draftRevision,
+    }) {
       const opened = yield* find(threadId);
       const { saved, extra } = opened;
       if (
@@ -710,13 +720,17 @@ const make = Effect.gen(function* () {
       )
         return null;
       const shapes = [...saved.shapes.map((s) => s.modelId), ...extra.shapes];
-      const replacements: Array<{ id: string; partId: string }> = [];
+      const replacements: Array<CadDraftDrawing["replacements"][number]> = [];
       const shown = pieces.map((piece) => {
         if (piece.shape?.source !== source || piece.state !== "shown" || !piece.transform)
           return piece;
         const partId = partIds.get(piece.shape.partId);
         if (!partId) return piece;
-        replacements.push({ id: pieceId(piece.path), partId });
+        replacements.push({
+          id: pieceId(piece.path),
+          partId,
+          ...(changed?.has(partId) && { changed: true as const }),
+        });
         return { ...piece, shape: { source: shapes.length, partId } };
       });
       if (!replacements.length) return null;

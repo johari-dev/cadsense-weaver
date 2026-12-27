@@ -99,7 +99,7 @@ export const layer = Layer.mergeAll(
       return CadLocalRpcGroup.of({
         [CAD_WS_METHODS.subscribeLocalRebuild]: (input) =>
           input.preview
-            ? drawing.withDraft(input, batches.watchDraft(input))
+            ? drawing.withDraft(input, batches.watchDraft(input), batches.previewFor)
             : rebuilds.watch(input),
         [CAD_WS_METHODS.rebuildMilestone]: (input) => rebuilds.rebuildMilestone(input),
       });
