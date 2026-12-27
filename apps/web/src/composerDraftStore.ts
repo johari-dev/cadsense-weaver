@@ -280,10 +280,13 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
   removeItem: (name) => composerDebouncedStorage.removeItem(name),
 };
 
+/** Save the session before the desktop app commits the address that points to it. */
+export function flushComposerDraftStorage(): void {
+  composerDebouncedStorage.flush();
+}
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
-    composerDebouncedStorage.flush();
-  });
+  window.addEventListener("beforeunload", flushComposerDraftStorage);
 }
 
 export const PersistedComposerImageAttachment = Schema.Struct({

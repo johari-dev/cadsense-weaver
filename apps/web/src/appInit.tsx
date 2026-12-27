@@ -6,6 +6,7 @@ import {
 import { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { getMessages, msg, onLocaleChange } from "gt-react";
 
@@ -30,6 +31,7 @@ import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./brandin
 import { isElectron } from "./env";
 import {
   DraftId,
+  flushComposerDraftStorage,
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
   useComposerDraftStore,
@@ -133,37 +135,59 @@ function startClientAppearance(): void {
 function startDesktopThreadRestore(router: AppRouter) {
   const key = "t3code:last-desktop-thread";
   const LastThread = Schema.Union([ScopedThreadRef, DraftId]);
-  if (router.history.location.href === "/") {
-    const saved = readLocalStorageValue(key, null, Schema.NullOr(LastThread));
-    if (saved !== null) {
-      const location =
-        typeof saved === "string"
-          ? router.buildLocation({ to: "/draft/$draftId", params: { draftId: saved } })
-          : router.buildLocation({ to: "/$environmentId/$threadId", params: saved });
-      router.history.replace(location.href);
-    }
+  let saved = readLocalStorageValue(key, null, Schema.NullOr(LastThread));
+  if (router.history.location.href === "/" && saved !== null) {
+    const location =
+      typeof saved === "string"
+        ? router.buildLocation({ to: "/draft/$draftId", params: { draftId: saved } })
+        : router.buildLocation({ to: "/$environmentId/$threadId", params: saved });
+    router.history.replace(location.href);
   }
-  // Chromium can otherwise keep even the previous chat on disk for seconds after a switch.
+
+  // Chromium can leave the previous chat on disk for seconds after a switch.
   const flush = () => void window.desktopBridge?.flushLocalStorage?.().catch(() => {});
-  useRightPanelStore.subscribe((next, previous) => {
-    // Zustand persists the new panel after notifying subscribers.
-    if (next.byThreadKey !== previous.byThreadKey) queueMicrotask(flush);
-  });
-  // Remember the chat as it opens, since an interrupted send may leave no shutdown event.
-  // The panel and its camera already persist per thread. Settings and pop-outs leave it alone.
-  router.subscribe("onResolved", () => {
-    const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-    if (!target) return;
+  const remember = (next: typeof LastThread.Type) => {
+    if (Equal.equals(next, saved)) return;
     try {
-      setLocalStorageItem(
-        key,
-        target.kind === "server" ? target.threadRef : target.draftId,
-        LastThread,
-      );
+      if (typeof next === "string" || typeof saved === "string") flushComposerDraftStorage();
+      setLocalStorageItem(key, next, LastThread);
+      saved = next;
       flush();
     } catch {
       // Navigation must still work when storage is full.
     }
+  };
+
+  router.subscribe("onResolved", () => {
+    const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+    if (target?.kind === "server") remember(target.threadRef);
+    if (target?.kind === "draft") {
+      remember(
+        useComposerDraftStore.getState().getPromotedDraftRedirect(target.draftId) ?? target.draftId,
+      );
+    }
+  });
+  // Settings can cover a draft as its first message makes it a server thread.
+  // Zustand persists each change after notifying subscribers.
+  useComposerDraftStore.subscribe((next, previous) => {
+    const id = saved;
+    if (
+      typeof id !== "string" ||
+      next.draftThreadsByThreadKey[id] === previous.draftThreadsByThreadKey[id]
+    )
+      return;
+    queueMicrotask(() => {
+      if (saved !== id) return;
+      const promoted = useComposerDraftStore.getState().getPromotedDraftRedirect(id);
+      if (promoted) remember(promoted);
+      else {
+        flushComposerDraftStorage();
+        flush();
+      }
+    });
+  });
+  useRightPanelStore.subscribe((next, previous) => {
+    if (next.byThreadKey !== previous.byThreadKey) queueMicrotask(flush);
   });
 }
 

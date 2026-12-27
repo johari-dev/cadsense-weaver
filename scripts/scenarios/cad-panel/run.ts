@@ -603,7 +603,7 @@ chapter("A part before the first message", async () => {
     return [check("It is no thread yet", await isDraft(page), true)];
   });
   await step("A restart returns to the part before the first message", async () => {
-    await restartInPlace("quit");
+    await restartInPlace("kill");
     await button("14 features").waitFor();
     await seesLiveModel(running.page);
     await signInAgain(running.page);
@@ -1807,7 +1807,7 @@ chapter("Milestones", async () => {
     ];
   });
   await step("They are all there after a restart", async () => {
-    await restartInPlace("kill");
+    await restartInPlace("quit");
     await seesLocalShape(running.page);
     const now = await widthOnScreen(running.page);
     await button("Wider, a milestone").click();
