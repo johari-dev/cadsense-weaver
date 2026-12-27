@@ -2831,7 +2831,7 @@ it("fits the robot by F, whatever is picked or open, and leaves the letter to a 
   await list.getByRole("heading", { name: "Parts" }).click();
   await userEvent.keyboard("f");
   expect(app.asked.fits).toBe(before + 1);
-  await expect.element(search).toHaveValue("");
+  await expect.element(search).toHaveValue("bum");
 });
 
 it("lets go of a part on Escape before a narrow window closes the panel", async () => {
@@ -3495,8 +3495,11 @@ it("picks a loaded part only if the user has gone on to nothing else, and says i
   await app.click("bumper");
   await backToParts();
   await expect.element(field).toHaveValue(url);
-  // What was picked is taken back, so nothing is.
+  // A direct second pick also returns to the unfinished link.
+  await app.click("bumper");
   await app.click("placed-1");
+  await expect.element(field).toHaveValue(url);
+  // What was picked is taken back, so nothing is.
   await button("Take back").click();
   await button("Load").click();
   await expect.element(picked).toBeVisible();

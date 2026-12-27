@@ -635,12 +635,11 @@ function OpenedRobot(props: {
       setClicks((count) => count + 1);
       setPickedBoughtId(null);
       // A placed part has its controls in the list. Keep the open purchase form with it.
-      if (
-        !pick ||
-        !isPlaced(pick.partId) ||
-        !inspector.current?.querySelector("[data-parts-list] form:not(.hidden)")
-      )
-        setListOpen(false);
+      setListOpen(
+        !!pick &&
+          isPlaced(pick.partId) &&
+          !!inspector.current?.querySelector("[data-parts-list] form:not(.hidden)"),
+      );
       setSelected(pick === null ? [] : [pick.partId]);
       setClicked(pick && { ids: [pick.partId] });
     });

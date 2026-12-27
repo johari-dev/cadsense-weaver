@@ -233,7 +233,7 @@ export function PartMates(props: {
         aria-expanded={expanded}
         aria-label={`${text}. ${detail}`}
         onClick={() => setExpanded(!expanded)}
-        className="flex min-w-0 items-center gap-1.5 rounded py-1 text-left text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-w-0 items-center gap-1.5 rounded py-1 text-left text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         <Icon
           aria-hidden
