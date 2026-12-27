@@ -2048,7 +2048,7 @@ chapter("A part from nothing", async () => {
   await step("It never replaces a part", async (page) => {
     await sendMessage("Build written-bracket.json as a new part");
     await page
-      .getByText(/This thread already has a part/)
+      .getByText(/The draft already has a part/)
       .first()
       .waitFor();
     await button(`${NEW_FEATURES} features`).waitFor();
@@ -2286,62 +2286,6 @@ chapter("A size that parts share", async () => {
       .getByText("#plate_width in Sizes is 200 mm here and 90 mm in Onshape.")
       .waitFor();
     return [check("Main's width", shared.width(), 90)];
-  });
-});
-
-// No part was selected. A failed lookup must not fall back to the part changed by the previous message.
-chapter("Assembly edits from chat", async () => {
-  await step("A shared size is changed directly from the first message", async (page) => {
-    await openThread("Plate sizes");
-    await openCadPanel();
-    await panel().getByLabel("Onshape link").fill(Onshape.SIZED_ROBOT_LINK);
-    await button("Open").click();
-    await seesRobotSource();
-    await sendMessage("Widen the base plate by 10 mm");
-    await agentSaid(page, /^Set #plate_width .*80 mm -> 90 mm/);
-    await button(/^Send to Onshape/).waitFor();
-    return [check("Still in Onshape", onshape.assemblyWidth(), 80)];
-  });
-  await step(
-    "A different tab changed, and the same shared size can still be edited",
-    async (page) => {
-      onshape.changeOtherTab();
-      const threadId = await currentThread(page);
-      await ask(page, (client) => client["cad.syncAssembly"]({ threadId }));
-      await sendMessage("Add another 5 mm to that width");
-      await agentSaid(page, /^Set #plate_width .*95 mm/);
-      const draft = await ask(page, (client) => client["cad.readDraft"]({ threadId }));
-      return [
-        check(
-          "Draft",
-          draft.variableChanges.map((v) => v.expression),
-          ["95 mm"],
-        ),
-        check("Still in Onshape", onshape.assemblyWidth(), 80),
-      ];
-    },
-  );
-  await step("A wrong name leaves the draft alone", async (page) => {
-    await sendMessage("Make the lost flange wider");
-    await agentSaid(page, /No part named "Lost flange"/);
-    await button(/^Send to Onshape/).waitFor();
-    return [check("Still in Onshape", onshape.assemblyWidth(), 80)];
-  });
-  await step("The plate on the left is one of two copies of the same design", async (page) => {
-    await openThread("Bracket thickness");
-    await openCadPanel();
-    await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
-    await button("Open").click();
-    await seesRobotSource();
-    await sendMessage("Make just the arm plate on the left thicker");
-    await agentSaid(page, /Both plates share one design/);
-    return [check("Unsent edits", await button(/^Send to Onshape/).count(), 0)];
-  });
-  await step("A named part changes without selecting it first", async (page) => {
-    await sendMessage("Make the bracket 16 mm thick");
-    await agentSaid(page, /^Edited .*16 mm/);
-    await untilDraft("thickness", 16);
-    await button(/^Send to Onshape/).waitFor();
   });
 });
 
@@ -2586,6 +2530,63 @@ chapter("The whole robot", async () => {
     await showThread("Practice robot");
     await seesLiveModel(page);
     return [check("Calls to Onshape since", asked() - before, 0)];
+  });
+});
+
+// The whole robot needs an empty shape cache, including the bought parts shared by both documents.
+// No part was selected. A failed lookup must not fall back to the part changed by the previous message.
+chapter("Assembly edits from chat", async () => {
+  await step("A shared size is changed directly from the first message", async (page) => {
+    await openThread("Plate sizes");
+    await openCadPanel();
+    await panel().getByLabel("Onshape link").fill(Onshape.SIZED_ROBOT_LINK);
+    await button("Open").click();
+    await seesRobotSource();
+    await sendMessage("Widen the base plate by 10 mm");
+    await agentSaid(page, /^Set #plate_width .*80 mm -> 90 mm/);
+    await button(/^Send to Onshape/).waitFor();
+    return [check("Still in Onshape", onshape.assemblyWidth(), 80)];
+  });
+  await step(
+    "A different tab changed, and the same shared size can still be edited",
+    async (page) => {
+      onshape.changeOtherTab();
+      const threadId = await currentThread(page);
+      await ask(page, (client) => client["cad.syncAssembly"]({ threadId }));
+      await sendMessage("Add another 5 mm to that width");
+      await agentSaid(page, /^Set #plate_width .*95 mm/);
+      const draft = await ask(page, (client) => client["cad.readDraft"]({ threadId }));
+      return [
+        check(
+          "Draft",
+          draft.variableChanges.map((v) => v.expression),
+          ["95 mm"],
+        ),
+        check("Still in Onshape", onshape.assemblyWidth(), 80),
+      ];
+    },
+  );
+  await step("A wrong name leaves the draft alone", async (page) => {
+    await sendMessage("Make the lost flange wider");
+    await agentSaid(page, /No part named "Lost flange"/);
+    await button(/^Send to Onshape/).waitFor();
+    return [check("Still in Onshape", onshape.assemblyWidth(), 80)];
+  });
+  await step("The plate on the left is one of two copies of the same design", async (page) => {
+    await openThread("Bracket thickness");
+    await openCadPanel();
+    await panel().getByLabel("Onshape link").fill(Onshape.SIZED_ROBOT_LINK);
+    await button("Open").click();
+    await seesRobotSource();
+    await sendMessage("Make just the arm plate on the left thicker");
+    await agentSaid(page, /Both plates share one design/);
+    return [check("Unsent edits", await button(/^Send to Onshape/).count(), 0)];
+  });
+  await step("A named part changes without selecting it first", async (page) => {
+    await sendMessage("Make the bracket 16 mm thick");
+    await agentSaid(page, /^Edited .*16 mm/);
+    await untilDraft("thickness", 16);
+    await button(/^Send to Onshape/).waitFor();
   });
 });
 
@@ -2843,7 +2844,7 @@ chapter("A new part for the robot", async () => {
     await sendMessage("What were you told?");
     await agentSaid(
       page,
-      new RegExp(`^The app told me: .*revision \\d+, ${NEW_FEATURES} features`),
+      new RegExp(`^The app told me: [^]*revision \\d+, ${NEW_FEATURES} features`),
     );
     // When its context is shortened, it hears again what the user wrote: at once, and with the next message.
     await sendMessage("Keep 12 mm free at the edge. Shorten your context, then look at the part");
@@ -2867,9 +2868,9 @@ chapter("A new part for the robot", async () => {
     const part = await named();
     check("Here", [part?.name, part?.color], ["Tower gusset", [107, 112, 117, 255]]);
     await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");
-    // The same way as the panel shows.
+    // The agent knows where the new part must go before the user opens Send.
     await page
-      .getByText(/add an empty Part Studio to the assembly's document in Onshape/)
+      .getByText(/empty tab in the assembly's document.*together.*Send to Onshape/)
       .first()
       .waitFor({ timeout: 60_000 });
     await panel()
