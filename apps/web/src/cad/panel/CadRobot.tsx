@@ -128,7 +128,14 @@ function waitingForMain(
   if (
     plan.placed ||
     plan.otherParts?.length ||
-    last.draftRevision !== plan.draftRevision ||
+    (last.draftRevision !== plan.draftRevision &&
+      !(
+        last.drawing?.exact &&
+        last.draftRevision < plan.draftRevision &&
+        plan.variableChanges?.length &&
+        !plan.operations.length &&
+        !plan.partLooks?.length
+      )) ||
     !isFromSameBase(batch, last.part) ||
     last.ref.microversionId !==
       (state._tag === "checking"
@@ -214,7 +221,7 @@ export function CadRobot(props: {
     );
   }
   const { assembly, revision } = pieces.data;
-  const { drawing, preview } = props.rebuild ?? {};
+  const { drawing, preview, result } = props.rebuild ?? {};
   const changed =
     copy && copy.operationCount > 0 && copy.onshape?.source.documentId === assembly.ref.documentId;
   const current =
@@ -288,6 +295,9 @@ export function CadRobot(props: {
   } else if (previous && !keeping && (!changed || status.isLoading || !sameBase)) setPrevious(null);
   const baseId = keeping && !keeping.retired ? keeping.baseModelId : undefined;
   const visibleId = shown?.modelId ?? baseId ?? robot?.modelId;
+  // A sync can change both the copy and revision before the drawing changes.
+  const edit = keeping?.draftRevision ?? (changed ? copy.draftRevision : undefined);
+  const revised = edit === result?.draftRevision ? result?.partly : undefined;
   const heldId = shown?.modelId ?? (robot?.modelId !== baseId ? baseId : null);
   const note =
     changed && preview?.draftRevision === copy.draftRevision && !current?.exact ? (
@@ -327,13 +337,19 @@ export function CadRobot(props: {
           <OpenedRobot
             threadRef={threadRef}
             status={status}
+            markSource={keeping?.part ?? part}
+            edit={edit}
+            made={revised?.made}
+            exactChanges={shown?.exact && !older ? shown.replacements : undefined}
+            hasNewShape={!!current || !!keeping?.drawing}
             confirming={!!keeping}
             onRetired={() => {
               if (keeping && heldId) setPrevious({ ...keeping, retired: true });
             }}
             draftNote={
               keeping ? (
-                changed && copy.draftRevision > keeping.draftRevision ? (
+                changed &&
+                copy.draftRevision > (batch?.plan.draftRevision ?? keeping.draftRevision) ? (
                   gt`Without your latest changes`
                 ) : shown && !shown.exact ? (
                   gt`Local only`
@@ -370,11 +386,85 @@ export function CadRobot(props: {
 const PARTS_VISIBILITY =
   "@max-[46rem]/model:group-has-[[data-robot-send]_section:not([data-part-sizes]_*)]/model:hidden";
 const IN_USE = "[data-cad-in-use]";
+/** Only a changed solid with one known predecessor can identify its occurrences.
+ * The rest of its studio, including solids still in doubt, keeps its own color. */
+function useChangedPieces({
+  assembly,
+  markSource: source,
+  edit,
+  made,
+  exactChanges,
+  isListCurrent,
+  phase,
+  hasNewShape,
+  confirming,
+}: {
+  assembly: CadAssembly;
+  markSource: CadPartStudioRef | undefined;
+  edit: number | undefined;
+  made: readonly { readonly syncedPartId?: string }[] | undefined;
+  exactChanges: NonNullable<CadLocalRebuild["drawing"]>["replacements"] | undefined;
+  isListCurrent: boolean;
+  phase: CadModelPhase;
+  hasNewShape: boolean;
+  confirming: boolean;
+}) {
+  const { ref } = assembly;
+  const key =
+    source && edit !== undefined
+      ? JSON.stringify([ref.documentId, ref.workspaceId, ref.elementId, source, edit])
+      : null;
+  const [finished, setFinished] = useState<string | null>(null);
+  const [known, setKnown] = useState<{ key: string; ids: string[] } | null>(null);
+  if (known && known.key !== key) setKnown(null);
+  if (
+    key &&
+    !known &&
+    made &&
+    source &&
+    isListCurrent &&
+    ref.documentId === source.documentId &&
+    ref.workspaceId === source.workspaceId &&
+    ref.microversionId === source.microversionId
+  ) {
+    const bodies = new Set(made.map(({ syncedPartId }) => syncedPartId));
+    const ids = assembly.pieces.flatMap(({ path, state, isHidden, shape }) => {
+      if (!shape || state !== "shown" || isHidden || !bodies.has(shape.partId)) return [];
+      const tab = assembly.sources[shape.source];
+      return tab &&
+        tab.documentId === source.documentId &&
+        tab.elementId === source.elementId &&
+        tab.microversionId === source.microversionId &&
+        tab.configuration === "default" &&
+        tab.versionId === null
+        ? [pieceId(path)]
+        : [];
+    });
+    setKnown({ key, ids });
+  }
+  const ids = [
+    ...(known?.ids ?? []),
+    ...(exactChanges?.flatMap(({ id, changed }) => (changed ? [id] : [])) ?? []),
+  ];
+  const displayed = ids.length && phase === "live" && hasNewShape ? key : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- start counting only when the new drawing has reached the canvas
+  useEffect(() => {
+    if (!displayed) return;
+    const timer = setTimeout(() => setFinished(displayed), 3000);
+    return () => clearTimeout(timer);
+  }, [displayed]);
+  return key && key !== finished && (isListCurrent || confirming) ? ids : [];
+}
 
 /** Everything that floats over the robot. */
 function OpenedRobot(props: {
   readonly draftNote: ReactNode;
   readonly isDraft: boolean;
+  readonly markSource: CadPartStudioRef | undefined;
+  readonly edit: number | undefined;
+  readonly made: readonly { readonly syncedPartId?: string }[] | undefined;
+  readonly exactChanges: NonNullable<CadLocalRebuild["drawing"]>["replacements"] | undefined;
+  readonly hasNewShape: boolean;
   readonly confirming: boolean;
   readonly onRetired: () => void;
   readonly threadRef: ScopedThreadRef;
@@ -571,8 +661,10 @@ function OpenedRobot(props: {
   const clear = isFaded
     ? drawnNew
     : [...drawnNew, ...assembly.pieces.map(({ path }) => pieceId(path))];
+  const affected = useChangedPieces(props);
+  const orange = [...new Set([...marked, ...affected])];
   const focus =
-    isFaded || marked.length > 0 ? { clear, ...(marked.length > 0 && { marked }) } : null;
+    isFaded || orange.length > 0 ? { clear, ...(orange.length > 0 && { marked: orange }) } : null;
   const focusViewer = useEffectEvent(() => viewer?.setFocus(focus));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React
   useEffect(() => {

@@ -220,7 +220,14 @@ export const CadDraftDrawing = Schema.Struct({
   /** The Part Studio model from which the replacements were drawn. */
   partModelId: TrimmedNonEmptyString,
   /** Occurrence path id in the assembly and the body it displays in that Part Studio. */
-  replacements: Schema.Array(Schema.Struct({ id: Schema.String, partId: Schema.String })),
+  replacements: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      partId: Schema.String,
+      /** Its extents changed between the synced and preview models. */
+      changed: Schema.optionalKey(Schema.Literal(true)),
+    }),
+  ),
 });
 export type CadDraftDrawing = typeof CadDraftDrawing.Type;
 

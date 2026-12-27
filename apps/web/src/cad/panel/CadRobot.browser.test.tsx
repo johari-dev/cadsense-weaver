@@ -5061,6 +5061,105 @@ const previewedRobot = () => {
   return { assembly, draft, batch, rebuild, loading };
 };
 
+it("marks only changed occurrences until three seconds after the whole robot arrives", async () => {
+  const { draft, rebuild } = previewedRobot();
+  const assembly = robot({}, [...PIECES, piece("hidden", "Hidden", PLATE, "hidden")]);
+  const result = rebuiltHere(302, "outline", {
+    modelId: null,
+    partly: {
+      modelId: "incomplete",
+      features: [],
+      leftOut: [],
+      made: [{ name: "Arm", partId: "rebuilt", syncedPartId: "JHD" }],
+      doubtful: [{ name: "Bolt", partId: "other" }],
+    },
+  });
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { result: null, rebuilding: 302 },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  await app.click("arm b1");
+  expect(app.asked.focus).toBeNull();
+  const marked = ["arm p1", "arm p2", "bumper"];
+  await act(() => app.cad.set({ rebuild: { result, rebuilding: null } }));
+  await vi.waitFor(() => expect(app.asked.focus?.marked).toEqual(marked));
+  expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  expect(app.asked.lit).toEqual(["arm b1"]);
+  using _timers = fakeTimers();
+  const drawing = { ...rebuild.drawing, baseModelId: assembly.status.robot!.modelId };
+  await act(() => useLate.setState({ late: drawing.modelId }));
+  await act(() => app.cad.set({ rebuild: { ...rebuild, result, drawing } }));
+  await act(() => vi.advanceTimersByTime(4_000));
+  expect(app.asked.focus?.marked).toEqual(marked);
+  await act(() => useLate.setState({ late: null }));
+  await act(() => vi.advanceTimersByTime(2_900));
+  expect(app.asked.focus?.marked).toEqual(marked);
+  await act(() => vi.advanceTimersByTime(200));
+  expect(app.asked.focus).toBeNull();
+  expect(app.asked.lit).toEqual(["arm b1"]);
+  await act(() => app.cad.set({ draft: partOf("4", 303) }));
+  expect(app.asked.focus).toBeNull();
+});
+
+it("marks a changed exact occurrence even when the engine could not identify it", async () => {
+  const { assembly, draft, rebuild, batch, loading } = previewedRobot();
+  const drawing = {
+    ...rebuild.drawing,
+    replacements: [
+      { id: "arm p1", partId: "JHD", changed: true as const },
+      { id: "arm b1", partId: "other" },
+    ],
+  };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  using _timers = fakeTimers();
+  await act(() => app.cad.set({ rebuild: { ...rebuild, drawing } }));
+  await vi.waitFor(() => expect(app.asked.focus?.marked).toEqual(["arm p1"]));
+  await act(() => vi.advanceTimersByTime(3100));
+  expect(app.asked.focus).toBeNull();
+  await act(() => app.cad.set({ batch, syncing: true }));
+  await act(() => app.cad.set({ assembly: loading }));
+  const main = partOf("4", 303, []);
+  const source = { ...main.manifest.source, microversionId: batch.state.microversionId };
+  await act(() =>
+    app.cad.set({ draft: { ...main, manifest: { ...main.manifest, source } }, syncing: false }),
+  );
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+  expect(app.asked.focus).toBeNull();
+});
+
+it("holds a restored shared size through Send when it reuses the exact preview", async () => {
+  const { assembly, batch, rebuild, loading } = previewedRobot();
+  const shared = (revision: number, expression: string) => ({
+    ...partOf("4", revision, []),
+    variableChanges: [{ elementId: OnshapeElementId.make(id("8")), name: "width", expression }],
+  });
+  const draft = shared(302, "90 mm");
+  await using app = await openRobot({ assembly, draft, rebuild });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  await act(() =>
+    app.cad.set({ draft: shared(303, "100 mm"), rebuild: { rebuilding: 303, result: null } }),
+  );
+  const undo = shared(304, "90 mm");
+  await act(() => app.cad.set({ draft: undo, rebuild: { rebuilding: 304, result: null } }));
+  const plan = {
+    ...batch.plan,
+    operations: [],
+    draftRevision: undo.revision,
+    variableChanges: undo.variableChanges,
+  };
+  await act(() => app.cad.set({ batch: { ...batch, plan, state: { _tag: "merging" } } }));
+  await act(() => app.cad.set({ batch: { ...batch, plan }, assembly: loading, syncing: true }));
+  await expect.element(page.getByText("Not confirmed by Onshape yet")).toBeVisible();
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+});
+
 it("keeps the exact robot through its merge until the confirmed drawing arrives", async () => {
   const { assembly, draft, batch, rebuild, loading } = previewedRobot();
   await using app = await openRobot({ assembly, draft, rebuild });
