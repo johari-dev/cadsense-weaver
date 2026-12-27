@@ -529,11 +529,20 @@ export function createCadModelStore(input: CadModelStoreInput) {
         if (!panels.includes(panel)) return;
         // A preview can become the checked shape, then Main, without changing a byte.
         // Only hand over a settled live file. An in-flight viewer.show can still replace it.
-        if (live && drawn && live.request === asked && live.modelId === request.modelId && isCurrent()) {
+        if (
+          live &&
+          drawn &&
+          live.request === asked &&
+          live.modelId === request.modelId &&
+          isCurrent()
+        ) {
           asked = request;
           live = { ...live, request };
           const key = stillKey(thread, request.source);
-          known.set(key, { version: versionOf(request.source, request.revision), modelId: live.modelId });
+          known.set(key, {
+            version: versionOf(request.source, request.revision),
+            modelId: live.modelId,
+          });
           drawn = { ...drawn, key };
           onState({ phase: "live", viewer: live.viewer, modelId: live.modelId });
           return;

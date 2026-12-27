@@ -56,7 +56,14 @@ import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadOpenAnother } from "./CadOpenAnother";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
-import { exactMerge, hasBranches, isFromSameBase, isOfOtherPart, isSamePart, mayHaveLanded } from "./cadStage";
+import {
+  exactMerge,
+  hasBranches,
+  isFromSameBase,
+  isOfOtherPart,
+  isSamePart,
+  mayHaveLanded,
+} from "./cadStage";
 import { useMovePart } from "./movePart";
 import { isOpenHere, linkOf, PartSizes, useLoadPicked } from "./CadPartInRobot";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
@@ -158,9 +165,17 @@ export function CadRobot(props: {
   const mergedAt = batch && exactMerge(batch);
   const part = copy?.onshape?.source;
   const { robot, ref } = status;
-  const waiting = robot && status.isLoading && ref.microversionId === mergedAt &&
+  const waiting =
+    robot &&
+    status.isLoading &&
+    ref.microversionId === mergedAt &&
     (robot.revision !== status.revision || !robot.isWhole || robot.isUnconfirmed);
-  const keeping = previous?.batchId && batch && mergedAt && part && robot &&
+  const keeping =
+    previous?.batchId &&
+    batch &&
+    mergedAt &&
+    part &&
+    robot &&
     previous.batchId === batch.batchId &&
     previous.drawing.draftRevision === batch.plan.draftRevision &&
     (batch.checkedModelId === previous.drawing.partModelId ||
@@ -171,19 +186,30 @@ export function CadRobot(props: {
     (copy.operationCount > 0
       ? copy.draftRevision === batch.plan.draftRevision && isFromSameBase(batch, part)
       : part.microversionId === mergedAt) &&
-    !status.isDrawingBroken && !status.stoppedBy &&
-    (waiting || (batch.finishing && ref.microversionId === batch.checkedAgainst &&
-      robot.modelId === previous.drawing.baseModelId))
+    !status.isDrawingBroken &&
+    !status.stoppedBy &&
+    (waiting ||
+      (batch.finishing &&
+        ref.microversionId === batch.checkedAgainst &&
+        robot.modelId === previous.drawing.baseModelId))
       ? previous.drawing
       : null;
   if (keeping && previous) {
     if (previous.mergedAt !== mergedAt) setPrevious({ ...previous, mergedAt });
   } else if (current && (current !== previous?.drawing || previous.base !== base)) {
-    const batchId = current.exact && preview?._tag === "ready" &&
-      preview.draftRevision === current.draftRevision && preview.modelId === current.partModelId
-      ? preview.batchId : null;
+    const batchId =
+      current.exact &&
+      preview?._tag === "ready" &&
+      preview.draftRevision === current.draftRevision &&
+      preview.modelId === current.partModelId
+        ? preview.batchId
+        : null;
     setPrevious({ base, ref, drawing: current, batchId, mergedAt: null });
-  } else if (previous && (!changed || status.isLoading || previous.base !== base || previous.mergedAt)) setPrevious(null);
+  } else if (
+    previous &&
+    (!changed || status.isLoading || previous.base !== base || previous.mergedAt)
+  )
+    setPrevious(null);
   const older =
     !current &&
     changed &&
@@ -232,7 +258,9 @@ export function CadRobot(props: {
             threadRef={threadRef}
             status={status}
             confirming={!!keeping}
-            draftNote={keeping ? null : current?.exact && phase === "loading" ? <CadPreviewNote /> : note}
+            draftNote={
+              keeping ? null : current?.exact && phase === "loading" ? <CadPreviewNote /> : note
+            }
             isDraft={!!shown}
             assembly={assembly}
             // The list comes a moment after the status, whose states are for the pieces of its own revision.

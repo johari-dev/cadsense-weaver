@@ -370,9 +370,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // A new check rebuilds the model again, and the user has not turned that one off.
     const isWanted =
       picked?.threadKey === threadKey && (branch === null || picked.branch === branch);
-    const mergedPreview = batch && hasBranch && exactMerge(batch) &&
+    const mergedPreview =
+      batch &&
+      hasBranch &&
+      exactMerge(batch) &&
       copy.draftRevision === batch.plan.draftRevision &&
-      ((before?._tag === "local" && before.preview?.batchId === batch.batchId &&
+      ((before?._tag === "local" &&
+        before.preview?.batchId === batch.batchId &&
         before.modelId === batch.checkedModelId) ||
         (before?._tag === "batch" && before.batchId === batch.batchId));
     // A background send must not switch the tool under the cursor to a read-only branch.
@@ -550,7 +554,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         visible={visible}
         source={source}
         revision={modelRevision(source, copy, batch)}
-        modelId={source._tag === "synced" ? copy.shapeModelId : source._tag === "batch" ? batch?.checkedModelId : source.modelId}
+        modelId={
+          source._tag === "synced"
+            ? copy.shapeModelId
+            : source._tag === "batch"
+              ? batch?.checkedModelId
+              : source.modelId
+        }
         facts={{ source, localResult: result, milestone: isMilestoneShown ? milestone : null }}
         isHeld={isFlipped}
       >
@@ -1322,7 +1332,12 @@ function OpenedPartStudio(props: {
         {copy && labelled !== null ? (
           <CadShapeLabel
             shown={labelled.source}
-            merged={labelled.source._tag === "batch" && labelled.source.batchId === latest?.batchId && !!exactMerge(latest) && !!latest.checkedModelId}
+            merged={
+              labelled.source._tag === "batch" &&
+              labelled.source.batchId === latest?.batchId &&
+              !!exactMerge(latest) &&
+              !!latest.checkedModelId
+            }
             isPreviewing={props.previewing}
             copy={copy}
             result={labelled.localResult}

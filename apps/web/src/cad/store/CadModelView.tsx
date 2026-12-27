@@ -147,7 +147,9 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   // this one: children label and measure what they are told is live.
   const state: CadModelState =
     reported?.request === request ||
-    (reported?.thread === thread && reported.state.phase === "live" && reported.state.modelId === props.modelId)
+    (reported?.thread === thread &&
+      reported.state.phase === "live" &&
+      reported.state.modelId === props.modelId)
       ? reported.state
       : { phase: "loading", onScreen: null };
   const isShown = state.phase === "live" || state.phase === "still";
@@ -175,7 +177,12 @@ export function CadModelView<Source extends CadShownSource, Facts>(
     };
   }, [environmentId, threadId, thread]);
   const show = useEffectEvent(() =>
-    opened.current?.show({ source: props.source, revision, modelId: props.modelId, isHeld: props.isHeld ?? false }),
+    opened.current?.show({
+      source: props.source,
+      revision,
+      modelId: props.modelId,
+      isHeld: props.isHeld ?? false,
+    }),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- before the effect below, so that they are known when the store tells what is on screen
   useLayoutEffect(() => {

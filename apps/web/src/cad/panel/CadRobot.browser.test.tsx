@@ -5014,7 +5014,12 @@ const previewedRobot = () => {
   const assembly = robot();
   const draft = partOf("4", 302);
   const { source } = draft.manifest;
-  const state = { _tag: "merged", mergedInto: source.microversionId, microversionId: OnshapeMicroversionId.make(id("7")), unchecked: false } as const;
+  const state = {
+    _tag: "merged",
+    mergedInto: source.microversionId,
+    microversionId: OnshapeMicroversionId.make(id("7")),
+    unchecked: false,
+  } as const;
   const batch = {
     ...batchOf(state, {
       plan: { source, draftRevision: draft.revision, operations: CHANGES },
@@ -5043,7 +5048,12 @@ const previewedRobot = () => {
   };
   const rebuild = { result: rebuiltHere(302), rebuilding: null, preview, drawing };
   const ref = { ...assembly.status.ref, microversionId: state.microversionId };
-  const next = robot({ ref, isLoading: true, shapes: ["waiting", "ready", "ready"], robot: assembly.status.robot });
+  const next = robot({
+    ref,
+    isLoading: true,
+    shapes: ["waiting", "ready", "ready"],
+    robot: assembly.status.robot,
+  });
   const loading = {
     ...next,
     pieces: { ...next.pieces, assembly: { ...next.pieces.assembly, ref } },
@@ -5060,18 +5070,40 @@ it("keeps the exact robot through its merge until the confirmed drawing arrives"
   await act(() => app.cad.set({ batch, syncing: true }));
   await act(() => app.cad.set({ rebuild: { rebuilding: null, result: null } }));
   await act(() => app.cad.set({ assembly: loading }));
-  const fresh = { ...assembly.status.robot!, revision: loading.status.revision, modelId: "confirmed" };
+  const fresh = {
+    ...assembly.status.robot!,
+    revision: loading.status.revision,
+    modelId: "confirmed",
+  };
   const interim = { ...fresh, modelId: "guess", isWhole: false, isUnconfirmed: true };
-  await act(() => app.cad.set({ assembly: { ...loading, status: { ...loading.status, robot: interim } } }));
+  await act(() =>
+    app.cad.set({ assembly: { ...loading, status: { ...loading.status, robot: interim } } }),
+  );
   const main = partOf("4", 303, []);
   const source = { ...main.manifest.source, microversionId: batch.state.microversionId };
-  await act(() => app.cad.set({ draft: { ...main, manifest: { ...main.manifest, source } }, syncing: false }));
+  await act(() =>
+    app.cad.set({ draft: { ...main, manifest: { ...main.manifest, source } }, syncing: false }),
+  );
   const { finishing: _, hasBranchShape: _has, checkedModelId: _id, ...done } = batch;
   await act(() => app.cad.set({ batch: { ...done, branchWorkspaceId: null } }));
   await expect.element(page.getByText("Not confirmed by Onshape yet")).toBeVisible();
   expect(app.asked.models).toEqual(["exact robot"]);
-  await expect.element(page.getByRole("progressbar", { name: "Loading parts" })).not.toBeInTheDocument();
-  await act(() => app.cad.set({ assembly: { ...loading, status: { ...loading.status, robot: fresh, shapes: ["ready", "ready", "ready"], isLoading: false } } }));
+  await expect
+    .element(page.getByRole("progressbar", { name: "Loading parts" }))
+    .not.toBeInTheDocument();
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        ...loading,
+        status: {
+          ...loading.status,
+          robot: fresh,
+          shapes: ["ready", "ready", "ready"],
+          isLoading: false,
+        },
+      },
+    }),
+  );
   await expect.poll(() => app.asked.models.at(-1)).toBe("confirmed");
   await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
 });
@@ -5082,18 +5114,34 @@ it.each(["new edit", "other file", "unchecked", "other version", "failed refresh
     const { assembly, draft, batch, rebuild, loading } = previewedRobot();
     await using app = await openRobot({ assembly, draft, rebuild });
     await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
-    await act(() => app.cad.set({ batch: {
-      ...batch,
-      ...(reason === "other file" && { checkedModelId: "another" }),
-      ...(reason === "unchecked" && { state: { ...batch.state, unchecked: true } }),
-    } }));
+    await act(() =>
+      app.cad.set({
+        batch: {
+          ...batch,
+          ...(reason === "other file" && { checkedModelId: "another" }),
+          ...(reason === "unchecked" && { state: { ...batch.state, unchecked: true } }),
+        },
+      }),
+    );
     const { status } = loading;
-    await act(() => app.cad.set({ assembly: { ...loading, status: {
-      ...status,
-      ...(reason === "other version" && { ref: { ...status.ref, microversionId: SYNCED } }),
-    } } }));
+    await act(() =>
+      app.cad.set({
+        assembly: {
+          ...loading,
+          status: {
+            ...status,
+            ...(reason === "other version" && { ref: { ...status.ref, microversionId: SYNCED } }),
+          },
+        },
+      }),
+    );
     if (reason === "new edit") await act(() => app.cad.set({ draft: partOf("4", 303) }));
-    if (reason === "failed refresh") await act(() => app.cad.set({ assembly: { ...loading, status: { ...status, isLoading: false, isDrawingBroken: true } } }));
+    if (reason === "failed refresh")
+      await act(() =>
+        app.cad.set({
+          assembly: { ...loading, status: { ...status, isLoading: false, isDrawingBroken: true } },
+        }),
+      );
     await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
   },
 );

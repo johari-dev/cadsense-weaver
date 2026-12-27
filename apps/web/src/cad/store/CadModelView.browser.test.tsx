@@ -21,7 +21,15 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { setAppearanceMode } from "~/hooks/useTheme";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { batchOf, CHANGES, draftOf, installFakeCad, MOVED, rebuiltHere, SYNCED } from "../../../test/fakeCad";
+import {
+  batchOf,
+  CHANGES,
+  draftOf,
+  installFakeCad,
+  MOVED,
+  rebuiltHere,
+  SYNCED,
+} from "../../../test/fakeCad";
 import {
   answerRpc,
   ENVIRONMENT_ID,
@@ -366,12 +374,23 @@ it("keeps the exact part live as its preview becomes the branch and then Main", 
   const phases: string[] = [];
   using _slot = listen(({ source }, phase) => phases.push(source._tag + " " + phase));
   const batch = {
-    ...batchOf({ _tag: "merged", mergedInto: SYNCED, microversionId: MOVED, unchecked: false }, {
-      agreed: {}, finishing: "updating", hasBranchShape: true,
-    }),
+    ...batchOf(
+      { _tag: "merged", mergedInto: SYNCED, microversionId: MOVED, unchecked: false },
+      {
+        agreed: {},
+        finishing: "updating",
+        hasBranchShape: true,
+      },
+    ),
     checkedModelId: "red",
   };
-  const preview = { _tag: "ready", batchId: batch.batchId, featureIds: {}, draftRevision: 3, modelId: "red" } as const;
+  const preview = {
+    _tag: "ready",
+    batchId: batch.batchId,
+    featureIds: {},
+    draftRevision: 3,
+    modelId: "red",
+  } as const;
   const result = rebuiltHere(3);
   app.models.set("cad-live", "red");
   app.cad.set({ draft: draftOf(CHANGES, 3), rebuild: { result, rebuilding: null, preview } });
@@ -383,11 +402,15 @@ it("keeps the exact part live as its preview becomes the branch and then Main", 
   await act(() => app.cad.set({ batch, syncing: true }));
   await act(() => app.cad.set({ rebuild: { result: null, rebuilding: null } }));
   await vi.waitFor(() => expect(phases.at(-1)).toBe("batch live"), SLOW);
-  await act(() => app.cad.set({ draft: draftOf([], 4, MOVED), syncing: false, shapeModelId: "red" }));
+  await act(() =>
+    app.cad.set({ draft: draftOf([], 4, MOVED), syncing: false, shapeModelId: "red" }),
+  );
   await vi.waitFor(() => expect(phases.at(-1)).toBe("synced live"), SLOW);
   expect(phases.filter((step) => !step.endsWith(" live"))).toEqual([]);
   expect(seen()).toBe("red");
   app.models.set("cad-live", "green");
-  await act(() => app.cad.set({ shapeStoredAt: "2026-03-17T19:12:32.000Z", shapeModelId: "green" }));
+  await act(() =>
+    app.cad.set({ shapeStoredAt: "2026-03-17T19:12:32.000Z", shapeModelId: "green" }),
+  );
   await vi.waitFor(() => expect(seen()).toBe("green"), SLOW);
 });
