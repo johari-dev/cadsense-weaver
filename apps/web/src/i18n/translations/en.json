@@ -4463,6 +4463,15 @@
   "b2b5ab84bf342e8b": "not placed",
   "5b9a5d5bab8d0285": "This assembly is empty.",
   "207fdb9952893c4f": "No part has this name.",
+  "61862c3aac765897": "Onshape could not rebuild this change.",
+  "4458ef1aab8f8e9f": ["Onshape could not rebuild “", ["name"], "”."],
+  "0630a37b03b01027": "Onshape did not allow a preview branch. Some changes may not be visible.",
+  "15978b0d6140220d": "Weaver cannot reach Onshape. Some changes may not be visible.",
+  "f5be91ceb4f97045": "Choose an Onshape document to see the exact shape.",
+  "aff2406a1c7f8e88": "The exact shape is unavailable. Some changes may not be visible.",
+  "9309859aa4acd396": ["Exact shape in about ", ["seconds"], " s"],
+  "0c72087c33a332e7": "Exact shape is coming",
+  "93d94259f5c34d20": "Showing the assembly as last synced.",
   "896f557e8904de2c": "New, not in Onshape.",
   "8eb9a8b86ee1bb28": "New, maybe in Onshape.",
   "71e76e863097aec0": "From another document",
@@ -4608,6 +4617,7 @@
   "ef6f611a8b8e79d2": [["name"], ", a milestone, incomplete"],
   "8bd5ce82663e99dc": [["name"], ", a milestone"],
   "22f257d19888e1d5": "Now",
+  "c4f47b229e38c9f0": "Now, from Onshape",
   "37b39a68244cb4ed": "Now, from this computer",
   "289cfba8e660964f": "Without your latest changes",
   "3d08eca2d7d43f67": "Incomplete",
@@ -4621,7 +4631,6 @@
   "851798a4c85015c2": "Checking",
   "47ec6adb824e5a49": "Not known",
   "d9fb5f81e4193e31": "Not sent",
-  "ef196b88665d0acc": "Building the shape with your changes",
   "5522011431d59715": "Nothing solid to show",
   "44c7316361d0f52c": "Your draft has no solid part, so there is no shape with your changes.",
   "e3322339261f2414": [
@@ -4646,7 +4655,6 @@
     ]
   ],
   "6b379747af34ddfc": "This computer cannot show your changes",
-  "5d9e5761a8da788b": "Without your changes",
   "2db5e9a83c7753e1": [
     [
       "count",
@@ -4658,6 +4666,7 @@
     ]
   ],
   "f0d29dafad886cbb": [["name"], " · Local only"],
+  "50b404f4f3b359f3": "Onshape preview",
   "7e9756c206a36d27": "Local only",
   "c58dc54e828821d8": "Onshape · Temporary branch",
   "69ad56722096e4e5": "Onshape Main",
@@ -7921,8 +7930,6 @@
   "3ce16d8258e56cfd": ["Not saved. ", ["reason"]],
   "3fffa7ab4089a713": "This feature has no sizes to type.",
   "507903ff9c26a4c0": "Weaver does not know this feature type, so some of these may not be in use.",
-  "311c896b0e9b3674": "Not on the model yet. It appears after you send.",
-  "2a252dcacf5752d9": "The model still shows the old shape. It updates after you send.",
   "4ace8febc4d333dc": "Onshape did not name this edge. Pick a face beside it.",
   "a0508f4bffb5b320": "Not known which feature made this face",
   "18f83bc13e9f8871": "Show features",

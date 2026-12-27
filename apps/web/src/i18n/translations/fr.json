@@ -4533,6 +4533,15 @@
   "b2b5ab84bf342e8b": "non placée",
   "5b9a5d5bab8d0285": "Cet assemblage est vide.",
   "207fdb9952893c4f": "Aucune pièce ne porte ce nom.",
+  "61862c3aac765897": "Onshape n’a pas pu régénérer cette modification.",
+  "4458ef1aab8f8e9f": ["Onshape n’a pas pu régénérer « ", ["name"], " »."],
+  "0630a37b03b01027": "Onshape a refusé la branche d’aperçu. Certaines modifications peuvent ne pas être visibles.",
+  "15978b0d6140220d": "Weaver ne peut pas joindre Onshape. Certaines modifications peuvent ne pas être visibles.",
+  "f5be91ceb4f97045": "Choisissez un document Onshape pour voir la forme exacte.",
+  "aff2406a1c7f8e88": "La forme exacte est indisponible. Certaines modifications peuvent ne pas être visibles.",
+  "9309859aa4acd396": ["Forme exacte dans environ ", ["seconds"], " s"],
+  "0c72087c33a332e7": "Préparation de la forme exacte",
+  "93d94259f5c34d20": "Affichage de l’assemblage à la dernière synchronisation.",
   "896f557e8904de2c": "Nouvelles, pas dans Onshape.",
   "8eb9a8b86ee1bb28": "Nouvelle, peut-être dans Onshape.",
   "71e76e863097aec0": "D'un autre document",
@@ -4681,6 +4690,7 @@
   "ef6f611a8b8e79d2": [["name"], ", un jalon, incomplet"],
   "8bd5ce82663e99dc": [["name"], ", un jalon"],
   "22f257d19888e1d5": "Actuel",
+  "c4f47b229e38c9f0": "Maintenant, depuis Onshape",
   "37b39a68244cb4ed": "Actuel, de cet ordinateur",
   "289cfba8e660964f": "Sans vos dernières modifications",
   "3d08eca2d7d43f67": "Incomplet",
@@ -4694,7 +4704,6 @@
   "851798a4c85015c2": "Vérification",
   "47ec6adb824e5a49": "Inconnu",
   "d9fb5f81e4193e31": "Non envoyé",
-  "ef196b88665d0acc": "Construction de la forme avec vos modifications",
   "5522011431d59715": "Aucun solide à afficher",
   "44c7316361d0f52c": "Votre brouillon ne contient aucune pièce solide, il n'y a donc pas de forme avec vos modifications.",
   "e3322339261f2414": [
@@ -4719,7 +4728,6 @@
     ]
   ],
   "6b379747af34ddfc": "Cet ordinateur ne peut pas afficher vos modifications",
-  "5d9e5761a8da788b": "Sans vos modifications",
   "2db5e9a83c7753e1": [
     [
       "count",
@@ -4731,6 +4739,7 @@
     ]
   ],
   "f0d29dafad886cbb": [["name"], " · En local uniquement"],
+  "50b404f4f3b359f3": "Aperçu Onshape",
   "7e9756c206a36d27": "En local uniquement",
   "c58dc54e828821d8": "Onshape · Branche temporaire",
   "69ad56722096e4e5": "Branche principale Onshape",
@@ -8050,8 +8059,6 @@
   "3ce16d8258e56cfd": ["Non enregistré. ", ["reason"]],
   "3fffa7ab4089a713": "Cette fonction n'a aucune cote à saisir.",
   "507903ff9c26a4c0": "Weaver ne connaît pas ce type de fonction, certaines de ces cotes ne sont donc peut-être pas utilisées.",
-  "311c896b0e9b3674": "Pas encore sur le modèle. Elle apparaît après l'envoi.",
-  "2a252dcacf5752d9": "Le modèle montre encore l'ancienne forme. Il se met à jour après l'envoi.",
   "4ace8febc4d333dc": "Onshape n'a pas nommé cette arête. Choisissez une face voisine.",
   "a0508f4bffb5b320": "On ne sait pas quelle fonction a créé cette face",
   "18f83bc13e9f8871": "Afficher les fonctions",

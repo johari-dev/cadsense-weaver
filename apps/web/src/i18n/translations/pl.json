@@ -4768,6 +4768,15 @@
   "b2b5ab84bf342e8b": "nieumieszczona",
   "5b9a5d5bab8d0285": "To złożenie jest puste.",
   "207fdb9952893c4f": "Żadna część nie ma takiej nazwy.",
+  "61862c3aac765897": "Onshape nie udało się przebudować tej zmiany.",
+  "4458ef1aab8f8e9f": ["Onshape nie udało się przebudować elementu „", ["name"], "”."],
+  "0630a37b03b01027": "Onshape nie zezwoliło na utworzenie gałęzi podglądu. Niektóre zmiany mogą być niewidoczne.",
+  "15978b0d6140220d": "Weaver nie może połączyć się z Onshape. Niektóre zmiany mogą być niewidoczne.",
+  "f5be91ceb4f97045": "Wybierz dokument Onshape, aby zobaczyć dokładny kształt.",
+  "aff2406a1c7f8e88": "Dokładny kształt jest niedostępny. Niektóre zmiany mogą być niewidoczne.",
+  "9309859aa4acd396": ["Dokładny kształt za około ", ["seconds"], " s"],
+  "0c72087c33a332e7": "Trwa przygotowywanie dokładnego kształtu",
+  "93d94259f5c34d20": "Widok złożenia z ostatniej synchronizacji.",
   "896f557e8904de2c": "Nowe, nie ma ich w Onshape.",
   "8eb9a8b86ee1bb28": "Nowa, może już w Onshape.",
   "71e76e863097aec0": "Z innego dokumentu",
@@ -4926,6 +4935,7 @@
   "ef6f611a8b8e79d2": [["name"], ", kamień milowy, niepełny"],
   "8bd5ce82663e99dc": [["name"], ", kamień milowy"],
   "22f257d19888e1d5": "Teraz",
+  "c4f47b229e38c9f0": "Teraz, z Onshape",
   "37b39a68244cb4ed": "Teraz, z tego komputera",
   "289cfba8e660964f": "Bez Twoich ostatnich zmian",
   "3d08eca2d7d43f67": "Niepełny",
@@ -4939,7 +4949,6 @@
   "851798a4c85015c2": "Sprawdzanie",
   "47ec6adb824e5a49": "Nie wiadomo",
   "d9fb5f81e4193e31": "Nie wysłano",
-  "ef196b88665d0acc": "Tworzenie kształtu z Twoimi zmianami",
   "5522011431d59715": "Brak bryły do pokazania",
   "44c7316361d0f52c": "Szkic nie zawiera żadnej bryły, więc nie ma kształtu z Twoimi zmianami.",
   "e3322339261f2414": [
@@ -4966,7 +4975,6 @@
     ]
   ],
   "6b379747af34ddfc": "Ten komputer nie może pokazać Twoich zmian",
-  "5d9e5761a8da788b": "Bez Twoich zmian",
   "2db5e9a83c7753e1": [
     [
       "count",
@@ -4980,6 +4988,7 @@
     ]
   ],
   "f0d29dafad886cbb": [["name"], " · Tylko lokalnie"],
+  "50b404f4f3b359f3": "Podgląd Onshape",
   "7e9756c206a36d27": "Tylko lokalnie",
   "c58dc54e828821d8": "Onshape · Gałąź tymczasowa",
   "69ad56722096e4e5": "Główna gałąź Onshape",
@@ -8444,8 +8453,6 @@
   "3ce16d8258e56cfd": ["Nie zapisano. ", ["reason"]],
   "3fffa7ab4089a713": "Ta operacja nie ma wymiarów do wpisania.",
   "507903ff9c26a4c0": "Weaver nie zna tego typu operacji, więc niektóre z tych wymiarów mogą nie być używane.",
-  "311c896b0e9b3674": "Jeszcze nie ma tego w modelu. Pojawi się po wysłaniu zmian.",
-  "2a252dcacf5752d9": "Model nadal pokazuje stary kształt. Zaktualizuje się po wysłaniu zmian.",
   "4ace8febc4d333dc": "Onshape nie nazwał tej krawędzi. Wybierz ścianę obok.",
   "a0508f4bffb5b320": "Nie wiadomo, która operacja utworzyła tę ścianę",
   "18f83bc13e9f8871": "Pokaż operacje",

@@ -5,7 +5,7 @@ import type { CadBounds, CadEditPick, CadEditViewer } from "./cadEditing";
 import { applyOperations } from "./cadFeatures";
 
 /** The draft's own ids of the features an Apply added, by the id Onshape gave each of them. */
-const placeholdersOf = (batch: CadBatch) =>
+const placeholdersOf = (batch: Pick<CadBatch, "featureIds">) =>
   new Map(Object.entries(batch.featureIds).map(([placeholder, id]) => [String(id), placeholder]));
 
 /**
@@ -14,7 +14,7 @@ const placeholdersOf = (batch: CadBatch) =>
  */
 export const inDraftIds = (
   pick: CadEditPick,
-  batch: CadBatch | null,
+  batch: Pick<CadBatch, "featureIds"> | null,
   { workingFeatures }: Pick<CadDraft, "workingFeatures">,
 ): CadEditPick => {
   if (batch === null || pick.featureIds === undefined) return pick;

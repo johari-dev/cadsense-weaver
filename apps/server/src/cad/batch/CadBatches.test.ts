@@ -974,6 +974,10 @@ const startWorld = Effect.fn("startWorld")(function* (
         workingFeatures: change(draft.baseFeatures),
       };
     },
+    restoreOtherHistory: () => {
+      if (!sibling?.documentHistory) return assert.fail("No earlier draft to restore");
+      draft = { ...draft, revision: draft.revision + 1, documentHistory: sibling.documentHistory };
+    },
     // Restoring a different copy of the same revision leaves the tab name and change count intact.
     restoreOther: (change: Change) => {
       if (!sibling) throw new Error("No second tab");
@@ -13852,6 +13856,33 @@ tableScenario("document Send: only the other tab changed", (world) =>
     assert.lengthOf(onshape.calls.filter(isMerge), 1);
     assert.strictEqual(valueOf(onshape.main().studio.features[3], "radius"), "3 mm");
     assert.strictEqual(valueOf(onshape.main().tabs[SIDE]?.features[3], "radius"), "7 mm");
+  }),
+);
+
+// A clean tab drops out of the next batch. Restoring its add after restart must still
+// detect the id assigned by the earlier merge before sending a second copy to the branch.
+tableScenario("document Send: remembers an add across a send of another part", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const add = addLast(fillet("new-fillet", "Boss fillet", "Boss", "1 mm"));
+    world.editOther(SIDE, add);
+    yield* applyAndMerge(world);
+    const added = () =>
+      onshape.main().tabs[SIDE]!.features.filter(({ name }) => name === "Boss fillet");
+    assert.lengthOf(added(), 1);
+    world.change(wider);
+    yield* applyAndMerge(world);
+    yield* world.restart;
+    world.restoreOtherHistory();
+    const before = onshape.calls.filter(isAdd).length;
+    const { state } = yield* applyAndSettle(world);
+    assert.strictEqual(state._tag, "failed", describeState(state));
+    assert.lengthOf(onshape.calls.filter(isAdd), before);
+    assert.strictEqual(
+      problemsOf(state)[0]!.reason,
+      "An earlier send already put this into the main workspace.",
+    );
+    assert.lengthOf(added(), 1);
   }),
 );
 
