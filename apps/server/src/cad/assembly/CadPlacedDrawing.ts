@@ -21,6 +21,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import { sameOutlines } from "../local/sameOutlines.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import { mateTargets as targetsOf, type MateTarget } from "../mates/mateTargets.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
@@ -402,6 +403,7 @@ const make = Effect.gen(function* () {
       for (const { partId, syncedPartId } of partly.made)
         if (syncedPartId) partIds.set(syncedPartId, partId);
     } else {
+      if (!sameOutlines(draft.baseFeatures, draft.workingFeatures)) return null;
       const synced = yield* models.read({ threadId, source: { _tag: "synced", base: tab } });
       const bodies = draftBodies(
         yield* header(modelId),
@@ -416,15 +418,25 @@ const make = Effect.gen(function* () {
       for (const { part, partId } of original) {
         if (!part) continue;
         const matches = bodies.filter((b) => b.part?.madeBy === part.madeBy);
-        // Never pair two bodies by position after one was removed or added.
-        if (matches.length !== original.filter((b) => b.part?.madeBy === part.madeBy).length)
+        // Even with the same count, two bodies can have traded places.
+        if (
+          matches.length !== 1 ||
+          original.filter((b) => b.part?.madeBy === part.madeBy).length !== 1
+        )
           continue;
-        const next = matches.find((b) => b.part?.nth === part.nth);
+        const [next] = matches;
         if (next) partIds.set(partId, next.partId);
       }
     }
     if (!partIds.size) return null;
-    const drawn = yield* assemblies.drawDraft({ threadId, tab, baseModelId, modelId, partIds });
+    const drawn = yield* assemblies.drawDraft({
+      threadId,
+      tab,
+      baseModelId,
+      modelId,
+      partIds,
+      exact: ready !== null,
+    });
     if (!drawn || (yield* mirror.readDraft({ threadId })).revision !== draftRevision) return null;
     return { draftRevision, baseModelId, modelId: drawn, exact: ready !== null };
   });

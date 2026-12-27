@@ -174,6 +174,8 @@ export class CadAssemblies extends Context.Service<
         readonly modelId: string;
         /** Part id as last synced to the id of its replacement in the draft model. */
         readonly partIds: ReadonlyMap<string, string>;
+        /** A missing solid must never be filled in from the sync in an exact drawing. */
+        readonly exact?: boolean;
       },
     ) => Effect.Effect<string | null, CadLocalError>;
     /** Optional, shared by everyone watching this first load. */
@@ -615,7 +617,7 @@ const make = Effect.gen(function* () {
   ];
 
   const drawDraft: CadAssemblies["Service"]["drawDraft"] = Effect.fn("CadAssemblies.drawDraft")(
-    function* ({ threadId, tab, baseModelId, modelId, partIds }) {
+    function* ({ threadId, tab, baseModelId, modelId, partIds, exact }) {
       const opened = yield* find(threadId);
       const { saved, extra } = opened;
       if (
@@ -645,6 +647,16 @@ const make = Effect.gen(function* () {
           one.configuration === "default",
       );
       if (source === -1) return null;
+      if (
+        exact &&
+        pieces.some(
+          (piece) =>
+            piece.state === "shown" &&
+            piece.shape?.source === source &&
+            !partIds.has(piece.shape.partId),
+        )
+      )
+        return null;
       const shapes = [...saved.shapes.map((s) => s.modelId), ...extra.shapes];
       let changed = false;
       const shown = pieces.map((piece) => {

@@ -230,6 +230,14 @@ const requiredScopesForRpcCall = (
   method: string,
   payload: unknown,
 ): ReadonlyArray<AuthEnvironmentScope> => {
+  if (
+    method === CAD_WS_METHODS.subscribeLocalRebuild &&
+    typeof payload === "object" &&
+    payload !== null &&
+    "preview" in payload &&
+    payload.preview === true
+  )
+    return [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
   }

@@ -741,3 +741,18 @@ it("does not pair two solids from one extrude by their order", () => {
     for (const body of partly!.made) expect(body).not.toHaveProperty("syncedPartId");
   }
 });
+
+it("does not place a new sketch outline in the old solid's occurrence", () => {
+  const single = disc("Solo", 0, "10 mm");
+  const [sketch, extrude] = disc("Solo", 30, "12 mm");
+  const replacement = {
+    ...sketch,
+    entities: [{ ...sketch!.entities![0]!, entityId: "new-outline" }],
+  };
+  const partly = builder().buildPartly(given([replacement, extrude!]), {
+    ...given(single),
+    onshape: asOnshape(single),
+  });
+  expect(partly?.made).toHaveLength(1);
+  expect(partly!.made[0]).not.toHaveProperty("syncedPartId");
+});

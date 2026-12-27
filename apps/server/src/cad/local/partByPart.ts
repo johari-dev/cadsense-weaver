@@ -3,6 +3,7 @@ import { type Changes, type Entity, isPart, type Rebuild } from "@t3tools/featur
 import * as Predicate from "effect/Predicate";
 
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
+import { sameOutlines } from "./sameOutlines.ts";
 import { measureModel, twinsOf } from "./shapeDifference.ts";
 
 /** A part of the shape that is shown, by its id and name there. */
@@ -311,6 +312,7 @@ export const partByPart = ({
     });
   }
 
+  const keepsOutlines = sameOutlines(original, features);
   const replaced = new Set<string>();
   const withheld = new Set<string>();
   // What someone's feature did is not known here. Once it is gone or another, a part can be back that it took.
@@ -359,7 +361,11 @@ export const partByPart = ({
       // can inherit its occurrence in the assembly.
       const removed = alike(gone);
       const syncedPartId =
-        before.length === after.length && removed.length === 1 && alike(made).length === 1
+        keepsOutlines &&
+        before.length === 1 &&
+        after.length === 1 &&
+        removed.length === 1 &&
+        alike(made).length === 1
           ? known.get(removed[0]!.id)
           : undefined;
       shown.push({
