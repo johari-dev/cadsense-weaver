@@ -191,16 +191,17 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     isVisible: visible,
     // An edit in a studio used by the assembly will be drawn in place. Its
     // own shape and even the list of sources can arrive after the edit.
-    keepAssembly:
-      assembly !== null &&
-      canSendWith(partNow, assembly) &&
-      (pieces?.revision !== assembly.revision ||
-        pieces.assembly.sources.some(
-          (tab) =>
-            tab.versionId === null &&
-            tab.documentId === partSource?.documentId &&
-            tab.elementId === partSource.elementId,
-        )),
+    partInAssembly:
+      assembly === null || !canSendWith(partNow, assembly)
+        ? false
+        : pieces?.revision !== assembly.revision
+          ? null
+          : pieces.assembly.sources.some(
+              (tab) =>
+                tab.versionId === null &&
+                tab.documentId === partSource?.documentId &&
+                tab.elementId === partSource.elementId,
+            ),
     view:
       assembly === null || partNow === null
         ? null

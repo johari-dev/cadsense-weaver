@@ -4970,6 +4970,17 @@ it.each([
   await shot(`robot-mates-crowded-send-${width}-${height}`);
 });
 
+it("follows the agent to an unrelated studio once the assembly sources arrive", async () => {
+  const assembly = robot();
+  const older = { ...assembly.pieces, revision: assembly.status.revision - 1 };
+  await using app = await openRobot({ assembly: { ...assembly, pieces: older } }, 760, waiter);
+  await act(() => noteUserMessage(waiter.id, minute(1)));
+  await act(() => app.cad.set({ draft: partOf("7", 301), draftEditedAt: minute(2) }));
+  await expect.element(button(/^Back to Bracket/)).toBeVisible();
+  await act(() => app.cad.set({ assembly }));
+  await onPart();
+});
+
 // An agent can open the studio before its shape exists. Neither the edit nor a late
 // studio shape should unmount the assembly, lose the pick or frame it again.
 it("stays in the assembly when the agent changes a shared size of its parts", async () => {
