@@ -109,10 +109,13 @@ const painted = (view: Window) =>
     view.requestAnimationFrame(() => view.requestAnimationFrame(() => resolve()));
   });
 
-const fade = (canvas: HTMLCanvasElement, opacity: number[]) => {
+const fade = (canvas: HTMLCanvasElement, direction: "in" | "out") => {
   const view = canvas.ownerDocument.defaultView;
   if (view?.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  return canvas.animate({ opacity }, { duration: FADE_MS, easing: "ease-out" });
+  return canvas.animate(
+    { opacity: direction === "out" ? [1, 0] : [0, 1] },
+    { duration: FADE_MS, easing: "ease-out", fill: direction === "out" ? "forwards" : "none" },
+  );
 };
 
 /** Resolves once `page` cannot be seen, because its window is minimized or closed. */
@@ -438,9 +441,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
         return waitForNext();
       }
       viewer.canvas.style.visibility = "";
-      if (live === null && still === null) fade(viewer.canvas, [0, 1]);
+      if (live === null && still === null) fade(viewer.canvas, "in");
       // The saved view covers the canvas until the new viewer has drawn, including after GPU loss.
-      const leaving = source._tag === "assembly" && still && fade(still.picture, [1, 0]);
+      const leaving = source._tag === "assembly" && still && fade(still.picture, "out");
       if (leaving) {
         const remove = () => {
           signal.removeEventListener("abort", remove);

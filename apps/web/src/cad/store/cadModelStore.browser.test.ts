@@ -1048,8 +1048,12 @@ it("draws the open model again after the GPU is lost", async () => {
   expect(picture.getAnimations()).toHaveLength(0);
   drawn();
   await app.until("live");
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
     expect(picture.getAnimations()).toHaveLength(1);
+    // The saved view must not flash back while the finish event waits to remove it.
+    picture.getAnimations()[0]!.finish();
+    expect(getComputedStyle(picture).opacity).toBe("0");
+  }
   await vi.waitFor(() => expect(picture.isConnected).toBe(false));
   expect(app.seen()).toBe("red");
   expect(app.downloads).toEqual(["red", "red"]);

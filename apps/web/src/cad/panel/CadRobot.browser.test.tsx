@@ -605,6 +605,35 @@ it("P1.14 the tab picture stays through browser loading and leaves with the wait
   await expect.element(broken).not.toBeVisible();
 });
 
+// The compositor can finish before React removes the picture. It must stay invisible in that gap.
+it("keeps the opening picture hidden from the end of the fade until removal", async () => {
+  const first = robot({ isLoading: true, robot: null });
+  await using app = await openRobot({ assembly: first });
+  const opening = page.getByRole("heading", { name: "Opening Practice robot" });
+  await expect.element(opening).toBeVisible();
+  const heading = opening.element();
+  const animate = Element.prototype.animate;
+  const fade = Promise.withResolvers<{ overlay: Element; animation: Animation }>();
+  using _fade = vi.spyOn(Element.prototype, "animate").mockImplementation(function (
+    this: Element,
+    ...args
+  ) {
+    const animation = animate.call(this, ...args);
+    if (this.contains(heading)) {
+      animation.pause();
+      fade.resolve({ overlay: this, animation });
+    }
+    return animation;
+  });
+  await act(() => app.cad.set({ assembly: robot({ revision: first.status.revision }) }));
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const { overlay, animation } = await fade.promise;
+    animation.finish();
+    expect(getComputedStyle(overlay).opacity).toBe("0");
+  }
+  await expect.element(opening).not.toBeInTheDocument();
+});
+
 it("P1.16 a replacement during the fade never brings back the opening screen", async () => {
   const first = robot({ isLoading: true, robot: null });
   await using app = await openRobot({ assembly: first });

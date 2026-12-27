@@ -603,7 +603,11 @@ function OpenedRobot(props: {
       setOpening(false);
       return;
     }
-    const fade = overlay.animate({ opacity: [1, 0] }, { duration: 240, easing: "ease-out" });
+    // The compositor can finish before React gets time to remove the picture.
+    const fade = overlay.animate(
+      { opacity: [1, 0] },
+      { duration: 240, easing: "ease-out", fill: "forwards" },
+    );
     fade.onfinish = () => setOpening(false);
     return () => fade.cancel();
   }, [isOpening, isReading, phase]);
