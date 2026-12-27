@@ -166,11 +166,10 @@ function createFakeViewer(
     suspend: () => {},
     resume: () => {},
     camera: () => camera,
-    release: (modelId) => {
+    release: (modelId, how) => {
       loaded.delete(modelId);
       if (modelId !== shown) return;
-      // As in the real viewer, whose worker says a moment later that the canvas is blank. Until then
-      // "current" already fits the next model.
+      if (how !== "keep-picture") context.clearRect(0, 0, canvas.width, canvas.height);
       blank = true;
       void frame().then(() => {
         if (blank) camera = null;
@@ -745,7 +744,7 @@ it("P4 says which model was drawn last, also when another was asked for before t
   expect([app.seen(), app.told.onScreen]).toEqual(["blue", "blue"]);
 });
 
-it("P5 says that nothing is on screen once the model has made room or lost its viewer", async () => {
+it("P5 keeps the old model until download and its pixels while making room for the new one", async () => {
   await using app = await setUp({ limit: MODEL_BYTES });
   app.models.set("a", "red").set("a:batch", "green").set("b", "blue");
   app.open("a", synced, "red");
@@ -753,10 +752,13 @@ it("P5 says that nothing is on screen once the model has made room or lost its v
   const release = app.holdDownloads();
   app.show(batch, "green");
   expect(app.told.onScreen).toBe("red");
-  while (app.fake.loaded.has("red")) await frame();
-  while (app.told.onScreen !== null) await frame();
+  while (!app.downloads.includes("green")) await frame();
+  expect(app.fake.loaded.has("red")).toBe(true);
+  app.fake.orbit(4);
   release();
-  await app.until("live");
+  expect(await app.until("live")).toEqual(["red", "green"]);
+  expect(app.fake.viewer.camera()).toEqual(view(4));
+  expect(app.fake.mostLoaded).toBe(MODEL_BYTES);
   expect(app.told.onScreen).toBe("green");
 
   const beside = app.openBeside("b");
@@ -767,7 +769,7 @@ it("P5 says that nothing is on screen once the model has made room or lost its v
   beside.close();
 });
 
-it("P10 says that nothing is on screen when a model was drawn late and has made room already", async () => {
+it("P10 keeps a late frame through eviction until the next model draws", async () => {
   await using app = await setUp({ limit: MODEL_BYTES });
   app.models.set("a", "red").set("a:batch", "green");
   app.open("a", synced, "red");
@@ -778,12 +780,11 @@ it("P10 says that nothing is on screen when a model was drawn late and has made 
   const release = app.holdDownloads();
   app.models.set("a", "blue");
   app.show(synced, "blue");
-  while (app.fake.loaded.has("green")) await frame();
+  while (!app.downloads.includes("blue")) await frame();
   answer();
-  for (let frames = 0; frames < 4; frames += 1) await frame();
-  expect(app.told.onScreen).toBe(null);
+  while (app.told.onScreen !== "green") await frame();
   release();
-  await app.until("live");
+  expect(await app.until("live")).toEqual(["green", "blue"]);
   expect(app.told.onScreen).toBe("blue");
 });
 
@@ -805,12 +806,10 @@ it("keeps the view when the switch that dropped the shown model is interrupted",
   app.open("a");
   await app.until("live");
   app.fake.orbit(3);
-  const release = app.holdDownloads();
   app.show(batch);
   while (app.fake.viewer.camera() !== null) await frame();
   app.show(batch, "2");
-  release();
-  await app.until("live");
+  expect(await app.until("live")).toEqual(["red", "green"]);
   expect(app.fake.viewer.camera()).toEqual(view(3));
 });
 
@@ -822,7 +821,7 @@ it("keeps the view when the next model turns out too large only after its upload
   await app.until("live");
   app.fake.orbit(3);
   app.show(batch);
-  await app.until("live");
+  expect(await app.until("live")).toEqual(["red", "green"]);
   expect([...app.fake.loaded.keys()]).toEqual(["green"]);
   expect(app.fake.viewer.camera()).toEqual(view(3));
 });

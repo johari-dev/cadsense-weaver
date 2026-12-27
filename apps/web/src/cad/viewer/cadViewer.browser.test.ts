@@ -3178,6 +3178,23 @@ it("draws the camera asked for while hidden, then goes to the view asked for aft
   expect(viewer.camera()!.elevation).toBeCloseTo(Math.PI / 2, 6);
 });
 
+// Large consecutive assemblies cannot always coexist. Freeing the first must
+// leave its pixels, but no active picks, until the replacement actually draws.
+it("keeps the last frame when making room for a replacement", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const { canvas } = viewer;
+  const before = pixels(canvas, canvas.width, canvas.height);
+  viewer.release("cubes", "keep-picture");
+  await until(() => expect(viewer.camera()).toBeNull());
+  expect(viewer.project([0, 0, 0])).toBeNull();
+  await expect(viewer.show("cubes", null)).rejects.toMatchObject({ reason: "not-loaded" });
+  await viewer.load("green", cubes([{ id: "only", at: [0, 0, 0], color: GREEN }]));
+  expect(changed(before, pixels(canvas, canvas.width, canvas.height))).toBeLessThan(SAME_PICTURE);
+  await viewer.show("green", FRONT_CAMERA);
+  expect(hueAt(viewer, 200, 150)).toBe("green");
+});
+
 it("keeps the picture when the model that would replace it is released", async () => {
   using opened = await openCubes();
   const { viewer } = opened;
