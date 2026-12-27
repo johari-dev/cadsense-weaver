@@ -4216,14 +4216,12 @@ it("keeps Send enabled when blur saves while the old shape is loading", async ()
     await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(934));
     await expect.element(send).toBeEnabled();
     await send.click();
-    await vi.waitFor(() =>
-      expect(sent(app, "apply")).toMatchObject([
-        { input: { revision: 934, mergesWhenClean: true } },
-      ]),
-    );
   } finally {
     arrives.resolve();
   }
+  await vi.waitFor(() =>
+    expect(sent(app, "apply")).toMatchObject([{ input: { revision: 934, mergesWhenClean: true } }]),
+  );
 });
 
 it("explains a part read only on the disabled Send button", async () => {
