@@ -93,6 +93,7 @@ const send = (answer) => fs.writeSync(1, JSON.stringify(answer) + "\\n");
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { id, features, modelPath, onshape, original, prepareOnly } = JSON.parse(line);
   if (original) fs.appendFileSync(original.onshapePath + ".parts", prepareOnly ? "w" : "d");
+  if (prepareOnly) fs.writeFileSync(original.onshapePath + ".prepared", "");
   const onshapePath = onshape && onshape.path;
   if (onshapePath !== null) fs.appendFileSync(onshapePath + ".asked", "x");
   const [crash, ...later] = onshapePath === null ? [] : fs.readFileSync(onshapePath, "utf8").split(" ").filter(Boolean);
@@ -539,7 +540,7 @@ it.live(
           const { revision } = yield* world.mirror.readDraft({ threadId: mine });
           return yield* world.until(mine, ({ result }) => result?.draftRevision === revision);
         });
-        const prepared = yield* world.watchForFile(".parts");
+        const prepared = yield* world.watchForFile(".prepared");
         yield* waitForDraft;
         yield* prepared;
         assert.strictEqual(yield* calls, "w");
