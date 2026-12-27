@@ -26,6 +26,7 @@ import {
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useWriteInChat } from "../edit/useAskInChat";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
@@ -1071,12 +1072,21 @@ function HowHeld({
 }) {
   const gt = useGT();
   if (held === 0) return <LooseParts count={count} />;
-  if (held < count)
-    return gt`${{ held }} of the ${{ count }} new parts are held together with the part chosen for them, as a group. The others are loose.`;
-  return count === 1 ? (
-    <T>The new part is held together with the part chosen for it, as a group.</T>
-  ) : (
-    <T>Each new part is held together with the part chosen for it, as a group.</T>
+  const words =
+    held < count
+      ? gt`${{ held }} of the ${{ count }} new parts are held together with the part chosen for them, as a group. The others are loose.`
+      : count === 1
+        ? gt`The new part is held together with the part chosen for it, as a group.`
+        : gt`Each new part is held together with the part chosen for it, as a group.`;
+  return (
+    <SharedTooltipTrigger
+      label={gt`Weaver compared all other parts and mates. Onshape does not say whether mates inside modules still work.`}
+      render={
+        <span tabIndex={0} className="cursor-help underline decoration-dotted underline-offset-2">
+          {words}
+        </span>
+      }
+    />
   );
 }
 
