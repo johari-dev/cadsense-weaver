@@ -1344,6 +1344,122 @@ const SEEN = {
   },
   revision: 0,
 };
+// A read ahead can hold up the assembly, be repeated on click, or give a new version old sizes.
+// Coming back can also bypass the checks for intervening edits or keep a failed answer.
+const pick = (world: World, tab: string, draft: number | null) =>
+  world.together.openPart({ threadId, url: linkTo(tab), onlyOver: { draft, placing: SEEN } });
+
+scenario(
+  "a pick joins the variables already being read, while the features come separately",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const [asked, release, features] = [
+        yield* Deferred.make<void>(),
+        yield* Deferred.make<void>(),
+        yield* Deferred.make<void>(),
+      ];
+      onshape.before = (path) => {
+        if (path.endsWith(`/e/${PLATE}/variables`))
+          return Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(release)));
+        if (path.endsWith(`/e/${PLATE}/features`))
+          return Effect.asVoid(Deferred.succeed(features, undefined));
+        return Effect.void;
+      };
+      yield* world.openRobot;
+      yield* Deferred.await(asked);
+      const opening = yield* Effect.forkChild(pick(world, PLATE, null));
+      yield* Deferred.await(features);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(opening);
+      assert.deepEqual(yield* world.heel, OLD);
+      assert.lengthOf(
+        world.askedOf(PLATE).filter((what) => what === "variables"),
+        1,
+      );
+    }),
+);
+
+scenario(
+  "a second pick checks main but reads no sizes twice, including after another tab changed",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.openRobot;
+      yield* pick(world, PLATE, null);
+      const back = Effect.gen(function* () {
+        yield* pick(world, ARM, (yield* world.draft).revision);
+        onshape.calls.length = 0;
+        yield* pick(world, PLATE, (yield* world.draft).revision);
+        assert.isTrue(onshape.calls.some(({ path }) => path.endsWith("/currentmicroversion")));
+        assert.deepEqual(yield* world.heel, OLD);
+        return world.askedOf(PLATE);
+      });
+      const same = yield* back;
+      assert.notInclude(same, "variables");
+      assert.notInclude(same, "features");
+      onshape.save(LOOSE);
+      const moved = yield* back;
+      assert.notInclude(moved, "variables");
+      assert.include(moved, "features");
+      yield* pick(world, ARM, (yield* world.draft).revision);
+      onshape.heels[PLATE] = 88;
+      onshape.save(PLATE);
+      yield* pick(world, PLATE, (yield* world.draft).revision);
+      assert.deepEqual(yield* world.heel, NEW);
+      yield* world.edit(95);
+      const draft = yield* world.draft;
+      assert.deepInclude(yield* Effect.flip(pick(world, ARM, draft.revision)), {
+        reason: "draft-has-edits",
+      });
+      assert.deepEqual(yield* world.draft, draft);
+    }),
+);
+
+scenario("a second pick refreshes a derived part when only its source tab changed", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.more = { featureType: "importDerived" };
+    yield* world.openRobot;
+    yield* pick(world, PLATE, null);
+    yield* pick(world, ARM, (yield* world.draft).revision);
+    onshape.heels[PLATE] = 88;
+    onshape.save(LOOSE);
+    onshape.calls.length = 0;
+    yield* pick(world, PLATE, (yield* world.draft).revision);
+    assert.include(world.askedOf(PLATE), "variables");
+    assert.deepEqual(yield* world.heel, NEW);
+  }),
+);
+
+scenario(
+  "a pick follows main when it changes during the read and discards both old answers",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.openRobot;
+      const features = yield* Deferred.make<void>();
+      let checks = 0;
+      onshape.before = (path) =>
+        path.endsWith("/currentmicroversion") && ++checks === 2
+          ? Deferred.await(features)
+          : Effect.void;
+      onshape.after = (path) =>
+        Effect.gen(function* () {
+          if (!path.endsWith(`/e/${PLATE}/features`) || checks > 2) return;
+          onshape.heels[PLATE] = 88;
+          onshape.save(PLATE);
+          yield* Deferred.succeed(features, undefined);
+        });
+      yield* pick(world, PLATE, null);
+      assert.deepEqual(yield* world.heel, NEW);
+      assert.strictEqual(
+        (yield* world.draft).manifest?.source.microversionId as string,
+        onshape.now,
+      );
+    }),
+);
+
 // The other E's are of the panel. E2: a part that was only clicked takes the place of one with work, or of another one.
 scenario("E2 a part that was only clicked takes no place that nobody has seen", (world) =>
   Effect.gen(function* () {
