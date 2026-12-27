@@ -2496,7 +2496,8 @@ const make = Effect.gen(function* () {
       const now = yield* read.pipe(
         Effect.catchIf(BatchOnshape.isRejected, () => Effect.fail(failed(name, []))),
       );
-      if (now.microversionId !== found.microversionId) return yield* failed(name, []);
+      if (now.microversionId !== found.microversionId)
+        return yield* early ? failed(name, []) : stopped("branch-changed");
       // Features below the bar have no state. They are not built in main either.
       let hasWarning = false;
       const problemsHere = now.features.filter(({ featureId }) => {

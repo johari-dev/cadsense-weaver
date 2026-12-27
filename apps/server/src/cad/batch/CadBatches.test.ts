@@ -16780,7 +16780,14 @@ bigScenario("Preview: a shared edit draws once and leaves the other tabs to Send
   }),
 );
 
-for (const outcome of ["sent", "stop", "branch moved", "wrong version", "broken"] as const)
+for (const outcome of [
+  "sent",
+  "stop",
+  "moved after stop",
+  "branch moved",
+  "wrong version",
+  "broken",
+] as const)
   bigScenario(`Preview: pinned studio lists, ${outcome}`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
@@ -16825,7 +16832,13 @@ for (const outcome of ["sent", "stop", "branch moved", "wrong version", "broken"
       yield* Deferred.await(reading).pipe(Effect.timeout("2 seconds"));
       const lists = () => onshape.calls.filter(isListOf(SIDE));
       assert.include(lists()[0]?.path, `/m/${branch.microversion}/`);
-      if (outcome === "stop") {
+      const stopping = outcome === "stop" || outcome === "moved after stop";
+      if (stopping) {
+        if (outcome === "moved after stop")
+          onshape.interfere({
+            on: isListOf(SIDE),
+            before: Effect.sync(() => onshape.editElsewhere(branch.id)),
+          });
         yield* world.stopSend;
         yield* Deferred.await(cancelled).pipe(Effect.timeout("2 seconds"));
       }
@@ -16837,7 +16850,8 @@ for (const outcome of ["sent", "stop", "branch moved", "wrong version", "broken"
         yield* Deferred.await(cancelled).pipe(Effect.timeout("2 seconds"));
       yield* Deferred.succeed(finish, undefined);
       const { state } = yield* world.rested;
-      if (outcome === "branch moved") assert.strictEqual(stopReason(state), "branch-changed");
+      if (outcome === "branch moved" || outcome === "moved after stop")
+        assert.strictEqual(stopReason(state), "branch-changed");
       else if (outcome === "wrong version" || outcome === "broken") {
         assert.strictEqual(state._tag === "failed" && state.failure._tag, "other-part-studio");
         if (
@@ -16848,7 +16862,7 @@ for (const outcome of ["sent", "stop", "branch moved", "wrong version", "broken"
           assert.strictEqual(state.failure.problems[0]?.reason, "Extrude too thin");
       } else assert.strictEqual(state._tag, outcome === "stop" ? "ready-to-merge" : "merged");
       assert.strictEqual(onshape.calls.some(isMerge), outcome === "sent");
-      assert.lengthOf(lists(), outcome === "broken" || outcome === "stop" ? 2 : 1);
+      assert.lengthOf(lists(), outcome === "broken" || stopping ? 2 : 1);
     }),
   );
 
