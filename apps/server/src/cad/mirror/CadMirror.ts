@@ -78,6 +78,7 @@ import * as CadRequests from "./CadRequests.ts";
 import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
+import { afterSend, type Sent } from "./afterSend.ts";
 import { type AlreadyAdded, rebaseExternal } from "./rebaseExternal.ts";
 import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
 
@@ -155,6 +156,8 @@ export class CadMirror extends Context.Service<
      */
     readonly sync: (
       input: CadSyncInput & {
+        /** Only after verifying this send at expectedMicroversionId. */
+        readonly sent?: Sent;
         readonly alreadyAdded?: AlreadyAdded;
         readonly expectedMicroversionId?: OnshapeMicroversionId;
         /**
@@ -374,6 +377,18 @@ const isOf = (
 /** The oldest version that is kept is always the one that the history began with. */
 const historySinceOf = ({ history, revision }: LocalCopies.StoredTab) =>
   history.at(-1)?.revision ?? revision;
+
+/** The verified merge permits moving later edits only within the draft that was sent. */
+const canMoveEdits = (copy: LocalCopies.OpenCopy, sent: Sent) =>
+  !copy.document &&
+  !sent.plan.otherParts?.length &&
+  copy.revision > sent.plan.draftRevision &&
+  copy.problem === null &&
+  !copy.hasRefusedEdits &&
+  copy.manifest?.accountId === sent.accountId &&
+  copy.manifest.apiVersion === sent.apiVersion &&
+  sameJson(copy.manifest.source, sent.plan.source) &&
+  (copy.placementSince ?? historySinceOf(copy)) === sent.historySince;
 
 /** A shared row is presented in each tab that uses it and counted only on its first occurrence. */
 const otherParts = (copy: Pick<LocalCopies.OpenCopy, "document" | "variableStudios">) => {
@@ -776,6 +791,7 @@ const make = Effect.gen(function* () {
     readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
     readonly leavesWork?: boolean;
     readonly keep?: CadSyncInput["keep"];
+    readonly sent?: Sent | undefined;
     readonly alreadyAdded?: AlreadyAdded | undefined;
     readonly only?: OnlyInPlaceOf | undefined;
     /** As the user asked for it. Unlike `only`, this waits for all of the part. */
@@ -844,7 +860,7 @@ const make = Effect.gen(function* () {
       {
         // A draft with values must not look as if its table was gone.
         neededTables:
-          discardRevision === undefined &&
+          (discardRevision === undefined || input.sent !== undefined) &&
           isOf(input.opened, studio) &&
           changesVariables(input.opened)
             ? input.opened.variableStudios.map(({ elementId }) => elementId)
@@ -878,12 +894,36 @@ const make = Effect.gen(function* () {
         unseen: {},
         history: "start over",
       } as const;
+      if (input.sent && (!copy || copy.hasRefusedEdits || copy.problem !== null))
+        return yield* refuse("draft-changed");
       if (copy === null) return startOver;
       if (selecting) {
         const tabs = [copy, ...(copy.document?.others ?? [])];
         const variableChanges = LocalCopies.sharedValues({ variableStudios }, tabs);
         if (variableChanges === null) return yield* refuse("draft-has-edits");
         return { ...startOver, variableChanges };
+      }
+      if (input.sent && known && canMoveEdits(copy, input.sent)) {
+        const move = afterSend(input.sent, copy, {
+          baseFeatures,
+          variableStudios,
+          source: manifest.source,
+        });
+        const moved = yield* move(copy);
+        const revision = input.sent.plan.draftRevision;
+        return {
+          ...moved,
+          baseFeatures,
+          unseen: joinReferences([copy.manifest?.unseenReferences, referencesWithoutIds(known)]),
+          history: () =>
+            copies.rebaseHistory(
+              threadId,
+              copy,
+              { baseFeatures, ...moved },
+              { after: revision },
+              (edits) => move(edits, "history"),
+            ),
+        };
       }
       yield* requireRevision(copy, input.keep?.revision ?? discardRevision);
       if (input.keep && copy.hasRefusedEdits) return yield* refuse("draft-changed");
@@ -1032,7 +1072,7 @@ const make = Effect.gen(function* () {
             author: "user",
             history: versions,
             ...(selecting && { selecting: null }),
-            discardDocument: discardRevision !== undefined,
+            discardDocument: discardRevision !== undefined && latest?.revision === discardRevision,
           },
         )
         .pipe(
@@ -1177,7 +1217,12 @@ const make = Effect.gen(function* () {
   });
 
   const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
-    const { threadId, discardRevision, leavesWork, keep } = input;
+    const { threadId, discardRevision, leavesWork, keep, sent } = input;
+    if (
+      sent &&
+      (input.expectedMicroversionId === undefined || discardRevision !== sent.plan.draftRevision)
+    )
+      return yield* refuse("invalid-edit");
     if (keep && (discardRevision !== undefined || leavesWork)) return yield* refuse("invalid-edit");
     const expectedMicroversionId =
       keep?.resolution?.microversionId ?? keep?.restartHistoryAt ?? input.expectedMicroversionId;
@@ -1187,7 +1232,8 @@ const make = Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openSynced(threadId));
       if (leavesWork && !isOf(opened, leavesWork)) return;
       if (leavesWork && holdsWork(opened)) return yield* refuse("draft-has-edits");
-      yield* requireRevision(opened, keep?.revision ?? discardRevision);
+      if (!sent || !canMoveEdits(opened, sent))
+        yield* requireRevision(opened, keep?.revision ?? discardRevision);
       const { microversionId, ...studio } = opened.manifest.source;
       const { accountId, apiVersion, idsMissing } = opened.manifest;
       const mainAt = DateTime.formatIso(yield* DateTime.now);
@@ -1209,6 +1255,7 @@ const make = Effect.gen(function* () {
           opened,
           discardRevision,
           keep,
+          sent,
           alreadyAdded: input.alreadyAdded,
           expectedMicroversionId,
           leavesWork: leavesWork !== undefined,

@@ -454,6 +454,16 @@ type Tab = typeof Tab.Type;
 const SavedBatch = Schema.Struct({
   ...Single.fields,
   siblings: Schema.optionalKey(Schema.Array(Tab)),
+  /** A clean tab takes no part in this send, but a restored draft could add its features again. */
+  inactiveTabs: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        elementId: OnshapeElementId,
+        earlierFeatureIds: Schema.Array(OnshapeFeatureId),
+        madeFor: Single.fields.madeFor,
+      }),
+    ),
+  ),
 });
 type SavedBatch = typeof SavedBatch.Type;
 
@@ -1203,10 +1213,14 @@ const holdsCreatedFeature = (saved: SavedBatch, main: Features) => {
 };
 
 /** Every id Onshape gave the part's features, in this batch and those before it. */
-const partFeatureIds = (saved: SavedBatch) => [
-  ...(saved.earlierFeatureIds ?? []),
-  ...saved.createdFeatureIds,
-];
+const partFeatureIds = (
+  saved:
+    | Pick<Tab, "earlierFeatureIds" | "createdFeatureIds">
+    | NonNullable<SavedBatch["inactiveTabs"]>[number],
+) =>
+  "createdFeatureIds" in saved
+    ? [...(saved.earlierFeatureIds ?? []), ...saved.createdFeatureIds]
+    : saved.earlierFeatureIds;
 
 type Earlier = Pick<SavedBatch, "earlierFeatureIds" | "madeFor" | "baseFeatures">;
 
@@ -1253,22 +1267,39 @@ const isSamePart = (one: CadPartStudioRef, other: CadPartStudioRef) =>
 const previousTab = (saved: SavedBatch, source: CadPartStudioRef) => {
   if (isSamePart(saved.batch.plan.source, source)) return saved;
   const at = saved.siblings?.findIndex(({ plan }) => isSamePart(plan.source, source)) ?? -1;
-  return at < 0 ? undefined : atTab(saved, at);
+  if (at >= 0) return atTab(saved, at);
+  if (!isSameWorkspace(saved.batch.plan.source, source)) return undefined;
+  return saved.inactiveTabs?.find((tab) => tab.elementId === source.elementId);
 };
 
 const withEarlierTabs = (part: SavedBatch, previous: SavedBatch | null): SavedBatch => {
-  if (!previous) return part;
-  const earlier = (source: CadPartStudioRef) => {
-    const tab = previousTab(previous, source);
-    if (!tab || !partFeatureIds(tab).length) return {};
-    return { earlierFeatureIds: partFeatureIds(tab), ...(tab.madeFor && { madeFor: tab.madeFor }) };
+  if (!previous || !isSameWorkspace(previous.batch.plan.source, part.batch.plan.source))
+    return part;
+  const byTab = new Map(previous.inactiveTabs?.map((tab) => [tab.elementId, tab]));
+  for (const tab of [partOf(previous), ...(previous.siblings ?? [])]) {
+    const { elementId } = tab.plan.source;
+    const earlierFeatureIds = partFeatureIds(tab);
+    if (earlierFeatureIds.length)
+      byTab.set(elementId, {
+        elementId,
+        earlierFeatureIds,
+        ...(tab.madeFor && { madeFor: tab.madeFor }),
+      });
+  }
+  const take = ({ elementId }: CadPartStudioRef) => {
+    const tab = byTab.get(elementId);
+    if (!tab) return {};
+    byTab.delete(elementId);
+    const { elementId: _, ...earlier } = tab;
+    return earlier;
   };
+  const selected = take(part.batch.plan.source);
+  const siblings = part.siblings?.map((tab) => ({ ...tab, ...take(tab.plan.source) }));
   return {
     ...part,
-    ...earlier(part.batch.plan.source),
-    ...(part.siblings && {
-      siblings: part.siblings.map((tab) => ({ ...tab, ...earlier(tab.plan.source) })),
-    }),
+    ...selected,
+    ...(siblings && { siblings }),
+    ...(byTab.size && { inactiveTabs: [...byTab.values()] }),
   };
 };
 
@@ -3729,7 +3760,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Brings the merged result into the local copy, unless the draft has newer edits or is another part by now,
+   * Brings the merged result into the local copy, keeping any newer edits to the same part,
    * and into the robot it is on in any case. Then removes the branches. Runs only when main holds the whole
    * draft; otherwise both stay for the user to decide.
    */
@@ -3749,6 +3780,16 @@ const make = Effect.gen(function* () {
         .syncPart({
           threadId,
           discardRevision: plan.draftRevision,
+          ...(job.saved.historySince !== undefined && {
+            sent: {
+              plan,
+              featureIds: job.saved.batch.featureIds,
+              workingFeatures: job.saved.workingFeatures,
+              historySince: job.saved.historySince,
+              accountId: job.saved.accountId,
+              apiVersion: job.saved.apiVersion,
+            },
+          }),
           // Only this main was seen to hold the draft. Someone may have restored an older one since.
           expectedMicroversionId: microversionId,
         })
@@ -4626,7 +4667,13 @@ const make = Effect.gen(function* () {
       plan: { draftRevision },
     } = batch;
     if (state._tag === "ready-to-merge" && checked?.modelId)
-      return { _tag: "ready", draftRevision, batchId, modelId: checked.modelId };
+      return {
+        _tag: "ready",
+        draftRevision,
+        batchId,
+        modelId: checked.modelId,
+        featureIds: batch.featureIds,
+      };
     if (state._tag === "interrupted")
       return { _tag: "unavailable", draftRevision, reason: "offline" };
     if (state._tag === "failed") {
@@ -4889,7 +4936,9 @@ const make = Effect.gen(function* () {
         // The draft may hold features that an earlier batch put into main, unseen or after a sync of another
         // tab, and would add them again. The branches are gone by now, so none can land any later.
         const matching = previousTab(previous, source);
-        if (matching && partFeatureIds(matching).length > 0) {
+        // Only a tab of the last send can prove that send landed. Older ids are
+        // checked against the branch by applyBatch before any feature is written.
+        if (matching && "batch" in matching && partFeatureIds(matching).length > 0) {
           const made = partFeatureIds(matching);
           const { baseFeatures, workingFeatures } = draft;
           const operations = yield* Effect.fromResult(diffFeatures(baseFeatures, workingFeatures));

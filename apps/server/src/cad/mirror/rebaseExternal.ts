@@ -33,7 +33,7 @@ export const rebaseExternal = Effect.fnUntraced(function* (
   },
   edits: Edits,
   microversionId: OnshapeMicroversionId,
-  use: "main" | "local" | undefined,
+  use: Parameters<typeof planSteps>[0]["forDraft"],
   acceptedDeletions: Edits["variableChanges"] = [],
 ) {
   const incoming = new Map(main.baseFeatures.map((feature) => [feature.featureId, feature]));
@@ -77,6 +77,8 @@ export const rebaseExternal = Effect.fnUntraced(function* (
     conflicts.push(...clash);
     return clash.length === 0 || use !== "main";
   });
+  if (conflicts.length && typeof use === "object")
+    return yield* new CadRequestError({ reason: "draft-changed" });
   if (conflicts.length && !use)
     return yield* new CadRequestError({
       reason: "draft-has-edits",

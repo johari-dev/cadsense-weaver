@@ -388,7 +388,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // where the user was looking, also when it is of an older model.
       const canHandOver = live !== null && models.has(live.modelId);
       // The panel frames a robot itself, which arrives in pieces.
-      const handOver = request.isHeld || source._tag === "assembly" ? "current" : "in-view";
+      const handOver =
+        request.isHeld || source._tag === "assembly" || (source._tag === "local" && source.preview)
+          ? "current"
+          : "in-view";
       const lookedFrom = canHandOver ? null : (still?.camera ?? view ?? last?.camera ?? null);
       const from = canHandOver ? handOver : lookedFrom;
       forgetDrawn();
