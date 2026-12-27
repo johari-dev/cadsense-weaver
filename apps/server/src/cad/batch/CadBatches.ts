@@ -4531,30 +4531,6 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  const previewResult = ({ batch, checked }: SavedBatch): CadDraftPreview => {
-    const {
-      batchId,
-      state,
-      plan: { draftRevision },
-    } = batch;
-    if (state._tag === "ready-to-merge" && checked?.modelId)
-      return { _tag: "ready", draftRevision, batchId, modelId: checked.modelId };
-    if (state._tag === "interrupted")
-      return { _tag: "unavailable", draftRevision, reason: "offline" };
-    if (state._tag === "failed") {
-      const { failure } = state;
-      if (failure._tag === "rebuild-failed")
-        return { _tag: "failed", draftRevision, problems: failure.problems };
-      if (failure._tag === "other-part-studio" && failure.problems.length)
-        return { _tag: "failed", draftRevision, problems: failure.problems, studio: failure.name };
-      if (failure._tag === "rejected" && [401, 403].includes(failure.status))
-        return { _tag: "unavailable", draftRevision, reason: "permission" };
-      if (failure._tag === "onshape")
-        return { _tag: "unavailable", draftRevision, reason: "offline" };
-    }
-    return { _tag: "unavailable", draftRevision, reason: "unknown" };
-  };
-
   /** A complete replacement of one table or one feature's parameters leaves nothing of
    * the previous edit behind. Keep the original base and ownership proof, never the check,
    * answers or model id. applyBatch checks the branch version again before the first write. */
@@ -4633,6 +4609,30 @@ const make = Effect.gen(function* () {
     };
     const id = update(old);
     return id && id === update(part) ? next : null;
+  };
+
+  const previewResult = ({ batch, checked }: SavedBatch): CadDraftPreview => {
+    const {
+      batchId,
+      state,
+      plan: { draftRevision },
+    } = batch;
+    if (state._tag === "ready-to-merge" && checked?.modelId)
+      return { _tag: "ready", draftRevision, batchId, modelId: checked.modelId };
+    if (state._tag === "interrupted")
+      return { _tag: "unavailable", draftRevision, reason: "offline" };
+    if (state._tag === "failed") {
+      const { failure } = state;
+      if (failure._tag === "rebuild-failed")
+        return { _tag: "failed", draftRevision, problems: failure.problems };
+      if (failure._tag === "other-part-studio" && failure.problems.length)
+        return { _tag: "failed", draftRevision, problems: failure.problems, studio: failure.name };
+      if (failure._tag === "rejected" && [401, 403].includes(failure.status))
+        return { _tag: "unavailable", draftRevision, reason: "permission" };
+      if (failure._tag === "onshape")
+        return { _tag: "unavailable", draftRevision, reason: "offline" };
+    }
+    return { _tag: "unavailable", draftRevision, reason: "unknown" };
   };
 
   const preview = Effect.fn("CadBatches.preview")(function* (threadId: ThreadId, part: SavedBatch) {
