@@ -38,6 +38,7 @@ interface Workspace {
     readonly nextMicroversionId: OnshapeMicroversionId | "";
   }>;
   readonly studio: Studio;
+  readonly tabs: Readonly<Record<string, Studio>>;
   /** What the branch started from, for the three-way merge. */
   readonly origin: Studio;
   /** The rows of each Variable Studio, by its tab. */
@@ -559,6 +560,7 @@ export const makeFakeOnshape = (
     robots: Robots = {},
     looks: Looks = {},
     groups: Groups = {},
+    tabs: Workspace["tabs"] = {},
   ) => {
     const workspace: Workspace = {
       id,
@@ -566,6 +568,7 @@ export const makeFakeOnshape = (
       microversion: at,
       history,
       studio: from,
+      tabs,
       origin: from,
       tables,
       originTables: tables,
@@ -688,6 +691,7 @@ export const makeFakeOnshape = (
           from.robots,
           from.looks,
           from.groups,
+          from.tabs,
         ),
       );
     }
@@ -842,7 +846,9 @@ export const makeFakeOnshape = (
     const pinned = /\/(?:partstudios|parts)\/d\/[^/]+\/m\/([0-9a-f]{24})\/e\//.exec(call.path)?.[1];
     const past = versions.get(pinned ?? "");
     const other = studios.find((one) => call.path.includes(`/e/${one.tab}/`));
-    if (past !== undefined && isListRead(call) && !other) return ok(listOf(past));
+    const tabId = /\/e\/([0-9a-f]{24})\//.exec(call.path)?.[1] ?? "";
+    if (past !== undefined && isListRead(call) && !other)
+      return ok(listOf({ ...past, studio: past.tabs[tabId] ?? past.studio }));
     if (pinned !== undefined && !(other && isListRead(call))) {
       const isKnown = [...workspaces.values()].some((one) => one.microversion === pinned);
       if (!isKnown) return refuse(404, "Not found.");
@@ -891,7 +897,16 @@ export const makeFakeOnshape = (
     const id = /\/(?:w|workspaces)\/([0-9a-f]{24})/.exec(call.path)?.[1];
     const workspace = past ?? workspaces.get(OnshapeWorkspaceId.make(id ?? ""));
     if (workspace === undefined) return refuse(404, "Not found.");
-    const { studio } = workspace;
+    const studio = workspace.tabs[tabId] ?? workspace.studio;
+    const saveStudio = (next: Studio) =>
+      workspace.tabs[tabId] === undefined
+        ? save(workspace, next)
+        : save(
+            { ...workspace, tabs: { ...workspace.tabs, [tabId]: next } },
+            workspace.studio,
+            workspace.tables,
+            "Arm :: Changes a feature",
+          );
 
     const tab = /\/e\/([0-9a-f]{24})\/variables$/.exec(call.path)?.[1];
     // Seen on real Onshape: of a table inside another one it gives the values, and no expressions.
@@ -1100,7 +1115,7 @@ export const makeFakeOnshape = (
             }),
           )
         : workspace.groups;
-      const next = { ...workspace, robots, looks, groups };
+      const next = { ...workspace, robots, looks, groups, tabs: branch.tabs };
       const result = save(next, merged(studio, branch), tables, what);
       return ok({
         overwrittenElements: [],
@@ -1131,7 +1146,7 @@ export const makeFakeOnshape = (
         features: studio.features.toSpliced(studio.rollbackIndex, 0, added),
         rollbackIndex: studio.rollbackIndex + (barStaysBeforeNew ? 0 : 1),
       };
-      const { microversion } = save(workspace, next);
+      const { microversion } = saveStudio(next);
       const featureStatus = statusesOf(next, workspace.tables).get(added.featureId);
       return ok({
         feature: resolved(added),
@@ -1169,7 +1184,7 @@ export const makeFakeOnshape = (
           feature.featureId === update.featureId ? updated : feature,
         ),
       };
-      const { microversion } = save(workspace, next);
+      const { microversion } = saveStudio(next);
       return ok({
         ...(isPartly ? { features: [resolved(updated)] } : { feature: resolved(updated) }),
         ...(namesVersions ? { sourceMicroversion: microversion } : quietVersion),
@@ -1177,7 +1192,7 @@ export const makeFakeOnshape = (
     }
     if (call.path.endsWith("/features/rollback")) {
       const { rollbackIndex } = decodeRollbackCall(body);
-      const { microversion } = save(workspace, { ...studio, rollbackIndex });
+      const { microversion } = saveStudio({ ...studio, rollbackIndex });
       barMovesLeft -= 1;
       const { headers, ...answer } = ok(namesVersions ? { sourceMicroversion: microversion } : {});
       if (barMovesLeft === Number.POSITIVE_INFINITY) return { ...answer, headers };
@@ -1187,14 +1202,14 @@ export const makeFakeOnshape = (
       const featureId = decodeURIComponent(call.path.split("/featureid/")[1]!);
       const index = studio.features.findIndex((feature) => feature.featureId === featureId);
       if (index === -1) return refuse(404, "Not found.");
-      const { microversion } = save(workspace, {
+      const { microversion } = saveStudio({
         features: studio.features.toSpliced(index, 1),
         // Seen on real Onshape: the bar stays before the same feature.
         rollbackIndex: studio.rollbackIndex - (index < studio.rollbackIndex ? 1 : 0),
       });
       return ok(namesVersions ? { sourceMicroversion: microversion } : {});
     }
-    if (call.path.endsWith("/features")) return ok(listOf(workspace));
+    if (call.path.endsWith("/features")) return ok(listOf({ ...workspace, studio }));
     return refuse(400, `The stand-in does not know ${call.method} ${call.path}`);
   };
 
@@ -1314,6 +1329,12 @@ export const makeFakeOnshape = (
     edit,
     editElsewhere,
     interfere: (interference: Interference) => void interferences.push(interference),
+    addEditable: (tab: string) => {
+      const main = workspaces.get(mainId)!;
+      const next = { ...main, tabs: { ...main.tabs, [tab]: main.studio } };
+      workspaces.set(mainId, next);
+      versions.set(main.microversion, next);
+    },
     addStudio: (studio: FakeStudio) => void studios.push(studio),
     renameTable: (tab: string, name: string) => void names.set(tab, name),
     putInside: (outer: string, inner: string) => void inside.set(outer, [inner]),

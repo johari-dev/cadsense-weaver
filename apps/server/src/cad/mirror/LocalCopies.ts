@@ -792,11 +792,13 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       author,
       history,
       selecting,
+      merged,
       ...about
     }: About & {
       author: CadDraftAuthor;
       history: "continue" | "start over";
       selecting?: StoredTab | null;
+      merged?: boolean;
     },
   ) {
     const paths = pathsOf(threadId);
@@ -824,6 +826,9 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         : previous && sameJson(place, placeOf(previous.manifest))
           ? previous.document
           : undefined;
+    // The caller verified every changed tab in main, at this exact draft revision.
+    // Clean cached tabs can depend on them too, so read those afresh on the next pick.
+    if (merged) document = undefined;
     if (document && history === "start over" && selecting === undefined) {
       // No undo may reinstate a pre-sync feature or table in a newer base.
       document = { others: document.others, undo: [], redo: [] };

@@ -1480,15 +1480,12 @@ scenario("E2 a part that was only clicked takes no place that nobody has seen", 
     assert.strictEqual(yield* isOpen, PLATE);
     yield* world.edit(95);
     const edited = yield* world.draft;
-    const refused = yield* Effect.flip(click(ARM, edited.revision));
-    assert.deepInclude(refused, { reason: "draft-has-edits" });
-    // Steps to undo are work too.
-    yield* world.edit(110);
-    const undone = yield* world.draft;
-    assert.deepInclude(yield* Effect.flip(click(ARM, undone.revision)), {
-      reason: "draft-has-edits",
-    });
-    assert.deepEqual(yield* world.draft, undone);
+    yield* click(ARM, edited.revision);
+    const arm = yield* world.draft;
+    assert.strictEqual(yield* isOpen, ARM);
+    yield* click(PLATE, arm.revision);
+    assert.deepEqual((yield* world.draft).workingFeatures, edited.workingFeatures);
+    assert.isTrue((yield* world.draft).documentHistory?.undo);
   }),
 );
 

@@ -345,6 +345,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let faceMakers: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
   const clicks = { merge: 0, discard: 0 };
   let draft: CadDraft;
+  let sibling: CadDraft | undefined;
   /** Another document of the same user, empty. */
   const elsewhere = makeFakeOnshape([]);
   const places = {
@@ -701,7 +702,10 @@ const startWorld = Effect.fn("startWorld")(function* (
         milestones: () => Stream.empty,
         requests: () => Stream.empty,
         wentBackTo: () => Effect.succeed(null),
-        readDocument: () => Effect.die("unused"),
+        readDocument: () =>
+          Effect.sync(() =>
+            sibling ? [draft, { ...sibling, revision: draft.revision }] : [draft],
+          ),
         readDraft: () =>
           Effect.suspend(() =>
             isPartOpen
@@ -893,6 +897,21 @@ const startWorld = Effect.fn("startWorld")(function* (
         },
       }),
     draft: () => draft,
+    editOther: (tab: string, change: Change) => {
+      onshape.addEditable(tab);
+      const manifest = draft.manifest!;
+      const source = { ...manifest.source, elementId: OnshapeElementId.make(tab) };
+      draft = {
+        ...draft,
+        revision: draft.revision + 1,
+        documentHistory: { undo: true, redo: false, undoPart: true },
+      };
+      sibling = {
+        ...draft,
+        manifest: { ...manifest, source, name: "Arm" },
+        workingFeatures: change(draft.baseFeatures),
+      };
+    },
     merges,
     placing,
     comparing,
@@ -13315,6 +13334,43 @@ const waits = Effect.fn("waits")(function* (
   assert.isFalse(world.onshape.calls.some(isMerge));
   return batch;
 });
+
+// The same feature ids occur in both tabs. No partial merge, even on a late refusal,
+// no second write of a shared row, no second branch or merge, no lost tab on restart.
+for (const mode of ["one click", "restart", "refuse second tab"] as const)
+  tableScenario(`document Send: ${mode}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.changeVariable();
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      world.editOther(SIDE, setValue("Fillet", "radius", "7 mm"));
+      if (mode === "refuse second tab")
+        onshape.interfere({
+          on: (call) => isUpdate(call) && call.path.includes(SIDE),
+          answer: { status: 400 },
+        });
+      if (mode === "restart") {
+        const ready = yield* applyAndSettle(world);
+        assert.strictEqual(ready.state._tag, "ready-to-merge", describeState(ready.state));
+        yield* world.restart;
+        yield* world.merge;
+      } else yield* world.sendAll;
+      const end = yield* world.rested;
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+      assert.lengthOf(onshape.calls.filter(isUpdate), 2);
+      const main = onshape.main();
+      const failed = mode === "refuse second tab";
+      assert.strictEqual(end.state._tag, failed ? "failed" : "merged", describeState(end.state));
+      assert.lengthOf(onshape.calls.filter(isMerge), failed ? 0 : 1);
+      assert.strictEqual(valueOf(main.studio.features[3], "radius"), failed ? "3 mm" : "4 mm");
+      assert.strictEqual(valueOf(main.tabs[SIDE]?.features[3], "radius"), failed ? "3 mm" : "7 mm");
+      if (failed) {
+        assert.deepEqual(main.tables[SIZES], sizes);
+        assert.strictEqual(valueOf(world.draft().workingFeatures[3], "radius"), "4 mm");
+      } else assert.deepEqual(sizesIn(world), newSizes);
+    }),
+  );
 
 // A shared value must not need a second click just because it is shared. A new problem, a
 // hidden feature, a lost part or an incomplete check must still prevent an unattended merge.

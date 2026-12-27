@@ -259,6 +259,7 @@ export function RobotSend(props: {
             other: part`${{ count: changes }} changes`,
           },
         )}`,
+    ...(draft?.otherParts ?? []).map(({ name }) => name),
     count === 0
       ? null
       : gt`${plural(

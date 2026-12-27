@@ -1405,17 +1405,33 @@ it("E11 says beside what holds a part that its sizes are read, and moves nothing
   expect(openPart.element().getBoundingClientRect()).toEqual(before);
 });
 
-it("E2 E12 leaves unsent changes alone, and says what to do first", async () => {
-  await using app = await openRobot({ ...withNew([]), draft: partOf("7", 421) });
+it("E2 E12 picks another tab with unsent changes and sends both at the revision shown", async () => {
+  const first = partOf("7", 421);
+  await using app = await openRobot({ ...withNew([]), draft: first });
   await app.click("arm p1");
-  await expect
-    .element(page.getByText(/^Bracket has changes that are not in Onshape\. Send them first/))
-    .toBeVisible();
-  await shot("robot-part-waits");
-  await act(() => app.cad.set({ draft: partOf("7", 422, []) }));
+  await vi.waitFor(() => expect(imports(app)).toEqual([readOver(PLATE_LINK, 421)]));
+  const second = {
+    ...partOf("4", 422, []),
+    documentHistory: { undo: true, redo: false, undoPart: false },
+    otherParts: [{ source: first.manifest.source, name: "Arm", count: 3 }],
+  };
+  await act(() => app.cad.set({ draft: second }));
+  await expect.element(sizesCard).toBeVisible();
+  await expect.element(button(/^Send to Onshape/)).toHaveAccessibleDescription("3 changes, Arm");
+  await shot("assembly-changes-on-another-tab");
+  await button(/^Send to Onshape/).click();
+  await vi.waitFor(() =>
+    expect(sent(app, "apply").at(-1)?.input).toMatchObject({
+      revision: 422,
+      mergesWhenClean: true,
+    }),
+  );
+});
+
+it("E2 keeps the previous tab if the server cannot preserve its history", async () => {
+  await using app = await openRobot({ ...withNew([]), draft: partOf("7", 422, []) });
   app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
-  await vi.waitFor(() => expect(imports(app)).toEqual([readOver(PLATE_LINK, 422)]));
-  // Only the server knows of steps to undo.
+  await app.click("arm p1");
   await expect.element(page.getByText(/^Bracket still has steps to undo\./)).toBeVisible();
   expect(imports(app)).toHaveLength(1);
 });

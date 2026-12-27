@@ -368,7 +368,32 @@ const isOf = (
 const historySinceOf = ({ history, revision }: LocalCopies.StoredTab) =>
   history.at(-1)?.revision ?? revision;
 
-const draftOf = (copy: LocalCopies.StoredTab & { readonly problem?: string | null }): CadDraft => ({
+/** A shared row is presented in each tab that uses it and counted only on its first occurrence. */
+const otherParts = (copy: Pick<LocalCopies.OpenCopy, "document" | "variableStudios">) => {
+  const tables = new Set(copy.variableStudios.map(({ elementId }) => elementId));
+  return (copy.document?.others ?? []).flatMap((tab) => {
+    if (!tab.manifest) return [];
+    const count =
+      operationsOf(tab).length +
+      looksOf(tab).length +
+      tab.variableChanges.filter(({ elementId }) => !tables.has(elementId)).length;
+    for (const { elementId } of tab.variableStudios) tables.add(elementId);
+    const { source, name } = tab.manifest;
+    return count ? [{ source, name, count }] : [];
+  });
+};
+
+const draftOf = (copy: LocalCopies.StoredTab & Partial<LocalCopies.OpenCopy>): CadDraft => ({
+  ...(copy.document && {
+    otherParts: otherParts(copy),
+    documentHistory: {
+      undo: copy.document.undo.length > 0,
+      redo: copy.document.redo.length > 0,
+      undoPart: copy.document.undo.some(
+        ({ elementId }) => elementId === copy.manifest?.source.elementId,
+      ),
+    },
+  }),
   manifest: copy.manifest,
   baseFeatures: copy.baseFeatures,
   workingFeatures: copy.workingFeatures,
@@ -933,7 +958,12 @@ const make = Effect.gen(function* () {
               ? (latest?.faceMakersKnown ?? false)
               : faceFeatureIds !== null && !isShapeLater,
           },
-          { author: "user", history, ...(selecting && { selecting: null }) },
+          {
+            author: "user",
+            history,
+            ...(selecting && { selecting: null }),
+            merged: input.expectedMicroversionId !== undefined && discardRevision !== undefined,
+          },
         )
         .pipe(
           Effect.tap(() => leaveShape(threadId)),
@@ -1116,7 +1146,7 @@ const make = Effect.gen(function* () {
             variableChanges: [],
             partLooks: [],
           },
-          { author: "user", history: "start over" },
+          { author: "user", history: "start over", merged: expectedMicroversionId !== undefined },
         );
       }).pipe((finish) => copyLock.withLock(threadId, finish));
     }).pipe((run) => whileSyncing(threadId, run));
@@ -1305,7 +1335,10 @@ const make = Effect.gen(function* () {
         },
         draftRevision: copy.revision,
         operationCount:
-          operationsOf(copy).length + copy.variableChanges.length + looksOf(copy).length,
+          operationsOf(copy).length +
+          copy.variableChanges.length +
+          looksOf(copy).length +
+          otherParts(copy).reduce((sum, part) => sum + part.count, 0),
         ...(byAgent && { agentEditedAt: byAgent.savedAt }),
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,

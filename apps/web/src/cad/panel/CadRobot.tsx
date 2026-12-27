@@ -453,7 +453,9 @@ function OpenedRobot(props: {
   /** Something of the open part would be lost or left behind if another one took its place. */
   const holdsOpenPart =
     copy !== null &&
-    (copy.onshape === null || copy.operationCount > 0 || copy.workingFilesProblem !== null);
+    (copy.onshape === null ||
+      (!isInRobotDocument && copy.operationCount > 0) ||
+      copy.workingFilesProblem !== null);
   /** Something of the last send is still to be done, or to be decided, with the part it is of. */
   const isSending =
     batch !== null &&

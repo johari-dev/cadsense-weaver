@@ -14,6 +14,7 @@ export function CadStepButton(props: {
   readonly label: ReactNode;
   readonly disabled: boolean;
   readonly onClick: () => void;
+  readonly alternate?: { readonly onClick: () => void; readonly label: ReactNode } | undefined;
 }) {
   const { step, label, disabled } = props;
   const Icon = ICONS[step];
@@ -23,8 +24,10 @@ export function CadStepButton(props: {
         render={
           <Button
             aria-disabled={disabled}
-            onClick={() => {
-              if (!disabled) props.onClick();
+            onClick={(event) => {
+              if (disabled) return;
+              if (event.altKey && props.alternate) props.alternate.onClick();
+              else props.onClick();
             }}
             size="icon-xs"
             variant="ghost"
@@ -39,6 +42,12 @@ export function CadStepButton(props: {
           {label}
           <Kbd>{panelStepKeys(step)}</Kbd>
         </span>
+        {props.alternate && (
+          <span className="flex items-center gap-1.5">
+            <Kbd>Alt</Kbd>
+            {label} · {props.alternate.label}
+          </span>
+        )}
       </TooltipPopup>
     </Tooltip>
   );
