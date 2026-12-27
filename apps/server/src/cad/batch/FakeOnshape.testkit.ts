@@ -354,6 +354,8 @@ export const makeFakeOnshape = (
   const workspaces = new Map<OnshapeWorkspaceId, Workspace>();
   /** What each version was, which stays readable. */
   const versions = new Map<string, Workspace>();
+  /** Those that main had. A branch begins with one of them. */
+  const mainVersions = new Set<string>();
   const interferences: Array<Interference> = [];
   const events: Array<string> = [];
   const calls: Array<OnshapeCall> = [];
@@ -540,6 +542,7 @@ export const makeFakeOnshape = (
     const next = { ...workspace, studio: moved, tables, microversion, history };
     workspaces.set(workspace.id, next);
     versions.set(microversion, next);
+    if (next.id === mainId) mainVersions.add(microversion);
     return next;
   };
 
@@ -578,6 +581,7 @@ export const makeFakeOnshape = (
     };
     workspaces.set(id, workspace);
     versions.set(at, workspace);
+    if (workspace.id === mainId) mainVersions.add(at);
     return workspace;
   };
   create(mainId, "Main", start, nextMicroversion());
@@ -769,7 +773,7 @@ export const makeFakeOnshape = (
           };
         });
       const assembly = assemblies[index]!;
-      const partId = asked[2] === mainId ? "JXX" : "";
+      const partId = asked[2] === mainId || mainVersions.has(asked[2]!) ? "JXX" : "";
       const others = (assembly.others ?? []).map((other): Schema.JsonObject => ({
         ...other,
         partId,
@@ -1412,6 +1416,7 @@ export const makeFakeOnshape = (
     answerLate: (on: (call: OnshapeCall) => boolean, times: number) => void (late = { on, times }),
     clearInterference: () => void interferences.splice(0),
     beforeWrite: (check: (call: OnshapeCall) => void) => void (onWrite = check),
+    atVersion: (microversionId: string) => versions.get(microversionId),
     // These three have names as people read them. `namesShown` is what Onshape makes of the stored ones.
     workspace: (id: OnshapeWorkspaceId) => {
       const found = workspaces.get(id);

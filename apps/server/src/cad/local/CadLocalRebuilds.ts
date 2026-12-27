@@ -79,6 +79,15 @@ export class CadLocalRebuilds extends Context.Service<
       /** Onshape's shape of it. `partIds` are all that it lists, also those it may not have drawn. */
       readonly onshape: { readonly modelId: string; readonly partIds: ReadonlyArray<string> };
     }) => Effect.Effect<CadShapeCheck>;
+    /**
+     * What `compareSent` is going to say of a draft made from this, whatever Onshape's shape turns out to be, because
+     * the unedited part was built here already and is not as Onshape has it. Null when that is not known. Builds
+     * nothing.
+     */
+    readonly whyNotCompared: (input: {
+      readonly threadId: ThreadId;
+      readonly base: CadModelBase;
+    }) => Effect.Effect<Extract<CadShapeCheck, { readonly _tag: "not-compared" }> | null>;
   }
 >()("t3/cad/local/CadLocalRebuilds") {}
 
@@ -777,7 +786,33 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     Effect.orDie,
   );
 
-  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone, compareSent });
+  const whyNotCompared: CadLocalRebuilds["Service"]["whyNotCompared"] = Effect.fn(
+    "CadLocalRebuilds.whyNotCompared",
+  )(
+    function* ({ threadId, base: sentFrom }) {
+      const known = threads.get(threadId);
+      if (known === undefined || known.base === null) return null;
+      const draft = yield* mirror.readDraft({ threadId });
+      const source = draft.manifest?.source ?? null;
+      const isOfSent =
+        source?.elementId === sentFrom.elementId &&
+        source.microversionId === sentFrom.microversionId;
+      if (!isOfSent) return null;
+      const base = yield* baseOf(threadId, known, draft, yield* models.shapesOf(threadId, source));
+      // Without Onshape's shape of the unedited part there was nothing to compare with, and it can still come.
+      const isJudged = base === known.base && base.request.onshape?.path != null;
+      return isJudged && base.comparison !== null && base.comparison.result !== "same"
+        ? ({ _tag: "not-compared", reason: "not-built-here" } as const)
+        : null;
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not tell whether a shape can be compared.", { cause }).pipe(
+        Effect.as(null),
+      ),
+    ),
+  );
+
+  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone, compareSent, whyNotCompared });
 });
 
 export const layerWith = (options: LocalBuilder.LocalBuilderOptions) =>
