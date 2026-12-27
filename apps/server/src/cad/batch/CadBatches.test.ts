@@ -16411,6 +16411,56 @@ bigScenario("Preview: a shared edit draws once and leaves the other tabs to Send
   }),
 );
 
+// When a panel is watching, Send can win the race with the worker. The shape
+// and the feature list can finish in either order. Neither may delay the other.
+for (const slow of ["features", "shape"] as const) {
+  bigScenario(`Preview: watched Send draws beside the check with slow ${slow}`, (world) =>
+    Effect.gen(function* () {
+      const pause = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<void>();
+      const watching = yield* Deferred.make<void>();
+      world.changeVariable();
+      world.comparing.before = NOT_HERE;
+      yield* world.rebuilding();
+      const listener = yield* Effect.forkScoped(
+        world.watch().pipe(
+          Stream.tap(() => Deferred.succeed(watching, undefined)),
+          Stream.filter((item) => item.preview?._tag === "ready"),
+          Stream.runHead,
+        ),
+      );
+      yield* Deferred.await(watching);
+      world.onshape.interfere({
+        on: isFaces,
+        before: Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(slow === "shape" ? Deferred.await(pause) : Effect.void),
+        ),
+      });
+      if (slow === "features")
+        world.onshape.interfere({ on: isListRead, after: Deferred.await(pause) });
+      const sent = yield* world.sendAll;
+      yield* Effect.gen(function* () {
+        yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+        if (slow === "features") {
+          const shown = Option.getOrThrow(yield* Fiber.join(listener)).preview;
+          if (shown?._tag !== "ready") return assert.fail("missing branch drawing");
+          assert.strictEqual(shown.batchId, sent.batchId);
+          assert.strictEqual(shown.draftRevision, sent.plan.draftRevision);
+          assert.strictEqual(shown.microversionId, world.shape()?.microversionId);
+          assert.isFalse(world.onshape.calls.some(isMerge));
+        } else {
+          yield* world.landed;
+          assert.isTrue(world.onshape.calls.some(isMerge));
+        }
+      }).pipe(Effect.timeout("5 seconds"), Effect.ensuring(Deferred.succeed(pause, undefined)));
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(world.onshape.calls.filter(isTableWrite), 1);
+    }),
+  );
+}
+
 // Send can start before the local worker asks for a preview. The panel still needs
 // this draft's checked shape before Main refreshes, without a second workspace.
 bigScenario("Preview: Send starts before the local worker finishes", (world) =>

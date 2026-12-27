@@ -5865,7 +5865,7 @@ it("ends the wait when the part is ready but the assembly positions could not be
   expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
 });
 
-it("does not restart preview progress after a quick Send while Main loads", async () => {
+it("keeps explaining the old height after a quick Send until the new robot arrives", async () => {
   const { assembly, draft, batch, loading } = previewedRobot();
   const sent = { ...batch, batchId: CadBatchId.make("before-drawing") };
   await using app = await openRobot({
@@ -5889,9 +5889,9 @@ it("does not restart preview progress after a quick Send while Main loads", asyn
   await expect.element(wait).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTime(4100));
   await expect.element(button("In Onshape")).not.toBeInTheDocument();
-  expect.soft(wait.query()).toBeNull();
+  await expect.element(wait).toBeVisible();
   await act(() => app.cad.set({ batch: sent, assembly: loading, syncing: true }));
-  expect.soft(wait.query()).toBeNull();
+  await expect.element(wait).toBeVisible();
   await expect.element(button("In Onshape")).not.toBeInTheDocument();
   const status = {
     ...loading.status,
@@ -5903,7 +5903,7 @@ it("does not restart preview progress after a quick Send while Main loads", asyn
   );
   await act(() => app.cad.set({ assembly: { ...loading, status } }));
   await expect.poll(() => app.asked.models.at(-1)).toBe("replacement");
-  expect.soft(wait.query()).toBeNull();
+  await expect.element(wait).toBeVisible();
   await act(() => useLate.setState({ late: null }));
   await expect.element(wait).not.toBeInTheDocument();
   // Both the restored drawing and the batch can arrive before the local copy status.
@@ -6165,7 +6165,7 @@ it("shows one bottom line, clearing success four seconds into a slow assembly re
   await expect.element(result).toBeVisible();
   await act(() => vi.advanceTimersByTime(1));
   await expect.element(result).not.toBeInTheDocument();
-  expect.soft(shape.query()).toBeNull();
+  await expect.element(shape).toBeVisible();
   await expect.element(send).not.toBeInTheDocument();
   await expect.element(button(/Sync$/)).toBeDisabled();
   await act(() => app.cad.set({ draft: partOf("4", 303) }));
