@@ -712,6 +712,33 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     }),
   );
 
+  // A shared table that no longer fits the parked tab must be caught before changing the model.
+  it.effect("refuses a sync across different versions of a shared edit before saving a shape", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      const left = yield* world.setValues(yield* world.import(), change("width", "65 mm"));
+      const revision = yield* world.mirror.importPartStudio(
+        { threadId, url: URL.replace(ELEMENT, OTHER_TAB) },
+        { revision: left.revision, picked: true, during: (replace) => replace },
+      );
+      yield* world.mirror.status({ threadId }).pipe(
+        Stream.filter(({ syncing }) => !syncing),
+        Stream.runHead,
+      );
+      const all = world.mirror.readDocument({ threadId });
+      const before = yield* all;
+      const saved = world.models.saves.length;
+      world.onshape.editTable([SIZES[0]!, row("height", "35 mm"), SIZES[2]!]);
+      world.onshape.calls.length = 0;
+      const sync = world.mirror.sync({ threadId, keep: { revision } });
+      expect(yield* Effect.flip(sync)).toEqual(requestError("shared-table-changed"));
+      expect(yield* all).toEqual(before);
+      expect(world.models.saves).toHaveLength(saved);
+      expect(world.onshape.calls.some(({ path }) => path.endsWith("/gltf"))).toBe(false);
+    }),
+  );
+
   // A later edit from another part to the same row must be undone first.
   it.effect("document drafts: do not offer independent undo across a shared row", () =>
     Effect.gen(function* () {
