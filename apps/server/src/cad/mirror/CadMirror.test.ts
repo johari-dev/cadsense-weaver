@@ -1757,15 +1757,28 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.lacks = new Set(["FINE"]);
         const reached = yield* Deferred.make<void>();
         let calls = 0;
+        let cancelled = false;
+        let abandoned = false;
         world.onshape.before = (path) => {
-          if (!path.endsWith("/gltf") || (calls += 1) !== 2) return Effect.void;
-          return Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never));
+          if (!path.endsWith("/gltf")) return Effect.void;
+          calls += 1;
+          if (calls === 3) abandoned = !cancelled;
+          if (calls !== 2) return Effect.void;
+          return Deferred.succeed(reached, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                cancelled = true;
+              }),
+            ),
+          );
         };
         const importing = yield* Effect.forkChild(world.import());
         yield* Deferred.await(reached);
         // A branch's shape has two minutes in all.
         yield* TestClock.adjust("61 seconds");
         yield* Fiber.join(importing);
+        expect(abandoned).toBe(false);
         expect(asked(world, "/gltf")).toEqual(["FINE", "0.15 rad", "MEDIUM"]);
         expect(drawn(world)).toEqual([["gltf MEDIUM", null]]);
       }).pipe(Effect.provide(TestClock.layer())),

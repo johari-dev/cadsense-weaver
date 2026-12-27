@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -26,7 +27,7 @@ import { OnshapeBridge, unusableAnswer } from "./OnshapeBridge.ts";
 export class GeometryCalls extends Context.Service<
   GeometryCalls,
   Effect.Effect<OnshapeBridge["Service"], never, Scope.Scope>
->()("t3/cad/GeometryCalls") {}
+>()("t3/cad/readGeometry/GeometryCalls") {}
 
 export const geometryCalls = Layer.effect(
   GeometryCalls,
@@ -40,7 +41,15 @@ export const geometryCalls = Layer.effect(
     return Effect.map(Effect.scope, (scope) =>
       OnshapeBridge.of({
         ...bridge,
-        call: (call) => RcMap.get(calls, call).pipe(Effect.provideService(Scope.Scope, scope)),
+        call: Effect.fn("GeometryCalls.call")(function* (call: OnshapeCall) {
+          // Abandon a timed-out level or unused edges immediately. Successful
+          // answers stay with this shape while its other requests finish.
+          const request = yield* Scope.fork(scope);
+          return yield* RcMap.get(calls, call).pipe(
+            Effect.provideService(Scope.Scope, request),
+            Effect.onError(() => Scope.close(request, Exit.void)),
+          );
+        }),
       }),
     );
   }),

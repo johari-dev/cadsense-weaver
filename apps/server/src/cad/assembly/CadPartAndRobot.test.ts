@@ -27,6 +27,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -1118,10 +1119,25 @@ scenario("H a slow Main shape is fetched once for both views after Send", (world
         : Effect.void;
     yield* together.followMerge({ threadId, source, isPartNext: true });
     yield* Deferred.await(reached).pipe(passTime);
+    // Wait until the part has the fast edges while the assembly still waits for faces.
+    const joined = yield* Deferred.make<void>();
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        if (span.name === "GeometryCalls.call") {
+          const end = span.end.bind(span);
+          span.end = (time, exit) => {
+            end(time, exit);
+            Deferred.doneUnsafe(joined, Effect.void);
+          };
+        }
+        return span;
+      },
+    });
     const syncing = yield* Effect.forkChild(
-      together.syncPart({ threadId, discardRevision: revision }),
+      together.syncPart({ threadId, discardRevision: revision }).pipe(Effect.withTracer(tracer)),
     );
-    yield* TestClock.adjust("1 second");
+    yield* Deferred.await(joined).pipe(passTime);
     yield* Deferred.succeed(release, undefined);
     yield* passTime(Fiber.join(syncing));
     yield* together.settled({ threadId }).pipe(passTime);
