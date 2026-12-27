@@ -138,6 +138,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "already-in-onshape",
     "has-a-cad",
     "draft-has-edits",
+    "shared-table-changed",
     "draft-changed",
     "unknown-feature",
     "invalid-edit",
@@ -221,6 +222,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "This thread has a part or an assembly by now, which stays.";
       case "draft-has-edits":
         return "The draft has edits that this would discard.";
+      case "shared-table-changed":
+        return "The parts use different versions of a shared Variable Studio. Sync would drop edits.";
       case "draft-changed":
         return "The draft changed since you last read it. Read it again and retry.";
       case "unknown-feature":
