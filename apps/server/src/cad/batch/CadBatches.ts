@@ -2296,11 +2296,12 @@ const make = Effect.gen(function* () {
 
   // A display-only download can outlive the merge. Stop it before it can save
   // over the next batch's model or keep the preview workspace locked.
-  const downloading = new Map<CadBatchId, PendingDrawing["faces"]>();
+  const panelDrawings = new Map<CadBatchId, Pick<PendingDrawing, "microversionId" | "faces">>();
   const dropModel = ({ threadId, saved }: Pick<Job, "threadId" | "saved">) =>
     Effect.suspend(() => {
       const { batchId } = saved.batch;
-      downloading.get(batchId)?.interruptUnsafe();
+      panelDrawings.get(batchId)?.faces.interruptUnsafe();
+      panelDrawings.delete(batchId);
       return models.dropBatch({ threadId, batchId });
     }).pipe(logOnly("Could not drop the shape of a CAD batch"));
   /** After a merge. It goes only once nobody is told to look at it any more. */
@@ -3089,14 +3090,11 @@ const make = Effect.gen(function* () {
           : Effect.void,
       ),
     );
+    const { batchId } = job.saved.batch;
+    const earlier = !drawing && !sibling ? panelDrawings.get(batchId) : undefined;
+    if (earlier && earlier.microversionId !== microversionId) yield* dropModel(job);
     const forPanel = pending?.faces ?? (visible ? yield* Effect.forkIn(draw, scope) : null);
-    if (forPanel) {
-      const { batchId } = job.saved.batch;
-      downloading.set(batchId, forPanel);
-      forPanel.addObserver(() => {
-        if (downloading.get(batchId) === forPanel) downloading.delete(batchId);
-      });
-    }
+    if (forPanel) panelDrawings.set(batchId, { microversionId, faces: forPanel });
     const faces = drawing && !sibling ? yield* Effect.forkChild(draw) : null;
     // Beside the features, which can take a minute. Nobody looks at it before they are judged.
     const askedUsers =
@@ -3245,8 +3243,17 @@ const make = Effect.gen(function* () {
         }
       }
     }
+    // A late Stop rechecks the branch for manual Merge. Keep the same mesh
+    // (and model id) even if the panel's download finished before the click.
+    const previous =
+      saved.checked?.isUnseen &&
+      earlier?.microversionId === microversionId &&
+      (yield* Fiber.join(earlier.faces))
+        ? earlier.faces
+        : null;
     const readingShape =
       forPanel ??
+      previous ??
       (yield* Effect.forkChild(
         picture && !sibling
           ? readParts(job, microversionId, SHAPE_TIMEOUT).pipe(
