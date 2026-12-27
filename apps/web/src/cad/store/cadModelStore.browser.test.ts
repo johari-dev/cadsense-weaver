@@ -1046,6 +1046,12 @@ it("draws the open model again after the GPU is lost", async () => {
   expect(app.seen()).toBe("red");
   const picture = app.host.lastElementChild!;
   expect(picture.getAnimations()).toHaveLength(0);
+  // Hold the fade even if the next frame takes longer than the entire animation.
+  using _fade = vi.spyOn(picture, "animate").mockImplementation((...args) => {
+    const animation = Element.prototype.animate.call(picture, ...args);
+    animation.pause();
+    return animation;
+  });
   drawn();
   await app.until("live");
   if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
