@@ -255,7 +255,7 @@ function reportPicture({ modelId, model, camera, explode, section }: Shown) {
         ),
       }
     : null;
-  post({ type: "drawn", camera, explode, width, height, model: described });
+  post({ type: "drawn", modelId, camera, explode, width, height, model: described });
 }
 
 /** Goes back to what `show` replaced, because what it asked for will never be drawn. */

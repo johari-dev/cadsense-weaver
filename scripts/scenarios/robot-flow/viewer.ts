@@ -38,7 +38,7 @@ export async function watchViewer(page: Page, receive: (frame: Frame & { at: num
         window as unknown as { robotFrame: (frame: Frame & { at: number }) => Promise<void> }
       ).robotFrame({ ...frame, at: Date.now() });
     };
-    const workers = new WeakMap<Worker, string>();
+    const workers = new WeakSet<Worker>();
     let selected: ReadonlyArray<string> = [];
     const original = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (
@@ -48,6 +48,7 @@ export async function watchViewer(page: Page, receive: (frame: Frame & { at: num
     ) {
       if (message?.type === "call" && message.name === "show") {
         if (!workers.has(this)) {
+          workers.add(this);
           let top = 0;
           let parts = 0;
           this.addEventListener("message", ({ data }: MessageEvent<CadViewerReply>) => {
@@ -58,7 +59,7 @@ export async function watchViewer(page: Page, receive: (frame: Frame & { at: num
               }
               report({
                 event: data.type,
-                modelId: workers.get(this)!,
+                modelId: data.modelId,
                 camera: data.camera,
                 width: data.width,
                 height: data.height,
@@ -70,7 +71,6 @@ export async function watchViewer(page: Page, receive: (frame: Frame & { at: num
             }
           });
         }
-        workers.set(this, message.input.modelId);
         report({ event: "show", modelId: message.input.modelId });
       }
       if (message?.type === "select" && workers.has(this)) selected = message.ids;
