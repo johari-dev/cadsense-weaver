@@ -594,13 +594,7 @@ function OpenedRobot(props: {
       setSelected(pick === null ? [] : [pick.partId]);
       setClicked(pick && { ids: [pick.partId] });
     });
-    return () => {
-      stop();
-      // Threads share one viewer, so whatever is lit up here would stay lit in the next one.
-      viewer.select([]);
-      viewer.setFocus(null);
-      viewer.setPlaces(null);
-    };
+    return stop;
   }, [viewer, takeHold]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a setting of the viewer, which a Part Studio after this one needs back as it was
   useEffect(() => {

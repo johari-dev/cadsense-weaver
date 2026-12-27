@@ -3180,6 +3180,23 @@ it("draws the camera asked for while hidden, then goes to the view asked for aft
 
 // Large consecutive assemblies cannot always coexist. Freeing the first must
 // leave its pixels, but no active picks, until the replacement actually draws.
+it.each([false, true])(
+  "selects the same occurrence on the first frame after eviction %s",
+  async (evict) => {
+    using opened = await openCubes();
+    const { viewer } = opened;
+    viewer.select(["near"]);
+    await until(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
+    if (evict) viewer.release("cubes", "keep-picture");
+    await viewer.load("next", cubes([...THREE_CUBES].reverse()));
+    await viewer.show("next", evict ? FRONT_CAMERA : "current", false, true);
+    expect(hueAt(viewer, 200, 150)).toBe("blue");
+    await viewer.load("other", cubes(THREE_CUBES));
+    await viewer.show("other", FRONT_CAMERA);
+    expect(hueAt(viewer, 200, 150)).toBe("red");
+  },
+);
+
 it("keeps the last frame when making room for a replacement", async () => {
   using opened = await openCubes();
   const { viewer } = opened;

@@ -214,6 +214,8 @@ export interface CadViewer {
     modelId: string,
     camera: CadCamera | CadKeptCamera | null,
     wasInView?: boolean,
+    /** Another file of this assembly, even after its meshes were evicted. */
+    keepSelection?: boolean,
   ): Promise<void>;
   /** Of the last picture drawn. Null before the first, and after the model on screen is released. */
   camera(): CadCamera | null;

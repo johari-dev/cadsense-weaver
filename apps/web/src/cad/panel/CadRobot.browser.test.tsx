@@ -4990,8 +4990,11 @@ it("keeps the same selected occurrence as its local and exact drawings arrive", 
   const lit = [...app.asked.lit];
   expect(lit).toContain("arm p1");
   const ready = { ...drawing, exact: true, modelId: "exact robot" };
+  await act(() => useLate.setState({ late: ready.modelId }));
   await act(() => app.cad.set({ rebuild: { ...rebuild, drawing: ready } }));
   await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  expect(app.asked.lit).toEqual(lit);
+  await act(() => useLate.setState({ late: null }));
   expect(app.asked.lit).toEqual(lit);
   await act(() => app.cad.set({ draft: partOf("4", 303) }));
   await expect.element(page.getByText("Without your latest changes")).toBeVisible();

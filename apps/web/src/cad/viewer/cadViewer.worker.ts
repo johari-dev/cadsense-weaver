@@ -503,7 +503,13 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
       explode: kept?.explode ?? 0,
       section: kept?.section ?? null,
       hint: null,
-      highlights: { ...NO_HIGHLIGHTS, ...focused(model.geometry, focus, null) },
+      highlights: {
+        ...NO_HIGHLIGHTS,
+        ...focused(model.geometry, focus, null),
+        selected: findEntities(model.geometry, input.selectedParts).filter(
+          ({ kind }) => kind === "part",
+        ),
+      },
       measuring: false,
       measured: [],
       // Until the next frame, which fits it.

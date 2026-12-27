@@ -317,6 +317,13 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (live === null) return;
       view = live.viewer.camera() ?? view;
       live.viewer.canvas.style.visibility = "hidden";
+      // The viewer is shared. Release the robot's highlights only when its last
+      // frame leaves the panel, not while a replacement file is downloading.
+      if (live.request.source._tag === "assembly") {
+        live.viewer.select([]);
+        live.viewer.setFocus(null);
+        live.viewer.setPlaces(null);
+      }
       live = null;
       const page = host.ownerDocument;
       left = page.defaultView && { page, painted: painted(page.defaultView) };
@@ -399,7 +406,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
         last.isWhole &&
         lookedFrom !== null &&
         looksSame(lookedFrom, last.camera);
-      await viewer.show(file.modelId, from, wasInView);
+      const keepSelection = source._tag === "assembly" && live?.request.source._tag === "assembly";
+      await viewer.show(file.modelId, from, wasInView, keepSelection);
       if (signal.aborted) {
         // Another one was asked for meanwhile, but this one is on the canvas by now.
         if (live?.viewer !== viewer) return;

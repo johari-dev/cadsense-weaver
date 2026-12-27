@@ -90,6 +90,7 @@ function createFakeViewer(
     drew: (name: Color) => when(() => color === name),
     loaded,
     mostLoaded: 0,
+    kept: [] as string[],
     shows: [] as Array<{
       readonly modelId: string;
       readonly camera: CadCamera | CadKeptCamera | null;
@@ -126,7 +127,11 @@ function createFakeViewer(
       fake.mostLoaded = Math.max(fake.mostLoaded, total);
       return { gpuBytes };
     },
-    show: async (modelId, next, wasInView) => {
+    select: vi.fn<CadViewer["select"]>(),
+    setFocus: vi.fn<CadViewer["setFocus"]>(),
+    setPlaces: vi.fn<CadViewer["setPlaces"]>(),
+    show: async (modelId, next, wasInView, keepSelection) => {
+      if (keepSelection) fake.kept.push(modelId);
       fake.shows.push({ modelId, camera: next, ...(wasInView && { wasInView }) });
       await frame();
       const model = loaded.get(modelId);
@@ -568,6 +573,24 @@ it.each([
     app.open("a", source, modelId);
     await app.until("live");
     expect(app.fake.shows.at(-1)).toEqual({ modelId, camera: view(2) });
+  },
+);
+
+it.each([1, 3])(
+  "carries selection through a draft and confirmation with room for %i models",
+  async (count) => {
+    await using app = await setUp({ limit: MODEL_BYTES * count });
+    app.models.set("a", "red");
+    app.open("a", robot, "red");
+    await app.until("live");
+    app.models.set("a", "green");
+    app.show({ _tag: "assembly", draftModelId: "green" }, "green");
+    await app.until("live");
+    app.models.set("a", "black");
+    app.show(robot, "black");
+    await app.until("live");
+    expect(app.fake.kept).toEqual(["green", "black"]);
+    expect(app.fake.viewer.select).not.toHaveBeenCalled();
   },
 );
 

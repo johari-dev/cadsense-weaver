@@ -216,15 +216,24 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     { passive: false },
   );
 
+  let selectedParts: readonly string[] = [];
   const animates = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   return {
     canvas,
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
-    show: async (modelId, camera, wasInView = false) => {
+    show: async (modelId, camera, wasInView = false, keepSelection = false) => {
       watchSize();
       const margin = fitMargin?.(canvas) ?? null;
-      await call("show", { modelId, camera, wasInView, animate: animates(), margin });
+      if (!keepSelection) selectedParts = [];
+      await call("show", {
+        modelId,
+        camera,
+        wasInView,
+        animate: animates(),
+        margin,
+        selectedParts,
+      });
     },
     camera: () => drawn && drawn.camera,
     model: () => drawn && model,
@@ -258,7 +267,10 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     },
     isClay: () => isClay,
     outlineOf: (faceId, partId) => call("outlineOf", { faceId, partId }),
-    select: (ids, partId) => send({ type: "select", ids, partId }),
+    select: (ids, partId) => {
+      selectedParts = partId === undefined ? ids : [];
+      send({ type: "select", ids, partId });
+    },
     setFocus: (focus) => send({ type: "focus", focus }),
     setPlaces: (places) => send({ type: "places", places }),
     setHint: (volumes) =>
