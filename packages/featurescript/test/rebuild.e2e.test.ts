@@ -369,6 +369,21 @@ describe("independent solids after an edit", () => {
     ]),
   ];
 
+  // A Variable Studio can add rows ahead of a part. Its model file includes transient ids.
+  it("keeps the same geometry ids when unused variables are inserted", () => {
+    const studio = runtime.partStudio();
+    const first = rebuild(studio, [thick, outline, plate]);
+    const next = rebuild(studio, [
+      variable("extra", "2 mm"),
+      thick,
+      outline,
+      variable("other", "3 mm"),
+      plate,
+    ]);
+    expect(first.complete && next.complete).toBe(true);
+    expect(shapeOf(next)).toEqual(shapeOf(first));
+  });
+
   // Changing an earlier sketch's topology used to renumber all later entities. A stable range
   // must leave independent solids reusable while still rebuilding the changed sketch and pins.
   it("keeps the plate and its picks when the first sketch gains a second pin", () => {
