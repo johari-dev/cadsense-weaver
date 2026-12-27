@@ -58,6 +58,7 @@ import {
   exactMerge,
   hasBranches,
   isCopyBehind,
+  isFromSameBase,
   isOfOtherPart,
   isOfPart,
   isOver,
@@ -370,20 +371,39 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // A new check rebuilds the model again, and the user has not turned that one off.
     const isWanted =
       picked?.threadKey === threadKey && (branch === null || picked.branch === branch);
-    const mergedPreview =
+    // Cleanup and rebuild invalidation can both beat the copy status. Keep a
+    // live shape of this send until we have the new Main to request.
+    const sending =
       batch &&
-      hasBranch &&
-      exactMerge(batch) &&
+      copy.onshape &&
+      isFromSameBase(batch, copy.onshape.source) &&
       copy.draftRevision === batch.plan.draftRevision &&
-      ((before?._tag === "local" &&
-        before.preview?.batchId === batch.batchId &&
-        before.modelId === batch.checkedModelId) ||
-        (before?._tag === "batch" && before.batchId === batch.batchId));
+      (exactMerge(batch) ||
+        batch.state._tag === "merging" ||
+        (batch.state._tag === "merged-unverified" && !batch.state.unchecked));
+    const samePreview =
+      sending &&
+      before?._tag === "local" &&
+      before.preview?.batchId === batch.batchId &&
+      before.modelId === batch.checkedModelId;
+    const retained =
+      sending &&
+      onScreen?.isCurrent &&
+      ((before?._tag === "batch" && before.batchId === batch.batchId) ||
+        (before?._tag === "local" && before.draftRevision === copy.draftRevision && !find("local")))
+        ? before
+        : undefined;
     // A background send must not switch the tool under the cursor to a read-only branch.
     const opening =
-      batch?.agreed && hasBranch && !mergedPreview
-        ? (find("local") ?? find("synced") ?? openingSource(shapes))
-        : openingSource(shapes);
+      samePreview && exactMerge(batch) && hasBranch
+        ? openingSource(shapes)
+        : (retained ??
+          (batch?.agreed && hasBranch
+            ? (find("local") ??
+              (sending ? find("batch") : undefined) ??
+              find("synced") ??
+              openingSource(shapes))
+            : openingSource(shapes)));
     const wanted = (isWanted ? find(picked.shape) : undefined) ?? opening;
     // Only what is needed to go on showing it, so also when the newest rebuild has no shape at all.
     const canStay = {

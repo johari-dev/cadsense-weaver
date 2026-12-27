@@ -5108,7 +5108,7 @@ it("keeps the exact robot through its merge until the confirmed drawing arrives"
   await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
 });
 
-it.each(["new edit", "other file", "unchecked", "other version", "failed refresh"])(
+it.each(["other file", "unchecked", "other version"])(
   "lets go of the exact robot after a merge with a %s",
   async (reason) => {
     const { assembly, draft, batch, rebuild, loading } = previewedRobot();
@@ -5135,13 +5135,61 @@ it.each(["new edit", "other file", "unchecked", "other version", "failed refresh
         },
       }),
     );
-    if (reason === "new edit") await act(() => app.cad.set({ draft: partOf("4", 303) }));
-    if (reason === "failed refresh")
-      await act(() =>
-        app.cad.set({
-          assembly: { ...loading, status: { ...status, isLoading: false, isDrawingBroken: true } },
-        }),
-      );
     await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  },
+);
+
+it.each(["exact", "local", "marked"])(
+  "keeps the %s picture when assembly notices beat the merge, even if confirmation fails",
+  async (kind) => {
+    const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+    const { result, drawing } = rebuild;
+    const local = { ...drawing, exact: false, modelId: "local robot", partModelId: "local part" };
+    const first =
+      kind === "exact"
+        ? rebuild
+        : {
+            result,
+            rebuilding: null,
+            ...(kind === "local" && { drawing: local }),
+          };
+    await using app = await openRobot({ assembly, draft, rebuild: first });
+    const visible = first.drawing?.modelId ?? assembly.status.robot!.modelId;
+    await expect.poll(() => app.asked.models.at(-1)).toBe(visible);
+    app.asked.models.length = 0;
+    const { finishing: _, hasBranchShape: _has, ...sent } = batch;
+    await act(() => app.cad.set({ batch: { ...sent, state: { _tag: "merging" } } }));
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: null } }));
+    await act(() => app.cad.set({ assembly: loading }));
+    await act(() =>
+      app.cad.set({ batch: { ...sent, state: { ...sent.state, _tag: "merged-unverified" } } }),
+    );
+    await act(() => app.cad.set({ batch: sent }));
+    const guess = {
+      ...assembly.status.robot!,
+      revision: loading.status.revision,
+      modelId: "guess",
+      isWhole: false,
+      isUnconfirmed: true,
+    };
+    await act(() =>
+      app.cad.set({
+        assembly: {
+          ...loading,
+          status: {
+            ...loading.status,
+            robot: guess,
+            isLoading: false,
+            isDrawingBroken: true,
+          },
+        },
+      }),
+    );
+    await expect.element(page.getByText(/could not be put together/)).toBeVisible();
+    await expect.element(page.getByText("Not confirmed by Onshape yet")).toBeVisible();
+    await expect.element(page.getByRole("img", { name: /^Onshape Main/ })).not.toBeInTheDocument();
+    await act(() => app.cad.set({ draft: partOf("4", 303) }));
+    await expect.element(page.getByText(/Without your latest changes/)).toBeVisible();
+    expect(app.asked.models).toEqual([visible]);
   },
 );
