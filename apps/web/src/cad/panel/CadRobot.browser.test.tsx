@@ -4975,7 +4975,11 @@ it.each([
 it("stays in the assembly when the agent changes a shared size of its parts", async () => {
   const assembly = robot();
   const baseModelId = assembly.status.robot!.modelId;
-  await using app = await openRobot({ assembly, shapeStoredAt: null });
+  await using app = await openRobot({
+    assembly,
+    shapeStoredAt: null,
+    rebuild: { rebuilding: null, result: null },
+  });
   await app.click("arm p1");
   app.turn();
   const { fits } = app.asked;
