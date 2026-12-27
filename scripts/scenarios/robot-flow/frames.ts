@@ -26,8 +26,51 @@ interface Event {
   event: string;
   ms: number;
   bounds?: [number, number, number, number];
+  modelId?: string;
+  drawMs?: number;
+  bottom?: string;
+  status?: string;
+  sendVisible?: boolean;
   workspaceMs?: number;
   budgetMs?: number;
+}
+
+const compositorMs = 3000;
+
+// A screen event records a change, so its status lasts until the next event.
+// Match the worker handoff to the first draw of the requested height, even on return.
+function progressError(events: Event[], start: number, draw: number, pixels: number) {
+  const model = events.find((e) => e.event === "drawn" && e.ms === draw)?.modelId;
+  const show = events.findLast((e) => e.event === "show" && e.ms >= start && e.ms <= draw);
+  const screens = events.filter((e) => e.event === "screen" && e.ms >= start && e.ms < pixels);
+  const first = screens.findIndex((e) => e.sendVisible);
+  if (first < 0) return;
+  for (const [i, screen] of screens.entries()) {
+    if (i < first) continue;
+    const line = screen.bottom ?? "";
+    const pending = /exact shape (is coming|in about)/i.test(line);
+    const active = /Sending to Onshape|In Onshape/.test(line);
+    if (pending !== active) continue;
+    // Send can paint one frame before the draft replaces the Main label.
+    const next = screens[i + 1];
+    if (
+      i === first &&
+      !line &&
+      screen.status === "Onshape Main" &&
+      next &&
+      next.ms - screen.ms <= 250
+    )
+      continue;
+    if (
+      !line &&
+      model &&
+      show?.modelId === model &&
+      show.ms <= screen.ms &&
+      pixels - screen.ms <= compositorMs
+    )
+      continue;
+    return `Expected one shape or Send message at ${screen.ms} ms before the changed frame at ${pixels} ms`;
+  }
 }
 
 /** Detect a blank compositor frame even when the worker still reports a good model.
@@ -44,9 +87,17 @@ export async function checkFrames(out: string, quickReturn: boolean) {
   // Both clocks start at the first workspace request, even when Send opens another.
   const pixelBudget = (event: string) => {
     const picture = events.find((e) => e.event === event);
-    if (picture?.workspaceMs === undefined || picture.budgetMs === undefined)
+    if (
+      picture?.workspaceMs === undefined ||
+      picture.budgetMs === undefined ||
+      picture.drawMs === undefined
+    )
       throw new Error(`Missing timing for ${event}`);
-    return { workspaceMs: picture.workspaceMs, budgetMs: picture.budgetMs + 3000 };
+    return {
+      workspaceMs: picture.workspaceMs,
+      budgetMs: picture.budgetMs + compositorMs,
+      drawMs: picture.drawMs,
+    };
   };
   const raise = pixelBudget("picture");
   const restore = pixelBudget("return-picture");
@@ -148,6 +199,10 @@ export async function checkFrames(out: string, quickReturn: boolean) {
       if (ms >= manual && state === "original" && !seenReturn) {
         seenReturn = true;
         timing = restore;
+      }
+      if (timing) {
+        const error = progressError(events, ms < manual ? start : manual, timing.drawMs, ms);
+        if (error) late.push(error);
       }
       if (state !== previous) {
         if (timing && ms > timing.workspaceMs + timing.budgetMs)

@@ -83,7 +83,6 @@ export async function playRobot(input: Input) {
   let positions = 0;
   let targetHeight: "raised" | "base" | null = null;
   let reachedAt: number | undefined;
-  let editVisible = false;
   let camera: CadCamera | undefined;
   const ticks = new Set<number>();
   let orbiting = false;
@@ -163,17 +162,6 @@ export async function playRobot(input: Input) {
         picked = frame.picked;
         selected = frame.selected;
         if (!watching) return;
-        // Start on the first paint of the edited draft, even if Send is still disabled.
-        // The receipt and progress temporarily use the same line as the shape estimate.
-        if (targetHeight && reachedAt === undefined) {
-          editVisible ||= frame.sendVisible;
-          const pending = /exact shape (is coming|in about)/i.test(frame.bottom);
-          const active = !dismissed && /Sending to Onshape|In Onshape/.test(frame.bottom);
-          if (editVisible && pending === active)
-            problems.add(
-              `Expected one shape or Send message while waiting for the ${targetHeight} robot`,
-            );
-        }
         if (dismissed && /In Onshape|Syncing/.test(last))
           problems.add("The dismissed Send result returned");
         if (!frame.live) problems.add("The live canvas disappeared");
@@ -508,7 +496,6 @@ export async function playRobot(input: Input) {
     const value = await size(input.size);
     await value.fill(input.restore);
     targetHeight = "base";
-    editVisible = false;
     reachedAt = undefined;
     trace("return-Enter");
     await value.press("Enter");
