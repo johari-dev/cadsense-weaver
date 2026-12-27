@@ -500,20 +500,27 @@ live("reads and edits a part only as new as the robot, or says that it is older"
     expect((yield* agent.call("cad_check")).notChecked?.[0]).toMatch(older);
     const edited = yield* agent.call("cad_edit", { revision, edits });
     expect(edited.warning).toMatch(older);
-    // Without any work in it yet, an edit would be made on sizes that are known to be old.
-    const before = yield* agent.history;
-    const again = { revision: edited.revision, edits };
+    // A refresh may start or fail while preparing an edit. Only the draft revision decides.
+    let latest = edited.revision;
     for (const lag of ["being-read", "not-read"] as const) {
       agent.stands(Effect.succeed(lag));
       expect((yield* agent.call("cad_read")).warning).toMatch(older);
-      expect(yield* agent.refusal("cad_edit", again)).toMatch(older);
+      const saved = yield* agent.call("cad_edit", {
+        revision: latest,
+        edits: [
+          {
+            action: "update",
+            featureId: ids.thickness,
+            changes: { suppressed: lag === "not-read" },
+          },
+        ],
+      });
+      expect(saved.warning).toMatch(older);
+      expect(saved.warning).not.toMatch(/before you go on/);
+      expect(saved.revision).toBeGreaterThan(latest);
+      latest = saved.revision;
     }
-    expect(yield* agent.history).toEqual(before);
-    // The robot can also be synced while the edit is being prepared.
-    let looks = 0;
-    agent.stands(Effect.sync(() => ((looks += 1) === 1 ? null : "not-read")));
-    expect(yield* agent.refusal("cad_edit", again)).toMatch(older);
-    expect(yield* agent.history).toEqual(before);
+    const again = { revision: edited.revision, edits };
     // Brought up to date first, it has another revision than the one the agent read.
     const rest = bracket.features.slice(0, -1);
     agent.stands(

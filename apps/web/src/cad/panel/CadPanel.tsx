@@ -331,7 +331,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // A new check rebuilds the model again, and the user has not turned that one off.
     const isWanted =
       picked?.threadKey === threadKey && (branch === null || picked.branch === branch);
-    const opening = openingSource(shapes);
+    // A background send must not switch the tool under the cursor to a read-only branch.
+    const opening =
+      batch?.agreed && hasBranch
+        ? (find("local") ?? find("synced") ?? openingSource(shapes))
+        : openingSource(shapes);
     const wanted = (isWanted ? find(picked.shape) : undefined) ?? opening;
     // Only what is needed to go on showing it, so also when the newest rebuild has no shape at all.
     const canStay = {
@@ -344,7 +348,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     };
     const isInUse = held?.threadKey === threadKey;
     const isHeld =
-      isInUse && (branch === null || held.branch === branch) && canStay[held.source._tag];
+      isInUse &&
+      (branch === null ||
+        held.branch === branch ||
+        (batch?.agreed && held.source._tag !== "batch")) &&
+      canStay[held.source._tag];
     const milestones = (milestonesQuery.data ?? []).filter((one) => isOfPart(one, copy));
     const found = known.find((one) => one.milestoneId === choice?.milestoneId);
     const milestone = found !== undefined && isOfPart(found, copy) ? found : null;
@@ -1220,7 +1228,12 @@ function OpenedPartStudio(props: {
             const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
             return result._tag === "Success" ? result.value : null;
           }}
-          readOnly={batch !== null && !isOther && (isMerging || locksDraft(batch, draft))}
+          readOnly={
+            !!draft.documentHistory &&
+            batch !== null &&
+            !isOther &&
+            (isMerging || locksDraft(batch, draft))
+          }
           toolbar={toolbar}
           isBlank={isBlank}
           viewTools={viewTools}

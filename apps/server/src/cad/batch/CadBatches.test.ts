@@ -65,6 +65,7 @@ import { rigidPlace } from "../assembly/rigidPlace.ts";
 import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
+import { afterSend } from "../mirror/afterSend.ts";
 import { rebaseExternal } from "../mirror/rebaseExternal.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
@@ -337,6 +338,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const shapesSaved: Array<string> = [];
   /** What the comparison with this computer's shape says, and what it was asked to compare. */
   const comparing = {
+    bodyReads: 0,
     /** While the shapes are compared, which is late in the check. */
     meanwhile: Effect.void as Effect.Effect<void>,
     check: { _tag: "same" } as CadShapeCheck,
@@ -481,6 +483,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     }));
   const isExtrude = ({ featureType }: OnshapeFeature) => featureType === "extrude";
   type SyncPart = CadPartAndRobot.CadPartAndRobot["Service"]["syncPart"];
+  let keepLater = false;
   let lastSent: Parameters<SyncPart>[0]["sent"];
   const syncPart: SyncPart = ({
     sent,
@@ -519,6 +522,15 @@ const startWorld = Effect.fn("startWorld")(function* (
       yield* Queue.offer(syncs, discardRevision);
       if (draft.manifest === null) {
         return yield* new CadRequestError({ reason: "not-in-onshape" });
+      }
+      if (sent && keepLater && discardRevision < draft.revision) {
+        const old = draft;
+        importMain(old.revision + 2);
+        const move = afterSend(sent, old, { ...draft, source: draft.manifest!.source });
+        const later = yield* move(old);
+        draft = { ...draft, ...later, placementSince: old.placementSince ?? old.historySince };
+        sent.onRebased?.((before) => (before === old.revision ? draft.revision : old.revision + 1));
+        return;
       }
       if (discardRevision !== draft.revision) {
         return yield* new CadRequestError({ reason: "draft-changed" });
@@ -598,11 +610,10 @@ const startWorld = Effect.fn("startWorld")(function* (
             placing.newIds = [...placing.newIds, ...newIds];
             return Effect.void;
           }),
-        draftBodies: ({ draftRevision }) =>
+        draftBodies: ({ draft: clicked }) =>
           Effect.suspend(() => {
-            if (draftRevision !== draft.revision)
-              return Effect.fail(new CadRequestError({ reason: "draft-changed" }));
-            const extrudes = draft.workingFeatures.filter(isExtrude);
+            comparing.bodyReads++;
+            const extrudes = clicked.workingFeatures.filter(isExtrude);
             return Effect.succeed(
               placing.here ??
                 bodiesOf(
@@ -817,6 +828,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             yield* comparing.meanwhile;
             return comparing.before ?? comparing.check;
           }),
+        headerForSend: () => Effect.die("unused"),
         whyNotCompared: () => Effect.sync(() => comparing.before),
       }),
     ),
@@ -941,6 +953,9 @@ const startWorld = Effect.fn("startWorld")(function* (
       }),
     draft: () => draft,
     lastSent: () => lastSent,
+    keepLaterEdits: () => {
+      keepLater = true;
+    },
     syncKeeping: Effect.suspend(() =>
       batches().sync({ threadId, keep: { revision: draft.revision } }),
     ),
@@ -1146,6 +1161,11 @@ const startWorld = Effect.fn("startWorld")(function* (
         ...(parts.length > 0 && { placing: { on, revision } }),
       });
     }),
+    queueAfter: (queueAfter: CadBatchId, revision = draft.revision) =>
+      Effect.suspend(() => {
+        clicks.merge += 1;
+        return batches().apply({ threadId, revision, mergesWhenClean: true, queueAfter });
+      }),
     stopSend: Effect.gen(function* () {
       const { batchId } = (yield* read)!;
       return yield* batches().stopSend({ threadId, batchId });
@@ -5744,22 +5764,29 @@ scenario("Preview: the branch changes after Send takes it over but before Merge"
   }),
 );
 
-scenario(
-  "Preview: a newer draft during the handoff invalidates Send before the batch is published",
-  (world) =>
-    Effect.gen(function* () {
-      const { onshape } = world;
-      world.change(setValue("Boss", "depth", "6 mm"));
-      yield* world.built();
-      assert.strictEqual((yield* previewed(world))._tag, "ready");
-      onshape.interfere({
-        on: (call) => call.path.endsWith("/currentmicroversion"),
-        after: Effect.sync(() => world.change(setValue("Boss", "depth", "7 mm"))),
-      });
-      assert.strictEqual(yield* reasonOf(world.sendAll), "draft-changed");
-      assert.isFalse(onshape.calls.some(isMerge));
-      assert.isNull(yield* world.read);
-    }),
+scenario("Preview: a newer draft during the handoff stays above the click", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.keepLaterEdits();
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    onshape.interfere({
+      on: (call) => call.path.endsWith("/currentmicroversion"),
+      after: Effect.sync(() => world.change(setValue("Boss", "depth", "7 mm"))),
+    });
+    yield* world.sendAll;
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+    yield* world.refreshed;
+    assert.lengthOf(onshape.calls.filter(isMerge), 1);
+    assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+    assert.isTrue(
+      sameFeatureJson(onshape.main().studio.features, setValue("Boss", "depth", "6 mm")(plate)),
+    );
+    assert.isTrue(
+      sameFeatureJson(world.draft().workingFeatures, setValue("Boss", "depth", "7 mm")(plate)),
+    );
+  }),
 );
 
 scenario("Preview: Send publishes immediately while cleanup has the document lock", (world) =>
@@ -14576,6 +14603,114 @@ const beforeMerge = (world: World, work: Effect.Effect<void>) => {
     before: work,
   });
 };
+
+for (const rename of [false, true])
+  scenario(
+    `queued send: sends an undo ${rename ? "and a rename " : ""}while the third edit stays local`,
+    (world) =>
+      Effect.gen(function* () {
+        world.keepLaterEdits();
+        world.change(wider);
+        const held = yield* Deferred.make<void>();
+        const goOn = yield* Deferred.make<void>();
+        world.comparing.meanwhile = Effect.andThen(
+          Deferred.succeed(held, undefined),
+          Deferred.await(goOn),
+        );
+        const { batchId } = yield* world.sendAll;
+        yield* Deferred.await(held);
+        world.change(() => plate);
+        if (rename) world.look(lookOf("Extrude/1+0", { name: "Queued" }));
+        yield* world.queueAfter(batchId);
+        // Waiting on a live rebuild here lets the next edit revoke the rename.
+        assert.strictEqual(world.comparing.bodyReads, 0);
+        const later = setValue("Fillet", "radius", "7 mm");
+        world.change(later);
+        yield* Deferred.succeed(goOn, undefined);
+        yield* world.refreshed;
+        const second = (yield* world.read)!;
+        assert.notStrictEqual(second.batchId, batchId);
+        if (rename) assert.strictEqual(second.plan.partLooks?.[0]?.name, "Queued");
+        assert.strictEqual(world.comparing.bodyReads, rename ? 1 : 0);
+        assert.strictEqual((yield* world.rested).state._tag, "merged");
+        yield* world.refreshed;
+        assert.lengthOf(world.onshape.calls.filter(isMerge), 2);
+        assert.isTrue(sameFeatureJson(world.onshape.main().studio.features, plate));
+        assert.isTrue(sameFeatureJson(world.draft().workingFeatures, later(plate)));
+      }),
+  );
+
+scenario("queued send: a later manual check cannot revive an unconfirmed queue", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.keepLaterEdits();
+    world.change(wider);
+    const held = yield* Deferred.make<void>();
+    const goOn = yield* Deferred.make<void>();
+    onshape.interfere({
+      on: isMerge,
+      after: Effect.sync(() =>
+        onshape.interfere({
+          on: () => true,
+          before: Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(goOn)),
+          fail: new OnshapeSignedOutError(),
+        }),
+      ),
+    });
+    const { batchId } = yield* world.sendAll;
+    yield* Deferred.await(held);
+    world.change(setValue("Fillet", "radius", "7 mm"));
+    yield* world.queueAfter(batchId);
+    yield* Deferred.succeed(goOn, undefined);
+    yield* world.latest.pipe(
+      Stream.filter((batch) => batch?.state._tag === "merged-unverified" && !batch.finishing),
+      Stream.runHead,
+      Effect.timeout("5 seconds"),
+    );
+    assert.notProperty(yield* world.read, "queuedRevision");
+    assert.strictEqual(yield* reasonOf(world.queueAfter(batchId)), "batch-changed");
+    yield* world.merge;
+    yield* world.refreshed;
+    assert.strictEqual((yield* world.read)?.batchId, batchId);
+    assert.lengthOf(onshape.calls.filter(isMerge), 1);
+  }),
+);
+
+// A second click must be captured before the first check finishes. A stale tab, a
+// duplicate, Stop, or a lost check must never create another unattended merge.
+for (const end of ["stop", "question"] as const)
+  scenario(`queued send: ${end} cancels the next click`, (world) =>
+    Effect.gen(function* () {
+      world.change(wider);
+      const held = yield* Deferred.make<void>();
+      const goOn = yield* Deferred.make<void>();
+      world.comparing.meanwhile = Effect.andThen(
+        Deferred.succeed(held, undefined),
+        Deferred.await(goOn),
+      );
+      const { batchId } = yield* world.sendAll;
+      yield* Deferred.await(held);
+      const first = world.draft().revision;
+      assert.strictEqual(yield* reasonOf(world.queueAfter(batchId)), "draft-changed");
+      world.change(setValue("Fillet", "radius", "6 mm"));
+      assert.strictEqual(yield* reasonOf(world.queueAfter(batchId, first)), "draft-changed");
+      assert.strictEqual(
+        yield* reasonOf(world.queueAfter(CadBatchId.make("old"))),
+        "batch-changed",
+      );
+      yield* world.queueAfter(batchId);
+      assert.strictEqual((yield* world.read)?.queuedRevision, first + 1);
+      world.change(setValue("Fillet", "radius", "7 mm"));
+      assert.strictEqual(yield* reasonOf(world.queueAfter(batchId)), "batch-in-progress");
+      if (end === "stop") yield* world.stopSend;
+      else world.comparing.check = differsAt();
+      yield* Deferred.succeed(goOn, undefined);
+      const done = yield* world.rested;
+      assert.strictEqual(done.state._tag, "ready-to-merge");
+      assert.notProperty(done, "queuedRevision");
+      assert.isFalse(world.onshape.calls.some(isMerge));
+    }),
+  );
 
 scenario("one click: S8 Stop takes back the yes, and the check still ends", (world) =>
   Effect.gen(function* () {

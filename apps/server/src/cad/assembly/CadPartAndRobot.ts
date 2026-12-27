@@ -74,10 +74,10 @@ export class CadPartAndRobot extends Context.Service<
     /** Returns once what `followMerge` or a sync has set off is through, also if it failed. */
     readonly settled: (input: CadThreadInput) => Effect.Effect<void>;
     /**
-     * For an agent that is about to read or edit the part. Brings it up to date first if it is older than the
-     * robot, waits a while for that, and says why it is older all the same. Null when it is not.
+     * Local edits only need to know whether the draft lags behind. Placement also needs
+     * the part on the assembly, so it tries to bring that part up to date first.
      */
-    readonly partLag: (input: CadThreadInput) => Effect.Effect<PartLag | null>;
+    readonly partLag: (input: CadThreadInput, mode?: "local") => Effect.Effect<PartLag | null>;
     /** The same for an agent that is about to read the robot, and what comes from the part on it. */
     readonly lags: (input: CadThreadInput) => Effect.Effect<Lags>;
     /** As in `CadMirror`, with `isOlderThanRobot`. */
@@ -266,7 +266,14 @@ const make = Effect.gen(function* () {
     return left === null ? NOTHING : { ...NOTHING, [left]: "being-read" };
   });
 
-  const partLag = Effect.fn("CadPartAndRobot.partLag")(function* ({ threadId }: CadThreadInput) {
+  const partLag = Effect.fn("CadPartAndRobot.partLag")(function* (
+    { threadId }: CadThreadInput,
+    mode?: "local",
+  ) {
+    if (mode === "local") {
+      if ((yield* olderOne(threadId)) !== "part") return null;
+      return running.has(threadId) ? ("being-read" as const) : ("not-read" as const);
+    }
     return (yield* lagsOf(threadId, ["part"])).part;
   });
   const lags = Effect.fn("CadPartAndRobot.lags")(function* ({ threadId }: CadThreadInput) {

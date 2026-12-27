@@ -92,7 +92,7 @@ export interface CadEditSlotProps {
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
   /** What an earlier version holds, null if it could not be read. */
   readonly readVersion: (revision: number) => Promise<CadDraftVersion | null>;
-  /** Edits made now would be lost, because a batch of this draft is on its way into Onshape. */
+  /** Whether edits to the local draft are disabled. A running Send has its own snapshot. */
   readonly readOnly: boolean;
   /** False while there is no model to use it on. */
   readonly toolbar: boolean;

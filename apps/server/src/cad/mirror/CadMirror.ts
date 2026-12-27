@@ -1081,6 +1081,17 @@ const make = Effect.gen(function* () {
           // In one step, or a caller that leaves in between would keep the shape of the copy before this one coming.
           Effect.uninterruptible,
         );
+      if (input.sent?.onRebased && latest && typeof versions !== "string") {
+        // A later edit can coalesce with the click. The last version through the
+        // click is then the undo boundary, even if the click itself is gone.
+        const after = input.sent.plan.draftRevision;
+        const retained = latest.history.filter((one) => one.revision > after);
+        input.sent.onRebased((before) => {
+          if (before === latest.revision) return revision;
+          const newer = retained.filter((one) => one.revision > before).length;
+          return versions.versions[newer]!.revision;
+        });
+      }
       yield* readSketchText(threadId, reads, manifest.source, baseFeatures);
       return revision;
     }).pipe(
