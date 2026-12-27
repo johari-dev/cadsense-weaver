@@ -132,7 +132,8 @@ function waitingForMain(
   const { plan, state } = batch;
   if (last.confirmed || !isSamePart(last.ref, ref) || !isSamePart(last.part, part)) return false;
   const failed = status.isDrawingBroken || status.shapes.includes("failed") || !!status.stoppedBy;
-  if (!robot && !failed) return false;
+  // A refresh may not have its first file yet. Only a finished empty assembly replaces the preview.
+  if (!robot && !status.isLoading && !failed) return false;
   if (
     plan.placed ||
     plan.otherParts?.length ||
@@ -341,26 +342,23 @@ export function CadRobot(props: {
     result?.draftRevision === current.draftRevision &&
     (result.stop === null ||
       (partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts));
-  // A quick Send may finish before any new drawing. The retained base still needs progress.
   const picture: CadDraftPreview | undefined =
     preview?._tag === "ready" && preview.assemblyUnavailable
       ? { _tag: "unavailable", reason: "unknown", draftRevision: preview.draftRevision }
       : preview;
+  // The copy can still describe the sent edit while Main loads. Only a later edit needs a preview.
+  const sent =
+    batch &&
+    part &&
+    isSamePart(part, batch.plan.source) &&
+    (keeping || hasMergeReceipt(batch) || exactMerge(batch));
   const pending =
-    changed &&
-    !onMain &&
-    (!keeping || copy.draftRevision > (batch?.plan.draftRevision ?? keeping.draftRevision))
+    changed && !onMain && (!sent || copy.draftRevision > batch.plan.draftRevision)
       ? {
           revision: copy.draftRevision,
           preview: picture?.draftRevision === copy.draftRevision ? picture : undefined,
         }
-      : (keeping || confirmed) &&
-          !(keeping ?? confirmed)?.drawing &&
-          batch &&
-          (hasMergeReceipt(batch) || exactMerge(batch)) &&
-          !status.shapes.includes("failed")
-        ? { revision: batch.plan.draftRevision, preview: undefined }
-        : null;
+      : null;
   return (
     <CadModelArea
       another={<CadOpenAnother threadRef={threadRef} />}
