@@ -2299,18 +2299,15 @@ chapter("A size that parts share", async () => {
   });
 });
 
-chapter("The whole robot", async () => {
-  const { robot } = onshape;
-  const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
-  const loading = () => panel().getByRole("progressbar", { name: "Loading parts" });
-  const sizes = () => panel().getByRole("region", { name: "Features and variables" });
-  const row = (name: string | RegExp) => parts().getByRole("button", { name, exact: true });
+const loadPracticeRobot = async (parts: Locator, loading: Locator) => {
+  const { robot, shapeRequests } = onshape;
+  const firstRequest = shapeRequests.length;
   const open = async () => {
     await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
     await button("Open").click();
-    await loading().waitFor();
+    await loading.waitFor();
   };
-  const arrived = async () => Number(await loading().getAttribute("aria-valuenow"));
+  const arrived = async () => Number(await loading.getAttribute("aria-valuenow"));
   const thumbnail = () => panel().getByRole("img", { name: "Practice robot", exact: true });
   const tab = new URL(Onshape.ROBOT_LINK).pathname.replace("/documents/", "/thumbnails/d/");
   const thumbnailPath = `${tab}/s/300x300`;
@@ -2351,15 +2348,31 @@ chapter("The whole robot", async () => {
     await until("a few of its parts", async () => (await arrived()) >= 4);
     await sees("Opening Practice robot");
     await seesNoModel(page);
-    check("The list of parts", await parts().count(), 0);
-    return [check("Kinds of parts", await loading().getAttribute("aria-valuemax"), "11")];
+    check("The list of parts", await parts.count(), 0);
+    return [check("Kinds of parts", await loading.getAttribute("aria-valuemax"), "11")];
   });
+  const ready = new Set<string>();
+  let reopenedAt = 0;
   await step("Cancel leads back to the link, and what was read is not read again", async (page) => {
     const before = await arrived();
+    const input = { threadId: await currentThread(page) };
+    const { assembly } = await ask(page, (client) => client["cad.readAssembly"](input));
+    const status = Option.getOrThrow(
+      await ask(page, (client) => client["cad.subscribeAssembly"](input).pipe(Stream.runHead)),
+    );
+    assembly.sources.forEach(({ elementId }, index) => {
+      if (status?.shapes[index] === "ready") ready.add(elementId);
+    });
+    check("Shapes ready before Cancel", ready.size > 0, true);
+    const initial = shapeRequests.slice(firstRequest);
+    check(
+      "Ready shapes absent from the request log",
+      [...ready].filter((id) => !initial.includes(id)),
+      [],
+    );
     await button("Cancel").click();
     await panel().getByLabel("Onshape link").waitFor();
-    const reads = () => onshape.reads.filter((one) => one === "gltf").length;
-    const from = reads();
+    reopenedAt = shapeRequests.length;
     // An ordinary refusal is local to the picture. An account limit or firewall block still stops all reads.
     let refused = false;
     onshape.site.replies.set(thumbnailPath, (request, response) => {
@@ -2380,25 +2393,49 @@ chapter("The whole robot", async () => {
       onshape.site.replies.delete(thumbnailPath);
     }
     await until("what was here before", async () => (await arrived()) >= before);
-    // Only those that it goes on with. Reading the others again would come before them.
-    check("Reads of what was here", Math.max(0, reads() - from - 4), 0);
     check("Old thumbnail", await thumbnail().count(), 0);
     await seesNoModel(page);
-    return [`${before} kinds were here before`];
+    return [`${ready.size} kinds were ready before Cancel`];
   });
   await step("All that Onshape has appears at once, and it says what is missing", async (page) => {
     const shown = await watchPictures(page);
     robot.slowDown(0);
     // The bumpers wait 10 seconds for their edges, and are then drawn without them.
-    await loading().waitFor({ state: "detached", timeout: 30_000 });
-    robot.slowEdges(false);
+    await loading.waitFor({ state: "detached", timeout: 30_000 });
+    // Check the whole second load. Unfinished shapes can be requested again, even while
+    // the stand-in is still sending their replies from before Cancel.
+    const requested = shapeRequests.slice(reopenedAt);
+
     const count = robot.countOf("Cross tube");
     await sees(`${count} parts are not shown: Onshape gave no shape for them.`);
     await seesLiveModel(page);
-    return [`${count} cross tubes`, check("Pictures on the way there", await shown(), 1)];
+    return [
+      `${count} cross tubes`,
+      check("Pictures on the way there", await shown(), 1),
+      check("Requests for unfinished shapes", requested.length > 0, true),
+      check(
+        "Requests for ready shapes",
+        requested.filter((id) => ready.has(id)),
+        [],
+      ),
+    ];
   });
-  await step("All of it is there after another try", async (page) => {
+};
+
+chapter("The whole robot", async () => {
+  const { robot } = onshape;
+  const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
+  const loading = () => panel().getByRole("progressbar", { name: "Loading parts" });
+  const sizes = () => panel().getByRole("region", { name: "Features and variables" });
+  const row = (name: string | RegExp) => parts().getByRole("button", { name, exact: true });
+  try {
+    await loadPracticeRobot(parts(), loading());
+  } finally {
+    robot.slowDown(0);
+    robot.slowEdges(false);
     robot.withhold(null);
+  }
+  await step("All of it is there after another try", async (page) => {
     await button("Try again").click();
     await panel().getByText("Onshape gave no shape").waitFor({ state: "detached" });
     await loading().waitFor({ state: "detached" });

@@ -454,6 +454,8 @@ export const start = async (options: {
   let withholdsShape = false;
   /** What the app read directly, which the document's own log does not have. */
   const reads: Array<string> = [];
+  /** Part Studio ids at request time, including calls cancelled before their reply. */
+  const shapeRequests: string[] = [];
 
   const site = await Site.start({
     port: options.port,
@@ -465,6 +467,7 @@ export const start = async (options: {
     api: async (path, request, response) => {
       const headers = { "set-cookie": site.cookiesFor(request) };
       asked += 1;
+      if (path.endsWith("/gltf")) shapeRequests.push(path.split("/").at(-2)!);
       if (everyDelay > 0) await new Promise((resolve) => setTimeout(resolve, everyDelay).unref());
       const body = await bodyOf(request);
       const documentId = /\/(?:d|documents)\/([0-9a-f]{24})/.exec(path)?.[1] ?? DID;
@@ -725,6 +728,7 @@ export const start = async (options: {
     /** The robot whose document has an empty Part Studio. */
     newRobot: { fake: documents[NEW_ROBOT]!.fake, placed: () => placedIn(NEW_ROBOT) },
     reads,
+    shapeRequests,
     /** How many calls the app has made, to any document. */
     asked: () => asked,
     /** What was asked of each document and what others did in it, oldest first. */
