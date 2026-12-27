@@ -6165,6 +6165,32 @@ it("shows one bottom line, clearing success four seconds into a slow assembly re
     .toBeVisible();
 });
 
+it("keeps the bounds of a taller preview that finishes loading during Send", async () => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  Object.assign(app.asked.sizes, { "exact robot": [1, 1, 3], confirmed: [1, 1, 3] });
+  await act(() => useLate.setState({ late: "exact robot" }));
+  await act(() => app.cad.set({ rebuild }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  await act(() => app.cad.set({ batch, assembly: loading }));
+  await act(() => useLate.setState({ late: null }));
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+  const robot = {
+    ...assembly.status.robot!,
+    modelId: "confirmed",
+    revision: loading.status.revision,
+  };
+  const status = { ...loading.status, robot, isLoading: false, shapes: FULL };
+  await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("confirmed");
+  expect(app.asked.fits).toBe(0);
+});
+
 it("keeps the exact robot through its merge until the confirmed drawing arrives", async () => {
   const { assembly, draft, batch, rebuild, loading } = previewedRobot();
   await using app = await openRobot({ assembly, draft, rebuild });
@@ -6334,6 +6360,12 @@ it("falls back to the available provisional file when a recovering viewer loses 
   await act(() => useBroken.setState({ error: null }));
   await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Measure", exact: true })).toBeDisabled();
+  const whole = { ...robot, modelId: "complete", isWhole: true };
+  const status = { ...loading.status, robot: whole, isLoading: false, shapes: FULL };
+  await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("complete");
+  // This time a partial file really was on screen, so fit the completed assembly.
+  expect(app.asked.fits).toBe(1);
 });
 
 it("keeps the exact robot unconfirmed when Main returns no file after a failure", async () => {
