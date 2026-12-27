@@ -16827,6 +16827,126 @@ bigScenario("Preview: a shared edit draws once and leaves the other tabs to Send
   }),
 );
 
+for (const outcome of [
+  "sent",
+  "stop",
+  "moved after stop",
+  "branch moved",
+  "wrong version",
+  "broken",
+] as const)
+  bigScenario(`Preview: pinned studio lists, ${outcome}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const selected = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const reading = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      onshape.addStudio(
+        outcome === "broken" ? breaksSide : { tab: SIDE, name: "Side", uses: [SIZES] },
+      );
+      onshape.interfere({
+        on: isListRead,
+        after: Deferred.succeed(selected, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      onshape.interfere({
+        on: isListOf(SIDE),
+        before: Deferred.succeed(reading, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+        ),
+        ...(outcome === "wrong version" && {
+          answer: {
+            status: 200,
+            body: {
+              features: [],
+              featureStates: {},
+              rollbackIndex: 0,
+              isComplete: true,
+              sourceMicroversion: onshape.main().microversion,
+            },
+          },
+        }),
+      });
+      world.changeVariable();
+      yield* world.built();
+      const preview = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(selected).pipe(Effect.timeout("4 seconds"));
+      assert.isFalse(onshape.calls.some(isListOf(SIDE)));
+      const branch = onshape.branches()[0]!;
+      yield* world.sendAll;
+      yield* Deferred.await(reading).pipe(Effect.timeout("2 seconds"));
+      const lists = () => onshape.calls.filter(isListOf(SIDE));
+      assert.include(lists()[0]?.path, `/m/${branch.microversion}/`);
+      const stopping = outcome === "stop" || outcome === "moved after stop";
+      if (stopping) {
+        if (outcome === "moved after stop")
+          onshape.interfere({
+            on: isListOf(SIDE),
+            before: Effect.sync(() => onshape.editElsewhere(branch.id)),
+          });
+        yield* world.stopSend;
+        yield* Deferred.await(cancelled).pipe(Effect.timeout("2 seconds"));
+      }
+      if (outcome === "branch moved") onshape.editElsewhere(branch.id);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(preview);
+      assert.isFalse(onshape.calls.some(isMerge));
+      if (outcome === "branch moved")
+        yield* Deferred.await(cancelled).pipe(Effect.timeout("2 seconds"));
+      yield* Deferred.succeed(finish, undefined);
+      const { state } = yield* world.rested;
+      if (outcome === "branch moved" || outcome === "moved after stop")
+        assert.strictEqual(stopReason(state), "branch-changed");
+      else if (outcome === "wrong version" || outcome === "broken") {
+        assert.strictEqual(state._tag === "failed" && state.failure._tag, "other-part-studio");
+        if (
+          outcome === "broken" &&
+          state._tag === "failed" &&
+          state.failure._tag === "other-part-studio"
+        )
+          assert.strictEqual(state.failure.problems[0]?.reason, "Extrude too thin");
+      } else assert.strictEqual(state._tag, outcome === "stop" ? "ready-to-merge" : "merged");
+      assert.strictEqual(onshape.calls.some(isMerge), outcome === "sent");
+      assert.lengthOf(lists(), outcome === "broken" || stopping ? 2 : 1);
+    }),
+  );
+
+bigScenario("Send: pinned studio lists are bounded and errors follow tab order", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const full = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const tabs = [SIDE, COVER, OUTER, "4".repeat(24), "5".repeat(24)];
+    let active = 0;
+    let peak = 0;
+    for (const [index, tab] of tabs.entries()) {
+      onshape.addStudio({ ...breaksSide, name: "Plate " + index, tab });
+      onshape.interfere({
+        on: isListOf(tab),
+        before: Effect.gen(function* () {
+          peak = Math.max(peak, ++active);
+          if (active === 3) yield* Deferred.succeed(full, undefined);
+          if (index !== 1) yield* Deferred.await(release);
+          active--;
+        }),
+      });
+    }
+    world.changeVariable();
+    yield* world.sendAll;
+    yield* Deferred.await(full).pipe(Effect.timeout("3 seconds"));
+    yield* Deferred.succeed(release, undefined);
+    const { state } = yield* world.rested;
+    assert.strictEqual(peak, 3);
+    assert.strictEqual(
+      state._tag === "failed" && state.failure._tag === "other-part-studio" && state.failure.name,
+      "Plate 0",
+    );
+    assert.isFalse(onshape.calls.some(isMerge));
+  }),
+);
+
 // Neither a preview alone nor an unconfirmed write should scan other studios.
 // Once Send joins, neither the selected studio nor its users may gate the other.
 for (const outcome of ["sent", "stop", "broken", "unread", "branch moved", "main moved"] as const)

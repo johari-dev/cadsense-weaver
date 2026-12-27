@@ -82,6 +82,10 @@ const make = Effect.gen(function* () {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   /** The apply route works in a page of one sign-in's session, and ends with it. */
   const explorers = new WeakMap<Electron.Session, OnshapeExplorer.OnshapeExplorer>();
+  // A server can stop waiting for a list while its download continues here.
+  // Keep three pinned lists in flight across scans. The workspace list has
+  // its own single slot on the apply route.
+  const studioLists = yield* Semaphore.make(3);
   const opening = yield* Semaphore.make(1);
   const explorerIn = Effect.fnUntraced(function* ({
     session,
@@ -231,7 +235,12 @@ const make = Effect.gen(function* () {
           });
           // A write may wait for others, and must not be given up on while it does.
           if (command.value.call.route === "apply") return yield* answered;
-          return yield* Effect.timeoutOrElse(answered, {
+          const { path } = command.value.call;
+          const read =
+            path.startsWith("/partstudios/") && path.endsWith("/features")
+              ? studioLists.withPermit(answered)
+              : answered;
+          return yield* Effect.timeoutOrElse(read, {
             duration: READ_TIMEOUT,
             orElse: () => unavailable(maybeSent, "Onshape took too long to answer."),
           });

@@ -120,7 +120,13 @@ const platform = NodeOS.platform();
 describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
   let seen: Pick<
     Observed,
-    "signInAndRead" | "refusedCalls" | "evaluate" | "largeBody" | "isolation" | "answers"
+    | "signInAndRead"
+    | "refusedCalls"
+    | "evaluate"
+    | "studioLists"
+    | "largeBody"
+    | "isolation"
+    | "answers"
   >;
   let later: Pick<
     Observed,
@@ -191,6 +197,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         "signInAndRead",
         "refusedCalls",
         "evaluate",
+        "studioLists",
         "largeBody",
         "isolation",
         // Last, since it makes the app stop calling.
@@ -371,6 +378,12 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
       const limited = { error: "OnshapeBlockedError", reason: "limited" };
       expect(later.checks.usedUp).toMatchObject([maybeSent, { outcome: limited, sent: [] }]);
       expect(later.checks.hugeRefusal).toEqual({ status: 404, headers: expect.anything() });
+    });
+
+    it("leaves a slot for the workspace while two groups of studio lists overlap", () => {
+      expect(seen.studioLists.peak).toBe(3);
+      expect(seen.studioLists.unrelated).toEqual(done);
+      expect(seen.studioLists.answers).toEqual([done, done, done, done, done]);
     });
 
     it("passes large and binary bodies through unchanged without holding up other calls", () => {

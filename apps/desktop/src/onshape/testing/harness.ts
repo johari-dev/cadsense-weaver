@@ -478,6 +478,30 @@ const play = async () => {
       return { answer, received, refused, next: await read(MICROVERSION), saved: saved() };
     },
 
+    studioLists: async () => {
+      // Earlier reads can still be on the wire when Send starts another scan.
+      const { promise, resolve } = Promise.withResolvers<void>();
+      let active = 0;
+      let peak = 0;
+      const list = (digit: string) => {
+        const path = FEATURES.replace(EID, digit.repeat(24));
+        site.replies.set(path, async (_request, response) => {
+          peak = Math.max(peak, ++active);
+          await promise;
+          active--;
+          site.json(response, 200, {});
+        });
+        return read(path);
+      };
+      const first = ["1", "2", "3"].map(list);
+      await until("three feature lists", () => active === 3);
+      const next = ["4", "5"].map(list);
+      const unrelated = await read(EDGES);
+      resolve();
+      const answers = await Promise.all([...first, ...next]);
+      return { peak, unrelated, answers };
+    },
+
     largeBody: async () => {
       const row = 'é€😀"\\\n'.repeat(1_000);
       const large = JSON.stringify(Array.from({ length: 1_500 }, () => row));
