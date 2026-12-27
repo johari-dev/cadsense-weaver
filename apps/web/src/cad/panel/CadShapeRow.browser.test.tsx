@@ -3021,3 +3021,66 @@ it("keeps a selected exact preview through checking and a slower Main download",
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(label).toHaveTextContent("Onshape MainWithout your latest changes");
 });
+
+it("keeps a reopened preview when Send beats the rebuild after Undo", async () => {
+  const shared = (revision: number, expression: string) => ({
+    ...draftOf([], revision),
+    variableChanges: [
+      { elementId: OnshapeElementId.make("8".repeat(24)), name: "width", expression },
+    ],
+  });
+  const preview = {
+    _tag: "ready",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "batch",
+    featureIds: {},
+  } as const;
+  await using app = await openPanel({
+    draft: shared(3, "90 mm"),
+    rebuild: { result: rebuiltHere(3, "bolts"), rebuilding: null, preview },
+  });
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await app.goTo(stuckThread);
+  const download = Promise.withResolvers<void>();
+  onTestFinished(() => download.resolve());
+  app.waiting.for = download.promise;
+  app.waiting.of = ["batch"];
+  await app.goTo(thread);
+  const still = page.getByText("Loading the model. This is your last view of it.");
+  await expect.element(still, SLOW).toBeVisible();
+  await row.getByRole("button", { name: "Now, from Onshape" }).click();
+  const count = app.asked.length;
+  const restored = shared(5, "90 mm");
+  await act(() => app.cad.set({ draft: shared(4, "100 mm"), ...rebuilt(null, 4) }));
+  await act(() => app.cad.set({ draft: restored, ...rebuilt(null, 5) }));
+  const plan = {
+    ...ready.plan,
+    operations: [],
+    draftRevision: 5,
+    variableChanges: restored.variableChanges,
+  };
+  await act(() =>
+    app.cad.set({
+      batch: batchOf({ _tag: "checking" }, { plan, agreed: {}, checkedBranch: null }),
+    }),
+  );
+  const checked = { plan, agreed: {}, checkedModelId: "batch" };
+  await act(() => app.cad.set({ batch: batchOf({ _tag: "merging" }, checked) }));
+  expect(app.model()).toBe("batch");
+  const merged = batchOf(
+    { _tag: "merged", mergedInto: SYNCED, microversionId: MOVED, unchecked: false },
+    { ...checked, hasBranchShape: true, finishing: "updating" },
+  );
+  await act(() => app.cad.set({ batch: merged, ...rebuilt(null) }));
+  await expect.element(label).toHaveTextContent("Onshape Main");
+  await expect.element(still).toBeVisible();
+  expect(app.model()).toBe("batch");
+  download.resolve();
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  expect(app.model()).toBe("batch");
+  expect(app.asked.slice(count).some(({ _tag }) => _tag === "synced")).toBe(false);
+  await act(() => app.cad.set({ draft: draftOf([], 6, MOVED), shapeModelId: "synced" }));
+  await expect.poll(app.model, SLOW).toBe("synced");
+});
