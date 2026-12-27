@@ -89,6 +89,7 @@ export function CadPartsList(props: {
   readonly clicked: ClickedPart | null;
   readonly onSelect: (partIds: ReadonlyArray<string>) => void;
   readonly onClose: () => void;
+  readonly onEscape: () => void;
   /** Null where parts cannot be placed. */
   readonly bought: BoughtParts | null;
   /** The ids of those that are on the robot, in Onshape or only here. Null when that is not known. */
@@ -174,7 +175,7 @@ export function CadPartsList(props: {
             event.stopPropagation();
             if (search === "") {
               event.preventDefault();
-              props.onClose();
+              props.onEscape();
             }
           }}
           placeholder={gt`Search`}

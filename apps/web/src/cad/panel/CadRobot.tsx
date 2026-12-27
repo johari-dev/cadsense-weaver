@@ -906,6 +906,7 @@ function OpenedRobot(props: {
               setClicked(null);
             }}
             onClose={closeList}
+            onEscape={closePanel}
           />
         ) : null}
         <InModelHeader at="end">

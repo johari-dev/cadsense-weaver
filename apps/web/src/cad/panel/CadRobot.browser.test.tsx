@@ -1410,6 +1410,7 @@ it("slides only a covered pick out from under the card, without resizing or fitt
   await expect.element(robotSource).toBeVisible();
   const drawing = () => app.viewer.canvas.parentElement!.getBoundingClientRect();
   const original = drawing();
+  await page.getByRole("region", { name: /^CAD/ }).element().focus();
   await app.click("arm p1");
   await app.click("bumper");
   late.resolve([[0.25, 0, 0.32]]);
@@ -2794,6 +2795,15 @@ it("lets go of a part on Escape, then of the tools, and then gives Escape away",
   await expect.element(moved("Up")).not.toBeInTheDocument();
   expect(app.asked.lit).toEqual([]);
   expect(app.cad.placingEdits()).toBe(0);
+
+  // Escape in an empty search clears the placement as well as the list.
+  await openParts();
+  await list.getByRole("button", { name: "Tower brace <1>" }).click();
+  await list.getByRole("searchbox").click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(list).not.toBeInTheDocument();
+  await expect.element(moved("Up")).not.toBeInTheDocument();
+  expect(app.asked.lit).toEqual([]);
 
   // A bought one that is on no robot yet.
   await openParts();
