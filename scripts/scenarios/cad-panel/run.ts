@@ -3565,8 +3565,20 @@ chapter("An exact draft before Send", async () => {
         check("Branch tiles", await button("Branch, from Onshape").count(), 0),
       ];
     });
+    await step("Chat sees the user's Send before the merge returns", async (page) => {
+      const merging = Promise.withResolvers<void>();
+      fake.interfere({ on: isMerge, before: Effect.promise(() => merging.promise) });
+      try {
+        await sendAndMerge();
+        await until("the merge request", () => calls().some(isMerge));
+        await sendMessage("What plate width did I just send?");
+        await agentSaid(page, "The send from 80 mm to 60 mm is still running.");
+        return [check("Main's width while answering", shared.width(), 80)];
+      } finally {
+        merging.resolve();
+      }
+    });
     await step("One click uses that very check and removes the branch", async () => {
-      await sendAndMerge();
       await card("In Onshape").waitFor({ timeout: 60_000 });
       await until("the branch to be deleted", () => fake.branches().length === 0);
       return [

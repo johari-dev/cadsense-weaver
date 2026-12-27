@@ -200,12 +200,19 @@ const runTurn = async (threadId, turnId, input) => {
       await note("cad_edit reply");
       await say(changes.join("\n"));
     } else if (prompt === "What lift height did I send?") {
-      const { variables = [] } = await use("cad_read", {
+      const { sent = [] } = await use("cad_read", {
         variable: "liftHeight",
       });
-      const height = /#liftHeight.*?(\d+ mm)/.exec(variables.join("\n"))?.[1];
-      if (!height) throw new Error("Missing shared lift height");
+      const height = /#liftHeight.*?900 mm -> (\d+ mm)/.exec(sent.join("\n"))?.[1];
+      if (!height) throw new Error("Missing sent lift height: " + JSON.stringify(sent));
       await say(`The lift height is ${height}.`);
+    } else if (prompt === "What plate width did I just send?") {
+      for (const tool of ["cad_check", "cad_read"]) {
+        const { sent = [] } = await use(tool, {});
+        if (!/running/i.test(sent[0]) || !/#plate_width.*80 mm -> 60 mm/.test(sent.join("\n")))
+          throw new Error(tool + " missed the running send: " + JSON.stringify(sent));
+      }
+      await say("The send from 80 mm to 60 mm is still running.");
     } else if (prompt === "What width do we have now?") {
       const note = input.split("\n\nUser message:\n")[0];
       const width = /^#plate_width = (\d+ mm)/m.exec(note)?.[1];
