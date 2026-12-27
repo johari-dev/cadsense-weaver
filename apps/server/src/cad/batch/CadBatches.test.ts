@@ -5728,7 +5728,7 @@ scenario(
 );
 
 scenario(
-  "Preview: Send reuses the checked shared value and shape without writing it twice",
+  "Preview: Send checks the shared value and reuses the shape without writing it twice",
   (world) =>
     Effect.gen(function* () {
       world.changeVariable();
@@ -5772,7 +5772,7 @@ for (const moved of ["main", "branch", "draft"] as const) {
       assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 2);
       assert.strictEqual(world.shapesSaved.length, 2);
       // Main now has a different feature list. Comparing its new shape with the old draft would mislead.
-      assert.strictEqual(world.comparing.asked.length, moved === "main" ? 1 : 2);
+      assert.strictEqual(world.comparing.asked.length, moved === "main" ? 0 : 1);
       if (moved === "branch") assert.isDefined(onshape.workspace(branch.id));
     }),
   );
@@ -16230,6 +16230,54 @@ const bigScenario = (
     withSizes(onshape);
     for (let at = 0; at < 9; at += 1) onshape.forceState(`Old ${at}`, "INFO");
   });
+// A slow feature list must not serialize geometry. A picture must never stand in for
+// checking other tabs, or make Send write the value and download the same faces twice.
+bigScenario("Preview: a shared edit draws once and leaves the other tabs to Send", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.addStudio(breaksSide);
+    world.changeVariable();
+    yield* world.built();
+    const shown = yield* previewed(world);
+    if (shown._tag !== "ready") return assert.fail(shown._tag);
+    assert.isAtMost(onshape.calls.length, 8, onshape.calls.map((call) => call.path).join("\n"));
+    assert.isFalse(onshape.calls.some(isTabsRead));
+    assert.isFalse(onshape.calls.some(isAssemblyRead));
+    assert.isFalse(onshape.calls.some(isListOf(SIDE)));
+    assert.isEmpty(world.comparing.asked);
+    const sent = yield* world.sendAll;
+    assert.strictEqual(sent.batchId, shown.batchId);
+    assert.isNull(sent.checkedBranch);
+    const { state } = yield* world.rested;
+    if (state._tag !== "failed") return assert.fail(state._tag);
+    assert.strictEqual(state.failure._tag, "other-part-studio");
+    assert.isTrue(onshape.calls.some(isListOf(SIDE)));
+    assert.isFalse(onshape.calls.some(isMerge));
+    assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+    assert.lengthOf(onshape.calls.filter(isFaces), 1);
+  }),
+);
+
+bigScenario("Preview: the picture starts while the feature states are still coming", (world) =>
+  Effect.gen(function* () {
+    const waiting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    world.onshape.interfere({
+      on: isListRead,
+      after: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    world.changeVariable();
+    yield* world.built();
+    const result = yield* Effect.forkScoped(previewed(world));
+    yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+    yield* Effect.sleep("50 millis");
+    const started = world.onshape.calls.some(isFaces);
+    yield* Deferred.succeed(release, undefined);
+    assert.strictEqual((yield* Fiber.join(result))._tag, "ready");
+    assert.isTrue(started);
+  }),
+);
+
 const derivedFrom = (features: ReadonlyArray<OnshapeFeature>) =>
   JSON.stringify(features.find(({ featureId }) => featureId === "Derived")?.parameters);
 const failureOf = ({ state }: CadBatch) =>
