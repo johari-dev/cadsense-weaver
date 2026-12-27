@@ -16434,9 +16434,130 @@ bigScenario("Preview: Send starts before the local worker finishes", (world) =>
   }),
 );
 
+// Hold the real preview across the click. A later local edit cannot change either
+// the branch we take or the values a fresh Send writes if the preview breaks.
+for (const [stage, on] of [
+  ["creation", isCreateBranch],
+  [
+    "workspace list",
+    (call: OnshapeCall) => call.method === "GET" && call.path.endsWith("/workspaces"),
+  ],
+  ["write", isTableWrite],
+  ["read", isListRead],
+] as const) {
+  for (const outcome of [
+    "later edit",
+    "stop",
+    "failed preview",
+    "different draft",
+    "changed main",
+    "wrong row",
+  ] as const) {
+    bigScenario(`Preview: early click at ${stage}, ${outcome}`, (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        const waiting = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        onshape.interfere({
+          on,
+          before: Deferred.succeed(waiting, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          ),
+          ...(outcome === "failed preview" && { answer: { status: 503, body: {} } }),
+        });
+        world.keepLaterEdits();
+        world.changeVariable();
+        yield* world.built();
+        const preview = yield* Effect.forkScoped(previewed(world));
+        yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+        const change = () => {
+          world.undoVariable();
+          world.changeVariable("width", "60 mm");
+        };
+        if (outcome === "different draft") change();
+        const sent = yield* world.sendAll.pipe(Effect.timeout("2 seconds"));
+        assert.strictEqual((yield* world.read)?.batchId, sent.batchId);
+        if (outcome === "stop") yield* world.stopSend;
+        if (outcome === "later edit" || outcome === "failed preview") change();
+        if (outcome === "changed main")
+          onshape.editTable(onshape.mainId, SIZES, (rows) =>
+            rows.map((row) => (row.name === "width" ? { ...row, expression: "55 mm" } : row)),
+          );
+        if (outcome === "wrong row") {
+          let reads = 0;
+          const variables = sizes.map((row) => ({
+            ...row,
+            expression: "97 mm",
+            value: "worked out",
+          }));
+          onshape.interfere({
+            on: (call) => onBranch(world, isTableRead)(call) && ++reads === 2,
+            answer: { status: 200, body: [{ variableStudioReference: null, variables }] },
+          });
+        }
+        yield* Deferred.succeed(release, undefined);
+        const { state } = yield* world.rested;
+        yield* Fiber.interrupt(preview);
+        const writes = onshape.calls.filter(isTableWrite);
+        assert.strictEqual(new Set(writes.map(({ path }) => path)).size, writes.length);
+        const merged = ["later edit", "different draft", "failed preview"].includes(outcome);
+        assert.lengthOf(onshape.calls.filter(isMerge), merged ? 1 : 0, describeState(state));
+        if (merged) {
+          assert.strictEqual(state._tag, "merged", describeState(state));
+          yield* world.refreshed;
+          assert.strictEqual(
+            sizesIn(world)?.[0],
+            outcome === "different draft" ? "width 60 mm" : "width 50 mm",
+          );
+        }
+        if (outcome === "failed preview" || outcome === "different draft") {
+          assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+        } else if (outcome !== "changed main") {
+          assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+          if (outcome === "stop") assert.isEmpty(onshape.branches());
+          else {
+            assert.lengthOf(writes, 1);
+            assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), 1);
+          }
+        }
+        if (outcome === "wrong row") assert.strictEqual(stopReason(state), "unexpected-result");
+      }),
+    );
+  }
+}
+
+bigScenario(
+  "Preview: restart while Send waits for the picture retires the unclaimed branch",
+  (world) =>
+    Effect.gen(function* () {
+      const waiting = yield* Deferred.make<void>();
+      const deleted = yield* Deferred.make<void>();
+      const { onshape } = world;
+      onshape.interfere({
+        on: isListRead,
+        before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      onshape.interfere({
+        on: isDeleteBranch,
+        after: Deferred.succeed(deleted, undefined).pipe(Effect.asVoid),
+      });
+      world.changeVariable();
+      yield* world.built();
+      const preview = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      yield* world.sendAll;
+      yield* Fiber.interrupt(preview);
+      yield* world.restart;
+      assert.isUndefined((yield* world.read)?.agreed);
+      yield* Deferred.await(deleted).pipe(Effect.timeout("3 seconds"));
+      assert.isEmpty(onshape.branches());
+      assert.isFalse(onshape.calls.some(isMerge));
+    }),
+);
+
 // A click while the exact feature list is in flight must publish a stoppable Send
 // without writing twice. A branch edit in the meantime must still stop the merge.
-for (const during of ["unchanged", "branch changed", "stopped"] as const) {
+for (const during of ["unchanged", "branch changed"] as const) {
   bigScenario(`Preview: Send joins a pending list, ${during}`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
@@ -16453,7 +16574,6 @@ for (const during of ["unchanged", "branch changed", "stopped"] as const) {
       const sent = yield* world.sendAll.pipe(Effect.timeout("2 seconds"));
       const branch = onshape.branches()[0]!;
       assert.strictEqual((yield* world.read)?.batchId, sent.batchId);
-      if (during === "stopped") yield* world.stopSend;
       if (during === "branch changed") onshape.editElsewhere(branch.id);
       yield* Deferred.succeed(release, undefined);
       const shown = yield* Fiber.join(result);
@@ -16467,7 +16587,7 @@ for (const during of ["unchanged", "branch changed", "stopped"] as const) {
         assert.strictEqual(state._tag, "failed");
         assert.isDefined(onshape.workspace(branch.id));
       } else {
-        assert.strictEqual(state._tag, during === "stopped" ? "ready-to-merge" : "merged");
+        assert.strictEqual(state._tag, "merged");
         assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), 1);
       }
     }),
