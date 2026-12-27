@@ -332,6 +332,74 @@ describe("leaving out what can't be built", () => {
   });
 });
 
+/**
+ * After an earlier edit, rebuilding everything loses the independent parts. Keeping them by id or
+ * by feature text alone misses a moved sketch, a different tool or depth, or a new pattern spacing.
+ * Reusing a whole old state also brings back the first part's old shape or loses pick history.
+ */
+describe("independent solids after an edit", () => {
+  const studioParts = (height: string, radius = 2, spacing = "100 mm") => [
+    variable("height", height),
+    sketchOn("Pin_1", TOP, [circle("pin", [-30, 0], 5)]),
+    extrude("Pin_2", "Pin_1", "NEW", "#height"),
+    outline,
+    extrude("Plate_2", "Plate_1", "NEW", "10 mm"),
+    sketchOn("Tool_1", TOP, [circle("tool", [10, 10], radius)]),
+    extrude("Tool_2", "Tool_1", "NEW", "20 mm"),
+    feature("Cut", "booleanBodies", [
+      choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+      written("tools", 'qCreatedBy(makeId("Tool_2"), EntityType.BODY)'),
+      written("targets", 'qCreatedBy(makeId("Plate_2"), EntityType.BODY)'),
+      flag("keepTools", false),
+    ]),
+    feature("Round", "fillet", [
+      written("entities", 'qNonCapEntity(makeId("Plate_2"), EntityType.EDGE)'),
+      amount("radius", "1 mm"),
+    ]),
+    feature("Copies", "linearPattern", [
+      choice("patternType", "PatternType", "PART"),
+      choice("operationType", "NewBodyOperationType", "NEW"),
+      written("entities", 'qCreatedBy(makeId("Plate_2"), EntityType.BODY)'),
+      written("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+      amount("distance", spacing),
+      { ...amount("instanceCount", "2"), isInteger: true },
+      flag("oppositeDirection", false),
+      flag("isCentered", false),
+      flag("hasSecondDir", false),
+    ]),
+  ];
+
+  it("keeps only operations with the same resolved inputs, including after meshing", () => {
+    const studio = runtime.partStudio();
+    const build = (...args: Parameters<typeof studioParts>) => {
+      const features = studioParts(...args);
+      const result = rebuild(studio, features);
+      expect(result.complete).toBe(true);
+      const fresh = runtime.partStudio().rebuild({ features });
+      const state = result.geometry!;
+      expect([...state.origins]).toEqual([...fresh.geometry!.origins]);
+      expect([...state.lineage]).toEqual([...fresh.geometry!.lineage]);
+      expect([...state.continued]).toEqual([...fresh.geometry!.continued]);
+      expect(tessellate(oc!, state)).toEqual(tessellate(oc!, fresh.geometry!));
+      return [...state.entities.values()].filter(
+        (entity) => entity.type === "BODY" && entity.bodyType === "SOLID",
+      );
+    };
+    const [pin, block, copy] = build("5 mm");
+    const taller = build("8 mm");
+    expect(taller).toHaveLength(3);
+    expect(taller[0] === pin).toBe(false);
+    expect(taller[1] === block).toBe(true);
+    expect(taller[2] === copy).toBe(true);
+    const moved = build("9 mm", 2, "90 mm");
+    expect(moved[1] === block).toBe(true);
+    expect(moved[2] === copy).toBe(false);
+    const bored = build("11 mm", 3, "90 mm");
+    expect(bored[1] === block).toBe(false);
+    expect(bored[2] === moved[2]).toBe(false);
+  });
+});
+
 describe("rebuilding a Part Studio", () => {
   it("runs again from a changed size on, and nothing for a rename", () => {
     const studio = runtime.partStudio();
