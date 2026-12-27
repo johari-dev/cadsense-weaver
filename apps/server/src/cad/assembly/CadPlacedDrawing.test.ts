@@ -735,6 +735,28 @@ live("mate targets distinguish an outer shaft wall from a bore of the same diame
   }),
 );
 
+live("mate targets never use a previous draft when no panel follows the drawing", (world) =>
+  Effect.gen(function* () {
+    yield* world.drawAsUser(threadId, bracket);
+    const placedId = yield* world.place("Brace", brace);
+    const drawing = yield* world.start;
+    yield* drawing.draw({ threadId });
+    yield* world.robotWhen(has(placedId));
+    const query = drawing.mateTargets({ threadId, id: placedId });
+    const before = yield* query;
+    expect(before?.targets.length).toBeGreaterThan(0);
+    yield* world.editAsUser(threadId, [thickness("20 mm")]);
+    const after = yield* query;
+    expect(after?.targets.length).toBeGreaterThan(0);
+    expect(after?.targets).not.toEqual(before?.targets);
+    yield* world.editAsUser(
+      threadId,
+      bracket.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
+    );
+    expect(yield* query).toBeNull();
+  }),
+);
+
 live("T5 T6 never says where a piece is from two versions of the robot", (world) =>
   Effect.gen(function* () {
     const drawing = yield* world.start;

@@ -258,12 +258,15 @@ const connect = Effect.fn("connect")(function* (
                   id === "arm p1"
                     ? {
                         name: "Arm plate <1>",
+                        hasEdges: true,
                         targets: [
                           { kind: "hole", index: 5, radius: 0.004, at: [0, 0, 0.2], z: [0, 0, 1] },
                           { kind: "flat", index: 2, area: 0.001, at: [0, 0, 0.2], z: [0, 0, 1] },
                         ],
                       }
-                    : null,
+                    : id === "nut"
+                      ? { name: "Nut", targets: [], hasEdges: false }
+                      : null,
                 ),
               whereabouts: ({ ids }) =>
                 Effect.succeed(
@@ -1385,6 +1388,9 @@ live("find mate targets on exactly one copy, including its working mate frames",
     expect(lines[0]).toContain("0, 310, 455 mm");
     expect(lines[2]).toContain("8 mm hole");
     expect(lines[3]).toContain("1000 mm² flat face");
+    expect(
+      (yield* mates({ only: "targets", of: ["nut"] })).structuredContent.notes.join(" "),
+    ).toContain("holes and shafts may be missing");
     expect((yield* mates({ only: "targets", of: ["Arm plate"] })).structuredContent.lines).toEqual(
       [],
     );
