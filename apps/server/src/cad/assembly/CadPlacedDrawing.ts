@@ -582,9 +582,8 @@ const make = Effect.gen(function* () {
           const box = boxAt(transform, nextModel.meshes[mesh]!.bounds);
           // A new tessellation can move a curved edge slightly without any edit.
           if (
-            [...box.min, ...box.max].some(
-              (v, i) => Math.abs(v - [...old.min, ...old.max][i]!) > 0.0005,
-            )
+            box.min.some((v, i) => Math.abs(v - old.min[i]!) > 0.0005) ||
+            box.max.some((v, i) => Math.abs(v - old.max[i]!) > 0.0005)
           )
             changed.add(partId);
         }
@@ -596,7 +595,10 @@ const make = Effect.gen(function* () {
           if (syncedPartId) partIds.set(syncedPartId, partId);
       } else {
         if (!sameOutlines(draft.baseFeatures, draft.workingFeatures)) return "unmatched" as const;
-        const synced = yield* models.read({ threadId, source: { _tag: "synced", base: tab } });
+        const synced = yield* models
+          .read({ threadId, source: { _tag: "synced", base: tab } })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (!synced) return "unmatched" as const;
         const bodies = draftBodies(
           nextModel,
           draft.workingFeatures.map((f) => f.featureId),
