@@ -11,6 +11,7 @@ import { ask } from "../cad-panel/app.ts";
 interface Input {
   readonly page: Page;
   readonly link: string;
+  readonly recordedFrame: () => Promise<void>;
   readonly restart: () => Promise<Page>;
   readonly prompt: string;
   readonly question: string;
@@ -267,8 +268,21 @@ export async function playRobot(input: Input) {
       if (first) await editAndUndo();
       if (read().value !== was || read().merges !== turn - 1)
         throw new Error("Main changed before Send");
+      await input.recordedFrame();
       trace(name("Send"), { part });
       await send.click();
+      // Until the panel acknowledges Send, typing can cancel the pending field save.
+      await wait(
+        "Send to start",
+        () => {
+          if (/nothing was sent/i.test(last)) throw new Error(last);
+          return /Checking in Onshape|Merging into your main workspace|Checking your main workspace/.test(
+            last,
+          );
+        },
+        30,
+      );
+      trace(name("sending"));
       if (first) {
         await composer.focus();
         await page.keyboard.type(input.question);

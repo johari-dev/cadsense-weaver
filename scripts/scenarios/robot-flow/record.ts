@@ -30,6 +30,8 @@ export async function record(out: string) {
       "libx264",
       "-preset",
       "ultrafast",
+      "-tune",
+      "zerolatency",
       "-threads",
       "2",
       "-crf",
@@ -43,21 +45,38 @@ export async function record(out: string) {
     ],
     { stdio: ["pipe", "pipe", "inherit"] },
   );
-  const first = Promise.withResolvers<number>();
+  let next = Promise.withResolvers<number>();
   const ended = new Promise<void>((resolve, reject) => {
     processVideo.once("error", reject);
     processVideo.once("exit", (code) =>
       code === 0 ? resolve() : reject(new Error(`ffmpeg exited with ${code}`)),
     );
   });
-  void ended.then(() => first.reject(new Error("No recording")), first.reject);
+  const recordedFrame = async () => {
+    const deadline = setTimeout(() => next.reject(new Error("No frames from Xvfb")), 15_000);
+    try {
+      return await Promise.race([
+        next.promise,
+        ended.then(() => {
+          throw new Error("Recording ended");
+        }),
+      ]);
+    } finally {
+      clearTimeout(deadline);
+    }
+  };
   processVideo.stdout.on("data", (data: Buffer) => {
-    if (/frame=\s*[1-9]/.test(data.toString())) first.resolve(Date.now());
+    if (!/frame=\s*[1-9]/.test(data.toString())) return;
+    next.resolve(Date.now());
+    next = Promise.withResolvers<number>();
   });
-  const deadline = setTimeout(() => first.reject(new Error("No frames from Xvfb")), 15_000);
+
   try {
     return {
-      startedAt: await first.promise,
+      startedAt: await recordedFrame(),
+      recordedFrame: async () => {
+        await recordedFrame();
+      },
       stop: async () => {
         processVideo.stdin.end("q\n");
         await ended;
@@ -66,7 +85,5 @@ export async function record(out: string) {
   } catch (error) {
     processVideo.kill();
     throw error;
-  } finally {
-    clearTimeout(deadline);
   }
 }

@@ -114,6 +114,7 @@ try {
     try {
       problems = await playRobot({
         page,
+        recordedFrame: video.recordedFrame,
         restart: async () => {
           await app.quit();
           app = await open();
