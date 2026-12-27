@@ -657,7 +657,18 @@ function OpenedRobot(props: {
           waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}
           onOpen={(url, name) => {
             setOpenedClick(click);
-            void opening.open(url, name);
+            // An explicit open can beat the delayed pick. Both must keep the same drafts.
+            if (canLoad && isInRobotDocument && copy && newParts.placing) {
+              const { on, revision } = newParts.placing;
+              void actions
+                .openPart(url, false, undefined, {
+                  draft: copy.draftRevision,
+                  placing: { on, revision },
+                })
+                .then((result) => {
+                  if (result._tag === "Success") onShowPart();
+                });
+            } else void opening.open(url, name);
           }}
           onShowPart={onShowPart}
           onPoint={setPointed}
