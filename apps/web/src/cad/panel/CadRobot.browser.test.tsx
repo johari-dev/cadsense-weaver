@@ -1616,6 +1616,17 @@ it("shows only the selected part's first six reads from sixty sizes and counts i
   await expect.element(button(/^All sizes/)).toBeVisible();
   expect(names()).toEqual(["#pitch55 Value"]);
   await shot("assembly-sixty-unknown");
+  await act(() =>
+    app.cad.set({
+      draft: { ...draft, variableChanges: [{ elementId, name: "pitch55", expression: formula }] },
+    }),
+  );
+  await expect.element(sizesCard.getByLabelText("#pitch55 Value")).toHaveValue(formula);
+  const previous = sizesCard.element().querySelector("s")!;
+  expect(previous.textContent).toContain("10 mm");
+  expect(previous.scrollWidth).toBe(previous.clientWidth);
+  fits();
+  await shot("assembly-sixty-replaced");
 });
 
 it("E1 E4 E7 E11 a click on a part brings its sizes, to change beside the assembly", async () => {

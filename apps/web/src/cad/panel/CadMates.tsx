@@ -253,7 +253,7 @@ export function PartMates(props: {
       </button>
       {expanded ? (
         <ul className="flex max-h-36 min-w-0 flex-col items-start overflow-y-auto overscroll-contain">
-          {first._tag !== "joint" || !first.isSure ? (
+          {lines.length === 1 || first._tag !== "joint" || !first.isSure ? (
             <li className="text-muted-foreground wrap-anywhere">{detail}</li>
           ) : null}
           {lines.slice(1).map((line) => {
