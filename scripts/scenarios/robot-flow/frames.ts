@@ -26,6 +26,8 @@ interface Event {
   event: string;
   ms: number;
   bounds?: [number, number, number, number];
+  workspaceMs?: number;
+  budgetMs?: number;
 }
 
 /** Detect a blank compositor frame even when the worker still reports a good model.
@@ -38,6 +40,16 @@ export async function checkFrames(out: string, quickReturn: boolean) {
     .split("\n")
     .map((line) => JSON.parse(line) as Event);
   const time = (event: string) => events.find((e) => e.event === event)!.ms;
+  // Give the compositor and recording three seconds beyond the worker deadline.
+  // Both clocks start at the first workspace request, even when Send opens another.
+  const pixelBudget = (event: string) => {
+    const picture = events.find((e) => e.event === event);
+    if (picture?.workspaceMs === undefined || picture.budgetMs === undefined)
+      throw new Error(`Missing timing for ${event}`);
+    return { workspaceMs: picture.workspaceMs, budgetMs: picture.budgetMs + 3000 };
+  };
+  const raise = pixelBudget("picture");
+  const restore = pixelBudget("return-picture");
   const centers = new Set<number>();
   const at = (event: string) => {
     const [x, y, w, h] =
@@ -50,7 +62,8 @@ export async function checkFrames(out: string, quickReturn: boolean) {
   };
   const before = at("finished");
   const initial = at("base");
-  const after = at("exact");
+  const tall = quickReturn ? "refreshed" : "exact";
+  const after = at(tall);
   for (const { bounds } of events) {
     if (!bounds?.length) continue;
     const [x, y, w, h] = bounds;
@@ -59,7 +72,12 @@ export async function checkFrames(out: string, quickReturn: boolean) {
   const first = NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, "base.png")));
   // After fitting the taller model, the view stays there for the second edit.
   const base = NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, "finished.png")));
-  const raised = NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, "exact.png")));
+  const raised = NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, tall + ".png")));
+  // A picked plate is blue. Exclude it and the inspector text from the extension mask.
+  const picked = quickReturn
+    ? NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, "return-refreshed.png")))
+    : base;
+  const pickedAt = quickReturn ? at("return-refreshed") : before;
   const original: number[] = [];
   const fixed: number[] = [];
   const extra: number[] = [];
@@ -69,7 +87,7 @@ export async function checkFrames(out: string, quickReturn: boolean) {
       if (first[initial + i]! > 90 && raised[after + i]! < 40) original.push(i);
       if (raised[after + i]! < 90) continue;
       if (base[before + i]! > 90) fixed.push(i);
-      if (base[before + i]! < 40 && y < 0) extra.push(i);
+      if (base[before + i]! < 40 && picked[pickedAt + i]! < 40 && y < 0) extra.push(i);
     }
   if (fixed.length < 100 || extra.length < 20)
     throw new Error("The edit was not clearly visible in the recording references");
@@ -86,11 +104,11 @@ export async function checkFrames(out: string, quickReturn: boolean) {
     at("reopened"),
   );
   const start = time("Enter"),
-    sent = time("Send"),
+    sent = time(quickReturn ? "refreshed" : "Send"),
     manual = time("return-Enter"),
     // A quick Send starts while the raised lift is still on screen.
     returned = time(quickReturn ? "return-refreshed" : "return-Send"),
-    end = time("return-refreshed");
+    end = time(quickReturn ? "finished" : "return-refreshed");
   const child = NodeChildProcess.spawn("ffmpeg", decode(NodePath.join(out, "window.mp4")), {
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -103,6 +121,7 @@ export async function checkFrames(out: string, quickReturn: boolean) {
   const trace: string[] = [];
   let previous = "";
   let failure = "";
+  const late: string[] = [];
   let seenRaised = false;
   let seenReturn = false;
   for await (const chunk of child.stdout) {
@@ -121,12 +140,23 @@ export async function checkFrames(out: string, quickReturn: boolean) {
       const initialMatch =
         !seenRaised && original.length > 50 && score(frame, original, initial) > 0.7;
       const state = initialMatch ? "original" : best.state;
+      let timing;
+      if (ms < manual && state === "raised" && !seenRaised) {
+        seenRaised = true;
+        timing = raise;
+      }
+      if (ms >= manual && state === "original" && !seenReturn) {
+        seenReturn = true;
+        timing = restore;
+      }
       if (state !== previous) {
-        trace.push(JSON.stringify({ ms, ...best, state }));
+        if (timing && ms > timing.workspaceMs + timing.budgetMs)
+          late.push(
+            `First ${state} frame took ${ms - timing.workspaceMs} ms after the workspace request (limit ${timing.budgetMs} ms)`,
+          );
+        trace.push(JSON.stringify({ ms, ...best, state, ...timing }));
         previous = state;
       }
-      if (ms < manual && state === "raised") seenRaised = true;
-      if (ms >= manual && state === "original") seenReturn = true;
       if (
         state === "missing" ||
         ((seenRaised || ms >= sent) && ms < manual && state !== "raised") ||
@@ -140,7 +170,7 @@ export async function checkFrames(out: string, quickReturn: boolean) {
   NodeFS.writeFileSync(NodePath.join(out, "frames.jsonl"), trace.join("\n") + "\n");
   if (code !== 0 || (frames * 1000) / 12 < end)
     throw new Error("The recording ended before the last refresh");
-  if (failure) throw new Error(failure);
+  if (failure || late.length) throw new Error([failure, ...late].filter(Boolean).join(", "));
   if (!seenRaised || !seenReturn || reopened.state !== "original" || reopened.chassis < 0.8)
     throw new Error("The recording or reopened picture did not show the expected robot");
 }
