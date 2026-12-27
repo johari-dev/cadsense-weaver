@@ -5678,7 +5678,7 @@ it("starts the countdown when the exact shape estimate arrives after a local reb
     rebuild: { rebuilding: null, result: null },
   });
   await expect.element(robotSource).toBeVisible();
-  // Advancing the socket's timeouts too can disconnect the shared session for later tests.
+  // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- Advance the countdown while the shared socket keeps its real timeouts.
   using _timers = fakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   await act(() =>
     app.cad.set({ draft: partOf("4", 302), rebuild: { rebuilding: 302, result: null } }),
