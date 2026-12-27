@@ -315,14 +315,19 @@ const startWorld = Effect.fn("startWorld")(function* (
         Effect.tap(() => (isDead() ? Deferred.succeed(died, undefined) : Effect.void)),
       );
     });
+  let beforeSave = (_to: string): Effect.Effect<void> => Effect.void;
   const layerDyingFileSystem = Layer.effect(
     FileSystem.FileSystem,
     Effect.map(FileSystem.FileSystem, (fs) => ({
       ...fs,
       rename: (from: string, to: string) =>
-        to === file
-          ? counted(fs.rename(from, to), fs.rename(`${from}-the-disk-is-full`, to))
-          : fs.rename(from, to),
+        beforeSave(to).pipe(
+          Effect.andThen(
+            to === file
+              ? counted(fs.rename(from, to), fs.rename(`${from}-the-disk-is-full`, to))
+              : fs.rename(from, to),
+          ),
+        ),
       writeFileString: (path, data, options) =>
         path === records
           ? counted(
@@ -1359,6 +1364,13 @@ const startWorld = Effect.fn("startWorld")(function* (
           Effect.as(heard),
         );
     }),
+    holdSave: (preview: boolean, wait: Effect.Effect<void>) => {
+      beforeSave = (to) => {
+        if (preview ? !to.includes("cad-previews") : to !== file) return Effect.void;
+        beforeSave = () => Effect.void;
+        return wait;
+      };
+    },
     failSavesAfter: Effect.fn("failSavesAfter")(function* (count: number) {
       saveFailed = yield* Deferred.make<void>();
       goodSavesLeft = count;
@@ -16433,6 +16445,48 @@ bigScenario("Preview: Send starts before the local worker finishes", (world) =>
     assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
   }),
 );
+
+for (const first of ["preview", "send"] as const) {
+  bigScenario(`Preview: one branch when the first ${first} save is slow`, (world) =>
+    Effect.gen(function* () {
+      const saving = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const creating = yield* Deferred.make<void>();
+      world.holdSave(
+        first === "preview",
+        Deferred.succeed(saving, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      );
+      world.onshape.interfere({
+        on: isCreateBranch,
+        before: Deferred.succeed(creating, undefined).pipe(Effect.asVoid),
+      });
+      world.changeVariable();
+      yield* world.built();
+      const start = Effect.forkScoped(previewed(world));
+      const preview = first === "preview" ? yield* start : null;
+      const send = first === "send" ? yield* Effect.forkScoped(world.sendAll) : null;
+      const settle = Effect.gen(function* () {
+        yield* Deferred.await(saving).pipe(Effect.timeout("4 seconds"));
+        if (preview) {
+          yield* world.sendAll.pipe(Effect.timeout("2 seconds"));
+          return preview;
+        }
+        const listener = yield* start;
+        // A preview starts after a 650 ms pause. Give it time to try while
+        // the first Send has not yet published the state on disk.
+        yield* Deferred.await(creating).pipe(Effect.timeoutOption("1500 millis"));
+        return listener;
+      });
+      const listener = yield* settle.pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+      if (send) yield* Fiber.join(send);
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      yield* Fiber.interrupt(listener);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(world.onshape.calls.filter(isTableWrite), 1);
+      assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+    }),
+  );
+}
 
 // Hold the real preview across the click. A later local edit cannot change either
 // the branch we take or the values a fresh Send writes if the preview breaks.

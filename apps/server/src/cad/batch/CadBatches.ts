@@ -4977,33 +4977,42 @@ const make = Effect.gen(function* () {
         yield* retirePreview(old).pipe(Effect.catch(() => movePreview(old, "pending")));
       if ((yield* mirror.readDraft({ threadId })).revision !== current.revision) return null;
     }
-    // A Send can start while cleanup waits for Onshape. Use what it knows now.
-    const sent = yield* SubscriptionRef.get(yield* open(threadId));
-    if (
-      sent &&
-      isFrom(sent, current.manifest.source) &&
-      sent.batch.plan.draftRevision === current.revision &&
-      sent.batch.state._tag !== "discarded"
-    )
-      return { sent: sent.batch.batchId };
-    const next = withState(
-      {
-        ...withEarlierTabs(replacement ?? part, sent),
-        previewThread: threadId,
-      },
-      { _tag: "applying", appliedOperations: 0 },
-    );
-    const job = jobFor(
+    // Send publishes under actions. Make the last look and registration one
+    // decision with it, then release actions before saving or going to Onshape.
+    const drawing = yield* actions.withLock(
       threadId,
-      yield* SubscriptionRef.make<SavedBatch | null>(null),
-      next,
-      previewFile(documentId),
+      Effect.gen(function* () {
+        const sent = yield* SubscriptionRef.get(yield* open(threadId));
+        if (
+          sent &&
+          isFrom(sent, part.batch.plan.source) &&
+          sent.batch.plan.draftRevision === current.revision &&
+          sent.batch.state._tag !== "discarded"
+        )
+          return { sent: sent.batch.batchId };
+        const next = withState(
+          {
+            ...withEarlierTabs(replacement ?? part, sent),
+            previewThread: threadId,
+          },
+          { _tag: "applying", appliedOperations: 0 },
+        );
+        const job = jobFor(
+          threadId,
+          yield* SubscriptionRef.make<SavedBatch | null>(null),
+          next,
+          previewFile(documentId),
+        );
+        const active: Drawing = { job, finished: yield* Deferred.make<void>() };
+        drawingNow.set(documentId, active);
+        return active;
+      }),
     );
-    yield* job.set(next);
-    const start = yield* Clock.currentTimeMillis;
-    const drawing: Drawing = { job, finished: yield* Deferred.make<void>() };
-    drawingNow.set(documentId, drawing);
+    if ("sent" in drawing) return drawing;
+    const { job } = drawing;
     return yield* Effect.gen(function* () {
+      yield* job.set(job.saved);
+      const start = yield* Clock.currentTimeMillis;
       yield* settle(job, applyBatch(job, 0));
       const end = yield* Clock.currentTimeMillis;
       lastUse.set(documentId, end);
