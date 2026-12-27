@@ -40,6 +40,7 @@ import {
   faceOutline,
   featureBounds,
   findEntities,
+  boxCorners,
   partCorners,
   partCrossings,
   pickModel,
@@ -559,6 +560,13 @@ function answer(message: CadViewerCall) {
         onCanvas && rows?.length
           ? findSpots(onCanvas.model.geometry, onCanvas, onCanvas.size, rows)
           : [];
+      return post({ type: "answer", call, output });
+    }
+    case "cornersOfPart": {
+      const geometry = shown?.model.geometry;
+      const index =
+        geometry?.header.parts.findIndex(({ partId }) => partId === message.input.partId) ?? -1;
+      const output = geometry && index >= 0 ? [...boxCorners(geometry, index, 0)] : [];
       return post({ type: "answer", call, output });
     }
     case "boundsOf": {

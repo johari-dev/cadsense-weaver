@@ -250,7 +250,10 @@ export function CadModelView<Source extends CadShownSource, Facts>(
 
   return (
     <div className="relative size-full">
-      <div ref={host} className="absolute inset-0 overflow-hidden" />
+      <div
+        ref={host}
+        className="absolute inset-0 overflow-hidden [translate:var(--cad-slide,0px)] motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out"
+      />
       {props.children(
         state.phase,
         state.phase === "live" ? state.viewer : null,

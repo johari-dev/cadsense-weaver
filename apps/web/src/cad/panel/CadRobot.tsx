@@ -17,15 +17,10 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Button } from "../../components/ui/button";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
-import {
-  BesideModel,
-  CadModelArea,
-  CadToolRail,
-  HeaderButton,
-  InModelHeader,
-} from "../CadToolRail";
+import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
 import { IconButton } from "../edit/CadFeatureCard";
 import { stopLink } from "../chatLinks";
 import { usePanelKeys } from "../panelKeys";
@@ -301,17 +296,22 @@ function OpenedRobot(props: {
     setPickedBoughtId(id);
   });
   const root = useRef<HTMLDivElement>(null);
+  const inspector = useRef<HTMLDivElement>(null);
+  const tellNotes = useStableCallback((notes: HTMLDivElement | null) => {
+    if (!notes) return;
+    return observeResize(notes, () =>
+      root.current?.style.setProperty("--cad-notes", `${notes.offsetHeight}px`),
+    );
+  });
   const pickPlaced = useStableCallback((id: string, of: string) => {
     if (hasPicked || pickedBoughtId !== of) return;
     setPickedBoughtId(null);
     setSelected([id]);
     // Keep an unfinished link or search available.
     if (
-      !root.current
-        ?.closest("[data-cad-frame]")
-        ?.parentElement?.querySelector(
-          "[data-parts-list][data-cad-in-use], [data-parts-list] [data-cad-in-use]",
-        )
+      !inspector.current?.querySelector(
+        "[data-parts-list][data-cad-in-use], [data-parts-list] [data-cad-in-use]",
+      )
     )
       setListOpen(false);
   });
@@ -490,6 +490,49 @@ function OpenedRobot(props: {
     return true;
   });
   const picked = isListOpen ? null : pickedPart(assembly, lit);
+  const single = picked?.ids.length === 1 ? picked.ids[0] : undefined;
+  // Slide only the drawing and its projected marks. Neither the camera nor its fitting area changes.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the floating card against the viewer's drawing
+  useEffect(() => {
+    const card = inspector.current;
+    const frame = root.current?.parentElement;
+    if (!card || !frame || !viewer || !single) return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    void viewer.cornersOfPart(single).then(
+      (corners) => {
+        if (!active || !corners.length) return;
+        const uncover = () => {
+          const points = corners.flatMap((corner) => viewer.project(corner, single) ?? []);
+          const xs = points.map(({ x }) => x);
+          const ys = points.map(({ y }) => y);
+          const edge = card.offsetLeft;
+          const right = Math.max(...xs);
+          const left = Math.min(...xs);
+          const covered =
+            right > edge &&
+            left < edge + card.offsetWidth &&
+            Math.min(...ys) < card.offsetTop + card.offsetHeight &&
+            Math.max(...ys) > card.offsetTop;
+          // Never push the whole pick off the other side in a narrow window.
+          const shift = covered
+            ? Math.min(right - edge + 8, Math.max(0, (left + right - edge) / 2))
+            : 0;
+          frame.style.setProperty("--cad-slide", `${-Math.ceil(shift)}px`);
+        };
+        stop = observeResize([card, frame], uncover);
+        uncover();
+      },
+      () => {
+        /* A viewer that was closed has nothing to uncover. */
+      },
+    );
+    return () => {
+      active = false;
+      stop?.();
+      frame.style.removeProperty("--cad-slide");
+    };
+  }, [viewer, single]);
   const studio = picked && studioOf(assembly, picked.piece);
   const isPickedOpen = isOpenHere(copy, studio);
   /** Something of the open part would be lost or left behind if another one took its place. */
@@ -566,6 +609,9 @@ function OpenedRobot(props: {
       return true;
     },
   });
+  const isPlaced = useEffectEvent((id: string) =>
+    newParts.parts.some(({ placedId }) => placedId === id),
+  );
   const showLit = useEffectEvent(() => viewer?.select(highlighted));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React, and forgets what is lit up with every new file of the robot
   useEffect(() => {
@@ -580,7 +626,8 @@ function OpenedRobot(props: {
       if (takeHold(pick === null ? [] : [pick.partId], "model")) return showLit();
       setClicks((count) => count + 1);
       setPickedBoughtId(null);
-      setListOpen(false);
+      // A placed part has its controls in the list. Keep the open purchase form with it.
+      if (!pick || !isPlaced(pick.partId)) setListOpen(false);
       setSelected(pick === null ? [] : [pick.partId]);
       setClicked(pick && { ids: [pick.partId] });
     });
@@ -772,16 +819,23 @@ function OpenedRobot(props: {
       className="pointer-events-none absolute inset-0"
     >
       {opening.question}
-      {drive && driveOpen && !paused && !cutting && !measuring ? (
-        <div ref={setDriveLayer} className="absolute inset-0 overflow-hidden" aria-hidden />
-      ) : null}
-      {cutting ? (
-        <CadSection viewer={viewer} unit="mm" bar={sectionBar} onClose={() => setCutting(false)} />
-      ) : null}
-      {measuring && viewer !== null ? <CadMeasure viewer={viewer} unit="mm" /> : null}
-      {move !== null && viewer !== null && !measuring ? (
-        <MoveArrows key={move.id} viewer={viewer} move={move} />
-      ) : null}
+      <div className="absolute inset-0 [translate:var(--cad-slide,0px)] motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out">
+        {drive && driveOpen && !paused && !cutting && !measuring ? (
+          <div ref={setDriveLayer} className="absolute inset-0 overflow-hidden" aria-hidden />
+        ) : null}
+        {cutting ? (
+          <CadSection
+            viewer={viewer}
+            unit="mm"
+            bar={sectionBar}
+            onClose={() => setCutting(false)}
+          />
+        ) : null}
+        {measuring && viewer !== null ? <CadMeasure viewer={viewer} unit="mm" /> : null}
+        {move !== null && viewer !== null && !measuring ? (
+          <MoveArrows key={move.id} viewer={viewer} move={move} />
+        ) : null}
+      </div>
       {isPickedOpen && copy !== null && studio !== null ? (
         <PartSizes
           threadRef={props.threadRef}
@@ -795,7 +849,11 @@ function OpenedRobot(props: {
           wordsPlace={wordsPlace}
         />
       ) : null}
-      <BesideModel>
+      <div
+        ref={inspector}
+        data-assembly-panel
+        className="pointer-events-auto absolute right-2.5 top-2.5 z-20 flex max-h-[calc(100%-1.25rem-var(--cad-notes,0px))] w-64 max-w-[calc(100%-var(--cad-rail)-1.25rem)] flex-col overflow-y-auto overscroll-contain rounded-xl border bg-card/95 shadow-xl has-[>[data-robot-send]:only-child:empty]:hidden"
+      >
         {isListOpen ? (
           <CadPartsList
             assembly={assembly}
@@ -939,7 +997,7 @@ function OpenedRobot(props: {
         )}
         <div
           data-robot-send
-          className="shrink-0 border-t first:border-t-0 empty:hidden [&>*]:rounded-none [&>*]:border-0 [&>*]:shadow-none"
+          className="@container shrink-0 border-t first:border-t-0 empty:hidden [&>*]:rounded-none [&>*]:border-0 [&>*]:shadow-none"
         >
           <RobotSend
             threadRef={props.threadRef}
@@ -957,8 +1015,11 @@ function OpenedRobot(props: {
             showsChanges={marked.length > 0 && marked.length === changed.length}
           />
         </div>
-      </BesideModel>
-      <div className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
+      </div>
+      <div
+        ref={tellNotes}
+        className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto"
+      >
         {notes}
       </div>
       {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (

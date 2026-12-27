@@ -539,6 +539,10 @@ it("highlights and measures the faces a feature made", async () => {
     expect(min[axis]).toBeCloseTo(-0.005, 7);
     expect(max[axis]).toBeCloseTo(0.005, 7);
   }
+  const corners = await viewer.cornersOfPart("beside");
+  expect(corners).toHaveLength(8);
+  expect(Math.max(...corners.map(([x]) => x))).toBeCloseTo(0.035, 7);
+  expect(await viewer.cornersOfPart("missing")).toEqual([]);
   const other = (await viewer.boundsOf("other"))!;
   expect([other.min[0], other.max[0]].map((v) => v.toFixed(4))).toEqual(["0.0250", "0.0350"]);
   // Only the front, so the box has no depth.

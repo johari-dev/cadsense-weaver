@@ -287,6 +287,8 @@ export interface CadViewer {
    * Curved faces are as wide as their triangles.
    */
   boundsOf(featureId: string): Promise<CadFeatureBounds | null>;
+  /** The placed box before explosion, for projection with this part's id. Empty when absent. */
+  cornersOfPart(partId: string): Promise<ReadonlyArray<Vec3>>;
   /**
    * Where lines go through the surface of one part of the assembled model, for each line in order and
    * only ahead of where it starts. `toward` has length one. Curved walls are as exact as their triangles.

@@ -4587,7 +4587,6 @@
       }
     ]
   ],
-  "b705a1e6ead13b86": "Seine Position wird in Onshape festgelegt.",
   "259b96d6c84311ec": "Maße werden gelesen",
   "73a482f2b8d7ae8f": "An seiner Stelle wurde ein anderes Teil geöffnet. Klicke dieses noch einmal an, um es zu ändern.",
   "e69b47eace7b5e2a": "Teil öffnen, um an seinen Flächen zu arbeiten",
@@ -4958,10 +4957,6 @@
   "47637e848227c93c": "Keine Verknüpfung oder Gruppe in Onshape nennt dieses Teil, und es ist nicht fixiert.",
   "79b4c8cad22af6db": "Keine wirksame Verknüpfung",
   "5859f2ba6dd2cbf2": "Seine Verknüpfungen sind ausgeschaltet, fehlerhaft oder warten auf ein Teil, das ausgeschaltet ist oder fehlt.",
-  "3b0dfbefe4c99c4c": "Nicht bekannt, was es hält",
-  "ec296042aeca9332": "Onshape hat nicht genug über die Verknüpfungen dieses Teils gesagt.",
-  "bd963b347cc27522": "Verknüpfungen nicht gelesen",
-  "a5036efd76235934": "Synchronisiere, um es zu versuchen.",
   "c23796899ea82722": ["Außerdem ", ["names"], "."],
   "4d76c55c33a91e34": [["count"], " weitere"],
   "0c4f266240ac1156": ["Fehlerhaft: ", ["names"]],

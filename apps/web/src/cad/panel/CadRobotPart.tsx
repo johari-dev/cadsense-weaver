@@ -167,8 +167,6 @@ export function PickedPartCard(props: {
   const isOpenAlready = isOpenHere(copy, studio);
   const linked = gt`From another document, at a fixed version. It can only be changed there.`;
   const isOpening = actions.pending === "open-part";
-  /** What holds it is said below. */
-  const hasMates = count === 1 && assembly.mates !== undefined;
   return (
     <div
       className={cn(
@@ -188,17 +186,7 @@ export function PickedPartCard(props: {
           )}
           {note !== null ? (
             <p className="text-muted-foreground wrap-anywhere">{m(PIECE_NOTES[note])}</p>
-          ) : status === null || hasMates ? null : (
-            // Both take the same room, so that nothing moves away under the mouse.
-            <p className="grid text-muted-foreground *:col-start-1 *:row-start-1">
-              <span className={cn(loading.isReading && "invisible")}>
-                <T>Its place is set in Onshape.</T>
-              </span>
-              <span className={cn(!loading.isReading && "invisible")}>
-                <T>Reading its sizes</T>
-              </span>
-            </p>
-          )}
+          ) : null}
           {loading.failed !== null ? (
             <div className="flex flex-wrap items-center gap-2">
               <p role="alert" className="text-destructive-foreground wrap-anywhere">
@@ -260,26 +248,12 @@ export function PickedPartCard(props: {
         )}
       </div>
       {count === 1 ? (
-        <div className="flex flex-wrap items-end justify-between gap-x-3">
-          <PartMates
-            key={picked.ids[0]}
-            assembly={assembly}
-            piece={piece}
-            onPoint={props.onPoint}
-          />
-          {hasMates && note === null && studio !== null ? (
-            // Keeps its room, as above.
-            <p
-              role="status"
-              className={cn(
-                "shrink-0 text-muted-foreground",
-                !(status !== null && loading.isReading) && "invisible",
-              )}
-            >
-              <T>Reading its sizes</T>
-            </p>
-          ) : null}
-        </div>
+        <PartMates key={picked.ids[0]} assembly={assembly} piece={piece} onPoint={props.onPoint} />
+      ) : null}
+      {note === null && status !== null && loading.isReading ? (
+        <p role="status" className="text-muted-foreground">
+          <T>Reading its sizes</T>
+        </p>
       ) : null}
     </div>
   );

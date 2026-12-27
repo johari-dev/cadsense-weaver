@@ -2443,6 +2443,7 @@ const loadPracticeRobot = async (parts: Locator, loading: Locator) => {
 };
 
 chapter("The whole robot", async () => {
+  let original = { x: 0, width: 0 };
   const { robot } = onshape;
   const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
   const loading = () => panel().getByRole("progressbar", { name: "Loading parts" });
@@ -2463,6 +2464,7 @@ chapter("The whole robot", async () => {
     await seesLiveModel(page);
     check("No panel before picking a part", await parts().count(), 0);
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
+    original = canvas;
     const y = Math.round(canvas.y + canvas.height * 0.3);
     const edge = await pixels(page, {
       x: Math.round(canvas.x + canvas.width) - 12,
@@ -2485,12 +2487,20 @@ chapter("The whole robot", async () => {
     await button("Open Arm").click();
     await row("Arm plate <2>").click();
     await button("Open part").waitFor();
-    await button("Arm plate <2>. In Arm.").hover();
-    await running.page.getByRole("tooltip").getByText("Arm plate <2>. In Arm.").waitFor();
+    await button("Arm plate <2>. In Arm.").waitFor();
+    await running.page.mouse.move(300, 200);
+    await running.page.waitForTimeout(300);
+    const picked = (await panel().locator("canvas").first().boundingBox())!;
+    return [
+      check("Picking the right arm leaves the drawing at full scale", picked.width, original.width),
+    ];
   });
   await step("A click on the model finds the row", async (page) => {
     await button("Close").click();
-    await until("the full canvas", async () => !(await button("Back to Parts").count()));
+    await until(
+      "the original view",
+      async () => (await panel().locator("canvas").first().boundingBox())?.x === original.x,
+    );
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
     const lit = () => parts().getByRole("button", { pressed: true });
     await until("a part under the pointer", async () => {
@@ -2517,14 +2527,12 @@ chapter("The whole robot", async () => {
     await seesRobotSource();
     await seesLiveModel(page);
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
-    const inspector = (await panel().locator("[data-assembly-panel]").boundingBox())!;
+    await sizes().getByText("Bracket width").waitFor();
+    await page.mouse.move(300, 200);
+    await page.waitForTimeout(300);
     return [
       check("The sizes replace the parts list", await parts().count(), 0),
-      check(
-        "The model has its own space",
-        canvas.x + canvas.width <= inspector.x || canvas.y + canvas.height <= inspector.y,
-        true,
-      ),
+      check("The model stays at full scale", canvas.width, original.width),
     ];
   });
   await step("The bracket opens from the robot", async () => {

@@ -4564,7 +4564,6 @@
       }
     ]
   ],
-  "b705a1e6ead13b86": "Su posición se define en Onshape.",
   "259b96d6c84311ec": "Leyendo sus medidas",
   "73a482f2b8d7ae8f": "Se abrió otra pieza en su lugar. Haz clic en esta de nuevo para cambiarla.",
   "e69b47eace7b5e2a": "Abrir la pieza para trabajar en sus caras",
@@ -4926,10 +4925,6 @@
   "47637e848227c93c": "Ninguna relación de posición ni grupo de Onshape incluye esta pieza, y no está fija.",
   "79b4c8cad22af6db": "Sin relación de posición que funcione",
   "5859f2ba6dd2cbf2": "Sus relaciones de posición están desactivadas, rotas o esperan una pieza desactivada o que ya no está.",
-  "3b0dfbefe4c99c4c": "No se sabe qué la sujeta",
-  "ec296042aeca9332": "Onshape no dijo lo suficiente sobre las relaciones de posición de esta pieza.",
-  "bd963b347cc27522": "Relaciones de posición sin leer",
-  "a5036efd76235934": "Sincroniza para intentar leerlas.",
   "c23796899ea82722": ["También ", ["names"], "."],
   "4d76c55c33a91e34": [["count"], " más"],
   "0c4f266240ac1156": ["Rotas: ", ["names"]],

@@ -123,6 +123,7 @@ function usePartVariables(
   thread: ScopedThreadRef,
   draft: CadDraft | null,
   partId: string | undefined,
+  copy: OpenCopy,
 ) {
   const source = draft?.manifest?.source;
   const features = draft?.workingFeatures;
@@ -131,9 +132,18 @@ function usePartVariables(
     features: typeof features;
     used: PartVariables;
   }>();
-  const key = source && partId && JSON.stringify([thread, source, partId]);
+  const hasSizes =
+    draft &&
+    (draft.variableStudios.length ||
+      draft.variableTables.some((t) => t.variables.length) ||
+      features?.some((f) => f.featureType === "assignVariable"));
+  const key =
+    hasSizes &&
+    source &&
+    partId &&
+    JSON.stringify([thread, source, partId, copy.shapeStoredAt, copy.faceMakersKnown]);
   const read = useEffectEvent(async (signal: AbortSignal) => {
-    if (!key || !features || !source || !partId) return;
+    if (!source || !partId || !copy.faceMakersKnown) return [];
     const { elementId, microversionId } = source;
     const body = await cadPanelSlots
       .readEditBody(
@@ -144,17 +154,29 @@ function usePartVariables(
         signal,
       )
       .catch(() => null);
-    if (signal.aborted) return;
-    const used = await partVariables(features, body?.faceFeatureIds.flat() ?? []);
-    if (!signal.aborted) setUsage({ key, features, used });
+    return body?.faceFeatureIds.flat() ?? [];
   });
+  const [faces, setFaces] = useState<{ key: string; ids: Awaited<ReturnType<typeof read>> }>();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the saved model supplies the selected body's features
   useEffect(() => {
     if (!key) return;
     const controller = new AbortController();
-    void read(controller.signal);
+    void read(controller.signal).then((ids) => {
+      if (!controller.signal.aborted) setFaces({ key, ids });
+    });
     return () => controller.abort();
-  }, [key, features]);
+  }, [key]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- decoding references in the working features is asynchronous
+  useEffect(() => {
+    if (!key || faces?.key !== key || !features) return;
+    let active = true;
+    void partVariables(features, faces.ids).then((used) => {
+      if (active) setUsage({ key, features, used });
+    });
+    return () => {
+      active = false;
+    };
+  }, [key, features, faces]);
   return usage && usage.key === key && usage.features === features ? usage.used : undefined;
 }
 
@@ -181,6 +203,7 @@ export function PartSizes(props: {
     props.threadRef,
     draft?.manifest && isSamePart(draft.manifest.source, props.studio) ? draft : null,
     props.partId,
+    copy,
   );
   const history = useEnvironmentQueryData(cadEnvironment.history(target));
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {

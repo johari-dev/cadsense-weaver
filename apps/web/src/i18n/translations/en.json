@@ -4515,7 +4515,6 @@
       }
     ]
   ],
-  "b705a1e6ead13b86": "Its place is set in Onshape.",
   "259b96d6c84311ec": "Reading its sizes",
   "73a482f2b8d7ae8f": "Another part was opened in its place. Click this one again to change it.",
   "e69b47eace7b5e2a": "Open part, to work on its faces",
@@ -4886,10 +4885,6 @@
   "47637e848227c93c": "No mate or group in Onshape names this part, and it is not fixed.",
   "79b4c8cad22af6db": "No working mate",
   "5859f2ba6dd2cbf2": "Its mates are switched off, broken, or wait for a part that is switched off or gone.",
-  "3b0dfbefe4c99c4c": "Not known what holds it",
-  "ec296042aeca9332": "Onshape did not say enough about the mates of this part.",
-  "bd963b347cc27522": "Mates not read",
-  "a5036efd76235934": "Sync to try reading them.",
   "c23796899ea82722": ["Also ", ["names"], "."],
   "4d76c55c33a91e34": [["count"], " more"],
   "0c4f266240ac1156": ["Broken: ", ["names"]],

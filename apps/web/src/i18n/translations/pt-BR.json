@@ -4580,7 +4580,6 @@
       }
     ]
   ],
-  "b705a1e6ead13b86": "A posição dela é definida no Onshape.",
   "259b96d6c84311ec": "Lendo as medidas",
   "73a482f2b8d7ae8f": "Outra peça foi aberta no lugar dela. Clique nesta de novo para alterá-la.",
   "e69b47eace7b5e2a": "Abrir a peça para trabalhar nas faces",
@@ -4942,10 +4941,6 @@
   "47637e848227c93c": "Nenhum posicionamento ou grupo no Onshape inclui esta peça, e ela não está fixa.",
   "79b4c8cad22af6db": "Sem posicionamento que funcione",
   "5859f2ba6dd2cbf2": "Seus posicionamentos estão desligados, quebrados ou esperam uma peça desligada ou que não existe mais.",
-  "3b0dfbefe4c99c4c": "Não se sabe o que a prende",
-  "ec296042aeca9332": "O Onshape não disse o suficiente sobre os posicionamentos desta peça.",
-  "bd963b347cc27522": "Posicionamentos não lidos",
-  "a5036efd76235934": "Sincronize para tentar lê-los.",
   "c23796899ea82722": ["Também ", ["names"], "."],
   "4d76c55c33a91e34": ["Mais ", ["count"]],
   "0c4f266240ac1156": ["Quebrados: ", ["names"]],

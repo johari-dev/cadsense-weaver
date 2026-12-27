@@ -193,7 +193,7 @@ export function CadFeatureCard(props: CardProps) {
                 key={id}
                 label={title}
                 render={
-                  <Toggle value={id} aria-label={title} className={sizes ? "gap-1 px-2" : "w-10"}>
+                  <Toggle value={id} aria-label={title} className={sizes ? undefined : "w-10"}>
                     <Icon aria-hidden />
                     {sizes ? title : null}
                   </Toggle>
@@ -448,8 +448,9 @@ function Variables(props: CardProps) {
   const changed: ReactNode[] = [];
   const used: ReactNode[] = [];
   const short = props.isInColumn && !all;
-  let total = 0;
-  let found = 0;
+  const total =
+    own.length +
+    [...fixed, ...draft.variableStudios].reduce((sum, { variables }) => sum + variables.length, 0);
   const row = (
     key: string,
     name: string,
@@ -459,11 +460,9 @@ function Variables(props: CardProps) {
     field: () => ReactNode,
     note?: ReactNode,
   ) => {
-    total++;
     const description = props.isInColumn && typeof detail === "string" ? detail.trim() : "";
     if (short ? !edited && !reads : !`#${name} ${description}`.toLowerCase().includes(query))
       return [];
-    found++;
     const item = (
       <VariableRow key={key} name={name} description={description} note={note}>
         {field()}
@@ -512,7 +511,7 @@ function Variables(props: CardProps) {
     const feature = featureId === null ? undefined : features.get(featureId);
     const before = draft.baseFeatures.find((f) => f.featureId === featureId);
     const description =
-      (feature && inputsOf(feature).get("description")) ??
+      (feature && inputsOf(feature).get("description")) ||
       draft.variableTables
         .find((t) => !t.variableStudioReference)
         ?.variables.find((v) => v.name === name)?.description;
@@ -622,7 +621,7 @@ function Variables(props: CardProps) {
           />
         </div>
       ) : null}
-      {found === 0 ? (
+      {!ownRows.length && !shared.some(Boolean) && !locked.some(Boolean) ? (
         <p className="p-2.5 text-muted-foreground">
           <T>No matching sizes</T>
         </p>

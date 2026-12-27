@@ -2,6 +2,7 @@ import type { CadAssembly, CadAssemblyPiece } from "@t3tools/contracts";
 import { part, plural, useGT } from "gt-react";
 import {
   BoxIcon,
+  ChevronDownIcon,
   CircleDashedIcon,
   CircleQuestionMarkIcon,
   EqualIcon,
@@ -99,7 +100,7 @@ function useMateWords() {
         return gt`a sketch or surface`;
     }
   };
-  return (line: MateLine): Words => {
+  return (line: MateLine): Words | null => {
     switch (line._tag) {
       case "trouble": {
         const { state, names } = line;
@@ -174,17 +175,8 @@ function useMateWords() {
           detail: gt`Its mates are switched off, broken, or wait for a part that is switched off or gone.`,
         };
       case "not-known":
-        return {
-          icon: CircleQuestionMarkIcon,
-          text: gt`Not known what holds it`,
-          detail: gt`Onshape did not say enough about the mates of this part.`,
-        };
       case "not-read":
-        return {
-          icon: CircleQuestionMarkIcon,
-          text: gt`Mates not read`,
-          detail: gt`Sync to try reading them.`,
-        };
+        return null;
     }
   };
 }
@@ -199,6 +191,7 @@ export function PartMates(props: {
   const gt = useGT();
   const wordsOf = useMateWords();
   const listed = useListed();
+  const [expanded, setExpanded] = useState(false);
   const lines = linesOfPart(assembly, piece);
   const isSide = (line: MateLine) => line._tag === "joint" || line._tag === "attached";
   const more = lines.filter((line): line is Joint | Attached => isSide(line)).slice(MOST_JOINTS);
@@ -228,42 +221,73 @@ export function PartMates(props: {
     return () => point([]);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new list in every render
   }, [ids.join("\n")]);
-  if (lines.length === 0) return null;
+  const first = shown[0];
+  const summary = first && wordsOf(first);
+  if (!summary || !first) return null;
+  const { icon: Icon, text, detail, tone } = summary;
   return (
-    // In a low window it gives the directions of a cut their room.
-    <ul className="flex max-h-36 min-w-0 flex-col items-start overflow-y-auto overscroll-contain [@media(max-height:36rem)]:max-h-[calc(9rem-var(--cad-compass,0px))]">
-      {shown.map((line) => {
-        const { icon: Icon, tone, text, detail } = wordsOf(line);
-        return (
-          <li key={line.key} className="max-w-full" {...pointing(line.key)}>
-            {/* Beside the card, or it would cover the other lines. */}
-            <PartDetail label={`${text}. ${detail}`} detail={detail} side="right">
-              <Icon
-                aria-hidden
-                className={cn(
-                  "size-3.5 shrink-0 text-muted-foreground",
-                  tone === "error" && "text-destructive-foreground",
-                  tone === "warning" && "text-warning-foreground",
-                )}
-              />
-              <span className="font-normal">{text}</span>
-            </PartDetail>
-          </li>
-        );
-      })}
-      {more.length === 0 ? null : (
-        <li className="max-w-full" {...pointing(MORE)}>
-          <PartDetail
-            side="right"
-            label={gt`Also ${{ names: listed(more.flatMap(({ names }) => names)) }}.`}
-          >
-            <span className="font-normal text-muted-foreground">
-              {gt`${{ count: more.length }} more`}
-            </span>
-          </PartDetail>
-        </li>
-      )}
-    </ul>
+    <>
+      <button
+        type="button"
+        {...pointing(first.key)}
+        aria-expanded={expanded}
+        aria-label={`${text}. ${detail}`}
+        onClick={() => setExpanded(!expanded)}
+        className="flex min-w-0 items-center gap-1.5 rounded py-1 text-left text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Icon
+          aria-hidden
+          className={cn(
+            "size-3.5 shrink-0",
+            tone === "error" && "text-destructive-foreground",
+            tone === "warning" && "text-warning-foreground",
+          )}
+        />
+        <span className="truncate">{text}</span>
+        {lines.length > 1 ? <span className="shrink-0">+{lines.length - 1}</span> : null}
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("ml-auto size-3.5 shrink-0", expanded && "rotate-180")}
+        />
+      </button>
+      {expanded ? (
+        <ul className="flex max-h-36 min-w-0 flex-col items-start overflow-y-auto overscroll-contain">
+          <li className="text-muted-foreground wrap-anywhere">{detail}</li>
+          {shown.slice(1).map((line) => {
+            const words = wordsOf(line);
+            if (!words) return null;
+            const { icon: Mark, tone, text, detail } = words;
+            return (
+              <li key={line.key} className="max-w-full" {...pointing(line.key)}>
+                <PartDetail label={`${text}. ${detail}`} detail={detail} side="right">
+                  <Mark
+                    aria-hidden
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-foreground",
+                      tone === "error" && "text-destructive-foreground",
+                      tone === "warning" && "text-warning-foreground",
+                    )}
+                  />
+                  <span className="font-normal">{text}</span>
+                </PartDetail>
+              </li>
+            );
+          })}
+          {more.length === 0 ? null : (
+            <li className="max-w-full" {...pointing(MORE)}>
+              <PartDetail
+                side="right"
+                label={gt`Also ${{ names: listed(more.flatMap(({ names }) => names)) }}.`}
+              >
+                <span className="font-normal text-muted-foreground">
+                  {gt`${{ count: more.length }} more`}
+                </span>
+              </PartDetail>
+            </li>
+          )}
+        </ul>
+      ) : null}
+    </>
   );
 }
 

@@ -4559,7 +4559,6 @@
       }
     ]
   ],
-  "b705a1e6ead13b86": "Dess plats bestäms i Onshape.",
   "259b96d6c84311ec": "Läser måtten",
   "73a482f2b8d7ae8f": "En annan del öppnades i stället. Klicka på den här igen för att ändra den.",
   "e69b47eace7b5e2a": "Öppna delen för att arbeta på dess ytor",
@@ -4924,10 +4923,6 @@
   "47637e848227c93c": "Ingen koppling eller grupp i Onshape omfattar den här delen, och den är inte låst.",
   "79b4c8cad22af6db": "Ingen fungerande koppling",
   "5859f2ba6dd2cbf2": "Dess kopplingar är avstängda, trasiga eller väntar på en del som är avstängd eller borta.",
-  "3b0dfbefe4c99c4c": "Okänt vad som håller den",
-  "ec296042aeca9332": "Onshape sa inte tillräckligt om den här delens kopplingar.",
-  "bd963b347cc27522": "Kopplingar inte lästa",
-  "a5036efd76235934": "Synka för att försöka läsa dem.",
   "c23796899ea82722": ["Även ", ["names"], "."],
   "4d76c55c33a91e34": [["count"], " till"],
   "0c4f266240ac1156": ["Trasiga: ", ["names"]],

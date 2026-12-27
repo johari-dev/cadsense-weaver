@@ -231,6 +231,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     pickInside: (outline) => call("pickInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
     spotsInside: (outline) =>
       call("spotsInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
+    cornersOfPart: (partId) => call("cornersOfPart", { partId }),
     boundsOf: (featureId) => call("boundsOf", { featureId }),
     crossings: (partId, rays) =>
       call("crossings", { partId, rays: rays.map(({ from, toward }) => ({ from, toward })) }),

@@ -235,6 +235,7 @@ const makeViewer = () => {
       return () => (onSelect = null);
     },
     // Looks along Y from the front: a meter is a thousand pixels, and Y points at the user.
+    cornersOfPart: async () => [],
     project: ([x, , z]) => ({ x: 380 + x * 1_000, y: 350 - z * 1_000 }),
     model: () => {
       const max = asked.sizes[asked.models.at(-1)!] ?? ONE;
@@ -301,7 +302,7 @@ async function openRobot(
       return (
         <>
           <div
-            className="absolute inset-0"
+            className="absolute inset-0 [translate:var(--cad-slide,0px)]"
             ref={(host) => {
               host?.append(viewer.canvas);
             }}
@@ -833,6 +834,9 @@ it("says on a part's card what holds it, and lights up what a line is about", as
   const held = button(
     "Held with 2 parts. Fastened or grouped in Onshape, directly or through other parts.",
   );
+  await expect.element(held).not.toBeInTheDocument();
+  await turns.click();
+  await expect.element(turns).toHaveAttribute("aria-expanded", "true");
   await held.hover();
   await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm p1", "arm p2", "arm gear motor"]));
   await expect.element(page.getByRole("tooltip")).toMatchTextContent(/directly or through other/);
@@ -845,11 +849,12 @@ it("says on a part's card what holds it, and lights up what a line is about", as
   await expect.element(page.getByText("Its place is set in Onshape.")).not.toBeInTheDocument();
 
   await app.click("bumper");
+  await button(/^Turns on/).click();
   await expect.element(button("Fixed. Fixed in place in Onshape.")).toBeVisible();
   await app.click("arm gear motor");
   await expect.element(button(/^Motor slide is broken\. Broken in Onshape: /)).toBeVisible();
   await app.click("arm b2");
-  await expect.element(button(/^Not known what holds it\./)).toBeVisible();
+  await expect.element(button(/^Not known what holds it\./)).not.toBeInTheDocument();
 });
 
 it("lights up what a broken mate names, and nothing any more once a sync took it away", async () => {
@@ -863,6 +868,7 @@ it("lights up what a broken mate names, and nothing any more once a sync took it
   await act(() => app.cad.set({ assembly: withMates(mended) }));
   await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor"]));
 
+  await button(/^Turns on/).click();
   await button(/^Held with 2 parts\./).hover();
   await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor", "arm p1", "arm p2"]));
   const loose = { ...MATES, features: [MATES.features[0]!, MATES.features[2]!] };
@@ -893,11 +899,11 @@ it("fits the mates of a part on a narrow panel", async () => {
   await shot("robot-mates-narrow");
 });
 
-it("says that the mates of an older sync were not read, and marks nothing", async () => {
+it("leaves out unread mates and unknown placement", async () => {
   await using app = await openRobot({ assembly: robot() });
   await app.click("bumper");
-  await expect.element(button("Mates not read. Sync to try reading them.")).toBeVisible();
-  await expect.element(page.getByText("Its place is set in Onshape.")).toBeVisible();
+  await expect.element(button("Mates not read. Sync to try reading them.")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Its place is set in Onshape.")).not.toBeInTheDocument();
   await expect.element(button("Mates that need a look")).not.toBeInTheDocument();
 });
 
@@ -932,12 +938,12 @@ it("marks what needs a look beside the count, and lights it up with a click", as
   await expect.element(mark).not.toBeInTheDocument();
 });
 
-it("16 says of a part where its place is set, and of one that is gone what to do", async () => {
+it("16 skips generic placement notes but explains what to do about a missing part", async () => {
   const world = withNew(BRACES);
   await using app = await openRobot(world);
   const place = page.getByText("Its place is set in Onshape.");
   await app.click("bumper");
-  await expect.element(place).toBeVisible();
+  await expect.element(place).not.toBeInTheDocument();
   await shot("robot-place-in-onshape");
   // This one can be moved here.
   await app.click("placed-1");
@@ -1389,6 +1395,35 @@ const readOver = (url: string, draft: number | null) => {
   return { threadId: thread.id, url, onlyOver: { draft, placing } };
 };
 
+it("slides only a covered pick out from under the card, without resizing or fitting", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  const late = Promise.withResolvers<readonly Vec3[]>();
+  app.viewer.cornersOfPart = async (id) =>
+    id === "arm p1"
+      ? late.promise
+      : id === "arm p2"
+        ? [
+            [0.25, 0, 0.32],
+            [0.27, 0, 0.3],
+          ]
+        : [[-0.2, 0, 0.32]];
+  await expect.element(robotSource).toBeVisible();
+  const drawing = () => app.viewer.canvas.parentElement!.getBoundingClientRect();
+  const original = drawing();
+  await app.click("arm p1");
+  await app.click("bumper");
+  late.resolve([[0.25, 0, 0.32]]);
+  await expect.element(button("Back to Parts")).toBeVisible();
+  expect(drawing()).toEqual(original);
+  await app.click("arm p2");
+  const edge = document.querySelector("[data-assembly-panel]")!.getBoundingClientRect().left;
+  await vi.waitFor(() => expect(drawing().left + 650).toBeCloseTo(edge - 8, 0));
+  expect(drawing().width).toBe(original.width);
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(drawing()).toEqual(original));
+  expect(app.asked.fits).toBe(0);
+});
+
 it("shows only the selected body’s sizes, with changes first and a searchable full list", async () => {
   const elementId = OnshapeElementId.make(id("b"));
   const variables = [
@@ -1428,7 +1463,7 @@ it("shows only the selected body’s sizes, with changes first and a searchable 
   const width = () => app.viewer.canvas.parentElement!.getBoundingClientRect().width;
   const full = width();
   await openParts();
-  expect(width()).toBeLessThan(full);
+  expect(width()).toBe(full);
   await button("Open Arm").click();
   await button("Arm plate <2>").click();
   await expect.element(list).not.toBeInTheDocument();
@@ -1443,7 +1478,12 @@ it("shows only the selected body’s sizes, with changes first and a searchable 
     expect.stringMatching(/Tower top flange height.*#height/),
     expect.stringMatching(/Overall span.*#span/),
   ]);
+  expect(width()).toBe(full);
   await shot("assembly-sizes");
+  for (const name of ["Features", "Versions"]) {
+    await sizesCard.getByRole("button", { name }).hover();
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent(name);
+  }
   await button(/^All sizes/).click();
   const search = sizesCard.getByRole("searchbox");
   await search.fill("PLATE");
@@ -1531,7 +1571,7 @@ it("E11 says beside what holds a part that its sizes are read, and moves nothing
   const answer = Promise.withResolvers<void>();
   app.cad.holdImports(answer.promise);
   await app.click("arm p1");
-  await expect.element(button(/^Held with 2 parts\./)).toBeVisible();
+  await expect.element(button(/^Turns on Bumper/)).toBeVisible();
   const openPart = button("Open part");
   const before = openPart.element().getBoundingClientRect();
   const reading = page.getByText("Reading its sizes");
@@ -1541,7 +1581,7 @@ it("E11 says beside what holds a part that its sizes are read, and moves nothing
   await act(() => app.cad.set({ draft: partOf("4", 416, []) }));
   answer.resolve();
   await expect.element(sizesCard).toBeVisible();
-  await expect.element(reading).not.toBeVisible();
+  await expect.element(reading).not.toBeInTheDocument();
   expect(openPart.element().getBoundingClientRect()).toEqual(before);
 });
 
@@ -1863,7 +1903,7 @@ it("E9 keeps sizes editable while a merge is asked for, whichever view is open",
   // The batch does not say so yet.
   await act(() => app.cad.set({ batch }));
   await button("Back to Bracket").click();
-
+  await button("5 features").click();
   const row = sizesCard.getByRole("button", { name: /^Bore lead-in/ });
   await row.click();
   await expect.element(radius).toBeVisible();
@@ -2453,7 +2493,7 @@ it("N6 N10 the parts without a shape are all in the list, whatever hid them", as
   await expect.element(list.getByRole("button", { name: /^Bolt/ }).first()).toBeVisible();
 });
 
-it("N10 offers no list where a send leaves no room for it, and wraps a long note", async () => {
+it("N10 shares the panel with a send and wraps a long note", async () => {
   const world = sendable(BRACES);
   const { status, pieces } = world.assembly;
   const assembly = {
@@ -2469,8 +2509,10 @@ it("N10 offers no list where a send leaves no room for it, and wraps a long note
   expect(note.element().getBoundingClientRect().width).toBeGreaterThan(200);
   await shot("robot-notes-narrow");
   await act(() => app.cad.set({ batch: sentBatch(world) }));
-  // Whatever is hidden has no role either.
-  await expect.element(button("Show in the list")).not.toBeInTheDocument();
+  // The list shares the panel with Send, so the note's action can stay available.
+  await button("Show in the list").click();
+  await expect.element(list).toBeVisible();
+  await expect.element(button(/^Merge/)).toBeVisible();
 });
 
 it("says that a move came too late for its merge, until the user has read it", async () => {
@@ -4226,6 +4268,7 @@ it("G2 stays while the user has something going", async () => {
   await agent.draws();
   await onRobot();
   await row.click();
+  await expect.element(row).toHaveAttribute("aria-pressed", "false");
   await agent.draws();
   await onPart();
   await button("Back to Practice robot").click();

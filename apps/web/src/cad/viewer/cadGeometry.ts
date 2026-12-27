@@ -222,7 +222,11 @@ const unrotate = ({ transform: m }: CadPart, [x, y, z]: Vec3): Vec3 => [
 ];
 
 /** The corners of a part's box. */
-function* boxCorners(geometry: CadGeometry, index: number, explode: number): Generator<Vec3> {
+export function* boxCorners(
+  geometry: CadGeometry,
+  index: number,
+  explode: number,
+): Generator<Vec3> {
   const part = geometry.header.parts[index]!;
   const { min, max } = geometry.header.meshes[part.mesh]!.bounds;
   for (const x of [min[0], max[0]])

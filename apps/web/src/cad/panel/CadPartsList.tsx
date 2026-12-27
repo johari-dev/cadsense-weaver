@@ -334,7 +334,11 @@ const PartRow = memo(function PartRow(props: {
         aria-description={props.newLabel}
         aria-pressed={isLit}
         disabled={partIds.length === 0}
-        onClick={() => props.onSelect(props.isAllLit && isOpen !== null ? [] : row.partIds)}
+        onClick={() =>
+          props.onSelect(
+            props.isAllLit && (isOpen !== null || props.newLabel !== undefined) ? [] : row.partIds,
+          )
+        }
         onDoubleClick={isOpen === null ? undefined : toggle}
         className={cn(
           "flex min-h-6.5 min-w-0 flex-1 items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",

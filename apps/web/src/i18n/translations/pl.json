@@ -4827,7 +4827,6 @@
       }
     ]
   ],
-  "b705a1e6ead13b86": "Jej położenie ustala się w Onshape.",
   "259b96d6c84311ec": "Odczytywanie wymiarów",
   "73a482f2b8d7ae8f": "W jej miejsce otwarto inną część. Kliknij tę ponownie, aby ją zmienić.",
   "e69b47eace7b5e2a": "Otwórz część, aby pracować na jej ścianach",
@@ -5223,10 +5222,6 @@
   "47637e848227c93c": "Żadne wiązanie ani grupa w Onshape nie obejmuje tej części i nie jest ona unieruchomiona.",
   "79b4c8cad22af6db": "Brak działającego wiązania",
   "5859f2ba6dd2cbf2": "Jej wiązania są wyłączone, uszkodzone albo czekają na część, która jest wyłączona lub zniknęła.",
-  "3b0dfbefe4c99c4c": "Nie wiadomo, co ją trzyma",
-  "ec296042aeca9332": "Onshape nie podał wystarczająco dużo o wiązaniach tej części.",
-  "bd963b347cc27522": "Wiązania nieodczytane",
-  "a5036efd76235934": "Zsynchronizuj, aby spróbować je odczytać.",
   "c23796899ea82722": ["Także: ", ["names"], "."],
   "4d76c55c33a91e34": ["Jeszcze ", ["count"]],
   "0c4f266240ac1156": ["Uszkodzone: ", ["names"]],

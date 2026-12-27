@@ -4588,7 +4588,6 @@
       }
     ]
   ],
-  "b705a1e6ead13b86": "Sa position est définie dans Onshape.",
   "259b96d6c84311ec": "Lecture de ses dimensions",
   "73a482f2b8d7ae8f": "Une autre pièce a été ouverte à sa place. Cliquez de nouveau sur celle-ci pour la modifier.",
   "e69b47eace7b5e2a": "Ouvrir la pièce pour travailler sur ses faces",
@@ -4970,10 +4969,6 @@
   "47637e848227c93c": "Aucune contrainte ni aucun groupe dans Onshape ne contient cette pièce, et elle n'est pas fixée.",
   "79b4c8cad22af6db": "Aucune contrainte active",
   "5859f2ba6dd2cbf2": "Ses contraintes sont désactivées, cassées ou attendent une pièce désactivée ou disparue.",
-  "3b0dfbefe4c99c4c": "On ne sait pas ce qui la tient",
-  "ec296042aeca9332": "Onshape n'a pas assez dit sur les contraintes de cette pièce.",
-  "bd963b347cc27522": "Contraintes non lues",
-  "a5036efd76235934": "Synchronisez pour essayer de les lire.",
   "c23796899ea82722": ["Aussi ", ["names"], "."],
   "4d76c55c33a91e34": [["count"], " de plus"],
   "0c4f266240ac1156": ["Cassées : ", ["names"]],

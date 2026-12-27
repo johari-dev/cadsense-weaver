@@ -599,7 +599,7 @@ export const start = async (options: {
         const variables = (hasBracket ? (["width", "thickness"] as const) : []).map((name) => ({
           name: name === "width" ? "width" : "thk",
           type: "LENGTH",
-          description: "",
+          description: name === "width" ? "Bracket width" : "Plate thickness",
           expression: `${sizeOf(features, name)} mm`,
           value: `${sizeOf(features, name) / 1000} meter`,
         }));

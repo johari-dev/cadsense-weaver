@@ -43,6 +43,7 @@ export interface CadViewerCalls {
     input: { outline: ReadonlyArray<{ x: number; y: number }> };
     output: ReadonlyArray<CadSpot>;
   };
+  cornersOfPart: { input: { partId: string }; output: ReadonlyArray<Vec3> };
   boundsOf: { input: { featureId: string }; output: CadFeatureBounds | null };
   crossings: {
     input: { partId: string; rays: ReadonlyArray<{ from: Vec3; toward: Vec3 }> };
