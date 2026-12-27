@@ -346,19 +346,21 @@ export function CadRobot(props: {
     preview?._tag === "ready" && preview.assemblyUnavailable
       ? { _tag: "unavailable", reason: "unknown", draftRevision: preview.draftRevision }
       : preview;
-  // The copy can still describe the sent edit while Main loads. Only a later edit needs a preview.
-  const sent =
-    batch &&
-    part &&
-    isSamePart(part, batch.plan.source) &&
-    (keeping || hasMergeReceipt(batch) || exactMerge(batch));
   const pending =
-    changed && !onMain && (!sent || copy.draftRevision > batch.plan.draftRevision)
+    changed &&
+    !onMain &&
+    (!keeping || copy.draftRevision > (batch?.plan.draftRevision ?? keeping.draftRevision))
       ? {
           revision: copy.draftRevision,
           preview: picture?.draftRevision === copy.draftRevision ? picture : undefined,
         }
-      : null;
+      : (keeping || confirmed) &&
+          !(keeping ?? confirmed)?.drawing &&
+          batch &&
+          (hasMergeReceipt(batch) || exactMerge(batch)) &&
+          !status.shapes.includes("failed")
+        ? { revision: batch.plan.draftRevision, preview: undefined }
+        : null;
   return (
     <CadModelArea
       another={<CadOpenAnother threadRef={threadRef} />}

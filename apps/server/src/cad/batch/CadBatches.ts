@@ -2158,19 +2158,22 @@ const make = Effect.gen(function* () {
     workspaceId: OnshapeWorkspaceId,
     microversionId: OnshapeMicroversionId,
     features: Features,
-    listed?: PartsList | null,
+    listed?: Effect.Effect<PartsList | null>,
     comparisonOnly = false,
+    quick = false,
   ) => {
     const { batch, accountId, places } = job.saved;
     const { documentId, elementId } = batch.plan.source;
     const reads = PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
-    const parts =
-      listed === null
-        ? Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))
-        : listed && Effect.succeed(listed);
+    const parts = listed?.pipe(
+      Effect.filterOrFail(
+        (list) => list !== null,
+        () => new OnshapeUnavailableError({ maybeSent: true }),
+      ),
+    );
     return Effect.gen(function* () {
       const [spent, { shape, identities }] = yield* reads
-        .geometry(microversionId, parts, job.saved.previewThread !== undefined)
+        .geometry(microversionId, parts, quick || job.saved.previewThread !== undefined)
         .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
       // An earlier branch's shape may still be there if dropping it failed.
       if (shape === null) {
@@ -2995,6 +2998,45 @@ const make = Effect.gen(function* () {
     };
   });
 
+  // An open draft can still be rebuilding locally when Send starts. Its drawing
+  // is independent of whether the merge needs a shape for comparison.
+  type Panel = SubscriptionRef.SubscriptionRef<CadDraftPreview | null>;
+  const panels = new Map<ThreadId, Set<Panel>>();
+  const showSent = Effect.fn("CadBatches.showSent")(function* (
+    job: Job,
+    microversionId: OnshapeMicroversionId,
+    modelId: string,
+  ) {
+    const { batchId, plan, featureIds } = job.saved.batch;
+    const sent = yield* SubscriptionRef.get(job.ref);
+    if (
+      sent?.batch.batchId !== batchId ||
+      sent.versionAfter !== microversionId ||
+      !isAllProven(sent) ||
+      !["checking", "ready-to-merge", "merging", "merged-unverified", "merged"].includes(
+        sent.batch.state._tag,
+      )
+    )
+      return;
+    const current = yield* mirror.readDraft({ threadId: job.threadId });
+    if (
+      !current.manifest ||
+      !isFrom(sent, current.manifest.source) ||
+      current.workingFilesProblem ||
+      current.revision !== plan.draftRevision
+    )
+      return;
+    for (const panel of panels.get(job.threadId) ?? [])
+      yield* SubscriptionRef.set(panel, {
+        _tag: "ready",
+        draftRevision: plan.draftRevision,
+        modelId,
+        batchId,
+        microversionId,
+        featureIds,
+      });
+  });
+
   /** Judges the whole branch once every step is sent. What Onshape answered to a write proves little. */
   const checkBranch = Effect.fn("CadBatches.checkBranch")(function* (
     job: Job,
@@ -3013,6 +3055,32 @@ const make = Effect.gen(function* () {
       alreadyRead?.microversionId ??
       (drawing ? job.saved.versionAfter : null) ??
       (yield* seeBranch(job, branchId));
+    const visible =
+      !drawing &&
+      !sibling &&
+      !picture &&
+      !job.saved.siblings?.length &&
+      !job.saved.looks &&
+      !job.saved.places &&
+      job.saved.agreed &&
+      panels.has(job.threadId) &&
+      job.saved.versionAfter === microversionId &&
+      job.saved.batch.checkedAgainst === job.saved.batch.plan.source.microversionId;
+    const parts = yield* Effect.cached(readParts(job, microversionId, SHAPE_TIMEOUT));
+    const forPanel = visible
+      ? yield* Effect.forkIn(
+          saveShape(job, branchId, microversionId, [], parts, false, true).pipe(
+            Effect.tap((model) =>
+              model
+                ? showSent(job, microversionId, model.modelId).pipe(
+                    logOnly("Could not show the sent drawing"),
+                  )
+                : Effect.void,
+            ),
+          ),
+          scope,
+        )
+      : null;
     // Both reads trigger the same rebuild. Ask for the faces immediately, pinned to our write.
     const faces =
       drawing && !sibling
@@ -3117,7 +3185,7 @@ const make = Effect.gen(function* () {
         const [onBranch, inMain] = yield* Effect.all(
           [
             // As long as with the shape, which gets this list if it is read after all.
-            readParts(job, microversionId, SHAPE_TIMEOUT),
+            parts,
             readParts(job, checkedAgainst, "10 seconds"),
           ],
           { concurrency: 2 },
@@ -3140,7 +3208,7 @@ const make = Effect.gen(function* () {
           (yield* whyIncomparable(job)) !== null;
         if (isUnseen) {
           // An earlier branch's can still be there.
-          yield* dropModel(job);
+          if (!forPanel) yield* dropModel(job);
           return yield* job.set({
             ...withState(job.saved, { _tag: "ready-to-merge", ...found }),
             checked: { microversionId, features: now.features, ...found, isUnseen: true },
@@ -3148,24 +3216,19 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    const readingShape = yield* Effect.forkChild(
-      picture && !sibling
-        ? readParts(job, microversionId, SHAPE_TIMEOUT).pipe(
-            Effect.map((listed) => ({
-              modelId: picture.modelId,
-              partIds: [...picture.partIds],
-              identities: listed?.identities ?? null,
-            })),
-          )
-        : saveShape(
-            job,
-            branchId,
-            microversionId,
-            now.features,
-            lists?.onBranch,
-            sibling && !!picture,
-          ),
-    );
+    const readingShape =
+      forPanel ??
+      (yield* Effect.forkChild(
+        picture && !sibling
+          ? readParts(job, microversionId, SHAPE_TIMEOUT).pipe(
+              Effect.map((listed) => ({
+                modelId: picture.modelId,
+                partIds: [...picture.partIds],
+                identities: listed?.identities ?? null,
+              })),
+            )
+          : saveShape(job, branchId, microversionId, now.features, parts, sibling && !!picture),
+      ));
     const { operations, variableChanges = [], partLooks = [] } = saved.batch.plan;
     const isForPlacesOnly =
       operations.length + variableChanges.length + partLooks.length === 0 &&
@@ -5085,7 +5148,10 @@ const make = Effect.gen(function* () {
             !sent.checked?.modelId ||
             sent.batch.checkedAgainst !== manifest.source.microversionId ||
             sent.batch.plan.otherParts?.length ||
-            !samePreviewInputs(sent, part)
+            !samePreviewInputs(sent, {
+              ...part,
+              ...(sent.earlierFeatureIds && { earlierFeatureIds: sent.earlierFeatureIds }),
+            })
           )
             return null;
           const checked = previewResult(sent);
@@ -5108,6 +5174,16 @@ const make = Effect.gen(function* () {
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.gen(function* () {
+        const panel = yield* SubscriptionRef.make<CadDraftPreview | null>(null);
+        const watching = panels.get(threadId) ?? new Set<Panel>();
+        panels.set(threadId, watching);
+        watching.add(panel);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            watching.delete(panel);
+            if (watching.size === 0) panels.delete(threadId);
+          }),
+        );
         const [updates, triggers] = yield* rebuilds
           .watch({ threadId })
           .pipe(Stream.broadcastN({ n: 2, capacity: 1, strategy: "sliding" }));
@@ -5136,12 +5212,15 @@ const make = Effect.gen(function* () {
             revision === null ? Stream.make(null) : previewFor(threadId, revision),
           ),
         );
-        return Stream.zipLatestAll(updates, pictures).pipe(
-          Stream.map(([local, preview]) =>
-            preview && preview.draftRevision === (local.rebuilding ?? local.result?.draftRevision)
-              ? { ...local, preview }
-              : local,
-          ),
+        return Stream.zipLatestAll(updates, pictures, SubscriptionRef.changes(panel)).pipe(
+          Stream.map(([local, preview, sent]) => {
+            const revision = local.rebuilding ?? local.result?.draftRevision;
+            const shown =
+              sent && sent.draftRevision === revision && preview?._tag !== "failed"
+                ? sent
+                : preview;
+            return shown && shown.draftRevision === revision ? { ...local, preview: shown } : local;
+          }),
         );
       }),
     );
