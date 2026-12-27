@@ -101,6 +101,67 @@ const outgrows = (now: CadShownModel, before: CadShownModel) => {
 /** Being read for the first time, so that there is nothing to show yet. */
 const isBeingOpened = ({ robot, isLoading }: CadAssemblyStatus) => robot === null && isLoading;
 
+type RobotPicture = {
+  ref: CadAssemblyStatus["ref"];
+  part: CadPartStudioRef;
+  baseModelId: string;
+  draftRevision: number;
+  batchId: CadBatch["batchId"] | null;
+  drawing: NonNullable<CadLocalRebuild["drawing"]> | null;
+};
+
+/** The assembly can report loading before the batch reports the merge. A
+ * drawing of the sent part or the marked base is provisional until the
+ * matching whole robot arrives. A failed refresh still needs that picture. */
+function waitingForMain(
+  last: RobotPicture,
+  batch: CadBatch,
+  part: CadPartStudioRef,
+  status: CadAssemblyStatus,
+) {
+  const { ref, robot } = status;
+  const { plan, state } = batch;
+  if (!robot || !isSamePart(last.ref, ref) || !isSamePart(last.part, part)) return false;
+  if (
+    plan.placed ||
+    plan.otherParts?.length ||
+    last.draftRevision !== plan.draftRevision ||
+    !isFromSameBase(batch, last.part) ||
+    last.ref.microversionId !== batch.checkedAgainst
+  )
+    return false;
+  if (
+    last.drawing?.exact &&
+    (last.batchId !== batch.batchId ||
+      (batch.checkedModelId && last.drawing.partModelId !== batch.checkedModelId))
+  )
+    return false;
+
+  const mergedAt = exactMerge(batch);
+  const unfinished =
+    robot.revision !== status.revision ||
+    !robot.isWhole ||
+    robot.isUnconfirmed ||
+    status.isDrawingBroken ||
+    status.shapes.includes("failed");
+  if (mergedAt) {
+    if (part.microversionId !== last.part.microversionId && part.microversionId !== mergedAt)
+      return false;
+    return ref.microversionId === mergedAt
+      ? unfinished
+      : ref.microversionId === last.ref.microversionId && robot.modelId === last.baseModelId;
+  }
+  if (state._tag === "merged-unverified") {
+    if (
+      state.unchecked ||
+      (ref.microversionId !== last.ref.microversionId &&
+        ref.microversionId !== state.microversionId)
+    )
+      return false;
+  } else if (state._tag !== "merging") return false;
+  return unfinished || robot.modelId === last.baseModelId;
+}
+
 /** The thread's assembly, to look at. Controls sit above the model, and the list and cards float over it. */
 export function CadRobot(props: {
   readonly threadRef: ScopedThreadRef;
@@ -128,14 +189,7 @@ export function CadRobot(props: {
   /** A small one can be read before its list is here. */
   const [isFirstRead, setFirstRead] = useState(false);
   if (isBeingOpened(status) && !isFirstRead) setFirstRead(true);
-  const [previous, setPrevious] = useState<{
-    ref: CadAssemblyStatus["ref"];
-    part: CadPartStudioRef;
-    baseModelId: string;
-    draftRevision: number;
-    batchId: CadBatch["batchId"] | null;
-    drawing: NonNullable<CadLocalRebuild["drawing"]> | null;
-  } | null>(null);
+  const [previous, setPrevious] = useState<RobotPicture | null>(null);
   if (pieces.data === null) {
     return pieces.error === null ? (
       <Centered title={gt`Loading`} />
@@ -172,40 +226,15 @@ export function CadRobot(props: {
     previous.ref.microversionId === ref.microversionId &&
     isSamePart(previous.part, part) &&
     previous.part.microversionId === part.microversionId;
-  // The assembly can report loading before the batch reports the merge. Keep the
-  // picture provisionally, including a local drawing or just the marked base.
-  const mergedAt = batch && exactMerge(batch);
-  const waiting =
-    robot &&
-    (robot.revision !== status.revision ||
-      !robot.isWhole ||
-      robot.isUnconfirmed ||
-      status.isDrawingBroken ||
-      status.shapes.includes("failed"));
   const keeping =
     previous &&
     batch &&
     part &&
-    robot &&
-    previous.draftRevision === batch.plan.draftRevision &&
-    isFromSameBase(batch, previous.part) &&
-    previous.ref.microversionId === batch.checkedAgainst &&
-    !batch.plan.placed &&
-    !batch.plan.otherParts?.length &&
-    (!previous.drawing?.exact ||
-      (previous.batchId === batch.batchId &&
-        (!batch.checkedModelId || previous.drawing.partModelId === batch.checkedModelId))) &&
-    isSamePart(previous.ref, ref) &&
-    isSamePart(part, previous.part) &&
-    (part.microversionId === previous.part.microversionId || part.microversionId === mergedAt) &&
-    (mergedAt
-      ? (ref.microversionId === mergedAt && waiting) ||
-        (ref.microversionId === previous.ref.microversionId &&
-          robot.modelId === previous.baseModelId)
-      : (batch.state._tag === "merging" ||
-          (batch.state._tag === "merged-unverified" && !batch.state.unchecked)) &&
-        (waiting || robot.modelId === previous.baseModelId)) &&
-    (!current || current === previous.drawing || current.draftRevision === previous.draftRevision)
+    (!current ||
+      (current.draftRevision === previous.draftRevision &&
+        (previous.drawing?.exact ||
+          (!current.exact && previous.drawing?.modelId === current.modelId)))) &&
+    waitingForMain(previous, batch, part, status)
       ? previous
       : null;
   const older =
@@ -227,7 +256,7 @@ export function CadRobot(props: {
     robot.isWhole &&
     !robot.isUnconfirmed &&
     ref.microversionId === part.microversionId &&
-    (!sameBase || current !== previous.drawing) &&
+    (!sameBase || current !== previous.drawing || copy.draftRevision !== previous.draftRevision) &&
     !older
   ) {
     const batchId =
@@ -289,7 +318,9 @@ export function CadRobot(props: {
             threadRef={threadRef}
             status={status}
             confirming={!!keeping}
-            onRetired={() => setPrevious(null)}
+            onRetired={() => {
+              if (!sameBase || status.isLoading) setPrevious(null);
+            }}
             draftNote={
               keeping ? (
                 changed && copy.draftRevision > keeping.draftRevision ? (
@@ -377,12 +408,12 @@ function OpenedRobot(props: {
   const [clicked, setClicked] = useState<ClickedPart | null>(null);
   const [clicks, setClicks] = useState(0);
   const isMerging = useIsMerging(props.threadRef);
-  /** Else parts on screen can turn out to have another size, so nothing may go by them. */
   const retire = useEffectEvent(props.onRetired);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a recovering viewer can find the draft file already retired by the server
   useEffect(() => {
     if (props.confirming && (phase === "empty" || phase === "failed")) retire();
   }, [props.confirming, phase]);
+  /** Else parts on screen can turn out to have another size, so nothing may go by them. */
   const isConfirmed = !props.confirming && status.robot?.isUnconfirmed !== true;
   const [wantsToMeasure, setMeasuring] = useState(false);
   const measuring = wantsToMeasure && isConfirmed;
@@ -489,7 +520,10 @@ function OpenedRobot(props: {
       : [];
   // Only where the robot on screen is the one that was checked, or they would be orange in their old places.
   const isDrawnAsListed =
-    viewer !== null && isListCurrent && status.robot?.revision === status.revision;
+    !props.confirming &&
+    viewer !== null &&
+    isListCurrent &&
+    status.robot?.revision === status.revision;
   const isChecked =
     isDrawnAsListed && !status.isLoading && assembly.ref.microversionId === batch?.checkedAgainst;
   const inSight = new Set(
@@ -739,7 +773,7 @@ function OpenedRobot(props: {
     const box = viewer?.model() ?? null;
     const isSame = last !== null && last.robot?.modelId === robot?.modelId;
     if (!isSame) noteRobotView(viewed, { last: { robot, box } });
-    if (viewer === null || last === null || isTheirs || props.isDraft) return;
+    if (viewer === null || last === null || isTheirs || props.isDraft || props.confirming) return;
     const isGrowing = last.robot?.isWhole === false && last.robot.revision === robot?.revision;
     // As when a sync brings the shapes that Onshape did not give before.
     const isLarger = box !== null && (last.box === null || outgrows(box, last.box));

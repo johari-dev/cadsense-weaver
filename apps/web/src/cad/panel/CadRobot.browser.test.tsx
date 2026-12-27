@@ -5193,3 +5193,23 @@ it.each(["exact", "local", "marked"])(
     expect(app.asked.models).toEqual([visible]);
   },
 );
+
+it("falls back to the available provisional file when a recovering viewer loses the draft", async () => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  await using app = await openRobot({ assembly, draft, rebuild });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  await act(() => app.cad.set({ batch }));
+  const robot = {
+    ...assembly.status.robot!,
+    modelId: "interim",
+    revision: loading.status.revision,
+    isWhole: false,
+    isUnconfirmed: true,
+  };
+  await act(() => app.cad.set({ assembly: { ...loading, status: { ...loading.status, robot } } }));
+  await act(() => useBroken.setState({ error: new CadViewerError({ reason: "lost" }) }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("interim");
+  await act(() => useBroken.setState({ error: null }));
+  await expect.element(page.getByText("Not confirmed by Onshape yet")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Measure", exact: true })).toBeDisabled();
+});

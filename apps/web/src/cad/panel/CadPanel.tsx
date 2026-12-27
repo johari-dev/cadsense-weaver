@@ -381,17 +381,18 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       (exactMerge(batch) ||
         batch.state._tag === "merging" ||
         (batch.state._tag === "merged-unverified" && !batch.state.unchecked));
+    const visibleSend = sending && onScreen?.isCurrent ? onScreen.facts.source : null;
     const samePreview =
-      sending &&
-      before?._tag === "local" &&
-      before.preview?.batchId === batch.batchId &&
-      before.modelId === batch.checkedModelId;
+      batch &&
+      visibleSend?._tag === "local" &&
+      visibleSend.preview?.batchId === batch.batchId &&
+      visibleSend.modelId === batch.checkedModelId;
     const retained =
-      sending &&
-      onScreen?.isCurrent &&
-      ((before?._tag === "batch" && before.batchId === batch.batchId) ||
-        (before?._tag === "local" && before.draftRevision === copy.draftRevision && !find("local")))
-        ? before
+      (visibleSend?._tag === "batch" && visibleSend.batchId === batch?.batchId) ||
+      (visibleSend?._tag === "local" &&
+        visibleSend.draftRevision === copy.draftRevision &&
+        !find("local"))
+        ? visibleSend
         : undefined;
     // A background send must not switch the tool under the cursor to a read-only branch.
     const opening =
@@ -399,10 +400,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         ? openingSource(shapes)
         : (retained ??
           (batch?.agreed && hasBranch
-            ? (find("local") ??
-              (sending ? find("batch") : undefined) ??
-              find("synced") ??
-              openingSource(shapes))
+            ? (find("local") ?? find("synced") ?? openingSource(shapes))
             : openingSource(shapes)));
     const wanted = (isWanted ? find(picked.shape) : undefined) ?? opening;
     // Only what is needed to go on showing it, so also when the newest rebuild has no shape at all.
