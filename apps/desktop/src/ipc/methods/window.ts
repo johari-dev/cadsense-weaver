@@ -112,6 +112,16 @@ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
   }),
 });
 
+export const flushLocalStorage = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.FLUSH_LOCAL_STORAGE_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.flushLocalStorage")(function* () {
+    const window = yield* (yield* ElectronWindow.ElectronWindow).main;
+    if (Option.isSome(window)) window.value.webContents.session.flushStorageData();
+  }),
+});
+
 export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
   result: Schema.Array(DesktopEnvironmentBootstrapSchema),

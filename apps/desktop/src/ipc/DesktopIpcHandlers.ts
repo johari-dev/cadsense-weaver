@@ -6,6 +6,7 @@ import * as DesktopIpc from "./DesktopIpc.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import {
+  flushLocalStorage,
   getAppBranding,
   getDatabaseMigrationProgress,
   getLocalEnvironmentBootstraps,
@@ -45,6 +46,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(getLocalEnvironmentBearerToken);
 
   yield* ipc.handle(startFileDrag);
+  yield* ipc.handle(flushLocalStorage);
   yield* ipc.handle(getClientSettings);
   yield* ipc.handle(setClientSettings);
 

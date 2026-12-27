@@ -3,6 +3,7 @@
 /** The built desktop app with its own server, on a throwaway home. Its pages reach only the local Onshape. */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import { once } from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -122,6 +123,8 @@ const devToolsAddress = (child: NodeChildProcess.ChildProcess, log: string) =>
 
 export interface RunningApp {
   readonly page: Page;
+  /** Lets the desktop app shut down its server and save the window. */
+  readonly quit: () => Promise<void>;
   /** Ends the app and its server at once, as a power cut would. */
   readonly kill: () => Promise<void>;
 }
@@ -200,7 +203,15 @@ export const launch = async (input: {
     const context = browser.contexts()[0]!;
     const page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: 60_000 }));
     await page.evaluate(() => window.resizeTo(1440, 900));
-    return { page, kill };
+    const quit = async () => {
+      const done = once(child, "exit", { signal: AbortSignal.timeout(15_000) });
+      await page.close({ runBeforeUnload: true });
+      // On a Mac, closing the last window leaves the app running.
+      if (process.platform === "darwin") child.kill("SIGTERM");
+      await done;
+      process.off("exit", killTree);
+    };
+    return { page, quit, kill };
   } catch (error) {
     await kill();
     throw error;
