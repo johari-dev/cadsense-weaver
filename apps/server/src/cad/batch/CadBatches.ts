@@ -4836,7 +4836,7 @@ const make = Effect.gen(function* () {
           ]
         : []),
     ];
-    let keep = false;
+    const kept: Array<SavedBatch["retiredBranches"][number]> = [];
     for (const { workspaceId, microversionId, isProven } of branches) {
       if (workspaceId === job.mainId) continue;
       if (!isProven && id === workspaceId && versionAfter) {
@@ -4859,20 +4859,20 @@ const make = Effect.gen(function* () {
         ),
       );
       if (current === null) continue;
-      if (current !== microversionId) {
-        keep = true;
-        continue;
-      }
-      if (isProven || (id === workspaceId && isAllProven(job.saved)))
+      if (
+        current === microversionId &&
+        (isProven || (id === workspaceId && isAllProven(job.saved)))
+      )
         yield* job.onshape.deleteBranch(workspaceId);
-      else keep = true;
+      else kept.push({ workspaceId, microversionId: current, isProven: false });
     }
     // An edit we cannot attribute to Weaver ends automatic cleanup. Preserve the evidence,
     // but do not keep asking Onshape about a workspace someone else is using.
-    if (keep) yield* movePreview(job, "unverified");
+    if (kept.length) yield* movePreview(job, "unverified");
     else yield* forgetPreview(job.file);
     if (job.file === previewFile(batch.plan.source.documentId))
       lastUse.delete(batch.plan.source.documentId);
+    return kept;
   });
 
   /** Collapse the step log before moving the file. A different account may still preview this document. */
@@ -5483,25 +5483,55 @@ const make = Effect.gen(function* () {
       // apply the frozen click from scratch, never to a half-written workspace.
       // A lost creation reply needs a grace period. The sweep can wait for it.
       const abandoned = drawing.job;
-      const retire =
-        abandoned.saved.creatingBranch && !abandoned.saved.batch.branchWorkspaceId
-          ? movePreview(abandoned, "pending")
-          : Effect.gen(function* () {
-              if (abandoned.saved.creatingBranch) yield* adoptBranches(abandoned);
-              yield* retirePreview(abandoned);
-            }).pipe(Effect.catch(() => movePreview(abandoned, "pending")));
-      yield* retire.pipe(logOnly("Could not retire a preview after Send"));
+      const remember = Effect.gen(function* () {
+        // A second lost reply can prevent even the cleanup read. Keep every
+        // known workspace for explicit Discard. Only an unknown creation waits.
+        const saved = abandoned.saved;
+        const known = branchesOf(saved).filter(
+          ({ workspaceId }) => workspaceId !== abandoned.mainId,
+        );
+        yield* movePreview(abandoned, known.length ? "unverified" : "pending").pipe(
+          logOnly("Could not retire a preview after Send"),
+        );
+        return known.map(({ workspaceId, microversionId }) => ({
+          workspaceId,
+          microversionId:
+            microversionId ?? saved.versionAfter ?? saved.batch.plan.source.microversionId,
+          isProven: false,
+        }));
+      });
+      const kept = yield* Effect.gen(function* () {
+        if (abandoned.saved.creatingBranch) {
+          if (!abandoned.saved.batch.branchWorkspaceId) return yield* remember;
+          yield* adoptBranches(abandoned);
+        }
+        return yield* retirePreview(abandoned);
+      }).pipe(Effect.catch(() => remember));
+      const { state } = abandoned.saved.batch;
+      const changed =
+        taken === "branch-changed" ||
+        (state._tag === "failed" &&
+          state.failure._tag === "stopped" &&
+          state.failure.reason === "branch-changed");
+      const [branch, ...retiredBranches] = kept;
+      if (branch && (isTakenBack(waiting) || changed)) {
+        // A lost reply or somebody else's work prevents automatic cleanup.
+        // Keep those workspaces visible for explicit Discard, even after restart.
+        return yield* job.set(
+          withState(
+            {
+              ...waiting,
+              batch: { ...waiting.batch, branchWorkspaceId: branch.workspaceId },
+              retiredBranches,
+            },
+            { _tag: "failed", failure: stopped("branch-changed").failure },
+          ),
+        );
+      }
       if (isTakenBack(waiting))
         return yield* job.setState({ _tag: "discarded", mayBeInMain: false });
-      if (taken === "branch-changed") return yield* stopped("branch-changed");
-      const { state } = drawing.job.saved.batch;
-      if (
-        state._tag === "failed" &&
-        state.failure._tag === "stopped" &&
-        state.failure.reason === "branch-changed"
-      )
-        return yield* job.setState(state);
-      yield* startApply(job, waiting);
+      if (changed) return yield* stopped("branch-changed");
+      yield* startApply(job, { ...waiting, retiredBranches: kept });
     });
     return yield* startWork(
       job,

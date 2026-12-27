@@ -16668,6 +16668,65 @@ for (const changed of ["revision", "source", "file"] as const) {
   );
 }
 
+for (const [problem, stop, foreign] of [
+  ["foreign edit after reading", true, true],
+  ["foreign edit before reading", false, true],
+  ["lost write reply", true, false],
+  ["lost write reply and failed cleanup", true, false],
+  ["lost write reply and fresh send", false, false],
+] as const) {
+  bigScenario(`Preview: keep the unverified branch visible after a ${problem}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const hold = Deferred.succeed(waiting, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      );
+      onshape.interfere({
+        on: foreign ? isListRead : isTableWrite,
+        ...(problem === "foreign edit before reading" ? { before: hold } : { after: hold }),
+        ...(!foreign && { lose: "answer" as const }),
+      });
+      world.changeVariable();
+      yield* world.built();
+      const listener = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      const branch = onshape.branches()[0]!;
+      yield* world.sendAll;
+      if (stop) yield* world.stopSend;
+      if (foreign) onshape.editElsewhere(branch.id);
+      if (problem === "lost write reply and failed cleanup")
+        onshape.interfere({
+          on: onBranch(world, isVersionRead),
+          answer: { status: 503, body: {} },
+        });
+      yield* Deferred.succeed(release, undefined);
+      const current = yield* world.rested;
+      yield* Fiber.interrupt(listener);
+      if (!stop && !foreign) {
+        assert.strictEqual(current.state._tag, "merged");
+        assert.deepStrictEqual(current.replacedBranchIds, [branch.id]);
+        assert.lengthOf(onshape.calls.filter(isMerge), 1);
+        assert.lengthOf(onshape.calls.filter(isTableWrite), 2);
+        assert.isDefined(onshape.workspace(branch.id));
+        yield* world.discard;
+        return assert.isEmpty(onshape.branches());
+      }
+      assert.strictEqual(current.state._tag, "failed");
+      assert.strictEqual(current.branchWorkspaceId, branch.id);
+      assert.isUndefined(current.agreed);
+      assert.lengthOf(onshape.branches(), 1);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+      assert.isFalse(onshape.calls.some(isMerge));
+      yield* world.restart;
+      assert.strictEqual((yield* world.read)?.branchWorkspaceId, branch.id);
+      yield* world.discard;
+      assert.isEmpty(onshape.branches());
+    }),
+  );
+}
+
 // Hold the real preview across the click. A later local edit cannot change either
 // the branch we take or the values a fresh Send writes if the preview breaks.
 for (const [stage, on] of [
@@ -16703,7 +16762,7 @@ for (const [stage, on] of [
             Effect.andThen(Deferred.await(release)),
           ),
           ...((outcome === "failed preview" || outcome === "stop failed preview") && {
-            answer: { status: 403, body: {} },
+            answer: { status: outcome === "failed preview" ? 503 : 403, body: {} },
           }),
         });
         world.keepLaterEdits();
