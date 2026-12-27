@@ -2596,7 +2596,7 @@ it("F1 to F7 F12 F15 leaves everybody in peace while a merge is being finished, 
   // What was sent is in main, which is said at once.
   const good = { _tag: "merged", ...merge } as const;
   await act(() => cad.set(during(good, { ...agreed, finishing: "updating" })));
-  await expect.element(page.getByRole("heading", { name: "In Onshape's main" })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "In Onshape" })).toBeVisible();
   await expect.element(page.getByText("Updating the panel")).toBeVisible();
   await isQuiet();
   await page.screenshot({ path: "__screenshots__/cad-panel/finishing-updating.png" });

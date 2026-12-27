@@ -835,10 +835,12 @@ it.each([
     const next = page.getByRole("status").filter({ hasText: /^Click a flat face/ });
     await expect.element(next).toBeVisible();
     // Clicks go through it to the model, so only its place can tell.
-    const card = page.getByRole("heading", { name: "In Onshape's main" }).element();
-    const open = page
-      .getByRole("region", { name: "In Onshape's main" })
-      .getByText("Open in Onshape");
+    const card = page.getByRole("heading", { name: "In Onshape" }).element();
+    const details = button("In Onshape");
+    await expect.element(details).toHaveAttribute("aria-expanded", "false");
+    await vi.waitFor(() => expect(isOnTop(details)).toBe(true));
+    await details.click();
+    const open = page.getByRole("region", { name: "In Onshape" }).getByText("Open in Onshape");
     await vi.waitFor(() => {
       const [words, title] = [next.element(), card].map((each) => each.getBoundingClientRect());
       const done = open.element().getBoundingClientRect();

@@ -247,9 +247,7 @@ const backToDraft = async () => {
   await button(/^Send to Onshape/).waitFor();
 };
 const waitForResultToClear = async () => {
-  await card("Merged")
-    .or(card("In Onshape's main"))
-    .waitFor({ state: "detached", timeout: 30_000 });
+  await card("Merged").or(card("In Onshape")).waitFor({ state: "detached", timeout: 30_000 });
 };
 
 const boreOnScreen = async () => {
@@ -2281,9 +2279,12 @@ chapter("A size that parts share", async () => {
     async (page) => {
       await panel().getByRole("button", { name: "Close", exact: true }).click();
       await sendAndMerge();
-      const done = card("In Onshape's main");
+      const done = card("In Onshape");
+      const details = button("In Onshape", done);
+      await details.click();
       await done.getByText("Also updated Side plate.").waitFor();
       await done.getByText("Weaver did not check Gearbox in detail.").waitFor();
+      await details.click();
       await seesLiveModel(page);
       await until("the branch to be deleted", () => shared.fake.branches().length === 0);
       return [check("Main's width", shared.width(), 100)];
@@ -3245,7 +3246,7 @@ chapter("A bought part on the robot", async () => {
 chapter("One click into main", async () => {
   const { robot } = onshape;
   const line = () => card("Send to Onshape and merge");
-  const isInMain = () => card("In Onshape's main").waitFor({ timeout: 60_000 });
+  const isInMain = () => card("In Onshape").waitFor({ timeout: 60_000 });
   /** What the server sent to Onshape since, to count the merges. */
   let from = onshape.fake.events.length;
   await step("Open the bracket", async () => {
@@ -3288,10 +3289,14 @@ chapter("One click into main", async () => {
     await heard.until("Checking your main workspace");
     checkSeen.resolve();
     await isInMain();
+    const details = button("In Onshape", card("In Onshape"));
+    await details.click();
     await sees("1 change");
     await until("the branch to be deleted", () => onshape.fake.branches().length === 0);
-    await card("In Onshape's main").getByText("Updating the panel").waitFor({ state: "detached" });
+    await card("In Onshape").getByText("Updating the panel").waitFor({ state: "detached" });
     onshape.slowDown(0);
+    const notCompared = await panel().getByText("Weaver could not compare the shapes").count();
+    await details.click();
     return [
       check("What it said meanwhile", await heard.all(), [
         "Checking your main workspace",
@@ -3299,7 +3304,7 @@ chapter("One click into main", async () => {
       ]),
       check("Main's width", onshape.mainSize("width"), 88),
       check("Merges", times(from, "MERGE"), 1),
-      check("Shapes not compared", await panel().getByText("Nobody could compare").count(), 0),
+      check("Shapes not compared", notCompared, 0),
     ];
   });
   await step(
@@ -3409,6 +3414,7 @@ chapter("One click into main", async () => {
     const events = robot.fake.events.length;
     await sendAndMerge();
     await isInMain();
+    await button("In Onshape", card("In Onshape")).click();
     await sees("1 new part");
     return [
       check("New on the robot in main", robot.placed().slice(before), ["PART at 60, 60, 420"]),
@@ -3470,7 +3476,7 @@ chapter("An exact draft before Send", async () => {
     });
     await step("One click uses that very check and removes the branch", async () => {
       await sendAndMerge();
-      await card("In Onshape's main").waitFor({ timeout: 60_000 });
+      await card("In Onshape").waitFor({ timeout: 60_000 });
       await until("the branch to be deleted", () => fake.branches().length === 0);
       return [
         check("Main's width", shared.width(), 60),

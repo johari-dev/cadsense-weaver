@@ -16,6 +16,7 @@ import type {
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   CheckIcon,
+  ChevronDownIcon,
   CircleDashedIcon,
   CircleIcon,
   CircleXIcon,
@@ -234,7 +235,7 @@ function useBatchTitle() {
         // Until it stops, nobody has to do anything.
         return batch.finishing ? gt`Checking your main workspace` : gt`Merged, not checked yet`;
       case "merged":
-        return batch.agreed && isAllInMain(batch) ? gt`In Onshape's main` : gt`Merged`;
+        return batch.agreed && isAllInMain(batch) ? gt`In Onshape` : gt`Merged`;
       case "merged-broken": {
         const [first, ...others] = state.problems.filter(isNewFailure);
         return first !== undefined && others.length === 0
@@ -1317,7 +1318,7 @@ function CheckMergeButton({ batch, actions }: Pick<BatchCardProps, "batch" | "ac
 }
 
 /** After a merge: catch the local copy up, clear away the branch, or put the card away. */
-function AfterMergeButtons(props: BatchCardProps) {
+function AfterMergeButtons(props: BatchCardProps & { readonly readingDetails?: boolean }) {
   const { batch, draft, syncing, actions, onDismiss } = props;
   const gt = useGT();
   // It syncs and deletes by itself. Whoever did it too would only throw away what is being read.
@@ -1357,6 +1358,7 @@ function AfterMergeButtons(props: BatchCardProps) {
   }
   // A skipped name or color is unsent work. Its only notice must stay until the user sees it.
   if (batch.state._tag === "merged" && isAllInMain(batch) && !batch.agreed?.missingLooks?.length) {
+    if (props.readingDetails || batch.queuedRevision !== undefined) return null;
     const { alsoChanges, stillFailing, isShapeUnsure } = batch.agreed ?? {};
     const hasNotes = batch.plan.placed || alsoChanges || stillFailing || isShapeUnsure;
     return (
@@ -1974,40 +1976,73 @@ function SendNotes({ alsoChanges, missingLooks }: NonNullable<CadBatch["agreed"]
 /** Where one click has brought it, and what it passed over on the way. */
 function InMain(props: BatchCardProps) {
   const { batch, draft, notices } = props;
+  const title = useBatchTitle()(batch);
+  const [expanded, setExpanded] = useState(false);
+  // A skipped edit is still in the draft. Keep the warning and the count visible.
+  const skipped = !!batch.agreed?.missingLooks?.length;
+  const showDetails = skipped || expanded;
+  const heading = (
+    <>
+      <CheckIcon aria-hidden className="size-4 shrink-0" />
+      {title}
+    </>
+  );
+  return (
+    <section
+      aria-label={title}
+      className={cn(
+        CAD_SURFACE_CLASS,
+        "ml-auto flex max-h-[min(26rem,100%)] max-w-full flex-col gap-1.5 px-3 py-2",
+        showDetails ? "w-full @2xl:w-75" : "w-fit @2xl:max-w-75",
+      )}
+    >
+      <h3 className="flex items-center gap-1.5 text-sm font-medium text-success-foreground">
+        {skipped ? (
+          heading
+        ) : (
+          <button
+            type="button"
+            className="flex w-full items-center gap-1.5 rounded-sm"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {heading}
+            <ChevronDownIcon
+              aria-hidden
+              className={cn(
+                "ml-auto size-4 shrink-0 text-muted-foreground",
+                expanded && "rotate-180",
+              )}
+            />
+          </button>
+        )}
+      </h3>
+      <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain text-muted-foreground empty:hidden">
+        {batch.canQueue || batch.queuedRevision !== undefined ? (
+          <NextSend {...props} />
+        ) : hasNewerChanges(batch, draft) ? (
+          <LeftToDo batch={batch} draft={draft} />
+        ) : null}
+        {notices}
+        {showDetails ? <SendDetails batch={batch} /> : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 empty:hidden">
+        <AfterMergeButtons {...props} readingDetails={expanded} />
+      </div>
+    </section>
+  );
+}
+
+function SendDetails({ batch }: Pick<BatchCardProps, "batch">) {
   const gt = useGT();
   const summary = usePlanSummary()(batch);
-  const { documentId, workspaceId, elementId } = batch.plan.placed?.on ?? batch.plan.source;
   const { stillFailing = 0 } = batch.agreed ?? {};
   return (
-    <Card
-      tone="success"
-      batch={batch}
-      buttons={
-        <>
-          <Button
-            size="xs"
-            variant="outline"
-            render={
-              <a
-                href={`https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`}
-                target="_blank"
-                rel="noreferrer"
-              />
-            }
-          >
-            <T>Open in Onshape</T>
-          </Button>
-          <AfterMergeButtons {...props} />
-        </>
-      }
-    >
+    <>
       {summary ? <p className="font-medium text-foreground">{summary}</p> : null}
       {batch.agreed?.isShapeUnsure ? (
         <p>
-          <T>
-            Onshape rebuilt everything without new errors. Nobody could compare its shape with the
-            one here, so look at it once.
-          </T>
+          <T>Onshape rebuilt everything without new errors. Weaver could not compare the shapes.</T>
         </p>
       ) : null}
       {stillFailing === 0 ? null : (
@@ -2026,13 +2061,11 @@ function InMain(props: BatchCardProps) {
           <HowHeld {...batch.plan.placed} />
         </p>
       )}
-      {batch.canQueue || batch.queuedRevision !== undefined ? (
-        <NextSend {...props} />
-      ) : hasNewerChanges(batch, draft) ? (
-        <LeftToDo batch={batch} draft={draft} />
-      ) : null}
-      {notices}
-    </Card>
+      {batch.agreed ? <SendNotes {...batch.agreed} /> : null}
+      <div>
+        <OpenTabInOnshape tab={batch.plan.placed?.on ?? batch.plan.source} />
+      </div>
+    </>
   );
 }
 

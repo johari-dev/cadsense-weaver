@@ -3589,7 +3589,7 @@ it("P1 offers Send beside the part while the result of the last one is still the
   const batch = { ...batchOf(mergedState(), { plan }), branchWorkspaceId: null, agreed: {} };
   await using app = await openRobot({ ...one, draft, batch });
   await button(/^Back to /).click();
-  await expect.element(page.getByRole("region", { name: "In Onshape's main" })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "In Onshape" })).toBeVisible();
   await send.click();
   const { on } = one.placing;
   await vi.waitFor(() =>
@@ -3599,13 +3599,49 @@ it("P1 offers Send beside the part while the result of the last one is still the
   );
 });
 
+it("keeps a queued send visible and pauses dismissal while reading the result", async () => {
+  const world = sendable([], []);
+  await using app = await openRobot(world);
+  const { manifest } = world.draft;
+  const source = { ...manifest.source, microversionId: OnshapeMicroversionId.make(id("7")) };
+  const draft = { ...world.draft, revision: 4, manifest: { ...manifest, source } };
+  const batch = {
+    ...agreedBatch(world, mergedState(), {
+      alsoChanges: { partStudios: ["Side plate"], notChecked: [], assemblies: ["Gearbox"] },
+    }),
+    branchWorkspaceId: null,
+  };
+  using _timers = fakeTimers();
+  const queued = { ...batch, queuedRevision: 4 };
+  await act(() => app.cad.set({ draft, batch: queued }));
+  await act(() => vi.advanceTimersByTime(10_000));
+  await expect.element(page.getByText("Next send queued")).toBeVisible();
+  await act(() => app.cad.set({ batch }));
+  const details = button("In Onshape");
+  const toggle = () => act(() => (details.element() as HTMLElement).click());
+  await expect.element(details).toHaveAttribute("aria-expanded", "false");
+  await toggle();
+  await act(() => vi.advanceTimersByTime(10_000));
+  await expect.element(page.getByText("Also updated Side plate.")).toBeVisible();
+  await toggle();
+  await act(() => vi.advanceTimersByTime(10_000));
+  await expect.element(details).not.toBeInTheDocument();
+});
+
 it("P7 P8 says that it is in main, with what went in, and what nobody looked at", async () => {
   const world = sendable(BRACES);
   const agreed = { isShapeUnsure: true, stillFailing: 2 } as const;
   await using app = await openRobot({ ...world, batch: agreedBatch(world, mergedState(), agreed) });
-  const done = page.getByRole("region", { name: "In Onshape's main" });
+  const done = page.getByRole("region", { name: "In Onshape" });
+  const details = done.getByRole("button", { name: "In Onshape" });
+  await expect.element(details).toHaveAttribute("aria-expanded", "false");
+  await expect.element(done.getByText("3 changes, 2 new parts")).not.toBeInTheDocument();
+  await expect.element(done.getByText("Open in Onshape")).not.toBeInTheDocument();
+  await expect.element(done.getByRole("button", { name: /Sync$/ })).toBeVisible();
+  await details.click();
+  await expect.element(details).toHaveAttribute("aria-expanded", "true");
   await expect.element(done.getByText("3 changes, 2 new parts")).toBeVisible();
-  await expect.element(done.getByText(/Nobody could compare its shape/)).toBeVisible();
+  await expect.element(done.getByText(/Weaver could not compare the shapes/)).toBeVisible();
   await expect
     .element(done.getByText("2 features have the same problems as before."))
     .toBeVisible();
@@ -3617,6 +3653,7 @@ it("P7 P8 says that it is in main, with what went in, and what nobody looked at"
       `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
     );
   await shot("one-click-in-main");
+  await details.click();
   const reported = {
     alsoChanges: { partStudios: ["Side plate"], notChecked: [], assemblies: ["Gearbox"] },
     missingLooks: ["Spacer"],
