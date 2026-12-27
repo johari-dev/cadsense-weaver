@@ -42,7 +42,9 @@ export async function playRobot(input: Input) {
   const linkBox = panel.getByLabel("Onshape link");
   const send = panel.getByRole("button", { name: "Send to Onshape and merge", exact: true });
   const main = panel.getByRole("img", { name: "Onshape Main. Mates are not checked", exact: true });
-  const result = panel.getByRole("region", { name: /^In Onshape(’s main|'s main)?$/ });
+  const statusLine = panel.locator("[data-cad-status]");
+  const sending = statusLine.getByText(/^Sending to Onshape, \d+ s$/);
+  const result = statusLine.getByRole("button", { name: "In Onshape", exact: true });
   const time = () => Date.now() - startedAt;
   const trace = (event: string, details: object = {}) => {
     const entry = { ms: time(), event, ...details };
@@ -274,11 +276,9 @@ export async function playRobot(input: Input) {
       // Until the panel acknowledges Send, typing can cancel the pending field save.
       await wait(
         "Send to start",
-        () => {
+        async () => {
           if (/nothing was sent/i.test(last)) throw new Error(last);
-          return /Checking in Onshape|Merging into your main workspace|Checking your main workspace/.test(
-            last,
-          );
+          return sending.isVisible();
         },
         30,
       );
@@ -292,16 +292,19 @@ export async function playRobot(input: Input) {
       await wait("the merge", () => read().merges >= turn);
       await shot(name("merge"));
       await result.waitFor({ timeout: 120_000 });
+      trace(name("result"));
       if (first) {
-        const details = result.getByRole("button", { name: "In Onshape", exact: true });
-        await details.click();
-        await result.locator('button[aria-expanded="true"]').waitFor();
+        await result.click();
+        await wait(
+          "Send details",
+          async () => (await result.getAttribute("aria-expanded")) === "true",
+          5,
+        );
         await shot("details");
-        await details.click();
-        await result.locator('button[aria-expanded="false"]').waitFor();
+        await result.click();
       }
       await shot(name("success"));
-      await result.waitFor({ state: "hidden", timeout: 120_000 });
+      await result.waitFor({ state: "hidden", timeout: 15_000 });
       trace(name("dismissed"));
       await wait(
         "Main confirmation",

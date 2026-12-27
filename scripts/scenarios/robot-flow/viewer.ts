@@ -88,9 +88,10 @@ export async function watchViewer(page: Page, receive: (frame: Frame & { at: num
       );
       const box = canvas?.getBoundingClientRect();
       const status = Array.from(
-        root?.querySelectorAll<HTMLElement>('[role="status"],[role="alert"]') ?? [],
+        root?.querySelectorAll<HTMLElement>('[data-cad-status], [role="status"], [role="alert"]') ??
+          [],
       )
-        .filter((one) => one.checkVisibility())
+        .filter((one) => one.checkVisibility() && !one.parentElement?.closest("[data-cad-status]"))
         .map((one) => one.innerText)
         .join(" ");
       const robot = root?.querySelector("[data-robot-send]");
