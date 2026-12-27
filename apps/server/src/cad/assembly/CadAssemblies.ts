@@ -300,8 +300,11 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const scope = yield* Effect.scope;
-  /** Held for a whole open or sync, so that only one at a time decides what is loaded. */
+  /** Serializes publication with local redraws and cancellation, never a read from Onshape. */
   const threadLock = yield* KeyedLock.make<ThreadId>();
+  /** Only a second Sync waits for the first, so it can check `seen` again. */
+  const syncing = yield* KeyedLock.make<ThreadId>();
+  const opening = new Map<ThreadId, { readonly openingId: string | undefined }>();
   /** Two threads that need the same source keep it one after the other. */
   const sourceLock = yield* KeyedLock.make<string>();
   const readLock = yield* KeyedLock.make<ThreadId>();
@@ -760,15 +763,25 @@ const make = Effect.gen(function* () {
 
   const start = Effect.fn("CadAssemblies.start")(function* (
     input: CadOpenAssemblyInput,
+    isCurrent: () => boolean,
     onSaved?: (revision: number) => void,
   ) {
     const tab = Option.getOrNull(PartStudioReads.parseTabUrl(input.url));
     if (tab === null) return yield* refuse("not-an-assembly");
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const read = yield* readAssembly({ bridge, tab, accountId });
-    // Whoever cancels now gets the whole of it, or it would be open after a restart only.
-    yield* Effect.uninterruptible(
-      replaceWith(input, accountId, read).pipe(Effect.map((revision) => onSaved?.(revision))),
+    // A cancel or a newer open may have won while the list was on its way.
+    return yield* threadLock.withLock(
+      input.threadId,
+      Effect.suspend(() => {
+        if (!isCurrent()) return Effect.succeed(false);
+        // Save and tell the caller together even if cancellation crosses the reply.
+        return replaceWith(input, accountId, read).pipe(
+          Effect.tap((revision) => Effect.sync(() => onSaved?.(revision))),
+          Effect.as(true),
+          Effect.uninterruptible,
+        );
+      }),
     );
   });
   const replaceWith = Effect.fnUntraced(function* (
@@ -828,25 +841,45 @@ const make = Effect.gen(function* () {
     return saved.revision;
   });
 
-  const open: CadAssemblies["Service"]["open"] = (input, onSaved) =>
-    threadLock.withLock(input.threadId, start(input, onSaved));
+  const open: CadAssemblies["Service"]["open"] = (input, onSaved) => {
+    const { threadId, openingId } = input;
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const request = { openingId };
+        opening.set(threadId, request);
+        return request;
+      }),
+      (request) =>
+        start(input, () => opening.get(threadId) === request, onSaved).pipe(
+          Effect.flatMap((saved) => (saved ? Effect.void : Effect.fail(refuse("no-assembly")))),
+        ),
+      (request) =>
+        Effect.sync(() => {
+          if (opening.get(threadId) === request) opening.delete(threadId);
+        }),
+    );
+  };
 
   const sync: CadAssemblies["Service"]["sync"] = ({ threadId, seen }) =>
     find(threadId).pipe(
-      Effect.flatMap(({ saved }) => {
+      Effect.flatMap((opened) => {
+        const { saved } = opened;
         if (saved === null) return Effect.fail(refuse("no-assembly"));
-        // Looked at under the lock, so whoever read it meanwhile is through.
-        return seen !== undefined && seen !== saved.revision
-          ? Effect.void
-          : start({ threadId, url: saved.url });
+        if (seen !== undefined && seen !== saved.revision) return Effect.void;
+        // Redrawing changes the record. Only replacement or cancellation changes the list.
+        return Effect.asVoid(
+          start({ threadId, url: saved.url }, () => opened.saved?.assembly === saved.assembly),
+        );
       }),
-      (effect) => threadLock.withLock(threadId, effect),
+      (effect) => syncing.withLock(threadId, effect),
     );
 
   const cancel: CadAssemblies["Service"]["cancel"] = Effect.fn("CadAssemblies.cancel")(
     function* (input) {
       const { threadId } = input;
       const opened = yield* find(threadId);
+      if ("openingId" in input && opening.get(threadId)?.openingId === input.openingId)
+        opening.delete(threadId);
       // Another one can have been opened since the click, or the last shape have come.
       if (opened.saved?.robot !== null) return;
       if (
