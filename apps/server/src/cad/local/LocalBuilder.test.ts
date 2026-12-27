@@ -76,7 +76,7 @@ const setUp = Effect.fn("setUp")(function* (
   const until = (isSo: (state: LocalBuilder.WorkerState) => boolean) =>
     builder.state.pipe(Stream.filter(isSo), Stream.runHead, Effect.timeout("10 seconds"));
   const ended = until((state) => state === null);
-  return { build, until, ended, modelPath, fs };
+  return { builder, build, until, ended, modelPath, fs };
 });
 const run = <A, E>(test: Effect.Effect<A, E, NodeServices.NodeServices | Scope.Scope>) =>
   test.pipe(Effect.scoped, Effect.provide(NodeServices.layer));
@@ -125,6 +125,64 @@ it.live("builds the recorded bracket into a model file, and only what changed af
       assert.strictEqual(other.type === "built" && other.reused, 0);
     }),
   ),
+);
+
+// A warm-up must not draw a draft, a new worker must skip the original but build the edit,
+// and stale or damaged comparisons must never stand in for the matching original.
+it.live(
+  "uses the prepared original after the worker exits, only for the same inputs",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const { builder, build, modelPath, fs } = yield* setUp({ replaceAtBytes: 0 });
+        yield* build("base", bracket.features);
+        const cache = { path: modelPath + ".original", engineId: "one" };
+        const original = {
+          features: bracket.features,
+          variables: [],
+          mayFail: [],
+          sketchText: null,
+          onshapePath: modelPath,
+        };
+        const request = {
+          ...original,
+          draft: "part",
+          looks: [],
+          onshape: null,
+          original,
+          cache,
+          modelPath: modelPath + ".draft",
+          features: bracket.features.slice(0, -1),
+          variables: [{ name: "added", value: "0.01 meter" }],
+        };
+        const warm = yield* builder.build({ ...request, prepareOnly: true });
+        if (warm.type !== "built") return assert.fail(warm.reason);
+        assert.isNull(warm.modelId);
+        assert.isFalse(yield* fs.exists(request.modelPath));
+        const kept = yield* fs.readFile(cache.path);
+        const preview = yield* builder.build(request);
+        if (preview.type !== "built") return assert.fail(preview.reason);
+        assert.isTrue(preview.usedOriginal);
+        assert.isNotNull(preview.modelId);
+        assert.lengthOf(preview.partly!.features, request.features.length);
+        yield* fs.writeFile(cache.path, kept.subarray(0, kept.length - 1));
+        const cold = yield* builder.build(request);
+        if (cold.type !== "built") return assert.fail(cold.reason);
+        assert.isFalse(cold.usedOriginal);
+        assert.deepEqual(cold.partly, preview.partly);
+        assert.strictEqual(cold.modelId, preview.modelId);
+        for (const changed of [
+          { cache: { ...cache, engineId: "two" } },
+          { original: { ...original, variables: request.variables } },
+          { original: { ...original, onshapePath: request.modelPath } },
+        ]) {
+          yield* fs.writeFile(cache.path, kept);
+          const fresh = yield* builder.build({ ...request, ...changed, prepareOnly: true });
+          assert.isTrue(fresh.type === "built" && !fresh.usedOriginal);
+        }
+      }),
+    ),
+  60_000,
 );
 
 it.live("P1 S2 U1 names the feature that never ends, and builds the next draft", () =>
@@ -176,6 +234,29 @@ it.live("P5 ends the worker when nobody needs it", () =>
       const { build, ended } = yield* setUp({ puppet: true, idleTimeout: "50 millis" });
       yield* build("fine");
       yield* ended;
+    }),
+  ),
+);
+
+it.live("a background comparison yields the worker to another draft", () =>
+  run(
+    Effect.gen(function* () {
+      const { builder, build, until, modelPath } = yield* setUp({ puppet: true });
+      const preparing = yield* Effect.forkChild(
+        builder.prepare({
+          draft: "hangs",
+          features: [],
+          looks: [],
+          variables: [],
+          sketchText: null,
+          mayFail: [],
+          modelPath,
+          onshape: null,
+        }),
+      );
+      yield* until((state) => state?.buildingId === "B");
+      assert.strictEqual((yield* build("fine").pipe(Effect.timeout("5 seconds"))).type, "built");
+      yield* Fiber.join(preparing);
     }),
   ),
 );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { changesBetween } from "../src/replay/Changes.ts";
+import { changesBetween, changesSince, prepareComparison } from "../src/replay/Changes.ts";
 import type { FeatureJson, ParameterJson } from "../src/replay/FeatureList.ts";
 import type { Rebuild } from "../src/replay/PartStudio.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
@@ -76,7 +76,11 @@ const compared = (then: readonly FeatureJson[], now: readonly FeatureJson[]) => 
   const makers = (rebuild: Rebuild, ids: ReadonlySet<string>) =>
     [...ids].map((id) => rebuild.geometry!.entities.get(id)!.createdBy[0]).toSorted();
   const said = (before: ReturnType<typeof run>, after: ReturnType<typeof run>) => {
-    const { features, gone, made: added } = changesBetween(before, after);
+    const changes = changesBetween(before, after);
+    const prepared = structuredClone(prepareComparison(before));
+    // Body matching must leave the original intact for the next edit.
+    for (let edit = 0; edit < 2; edit++) expect(changesSince(prepared, after)).toEqual(changes);
+    const { features, gone, made: added } = changes;
     return {
       features: now.map(({ featureId }) => featureId).filter((id) => features.has(id)),
       gone: makers(before.rebuild, gone),
@@ -92,6 +96,16 @@ const compared = (then: readonly FeatureJson[], now: readonly FeatureJson[]) => 
 const nothing = { features: [], gone: [], made: [] };
 
 describe("what a change made different", () => {
+  it("requires a new comparison if a formerly unknown pick now names a feature", () => {
+    const run = (features: readonly FeatureJson[]) => ({
+      list: { features },
+      rebuild: runtime.partStudio().rebuild({ features }, { leaveOut: true }),
+    });
+    const one = custom("Custom", written("part", bodyOf("Rod_1")));
+    const prepared = prepareComparison(run([one]));
+    expect(changesSince(prepared, run([...sizes("1 mm"), ...rods, one]))).toBeNull();
+  });
+
   it("names the features a size reaches, and the parts they made", () => {
     expect(compared([...sizes("10 mm"), ...rods], [...sizes("10 mm"), ...rods])).toEqual(nothing);
     expect(compared([...sizes("10 mm"), ...rods], [...sizes("12 mm"), ...rods])).toEqual({

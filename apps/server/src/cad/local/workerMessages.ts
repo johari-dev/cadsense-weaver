@@ -8,6 +8,9 @@ export interface BuildRequest extends Omit<DraftToBuild, "references"> {
   /** Where the text of what sketches refer to is, and which of those references may take theirs from it. */
   readonly sketchText: { readonly path: string; readonly keys: ReadonlyArray<string> } | null;
   readonly id: number;
+  /** Prepare the unedited comparison only. No draft model is written. */
+  readonly prepareOnly?: true;
+  readonly cache?: { readonly path: string; readonly engineId: string };
   /** Where to put the model file. */
   readonly modelPath: string;
   /**
@@ -62,6 +65,7 @@ export type BuildAnswer =
       /** The SHA-256 of the file at `modelPath`, null when there is none. */
       readonly modelId: string | null;
       readonly comparison: Comparison;
+      readonly usedOriginal?: boolean;
       /** Only for a request with an `original`, and null when none of its parts is known here. */
       readonly partly?: Omit<BuiltPartly, "file"> | null;
       /** What the engine holds. It never gives any back, so the server replaces the worker. */

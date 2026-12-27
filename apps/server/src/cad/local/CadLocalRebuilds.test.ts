@@ -25,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -91,7 +92,8 @@ import * as fs from "node:fs";
 import * as readline from "node:readline";
 const send = (answer) => fs.writeSync(1, JSON.stringify(answer) + "\\n");
 for await (const line of readline.createInterface({ input: process.stdin })) {
-  const { id, features, modelPath, onshape } = JSON.parse(line);
+  const { id, features, modelPath, onshape, original, prepareOnly } = JSON.parse(line);
+  if (original) fs.appendFileSync(original.onshapePath + ".parts", prepareOnly ? "w" : "d");
   const onshapePath = onshape && onshape.path;
   if (onshapePath !== null) fs.appendFileSync(onshapePath + ".asked", "x");
   const [crash, ...later] = onshapePath === null ? [] : fs.readFileSync(onshapePath, "utf8").split(" ").filter(Boolean);
@@ -521,6 +523,52 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       assert.notProperty(failed, "originalStop");
     }),
   ),
+);
+
+// A sync can publish more than once. Neither publication should build the just-sent draft
+// again, nor should a clean result prevent the next edit from reaching the worker.
+it.live(
+  "prepares on selection, skips the clean sync after an edit and builds the next edit",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* startWorld([[mine, bracket]], { puppet: true });
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* world.onshapeHasText("");
+        const calls = fs
+          .readFileString(path + ".parts")
+          .pipe(Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 150 }));
+        const waitFor = (revision: number) =>
+          world.until(mine, ({ result }) => result?.draftRevision === revision);
+        const revision = () =>
+          world.mirror.readDraft({ threadId: mine }).pipe(Effect.map((d) => d.revision));
+        yield* waitFor(yield* revision());
+        assert.strictEqual(yield* calls, "w");
+        yield* world.edit(mine, [thickness("20 mm")]);
+        yield* waitFor(yield* revision());
+        assert.strictEqual(yield* calls, "wd");
+        const draft = yield* world.mirror.readDraft({ threadId: mine });
+        const compared = yield* world.timesCompared(path);
+        yield* world.syncFeatures(mine, draft.workingFeatures);
+        const observed = yield* Deferred.make<void>();
+        world.afterShapesRead(Deferred.succeed(observed, undefined).pipe(Effect.asVoid));
+        const watching = yield* world.rebuilds
+          .watch({ threadId: mine })
+          .pipe(Stream.runDrain, Effect.forkScoped);
+        yield* Deferred.await(observed);
+        yield* world.until(
+          mine,
+          ({ result, rebuilding }) => result === null && rebuilding === null,
+        );
+        assert.strictEqual(yield* world.timesCompared(path), compared);
+        assert.strictEqual(yield* calls, "wd");
+        yield* world.edit(mine, [thickness("25 mm")]);
+        yield* waitFor(yield* revision());
+        assert.strictEqual(yield* calls, "wdd");
+        yield* Fiber.interrupt(watching);
+      }),
+    ),
+  45_000,
 );
 
 it.live("W3 S1 a part that is not built here as a whole is shown part by part", () =>

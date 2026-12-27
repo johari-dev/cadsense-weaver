@@ -9,6 +9,8 @@ import type {
 import { shownName } from "@t3tools/shared/cadNames";
 import {
   changesBetween,
+  changesSince,
+  prepareComparison,
   entitiesByBody,
   type Entity,
   type FeatureListJson,
@@ -24,7 +26,7 @@ import {
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
-import { knownParts, partByPart, type PartByPart } from "./partByPart.ts";
+import { knownParts, originalParts, partByPart, type PartByPart } from "./partByPart.ts";
 
 export type TableVariable = { readonly name: string } & (
   | {
@@ -287,6 +289,13 @@ const calledIn = (
   return feature?.namespace && /^#\w+$/.test(feature.name) ? feature.featureType : null;
 };
 
+/** Plain data only. The worker can keep this after the geometry kernel exits. */
+export interface JudgedOriginal {
+  readonly base: ReturnType<typeof originalParts>;
+  readonly comparison: ReturnType<typeof prepareComparison>;
+  readonly known: ReadonlyMap<string, string>;
+}
+
 /** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
 export const makeBuilder = (
   runtime: FeatureScriptRuntime,
@@ -332,27 +341,23 @@ export const makeBuilder = (
     return { list, references, rebuild };
   };
 
-  /** The original of the last draft that was built part by part, and what of it is as in Onshape. */
-  let judged: {
-    readonly key: string;
-    readonly onshape: Uint8Array;
-    readonly base: Rebuilt;
-    readonly known: ReadonlyMap<string, string>;
-  } | null = null;
-  const judge = (draft: string, { onshape, ...original }: Original) => {
-    const key = JSON.stringify([draft, original]);
-    if (judged?.key === key && Buffer.compare(judged.onshape, onshape) === 0) return judged;
+  const prepare = (draft: string, original: Original): JudgedOriginal => {
+    const { onshape } = original;
     const base = rebuiltPast(draft, original);
     const model = modelOf(base.rebuild, nameIn(original.features));
     const known =
       model === null || model === "undrawable"
         ? new Map<string, string>()
         : knownParts(model, onshape);
-    return (judged = { key, onshape, base, known });
+    return { base: originalParts(base.rebuild), comparison: prepareComparison(base), known };
   };
+
   /** Null when nothing of the change can be shown for certain: then there is only the original. */
-  const buildPartly = (input: DraftToBuild, original: Original): BuiltPartly | null => {
-    const { base, known } = judge(input.draft, original);
+  const buildPartly = (
+    input: DraftToBuild,
+    original: Original,
+    { base, comparison, known } = prepare(input.draft, original),
+  ): BuiltPartly | null => {
     if (known.size === 0) return null;
     const draft = rebuiltPast(input.draft, input);
     on.onDrawing();
@@ -361,12 +366,14 @@ export const makeBuilder = (
     const { withheld, ...shown } = partByPart({
       onshape: original.onshape,
       known,
-      base: base.rebuild,
+      base,
       draft: draft.rebuild,
       drawn,
       original: original.features,
       features: input.features,
-      changes: changesBetween(base, draft),
+      changes:
+        changesSince(comparison, draft) ??
+        changesBetween(rebuiltPast(input.draft, original), draft),
     });
     const leftOut = new Set(draft.rebuild.leftOut);
     const ran = new Map(draft.rebuild.features.map((one) => [one.featureId, one]));
@@ -480,5 +487,5 @@ export const makeBuilder = (
       reused,
     };
   };
-  return { build, buildPartly };
+  return { build, buildPartly, prepare };
 };

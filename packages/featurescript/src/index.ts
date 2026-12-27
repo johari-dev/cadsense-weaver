@@ -49,7 +49,14 @@ export {
   type FeatureListJson,
   type SketchReferences,
 } from "./replay/FeatureList.ts";
-export { changesBetween, isPart, type Changes, type Rebuilt } from "./replay/Changes.ts";
+export {
+  changesBetween,
+  changesSince,
+  prepareComparison,
+  isPart,
+  type Changes,
+  type Rebuilt,
+} from "./replay/Changes.ts";
 export type { PartStudio, Rebuild, RebuildOptions, RebuiltFeature } from "./replay/PartStudio.ts";
 export type { View } from "./preview/Render.ts";
 export { FsFault, FsThrow, type FsFrame } from "./runtime/Errors.ts";

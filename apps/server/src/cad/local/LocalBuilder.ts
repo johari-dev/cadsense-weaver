@@ -1,5 +1,6 @@
 import type { CadLocalStop, OnshapeFeatureId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -203,7 +204,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     }
   });
 
-  const build = Effect.fn("LocalBuilder.build")(
+  const execute = Effect.fn("LocalBuilder.execute")(
     function* (request: Omit<BuildRequest, "id">) {
       if (idle !== null) yield* Fiber.interrupt(idle);
       const result = yield* run(request).pipe(
@@ -226,8 +227,30 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
       return result;
     },
     Effect.onInterrupt(() => stop),
-    oneAtATime.withPermits(1),
   );
 
-  return { build, state: SubscriptionRef.changes(state) };
+  // Speculative work takes only an idle worker. An edit of this part needs that same
+  // comparison, so let it finish. Other drafts should never have to wait for it.
+  let warming: { draft: string; cancel: Deferred.Deferred<void> } | null = null;
+  const prepare = Effect.fn("LocalBuilder.prepare")(
+    function* (request: Omit<BuildRequest, "id">) {
+      const cancel = yield* Deferred.make<void>();
+      warming = { draft: request.draft, cancel };
+      yield* Effect.raceFirst(execute({ ...request, prepareOnly: true }), Deferred.await(cancel));
+    },
+    Effect.ensuring(
+      Effect.sync(() => {
+        warming = null;
+      }),
+    ),
+    oneAtATime.withPermitsIfAvailable(1),
+    Effect.asVoid,
+  );
+  const build = Effect.fn("LocalBuilder.build")(function* (request: Omit<BuildRequest, "id">) {
+    if (warming && warming.draft !== request.draft)
+      yield* Deferred.succeed(warming.cancel, undefined);
+    return yield* oneAtATime.withPermit(execute(request));
+  });
+
+  return { build, prepare, state: SubscriptionRef.changes(state) };
 });
