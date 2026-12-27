@@ -5159,10 +5159,14 @@ it.each([
   await app.click("arm gear motor");
   await act(() => app.cad.set({ batch: sentBatch(world) }));
   await expect.element(button(/^Merge/)).toBeVisible();
-  // Where there is no room for both, the send lies over the part's card, and never the other way round.
-  const within = isTight ? "[data-robot-send]" : undefined;
-  await expect.poll(() => coveredButtons(within)).toEqual([]);
+  // Even on touch, the batch details should scroll before the actions disappear.
+  await expect.poll(() => coveredButtons(isTight ? "[data-robot-send]" : undefined)).toEqual([]);
   await shot(`robot-mates-crowded-send-${width}-${height}`);
+  if (isTight) {
+    await button(/^Motor slide is broken\./).click();
+    // With the mates expanded, the whole card may scroll. Merge must remain reachable.
+    await button(/^Merge/).hover();
+  }
 });
 
 it("keeps the same selected occurrence as its local and exact drawings arrive", async () => {
