@@ -1989,7 +1989,7 @@ const make = Effect.gen(function* () {
     const check = yield* rebuilds.compareSent({
       threadId,
       base: source,
-      draft: { workingFeatures, operations, variableChanges },
+      draft: { revision: batch.plan.draftRevision, workingFeatures, operations, variableChanges },
       isOnNewerMain,
       onshape,
     });
