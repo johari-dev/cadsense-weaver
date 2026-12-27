@@ -1059,18 +1059,13 @@ function OpenedPartStudio(props: {
   }, [isGone]);
   const isCurrent = phase === "live" || phase === "still";
   const { onScreen } = props;
+  const shownVersion = JSON.stringify([onScreen?.source, onScreen?.checkedBranch]);
   const see = useEffectEvent(() => props.onSee(onScreen && { facts: onScreen, isCurrent }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the model knows what is on screen, and the row of shapes beside it has to say the same
   useLayoutEffect(() => {
     see();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the facts are a new object in every render, and only their content says that something else is on screen
-  }, [
-    isCurrent,
-    JSON.stringify(onScreen?.source),
-    onScreen?.checkedBranch,
-    onScreen?.localResult,
-    onScreen?.milestone,
-  ]);
+  }, [isCurrent, shownVersion, onScreen?.localResult, onScreen?.milestone]);
   const forget = useEffectEvent(() => props.onSee(null));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- nothing of it is on screen when the thread opens again
   useLayoutEffect(() => () => forget(), []);
