@@ -256,6 +256,7 @@ export interface CadWorld {
   /** When an agent last changed the draft. */
   readonly draftEditedAt: string | null;
   readonly syncing: boolean;
+  readonly readingShapeOnly?: boolean;
   readonly drive: CadDrive.Panel | null;
   readonly batch: CadBatch | null;
   /** What this computer made of the draft. Null on a server that cannot rebuild one. */
@@ -335,6 +336,7 @@ const statusOf = ({
   draft,
   draftEditedAt,
   syncing,
+  readingShapeOnly,
   shapeStoredAt,
   shapeModelId,
   partsWithoutShape,
@@ -352,6 +354,7 @@ const statusOf = ({
     ...(draftEditedAt !== null && { agentEditedAt: draftEditedAt }),
     workingFilesProblem: draft.workingFilesProblem,
     faceMakersKnown: true,
+    ...(readingShapeOnly && { readingShapeOnly }),
     shapeStoredAt,
     ...(shapeModelId && { shapeModelId }),
     partsWithoutShape,

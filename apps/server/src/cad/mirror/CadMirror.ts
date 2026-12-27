@@ -489,7 +489,7 @@ const make = Effect.gen(function* () {
     { readonly revision: number; readonly messageId: MessageId | null }
   >();
   const changes = yield* PubSub.unbounded<ThreadId>();
-  const syncing = new Map<ThreadId, number>();
+  const syncing = new Map<ThreadId, { copy: number; shape: number }>();
   const scope = yield* Effect.scope;
   const readingText = new Map<ThreadId, Fiber.Fiber<void>>();
   /** The shape that still follows a copy opened for a send. */
@@ -516,17 +516,19 @@ const make = Effect.gen(function* () {
     return manifest === null ? yield* refuse("not-in-onshape") : { ...copy, manifest };
   });
 
-  const countSync = (threadId: ThreadId, change: 1 | -1) =>
+  const countSync = (threadId: ThreadId, kind: "copy" | "shape", change: 1 | -1) =>
     Effect.suspend(() => {
-      syncing.set(threadId, (syncing.get(threadId) ?? 0) + change);
-      if (syncing.get(threadId) === 0) syncing.delete(threadId);
+      const pending = syncing.get(threadId) ?? { copy: 0, shape: 0 };
+      pending[kind] += change;
+      if (pending.copy === 0 && pending.shape === 0) syncing.delete(threadId);
+      else syncing.set(threadId, pending);
       return announce(threadId);
     });
   const whileSyncing = <A, E>(threadId: ThreadId, sync: Effect.Effect<A, E>) =>
     Effect.acquireUseRelease(
-      countSync(threadId, 1),
+      countSync(threadId, "copy", 1),
       () => syncLock.withLock(threadId, sync),
-      () => countSync(threadId, -1),
+      () => countSync(threadId, "copy", -1),
     );
 
   /** Another copy is here, so nobody needs that shape any more. Goes on at once: it can wait for what the caller holds. */
@@ -545,7 +547,7 @@ const make = Effect.gen(function* () {
   ) {
     const { elementId, microversionId } = source;
     const base = { elementId, microversionId };
-    yield* countSync(threadId, 1);
+    yield* countSync(threadId, "shape", 1);
     const reading = yield* Effect.gen(function* () {
       const { shape, partsWithoutShape } = yield* reads.geometry(microversionId);
       const faceFeatureIds =
@@ -576,7 +578,7 @@ const make = Effect.gen(function* () {
         Effect.logWarning("Could not read the shape of a CAD part opened for a send.", { cause }),
       ),
       Effect.interruptible,
-      Effect.ensuring(countSync(threadId, -1)),
+      Effect.ensuring(countSync(threadId, "shape", -1)),
       Effect.forkIn(scope),
     );
     readingShape.set(threadId, reading);
@@ -1746,6 +1748,7 @@ const make = Effect.gen(function* () {
         ...(byAgent && { agentEditedAt: byAgent.savedAt }),
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,
+        ...(syncing.get(threadId)?.copy === 0 && { readingShapeOnly: true }),
         shapeStoredAt: stored?.storedAt ?? null,
         ...(stored?.shapeModelId && { shapeModelId: stored.shapeModelId }),
         partsWithoutShape: stored?.partsWithoutShape ?? 0,

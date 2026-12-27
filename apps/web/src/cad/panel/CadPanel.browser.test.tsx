@@ -797,6 +797,24 @@ it("opens the change list from the keyboard and returns to its button", async ()
   await expect.element(trigger).toHaveFocus();
 });
 
+it("sends from the part while only the old shape is loading", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft, syncing: true, readingShapeOnly: true });
+  await using _app = await openPanel(WIDE);
+  const send = button(/^Send to Onshape/);
+  await expect.element(send).toBeEnabled();
+  await act(() => cad.set({ readingShapeOnly: false }));
+  await expect.element(send).toBeDisabled();
+  await act(() => cad.set({ readingShapeOnly: true }));
+  await send.click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([
+      { method: "apply", input: { revision: draft.revision, mergesWhenClean: true } },
+    ]),
+  );
+});
+
 it("sends the draft on screen, with an agent's edits next to the user's", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
