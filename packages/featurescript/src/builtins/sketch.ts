@@ -886,7 +886,22 @@ export const SKETCH_BUILTINS = {
         `${crossed.id} (${describe(crossed)}) crosses or touches itself, and which regions that makes is not supported locally yet.`,
       );
     const before = model.geometry.entities;
-    model.geometry = addSketch(oc, model.geometry, target, solved);
+    // An operation between creating and solving the sketch may have replaced its outline.
+    const outline = [...target.outline].flatMap(([id, shape]) => {
+      const edge = before.get(id);
+      return edge?.shape === shape ? [edge] : [];
+    });
+    const step =
+      outline.length === target.outline.size
+        ? model.rebuilding?.start(model.geometry, target.id, outline, {
+            sketch: target.plane,
+            solved,
+            cuts: target.cuts,
+            onRegion: target.onRegion,
+          })
+        : undefined;
+    model.geometry = step?.kept ?? addSketch(oc, model.geometry, target, solved);
+    step?.save?.(model.geometry);
     recordOwnerPlane(oc, model, before, target.plane);
     // How Onshape runs a curve drawn clockwise isn't known.
     model.noteUnknownWays(

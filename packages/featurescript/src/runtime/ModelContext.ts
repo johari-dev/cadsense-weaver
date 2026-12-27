@@ -1,3 +1,4 @@
+import type { GeometryReuse } from "../geometry/Reuse.ts";
 import { emptyGeometry, type Entity, type Frame, type GeometryState } from "../geometry/Model.ts";
 import type { Oc, Shape, ShapeSet } from "../geometry/occt.ts";
 import type { SketchPlane } from "../geometry/Sketch.ts";
@@ -188,6 +189,8 @@ export class ModelContext {
    * then stops the feature, where a custom feature's preview takes the likeliest answer.
    */
   exact = false;
+  /** Only while a studio runs a feature. Forks for trial runs always build from scratch. */
+  rebuilding: GeometryReuse | undefined;
   /** Picks of the replayed feature now running that have found something (see `picked`). */
   private readonly found = new Set<string>();
   /**
