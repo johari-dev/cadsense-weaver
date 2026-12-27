@@ -129,7 +129,6 @@ function usePartVariables(
   const features = draft?.workingFeatures;
   const [usage, setUsage] = useState<{
     key: string;
-    features: typeof features;
     used: PartVariables;
   }>();
   const hasSizes =
@@ -137,11 +136,8 @@ function usePartVariables(
     (draft.variableStudios.length ||
       draft.variableTables.some((t) => t.variables.length) ||
       features?.some((f) => f.featureType === "assignVariable"));
-  const key =
-    hasSizes &&
-    source &&
-    partId &&
-    JSON.stringify([thread, source, partId, copy.shapeStoredAt, copy.faceMakersKnown]);
+  const key = hasSizes && source && partId && JSON.stringify([thread, source, partId]);
+  const header = key && JSON.stringify([key, copy.shapeStoredAt, copy.faceMakersKnown]);
   const read = useEffectEvent(async (signal: AbortSignal) => {
     if (!source || !partId || !copy.faceMakersKnown) return [];
     const { elementId, microversionId } = source;
@@ -159,25 +155,25 @@ function usePartVariables(
   const [faces, setFaces] = useState<{ key: string; ids: Awaited<ReturnType<typeof read>> }>();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the saved model supplies the selected body's features
   useEffect(() => {
-    if (!key) return;
+    if (!header) return;
     const controller = new AbortController();
     void read(controller.signal).then((ids) => {
-      if (!controller.signal.aborted) setFaces({ key, ids });
+      if (!controller.signal.aborted) setFaces({ key: header, ids });
     });
     return () => controller.abort();
-  }, [key]);
+  }, [header]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- decoding references in the working features is asynchronous
   useEffect(() => {
-    if (!key || faces?.key !== key || !features) return;
+    if (!key || !header || faces?.key !== header || !features) return;
     let active = true;
     void partVariables(features, faces.ids).then((used) => {
-      if (active) setUsage({ key, features, used });
+      if (active) setUsage({ key, used });
     });
     return () => {
       active = false;
     };
-  }, [key, features, faces]);
-  return usage && usage.key === key && usage.features === features ? usage.used : undefined;
+  }, [key, header, features, faces]);
+  return usage && usage.key === key ? usage.used : undefined;
 }
 
 /** The features, sizes and variables of the open part, to change beside the assembly it is in. */

@@ -1480,6 +1480,11 @@ it("shows only the selected body’s sizes, with changes first and a searchable 
   ]);
   expect(width()).toBe(full);
   await shot("assembly-sizes");
+  const height = sizesCard.getByLabelText("#height Value");
+  await height.fill("97 mm");
+  await act(() => app.cad.set({ draft: { ...draft, workingFeatures: [...features] } }));
+  await expect.element(height).toHaveValue("97 mm");
+  await userEvent.keyboard("{Escape}");
   for (const name of ["Features", "Versions"]) {
     await sizesCard.getByRole("button", { name }).hover();
     await expect.element(page.getByRole("tooltip")).toHaveTextContent(name);
@@ -3486,10 +3491,13 @@ it("picks a loaded part only if the user has gone on to nothing else, and says i
   await openParts();
   await button("Add a bought part").click();
   const picked = page.getByText(/^From another document, version/);
+  await field.fill(url);
+  await app.click("bumper");
+  await backToParts();
+  await expect.element(field).toHaveValue(url);
   // What was picked is taken back, so nothing is.
   await app.click("placed-1");
   await button("Take back").click();
-  await field.fill(url);
   await button("Load").click();
   await expect.element(picked).toBeVisible();
   app.cad.refuseNextForget();

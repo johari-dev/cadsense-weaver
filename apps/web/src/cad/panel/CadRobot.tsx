@@ -251,6 +251,9 @@ function OpenedRobot(props: {
   );
   const opening = useOpenPart({ copy, actions, onShowPart });
   const [isListOpen, setListOpen] = useState(false);
+  // Keep typed links, search and expanded groups when going from the list to a part and back.
+  const [hasList, setHasList] = useState(false);
+  if (isListOpen && !hasList) setHasList(true);
   /** Lit up for as long as the user points at something about them. Nothing is picked by it. */
   const [pointed, setPointed] = useState<ReadonlyArray<string>>([]);
   /** The ids of the parts that are lit up. */
@@ -520,7 +523,12 @@ function OpenedRobot(props: {
             : 0;
           frame.style.setProperty("--cad-slide", `${-Math.ceil(shift)}px`);
         };
-        stop = observeResize([card, frame], uncover);
+        const unobserve = observeResize([card, frame], uncover);
+        const unsubscribe = viewer.onViewChange(uncover);
+        stop = () => {
+          unobserve();
+          unsubscribe();
+        };
         uncover();
       },
       () => {
@@ -821,7 +829,7 @@ function OpenedRobot(props: {
             ? "picked"
             : undefined) satisfies InUse
       }
-      className="pointer-events-none absolute inset-0"
+      className={cn("pointer-events-none absolute inset-0", cutting && "[--cad-compass:84px]")}
     >
       {opening.question}
       <div className="absolute inset-0 [translate:var(--cad-slide,0px)] motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out">
@@ -857,10 +865,11 @@ function OpenedRobot(props: {
       <div
         ref={inspector}
         data-assembly-panel
-        className="pointer-events-auto absolute right-2.5 top-2.5 z-20 flex max-h-[calc(100%-1.25rem-var(--cad-notes,0px))] w-64 max-w-[calc(100%-var(--cad-rail)-1.25rem)] flex-col overflow-y-auto overscroll-contain rounded-xl border bg-card/95 shadow-xl has-[>[data-robot-send]:only-child:empty]:hidden"
+        className="pointer-events-auto absolute right-2.5 top-2.5 z-20 flex max-h-[calc(100%-1.25rem-var(--cad-notes,0px)-var(--cad-compass,0px))] w-64 max-w-[calc(100%-var(--cad-rail)-1.25rem)] flex-col overflow-y-auto overscroll-contain rounded-xl border bg-card/95 shadow-xl has-[>[data-robot-send]:only-child:empty]:hidden"
       >
-        {isListOpen ? (
+        {isListOpen || (hasList && picked) ? (
           <CadPartsList
+            visible={isListOpen}
             assembly={assembly}
             status={isListCurrent ? status : null}
             count={count}
@@ -872,7 +881,7 @@ function OpenedRobot(props: {
               )
             }
             selected={lit}
-            clicked={clicked}
+            clicked={isListOpen ? clicked : null}
             bought={bought}
             boughtOnRobot={boughtOnRobot}
             pickedBought={pickedBoughtId}

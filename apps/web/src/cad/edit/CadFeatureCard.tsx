@@ -560,24 +560,41 @@ function Variables(props: CardProps) {
       </VariableGroup>
     ) : null;
   });
-  if (short)
+  if (short) {
+    // Keep the same keyed fields mounted when a size moves between the two groups.
+    const heading = (key: string, title: string, Icon: typeof BoxIcon) => (
+      <li
+        key={key}
+        role="presentation"
+        className="border-t border-border/60 px-2.5 pt-1.5 pb-0.5 first:border-t-0"
+      >
+        <h3 className="flex items-center gap-2 text-xs font-medium">
+          <Icon aria-hidden className="size-3.5 text-muted-foreground" />
+          {title}
+        </h3>
+      </li>
+    );
     return (
       <>
-        {changed.length ? (
-          <VariableGroup name={gt`Changed`} icon={VariableIcon}>
-            {changed}
-          </VariableGroup>
-        ) : null}
-        {used.length ? (
-          <VariableGroup
-            name={
-              props.used?.scope === "body" ? gt`Used by this part` : gt`Used by this Part Studio`
-            }
-            icon={BoxIcon}
-          >
-            {used}
-          </VariableGroup>
-        ) : null}
+        <ul className="pb-1">
+          {[
+            ...(changed.length
+              ? [heading("changed-heading", gt`Changed`, VariableIcon), ...changed]
+              : []),
+            ...(used.length
+              ? [
+                  heading(
+                    "used-heading",
+                    props.used?.scope === "body"
+                      ? gt`Used by this part`
+                      : gt`Used by this Part Studio`,
+                    BoxIcon,
+                  ),
+                  ...used,
+                ]
+              : []),
+          ]}
+        </ul>
         <button
           type="button"
           className="flex w-full items-center gap-1 border-t px-2.5 py-2 hover:bg-accent"
@@ -589,6 +606,7 @@ function Variables(props: CardProps) {
         </button>
       </>
     );
+  }
   return (
     <>
       {all ? (

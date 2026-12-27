@@ -73,6 +73,7 @@ export type ClickedPart = { readonly ids: ReadonlyArray<string> } | { readonly n
 
 /** What the assembly is made of, in Onshape's own groups. Beside the model, like the list of features. */
 export function CadPartsList(props: {
+  readonly visible: boolean;
   readonly assembly: CadAssembly;
   /** Null for a moment after a sync, while the list is still the one before it. */
   readonly status: CadAssemblyStatus | null;
@@ -150,7 +151,10 @@ export function CadPartsList(props: {
       data-parts-list
       aria-label={gt`Parts`}
       data-cad-in-use={(search === "" ? undefined : "picked") satisfies InUse}
-      className="flex min-h-32 flex-col overflow-y-auto overscroll-contain"
+      className={cn(
+        "flex min-h-32 flex-col overflow-y-auto overscroll-contain",
+        !props.visible && "hidden",
+      )}
     >
       <div className="flex items-center gap-1 border-b py-1.5 pr-2 pl-2.5">
         <h2 className="flex-1 font-medium">

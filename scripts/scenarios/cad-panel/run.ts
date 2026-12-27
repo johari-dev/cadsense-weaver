@@ -2444,6 +2444,30 @@ const loadPracticeRobot = async (parts: Locator, loading: Locator) => {
 
 chapter("The whole robot", async () => {
   let original = { x: 0, width: 0 };
+  // The red bumper stays below the card. Its vertical extent detects a refit even
+  // if the canvas keeps its width or the drawing slides to uncover the pick.
+  const bumperHeight = async (page: Page) => {
+    const frame = (await panel().locator("[data-cad-frame]").boundingBox())!;
+    const width = Math.floor(frame.width);
+    const data = await pixels(page, {
+      x: Math.floor(frame.x),
+      y: Math.floor(frame.y + frame.height / 2),
+      width,
+      height: Math.floor(frame.height / 2),
+    });
+    let top = Infinity;
+    let bottom = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const red = data[i]!;
+      if (red < 80 || red < 2 * Math.max(data[i + 1]!, data[i + 2]!)) continue;
+      const y = Math.floor(i / (4 * width));
+      top = Math.min(top, y);
+      bottom = y;
+    }
+    if (bottom <= top) throw new Error("Could not see the red bumper");
+    return bottom - top;
+  };
+  let fitted = 0;
   const { robot } = onshape;
   const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
   const loading = () => panel().getByRole("progressbar", { name: "Loading parts" });
@@ -2465,6 +2489,7 @@ chapter("The whole robot", async () => {
     check("No panel before picking a part", await parts().count(), 0);
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
     original = canvas;
+    fitted = await bumperHeight(page);
     const y = Math.round(canvas.y + canvas.height * 0.3);
     const edge = await pixels(page, {
       x: Math.round(canvas.x + canvas.width) - 12,
@@ -2492,7 +2517,12 @@ chapter("The whole robot", async () => {
     await running.page.waitForTimeout(300);
     const picked = (await panel().locator("canvas").first().boundingBox())!;
     return [
-      check("Picking the right arm leaves the drawing at full scale", picked.width, original.width),
+      check("Picking the right arm keeps the canvas width", picked.width, original.width),
+      check(
+        "The bumper stays at its original scale",
+        Math.abs((await bumperHeight(running.page)) - fitted) <= 2,
+        true,
+      ),
     ];
   });
   await step("A click on the model finds the row", async (page) => {

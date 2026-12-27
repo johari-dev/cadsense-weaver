@@ -243,7 +243,7 @@ export function PartMates(props: {
             tone === "warning" && "text-warning-foreground",
           )}
         />
-        <span className="truncate">{text}</span>
+        <span className={expanded ? "wrap-anywhere" : "truncate"}>{text}</span>
         {lines.length > 1 ? <span className="shrink-0">+{lines.length - 1}</span> : null}
         <ChevronDownIcon
           aria-hidden
