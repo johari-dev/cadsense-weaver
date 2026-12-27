@@ -16414,12 +16414,14 @@ bigScenario("Preview: Send starts before the local worker finishes", (world) =>
     const sent = yield* world.sendAll;
     yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
     yield* world.built();
-    const states = yield* world.watch().pipe(
-      Stream.take(2),
-      Stream.runCollect,
-      Effect.timeout("3 seconds"),
-      Effect.ensuring(Deferred.succeed(release, undefined)),
-    );
+    const states = yield* world
+      .watch()
+      .pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.timeout("3 seconds"),
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+      );
     const checked = states.at(-1)?.preview;
     if (checked?._tag !== "ready") return assert.fail(checked?._tag ?? "no checked drawing");
     assert.strictEqual(checked.batchId, sent.batchId);

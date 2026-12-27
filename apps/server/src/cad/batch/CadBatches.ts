@@ -4902,7 +4902,7 @@ const make = Effect.gen(function* () {
     const modelId =
       state._tag === "draft"
         ? picture?.modelId
-        : state._tag === "ready-to-merge"
+        : state._tag === "ready-to-merge" || state._tag === "merging"
           ? checked?.modelId
           : undefined;
     const microversionId =
@@ -4981,7 +4981,7 @@ const make = Effect.gen(function* () {
       sent.batch.plan.draftRevision === current.revision &&
       sent.batch.state._tag !== "discarded"
     )
-      return null;
+      return { sent: sent.batch.batchId };
     const next = withState(
       {
         ...withEarlierTabs(replacement ?? part, sent),
@@ -5076,7 +5076,31 @@ const make = Effect.gen(function* () {
           previews.withLock(manifest.source.documentId, preview(threadId, part)),
           scope,
         );
-        const answer = yield* Fiber.join(running);
+        const result = yield* Fiber.join(running);
+        let answer: CadDraftPreview | null;
+        if (result && "sent" in result) {
+          // Send won the race with the local worker. Follow its check outside the
+          // preview lock, without asking Onshape to build this draft a second time.
+          const sent = yield* SubscriptionRef.changes(yield* open(threadId)).pipe(
+            Stream.filter(
+              (saved) =>
+                saved?.batch.batchId !== result.sent ||
+                (saved.batch.state._tag !== "applying" && saved.batch.state._tag !== "checking"),
+            ),
+            Stream.runHead,
+            Effect.map(Option.getOrNull),
+          );
+          if (
+            sent?.batch.batchId !== result.sent ||
+            !sent.checked?.modelId ||
+            sent.batch.checkedAgainst !== manifest.source.microversionId ||
+            sent.batch.plan.otherParts?.length ||
+            !samePreviewInputs(sent, part)
+          )
+            return null;
+          const checked = previewResult(sent);
+          answer = checked._tag === "ready" ? checked : null;
+        } else answer = result;
         if (answer === null || (yield* mirror.readDraft({ threadId })).revision !== draftRevision)
           return null;
         return answer;
