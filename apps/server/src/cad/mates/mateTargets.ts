@@ -3,8 +3,9 @@ import type * as Effect from "effect/Effect";
 
 import type { readMesh } from "../models/readModelHeader.ts";
 
+import { add, cross, dot, length, scale, type Vector } from "./vectors.ts";
+
 type Mesh = Effect.Success<ReturnType<typeof readMesh>>;
-type Vector = readonly [number, number, number];
 type Ring = { readonly at: Vector; readonly z: Vector; readonly radius: number };
 
 /** Index in this drawing's face or edge list only. A new shape needs a new match. */
@@ -14,19 +15,6 @@ export type MateTarget = { readonly index: number; readonly at: Vector; readonly
 );
 
 const point = (a: Float32Array, i: number): Vector => [a[i * 3]!, a[i * 3 + 1]!, a[i * 3 + 2]!];
-const add = (a: Vector, b: Vector, k = 1): Vector => [
-  a[0] + k * b[0],
-  a[1] + k * b[1],
-  a[2] + k * b[2],
-];
-const scale = (a: Vector, k: number): Vector => [a[0] * k, a[1] * k, a[2] * k];
-const dot = (a: Vector, b: Vector) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vector, b: Vector): Vector => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-];
-const length = (v: Vector) => Math.hypot(...v);
 const normal = ({ normals }: Mesh, i: number): Vector =>
   scale([normals[i * 4]!, normals[i * 4 + 1]!, normals[i * 4 + 2]!], 1 / 32767);
 
