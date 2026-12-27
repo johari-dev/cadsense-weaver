@@ -130,7 +130,10 @@ function waitingForMain(
     plan.otherParts?.length ||
     last.draftRevision !== plan.draftRevision ||
     !isFromSameBase(batch, last.part) ||
-    last.ref.microversionId !== batch.checkedAgainst
+    last.ref.microversionId !==
+      (state._tag === "checking"
+        ? (batch.checkedAgainst ?? plan.source.microversionId)
+        : batch.checkedAgainst)
   )
     return false;
   if (
@@ -140,6 +143,13 @@ function waitingForMain(
   )
     return false;
 
+  if (state._tag === "checking" || (state._tag === "ready-to-merge" && batch.agreed)) {
+    return (
+      ref.microversionId === last.ref.microversionId &&
+      part.microversionId === last.part.microversionId &&
+      robot?.modelId === last.baseModelId
+    );
+  }
   const mergedAt = exactMerge(batch);
   const unfinished =
     failed || !robot || robot.revision !== status.revision || !robot.isWhole || robot.isUnconfirmed;

@@ -62,6 +62,7 @@ import {
   isOfOtherPart,
   isOfPart,
   isOver,
+  isSamePart,
   modelRevision,
   openingSource,
   shapesOf,
@@ -380,6 +381,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       copy.operationCount > 0 &&
       copy.draftRevision >= batch.plan.draftRevision &&
       (exactMerge(batch) ||
+        batch.state._tag === "checking" ||
+        (batch.state._tag === "ready-to-merge" && batch.agreed) ||
         batch.state._tag === "merging" ||
         (batch.state._tag === "merged-unverified" && !batch.state.unchecked));
     const visibleSend = sending && onScreen?.isCurrent ? onScreen.facts.source : null;
@@ -387,7 +390,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       batch &&
       visibleSend?._tag === "local" &&
       visibleSend.preview?.batchId === batch.batchId &&
-      visibleSend.modelId === batch.checkedModelId;
+      (!batch.checkedModelId || visibleSend.modelId === batch.checkedModelId);
     const newest = find("local");
     const newer =
       newest?._tag === "local" && batch && newest.draftRevision > batch.plan.draftRevision;
@@ -396,6 +399,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       ((visibleSend?._tag === "batch" && visibleSend.batchId === batch?.batchId) ||
         (visibleSend?._tag === "local" &&
           visibleSend.draftRevision === batch?.plan.draftRevision &&
+          (!visibleSend.preview || samePreview) &&
           (!newest || samePreview)))
         ? visibleSend
         : undefined;
@@ -506,7 +510,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           threadRef={threadRef}
           copy={copy}
           batch={batch}
-          rebuild={rebuild}
+          rebuild={
+            source === retained && source._tag === "local" && !source.preview
+              ? { ...rebuild, result }
+              : rebuild
+          }
           milestones={milestones}
           lookingAt={
             milestone === null
@@ -1076,6 +1084,19 @@ function OpenedPartStudio(props: {
   const labelled =
     isOlderSync || (onScreen?.source._tag === "synced" && !copy?.onshape) ? null : onScreen;
   const from = copy?.onshape?.source;
+  // Cleanup retires the file, but the live request still identifies the checked revision.
+  const mergedAt = latest && exactMerge(latest);
+  const showsMerge =
+    mergedAt &&
+    isCurrent &&
+    latest &&
+    ((labelled?.source._tag === "batch" && labelled.source.batchId === latest.batchId) ||
+      (labelled?.source._tag === "synced" &&
+        from &&
+        isSamePart(from, latest.plan.source) &&
+        from.microversionId === mergedAt))
+      ? latest
+      : null;
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
   const cutting = cutPart === openPart;
@@ -1357,18 +1378,11 @@ function OpenedPartStudio(props: {
         {copy && labelled !== null ? (
           <CadShapeLabel
             shown={labelled.source}
-            merged={
-              labelled.source._tag === "batch" &&
-              labelled.source.batchId === latest?.batchId &&
-              !!exactMerge(latest) &&
-              !!latest.checkedModelId
-            }
+            merged={showsMerge !== null}
             isBehind={
-              labelled.source._tag === "batch" &&
-              labelled.source.batchId === latest?.batchId &&
+              showsMerge !== null &&
               copy.operationCount > 0 &&
-              copy.draftRevision > latest.plan.draftRevision &&
-              !!exactMerge(latest)
+              copy.draftRevision > showsMerge.plan.draftRevision
             }
             isPreviewing={props.previewing}
             copy={copy}

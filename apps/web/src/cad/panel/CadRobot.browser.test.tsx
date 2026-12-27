@@ -5066,6 +5066,14 @@ it("keeps the exact robot through its merge until the confirmed drawing arrives"
   await using app = await openRobot({ assembly, draft, rebuild });
   await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
   app.asked.models.length = 0;
+  const { checkedModelId: _file, finishing: _step, hasBranchShape: _shape, ...sent } = batch;
+  await act(() =>
+    app.cad.set({
+      batch: { ...sent, checkedBranch: null, state: { _tag: "checking" } },
+      rebuild: { result: null, rebuilding: null },
+    }),
+  );
+  expect(app.asked.models.at(-1)).toBe("exact robot");
   await act(() => app.cad.set({ batch: { ...batch, state: { _tag: "merging" } } }));
   await act(() => app.cad.set({ batch, syncing: true }));
   await act(() => app.cad.set({ rebuild: { rebuilding: null, result: null } }));

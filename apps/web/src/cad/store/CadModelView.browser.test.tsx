@@ -398,6 +398,14 @@ it("keeps the exact part live as its preview becomes the branch and then Main", 
   await vi.waitFor(() => expect(phases.at(-1)).toBe("local live"), SLOW);
   expect(seen()).toBe("red");
   phases.length = 0;
+  const { checkedModelId: _file, finishing: _step, hasBranchShape: _shape, ...sent } = batch;
+  await act(() =>
+    app.cad.set({
+      batch: { ...sent, checkedBranch: null, state: { _tag: "checking" } },
+      rebuild: { result: null, rebuilding: null },
+    }),
+  );
+  expect(phases.at(-1)).toBe("local live");
   await act(() => app.cad.set({ batch: { ...batch, state: { _tag: "merging" } } }));
   await act(() => app.cad.set({ batch, syncing: true }));
   await act(() => app.cad.set({ rebuild: { result: null, rebuilding: null } }));
@@ -410,9 +418,12 @@ it("keeps the exact part live as its preview becomes the branch and then Main", 
   await act(() => app.cad.set({ batch: { ...done, branchWorkspaceId: null } }));
   expect(phases.at(-1)).toBe("batch live");
   await act(() =>
-    app.cad.set({ draft: draftOf([], 5, MOVED), syncing: false, shapeModelId: "red" }),
+    app.cad.set({ draft: draftOf(CHANGES, 5, MOVED), syncing: false, shapeModelId: "red" }),
   );
   await vi.waitFor(() => expect(phases.at(-1)).toBe("synced live"), SLOW);
+  await expect.element(page.getByText("Without your latest changes")).toBeVisible();
+  await act(() => app.cad.set({ draft: draftOf([], 6, MOVED) }));
+  await expect.element(page.getByText("Without your latest changes")).not.toBeInTheDocument();
   expect(phases.filter((step) => !step.endsWith(" live"))).toEqual([]);
   expect(seen()).toBe("red");
   app.models.set("cad-live", "green");
