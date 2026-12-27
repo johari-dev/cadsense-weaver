@@ -419,6 +419,11 @@ const make = Effect.gen(function* () {
       ? draft.manifest?.source
       : undefined;
 
+  const stillCurrent = Effect.fnUntraced(function* (threadId: ThreadId, drawn: CadDraftDrawing) {
+    const draft = yield* mirror.readDraft({ threadId });
+    return draft.revision === drawn.draftRevision && editedTab(draft) ? drawn : null;
+  });
+
   /** This drawing never replaces the synced assembly. */
   const drawDraft = Effect.fn("CadPlacedDrawing.drawDraft")(
     function* (threadId: ThreadId, baseModelId: string, { result, preview }: CadLocalRebuild) {
@@ -438,7 +443,7 @@ const make = Effect.gen(function* () {
         ((!ready && current.exact) ||
           (current.partModelId === modelId && current.exact === !!ready))
       )
-        return current;
+        return yield* stillCurrent(threadId, current);
       if (!modelId) return null;
       const header = (id: string) =>
         readModelHeader(cadModelPath(path, stateDir, id)).pipe(
@@ -484,8 +489,7 @@ const make = Effect.gen(function* () {
         partIds,
         exact: ready !== null,
       });
-      if (!drawn || (yield* mirror.readDraft({ threadId })).revision !== draftRevision) return null;
-      return drawn;
+      return drawn && (yield* stillCurrent(threadId, drawn));
     },
     (effect, threadId) => drawing.withLock(threadId, effect),
   );
@@ -506,16 +510,15 @@ const make = Effect.gen(function* () {
     if (!tab) return null;
     const baseModelId = status.robot.modelId;
     const draftRevision = draft.revision;
-    const current = yield* assemblies.readDraftDrawing({
-      threadId,
-      baseModelId,
-      tab,
-      draftRevision,
-    });
-    if (current)
-      return (yield* mirror.readDraft({ threadId })).revision === draftRevision ? current : null;
+    const lookup = assemblies.readDraftDrawing({ threadId, baseModelId, tab, draftRevision });
+    const current = yield* lookup;
+    if (current) return yield* stillCurrent(threadId, current);
     const result = yield* rebuilt(threadId);
-    if (result?.draftRevision !== draftRevision) return null;
+    if (!result) {
+      const late = yield* lookup;
+      return late && (yield* stillCurrent(threadId, late));
+    }
+    if (result.draftRevision !== draftRevision) return null;
     return yield* drawDraft(threadId, baseModelId, { rebuilding: null, result });
   });
 
