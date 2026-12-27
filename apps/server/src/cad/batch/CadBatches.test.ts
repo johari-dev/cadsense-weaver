@@ -13645,13 +13645,17 @@ for (const [title, prepare] of [
       const { onshape } = world;
       prepare(world);
       world.comparing.before = NOT_HERE;
-      const released = yield* Deferred.make<void>();
-      onshape.interfere({ on: isFaces, before: Deferred.await(released) });
+      const reached = yield* Deferred.make<void>();
+      const goOn = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isFaces,
+        before: Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(goOn))),
+      });
       yield* world.sendAll;
-      yield* turnsForWeaver(world);
+      yield* Deferred.await(reached);
       assert.strictEqual((yield* world.read)!.state._tag, "checking");
       assert.isFalse(onshape.calls.some(isMerge));
-      yield* Deferred.succeed(released, undefined);
+      yield* Deferred.succeed(goOn, undefined);
       yield* world.landed;
       assert.lengthOf(world.shapesSaved, 1);
       const lists = onshape.calls.filter(listsParts).map(({ path }) => path);
