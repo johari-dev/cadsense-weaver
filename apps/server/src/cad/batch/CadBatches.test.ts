@@ -971,6 +971,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
     watch: () => batches().watchDraft({ threadId }),
+    rebuilding: () => SubscriptionRef.set(local, { rebuilding: draft.revision, result: null }),
     built: (complete = false, partly?: CadLocalResult["partly"]) =>
       SubscriptionRef.set(local, {
         rebuilding: null,
@@ -5478,6 +5479,48 @@ scenario("Preview: only the changes missing from a partial drawing need Onshape"
     assert.lengthOf(world.onshape.calls.filter(isUpdate), 2);
     assert.lengthOf(world.onshape.branches(), 1);
   }),
+);
+
+// A late original model restarts the local worker, even though the draft is unchanged.
+// The exact shape must arrive while that worker is still busy and survive its late reply.
+scenario(
+  "Preview: restarting the local worker cannot hold up a picture of the same edit",
+  (world) =>
+    Effect.gen(function* () {
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const restarted = yield* Deferred.make<void>();
+      const ready = yield* Deferred.make<void>();
+      world.onshape.interfere({
+        on: isFaces,
+        after: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      const revision = world.draft().revision;
+      const held = yield* world.watch().pipe(
+        Stream.tap((state) => {
+          if (state.rebuilding !== revision) return Effect.void;
+          assert.strictEqual(state.result, null);
+          if (state.preview?._tag === "ready") return Deferred.succeed(ready, undefined);
+          assert.strictEqual(state.preview?._tag, "building");
+          return Deferred.succeed(restarted, undefined);
+        }),
+        Stream.filter((state) => state.rebuilding === null && state.preview?._tag === "ready"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      yield* world.rebuilding();
+      yield* Deferred.await(restarted).pipe(Effect.timeout("2 seconds"));
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.await(ready).pipe(Effect.timeout("2 seconds"));
+      yield* world.built();
+      const final = Option.getOrThrow(yield* Fiber.join(held).pipe(Effect.timeout("2 seconds")));
+      assert.strictEqual(final.preview?.draftRevision, revision);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+    }),
 );
 
 scenario("Preview: a refused feature comes back by name with the reason from Onshape", (world) =>

@@ -4955,54 +4955,87 @@ const make = Effect.gen(function* () {
     return result;
   });
 
+  const previewFor = (
+    threadId: ThreadId,
+    draftRevision: number,
+  ): Stream.Stream<CadDraftPreview | null> => {
+    const unavailable: CadDraftPreview = { _tag: "unavailable", draftRevision, reason: "unknown" };
+    const start = Effect.gen(function* () {
+      const draft = yield* mirror.readDraft({ threadId });
+      if (
+        draft.revision !== draftRevision ||
+        draft.workingFilesProblem !== null ||
+        misleadingProblem(draft.baseFeatures, draft.workingFeatures) !== null
+      )
+        return Stream.make(null);
+      const { manifest } = draft;
+      if (!manifest)
+        return Stream.make({ _tag: "unavailable", draftRevision, reason: "no-target" });
+      const part = yield* documentSnapshot(threadId, { ...draft, manifest });
+      if (part.batch.plan.operations.length === 0 && !part.batch.plan.variableChanges?.length)
+        return Stream.make(null);
+      if (!isOfThisApp(part)) return Stream.make(unavailable);
+      const work = Effect.gen(function* () {
+        yield* Effect.sleep("650 millis");
+        // Cancelling a listener must never interrupt a write between Onshape's reply and our
+        // record of it. Queued jobs re-read the revision under the lock before doing anything.
+        const running = yield* Effect.forkIn(
+          previews.withLock(manifest.source.documentId, preview(threadId, part)),
+          scope,
+        );
+        const answer = yield* Fiber.join(running);
+        if (answer === null || (yield* mirror.readDraft({ threadId })).revision !== draftRevision)
+          return null;
+        return answer;
+      }).pipe(Effect.orElseSucceed(() => unavailable));
+      const estimateSeconds = previewSeconds.get(partKey(manifest.source));
+      return Stream.make({
+        _tag: "building",
+        draftRevision,
+        ...(estimateSeconds && { estimateSeconds }),
+      }).pipe(Stream.concat(Stream.fromEffect(work)));
+    });
+    return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable))));
+  };
+
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
-    rebuilds.watch({ threadId }).pipe(
-      Stream.switchMap((local) => {
-        const { result, rebuilding } = local;
-        if (rebuilding !== null || !result?.stop) return Stream.make(local);
-        const { partly } = result;
-        if (partly && !partly.doubtful.length && !partly.leftOut.length && !partly.missesParts)
-          return Stream.make(local);
-        const { draftRevision } = result;
-        const show = (preview: CadDraftPreview): CadLocalRebuild => ({ ...local, preview });
-        const unavailable = show({ _tag: "unavailable", draftRevision, reason: "unknown" });
-        const start = Effect.gen(function* () {
-          const draft = yield* mirror.readDraft({ threadId });
-          if (
-            draft.revision !== draftRevision ||
-            draft.workingFilesProblem !== null ||
-            misleadingProblem(draft.baseFeatures, draft.workingFeatures) !== null
-          )
-            return Stream.make(local);
-          const { manifest } = draft;
-          if (!manifest)
-            return Stream.make(show({ _tag: "unavailable", draftRevision, reason: "no-target" }));
-          const part = yield* documentSnapshot(threadId, { ...draft, manifest });
-          if (part.batch.plan.operations.length === 0 && !part.batch.plan.variableChanges?.length)
-            return Stream.make(local);
-          if (!isOfThisApp(part)) return Stream.make(unavailable);
-          const work = Effect.gen(function* () {
-            yield* Effect.sleep("650 millis");
-            // Cancelling a listener must never interrupt a write between Onshape's reply and our
-            // record of it. Queued jobs re-read the revision under the lock before doing anything.
-            const running = yield* Effect.forkIn(
-              previews.withLock(manifest.source.documentId, preview(threadId, part)),
-              scope,
-            );
-            const answer = yield* Fiber.join(running);
-            if (
-              answer === null ||
-              (yield* mirror.readDraft({ threadId })).revision !== draftRevision
-            )
-              return local;
-            return show(answer);
-          }).pipe(Effect.orElseSucceed(() => unavailable));
-          const estimateSeconds = previewSeconds.get(partKey(manifest.source));
-          return Stream.make(
-            show({ _tag: "building", draftRevision, ...(estimateSeconds && { estimateSeconds }) }),
-          ).pipe(Stream.concat(Stream.fromEffect(work)));
-        });
-        return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable))));
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const [updates, triggers] = yield* rebuilds
+          .watch({ threadId })
+          .pipe(Stream.broadcastN({ n: 2, capacity: 1, strategy: "sliding" }));
+        // The original mesh and sketch text can arrive separately, restarting the local worker.
+        // Only a different edit can supersede a preview that is already under way.
+        const pictures = triggers.pipe(
+          Stream.scan(
+            (): number | null => null,
+            (active, { rebuilding, result }) => {
+              if (rebuilding !== null) return active === rebuilding ? active : null;
+              if (!result?.stop) return null;
+              const { partly } = result;
+              if (
+                partly &&
+                !partly.doubtful.length &&
+                !partly.leftOut.length &&
+                !partly.missesParts
+              )
+                return null;
+              return result.draftRevision;
+            },
+          ),
+          Stream.drop(1),
+          Stream.changes,
+          Stream.switchMap((revision) =>
+            revision === null ? Stream.make(null) : previewFor(threadId, revision),
+          ),
+        );
+        return Stream.zipLatestAll(updates, pictures).pipe(
+          Stream.map(([local, preview]) =>
+            preview && preview.draftRevision === (local.rebuilding ?? local.result?.draftRevision)
+              ? { ...local, preview }
+              : local,
+          ),
+        );
       }),
     );
 

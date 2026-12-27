@@ -417,7 +417,9 @@ live("the assembly follows the partial and exact draft, never an old revision", 
         modelId: yield* world.saveSynced(BASE, "PART"),
       },
     } satisfies CadLocalRebuild;
-    const ready = yield* shown(exact);
+    // A late synced shape has restarted the local worker. The preview already has all the parts.
+    const ready = yield* shown({ ...exact, rebuilding: draftRevision, result: null });
+    expect(yield* shown(exact)).toEqual(ready);
     expect(ready).toMatchObject({
       draftRevision,
       baseModelId,

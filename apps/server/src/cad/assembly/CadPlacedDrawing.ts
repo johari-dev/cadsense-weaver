@@ -498,12 +498,18 @@ const make = Effect.gen(function* () {
 
   /** This drawing never replaces the synced assembly. */
   const drawDraft = Effect.fn("CadPlacedDrawing.drawDraft")(
-    function* (threadId: ThreadId, baseModelId: string, { result, preview }: CadLocalRebuild) {
-      if (!result) return null;
-      const { draftRevision, partly } = result;
+    function* (
+      threadId: ThreadId,
+      baseModelId: string,
+      { result, preview, rebuilding }: CadLocalRebuild,
+    ) {
+      const draftRevision = rebuilding ?? result?.draftRevision;
+      if (draftRevision === undefined) return null;
       const ready =
         preview?._tag === "ready" && preview.draftRevision === draftRevision ? preview : null;
-      const modelId = ready?.modelId ?? partly?.modelId ?? result.modelId;
+      if (!ready && rebuilding !== null) return null;
+      const partly = result?.partly;
+      const modelId = ready?.modelId ?? partly?.modelId ?? result?.modelId;
       const draft = yield* mirror.readDraft({ threadId });
       const tab = editedTab(draft);
       if (!tab || draft.revision !== draftRevision) return null;
@@ -600,13 +606,15 @@ const make = Effect.gen(function* () {
     let last: CadLocalRebuild["drawing"];
     return Stream.zipLatestAll(results, base).pipe(
       Stream.switchMap(([local, baseModelId]) => {
-        if (!baseModelId || local.rebuilding !== null || !local.result) {
+        const revision = local.rebuilding ?? local.result?.draftRevision;
+        const exact = local.preview?._tag === "ready" && local.preview.draftRevision === revision;
+        if (!baseModelId || (!exact && (local.rebuilding !== null || !local.result))) {
           last = undefined;
           return Stream.make(local);
         }
         // Keep the local drawing on screen while the exact one is put together.
         const first =
-          last?.baseModelId === baseModelId && last.draftRevision === local.result.draftRevision
+          last?.baseModelId === baseModelId && last.draftRevision === revision
             ? { ...local, drawing: last }
             : local;
         // A large assembly can take another moment to put together. Emit the part immediately.
