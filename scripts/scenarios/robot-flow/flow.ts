@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Page } from "playwright-core";
-import { ThreadId } from "@t3tools/contracts";
+import { type DesktopBridge, ThreadId } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
 import type { CadCamera } from "../../../apps/web/src/cad/viewer/cadViewerTypes.ts";
 import { projectPoint } from "../../../apps/web/src/cad/viewer/cadCamera.ts";
@@ -15,7 +15,8 @@ interface Input {
   readonly page: Page;
   readonly link: string;
   readonly recordedFrame: () => Promise<void>;
-  readonly restart: () => Promise<Page>;
+  readonly restartDraft?: boolean;
+  readonly restart: (loseDrawing?: string) => Promise<Page>;
   readonly prompt: string;
   readonly question: string;
   readonly answer: string;
@@ -91,6 +92,7 @@ export async function playRobot(input: Input) {
   let fits = false;
   let draws = 0;
   let lastModel = "";
+  let expectedFirst: string | undefined;
   let live = false;
   let picked = false;
   let selected: ReadonlyArray<string> = [];
@@ -109,6 +111,9 @@ export async function playRobot(input: Input) {
       }
       if (frame.event === "drawn") {
         draws++;
+        if (expectedFirst && frame.modelId !== expectedFirst)
+          problems.add("Restart drew the old robot before the saved lift");
+        expectedFirst = undefined;
         if (frame.modelId !== lastModel) {
           lastModel = frame.modelId;
           try {
@@ -337,6 +342,55 @@ export async function playRobot(input: Input) {
         fitting = false;
         if (!fits) problems.add("The top of the lift was clipped");
       }
+      if (input.restartDraft) {
+        watching = false;
+        const model = lastModel;
+        const reopen = async (loseDrawing?: string) => {
+          live = false;
+          lastModel = "";
+          trace("close-unsent", { model, loseDrawing });
+          windowPage = await input.restart(loseDrawing);
+          await observe(windowPage);
+          await wait("the unsent assembly", () => live && !!lastModel && parts >= positions, 60);
+          const session = await ask(windowPage, (client) =>
+            client["cad.subscribeSession"]({}).pipe(Stream.runHead),
+          );
+          if (session._tag !== "Some" || session.value._tag !== "signed-out")
+            throw new Error("Expected to reopen signed out");
+          const reopened = await ask(windowPage, (client) => client["cad.readDraft"]({ threadId }));
+          if (reopened.revision !== draft.revision || reopened.variableChanges.length !== 1)
+            throw new Error("Restart lost the edit");
+        };
+        expectedFirst = model;
+        await reopen();
+        await shot("reopened-draft");
+        if (
+          lastModel !== model ||
+          Math.abs(top - input.topAt(after)) > 0.001 ||
+          last.includes("unavailable")
+        )
+          problems.add("Restart did not show the saved lift");
+        // Remove only the assembled file from this throwaway home. The part alone cannot
+        // tell Weaver where its neighbours moved. Signing back in should solve them.
+        await reopen(model);
+        const bottom = windowPage.locator("[data-cad-status]");
+        await bottom.getByText(/Some changes may not be visible/).waitFor({ timeout: 10_000 });
+        await shot("missing-draft");
+        await windowPage.evaluate(() =>
+          (
+            window as typeof window & { desktopBridge: DesktopBridge }
+          ).desktopBridge.openOnshapeSignIn(),
+        );
+        await wait(
+          "the regenerated lift",
+          () => live && lastModel === model && !last.includes("unavailable"),
+          60,
+        );
+        await shot("rebuilt-draft");
+        if (read().main !== assembly.ref.microversionId || read().merges || read().previews !== 1)
+          problems.add("Restart sent the edit or repeated the preview");
+        return;
+      }
       if (first && !quick) await editAndUndo();
       if (!quick) await input.recordedFrame();
       ticks.clear();
@@ -492,6 +546,7 @@ export async function playRobot(input: Input) {
     trace("Enter");
     await composer.press("Enter");
     await cycle(1);
+    if (input.restartDraft) return problems;
     await page.getByText(input.answer, { exact: true }).waitFor();
     const value = await size(input.size);
     await value.fill(input.restore);
@@ -543,7 +598,8 @@ export async function playRobot(input: Input) {
     return problems;
   } catch (cause) {
     trace("failure", { reason: String(cause), status: last, ...read() });
-    await windowPage.screenshot({ path: NodePath.join(out, "failure.png") });
+    if (!windowPage.isClosed())
+      await windowPage.screenshot({ path: NodePath.join(out, "failure.png") });
     throw cause;
   } finally {
     watching = false;

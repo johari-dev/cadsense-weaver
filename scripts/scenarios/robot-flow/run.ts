@@ -21,10 +21,16 @@ import { playRobot } from "./flow.ts";
 import { record } from "./record.ts";
 
 const { values } = NodeUtil.parseArgs({
-  options: { out: { type: "string" }, "quick-return": { type: "string" } },
+  options: {
+    "restart-draft": { type: "boolean", default: false },
+    out: { type: "string" },
+    "quick-return": { type: "string" },
+  },
 });
 // Run each delay independently so the cases can record in parallel in CI.
 const quick = values["quick-return"];
+if (values["restart-draft"] && quick !== undefined)
+  throw new Error("Restart before Send or use quick return separately");
 if (quick !== undefined && quick !== "2" && quick !== "15" && quick !== "40")
   throw new Error("Use --quick-return=2, --quick-return=15 or --quick-return=40");
 const out = NodePath.resolve(values.out ?? ".cadsense-weaver/robot-flow");
@@ -52,7 +58,7 @@ const seen = new Set<string>();
 let refreshes = 0;
 let merges = 0;
 const workspaceAt: [number?, number?] = [];
-const geometryMs = 25_000;
+const geometryMs = values["restart-draft"] ? 5000 : 25_000;
 let initial: string | undefined;
 let requests = 0;
 let lists = 0;
@@ -85,7 +91,9 @@ const site = await start({
     const delay = first
       ? version === initial
         ? 5000
-        : 45_000
+        : values["restart-draft"]
+          ? 500
+          : 45_000
       : shape
         ? level === null
           ? geometryMs
@@ -138,9 +146,14 @@ try {
     try {
       problems = await playRobot({
         page,
+        restartDraft: values["restart-draft"],
         recordedFrame: video.recordedFrame,
-        restart: async () => {
+        restart: async (loseDrawing) => {
           await app.quit();
+          if (loseDrawing)
+            NodeFS.unlinkSync(
+              NodePath.join(home.data, "userdata/cad-models", loseDrawing + ".cadm"),
+            );
           app = await open();
           return app.page;
         },
@@ -195,10 +208,11 @@ try {
 } finally {
   await site.site.close();
 }
-if (lists < 2 || shapes < 2)
+const expected = values["restart-draft"] ? 1 : 2;
+if (lists < expected || shapes < expected)
   throw new Error("The run did not exercise the delayed feature and geometry reads");
 try {
-  await checkFrames(out, quick !== undefined);
+  if (!values["restart-draft"]) await checkFrames(out, quick !== undefined);
 } catch (error) {
   problems.add(String(error));
 }
