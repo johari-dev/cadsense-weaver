@@ -55,7 +55,7 @@ import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
-import { readGeometry } from "../readGeometry.ts";
+import { GeometryCalls, geometryCalls, readGeometry } from "../readGeometry.ts";
 import { standsAlone } from "../variableUsers.ts";
 import {
   keyOf,
@@ -355,6 +355,7 @@ const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reas
 const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const bridge = yield* OnshapeBridge.OnshapeBridge;
+  const sharedGeometry = yield* GeometryCalls;
   const models = yield* CadModels.CadShapes;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -569,12 +570,13 @@ const make = Effect.gen(function* () {
   const readings = yield* RcMap.make({
     lookup: Effect.fnUntraced(
       function* (key: Reading) {
+        const shared = yield* sharedGeometry;
         let terminal: OnshapeError | undefined;
         let missingLevel: OnshapeUnavailableError | undefined;
         const persistent: OnshapeBridge.OnshapeBridge["Service"] = {
           ...bridge,
           call: (call) =>
-            bridge.call(call).pipe(
+            shared.call(call).pipe(
               Effect.retry({ ...REPEATS, while: ({ _tag }) => _tag === "OnshapeUnavailableError" }),
               Effect.tapError((error) =>
                 Effect.sync(() => {
@@ -1430,4 +1432,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(CadAssemblies, make);
+export const layer = Layer.effect(CadAssemblies, make).pipe(Layer.provide(geometryCalls));

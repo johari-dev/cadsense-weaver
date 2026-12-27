@@ -27,6 +27,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -408,13 +409,11 @@ scenario("A robot that is synced again while the part is being read is followed 
     yield* shortenInOnshape(world);
     const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
     const first = onshape.now;
+    // Only the part asks who made the faces. Let the robot finish its shared download.
     onshape.before = (path) =>
-      path.includes(`/m/${first}/e/${PLATE}/gltf`) && onshape.now === first && !isRobotReading()
+      path.endsWith(`/m/${first}/e/${PLATE}/featurescript`)
         ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
         : Effect.void;
-    /** The robot asks for the same shape, and has to get through. */
-    let robotReads = 0;
-    const isRobotReading = () => (robotReads += 1) === 1;
     yield* together.syncRobot({ threadId });
     yield* Deferred.await(reached);
     yield* TestClock.adjust("1 second");
@@ -627,13 +626,14 @@ for (const [what, failure, isPart] of [
     Effect.gen(function* () {
       const { onshape, together } = world;
       yield* shortenInOnshape(world);
-      let isRobotRead = false;
-      onshape.fails = (path) => {
-        // The robot is through as soon as the first question about the part comes.
-        isRobotRead ||= path.endsWith("/currentmicroversion");
-        return isRobotRead && isPart(path) ? failure : null;
-      };
+      // Let the robot finish first, so its successful download cannot serve the part.
+      const ready = yield* Deferred.make<void>();
+      onshape.before = (path) =>
+        path.endsWith("/currentmicroversion") ? Deferred.await(ready) : Effect.void;
       yield* together.syncRobot({ threadId });
+      yield* world.robotStatus.pipe(passTime);
+      onshape.fails = (path) => (isPart(path) ? failure : null);
+      yield* Deferred.succeed(ready, undefined);
       assert.strictEqual(yield* together.partLag({ threadId }), "not-read");
       assert.deepEqual(yield* world.heel, OLD);
       assert.strictEqual((yield* world.status)?.isOlderThanRobot, true);
@@ -1099,6 +1099,56 @@ scenario("H the robot follows a merge that newer work kept out of the part", (wo
     yield* together.followMerge({ threadId, source: merged });
     yield* passTime(Effect.repeat(world.status, { times: 5 }));
     assert.lengthOf(robots(), 1);
+  }),
+);
+
+// The picked part and its assembly can both need the same new geometry. A shared
+// download must keep the part's face lookup and give both readers the new version.
+scenario("H a slow Main shape is fetched once for both views after Send", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* shortenInOnshape(world);
+    const { revision, manifest } = yield* world.draft;
+    const source = { ...manifest!.source, microversionId: OnshapeMicroversionId.make(onshape.now) };
+    const reached = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    onshape.before = (path) =>
+      path.endsWith(`/e/${PLATE}/gltf`)
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)))
+        : Effect.void;
+    yield* together.followMerge({ threadId, source, isPartNext: true });
+    yield* Deferred.await(reached).pipe(passTime);
+    // Wait until the part has the fast edges while the assembly still waits for faces.
+    const joined = yield* Deferred.make<void>();
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        if (span.name === "GeometryCalls.call") {
+          const end = span.end.bind(span);
+          span.end = (time, exit) => {
+            end(time, exit);
+            Deferred.doneUnsafe(joined, Effect.void);
+          };
+        }
+        return span;
+      },
+    });
+    const syncing = yield* Effect.forkChild(
+      together.syncPart({ threadId, discardRevision: revision }).pipe(Effect.withTracer(tracer)),
+    );
+    yield* Deferred.await(joined).pipe(passTime);
+    yield* Deferred.succeed(release, undefined);
+    yield* passTime(Fiber.join(syncing));
+    yield* together.settled({ threadId }).pipe(passTime);
+    assert.strictEqual(yield* world.robotShows, onshape.now);
+    assert.deepEqual(yield* world.heel, NEW);
+    const calls = onshape.calls.filter(({ path }) => path.includes(`/m/${onshape.now}/e/${PLATE}`));
+    for (const suffix of ["/gltf", "/tessellatededges", "/featurescript", `/e/${PLATE}`])
+      assert.lengthOf(
+        calls.filter(({ path }) => path.endsWith(suffix)),
+        1,
+        suffix,
+      );
   }),
 );
 

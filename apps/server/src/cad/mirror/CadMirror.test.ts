@@ -1462,8 +1462,9 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const world = yield* makeWorld;
         const { onshape, mirror, models } = world;
         const [reached, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        // Hold the first reader after the shared download, just before it can save.
         onshape.before = (path) =>
-          path.endsWith("/gltf")
+          path.endsWith("/featurescript")
             ? Effect.flatMap(Deferred.succeed(reached, undefined), (isFirst) =>
                 isFirst ? Deferred.await(answer) : Effect.void,
               )
@@ -1757,15 +1758,30 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.lacks = new Set(["FINE"]);
         const reached = yield* Deferred.make<void>();
         let calls = 0;
+        let cancelled = false;
+        let racing = false;
         world.onshape.before = (path) => {
-          if (!path.endsWith("/gltf") || (calls += 1) !== 2) return Effect.void;
-          return Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never));
+          if (!path.endsWith("/gltf")) return Effect.void;
+          calls += 1;
+          if (calls === 3) racing = !cancelled;
+          if (calls !== 2) return Effect.void;
+          return Deferred.succeed(reached, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                cancelled = true;
+              }),
+            ),
+          );
         };
         const importing = yield* Effect.forkChild(world.import());
         yield* Deferred.await(reached);
         // A branch's shape has two minutes in all.
         yield* TestClock.adjust("61 seconds");
         yield* Fiber.join(importing);
+        // The original can still win until the fallback has answered.
+        expect(racing).toBe(true);
+        expect(cancelled).toBe(true);
         expect(asked(world, "/gltf")).toEqual(["FINE", "0.15 rad", "MEDIUM"]);
         expect(drawn(world)).toEqual([["gltf MEDIUM", null]]);
       }).pipe(Effect.provide(TestClock.layer())),
