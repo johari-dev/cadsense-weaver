@@ -22,6 +22,8 @@ export interface CadModelRequest {
   readonly source: CadShownSource;
   /** Of an assembly the id of its file, because only the status with that id says what the file is worth. */
   readonly revision: string;
+  /** Content id from the same status as the requested revision. */
+  readonly modelId?: string | undefined;
   /** Only for as long as a button is held, to compare. */
   readonly isHeld?: boolean;
 }
@@ -34,7 +36,7 @@ export type CadModelState =
   | { readonly phase: "loading"; readonly onScreen: CadModelRequest | null }
   /** The picture is this model, and cannot be turned yet. */
   | { readonly phase: "still" }
-  | { readonly phase: "live"; readonly viewer: CadViewer }
+  | { readonly phase: "live"; readonly viewer: CadViewer; readonly modelId: string }
   /** The server has no such model. */
   | { readonly phase: "empty" }
   | { readonly phase: "failed"; readonly error: unknown };
@@ -432,7 +434,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         stopCapturing: viewer.onCameraSettled(() => void capture()),
       };
       followSize();
-      onState({ phase: "live", viewer });
+      onState({ phase: "live", viewer, modelId: file.modelId });
       // The view may also have come from the thread's other model, and the still can be from before the
       // clay view was turned on or off. It was shown even so, because an empty panel would be worse, but
       // only this once.
@@ -525,6 +527,17 @@ export function createCadModelStore(input: CadModelStoreInput) {
     return {
       show: (request) => {
         if (!panels.includes(panel)) return;
+        // A preview can become the checked shape, then Main, without changing a byte.
+        // Only hand over a settled live file. An in-flight viewer.show can still replace it.
+        if (live && drawn && live.request === asked && live.modelId === request.modelId && isCurrent()) {
+          asked = request;
+          live = { ...live, request };
+          const key = stillKey(thread, request.source);
+          known.set(key, { version: versionOf(request.source, request.revision), modelId: live.modelId });
+          drawn = { ...drawn, key };
+          onState({ phase: "live", viewer: live.viewer, modelId: live.modelId });
+          return;
+        }
         asked = request;
         lostDownloads = 0;
         if (isCurrent()) run();

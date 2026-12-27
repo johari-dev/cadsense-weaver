@@ -26,6 +26,18 @@ export const isSamePart = (
   one.workspaceId === other.workspaceId &&
   one.elementId === other.elementId;
 
+/** Only a merge of the checked branch onto the original Main can carry its picture forward. */
+export const exactMerge = ({ state, checkedAgainst, checkedBranch, plan }: CadBatch) =>
+  state._tag === "merged" &&
+  !state.unchecked &&
+  checkedBranch !== null &&
+  state.mergedInto === checkedAgainst &&
+  checkedAgainst === plan.source.microversionId &&
+  !plan.placed &&
+  !plan.otherParts?.length
+    ? state.microversionId
+    : null;
+
 /** The local copy at `source` still starts from the version the batch was made from. */
 export const isFromSameBase = (batch: CadBatch, source: CadPartStudioRef) =>
   isSamePart(source, batch.plan.source) &&

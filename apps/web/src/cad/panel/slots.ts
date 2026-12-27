@@ -54,6 +54,8 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   readonly source: Source;
   /** Changes whenever `source` has another model than before. */
   readonly revision: string;
+  /** When already known, the content id of the file at this revision. */
+  readonly modelId?: string | undefined;
   /** Of `source`. */
   readonly facts: Facts;
   /** It is there only while a button is held, so the view stays as it is. */

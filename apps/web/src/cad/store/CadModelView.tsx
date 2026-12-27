@@ -128,12 +128,14 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   const opened = useRef<OpenCadModel>(null);
   // The parent may pass new objects for the same thread and model, so the effects go by their ids.
   const { environmentId, threadId } = props.threadRef;
+  const thread = JSON.stringify([environmentId, threadId]);
   const request = JSON.stringify([environmentId, threadId, props.source, revision]);
   const requested = useRef(request);
   /** Counts the times the user asked for it again after it failed. */
   const [attempt, setAttempt] = useState(0);
   const [reported, setReported] = useState<{
     readonly request: string;
+    readonly thread: string;
     readonly state: CadModelState;
     readonly onScreen: Facts | null;
   }>();
@@ -144,7 +146,10 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   // What was reported for another request is about another model, even in the render that asks for
   // this one: children label and measure what they are told is live.
   const state: CadModelState =
-    reported?.request === request ? reported.state : { phase: "loading", onScreen: null };
+    reported?.request === request ||
+    (reported?.thread === thread && reported.state.phase === "live" && reported.state.modelId === props.modelId)
+      ? reported.state
+      : { phase: "loading", onScreen: null };
   const isShown = state.phase === "live" || state.phase === "still";
 
   // Layout effects, so a still is in place before the browser paints the thread's text.
@@ -161,16 +166,16 @@ export function CadModelView<Source extends CadShownSource, Facts>(
             ? nameOf(next.onScreen)
             : null;
       const onScreen = factsOf.current.get(visible.current ?? "") ?? null;
-      setReported({ request: requested.current, state: next, onScreen });
+      setReported({ thread, request: requested.current, state: next, onScreen });
     });
     opened.current = model;
     return () => {
       opened.current = null;
       model.close();
     };
-  }, [environmentId, threadId]);
+  }, [environmentId, threadId, thread]);
   const show = useEffectEvent(() =>
-    opened.current?.show({ source: props.source, revision, isHeld: props.isHeld ?? false }),
+    opened.current?.show({ source: props.source, revision, modelId: props.modelId, isHeld: props.isHeld ?? false }),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- before the effect below, so that they are known when the store tells what is on screen
   useLayoutEffect(() => {

@@ -2,6 +2,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   CadAssembly,
   CadAssemblyStatus,
+  CadBatch,
   CadBoughtPart,
   CadLocalCopyStatus,
   CadLocalRebuild,
@@ -55,7 +56,7 @@ import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadOpenAnother } from "./CadOpenAnother";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
-import { hasBranches, isFromSameBase, isOfOtherPart, mayHaveLanded } from "./cadStage";
+import { exactMerge, hasBranches, isFromSameBase, isOfOtherPart, isSamePart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { isOpenHere, linkOf, PartSizes, useLoadPicked } from "./CadPartInRobot";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
@@ -98,6 +99,7 @@ export function CadRobot(props: {
   readonly visible: boolean;
   readonly status: CadAssemblyStatus;
   readonly rebuild: CadLocalRebuild | null;
+  readonly batch: CadBatch | null;
   /** The part that is open beside it, null when there is none. */
   readonly copy: CadLocalCopyStatus["copy"];
   /** Whether that part is being read from Onshape. */
@@ -108,7 +110,7 @@ export function CadRobot(props: {
   readonly onStay: () => void;
   readonly onShowPart: () => void;
 }) {
-  const { threadRef, status, copy, onShowPart } = props;
+  const { threadRef, status, copy, batch, onShowPart } = props;
   const { environmentId, threadId } = threadRef;
   const gt = useGT();
   const messages = useMessages();
@@ -120,6 +122,9 @@ export function CadRobot(props: {
   if (isBeingOpened(status) && !isFirstRead) setFirstRead(true);
   const [previous, setPrevious] = useState<{
     base: string;
+    ref: CadAssemblyStatus["ref"];
+    batchId: CadBatch["batchId"] | null;
+    mergedAt: string | null;
     drawing: NonNullable<CadLocalRebuild["drawing"]>;
   } | null>(null);
   if (pieces.data === null) {
@@ -148,9 +153,37 @@ export function CadRobot(props: {
       ? drawing
       : null;
   const base = JSON.stringify([copy?.onshape?.source, status.robot?.modelId]);
-  if (current && (current !== previous?.drawing || previous.base !== base))
-    setPrevious({ base, drawing: current });
-  else if (previous && (!changed || status.isLoading || previous.base !== base)) setPrevious(null);
+  // The part can finish syncing and release the branch file before the assembly
+  // has its shapes. Remember the verified handoff only for that one refresh.
+  const mergedAt = batch && exactMerge(batch);
+  const part = copy?.onshape?.source;
+  const { robot, ref } = status;
+  const waiting = robot && status.isLoading && ref.microversionId === mergedAt &&
+    (robot.revision !== status.revision || !robot.isWhole || robot.isUnconfirmed);
+  const keeping = previous?.batchId && batch && mergedAt && part && robot &&
+    previous.batchId === batch.batchId &&
+    previous.drawing.draftRevision === batch.plan.draftRevision &&
+    (batch.checkedModelId === previous.drawing.partModelId ||
+      (!batch.checkedModelId && previous.mergedAt === mergedAt)) &&
+    isSamePart(previous.ref, ref) &&
+    previous.ref.microversionId === batch.checkedAgainst &&
+    isSamePart(part, batch.plan.source) &&
+    (copy.operationCount > 0
+      ? copy.draftRevision === batch.plan.draftRevision && isFromSameBase(batch, part)
+      : part.microversionId === mergedAt) &&
+    !status.isDrawingBroken && !status.stoppedBy &&
+    (waiting || (batch.finishing && ref.microversionId === batch.checkedAgainst &&
+      robot.modelId === previous.drawing.baseModelId))
+      ? previous.drawing
+      : null;
+  if (keeping && previous) {
+    if (previous.mergedAt !== mergedAt) setPrevious({ ...previous, mergedAt });
+  } else if (current && (current !== previous?.drawing || previous.base !== base)) {
+    const batchId = current.exact && preview?._tag === "ready" &&
+      preview.draftRevision === current.draftRevision && preview.modelId === current.partModelId
+      ? preview.batchId : null;
+    setPrevious({ base, ref, drawing: current, batchId, mergedAt: null });
+  } else if (previous && (!changed || status.isLoading || previous.base !== base || previous.mergedAt)) setPrevious(null);
   const older =
     !current &&
     changed &&
@@ -159,7 +192,7 @@ export function CadRobot(props: {
     previous.drawing.draftRevision < copy.draftRevision
       ? previous.drawing
       : null;
-  const shown = current ?? older;
+  const shown = keeping ?? current ?? older;
   const note =
     changed && preview?.draftRevision === copy.draftRevision && !current?.exact ? (
       preview._tag === "ready" ? (
@@ -190,6 +223,7 @@ export function CadRobot(props: {
         threadRef={threadRef}
         visible={props.visible}
         source={shown ? { ...SHOWN, draftModelId: shown.modelId } : SHOWN}
+        modelId={shown?.modelId ?? status.robot?.modelId}
         revision={shown?.modelId ?? status.robot?.modelId ?? NO_ROBOT}
         facts={null}
       >
@@ -197,7 +231,8 @@ export function CadRobot(props: {
           <OpenedRobot
             threadRef={threadRef}
             status={status}
-            draftNote={current?.exact && phase === "loading" ? <CadPreviewNote /> : note}
+            confirming={!!keeping}
+            draftNote={keeping ? null : current?.exact && phase === "loading" ? <CadPreviewNote /> : note}
             isDraft={!!shown}
             assembly={assembly}
             // The list comes a moment after the status, whose states are for the pieces of its own revision.
@@ -229,6 +264,7 @@ const IN_USE = "[data-cad-in-use]";
 function OpenedRobot(props: {
   readonly draftNote: ReactNode;
   readonly isDraft: boolean;
+  readonly confirming: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly status: CadAssemblyStatus;
   readonly assembly: CadAssembly;
@@ -271,7 +307,7 @@ function OpenedRobot(props: {
   const [clicks, setClicks] = useState(0);
   const isMerging = useIsMerging(props.threadRef);
   /** Else parts on screen can turn out to have another size, so nothing may go by them. */
-  const isConfirmed = status.robot?.isUnconfirmed !== true;
+  const isConfirmed = !props.confirming && status.robot?.isUnconfirmed !== true;
   const [wantsToMeasure, setMeasuring] = useState(false);
   const measuring = wantsToMeasure && isConfirmed;
   const [wantsToCut, setCutting] = useState(false);
@@ -681,7 +717,7 @@ function OpenedRobot(props: {
     );
   const notes = (
     <>
-      {status.isLoading ? <LoadingTag status={status} /> : null}
+      {status.isLoading && !props.confirming ? <LoadingTag status={status} /> : null}
       <Notices
         status={status}
         withoutShape={isListCurrent ? shapelessParts(assembly, status) : []}

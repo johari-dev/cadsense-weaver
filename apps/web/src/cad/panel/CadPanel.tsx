@@ -55,6 +55,7 @@ import { cadFailureText, modelFailureText } from "./cadErrorText";
 import { type MilestoneChoice, useMilestoneShape } from "./useMilestoneShape";
 import {
   dismissalOf,
+  exactMerge,
   hasBranches,
   isCopyBehind,
   isOfOtherPart,
@@ -318,6 +319,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           threadRef={threadRef}
           visible={visible}
           status={robot}
+          batch={batch}
           rebuild={rebuildQuery.data}
           copy={copy}
           syncing={syncing}
@@ -368,9 +370,14 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // A new check rebuilds the model again, and the user has not turned that one off.
     const isWanted =
       picked?.threadKey === threadKey && (branch === null || picked.branch === branch);
+    const mergedPreview = batch && hasBranch && exactMerge(batch) &&
+      copy.draftRevision === batch.plan.draftRevision &&
+      ((before?._tag === "local" && before.preview?.batchId === batch.batchId &&
+        before.modelId === batch.checkedModelId) ||
+        (before?._tag === "batch" && before.batchId === batch.batchId));
     // A background send must not switch the tool under the cursor to a read-only branch.
     const opening =
-      batch?.agreed && hasBranch
+      batch?.agreed && hasBranch && !mergedPreview
         ? (find("local") ?? find("synced") ?? openingSource(shapes))
         : openingSource(shapes);
     const wanted = (isWanted ? find(picked.shape) : undefined) ?? opening;
@@ -543,6 +550,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         visible={visible}
         source={source}
         revision={modelRevision(source, copy, batch)}
+        modelId={source._tag === "synced" ? copy.shapeModelId : source._tag === "batch" ? batch?.checkedModelId : source.modelId}
         facts={{ source, localResult: result, milestone: isMilestoneShown ? milestone : null }}
         isHeld={isFlipped}
       >
@@ -1314,6 +1322,7 @@ function OpenedPartStudio(props: {
         {copy && labelled !== null ? (
           <CadShapeLabel
             shown={labelled.source}
+            merged={labelled.source._tag === "batch" && labelled.source.batchId === latest?.batchId && !!exactMerge(latest) && !!latest.checkedModelId}
             isPreviewing={props.previewing}
             copy={copy}
             result={labelled.localResult}
