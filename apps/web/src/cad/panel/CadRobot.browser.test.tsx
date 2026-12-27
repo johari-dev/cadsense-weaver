@@ -4204,6 +4204,7 @@ it("keeps Send enabled when blur saves while the old shape is loading", async ()
     syncing: true,
     readingShapeOnly: true,
   });
+  await expect.element(button(/^Back to Bracket/)).toBeVisible();
   await app.click("arm p1");
   await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
   const arrives = Promise.withResolvers<void>();
