@@ -89,6 +89,7 @@ export class CadAssemblies extends Context.Service<
      * Reads it again as it is in the workspace now, and every shape that is not here yet. That of a tab which
      * has not changed is, unless the tab has something from another one. `seen` is for a caller that found this
      * revision too old: does nothing when somebody else has read another one since, so look again then.
+     * A load for this same state and account continues unless something has already failed.
      */
     readonly sync: (
       input: CadThreadInput & { readonly seen?: number },
@@ -303,6 +304,8 @@ interface Opened {
   expected: { readonly tab: CadPartStudioRef; readonly modelId: string } | null;
   isLoading: boolean;
   loading: Fiber.Fiber<void> | null;
+  /** Null once no more shapes will be requested, even while the last ones are still being built. */
+  asksFor: OnshapeUserId | null;
   loadingSizes: boolean;
 }
 
@@ -411,6 +414,7 @@ const make = Effect.gen(function* () {
         expected: null,
         isLoading: false,
         loading: null,
+        asksFor: null,
         loadingSizes: false,
       };
       threads.set(threadId, opened);
@@ -890,6 +894,7 @@ const make = Effect.gen(function* () {
       // The robot on screen can still have the part, so it stays until all of the next one is here.
       if (error._tag !== "OnshapeUnavailableError" || isSilent || opened.saved.robot !== null) {
         ended = error;
+        opened.asksFor = null;
         return Deferred.fail(stop, stopped);
       }
       isSilent = true;
@@ -999,6 +1004,30 @@ const make = Effect.gen(function* () {
       // A newer Sync of the old tab must not prevent opening a different tab.
       if (opening.get(threadId) !== request || stale) return yield* refuse("no-assembly");
     } else if (!sameTab || stale) return;
+
+    // Sync still reads the list. When the shapes on their way are exactly the ones it needs,
+    // keep the work and the visible revision. A newer list still supersedes an older Open.
+    if (
+      !request &&
+      current !== null &&
+      opened.asksFor === accountId &&
+      !current.isDrawingBroken &&
+      !current.missingSizes &&
+      !current.shapes.some(({ state }) => state === "failed") &&
+      sameJson(current.assembly, assembly) &&
+      sameJson(current.tabVersions, Object.fromEntries(tabVersions))
+    ) {
+      opened.lastRead = { order, tab };
+      opened.openingId = undefined;
+      yield* changeSaved(threadId, opened, {
+        syncedAt: DateTime.formatIso(yield* DateTime.now),
+        askedAt: DateTime.formatIso(askedAt),
+      });
+      // A drawing may still be saving the earlier timestamps.
+      return yield* Effect.suspend(() => (opened.saved ? save(opened.saved) : Effect.void)).pipe(
+        opened.drawing.withPermit,
+      );
+    }
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
     const among = surroundings && (yield* hashOf(surroundings));
 
@@ -1032,6 +1061,7 @@ const make = Effect.gen(function* () {
       openingId,
       thumbnail: robot === null ? yield* thumbnailFor(accountId, assembly.ref) : null,
       isLoading: true,
+      asksFor: accountId,
       extra: sameTab ? opened.extra : NO_EXTRA,
     });
     // Load sizes alongside geometry. A later sync interrupts both, and only the same assembly
@@ -1061,6 +1091,7 @@ const make = Effect.gen(function* () {
       Effect.ensuring(
         Effect.suspend(() => {
           opened.isLoading = false;
+          opened.asksFor = null;
           opened.thumbnail = null;
           return announce(threadId);
         }),
