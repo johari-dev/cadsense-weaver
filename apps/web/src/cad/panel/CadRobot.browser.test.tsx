@@ -5914,6 +5914,11 @@ it("keeps the exact preview quiet after dismissal until Main reaches the canvas"
   await act(() => app.cad.set({ assembly: { ...loading, status } }));
   await expect.poll(() => app.asked.models.at(-1)).toBe("replacement");
   expect.soft(bar.query()).toBeNull();
+  // A new Sync can keep the whole robot and revision while fetching its sources again.
+  await act(() =>
+    app.cad.set({ assembly: { ...loading, status: { ...status, shapes: loading.status.shapes } } }),
+  );
+  expect.soft(bar.query()).not.toBeNull();
   await act(() =>
     app.cad.set({ assembly: { ...loading, status: { ...status, isLoading: false } } }),
   );

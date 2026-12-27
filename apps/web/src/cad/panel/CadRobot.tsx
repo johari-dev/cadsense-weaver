@@ -402,6 +402,7 @@ export function CadRobot(props: {
             showingSentPreview={
               phase === "loading" &&
               !!confirmed?.drawing?.exact &&
+              !status.shapes.includes("waiting") &&
               onScreen === confirmed.drawing.modelId
             }
             failure={failure}
