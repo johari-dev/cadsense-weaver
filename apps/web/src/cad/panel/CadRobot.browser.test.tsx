@@ -4971,9 +4971,11 @@ it.each([
 });
 
 it("follows the agent to an unrelated studio once the assembly sources arrive", async () => {
+  const first = robot();
   const assembly = robot();
-  const older = { ...assembly.pieces, revision: assembly.status.revision - 1 };
-  await using app = await openRobot({ assembly: { ...assembly, pieces: older } }, 760, waiter);
+  await using app = await openRobot({ assembly: first }, 760, waiter);
+  await expect.element(list).toBeVisible();
+  await act(() => app.cad.set({ assembly: { ...assembly, pieces: first.pieces } }));
   await act(() => noteUserMessage(waiter.id, minute(1)));
   await act(() => app.cad.set({ draft: partOf("7", 301), draftEditedAt: minute(2) }));
   await expect.element(button(/^Back to Bracket/)).toBeVisible();
