@@ -22,6 +22,7 @@ interface Input {
   readonly size: string;
   readonly tops: ReadonlyArray<readonly [number, number]>;
   readonly restore: string;
+  readonly quickReturn: boolean;
   readonly before: number;
   readonly after: number;
   readonly topAt: (height: number) => number;
@@ -69,6 +70,7 @@ export async function playRobot(input: Input) {
   );
   const problems = new Set<string>();
   let watching = false;
+  let dismissed = false;
   let last = "";
   let top = 0;
   let base = 0;
@@ -147,12 +149,16 @@ export async function playRobot(input: Input) {
       }
       if (frame.event === "screen") {
         live = frame.live && frame.assembly;
+        // Compare consecutive painted states. The result can return before waitFor sees it go.
+        if (last.includes("In Onshape") && !frame.status.includes("In Onshape")) dismissed = true;
         last = frame.status;
         const seconds = /Sending to Onshape, (\d+) s/.exec(last);
         if (seconds) ticks.add(Number(seconds[1]));
         picked = frame.picked;
         selected = frame.selected;
         if (!watching) return;
+        if (dismissed && /In Onshape|Syncing/.test(last))
+          problems.add("The dismissed Send result returned");
         if (!frame.live) problems.add("The live canvas disappeared");
         if (!frame.assembly) problems.add("The assembly panel disappeared");
         if (/Loading parts/i.test(last)) problems.add("The parts progress bar returned");
@@ -282,22 +288,26 @@ export async function playRobot(input: Input) {
       )
         throw new Error("The large draft did not receive the shared size edit");
       await shot(name("draft"));
-      await wait("the preview branch", () => read().previews >= turn);
-      if (first) await pickDuringPreview();
-      await wait(
-        "the exact assembly",
-        async () =>
-          parts >= positions &&
-          (first ? top > base + 0.5 : Math.abs(top - base) < 0.001) &&
-          !(await main.isVisible()) &&
-          !/Exact shape|Local only|last synced|Loading|unavailable|could not|Without your latest/i.test(
-            last,
-          ) &&
-          (await send.isEnabled()),
-      );
-      await shot(name("exact"));
-      fitting = false;
-      if (!fits) problems.add("The top of the lift was clipped");
+      if (!first && input.quickReturn) {
+        await wait("Send before the return preview", () => send.isEnabled());
+      } else {
+        await wait("the preview branch", () => read().previews >= turn);
+        if (first) await pickDuringPreview();
+        await wait(
+          "the exact assembly",
+          async () =>
+            parts >= positions &&
+            (first ? top > base + 0.5 : Math.abs(top - base) < 0.001) &&
+            !(await main.isVisible()) &&
+            !/Exact shape|Local only|last synced|Loading|unavailable|could not|Without your latest/i.test(
+              last,
+            ) &&
+            (await send.isEnabled()),
+        );
+        await shot(name("exact"));
+        fitting = false;
+        if (!fits) problems.add("The top of the lift was clipped");
+      }
       if (first) await editAndUndo();
       if (read().value !== was || read().merges !== turn - 1)
         throw new Error("Main changed before Send");
@@ -317,6 +327,7 @@ export async function playRobot(input: Input) {
           });
         });
       }
+      dismissed = false;
       trace(name("Send"), { part });
       await send.click();
       if (first) {
@@ -372,10 +383,13 @@ export async function playRobot(input: Input) {
       await shot(name("success"));
       await result.waitFor({ state: "hidden", timeout: 15_000 });
       trace(name("dismissed"));
+      if (!first && input.quickReturn && reached)
+        problems.add("The return drawing arrived before the result cleared");
       await wait(
         "Main confirmation",
         async () =>
           read().refreshes >= turn &&
+          reached &&
           (await main.isVisible()) &&
           !/Not confirmed|From before|Loading/.test(last),
       );

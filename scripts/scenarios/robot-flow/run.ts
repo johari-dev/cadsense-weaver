@@ -20,7 +20,9 @@ import { checkFrames } from "./frames.ts";
 import { playRobot } from "./flow.ts";
 import { record } from "./record.ts";
 
-const { values } = NodeUtil.parseArgs({ options: { out: { type: "string" } } });
+const { values } = NodeUtil.parseArgs({
+  options: { out: { type: "string" }, "quick-return": { type: "boolean", default: false } },
+});
 const out = NodePath.resolve(values.out ?? ".cadsense-weaver/robot-flow");
 NodeFS.mkdirSync(out, { recursive: true });
 const folder = makeTemporaryFolder();
@@ -142,6 +144,7 @@ try {
         ],
         size: lift.size,
         restore: "900 mm",
+        quickReturn: values["quick-return"],
         prompt: "Raise the lift to 1500 mm",
         before: lift.before,
         after: lift.after,
@@ -181,7 +184,7 @@ try {
 if (lists < 2 || shapes < 2)
   throw new Error("The run did not exercise the delayed feature and geometry reads");
 try {
-  await checkFrames(out);
+  await checkFrames(out, values["quick-return"]);
 } catch (error) {
   problems.add(String(error));
 }

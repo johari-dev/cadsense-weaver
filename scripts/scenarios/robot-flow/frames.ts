@@ -32,7 +32,7 @@ interface Event {
  * The inspector can move the canvas. Match the fixed chassis at each observed center,
  * then check the pixels that only the extension occupies, relative to that center.
  */
-export async function checkFrames(out: string) {
+export async function checkFrames(out: string, quickReturn: boolean) {
   const events = NodeFS.readFileSync(NodePath.join(out, "events.jsonl"), "utf8")
     .trim()
     .split("\n")
@@ -88,7 +88,8 @@ export async function checkFrames(out: string) {
   const start = time("Enter"),
     sent = time("Send"),
     manual = time("return-Enter"),
-    returned = time("return-Send"),
+    // A quick Send starts while the raised lift is still on screen.
+    returned = time(quickReturn ? "return-refreshed" : "return-Send"),
     end = time("return-refreshed");
   const child = NodeChildProcess.spawn("ffmpeg", decode(NodePath.join(out, "window.mp4")), {
     stdio: ["ignore", "pipe", "inherit"],

@@ -5890,7 +5890,7 @@ it("keeps explaining the old height after a quick Send until the new robot arriv
   await act(() => vi.advanceTimersByTime(4100));
   await expect.element(button("In Onshape")).not.toBeInTheDocument();
   await expect.element(wait).toBeVisible();
-  await act(() => app.cad.set({ batch: sent, assembly: loading }));
+  await act(() => app.cad.set({ batch: sent, assembly: loading, syncing: true }));
   await expect.element(wait).toBeVisible();
   await expect.element(button("In Onshape")).not.toBeInTheDocument();
   const status = {
@@ -5905,6 +5905,20 @@ it("keeps explaining the old height after a quick Send until the new robot arriv
   await expect.poll(() => app.asked.models.at(-1)).toBe("replacement");
   await expect.element(wait).toBeVisible();
   await act(() => useLate.setState({ late: null }));
+  await expect.element(wait).not.toBeInTheDocument();
+  // Both the restored drawing and the batch can arrive before the local copy status.
+  const { finishing: _, ...done } = sent;
+  await act(() => app.cad.set({ batch: { ...done, branchWorkspaceId: null } }));
+  const result = button("In Onshape");
+  expect.soft(result.query()).toBeNull();
+  expect.soft(page.getByText("Syncing", { exact: true }).query()).toBeNull();
+  await expect.element(send).not.toBeInTheDocument();
+  const main = partOf("4", 303, []);
+  const source = { ...main.manifest.source, microversionId: sent.state.microversionId };
+  await act(() =>
+    app.cad.set({ syncing: false, draft: { ...main, manifest: { ...main.manifest, source } } }),
+  );
+  await expect.element(result).not.toBeInTheDocument();
   await expect.element(wait).not.toBeInTheDocument();
 });
 
