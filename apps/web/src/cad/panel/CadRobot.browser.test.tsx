@@ -5867,6 +5867,54 @@ it("keeps explaining the old height after a quick Send until the new robot arriv
   await expect.element(wait).not.toBeInTheDocument();
 });
 
+it("keeps the exact preview quiet after dismissal until Main reaches the canvas", async () => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  const batchId = CadBatchId.make("preview-through-main");
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { ...rebuild, preview: { ...rebuild.preview, batchId } },
+  });
+  const previous = rebuild.drawing.modelId;
+  await expect.poll(() => app.asked.models.at(-1)).toBe(previous);
+  using _timers = fakeTimers();
+  await act(() => app.cad.set({ batch: { ...batch, batchId }, assembly: loading }));
+  await expect.element(button("In Onshape")).toBeVisible();
+  await act(() => vi.advanceTimersByTime(4100));
+  await expect.element(button("In Onshape")).not.toBeInTheDocument();
+  const { finishing: _, ...done } = batch;
+  const main = partOf("4", 303, []);
+  const source = { ...main.manifest.source, microversionId: batch.state.microversionId };
+  await act(() =>
+    app.cad.set({
+      batch: { ...done, batchId, branchWorkspaceId: null },
+      draft: { ...main, manifest: { ...main.manifest, source } },
+    }),
+  );
+  const status = {
+    ...loading.status,
+    shapes: assembly.status.shapes,
+    robot: { ...assembly.status.robot!, modelId: "replacement", revision: loading.status.revision },
+  };
+  const bar = page.getByRole("progressbar", { name: "Loading parts" });
+  const label = page.getByText("Loading the newest model");
+  await act(() => useLate.setState({ late: "replacement", previous }));
+  await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("replacement");
+  expect.soft(bar.query()).toBeNull();
+  await act(() =>
+    app.cad.set({ assembly: { ...loading, status: { ...status, isLoading: false } } }),
+  );
+  expect.soft(label.query()).toBeNull();
+  // Losing that frame during the download does need visible progress.
+  await act(() => useLate.setState({ previous: null }));
+  await expect.element(bar).toBeVisible();
+  await expect.element(label).toBeVisible();
+  await act(() => useLate.setState({ late: null }));
+  await expect.element(label).not.toBeInTheDocument();
+  await expect.element(bar).not.toBeInTheDocument();
+});
+
 it("keeps both loading indicators out of the confirmation during the handoff to main", async () => {
   const { assembly, batch, loading } = previewedRobot();
   const main = partOf("4", 303, []);

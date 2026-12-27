@@ -399,6 +399,11 @@ export function CadRobot(props: {
             isListCurrent={revision === status.revision}
             phase={phase}
             hasPicture={onScreen !== null}
+            showingSentPreview={
+              phase === "loading" &&
+              !!confirmed?.drawing?.exact &&
+              onScreen === confirmed.drawing.modelId
+            }
             failure={failure}
             viewer={viewer}
             isFirstRead={isFirstRead}
@@ -507,6 +512,7 @@ function OpenedRobot(props: {
   readonly isListCurrent: boolean;
   readonly phase: CadModelPhase;
   readonly hasPicture: boolean;
+  readonly showingSentPreview: boolean;
   readonly failure: CadModelFailure | null;
   readonly viewer: CadViewer | null;
   /** Whether nobody had seen this robot when the panel showed it first. */
@@ -1058,7 +1064,8 @@ function OpenedRobot(props: {
     robot?.revision === status.revision &&
     robot.isWhole &&
     !status.shapes.includes("waiting");
-  const modelLoading = (
+  // Main can be a new file even when the exact preview is still on the canvas.
+  const modelLoading = props.showingSentPreview ? null : (
     <>
       {!props.confirming &&
       !isFollowing &&
