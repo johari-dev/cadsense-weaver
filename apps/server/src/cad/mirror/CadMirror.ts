@@ -761,7 +761,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly studio: PartStudioReads.PartStudio;
     readonly accountId: OnshapeUserId;
-    readonly current: OnshapeMicroversionId;
+    readonly current?: OnshapeMicroversionId;
     /** Null when the thread has no copy, or has one that is damaged and may be replaced. */
     readonly opened: LocalCopies.OpenCopy | null;
     readonly discardRevision: number | undefined;
@@ -829,7 +829,7 @@ const make = Effect.gen(function* () {
     const { features, variableTables, variableStudios, tablesRead, manifest } = yield* readMain(
       studio,
       input.accountId,
-      input.current,
+      input.current ?? (yield* PartStudioReads.make(bridge, studio, input.accountId).microversion),
       {
         // A draft with values must not look as if its table was gone.
         neededTables:
@@ -997,7 +997,6 @@ const make = Effect.gen(function* () {
         onlyIfEmpty: input.onlyIfEmpty,
         studio: studio.value,
         accountId,
-        current: yield* PartStudioReads.make(bridge, studio.value, accountId).microversion,
         opened,
         discardRevision,
       });

@@ -60,11 +60,12 @@ const Request = Schema.Struct({
 const MAX_REQUESTS = 200;
 
 /** A version, and which messages' work it holds. */
+const VersionFile = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 const StoredVersion = Schema.Struct({
   ...CadDraftVersionSummary.fields,
   requests: Schema.optionalKey(Schema.Array(NonNegativeInt)),
   // Content equality ignores some pick ids. Two tabs must never overwrite each other's exact picks.
-  fileId: Schema.optionalKey(Schema.String),
+  fileId: Schema.optionalKey(VersionFile),
 });
 
 /**
@@ -85,7 +86,7 @@ const StoredTab = Schema.Struct({
   /** False when a table that can be changed could not be reached, or an older Weaver did not look. */
   tablesRead: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   faceMakersKnown: Schema.Boolean,
-  /** Newest first. Each version's edits are in `versions`, under their `contentId`. */
+  /** Newest first. Each version's edits are in `versions`, under their `fileId` or earlier `contentId`. */
   history: Schema.Array(StoredVersion),
   /** Oldest first. Not only those in the draft: the user can bring back what was taken out. */
   requests: Schema.Array(Request).pipe(Schema.withDecodingDefault(noneYet)),
@@ -94,7 +95,7 @@ const StoredTab = Schema.Struct({
 });
 export type StoredTab = typeof StoredTab.Type;
 
-const Step = Schema.Struct({ elementId, before: Schema.String, after: Schema.String });
+const Step = Schema.Struct({ elementId, before: VersionFile, after: VersionFile });
 type Step = typeof Step.Type;
 const Document = Schema.Struct({
   others: Schema.Array(StoredTab),
@@ -287,8 +288,11 @@ export const sharedValues = (
     );
     if (!hasSameTables(tab.variableStudios, changed)) return null;
     for (const value of other.variableChanges)
-      if (ids.has(value.elementId))
-        values.set(JSON.stringify([value.elementId, value.name]), value);
+      if (ids.has(value.elementId)) {
+        const key = JSON.stringify([value.elementId, value.name]);
+        if (values.has(key) && !sameJson(values.get(key), value)) return null;
+        values.set(key, value);
+      }
   }
   return variableChangesOn(tab.variableStudios, [...values.values()]);
 };
@@ -831,7 +835,12 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     if (merged) document = undefined;
     if (document && history === "start over" && selecting === undefined) {
       // No undo may reinstate a pre-sync feature or table in a newer base.
-      document = { others: document.others, undo: [], redo: [] };
+      const keep = (step: Step) => step.elementId !== place?.elementId;
+      document = {
+        others: document.others,
+        undo: document.undo.filter(keep),
+        redo: document.redo.filter(keep),
+      };
     }
     const copy: StoredCopy = {
       ...(document && { document }),
@@ -852,11 +861,14 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
             : [],
       // Work that was in the draft when it started over was not taken out by going back, but merged or
       // dropped, also if it had been taken out and brought back before.
-      requests: known.map(({ keptIn, ...one }) =>
-        keptIn === undefined || (history === "start over" && inDraft.includes(one.id))
-          ? one
-          : { ...one, keptIn },
-      ),
+      requests:
+        selecting !== undefined
+          ? (selecting?.requests ?? [])
+          : known.map(({ keptIn, ...one }) =>
+              keptIn === undefined || (history === "start over" && inDraft.includes(one.id))
+                ? one
+                : { ...one, keptIn },
+            ),
       revision,
       replacedText: previous?.absorbed ?? null,
     };

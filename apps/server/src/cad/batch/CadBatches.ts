@@ -219,7 +219,7 @@ const UnsureInsert = Schema.Struct({
 const Single = Schema.Struct({
   /** Only in the document's separate preview file. Never accepted by a merge or discard. */
   previewThread: Schema.optionalKey(ThreadId),
-  formatVersion: Schema.Literal(1),
+  formatVersion: Schema.Literals([1, 2]),
   /** Without what `published` works out from the rest. */
   batch: Schema.Struct(
     Struct.omit(CadBatch.fields, ["checkedBranch", "replacedBranchIds", "finishing"]),
@@ -1168,6 +1168,29 @@ const isSameWorkspace = (one: Workspace, other: Workspace) =>
 const isSamePart = (one: CadPartStudioRef, other: CadPartStudioRef) =>
   isSameWorkspace(one, other) && one.elementId === other.elementId;
 
+/** Match the previous send by Part Studio even after the user selected a different tab. */
+const previousTab = (saved: SavedBatch, source: CadPartStudioRef) => {
+  if (isSamePart(saved.batch.plan.source, source)) return saved;
+  const at = saved.siblings?.findIndex(({ plan }) => isSamePart(plan.source, source)) ?? -1;
+  return at < 0 ? undefined : atTab(saved, at);
+};
+
+const withEarlierTabs = (part: SavedBatch, previous: SavedBatch | null): SavedBatch => {
+  if (!previous) return part;
+  const earlier = (source: CadPartStudioRef) => {
+    const tab = previousTab(previous, source);
+    if (!tab || !partFeatureIds(tab).length) return {};
+    return { earlierFeatureIds: partFeatureIds(tab), ...(tab.madeFor && { madeFor: tab.madeFor }) };
+  };
+  return {
+    ...part,
+    ...earlier(part.batch.plan.source),
+    ...(part.siblings && {
+      siblings: part.siblings.map((tab) => ({ ...tab, ...earlier(tab.plan.source) })),
+    }),
+  };
+};
+
 /** The batch was made from a draft of this Part Studio at this microversion. */
 const isFrom = ({ batch: { plan } }: SavedBatch, source: CadPartStudioRef) =>
   isSamePart(plan.source, source) && plan.source.microversionId === source.microversionId;
@@ -2113,6 +2136,8 @@ const make = Effect.gen(function* () {
     const seen = () =>
       job.saved.tables?.checked.filter((one) => one.hasWarning !== undefined) ?? [];
     for (const { id, name, names } of users) {
+      // Edited tabs already passed the full check, including warnings and the rollback bar.
+      if (job.saved.siblings?.some(({ plan }) => plan.source.elementId === id)) continue;
       if (seen().some(({ tab }) => tab === id)) continue;
       const onshape = BatchOnshape.make({
         bridge,
@@ -2334,6 +2359,7 @@ const make = Effect.gen(function* () {
         // The robot shows it as it was at the last sync, and this very send may change it.
         const isChanged =
           (elementId === source.elementId && batch.plan.operations.length > 0) ||
+          batch.plan.otherParts?.some((part) => part.source.elementId === elementId) === true ||
           (batch.plan.variableChanges ?? []).length > 0 ||
           // Then the shape on screen may be the one from when it was placed.
           part.source.microversionId !== batch.checkedAgainst;
@@ -2702,6 +2728,8 @@ const make = Effect.gen(function* () {
     const { microversionId, now } = alreadyRead ?? (yield* readBranch(job, branchId));
 
     const { saved } = job;
+    if (saved.siblings?.length && now.microversionId !== microversionId)
+      return yield* stopped("branch-changed");
     if (!now.isRolledToEnd && !saved.movedRollbackBar) return yield* stopped("rolled-back");
 
     // Settled first: whatever turns out not to be lost has to be stored as it was sent.
@@ -2746,6 +2774,8 @@ const make = Effect.gen(function* () {
     const shape = yield* compareShape(job, model);
     // First, because a copy on the assembly is called after its part.
     const named = yield* sendLooks(job, branchId, { microversionId, now, modelId });
+    if (saved.siblings?.length && named?.looks.missing.length)
+      return yield* stopped("unexpected-result");
     const namedVersion = named?.microversionId ?? microversionId;
     const inserted = sibling
       ? null
@@ -2774,11 +2804,30 @@ const make = Effect.gen(function* () {
     // The user can look at it before they merge.
     const drawn = yield* Fiber.join(readingShape);
     const shownModel = named?.modelId ?? drawn?.modelId ?? null;
-    const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
+    const related = sibling ? [] : (saved.siblings ?? []);
+    const checks = related.flatMap(({ checked }) => checked?.assemblies ?? []);
+    const combined = {
+      lostParts: [...assemblies.lostParts, ...checks.flatMap((check) => check.lostParts)],
+      isComplete: assemblies.isComplete && checks.every((check) => check.isComplete),
+    };
+    const hasNews = combined.lostParts.length > 0 || !combined.isComplete;
     const found = {
-      problems: warnings.map((problem) => withPlace(problem, shape)),
+      problems: [
+        ...warnings.map((problem) => withPlace(problem, shape)),
+        ...related.flatMap(({ checked, plan }) => {
+          const part = batch.plan.otherParts?.find(
+            ({ source }) => source.elementId === plan.source.elementId,
+          );
+          return (checked?.problems ?? []).map((problem) => ({
+            ...problem,
+            name: part ? part.name + " / " + problem.name : problem.name,
+            // Its operation index belongs to a different feature list.
+            operationIndex: null,
+          }));
+        }),
+      ],
       ...(shape && { shape }),
-      ...(hasNews && { assemblies }),
+      ...(hasNews && { assemblies: combined }),
       ...(alsoChanges && { alsoChanges }),
       ...(inserted && { placed: inserted.placed }),
       ...(named && { looks: named.looks }),
@@ -2790,7 +2839,7 @@ const make = Effect.gen(function* () {
         features: now.features,
         ...found,
         ...(inserted?.fingerprint && { fingerprint: inserted.fingerprint }),
-        ...(shownModel !== null && { modelId: shownModel }),
+        ...(!sibling && shownModel !== null && { modelId: shownModel }),
       },
     });
   });
@@ -3104,12 +3153,13 @@ const make = Effect.gen(function* () {
       // If the branch was made during a Send, main could already contain its new features.
       // Stop before writing unless the check knows all their ids.
       const sent = yield* SubscriptionRef.get(yield* open(job.threadId));
-      if (
-        sent &&
-        isSamePart(sent.batch.plan.source, job.saved.batch.plan.source) &&
-        !sameJson(partFeatureIds(sent), job.saved.earlierFeatureIds ?? [])
-      )
-        return yield* stopped("branch-changed");
+      if (sent) {
+        for (const { saved } of [job, ...otherJobs(job)]) {
+          const tab = previousTab(sent, saved.batch.plan.source);
+          if (tab && !sameJson(partFeatureIds(tab), saved.earlierFeatureIds ?? []))
+            return yield* stopped("branch-changed");
+        }
+      }
     }
     // Nothing has been sent to it yet, so any other version is someone else's work, in whatever tab.
     if (isMadeEarlier) {
@@ -3563,11 +3613,13 @@ const make = Effect.gen(function* () {
         isOneVersion ? hasValues : "unclear",
         placed,
       );
+      // A later change can undo the selected tab alone. After an unanswered
+      // document merge, a partial match can never authorize a second merge.
       const landed =
-        primary &&
-        job.saved.siblings?.length &&
-        (yield* readSiblings(job, main.microversionId)) === null
-          ? "unclear"
+        job.saved.siblings?.length && mergeSentAt !== null
+          ? primary === true && (yield* readSiblings(job, main.microversionId)) !== null
+            ? true
+            : "unclear"
           : primary;
       if (landed === "unclear") {
         // Neither the draft nor the branch may be replaced on a guess. Another look may tell.
@@ -4027,16 +4079,24 @@ const make = Effect.gen(function* () {
         return yield* requestError("invalid-edit");
       const part = yield* snapshot({ ...tab, manifest });
       const { operations, partLooks = [] } = part.batch.plan;
-      const count =
-        operations.length +
-        partLooks.length +
-        tab.variableChanges.filter(({ elementId }) => !base.has(elementId)).length;
-      if (!count) continue;
-      if (!isOfThisApp(part)) return yield* requestError("draft-of-other-app");
+      const count = operations.length + partLooks.length;
+      const addsTable = tab.variableChanges.some(({ elementId }) => !base.has(elementId));
+      if (
+        tab.variableChanges.some(
+          ({ elementId }) => !part.tables?.base.some((t) => t.elementId === elementId),
+        )
+      )
+        return yield* requestError("draft-changed");
       for (const table of part.tables?.base ?? []) {
         const known = base.get(table.elementId);
         if (known) {
-          if (!sameRows(known, table)) return yield* requestError("draft-changed");
+          const here = (change: CadDraft["variableChanges"][number]) =>
+            change.elementId === table.elementId;
+          if (
+            !sameRows(known, table) ||
+            !sameJson(changes.filter(here), tab.variableChanges.filter(here))
+          )
+            return yield* requestError("draft-changed");
           continue;
         }
         base.set(table.elementId, table);
@@ -4044,6 +4104,8 @@ const make = Effect.gen(function* () {
           ...tab.variableChanges.filter(({ elementId }) => elementId === table.elementId),
         );
       }
+      if (!count && !addsTable) continue;
+      if (!isOfThisApp(part)) return yield* requestError("draft-of-other-app");
       tabs.push({
         ...partOf(part),
         ...(partLooks.length && { looks: { bodies: [], isSending: false, sent: [] } }),
@@ -4058,6 +4120,8 @@ const make = Effect.gen(function* () {
     };
     return {
       ...first,
+      // A server that understands only one tab must not resume this job.
+      formatVersion: 2,
       siblings: tabs,
       batch: { ...first.batch, plan },
       ...(base.size && {
@@ -4268,13 +4332,8 @@ const make = Effect.gen(function* () {
       return null;
     const next = withState(
       {
-        ...part,
+        ...withEarlierTabs(part, sent),
         previewThread: threadId,
-        ...(sent &&
-          isSamePart(sent.batch.plan.source, part.batch.plan.source) && {
-            earlierFeatureIds: partFeatureIds(sent),
-            ...(sent.madeFor && { madeFor: sent.madeFor }),
-          }),
       },
       { _tag: "applying", appliedOperations: 0 },
     );
@@ -4371,7 +4430,6 @@ const make = Effect.gen(function* () {
       const yes = mergesWhenClean === true && {
         agreed: { yesId: yield* random.uuidV4().pipe(Effect.orDie), rebuilds: 0 },
       };
-      let earlier: Omit<Earlier, "baseFeatures"> = {};
       const previous = yield* SubscriptionRef.get(ref);
       if (
         resumeSend !== undefined &&
@@ -4407,22 +4465,23 @@ const make = Effect.gen(function* () {
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
         // The draft may hold features that an earlier batch put into main, unseen or after a sync of another
         // tab, and would add them again. The branches are gone by now, so none can land any later.
-        const made = partFeatureIds(previous);
-        if (made.length > 0 && isSamePart(plan.source, source)) {
+        const matching = previousTab(previous, source);
+        if (matching && partFeatureIds(matching).length > 0) {
+          const made = partFeatureIds(matching);
           const { baseFeatures, workingFeatures } = draft;
           const operations = yield* Effect.fromResult(diffFeatures(baseFeatures, workingFeatures));
-          earlier = {
+          const earlier = {
             earlierFeatureIds: made,
-            ...(previous.madeFor && { madeFor: previous.madeFor }),
+            ...(matching.madeFor && { madeFor: matching.madeFor }),
           };
           const known = new Set(idsOf(baseFeatures));
           const mayAddAgain =
             operations.some(({ _tag }) => _tag === "add-feature") &&
             made.some((id) => !known.has(id));
           // For a failed batch of this version, main has just been asked.
-          const isOnlyOne = previous.earlierFeatureIds === undefined;
+          const isOnlyOne = matching.earlierFeatureIds === undefined;
           const isAsked = state._tag === "failed" && sameSource && isOnlyOne;
-          const job = jobAsNow(threadId, ref, previous, manifest);
+          const job = jobAsNow(threadId, ref, matching, manifest);
           const isIn = (main: Features) =>
             addedBefore({ ...earlier, baseFeatures }, operations, main).length > 0;
           // Which of several batches main has, and so whether it has all of the draft, nobody knows.
@@ -4436,7 +4495,7 @@ const make = Effect.gen(function* () {
 
       if (draft.baseFeatures.length === 0) yield* requireWithCopies(threadId, source);
       const now = yield* asThisAppReadsIt(threadId, { ...draft, manifest });
-      const part = yield* documentSnapshot(threadId, now);
+      const part = withEarlierTabs(yield* documentSnapshot(threadId, now), previous);
       const { operations, variableChanges = [], partLooks = [] } = part.batch.plan;
       if (previous !== null) yield* noteNewIds(threadId, previous);
       const taken =
@@ -4478,7 +4537,6 @@ const make = Effect.gen(function* () {
               inserted: {},
             },
           }),
-        ...earlier,
         ...(previous && {
           earlierPlaces: { ...previous.earlierPlaces, ...previous.places?.inserted },
           earlierNewIds: newIdsOf(previous),
