@@ -1003,12 +1003,12 @@ function OpenedRobot(props: {
   const box = viewer?.model() ?? null;
   /** Frames a robot that has grown, until the user has turned or moved it. */
   const frameAnew = useEffectEvent(() => {
-    // The next file is still on its way.
-    if (viewer === null && robot !== null) return;
+    // While the preview stays on screen, Main may report a partial file we never draw.
+    if (props.confirming || (viewer === null && robot !== null)) return;
     const { isTheirs, isFraming, last } = robotViewOf(viewed);
     const isSame = last !== null && last.robot?.modelId === robot?.modelId;
     if (!isSame || last.box !== box) noteRobotView(viewed, { last: { robot, box } });
-    if (viewer === null || last === null || isTheirs || props.isDraft || props.confirming) return;
+    if (viewer === null || last === null || isTheirs || props.isDraft) return;
     const isGrowing = last.robot?.isWhole === false && last.robot.revision === robot?.revision;
     // As when a sync brings the shapes that Onshape did not give before.
     const isLarger = box !== null && (last.box === null || outgrows(box, last.box));
