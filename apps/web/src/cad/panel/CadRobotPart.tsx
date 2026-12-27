@@ -6,12 +6,13 @@ import type {
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, BoxIcon, Link2Icon, MessageSquareIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { HeaderButton } from "../CadToolRail";
+import { PartDetail } from "../PartDetail";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { IconButton } from "../edit/CadFeatureCard";
@@ -90,44 +91,6 @@ export function ShowPartButton(props: {
     <HeaderButton icon={BoxIcon} label={gt`Back to ${{ name }}`} onClick={props.onClick}>
       <span className={cn("max-w-28 truncate", props.compact && "hidden @2xl:block")}>{name}</span>
     </HeaderButton>
-  );
-}
-
-/** A tap on the part name or link gives the same detail as hover and keyboard focus. */
-export function PartDetail(props: {
-  readonly label: string;
-  /** Only what `children` do not say yet. The whole label when left out. */
-  readonly detail?: string;
-  readonly side?: "top" | "right";
-  readonly children: ReactNode;
-}) {
-  const [open, setOpen] = useState<"pressed" | boolean>(false);
-  return (
-    <Tooltip
-      open={Boolean(open)}
-      onOpenChange={(next, details) => {
-        // A tap also sends a mouse leave. Keep the detail until a second tap, blur or Escape.
-        if (open === "pressed" && details.reason === "trigger-hover") return details.cancel();
-        setOpen(next);
-      }}
-    >
-      <TooltipTrigger
-        closeOnClick={false}
-        aria-label={props.label}
-        onClick={() => setOpen(open === "pressed" ? false : "pressed")}
-        render={
-          <button
-            type="button"
-            className="flex min-h-6 min-w-6 max-w-full cursor-help items-center justify-center gap-1 rounded text-start font-medium wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-          />
-        }
-      >
-        {props.children}
-      </TooltipTrigger>
-      <TooltipPopup role="tooltip" side={props.side ?? "top"}>
-        {props.detail ?? props.label}
-      </TooltipPopup>
-    </Tooltip>
   );
 }
 

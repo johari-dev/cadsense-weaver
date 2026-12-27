@@ -42,6 +42,7 @@ import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
+import { PartDetail } from "../PartDetail";
 import { CAD_ADDED_CLASS } from "../panel/surface";
 import type { ReadVersion, VersionCache } from "./cadEditing";
 import {
@@ -340,19 +341,17 @@ function VariableRow(props: {
       {props.description === undefined ? (
         name
       ) : (
-        <SharedTooltipTrigger
-          label={
-            <span className="wrap-anywhere">
-              {props.description} #{props.name}
-            </span>
-          }
-          render={name}
-        />
+        <PartDetail
+          label={`${props.description} #${props.name}`.trim()}
+          className="min-w-0 flex-1 font-normal"
+        >
+          {name}
+        </PartDetail>
       )}
       {props.description === undefined ? (
         props.children
       ) : (
-        <div className="flex min-w-0 max-w-[min(7rem,50%)] justify-end wrap-anywhere [&_s]:max-w-[45%] [&_s]:truncate [&>div]:min-w-0">
+        <div className="flex min-w-0 max-w-[min(7rem,50%)] justify-end wrap-anywhere [&_s]:max-w-12 [&_s]:truncate [&>div]:min-w-0">
           {props.children}
         </div>
       )}

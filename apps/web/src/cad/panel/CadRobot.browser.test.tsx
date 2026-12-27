@@ -826,10 +826,11 @@ const withMates = (mates = MATES) => {
 
 it("says on a part's card what holds it, and lights up what a line is about", async () => {
   await using app = await openRobot({ assembly: withMates() });
+  await expect.element(robotSource).toBeVisible();
   await app.click("arm p1");
   await expect.element(button("Open part")).toBeVisible();
   await shot("robot-mates-card");
-  const turns = button("Turns on Bumper. What Arm pivot allows in Onshape. Weaver did not try it.");
+  const turns = button("Turns on Bumper. Arm pivot");
   await expect.element(turns).toHaveTextContent("Turns on Bumper+1");
   const held = button(
     "Held with 2 parts. Fastened or grouped in Onshape, directly or through other parts.",
@@ -849,7 +850,7 @@ it("says on a part's card what holds it, and lights up what a line is about", as
   await expect.element(page.getByText("Its place is set in Onshape.")).not.toBeInTheDocument();
 
   await app.click("bumper");
-  await button(/^Turns on/).click();
+  await button(/^Motor slide is broken\./).click();
   await expect.element(button("Fixed. Fixed in place in Onshape.")).toBeVisible();
   await app.click("arm gear motor");
   await expect.element(button(/^Motor slide is broken\. Broken in Onshape: /)).toBeVisible();
@@ -1588,9 +1589,19 @@ it("shows only the selected part's first six reads from sixty sizes and counts i
   const summary = button(/^Turns on 11 parts/);
   await expect.element(summary).toHaveTextContent("Turns on 11 parts");
   await shot("assembly-sixty");
-  await sizesCard.getByText(long).hover();
-  await expect.element(page.getByText(`${long} #floorOD`, { exact: true })).toBeVisible();
+  const label = button(`${long} #floorOD`);
+  const detail = page.getByRole("tooltip").getByText(`${long} #floorOD`);
+  await label.hover();
+  await expect.element(detail).toBeVisible();
   await shot("assembly-sixty-description");
+  await label.click();
+  await page.getByTestId("composer-editor").hover();
+  await expect.element(detail).toBeVisible();
+  await label.click();
+  await expect.element(detail).not.toBeInTheDocument();
+  await userEvent.keyboard("{Tab}{Shift>}{Tab}{/Shift}");
+  await expect.element(label).toHaveFocus();
+  await expect.element(detail).toBeVisible();
   await summary.click();
   await expect.element(button(/^Turns on Entry wheel assembly long name <11>/)).toBeInTheDocument();
   await shot("assembly-sixty-mates");
@@ -5083,7 +5094,7 @@ it("says why a part cannot hold a new one, and waits for another click", async (
   expect(heldTo(app)).toEqual([null, null]);
   // Not choosing any more, a click picks again.
   await app.click("bumper");
-  await button(/^Turns on/).click();
+  await button(/^Motor slide is broken\./).click();
   await expect.element(button(/^Fixed\. /)).toBeVisible();
 });
 
@@ -5165,7 +5176,7 @@ it("stops choosing with the part let go, and does not go on when it is picked ag
   await app.click("placed-1");
   await expect.element(button("Hold")).toBeVisible();
   await app.click("bumper");
-  await button(/^Turns on/).click();
+  await button(/^Motor slide is broken\./).click();
   await expect.element(button(/^Fixed\. /)).toBeVisible();
   expect(heldTo(app)).toEqual([null, null]);
 });
@@ -5257,6 +5268,7 @@ it.each([
   await app.click("arm gear motor");
   await act(() => app.cad.set({ batch: sentBatch(world) }));
   await expect.element(button(/^Merge/)).toBeVisible();
+  if (isTight) await shot("assembly-touch-merge");
   // Even on touch, the batch details should scroll before the actions disappear.
   await expect.poll(() => coveredButtons(isTight ? "[data-robot-send]" : undefined)).toEqual([]);
   await shot(`robot-mates-crowded-send-${width}-${height}`);

@@ -21,7 +21,7 @@ import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
-import { PartDetail } from "./CadRobotPart";
+import { PartDetail } from "../PartDetail";
 import {
   findingsOf,
   linesOfPart,
@@ -120,8 +120,8 @@ function useMateWords() {
       case "joint": {
         const { kind, to, names, isSure } = line;
         const detail = isSure
-          ? gt`What ${{ names: listed(names) }} allows in Onshape. Weaver did not try it.`
-          : gt`What ${{ names: listed(names) }} allows in Onshape. Onshape did not say whether it works.`;
+          ? listed(names)
+          : `${listed(names)}. ${gt`Onshape did not say whether it works.`}`;
         const target =
           count > 1
             ? gt`${plural({ count }, { one: part`${{ count }} part`, other: part`${{ count }} parts` })}`
@@ -253,7 +253,9 @@ export function PartMates(props: {
       </button>
       {expanded ? (
         <ul className="flex max-h-36 min-w-0 flex-col items-start overflow-y-auto overscroll-contain">
-          <li className="text-muted-foreground wrap-anywhere">{detail}</li>
+          {first._tag !== "joint" || !first.isSure ? (
+            <li className="text-muted-foreground wrap-anywhere">{detail}</li>
+          ) : null}
           {lines.slice(1).map((line) => {
             const words = wordsOf(line);
             if (!words) return null;
