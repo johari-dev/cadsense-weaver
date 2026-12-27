@@ -781,9 +781,12 @@ it("P10 keeps a late frame through eviction until the next model draws", async (
   app.models.set("a", "blue");
   app.show(synced, "blue");
   while (!app.downloads.includes("blue")) await frame();
-  answer();
-  while (app.told.onScreen !== "green") await frame();
   release();
+  await app.uploading("blue");
+  expect(app.fake.loaded.has("green")).toBe(false);
+  answer();
+  await frame();
+  expect(app.told.onScreen).toBe("green");
   expect(await app.until("live")).toEqual(["green", "blue"]);
   expect(app.told.onScreen).toBe("blue");
 });

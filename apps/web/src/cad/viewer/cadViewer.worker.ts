@@ -155,13 +155,16 @@ function requestFrame(redraw = true) {
   if (frame === 0 && !suspended) frame = requestAnimationFrame(onFrame);
 }
 
+function acknowledgePicture() {
+  if (!showing?.drawn) return;
+  post({ type: "answer", call: showing.call, output: null });
+  showing = null;
+}
+
 function onFrame(now: number) {
   frame = 0;
-  if (showing?.drawn) {
-    // A new frame begins once the last one was handed over for display.
-    post({ type: "answer", call: showing.call, output: null });
-    showing = null;
-  }
+  // A new frame begins once the last one was handed over for display.
+  acknowledgePicture();
   if (!renderer || !shown || !hasSize()) return;
 
   let settled = false;
@@ -673,6 +676,8 @@ function receive(message: CadViewerMessage) {
         post({ type: "blank" });
       }
       if (shown?.modelId !== message.modelId) return;
+      // Eviction between drawing and the next frame still leaves that picture on screen.
+      if (message.keepPicture) acknowledgePicture();
       clearHover();
       return abandonShow(new CadViewerError({ reason: "superseded" }));
     }
