@@ -4,16 +4,16 @@ import { markdownTree } from "../../markdown/wordsHast";
 import { extractFenceTitle, isClosedCodeFence } from "./MarkdownCodeBlock.logic";
 
 describe("isClosedCodeFence", () => {
-  it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
-    for (const closed of [false, true]) {
-      const source = ["```sh", "echo hi", ...(closed ? ["```"] : [])].join(eol);
+  it.each(["\n", "\r\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
+    for (const suffix of [[], ["```"], ["```", "", "More text"]]) {
+      const source = ["```sh", "echo hi", ...suffix].join(eol);
       const [pre] = markdownTree(source).children;
       const code = pre?.type === "element" ? pre.children[0] : undefined;
       const content = code?.type === "element" ? code.children[0] : undefined;
       if (pre?.type !== "element" || content?.type !== "text") {
         throw new Error("Expected a parsed code block");
       }
-      expect(isClosedCodeFence(pre, source, content.value)).toBe(closed);
+      expect(isClosedCodeFence(pre, source, content.value)).toBe(suffix.length > 0);
     }
   });
 
