@@ -428,6 +428,7 @@ export interface ChatComposerProps {
   bannerItems: readonly ComposerBannerStackItem[];
   /** What an Onshape link in the message can do in this chat. */
   opensLinksIn: "empty" | "started" | null;
+  canAutoOpenCad: () => boolean;
   resumeCompactionTokens: number | null;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
@@ -2628,6 +2629,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : [];
   const chatLink = useChatLink({
     chat: props.opensLinksIn,
+    canAutoOpenCad: props.canAutoOpenCad,
     threadRef: routeThreadRef,
     prompt,
   });

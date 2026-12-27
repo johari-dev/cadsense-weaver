@@ -240,17 +240,16 @@ const withDesktop = (bridge: Partial<DesktopBridge>): Disposable => {
 };
 
 /** As Ctrl+V, which a test cannot press without the machine's own clipboard. */
-const paste = async (text: string) => {
-  await act(() => (box.element() as HTMLElement).focus());
+const dispatchPaste = (text: string) => {
   const clipboardData = new DataTransfer();
   clipboardData.setData("text/plain", text);
-  await act(() => {
-    box
-      .element()
-      .dispatchEvent(
-        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-      );
-  });
+  box
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+};
+const paste = async (text: string) => {
+  await act(() => (box.element() as HTMLElement).focus());
+  await act(() => dispatchPaste(text));
 };
 /** What a paste opens is asked for in the same moment, so an answer to this comes after it. */
 const settle = () => act(async () => void (await fetch("data:,")));
@@ -333,6 +332,17 @@ it("C1 C7 does not cover the chat with the panel in a narrow window, unless aske
   await expect.element(box).toHaveFocus();
   await beside.click();
   await expect.poll(() => app.server.opened).toHaveLength(1);
+});
+
+it("C1 C7 keeps the chat visible when a link arrives as the window narrows", async () => {
+  await using app = await openChat("empty", "narrowing");
+  // The new width is already in effect, but the media query and ResizeObserver have yet to notify React.
+  window.addEventListener("resize", () => dispatchPaste(LINK), { once: true });
+  await act(() => page.viewport(900, 800));
+  await expect.element(beside).toBeVisible();
+  expect(app.text()).toBe(LINK);
+  expect(app.server.opened).toEqual([]);
+  await expect.element(box).toHaveFocus();
 });
 
 it("C3 C11 opens nothing by itself that is not a paste of just a link", async () => {
