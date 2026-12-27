@@ -592,6 +592,12 @@ function OpenedRobot(props: {
     setListOpen(false);
     letGo();
   };
+  // Folding the list away exposes the drag arrows without ending a placement.
+  const closeList = () => {
+    if (pickedNew.length === 0) return closePanel();
+    setClicked(null);
+    setListOpen(false);
+  };
   const backToParts = () => {
     setListOpen(true);
     setClicked({ ids: lit });
@@ -899,7 +905,7 @@ function OpenedRobot(props: {
               if (pickedPart(assembly, ids)) setListOpen(false);
               setClicked(null);
             }}
-            onClose={closePanel}
+            onClose={closeList}
           />
         ) : null}
         <InModelHeader at="end">
@@ -914,7 +920,7 @@ function OpenedRobot(props: {
               {...counts}
               list={{
                 open: isListOpen,
-                toggle: isListOpen ? closePanel : backToParts,
+                toggle: isListOpen ? closeList : backToParts,
                 showNew: () => {
                   setListOpen(true);
                   setClicked({ newParts: true });

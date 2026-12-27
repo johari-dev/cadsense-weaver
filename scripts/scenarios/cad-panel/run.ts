@@ -2550,7 +2550,8 @@ chapter("The whole robot", async () => {
   await step("A click on the bracket brings its sizes", async (page) => {
     await button("Back to Parts").click();
     await parts().getByRole("searchbox").fill("bracket");
-    await row("Bracket <1>").click();
+    // The other copy sits behind the upright in the initial view.
+    await row("Bracket <2>").click();
     await sizes().waitFor();
     await button("Sizes", sizes()).waitFor();
     await sizes().getByLabel("#width Value").waitFor();
@@ -2660,7 +2661,7 @@ chapter("The whole robot", async () => {
   await step("Its sizes can be changed right in the assembly", async (page) => {
     await button("Back to Parts").click();
     await parts().getByRole("searchbox").fill("bracket");
-    await row("Bracket <1>").click();
+    await row("Bracket <2>").click();
     await button("Back to Bracket").waitFor();
     await untilDraft("width", 90);
     await button("Sizes", sizes()).waitFor();
@@ -2823,6 +2824,7 @@ chapter("New parts on the robot", async () => {
   await step("One brace moves up by an arrow, and then exactly", async (page) => {
     await row("Tower brace <1>").click();
     await button("Tower brace <1>. New, not in Onshape. Placed by the agent.").waitFor();
+    await parts().getByRole("button", { name: "Close", exact: true }).click();
     await dragUp(page);
     await until(
       "the arrow to have moved it up",
