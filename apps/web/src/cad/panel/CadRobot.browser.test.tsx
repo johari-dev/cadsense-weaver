@@ -4993,7 +4993,6 @@ it("clears the selection on Escape even while the replacement downloads", async 
     draft,
     rebuild: { rebuilding: 302, result: null },
   });
-  await openParts();
   await list.getByRole("heading", { name: "Parts" }).click();
   await app.click("arm p1");
   await act(() => useLate.setState({ late: rebuild.drawing.modelId }));
