@@ -16434,12 +16434,16 @@ for (const slow of ["features", "shape"] as const) {
     Effect.gen(function* () {
       const waiting = yield* Deferred.make<void>();
       const pause = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
       world.changeVariable();
       world.comparing.before = NOT_HERE;
       yield* world.built();
       world.onshape.interfere({
         on: slow === "shape" ? isFaces : isListRead,
-        before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(pause))),
+        before: Deferred.succeed(waiting, undefined).pipe(
+          Effect.andThen(Deferred.await(pause)),
+          Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+        ),
       });
       const drawing = yield* Effect.forkScoped(
         world.watch().pipe(
@@ -16450,8 +16454,11 @@ for (const slow of ["features", "shape"] as const) {
       yield* Deferred.await(waiting).pipe(Effect.timeout("3 seconds"));
       const sent = yield* world.sendAll;
       yield* Effect.gen(function* () {
-        if (slow === "shape") yield* world.landed;
-        else {
+        if (slow === "shape") {
+          yield* world.refreshed;
+          yield* Deferred.await(cancelled);
+          assert.isNull(world.shape());
+        } else {
           const shown = Option.getOrThrow(yield* Fiber.join(drawing)).preview;
           if (shown?._tag !== "ready") return assert.fail("no early drawing");
           assert.strictEqual(shown.batchId, sent.batchId);
@@ -16472,6 +16479,7 @@ for (const slow of ["features", "shape"] as const) {
   bigScenario(`Preview: watched Send draws beside the check with slow ${slow}`, (world) =>
     Effect.gen(function* () {
       const pause = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
       const started = yield* Deferred.make<void>();
       const watching = yield* Deferred.make<void>();
       world.changeVariable();
@@ -16488,7 +16496,13 @@ for (const slow of ["features", "shape"] as const) {
       world.onshape.interfere({
         on: isFaces,
         before: Deferred.succeed(started, undefined).pipe(
-          Effect.andThen(slow === "shape" ? Deferred.await(pause) : Effect.void),
+          Effect.andThen(
+            slow === "shape"
+              ? Deferred.await(pause).pipe(
+                  Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+                )
+              : Effect.void,
+          ),
         ),
       });
       if (slow === "features")
@@ -16504,7 +16518,9 @@ for (const slow of ["features", "shape"] as const) {
           assert.strictEqual(shown.microversionId, world.shape()?.microversionId);
           assert.isFalse(world.onshape.calls.some(isMerge));
         } else {
-          yield* world.landed;
+          yield* world.refreshed;
+          yield* Deferred.await(cancelled);
+          assert.isNull(world.shape());
           assert.isTrue(world.onshape.calls.some(isMerge));
         }
       }).pipe(Effect.timeout("5 seconds"), Effect.ensuring(Deferred.succeed(pause, undefined)));
