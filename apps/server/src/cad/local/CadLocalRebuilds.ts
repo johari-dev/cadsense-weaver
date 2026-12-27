@@ -50,6 +50,9 @@ import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
 
+/** Only the preview scheduler needs to know what was learned about the unedited part. */
+export type RebuildState = CadLocalRebuild & { readonly original?: "incomplete" | "unknown" };
+
 /**
  * Rebuilds each thread's draft on this computer. Never contacts Onshape and never changes the draft.
  * What it says is about this computer only: see `CadLocalResult`.
@@ -68,7 +71,7 @@ export class CadLocalRebuilds extends Context.Service<
      * The current state, then every change. Rebuilds the draft after each edit while anyone listens.
      * Stays open without a local copy, or with one that cannot be read.
      */
-    readonly watch: (input: CadThreadInput) => Stream.Stream<CadLocalRebuild>;
+    readonly watch: (input: CadThreadInput) => Stream.Stream<RebuildState>;
     /** The result for the draft as it is now, or a newer one if it is edited meanwhile. */
     readonly rebuild: (input: CadThreadInput) => Effect.Effect<CadLocalResult, CadLocalError>;
     /** Bodies to name or color, built from the click even if the live draft has advanced. */
@@ -148,7 +151,7 @@ interface Base {
 interface Rebuilding {
   /** Its own, because another thread may be building before this one's is stored. */
   readonly modelPath: string;
-  readonly state: SubscriptionRef.SubscriptionRef<CadLocalRebuild>;
+  readonly state: SubscriptionRef.SubscriptionRef<RebuildState>;
   base: Base | null;
   selection: { source: CadPartStudioRef; clean: boolean; justSynced: boolean } | null;
   warming: Fiber.Fiber<void> | null;
@@ -160,7 +163,7 @@ interface Rebuilding {
   } | null;
 }
 
-const EMPTY: CadLocalRebuild = { rebuilding: null, result: null };
+const EMPTY: RebuildState = { rebuilding: null, result: null };
 
 const changedIds = ({ operations }: CadDraft) =>
   new Set(
@@ -783,9 +786,16 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (result?.draftRevision === revision) return;
 
     entry.base = base;
+    const mayNeedPreview =
+      selected &&
+      (draft.operations.length || draft.variableChanges.length) &&
+      base.comparison?.result !== "same";
     yield* SubscriptionRef.set(entry.state, {
       rebuilding: revision,
       result,
+      ...(mayNeedPreview && {
+        original: base.stop || base.comparison?.result === "differs" ? "incomplete" : "unknown",
+      }),
     });
     const source = { _tag: "local", draftRevision: revision } as const;
     const work = rebuildAs(

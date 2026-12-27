@@ -2250,11 +2250,24 @@ robotTest("uses the solved preview positions for the edited studio and its neigh
     );
     assert.deepEqual(yield* settled(assemblies), before);
     assert.deepEqual((yield* assemblies.read({ threadId })).assembly, assembly);
+
+    // Placing a part changes the drawing, but not the positions solved for this preview.
+    const extra = yield* extraOf(world, ["brace"]);
+    const since = onshape.calls.length;
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra });
+    const placed = { ...draft, baseModelId: (yield* settled(assemblies)).robot!.modelId };
+    const updated = (yield* assemblies.drawDraft(placed))!;
+    assert.deepEqual(onshape.calls.slice(since), []);
+    const { parts } = headerIn(yield* world.fs.readFile(world.fileOf(updated.modelId)));
+    assert.isTrue(parts.some((p) => p.partId === "brace"));
+    assert.closeTo(parts.find((p) => p.partId === "Arm")!.transform[14]!, 0.42, 1e-6);
+
     onshape.assemblies[ROBOT] = robot.filter((p) => p.name !== "Arm");
     onshape.now = id("7");
     assert.isNull(
-      yield* assemblies.drawDraft({ ...draft, preview: OnshapeMicroversionId.make(onshape.now) }),
+      yield* assemblies.drawDraft({ ...placed, preview: OnshapeMicroversionId.make(onshape.now) }),
     );
+    assert.lengthOf(onshape.calls.slice(since), 1);
   }),
 );
 
