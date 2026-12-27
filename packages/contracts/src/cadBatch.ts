@@ -554,6 +554,8 @@ export const CadBatch = Schema.Struct({
   checkedAgainst: Schema.NullOr(OnshapeMicroversionId),
   /** The branch as it passed its check, null until it has. Names what a merge would bring in. */
   checkedBranch: Schema.NullOr(OnshapeMicroversionId),
+  /** File of the checked shape, while available. A preview can already be showing exactly these bytes. */
+  checkedModelId: Schema.optionalKey(TrimmedNonEmptyString),
   /** Temporary branches replaced because main moved. Apply waits until discard has removed them. */
   replacedBranchIds: Schema.Array(OnshapeWorkspaceId),
   /**

@@ -234,6 +234,7 @@ const Single = Schema.Struct({
   batch: Schema.Struct(
     Struct.omit(CadBatch.fields, [
       "checkedBranch",
+      "checkedModelId",
       "replacedBranchIds",
       "finishing",
       "queuedRevision",
@@ -932,6 +933,7 @@ const published = ({
     ...(mayBeInMain === true && !hasLanded(state) ? { mayBeInMain } : {}),
     plan: { ...plan, operations },
     checkedBranch: checked?.microversionId ?? null,
+    ...(checked?.modelId && { checkedModelId: checked.modelId }),
     ...(hasLanded(state) && checked?.modelId !== undefined && { hasBranchShape: true }),
     ...(checked?.isUnseen && { isUnseen: true }),
     ...(agreed && { agreed: saidOf(checked, siblings) }),

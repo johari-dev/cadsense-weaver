@@ -1674,6 +1674,7 @@ const make = Effect.gen(function* () {
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,
         shapeStoredAt: stored?.storedAt ?? null,
+        ...(stored?.shapeModelId && { shapeModelId: stored.shapeModelId }),
         partsWithoutShape: stored?.partsWithoutShape ?? 0,
       },
       syncing: syncing.has(threadId),

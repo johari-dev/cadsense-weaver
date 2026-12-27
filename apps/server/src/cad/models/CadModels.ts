@@ -199,6 +199,7 @@ export class CadModels extends Context.Service<
         readonly synced: SyncedMatch;
         /** When the shape of `base` was stored, null when that is not noted or it is not here. */
         readonly storedAt: string | null;
+        readonly shapeModelId?: string;
         /** How many parts of `base` Onshape lists and has no shape for. */
         readonly partsWithoutShape: number;
         readonly localRevision: number | null;
@@ -868,6 +869,7 @@ const make = Effect.gen(function* () {
       onshapePath: synced !== "other" && models.synced ? modelPath(models.synced.modelId) : null,
       synced,
       storedAt: (synced === "same" && models.syncedStoredAt) || null,
+      ...(synced === "same" && models.synced && { shapeModelId: models.synced.modelId }),
       partsWithoutShape: (isOfBase(models, base) && models.partsWithoutShape) || 0,
       localRevision: local?.draftRevision ?? null,
       milestoneId: milestone?.milestoneId ?? null,

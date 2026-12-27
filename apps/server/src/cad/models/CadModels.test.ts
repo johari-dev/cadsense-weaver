@@ -830,10 +830,12 @@ it.layer(layerTest)("CadModels", (it) => {
         const { modelId } = yield* saveRecorded("another base");
         expect((yield* read("another base")).modelId).toBe(modelId);
         expect(yield* matchOf(base)).toBe("same");
+        expect((yield* models.shapesOf(threadId, base)).shapeModelId).toBe(modelId);
         for (const other of others) {
           expect(yield* reasonOf(read("another base", syncedOf(other)))).toBe("no-model");
           const shapes = yield* models.shapesOf(threadId, other);
           expect(shapes).toMatchObject({ synced: "other", onshapePath: null });
+          expect(shapes.shapeModelId).toBeUndefined();
         }
         // A part that was to be started here, and the copy is still the one before.
         yield* models.dropSynced({ threadId, base: null, partsWithoutShape: 0, isSamePart: true });
