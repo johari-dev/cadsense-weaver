@@ -334,6 +334,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   let shape: { readonly batchId: string; readonly microversionId: string } | null = null;
   let beforeSyncReads = () => {};
+  let failKeeping = false;
   let modelsFail: "fail" | "die" | false = false;
   const shapesSaved: Array<string> = [];
   let displayedModel: string | null = null;
@@ -837,7 +838,14 @@ const startWorld = Effect.fn("startWorld")(function* (
             localRevision: null,
             milestoneId: null,
           }),
-        keepPreview: ({ batchId }) => Effect.succeed(shape?.batchId === batchId),
+        keepPreview: ({ batchId }) =>
+          Effect.sync(() => {
+            if (failKeeping) {
+              shape = null;
+              throw new Error("preview file disappeared");
+            }
+            return shape?.batchId === batchId;
+          }),
         lookBatch: ({ batchId, looks }) =>
           Effect.sync(() => {
             if (shape?.batchId !== batchId) return null;
@@ -1330,6 +1338,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     /** Which feature made each face of the saved shape, as far as it is known. */
     faceMakers: () => faceMakers,
+    failKeeping: () => void (failKeeping = true),
     breakModels: (how: "fail" | "die" | false) => {
       modelsFail = how;
     },
@@ -16429,6 +16438,43 @@ for (const during of ["unchanged", "branch changed", "stopped"] as const) {
     }),
   );
 }
+
+// Failed model retention must release the waiting Send. Stop during its last check
+// still needs a shape when the comparison had no local model to use.
+bigScenario("Preview: late Stop after a failed handoff brings the shape back", (world) =>
+  Effect.gen(function* () {
+    const waiting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    world.onshape.interfere({
+      on: isListRead,
+      after: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    world.changeVariable();
+    world.comparing.before = NOT_HERE;
+    world.failKeeping();
+    yield* world.built();
+    yield* Effect.forkScoped(previewed(world).pipe(Effect.exit));
+    yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+    yield* world.sendAll;
+    beforeMerge(
+      world,
+      world.stopSend.pipe(
+        Effect.exit,
+        Effect.forkDetach({ startImmediately: true }),
+        Effect.asVoid,
+      ),
+    );
+    yield* Deferred.succeed(release, undefined);
+    yield* world.latest.pipe(
+      Stream.filter((batch) => batch?.state._tag === "ready-to-merge" && world.shape() !== null),
+      Stream.runHead,
+      Effect.timeout("3 seconds"),
+    );
+    yield* waits(world, "ready-to-merge");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    assert.lengthOf(world.shapesSaved, 2);
+  }),
+);
 
 bigScenario("Preview: the picture starts while the feature states are still coming", (world) =>
   Effect.gen(function* () {

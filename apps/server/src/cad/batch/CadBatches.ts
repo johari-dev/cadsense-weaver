@@ -4997,31 +4997,40 @@ const make = Effect.gen(function* () {
     );
     yield* job.set(next);
     const start = yield* Clock.currentTimeMillis;
-    const drawing: Drawing = { job, ready: yield* Deferred.make() };
+    const drawing: Drawing = { job, ready: yield* Deferred.make<SavedBatch["picture"]>() };
     drawingNow.set(documentId, drawing);
-    yield* settle(job, applyBatch(job, 0)).pipe(
+    return yield* Effect.gen(function* () {
+      yield* settle(job, applyBatch(job, 0));
+      const end = yield* Clock.currentTimeMillis;
+      lastUse.set(documentId, end);
+      const result = previewResult(job.saved);
+      if (result._tag === "ready")
+        previewSeconds.set(
+          partKey(part.batch.plan.source),
+          Math.max(1, Math.round((end - start) / 1000)),
+        );
+      if (drawing.claimed && (yield* Deferred.await(drawing.claimed))) {
+        const { picture, batch } = job.saved;
+        lastUse.delete(documentId);
+        yield* forgetPreview(job.file).pipe(
+          logOnly("Could not remove the preview record after Send"),
+        );
+        if (
+          picture &&
+          (yield* models.keepPreview({
+            threadId,
+            batchId: batch.batchId,
+            modelId: picture.modelId,
+          }))
+        )
+          yield* Deferred.succeed(drawing.ready, picture);
+      }
+      return result;
+    }).pipe(
+      // A failed handoff must leave Send free to read the branch itself.
       Effect.ensuring(Effect.sync(() => drawingNow.delete(documentId))),
+      Effect.ensuring(Deferred.succeed(drawing.ready, undefined)),
     );
-    const end = yield* Clock.currentTimeMillis;
-    lastUse.set(documentId, end);
-    const result = previewResult(job.saved);
-    if (result._tag === "ready")
-      previewSeconds.set(
-        partKey(part.batch.plan.source),
-        Math.max(1, Math.round((end - start) / 1000)),
-      );
-    if (drawing.claimed && (yield* Deferred.await(drawing.claimed))) {
-      const { picture, batch } = job.saved;
-      const kept =
-        picture &&
-        (yield* models.keepPreview({ threadId, batchId: batch.batchId, modelId: picture.modelId }));
-      lastUse.delete(documentId);
-      yield* forgetPreview(job.file).pipe(
-        logOnly("Could not remove the preview record after Send"),
-      );
-      yield* Deferred.succeed(drawing.ready, kept ? picture : undefined);
-    }
-    return result;
   });
 
   const previewFor = (
@@ -5203,7 +5212,10 @@ const make = Effect.gen(function* () {
     const start = startWork(
       owned,
       sent,
-      check.pipe(Effect.andThen(mergeAsAgreed({ threadId, batchId }))),
+      check.pipe(
+        Effect.andThen(mergeAsAgreed({ threadId, batchId })),
+        Effect.andThen(showUnseen({ threadId, batchId })),
+      ),
     );
     if (drawing)
       return yield* start.pipe(
