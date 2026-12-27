@@ -2582,7 +2582,6 @@
       }
     ]
   ],
-  "c48605b120b24f1f": "¿Fusionar en tu espacio de trabajo principal?",
   "b1b9bdf047f19a96": "Todas las personas que pueden abrir este documento verán estos cambios.",
   "351e448945b7d9a3": "Eliminar rama temporal",
   "2991857777d30ac2": [
@@ -2658,6 +2657,7 @@
     ["names"],
     ". Comprueba si siguen fallando, averigua por qué y corrígelas en el borrador."
   ],
+  "e16dc233bfb56002": "Continuar y fusionar si todo está bien",
   "f615a29453a4740b": "Comprobar y continuar",
   "2d83267f45347171": "Weaver no pudo confirmar qué pasó con una fusión anterior. Es posible que algunos de estos cambios ya estén en tu espacio de trabajo principal.",
   "d5dd03e1977ecd1b": "Esto no cambia tu espacio de trabajo principal.",

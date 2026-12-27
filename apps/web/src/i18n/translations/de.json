@@ -2588,7 +2588,6 @@
       }
     ]
   ],
-  "c48605b120b24f1f": "In deinen Hauptarbeitsbereich zusammenführen?",
   "b1b9bdf047f19a96": "Alle, die dieses Dokument öffnen können, sehen diese Änderungen.",
   "351e448945b7d9a3": "Temporären Branch löschen",
   "2991857777d30ac2": [
@@ -2664,6 +2663,7 @@
     ["names"],
     ". Prüfe, ob sie es noch sind, finde heraus, warum, und behebe sie im Entwurf."
   ],
+  "e16dc233bfb56002": "Fortfahren und bei erfolgreicher Prüfung zusammenführen",
   "f615a29453a4740b": "Prüfen und fortfahren",
   "2d83267f45347171": "Weaver konnte nicht feststellen, was aus einer früheren Zusammenführung geworden ist. Einige dieser Änderungen sind vielleicht schon in deinem Hauptarbeitsbereich.",
   "d5dd03e1977ecd1b": "Das ändert deinen Hauptarbeitsbereich nicht.",

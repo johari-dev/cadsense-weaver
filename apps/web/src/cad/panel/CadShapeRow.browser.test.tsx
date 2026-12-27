@@ -1099,8 +1099,7 @@ it("offers the way back only where it undoes nothing of Onshape's", async () => 
   {
     using _unanswered = answerRpc(CAD_WS_METHODS.merge, () => Effect.never);
     await button("Merge 3 changes").click();
-    const dialog = page.getByRole("alertdialog");
-    await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
     await expect.element(goBack).toBeDisabled();
   }
   await act(() => app.goTo(stuckThread));
