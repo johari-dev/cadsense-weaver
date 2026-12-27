@@ -1,25 +1,8 @@
 import type { CadMesh, CadModelHeader, CadPart } from "@t3tools/contracts";
 
-/** What each section of a model file holds, and how it lies there. See `cadModel.ts`. */
-const SECTIONS = {
-  positions: { range: "positions", array: Float32Array },
-  normals: { range: "positions", array: Int16Array },
-  indices: { range: "indices", array: Uint32Array },
-  faceEnds: { range: "faces", array: Uint32Array },
-  edgePoints: { range: "edgePoints", array: Float32Array },
-  edgeEnds: { range: "edges", array: Uint32Array },
-} as const satisfies Record<
-  keyof CadModelHeader["sections"],
-  { readonly range: keyof CadMesh; readonly array: unknown }
->;
-type SectionName = keyof typeof SECTIONS;
-const NAMES = Object.keys(SECTIONS) as ReadonlyArray<SectionName>;
+import { type SectionName, SECTIONS, spanOf } from "./meshSections.ts";
 
-/** A normal has four numbers where a position has three. */
-const spanOf = (name: SectionName, mesh: CadMesh) => {
-  const { start, count } = mesh[SECTIONS[name].range];
-  return name === "normals" ? { start: (start / 3) * 4, count: (count / 3) * 4 } : { start, count };
-};
+const NAMES = Object.keys(SECTIONS) as ReadonlyArray<SectionName>;
 
 /** A model file, to take parts from. */
 export const readShapeFile = (file: Uint8Array) => {

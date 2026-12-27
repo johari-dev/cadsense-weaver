@@ -243,6 +243,7 @@ const connect = Effect.fn("connect")(function* (
             result.modelId === null || isShapeLost ? Effect.succeed([]) : bodiesNow(input),
           bodies: () => Effect.die("unused"),
           inDraft: () => Effect.die("unused"),
+          mateTargets: () => Effect.die("unused"),
           whereabouts: () => Effect.die("unused"),
           draw: () => Effect.die("unused"),
           follow: () => Stream.die("unused"),
