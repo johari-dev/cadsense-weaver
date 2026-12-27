@@ -3929,6 +3929,12 @@ live("answers from the clicked sizes through newer edits, undo and the refresh a
     send({ _tag: "applying", appliedOperations: 0 });
     const read = Effect.map(agent.call("cad_read"), (result) => result.sent?.join(" "));
     expect(yield* read).toMatch(/running.*#span.*80 mm -> 90 mm/);
+    // An unrelated save advances the document version but keeps the draft and its history.
+    yield* agent.copies.syncTables(mine, [sizes]);
+    expect(yield* read).not.toMatch(/not included/i);
+    expect(agent.drafts.get(mine)!.manifest!.source.microversionId).not.toBe(
+      clicked.manifest!.source.microversionId,
+    );
     yield* set("100 mm");
     send({ _tag: "merging" });
     for (const tool of ["cad_check", "cad_read"]) {
