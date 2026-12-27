@@ -305,7 +305,13 @@ async function openRobot(
             }}
           />
           <OwnerWindowContext value={shownIn}>
-            {children(phase, isLive ? viewer : null, null, failure)}
+            {children(
+              phase,
+              isLive ? viewer : null,
+              null,
+              failure,
+              isLate ? viewer.select : undefined,
+            )}
           </OwnerWindowContext>
         </>
       );
@@ -4968,6 +4974,36 @@ it.each([
   const within = isTight ? "[data-robot-send]" : undefined;
   await expect.poll(() => coveredButtons(within)).toEqual([]);
   await shot(`robot-mates-crowded-send-${width}-${height}`);
+});
+
+it("clears the selection on Escape even while the replacement downloads", async () => {
+  const assembly = robot();
+  const draft = partOf("4", 302);
+  const drawing = {
+    baseModelId: assembly.status.robot!.modelId,
+    draftRevision: draft.revision,
+    exact: true,
+    modelId: "exact robot",
+    partModelId: "exact part",
+    replacements: [{ id: "arm p1", partId: "JHD" }],
+  };
+  const rebuild = { result: rebuiltHere(302), rebuilding: null, drawing };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  await openParts();
+  await list.getByRole("heading", { name: "Parts" }).click();
+  await app.click("arm p1");
+  await act(() => useLate.setState({ late: rebuild.drawing.modelId }));
+  await act(() => app.cad.set({ rebuild }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  expect(app.asked.lit).toEqual(["arm p1"]);
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(app.asked.lit).toEqual([]));
+  await act(() => useLate.setState({ late: null }));
+  expect(app.asked.lit).toEqual([]);
 });
 
 it("keeps the same selected occurrence as its local and exact drawings arrive", async () => {

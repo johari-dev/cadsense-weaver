@@ -68,6 +68,7 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
     viewer: CadViewer | null,
     onScreen: Facts | null,
     failure: CadModelFailure | null,
+    selectWhileLoading?: (ids: readonly string[]) => void,
   ) => ReactNode;
 }
 export type CadModelSlotProps = CadShownSlotProps<CadModelSource, CadShapeFacts>;

@@ -193,10 +193,11 @@ export function CadRobot(props: {
         revision={shown?.modelId ?? status.robot?.modelId ?? NO_ROBOT}
         facts={null}
       >
-        {(phase, viewer, _onScreen, failure) => (
+        {(phase, viewer, _onScreen, failure, selectWhileLoading) => (
           <OpenedRobot
             threadRef={threadRef}
             status={status}
+            selectWhileLoading={selectWhileLoading}
             draftNote={current?.exact && phase === "loading" ? <CadPreviewNote /> : note}
             isDraft={!!shown}
             assembly={assembly}
@@ -227,6 +228,7 @@ const IN_USE = "[data-cad-in-use]";
 
 /** Everything that floats over the robot. */
 function OpenedRobot(props: {
+  readonly selectWhileLoading: ((ids: readonly string[]) => void) | undefined;
   readonly draftNote: ReactNode;
   readonly isDraft: boolean;
   readonly threadRef: ScopedThreadRef;
@@ -577,7 +579,10 @@ function OpenedRobot(props: {
       return true;
     },
   });
-  const showLit = useEffectEvent(() => viewer?.select(highlighted));
+  const showLit = useEffectEvent(() => {
+    if (viewer) viewer.select(highlighted);
+    else props.selectWhileLoading?.(highlighted);
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React, and forgets what is lit up with every new file of the robot
   useEffect(() => {
     showLit();

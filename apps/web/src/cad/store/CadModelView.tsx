@@ -126,6 +126,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   const { revision } = props;
   const host = useRef<HTMLDivElement>(null);
   const opened = useRef<OpenCadModel>(null);
+  const selectWhileLoading = (ids: readonly string[]) => opened.current?.select(ids);
   // The parent may pass new objects for the same thread and model, so the effects go by their ids.
   const { environmentId, threadId } = props.threadRef;
   const request = JSON.stringify([environmentId, threadId, props.source, revision]);
@@ -197,6 +198,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
         state.phase === "failed"
           ? { error: state.error, retry: () => setAttempt(attempt + 1) }
           : null,
+        state.phase === "loading" ? selectWhileLoading : undefined,
       )}
     </div>
   );

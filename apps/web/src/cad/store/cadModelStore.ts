@@ -122,6 +122,8 @@ export interface OpenCadModel {
    * `revision` must be what the server last pushed, because a still it matches is shown at once.
    */
   readonly show: (request: CadModelRequest) => void;
+  /** The visible robot can still have a selection while its new file loads. */
+  readonly select: (ids: readonly string[]) => void;
   readonly close: () => void;
 }
 
@@ -532,6 +534,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
     panels.push(panel);
     const isCurrent = () => panels.at(-1) === panel;
     return {
+      select: (ids) => {
+        if (live?.request.source._tag === "assembly" && isCurrent()) live.viewer.select(ids);
+      },
       show: (request) => {
         if (!panels.includes(panel)) return;
         asked = request;
