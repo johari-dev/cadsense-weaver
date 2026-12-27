@@ -254,20 +254,46 @@ const connect = Effect.fn("connect")(function* (
                       }));
                     }),
               mateTargets: ({ id }) =>
-                Effect.succeed(
-                  id === "arm p1"
-                    ? {
-                        name: "Arm plate <1>",
-                        hasEdges: true,
-                        targets: [
-                          { kind: "hole", index: 5, radius: 0.004, at: [0, 0, 0.2], z: [0, 0, 1] },
-                          { kind: "flat", index: 2, area: 0.001, at: [0, 0, 0.2], z: [0, 0, 1] },
-                        ],
-                      }
-                    : id === "nut"
-                      ? { name: "Nut", targets: [], hasEdges: false }
-                      : null,
-                ),
+                Effect.map(placed.read({ threadId }), (placing) => {
+                  const added = placing.parts.find((part) => part.placedId === id);
+                  const place = added?.place ?? UNMOVED;
+                  const common = {
+                    modelId: "robot file",
+                    placingRevision: placing.revision,
+                    place,
+                    transform: added ? place.with(12, place[12]! + 0.01) : place,
+                    bounds: { min: [-0.05, -0.05, -0.005], max: [0.05, 0.05, 0.005] },
+                  };
+                  if (id === "arm p1")
+                    return {
+                      ...common,
+                      name: "Arm plate <1>",
+                      hasEdges: true,
+                      targets: [
+                        { kind: "hole", index: 5, radius: 0.004, at: [0, 0, 0.2], z: [0, 0, 1] },
+                        { kind: "flat", index: 2, area: 0.001, at: [0, 0, 0.2], z: [0, 0, 1] },
+                      ],
+                    };
+                  if (added || id === "axle" || id === "frame")
+                    return {
+                      ...common,
+                      name: added?.name ?? id,
+                      hasEdges: true,
+                      targets: [
+                        {
+                          kind: "shaft",
+                          index: 1,
+                          radius: 0.005,
+                          at: [place[12]!, 0, 0],
+                          // A nearly exact half turn must not let mesh rounding set the twist.
+                          z: id === "axle" ? [1e-6, 0, 1] : [0, 0, -1],
+                        },
+                      ],
+                    };
+                  return id === "nut"
+                    ? { ...common, name: "Nut", targets: [], hasEdges: false }
+                    : null;
+                }),
               whereabouts: ({ ids }) =>
                 Effect.succeed(
                   ids
@@ -1399,6 +1425,81 @@ live("find mate targets on exactly one copy, including its working mate frames",
       [],
     );
   }),
+);
+
+live(
+  "a mate preview moves just a new shaft in the picture, warns about interference and rejects an old pick",
+  () =>
+    Effect.gen(function* () {
+      const { mates, look, place, read } = yield* connect({
+        status,
+        pieces: held,
+        mates: heldMates,
+      });
+      const inserted = yield* place(0, {
+        action: "place",
+        part: "arm p1",
+        name: "Shaft",
+        at: [140, 0, 0],
+      });
+      const id = idIn(inserted.structuredContent.placed[0]);
+      const target = (id: string, name: string) =>
+        Effect.map(mates({ only: "targets", of: [id] }), ({ structuredContent }) => {
+          const line = structuredContent.lines.find((line) => line.includes(name))!;
+          return { id, pick: /pick ([\w-]+)/.exec(line)![1]! };
+        });
+      const move = yield* target(id, "shaft");
+      const onto = yield* target("arm p1", "8 mm hole");
+      const mate = { kind: "revolute", move, onto, offsetMm: 3 };
+      const preview = yield* look({ mate });
+      expect(preview.isError).toBe(false);
+      expect(preview.drawn!.request.places).toEqual({
+        [id]: UNMOVED.with(12, expect.closeTo(0.01, 8)).with(14, expect.closeTo(0.203, 8)),
+      });
+      expect(preview.drawn!.request.caption[0]!.text).toContain("Preview");
+      expect(preview.structuredContent.notes.join(" ")).toContain("turn");
+      expect(preview.structuredContent.notes.join(" ")).not.toContain("one possible turn");
+      expect(preview.structuredContent.notes.join(" ")).toContain("wider");
+      expect((yield* read()).structuredContent.placed.revision).toBe(
+        inserted.structuredContent.revision,
+      );
+      expect((yield* look()).drawn!.request.places![id]![12]).toBeCloseTo(0.15);
+      yield* place(inserted.structuredContent.revision, { action: "move", id, at: [160, 0, 0] });
+      expect((yield* look({ mate })).text).toContain("Pick again");
+    }),
+);
+
+live(
+  "mate preview refuses a fixed or held part and draws a free existing part without committing it",
+  () =>
+    Effect.gen(function* () {
+      const pieces = [...held, { ...piece("axle", "Axle", PLATE), transform: UNMOVED }];
+      const { mates, look } = yield* connect({ status, pieces, mates: heldMates });
+      const end = (id: string, target = "") =>
+        Effect.map(mates({ only: "targets", of: [id] }), ({ structuredContent }) => ({
+          id,
+          pick: /pick ([\w-]+)/.exec(
+            structuredContent.lines.find((line) => line.includes(target))!,
+          )![1]!,
+        }));
+      const move = yield* end("axle");
+      const onto = yield* end("arm p1", "8 mm hole");
+      const mate = { kind: "slider", move, onto, rangeMm: [-5, 15] };
+      const preview = yield* look({ mate });
+      expect(preview.structuredContent.notes.join(" ")).toContain("slide");
+      expect(preview.drawn!.request.places!.axle![0]).toBeCloseTo(1, 8);
+      expect(preview.drawn!.request.places!.axle![10]).toBeCloseTo(-1, 8);
+      expect(preview.structuredContent.notes.join(" ")).toContain("one possible turn");
+      expect(Object.keys(preview.drawn!.request.places!)).toEqual(["axle"]);
+      expect((yield* look({ mate: { ...mate, move: yield* end("frame") } })).isError).toBe(true);
+      expect((yield* look({ mate: { ...mate, move: onto, onto: move } })).isError).toBe(true);
+      expect((yield* look({ mate: { ...mate, onto: move } })).isError).toBe(true);
+      expect((yield* look({ mate: { ...mate, move: { ...move, pick: onto.pick } } })).isError).toBe(
+        true,
+      );
+      expect((yield* look({ mate, hide: ["axle"] })).isError).toBe(true);
+      expect((yield* look()).drawn!.request.places).toEqual({});
+    }),
 );
 
 live("A3 A4 says what each mate allows, where, and what is broken, and never that it moves", () =>

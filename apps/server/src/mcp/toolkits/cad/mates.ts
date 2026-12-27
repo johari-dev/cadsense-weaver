@@ -15,6 +15,7 @@ import { Tool, Toolkit } from "effect/ai";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
+import { mateChoices } from "../../../cad/mates/previewMate.ts";
 import type { MateTarget } from "../../../cad/mates/mateTargets.ts";
 import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import {
@@ -478,27 +479,16 @@ export const layer = McpToolAccess.toLayer(CadMatesToolkit, {
             nextCursor: null,
             notes: older,
           };
-        const connectors = mates
-          ? holdsOf({ pieces, mates }).active.flatMap((feature) =>
-              feature._tag !== "mate" || feature.state !== "ok"
-                ? []
-                : feature.ends.flatMap(({ path, frame }, side) =>
-                    frame && pieceId(path) === id
-                      ? [
-                          `End ${side + 1}, connector of ${quotedName(feature.name)} at ${positionOf(frame)}`,
-                        ]
-                      : [],
-                  ),
-            )
-          : [];
+        const choices = mateChoices(assembly, id, drawn);
         const end = cursor + LINES_PER_PAGE;
-        const lines = [
-          ...connectors.slice(cursor, end),
-          ...drawn.targets
-            .slice(Math.max(0, cursor - connectors.length), Math.max(0, end - connectors.length))
-            .map(targetLine),
-        ];
-        const total = connectors.length + drawn.targets.length;
+        const lines = choices.slice(cursor, end).map(({ seat, pick }) => {
+          const line =
+            seat.kind === "connector"
+              ? `End ${seat.side + 1}, connector of ${quotedName(seat.name)} at ${positionOf(seat)}`
+              : targetLine(seat);
+          return `${line}, pick ${pick}`;
+        });
+        const total = choices.length;
         return {
           summary: [
             `${count(total, "possible target")} on ${quotedName(drawn.name)} in the local drawing. Positions and axes are in assembly coordinates.`,
@@ -511,7 +501,7 @@ export const layer = McpToolAccess.toLayer(CadMatesToolkit, {
             ...(drawn.hasEdges
               ? []
               : ["Some edge data is unavailable, so holes and shafts may be missing."]),
-            "Geometry is approximate. Existing pieces use their synced shape. New draft copies use the current rebuild. Face and edge numbers apply only to that shape. Only connectors of confirmed active mates are listed.",
+            "Geometry is approximate. Existing pieces use their synced shape. New draft copies use the current rebuild. Face and edge numbers apply only to that shape. Only connectors of confirmed active mates are listed. Try the pick codes in cad_view_robot with mate.",
           ],
         };
       }
