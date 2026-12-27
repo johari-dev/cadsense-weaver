@@ -4197,6 +4197,17 @@ it("sends from the robot while only the old shape is loading", async () => {
   );
 });
 
+// A copy of a body from the open draft still needs the shape to find that body.
+it("waits for the shape when sending a placed body from this draft", async () => {
+  await using app = await openRobot({ ...sendable(BRACES), syncing: true, readingShapeOnly: true });
+  await expect.element(send).toBeDisabled();
+  await button(/^Back to /).click();
+  await expect.element(page.getByText("Also sends 2 new parts in the assembly.")).toBeVisible();
+  await expect.element(send).toBeDisabled();
+  await act(() => app.cad.set({ syncing: false, readingShapeOnly: false }));
+  await expect.element(send).toBeEnabled();
+});
+
 it("keeps Send enabled when blur saves while the old shape is loading", async () => {
   await using app = await openRobot({
     ...withNew([]),
