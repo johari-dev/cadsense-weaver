@@ -36,6 +36,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -106,8 +107,8 @@ export class CadAssemblies extends Context.Service<
      * yet. Its shapes stay on this computer for a while, for whoever opens it again. Else does nothing.
      */
     readonly cancel: (input: CadCancelAssemblyInput) => Effect.Effect<void, CadLocalError>;
-    /** The local snapshot, even while shared sizes are loading. Fails with `no-assembly` when there is none. */
-    readonly read: (input: CadThreadInput) => Effect.Effect<
+    /** Local snapshot. Shared edits can join the current size load without waiting for shapes. */
+    readonly read: (input: CadThreadInput & { readonly waitForSizes?: boolean }) => Effect.Effect<
       {
         readonly revision: number;
         readonly assembly: CadAssembly;
@@ -315,7 +316,7 @@ interface Opened {
   loading: Fiber.Fiber<void> | null;
   /** Null once no more shapes will be requested, even while the last ones are still being built. */
   asksFor: OnshapeUserId | null;
-  loadingSizes: boolean;
+  sizesReady: Latch.Latch;
 }
 
 /** Ends a whole load, unlike one shape that Onshape refuses. */
@@ -424,7 +425,7 @@ const make = Effect.gen(function* () {
         isLoading: false,
         loading: null,
         asksFor: null,
-        loadingSizes: false,
+        sizesReady: yield* Latch.make(true),
       };
       threads.set(threadId, opened);
       return opened;
@@ -1035,6 +1036,12 @@ const make = Effect.gen(function* () {
       Effect.uninterruptible(replaceWith(input, request, order, accountId, read)),
     );
   });
+  const stopLoading = Effect.fnUntraced(function* (opened: Opened) {
+    if (opened.loading === null) return;
+    yield* Fiber.interrupt(opened.loading);
+    // A fork interrupted before it starts never installs the size read's finalizer.
+    yield* opened.sizesReady.open;
+  });
   const replaceWith = Effect.fnUntraced(function* (
     { threadId, url, openingId }: CadOpenAssemblyInput,
     request: Opening | undefined,
@@ -1081,7 +1088,7 @@ const make = Effect.gen(function* () {
         opened.drawing.withPermit,
       );
     }
-    if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
+    yield* stopLoading(opened);
     const among = surroundings && (yield* hashOf(surroundings));
 
     const before = opened.saved;
@@ -1108,8 +1115,10 @@ const make = Effect.gen(function* () {
       stoppedBy: null,
     };
     yield* save(saved);
+    const sizesReady = yield* Latch.make();
     const next = Object.assign(opened, {
       saved,
+      sizesReady,
       lastRead: { order, tab },
       openingId,
       thumbnail: robot === null ? yield* thumbnailFor(accountId, assembly.ref) : null,
@@ -1117,24 +1126,23 @@ const make = Effect.gen(function* () {
       asksFor: accountId,
       extra: sameTab ? opened.extra : NO_EXTRA,
     });
-    // Load sizes alongside geometry. A later sync interrupts both, and only the same assembly
-    // can receive the answer. Serialize file saves with drawing, just like a new picture.
-    opened.loadingSizes = true;
+    // Publish the bounded size read before queuing its disk write behind any drawing in progress.
+    // A later sync interrupts both. Only the same assembly can receive the answer.
     const sizes = readStudios.pipe(
-      Effect.flatMap(({ studios, incomplete }) =>
-        opened.drawing.withPermit(
-          Effect.gen(function* () {
-            if (opened.saved?.assembly !== assembly) return;
-            if (incomplete && opened.saved.studios && !opened.saved.missingSizes) return;
-            opened.saved = { ...opened.saved, studios, missingSizes: incomplete };
-            yield* save(opened.saved).pipe(Effect.ignore({ log: true }));
-          }),
-        ),
-      ),
-      Effect.ensuring(
-        Effect.sync(() => {
-          opened.loadingSizes = false;
-        }),
+      Effect.map(({ studios, incomplete }) => {
+        if (opened.saved?.assembly !== assembly) return false;
+        if (incomplete && opened.saved.studios && !opened.saved.missingSizes) return false;
+        opened.saved = { ...opened.saved, studios, missingSizes: incomplete };
+        return true;
+      }),
+      Effect.ensuring(sizesReady.open),
+      Effect.flatMap((updated) =>
+        updated
+          ? Effect.suspend(() => (opened.saved ? save(opened.saved) : Effect.void)).pipe(
+              opened.drawing.withPermit,
+              Effect.ignore({ log: true }),
+            )
+          : Effect.void,
       ),
     );
     opened.loading = yield* Effect.all(
@@ -1199,7 +1207,7 @@ const make = Effect.gen(function* () {
       // First, so that nobody hears of an assembly that is no longer read and still there.
       Object.assign(opened, { saved: null, extra: NO_EXTRA, expected: null });
       yield* announce(threadId);
-      if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
+      yield* stopLoading(opened);
       yield* models.dropAssembly({ threadId }).pipe(Effect.ignore({ log: true }));
       yield* fileOf("threads", threadId).pipe(
         Effect.flatMap((filePath) => fs.remove(filePath, { force: true })),
@@ -1212,14 +1220,17 @@ const make = Effect.gen(function* () {
 
   const read: CadAssemblies["Service"]["read"] = Effect.fn("CadAssemblies.read")(function* ({
     threadId,
+    waitForSizes,
   }) {
     const opened = yield* find(threadId);
+    if (waitForSizes && opened.saved && (!opened.saved.studios || opened.saved.missingSizes))
+      yield* opened.sizesReady.await;
     const { saved } = opened;
     if (saved === null) return yield* refuse("no-assembly");
     return {
       revision: saved.revision,
       ...((!saved.studios || saved.missingSizes) && {
-        sizes: opened.loadingSizes ? ("loading" as const) : ("incomplete" as const),
+        sizes: opened.sizesReady.isOpen() ? ("incomplete" as const) : ("loading" as const),
       }),
       assembly: saved.assembly,
       ...(saved.studios && { studios: saved.studios }),
