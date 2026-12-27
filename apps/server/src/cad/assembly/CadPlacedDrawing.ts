@@ -2,6 +2,7 @@ import {
   type CadAssemblyPiece,
   type CadLocalError,
   type CadLocalResult,
+  type CadLocalRebuild,
   type CadPlace,
   type CadPlacedPart,
   CadRequestError,
@@ -93,7 +94,12 @@ export class CadPlacedDrawing extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
     /** Once, with the draft rebuilt as it is now if one of its parts is placed. */
     readonly draw: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
-    /** Keeps them drawn while it runs, also through edits of the draft and syncs of the assembly. */
+    /** Adds a separate draft drawing for the open assembly without delaying the part. */
+    readonly withDraft: (
+      input: CadThreadInput,
+      results: Stream.Stream<CadLocalRebuild>,
+    ) => Stream.Stream<CadLocalRebuild>;
+    /** Keeps placed parts drawn through edits and syncs of the assembly. */
     readonly follow: (input: CadThreadInput) => Stream.Stream<never>;
   }
 >()("t3/cad/assembly/CadPlacedDrawing") {}
@@ -364,6 +370,108 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** The drawing is for the panel alone. Placement and Send still use the saved assembly. */
+  const drawDraft = Effect.fn("CadPlacedDrawing.drawDraft")(function* (
+    threadId: ThreadId,
+    baseModelId: string,
+    { result, preview }: CadLocalRebuild,
+  ) {
+    if (!result) return null;
+    const { draftRevision, partly } = result;
+    const ready =
+      preview?._tag === "ready" && preview.draftRevision === draftRevision ? preview : null;
+    const modelId = ready?.modelId ?? partly?.modelId ?? result.modelId;
+    if (!modelId) return null;
+    const draft = yield* mirror.readDraft({ threadId });
+    if (
+      !draft.manifest ||
+      draft.revision !== draftRevision ||
+      draft.workingFilesProblem !== null ||
+      !(draft.operations.length || draft.variableChanges.length || draft.partLooks?.length)
+    )
+      return null;
+    const tab = draft.manifest.source;
+    const header = (id: string) =>
+      readModelHeader(cadModelPath(path, stateDir, id)).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+      );
+    const partIds = new Map<string, string>();
+    if (ready) {
+      for (const { partId } of (yield* header(modelId)).parts) partIds.set(partId, partId);
+    } else if (partly) {
+      for (const { partId, syncedPartId } of partly.made)
+        if (syncedPartId) partIds.set(syncedPartId, partId);
+    } else {
+      const synced = yield* models.read({ threadId, source: { _tag: "synced", base: tab } });
+      const bodies = draftBodies(
+        yield* header(modelId),
+        draft.workingFeatures.map((f) => f.featureId),
+        draft.historySince,
+      );
+      const original = draftBodies(
+        yield* header(synced.modelId),
+        draft.baseFeatures.map((f) => f.featureId),
+        draft.historySince,
+      );
+      for (const { part, partId } of original) {
+        if (!part) continue;
+        const matches = bodies.filter((b) => b.part?.madeBy === part.madeBy);
+        // Never pair two bodies by position after one was removed or added.
+        if (matches.length !== original.filter((b) => b.part?.madeBy === part.madeBy).length)
+          continue;
+        const next = matches.find((b) => b.part?.nth === part.nth);
+        if (next) partIds.set(partId, next.partId);
+      }
+    }
+    if (!partIds.size) return null;
+    const drawn = yield* assemblies.drawDraft({ threadId, tab, baseModelId, modelId, partIds });
+    if (!drawn || (yield* mirror.readDraft({ threadId })).revision !== draftRevision) return null;
+    return { draftRevision, baseModelId, modelId: drawn, exact: ready !== null };
+  });
+
+  const withDraft: CadPlacedDrawing["Service"]["withDraft"] = ({ threadId }, results) => {
+    const base = assemblies.status({ threadId }).pipe(
+      Stream.map((status) =>
+        status && !status.isLoading ? (status.robot?.modelId ?? null) : null,
+      ),
+      Stream.catch(() => Stream.make(null)),
+      Stream.changes,
+    );
+    let last: CadLocalRebuild["drawing"];
+    return Stream.zipLatestAll(results, base).pipe(
+      Stream.switchMap(([local, baseModelId]) => {
+        if (!baseModelId || local.rebuilding !== null || !local.result) {
+          last = undefined;
+          return Stream.make(local);
+        }
+        // Keep the local drawing on screen while the exact one is put together.
+        const first =
+          last?.baseModelId === baseModelId && last.draftRevision === local.result.draftRevision
+            ? { ...local, drawing: last }
+            : local;
+        // A large assembly can take another moment to put together. Emit the part immediately.
+        const drawing = drawDraft(threadId, baseModelId, local).pipe(
+          Effect.catch((cause) =>
+            Effect.logDebug("Could not draw a draft in its assembly.", { cause }).pipe(
+              Effect.as(null),
+            ),
+          ),
+        );
+        return Stream.make(first).pipe(
+          Stream.concat(
+            Stream.fromEffect(drawing).pipe(
+              Stream.filter((answer) => answer !== null),
+              Stream.map((answer) => {
+                last = answer;
+                return { ...local, drawing: answer };
+              }),
+            ),
+          ),
+        );
+      }),
+    );
+  };
+
   const follow: CadPlacedDrawing["Service"]["follow"] = ({ threadId }) => {
     // A full disk passes, for example. Until then nobody else would try again.
     const again = <A>(changes: Stream.Stream<A, CadLocalError>) =>
@@ -412,6 +520,7 @@ const make = Effect.gen(function* () {
     whereabouts,
     mateTargets,
     draw,
+    withDraft,
     follow,
   });
 });

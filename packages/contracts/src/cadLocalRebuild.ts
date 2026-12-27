@@ -186,7 +186,10 @@ export type CadLocalResult = typeof CadLocalResult.Type;
 
 /** A temporary Onshape rebuild of exactly one draft. It gives no permission to merge. */
 export const CadDraftPreview = Schema.Union([
-  Schema.TaggedStruct("building", { draftRevision: NonNegativeInt }),
+  Schema.TaggedStruct("building", {
+    draftRevision: NonNegativeInt,
+    estimateSeconds: Schema.optionalKey(NonNegativeInt),
+  }),
   Schema.TaggedStruct("ready", {
     draftRevision: NonNegativeInt,
     batchId: CadBatchId,
@@ -213,5 +216,14 @@ export const CadLocalRebuild = Schema.Struct({
    */
   result: Schema.NullOr(CadLocalResult),
   preview: Schema.optionalKey(CadDraftPreview),
+  /** The assembly drawing with the draft's solids substituted, for this assembly and edit only. */
+  drawing: Schema.optionalKey(
+    Schema.Struct({
+      draftRevision: NonNegativeInt,
+      baseModelId: TrimmedNonEmptyString,
+      modelId: TrimmedNonEmptyString,
+      exact: Schema.Boolean,
+    }),
+  ),
 });
 export type CadLocalRebuild = typeof CadLocalRebuild.Type;

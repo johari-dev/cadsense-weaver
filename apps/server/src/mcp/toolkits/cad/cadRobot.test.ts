@@ -297,6 +297,7 @@ const connect = Effect.fn("connect")(function* (
                     ),
                   ),
                 ),
+              withDraft: (_, results) => results,
               follow: () => Stream.never,
             }),
           ),

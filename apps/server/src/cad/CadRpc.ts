@@ -91,12 +91,18 @@ export const layer = Layer.mergeAll(
     ),
   ),
   CadLocalRpcGroup.toLayer(
-    Effect.map(CadLocalRebuilds.CadLocalRebuilds, (rebuilds) =>
-      CadLocalRpcGroup.of({
-        [CAD_WS_METHODS.subscribeLocalRebuild]: (input) => rebuilds.watch(input),
+    Effect.gen(function* () {
+      const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
+      const batches = yield* CadBatches.CadBatches;
+      const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+      return CadLocalRpcGroup.of({
+        [CAD_WS_METHODS.subscribeLocalRebuild]: (input) =>
+          input.preview
+            ? drawing.withDraft(input, batches.watchDraft(input))
+            : rebuilds.watch(input),
         [CAD_WS_METHODS.rebuildMilestone]: (input) => rebuilds.rebuildMilestone(input),
-      }),
-    ),
+      });
+    }),
   ),
   CadModelRpcGroup.toLayer(
     Effect.map(CadModels.CadModels, (models) =>

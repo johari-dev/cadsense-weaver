@@ -4512,6 +4512,10 @@ const make = Effect.gen(function* () {
     return { _tag: "unavailable", draftRevision, reason: "unknown" };
   };
 
+  // Only actual rebuilds count, never a cache hit or time queued behind another edit.
+  const previewSeconds = new Map<string, number>();
+  const partKey = ({ documentId, workspaceId, elementId }: CadPartStudioRef) =>
+    [documentId, workspaceId, elementId].join("/");
   const preview = Effect.fn("CadBatches.preview")(function* (threadId: ThreadId, part: SavedBatch) {
     const { documentId } = part.batch.plan.source;
     const current = yield* mirror.readDraft({ threadId });
@@ -4559,9 +4563,17 @@ const make = Effect.gen(function* () {
       previewFile(documentId),
     );
     yield* job.set(next);
+    const start = yield* Clock.currentTimeMillis;
     yield* settle(job, applyBatch(job, 0));
-    lastUse.set(documentId, yield* Clock.currentTimeMillis);
-    return previewResult(job.saved);
+    const end = yield* Clock.currentTimeMillis;
+    lastUse.set(documentId, end);
+    const result = previewResult(job.saved);
+    if (result._tag === "ready")
+      previewSeconds.set(
+        partKey(part.batch.plan.source),
+        Math.max(1, Math.round((end - start) / 1000)),
+      );
+    return result;
   });
 
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
@@ -4569,6 +4581,9 @@ const make = Effect.gen(function* () {
       Stream.switchMap((local) => {
         const { result, rebuilding } = local;
         if (rebuilding !== null || !result?.stop) return Stream.make(local);
+        const { partly } = result;
+        if (partly && !partly.doubtful.length && !partly.leftOut.length && !partly.missesParts)
+          return Stream.make(local);
         const { draftRevision } = result;
         const show = (preview: CadDraftPreview): CadLocalRebuild => ({ ...local, preview });
         const unavailable = show({ _tag: "unavailable", draftRevision, reason: "unknown" });
@@ -4603,9 +4618,10 @@ const make = Effect.gen(function* () {
               return local;
             return show(answer);
           }).pipe(Effect.orElseSucceed(() => unavailable));
-          return Stream.make(show({ _tag: "building", draftRevision })).pipe(
-            Stream.concat(Stream.fromEffect(work)),
-          );
+          const estimateSeconds = previewSeconds.get(partKey(manifest.source));
+          return Stream.make(
+            show({ _tag: "building", draftRevision, ...(estimateSeconds && { estimateSeconds }) }),
+          ).pipe(Stream.concat(Stream.fromEffect(work)));
         });
         return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable))));
       }),
