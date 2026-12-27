@@ -4952,20 +4952,20 @@ it.each([
   await expect.element(list).toBeVisible();
   await app.click("arm gear motor");
   await expect.element(button(/^Motor slide is broken\./)).toBeVisible();
-  await vi.waitFor(() => expect(coveredButtons()).toEqual([]));
+  await expect.poll(() => coveredButtons()).toEqual([]);
   await shot(`robot-mates-crowded-${width}-${height}`);
   await button("Section").click();
   await expect.element(button("Cut across X")).toBeVisible();
-  await vi.waitFor(() => expect(coveredButtons()).toEqual([]));
+  await expect.poll(() => coveredButtons()).toEqual([]);
   await app.click(null);
-  await vi.waitFor(() => expect(coveredButtons()).toEqual([]));
+  await expect.poll(() => coveredButtons()).toEqual([]);
   await button("Section").click();
   await app.click("arm gear motor");
   await act(() => app.cad.set({ batch: sentBatch(world) }));
   await expect.element(button(/^Merge/)).toBeVisible();
   // Where there is no room for both, the send lies over the part's card, and never the other way round.
   const within = isTight ? "[data-robot-send]" : undefined;
-  await vi.waitFor(() => expect(coveredButtons(within)).toEqual([]));
+  await expect.poll(() => coveredButtons(within)).toEqual([]);
   await shot(`robot-mates-crowded-send-${width}-${height}`);
 });
 
