@@ -263,6 +263,7 @@ const connect = Effect.fn("connect")(function* (
           mateTargets: () => Effect.die("unused"),
           whereabouts: () => Effect.die("unused"),
           draw: () => Effect.die("unused"),
+          latestDraft: () => Effect.die("unused"),
           withDraft: (_, results) => results,
           follow: () => Stream.die("unused"),
         }),
