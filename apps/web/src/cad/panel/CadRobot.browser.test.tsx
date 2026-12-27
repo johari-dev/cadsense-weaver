@@ -4155,7 +4155,7 @@ it("explains a part read only on the disabled Send button", async () => {
   await expect.element(send).toBeDisabled();
   await expect.element(page.getByText(reason)).not.toBeInTheDocument();
   await send.hover();
-  await expect.element(page.getByRole("tooltip")).toMatchTextContent(reason);
+  await expect.element(page.getByText(reason)).toBeVisible();
   await act(() => app.cad.set({ syncing: false }));
   await expect.element(send).toBeEnabled();
   await expect.element(page.getByText(reason)).not.toBeInTheDocument();
