@@ -306,33 +306,56 @@ function Features(props: CardProps) {
   );
 }
 
+const MOST_PART_SIZES = 6;
+
 /** One variable, and what it is or a field to change it. */
 function VariableRow(props: {
   readonly name: string;
-  readonly description?: string;
+  readonly description?: string | undefined;
   readonly note?: ReactNode;
   readonly children: ReactNode;
 }) {
+  const name = (
+    <span className="flex min-w-0 flex-1 flex-col">
+      {props.description ? (
+        <span className="truncate leading-snug">{props.description}</span>
+      ) : null}
+      <span
+        className={cn(
+          "font-mono text-2xs",
+          props.description !== undefined ? "truncate" : "wrap-anywhere",
+          props.description && "text-muted-foreground",
+        )}
+      >
+        #{props.name}
+      </span>
+      {props.note}
+    </span>
+  );
   return (
-    <li className="flex min-h-7 items-center gap-2 px-2.5 py-0.5 text-xs">
+    <li className="flex min-h-7 min-w-0 items-center gap-2 px-2.5 py-0.5 text-xs">
       {props.description ? null : (
         <VariableIcon className="size-3.5 shrink-0 text-muted-foreground" />
       )}
-      <span className="flex min-w-0 flex-1 flex-col">
-        {props.description ? (
-          <span className="leading-snug wrap-anywhere">{props.description}</span>
-        ) : null}
-        <span
-          className={cn(
-            "font-mono text-2xs wrap-anywhere",
-            props.description && "text-muted-foreground",
-          )}
-        >
-          #{props.name}
-        </span>
-        {props.note}
-      </span>
-      {props.children}
+      {props.description === undefined ? (
+        name
+      ) : (
+        <SharedTooltipTrigger
+          label={
+            <span className="wrap-anywhere">
+              {props.description} #{props.name}
+            </span>
+          }
+          render={name}
+        />
+      )}
+      {props.description === undefined ? (
+        props.children
+      ) : (
+        <div className="flex min-w-0 max-w-[min(7rem,50%)] justify-end wrap-anywhere [&_s]:max-w-[45%] [&_s]:truncate [&>div]:min-w-0">
+          {props.children}
+        </div>
+      )}
     </li>
   );
 }
@@ -460,8 +483,16 @@ function Variables(props: CardProps) {
     field: () => ReactNode,
     note?: ReactNode,
   ) => {
-    const description = props.isInColumn && typeof detail === "string" ? detail.trim() : "";
-    if (short ? !edited && !reads : !`#${name} ${description}`.toLowerCase().includes(query))
+    const description = props.isInColumn
+      ? typeof detail === "string"
+        ? detail.trim()
+        : ""
+      : undefined;
+    if (
+      short
+        ? !edited && (!reads || used.length >= MOST_PART_SIZES)
+        : !`#${name} ${description ?? ""}`.toLowerCase().includes(query)
+    )
       return [];
     const item = (
       <VariableRow key={key} name={name} description={description} note={note}>
@@ -582,16 +613,7 @@ function Variables(props: CardProps) {
               ? [heading("changed-heading", gt`Changed`, VariableIcon), ...changed]
               : []),
             ...(used.length
-              ? [
-                  heading(
-                    "used-heading",
-                    props.used?.scope === "body"
-                      ? gt`Used by this part`
-                      : gt`Used by this Part Studio`,
-                    BoxIcon,
-                  ),
-                  ...used,
-                ]
+              ? [heading("used-heading", gt`Used by this part`, BoxIcon), ...used]
               : []),
           ]}
         </ul>

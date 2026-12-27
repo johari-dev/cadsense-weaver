@@ -638,18 +638,17 @@ const referencesOf = async (feature: OnshapeFeature): Promise<FeatureReferences>
 };
 
 export interface PartVariables {
-  readonly scope: "body" | "studio";
   readonly local: ReadonlySet<OnshapeFeatureId>;
   readonly shared: ReadonlySet<string>;
 }
 
 /** Follow the features behind the selected faces back through sketches and local variables.
- * Without attribution, only the Part Studio's usage is known. */
+ * Without a matching face, no size can be attributed to this part. */
 export async function partVariables(features: Features, faces: readonly OnshapeFeatureId[]) {
   const roots = new Set(faces);
-  const scoped = features.some(({ featureId }) => roots.has(featureId));
   const local = new Set<OnshapeFeatureId>();
   const shared = new Set<string>();
+  if (!features.some(({ featureId }) => roots.has(featureId))) return { local, shared };
   const queries: string[] = [];
   for (const feature of features.toReversed()) {
     if (feature.suppressed) continue;
@@ -659,20 +658,17 @@ export async function partVariables(features: Features, faces: readonly OnshapeF
       if (!shared.delete(name)) continue;
       local.add(feature.featureId);
     } else if (
-      scoped &&
       !roots.has(feature.featureId) &&
       !queries.some((query) => query.includes(feature.featureId))
     )
       continue;
     const { sizes, typeKnown } = sizesOf(feature);
     for (const size of sizes) for (const used of usedVariables(size.expression)) shared.add(used);
-    if (scoped || !typeKnown) {
-      const { text, variables } = await referencesOf(feature);
-      queries.push(...text);
-      if (!typeKnown) for (const used of variables) shared.add(used);
-    }
+    const { text, variables } = await referencesOf(feature);
+    queries.push(...text);
+    if (!typeKnown) for (const used of variables) shared.add(used);
   }
-  return { scope: scoped ? "body" : "studio", local, shared } satisfies PartVariables;
+  return { local, shared };
 }
 
 /**

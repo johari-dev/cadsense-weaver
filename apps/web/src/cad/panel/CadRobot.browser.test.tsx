@@ -1511,6 +1511,102 @@ it("shows only the selected body’s sizes, with changes first and a searchable 
   expect(width()).toBe(full);
 });
 
+it("shows only the selected part's first six reads from sixty sizes and counts its pivots", async () => {
+  const elementId = OnshapeElementId.make(id("b"));
+  const long = "D: Outside diameter of the floor roller at its widest point";
+  const formula = "#wallID + 2 * #floorUnderlap";
+  const variables = [
+    ["wallID", "G: Wall diameter"],
+    ["floorUnderlap", "D: Floor underlap"],
+    ["floorOD", long],
+    ["wheelMountingClearanceAtFullTravel", "G: Wheel clearance"],
+    ...Array.from({ length: 56 }, (_, i) => [`pitch${i}`, `D: Roller spacing ${i}`]),
+  ].map(([name, description]) => ({
+    name: name!,
+    description: description!,
+    type: "LENGTH",
+    expression: name === "floorOD" ? formula : "10 mm",
+    value: "0.01 meter",
+  }));
+  const features = [
+    feature("wheel", "extrude", "Wheel", {
+      depth: "#floorOD + #wheelMountingClearanceAtFullTravel + #pitch0 + #pitch1 + #pitch2",
+    }),
+    feature("frame", "extrude", "Frame", { depth: "#pitch3" }),
+  ];
+  const draft = {
+    ...partOf("4", 451, []),
+    baseFeatures: features,
+    workingFeatures: features,
+    variableTables: [{ variableStudioReference: { referenceElementId: elementId }, variables }],
+    variableStudios: [{ elementId, name: "Rollers", variables }],
+    variableChanges: [{ elementId, name: "pitch55", expression: "16 mm" }],
+  };
+  const wheels = Array.from({ length: 11 }, (_, index) =>
+    piece(`wheel${index}`, `Entry wheel assembly long name <${index + 1}>`, BOLT),
+  );
+  const { pieces, status } = robot({}, [...PIECES, ...wheels]);
+  const mates = {
+    ...MATES,
+    features: wheels.map((_, index) =>
+      mateOf(`Pivot ${index}`, "revolute", ["arm p1", `wheel${index}`]),
+    ),
+  };
+  const assembly = { status, pieces: { ...pieces, assembly: { ...pieces.assembly, mates } } };
+  await using app = await openRobot({ ...withNew([]), assembly, draft }, 360);
+  Object.assign(cadPanelSlots, {
+    readEditBody: async () => ({ faceIds: ["top"], edgeIds: [], faceFeatureIds: [["wheel"]] }),
+  });
+  await app.click("arm p1");
+  await expect.element(sizesCard.getByText("Used by this part")).toBeVisible();
+  const names = () =>
+    sizesCard
+      .getByRole("listitem")
+      .elements()
+      .map((row) => row.querySelector("input")?.getAttribute("aria-label"));
+  expect(names()).toEqual(
+    [
+      "pitch55",
+      "wallID",
+      "floorUnderlap",
+      "floorOD",
+      "wheelMountingClearanceAtFullTravel",
+      "pitch0",
+      "pitch1",
+    ].map((name) => `#${name} Value`),
+  );
+  const fits = () => {
+    const card = document.querySelector("[data-assembly-panel]")!;
+    expect(card.scrollWidth).toBe(card.clientWidth);
+    for (const row of sizesCard.getByRole("listitem").elements()) {
+      expect(row.scrollWidth).toBe(row.clientWidth);
+      expect(row.getBoundingClientRect().height).toBeLessThan(48);
+    }
+  };
+  fits();
+  await expect.element(sizesCard.getByLabelText("#floorOD Value")).toHaveValue(formula);
+  const summary = button(/^Turns on 11 parts/);
+  await expect.element(summary).toHaveTextContent("Turns on 11 parts");
+  await shot("assembly-sixty");
+  await sizesCard.getByText(long).hover();
+  await expect.element(page.getByText(`${long} #floorOD`, { exact: true })).toBeVisible();
+  await shot("assembly-sixty-description");
+  await summary.click();
+  await expect.element(button(/^Turns on Entry wheel assembly long name <11>/)).toBeInTheDocument();
+  await shot("assembly-sixty-mates");
+  await button(/^Turns on Entry wheel assembly long name <1>\./).click();
+  await button(/^All sizes/).click();
+  expect(names()).toHaveLength(60);
+  fits();
+  await shot("assembly-sixty-all");
+  await app.click(null);
+  Object.assign(cadPanelSlots, { readEditBody: async () => null });
+  await app.click("arm p1");
+  await expect.element(button(/^All sizes/)).toBeVisible();
+  expect(names()).toEqual(["#pitch55 Value"]);
+  await shot("assembly-sixty-unknown");
+});
+
 it("E1 E4 E7 E11 a click on a part brings its sizes, to change beside the assembly", async () => {
   await using app = await openRobot(withNew([]));
   await app.click("arm p1");
