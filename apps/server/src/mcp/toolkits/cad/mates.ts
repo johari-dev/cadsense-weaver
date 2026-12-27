@@ -501,7 +501,14 @@ export const layer = McpToolAccess.toLayer(CadMatesToolkit, {
             ...(drawn.hasEdges
               ? []
               : ["Some edge data is unavailable, so holes and shafts may be missing."]),
-            "Geometry is approximate. Existing pieces use their synced shape. New draft copies use the current rebuild. Face and edge numbers apply only to that shape. Only connectors of confirmed active mates are listed. Try the pick codes in cad_view_robot with mate.",
+            ...(drawn.draft?.replaced
+              ? [
+                  drawn.draft.exact
+                    ? "Targets use the open draft's Onshape preview. Synced connectors are omitted."
+                    : "Targets use the local draft. Some changes may be missing. Synced connectors are omitted.",
+                ]
+              : []),
+            "Geometry is approximate. Face and edge numbers apply only to that shape. Only connectors of confirmed active mates are listed. Try the pick codes in cad_view_robot with mate.",
           ],
         };
       }
