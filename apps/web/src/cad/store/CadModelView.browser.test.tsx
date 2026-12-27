@@ -402,12 +402,15 @@ it("keeps the exact part live as its preview becomes the branch and then Main", 
   await act(() => app.cad.set({ batch, syncing: true }));
   await act(() => app.cad.set({ rebuild: { result: null, rebuilding: null } }));
   await vi.waitFor(() => expect(phases.at(-1)).toBe("batch live"), SLOW);
+  await act(() => app.cad.set({ draft: draftOf([...CHANGES, CHANGES[0]!], 4) }));
+  await expect.element(page.getByText("Without your latest changes")).toBeVisible();
+  expect(phases.at(-1)).toBe("batch live");
   // Cleanup can arrive before the debounced copy status.
   const { finishing: _, hasBranchShape: _has, checkedModelId: _id, ...done } = batch;
   await act(() => app.cad.set({ batch: { ...done, branchWorkspaceId: null } }));
   expect(phases.at(-1)).toBe("batch live");
   await act(() =>
-    app.cad.set({ draft: draftOf([], 4, MOVED), syncing: false, shapeModelId: "red" }),
+    app.cad.set({ draft: draftOf([], 5, MOVED), syncing: false, shapeModelId: "red" }),
   );
   await vi.waitFor(() => expect(phases.at(-1)).toBe("synced live"), SLOW);
   expect(phases.filter((step) => !step.endsWith(" live"))).toEqual([]);

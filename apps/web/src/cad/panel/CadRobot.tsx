@@ -105,6 +105,7 @@ type RobotPicture = {
   ref: CadAssemblyStatus["ref"];
   part: CadPartStudioRef;
   baseModelId: string;
+  retired?: boolean;
   draftRevision: number;
   batchId: CadBatch["batchId"] | null;
   drawing: NonNullable<CadLocalRebuild["drawing"]> | null;
@@ -121,7 +122,9 @@ function waitingForMain(
 ) {
   const { ref, robot } = status;
   const { plan, state } = batch;
-  if (!robot || !isSamePart(last.ref, ref) || !isSamePart(last.part, part)) return false;
+  if (!isSamePart(last.ref, ref) || !isSamePart(last.part, part)) return false;
+  const failed = status.isDrawingBroken || status.shapes.includes("failed") || !!status.stoppedBy;
+  if (!robot && !failed) return false;
   if (
     plan.placed ||
     plan.otherParts?.length ||
@@ -139,17 +142,13 @@ function waitingForMain(
 
   const mergedAt = exactMerge(batch);
   const unfinished =
-    robot.revision !== status.revision ||
-    !robot.isWhole ||
-    robot.isUnconfirmed ||
-    status.isDrawingBroken ||
-    status.shapes.includes("failed");
+    failed || !robot || robot.revision !== status.revision || !robot.isWhole || robot.isUnconfirmed;
   if (mergedAt) {
     if (part.microversionId !== last.part.microversionId && part.microversionId !== mergedAt)
       return false;
     return ref.microversionId === mergedAt
       ? unfinished
-      : ref.microversionId === last.ref.microversionId && robot.modelId === last.baseModelId;
+      : ref.microversionId === last.ref.microversionId && robot?.modelId === last.baseModelId;
   }
   if (state._tag === "merged-unverified") {
     if (
@@ -159,7 +158,7 @@ function waitingForMain(
     )
       return false;
   } else if (state._tag !== "merging") return false;
-  return unfinished || robot.modelId === last.baseModelId;
+  return unfinished || robot?.modelId === last.baseModelId;
 }
 
 /** The thread's assembly, to look at. Controls sit above the model, and the list and cards float over it. */
@@ -188,7 +187,8 @@ export function CadRobot(props: {
   );
   /** A small one can be read before its list is here. */
   const [isFirstRead, setFirstRead] = useState(false);
-  if (isBeingOpened(status) && !isFirstRead) setFirstRead(true);
+  if (isBeingOpened(status) && !isFirstRead && !status.shapes.includes("failed"))
+    setFirstRead(true);
   const [previous, setPrevious] = useState<RobotPicture | null>(null);
   if (pieces.data === null) {
     return pieces.error === null ? (
@@ -245,7 +245,8 @@ export function CadRobot(props: {
     previous.draftRevision < copy.draftRevision
       ? previous.drawing
       : null;
-  const shown = keeping?.drawing ?? current ?? older;
+  // Losing the retained file changes what we can show, not what we can measure.
+  const shown = keeping ? (keeping.retired ? null : keeping.drawing) : (current ?? older);
   if (
     !keeping &&
     changed &&
@@ -275,10 +276,9 @@ export function CadRobot(props: {
       batchId,
     });
   } else if (previous && !keeping && (!changed || status.isLoading || !sameBase)) setPrevious(null);
-  const visibleId = shown?.modelId ?? keeping?.baseModelId ?? robot?.modelId;
-  const heldId =
-    shown?.modelId ??
-    (keeping && robot?.modelId !== keeping.baseModelId ? keeping.baseModelId : null);
+  const baseId = keeping && !keeping.retired ? keeping.baseModelId : undefined;
+  const visibleId = shown?.modelId ?? baseId ?? robot?.modelId;
+  const heldId = shown?.modelId ?? (robot?.modelId !== baseId ? baseId : null);
   const note =
     changed && preview?.draftRevision === copy.draftRevision && !current?.exact ? (
       preview._tag === "ready" ? (
@@ -319,13 +319,13 @@ export function CadRobot(props: {
             status={status}
             confirming={!!keeping}
             onRetired={() => {
-              if (!sameBase || status.isLoading) setPrevious(null);
+              if (keeping && heldId) setPrevious({ ...keeping, retired: true });
             }}
             draftNote={
               keeping ? (
                 changed && copy.draftRevision > keeping.draftRevision ? (
                   gt`Without your latest changes`
-                ) : keeping.drawing && !keeping.drawing.exact ? (
+                ) : shown && !shown.exact ? (
                   gt`Local only`
                 ) : null
               ) : current?.exact && phase === "loading" ? (
@@ -422,7 +422,7 @@ function OpenedRobot(props: {
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
   /** A robot that nobody has seen yet is being read, and then loaded by the browser. */
-  const isReading = isBeingOpened(status);
+  const isReading = !props.confirming && isBeingOpened(status);
   const [isOpening, setOpening] = useState(isReading || props.isFirstRead);
   // Not whenever it loads: one that is here already must not make room for this when the thread opens.
   if (isReading ? !isOpening : isOpening && phase !== "loading") setOpening(isReading);

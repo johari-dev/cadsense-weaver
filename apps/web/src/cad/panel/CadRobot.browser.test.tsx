@@ -5204,12 +5204,43 @@ it("falls back to the available provisional file when a recovering viewer loses 
     modelId: "interim",
     revision: loading.status.revision,
     isWhole: false,
-    isUnconfirmed: true,
+    isUnconfirmed: false,
   };
-  await act(() => app.cad.set({ assembly: { ...loading, status: { ...loading.status, robot } } }));
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        ...loading,
+        status: { ...loading.status, robot, isLoading: false, isDrawingBroken: true },
+      },
+    }),
+  );
   await act(() => useBroken.setState({ error: new CadViewerError({ reason: "lost" }) }));
   await expect.poll(() => app.asked.models.at(-1)).toBe("interim");
   await act(() => useBroken.setState({ error: null }));
   await expect.element(page.getByText("Not confirmed by Onshape yet")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Measure", exact: true })).toBeDisabled();
+});
+
+it("keeps the exact robot unconfirmed when Main returns no file after a failure", async () => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  await using app = await openRobot({ assembly, draft, rebuild });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  await act(() => app.cad.set({ batch }));
+  await act(() => app.cad.set({ rebuild: { rebuilding: null, result: null }, assembly: loading }));
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        ...loading,
+        status: {
+          ...loading.status,
+          robot: null,
+          isLoading: false,
+          shapes: ["failed", "failed", "failed"],
+        },
+      },
+    }),
+  );
+  await expect.element(page.getByText(/could not be loaded/)).toBeVisible();
+  await expect.element(page.getByText("Not confirmed by Onshape yet")).toBeVisible();
+  expect(app.asked.models.at(-1)).toBe("exact robot");
 });

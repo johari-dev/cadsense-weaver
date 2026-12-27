@@ -377,7 +377,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       batch &&
       copy.onshape &&
       isFromSameBase(batch, copy.onshape.source) &&
-      copy.draftRevision === batch.plan.draftRevision &&
+      copy.operationCount > 0 &&
+      copy.draftRevision >= batch.plan.draftRevision &&
       (exactMerge(batch) ||
         batch.state._tag === "merging" ||
         (batch.state._tag === "merged-unverified" && !batch.state.unchecked));
@@ -387,16 +388,20 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       visibleSend?._tag === "local" &&
       visibleSend.preview?.batchId === batch.batchId &&
       visibleSend.modelId === batch.checkedModelId;
+    const newest = find("local");
+    const newer =
+      newest?._tag === "local" && batch && newest.draftRevision > batch.plan.draftRevision;
     const retained =
-      (visibleSend?._tag === "batch" && visibleSend.batchId === batch?.batchId) ||
-      (visibleSend?._tag === "local" &&
-        visibleSend.draftRevision === copy.draftRevision &&
-        !find("local"))
+      !newer &&
+      ((visibleSend?._tag === "batch" && visibleSend.batchId === batch?.batchId) ||
+        (visibleSend?._tag === "local" &&
+          visibleSend.draftRevision === batch?.plan.draftRevision &&
+          (!newest || samePreview)))
         ? visibleSend
         : undefined;
     // A background send must not switch the tool under the cursor to a read-only branch.
     const opening =
-      samePreview && exactMerge(batch) && hasBranch
+      samePreview && !newer && exactMerge(batch) && hasBranch
         ? openingSource(shapes)
         : (retained ??
           (batch?.agreed && hasBranch
@@ -455,7 +460,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       ? held.result
       : isMilestoneShown
         ? milestoneShape.result
-        : (rebuild?.result ?? null);
+        : source === retained && onScreen
+          ? onScreen.facts.localResult
+          : (rebuild?.result ?? null);
     const lookAt = (next: CadMilestoneId | null) => {
       if (next === null) return setLookingAt(null);
       const isSame = choice?.milestoneId === next;
@@ -1355,6 +1362,13 @@ function OpenedPartStudio(props: {
               labelled.source.batchId === latest?.batchId &&
               !!exactMerge(latest) &&
               !!latest.checkedModelId
+            }
+            isBehind={
+              labelled.source._tag === "batch" &&
+              labelled.source.batchId === latest?.batchId &&
+              copy.operationCount > 0 &&
+              copy.draftRevision > latest.plan.draftRevision &&
+              !!exactMerge(latest)
             }
             isPreviewing={props.previewing}
             copy={copy}

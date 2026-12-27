@@ -745,6 +745,7 @@ function useLocalNews(
 export function CadShapeLabel(props: {
   readonly shown: CadModelSource;
   readonly merged: boolean;
+  readonly isBehind: boolean;
   readonly isPreviewing: boolean;
   readonly copy: LocalCopy;
   /** The rebuild that made this computer's shape on screen. */
@@ -770,7 +771,7 @@ export function CadShapeLabel(props: {
   const doubtful = isLocal ? (result?.partly?.doubtful.length ?? 0) : 0;
   const count =
     isLocal && result !== null ? (result.partly?.leftOut ?? missingFeatures(result)).length : 0;
-  const isOlder = isDraft && shown.draftRevision !== copy.draftRevision;
+  const isOlder = props.isBehind || (isDraft && shown.draftRevision !== copy.draftRevision);
   const leavesOut =
     props.isPreviewing && !milestone && !isOlder
       ? []

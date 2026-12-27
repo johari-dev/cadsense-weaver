@@ -41,6 +41,7 @@ import {
   installFakeCad,
   MOVED,
   problem,
+  rebuiltHere,
   SYNCED,
 } from "../../../test/fakeCad";
 import {
@@ -2615,4 +2616,25 @@ it("F1 to F7 F12 F15 leaves everybody in peace while a merge is being finished, 
     .toBeVisible();
   await act(() => cad.set(during(good, agreed)));
   await expect.element(button(/Sync$/)).toBeVisible();
+});
+
+it("keeps the engine picture and its omissions until Main arrives", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const result = rebuiltHere(3, "lead-in");
+  using cad = installFakeCad({ draft, rebuild: { result, rebuilding: null } });
+  await using _app = await openPanel(WIDE);
+  const warning = page.getByText(/features? not shown/).first();
+  await expect.element(warning).toBeVisible();
+  await act(() =>
+    cad.set(
+      during({ _tag: "merged", ...merge }, { agreed: {}, finishing: "updating", isUnseen: true }),
+    ),
+  );
+  await act(() => cad.set({ rebuild: { rebuilding: null, result: null } }));
+  await expect.element(warning).toBeVisible();
+  expect(renders.at(-1)).toBe("local");
+  await act(() => cad.set({ draft: synced }));
+  await expect.poll(() => renders.at(-1)).toBe("synced");
+  await expect.element(warning).not.toBeInTheDocument();
 });
