@@ -66,6 +66,17 @@ export const fieldLabel = (field: string) =>
     .replace(/([a-z\d])([A-Z])/g, "$1 $2")
     .toLowerCase();
 
+/** Values are Onshape's own JSON. A size shows as the user typed it, and anything larger does not show. */
+export function conflictValue(value: unknown): string | null {
+  if (typeof value === "object" && value !== null) {
+    if ("expression" in value && typeof value.expression === "string") return value.expression;
+    if ("value" in value) value = value.value;
+  }
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+    ? String(value)
+    : null;
+}
+
 /** How many changes a draft, or what Apply sent of it, has. */
 export const changeCount = ({
   operations,

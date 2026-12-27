@@ -230,6 +230,7 @@ const connect = Effect.fn("connect")(function* (
               }),
           }),
           Layer.succeed(CadBatches.CadBatches)({
+            sync: () => Effect.die("unused"),
             watchDraft: () => Stream.never,
             latest: () => Stream.make(world.batch),
             setTarget: () => Effect.die("Looking links nothing."),

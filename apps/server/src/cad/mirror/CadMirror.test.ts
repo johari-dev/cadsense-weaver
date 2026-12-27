@@ -40,6 +40,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
+import { asInDraft } from "../assembly/draftBodies.ts";
 import { planSteps } from "../batch/featureDiff.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -621,6 +622,63 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     }),
   );
 
+  // Syncing one tab must not replay the old base through document undo, overwrite a parked tab's
+  // version file, lose an interleaved step or move the placement identity to the wrong part.
+  it.effect("rebases the selected tab through document undo and redo after restart", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const pick = (url: string, revision: number) =>
+        world.mirror.importPartStudio(
+          { threadId, url },
+          { revision, during: (replace) => replace, picked: true },
+        );
+      const first = yield* world.import();
+      const left = yield* world.update(first, update(renamed(sketch, "Left")));
+      const other = URL.replace(ELEMENT, OTHER_TAB);
+      const second = yield* pick(other, left.revision);
+      const right = yield* world.update(second, update(renamed(sketch, "Right")));
+      const back = yield* pick(URL, right.revision);
+      const last = yield* world.update(back, update(renamed(fillet, "Round")));
+      const undone = yield* world.mirror.updateDraft(
+        { threadId, revision: last.revision, operations: [], step: "undo" },
+        "user",
+      );
+      world.onshape.edit(base.with(2, renamed(extrude, "From main")));
+      yield* world.mirror.sync({ threadId, keep: { revision: undone.revision } });
+      const again = yield* world.restart;
+      const all = again.readDocument({ threadId });
+      const step = (way: "undo" | "redo") =>
+        Effect.gen(function* () {
+          const { revision } = yield* again.readDraft({ threadId });
+          yield* again.updateDraft({ threadId, revision, operations: [], step: way }, "user");
+        });
+      const check = (a: string, b: string, round: string) =>
+        Effect.gen(function* () {
+          const [one, two] = yield* all;
+          expect(names(one!.workingFeatures)).toEqual([variable.name, a, "From main", round]);
+          expect(names(two!.workingFeatures)).toEqual([
+            variable.name,
+            b,
+            extrude.name,
+            fillet.name,
+          ]);
+          expect(one!.placementSince).toBe(first);
+          expect(two!.placementSince).toBeUndefined();
+        });
+      yield* check("Left", "Right", fillet.name);
+      yield* step("redo");
+      yield* check("Left", "Right", "Round");
+      yield* step("undo");
+      yield* step("undo");
+      yield* check("Left", sketch.name, fillet.name);
+      yield* step("undo");
+      yield* check(sketch.name, sketch.name, fillet.name);
+      yield* step("redo");
+      yield* step("redo");
+      yield* check("Left", "Right", fillet.name);
+    }),
+  );
+
   // A late reply must not clear a newer edit. A verified refresh at the exact click
   // revision must clear all sent tabs, even when the selected one has no feature edits.
   it.effect("refreshes only the exact document that was sent", () =>
@@ -652,6 +710,33 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       yield* refresh(last.revision);
       expect(yield* all).toHaveLength(1);
       expect((yield* world.draft).variableChanges).toEqual([]);
+    }),
+  );
+
+  // A shared table that no longer fits the parked tab must be caught before changing the model.
+  it.effect("refuses a sync across different versions of a shared edit before saving a shape", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      const left = yield* world.setValues(yield* world.import(), change("width", "65 mm"));
+      const revision = yield* world.mirror.importPartStudio(
+        { threadId, url: URL.replace(ELEMENT, OTHER_TAB) },
+        { revision: left.revision, picked: true, during: (replace) => replace },
+      );
+      yield* world.mirror.status({ threadId }).pipe(
+        Stream.filter(({ syncing }) => !syncing),
+        Stream.runHead,
+      );
+      const all = world.mirror.readDocument({ threadId });
+      const before = yield* all;
+      const saved = world.models.saves.length;
+      world.onshape.editTable([SIZES[0]!, row("height", "35 mm"), SIZES[2]!]);
+      world.onshape.calls.length = 0;
+      const sync = world.mirror.sync({ threadId, keep: { revision } });
+      expect(yield* Effect.flip(sync)).toEqual(requestError("shared-table-changed"));
+      expect(yield* all).toEqual(before);
+      expect(world.models.saves).toHaveLength(saved);
+      expect(world.onshape.calls.some(({ path }) => path.endsWith("/gltf"))).toBe(false);
     }),
   );
 
@@ -1721,6 +1806,271 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect((yield* Effect.flip(world.sync()))._tag).toBe("OnshapeUnavailableError");
         expect(yield* world.draft).toEqual(before);
         expect(world.models.saves).toHaveLength(1);
+      }),
+    );
+  });
+
+  // Sync can overwrite a different field on the same feature, ask about identical edits, lose
+  // adds/deletes or a table change, replay a stale answer, or let undo put the old main back.
+  describe("sync keeping unsent work", () => {
+    it.effect("fits draft operations on the new features, including after restart and undo", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const first = yield* world.update(1, update(renamed(extrude, "ours")));
+        const { revision } = yield* world.update(
+          first.revision,
+          { _tag: "add-feature", feature: added("extra"), afterFeatureId: extrude.featureId },
+          { _tag: "delete-feature", featureId: fillet.featureId },
+        );
+        const changed = { ...extrude, suppressed: true, futureField: { unknown: true } };
+        const main = [variable, sketch, changed, fillet, added("theirs")];
+        world.onshape.edit(main);
+        yield* world.mirror.sync({ threadId, keep: { revision } });
+        const draft = yield* (yield* world.restart).readDraft({ threadId });
+        expect(draft.baseFeatures).toEqual(main);
+        // A fresh history must not orphan a placement of an unsent feature.
+        const placed = { _tag: "draft", since: 1, madeBy: id("extra"), nth: 0 } as const;
+        expect(
+          asInDraft(
+            placed,
+            {
+              since: draft.placementSince ?? draft.historySince,
+              fromOnshape: new Set(main.map((one) => one.featureId)),
+            },
+            [],
+          ),
+        ).toEqual(placed);
+        expect(draft.workingFeatures).toEqual([
+          variable,
+          sketch,
+          renamed(changed, "ours"),
+          added("theirs"),
+          added("extra"),
+        ]);
+        const history = yield* world.history;
+        const before = history.find((one) => one.revision === history[0]?.undoTo);
+        const start = history.at(-1);
+        expect(before?.undoTo).toBe(start?.revision);
+        expect(start!.revision).toBeGreaterThan(revision);
+        expect((yield* world.version(before!.revision)).workingFeatures).toEqual(
+          main.with(2, renamed(changed, "ours")),
+        );
+        expect((yield* world.version(start!.revision)).workingFeatures).toEqual(main);
+      }),
+    );
+
+    it.effect.each(["local", "main"] as const)(
+      "asks once, then takes only conflicting fields from %s",
+      (use) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          yield* world.import();
+          const ours = { ...renamed(extrude, "ours"), suppressed: true };
+          yield* world.update(1, update(ours));
+          const { revision } = yield* world.setValues(
+            2,
+            change("width", "50 mm"),
+            change("half", "#width / 3"),
+          );
+          const before = yield* world.draft;
+          world.onshape.table = [row("width", "42 mm"), ...SIZES.slice(1)];
+          world.onshape.edit(base.with(2, renamed(extrude, "theirs")));
+          const microversionId = world.onshape.microversion;
+          const error = yield* Effect.flip(world.mirror.sync({ threadId, keep: { revision } }));
+          expect(error).toMatchObject({
+            reason: "draft-has-edits",
+            syncConflict: {
+              microversionId,
+              conflicts: [
+                { _tag: "same-field", field: "name", local: "ours", main: "theirs" },
+                { _tag: "variable-value", local: "50 mm", main: "42 mm" },
+              ],
+            },
+          });
+          expect(yield* world.draft).toEqual(before);
+          expect(world.models.saves).toHaveLength(1);
+          yield* world.mirror.sync({
+            threadId,
+            keep: { revision, resolution: { microversionId, use } },
+          });
+          const draft = yield* world.draft;
+          expect(draft.workingFeatures[2]).toEqual(use === "main" ? renamed(ours, "theirs") : ours);
+          expect(draft.variableChanges).toEqual(
+            use === "main" ? [change("half", "#width / 3")] : before.variableChanges,
+          );
+        }),
+    );
+
+    // Old encodings and unrepresentable history need a way out. A deleted body must take
+    // its appearance only with consent. New parameters cannot silently move to the end.
+    it.effect("leaves an older API draft alone when the incoming features differ", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const { revision } = yield* world.update(1, update(renamed(extrude, "ours")));
+        const file = world.path.join(world.directory, "..", "local-copy.json");
+        const text = yield* world.fs.readFileString(file);
+        yield* world.fs.writeFileString(
+          file,
+          text.replace('"apiVersion":"v17"', '"apiVersion":"v16"'),
+        );
+        world.onshape.edit([...base, added("new")]);
+        const mirror = yield* world.restart;
+        expect(yield* Effect.flip(mirror.sync({ threadId, keep: { revision } }))).toEqual(
+          requestError("draft-has-edits"),
+        );
+        expect((yield* mirror.readDraft({ threadId })).manifest?.apiVersion).toBe("v16");
+      }),
+    );
+
+    it.effect(
+      "keeps an inserted parameter exactly where it was when main edited another feature",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          yield* world.import();
+          const parameters = extrude.parameters;
+          if (!Array.isArray(parameters)) return assert.fail("expected extrude parameters");
+          const ours = {
+            ...extrude,
+            parameters: [
+              ...parameters.slice(0, 1),
+              { parameterId: "new", value: "A" },
+              ...parameters.slice(1),
+            ],
+          };
+          const { revision } = yield* world.update(1, update(ours));
+          world.onshape.edit([...base, added("new")]);
+          yield* world.mirror.sync({ threadId, keep: { revision } });
+          expect((yield* world.draft).workingFeatures[2]).toEqual(ours);
+        }),
+    );
+
+    it.effect("asks before losing a body name with the feature deleted in main", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+        const look = { madeBy: fillet.featureId, nth: 0, name: "Plate", given };
+        const { revision } = yield* world.mirror.updateDraft(
+          { threadId, revision: 1, operations: [], partLooks: [look] },
+          "agent",
+        );
+        world.onshape.edit(base.slice(0, -1));
+        const failure = yield* Effect.flip(world.mirror.sync({ threadId, keep: { revision } }));
+        expect(failure).toMatchObject({
+          syncConflict: {
+            conflicts: [
+              { _tag: "edit-versus-delete", deletedBy: "main", featureId: fillet.featureId },
+            ],
+          },
+        });
+        const resolution = { microversionId: world.onshape.microversion, use: "main" } as const;
+        yield* world.mirror.sync({ threadId, keep: { revision, resolution } });
+        expect((yield* world.draft).partLooks).toBeUndefined();
+      }),
+    );
+
+    it.effect("accepts a deleted variable even after two edits and protects undo-only work", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        yield* world.import();
+        yield* world.setValues(1, change("width", "50 mm"));
+        const { revision } = yield* world.setValues(2, change("width", "60 mm"));
+        world.onshape.editTable(SIZES.slice(1));
+        const resolution = { microversionId: world.onshape.microversion, use: "main" } as const;
+        yield* world.mirror.sync({ threadId, keep: { revision, resolution } });
+        expect((yield* world.draft).variableChanges).toEqual([]);
+        const changed = yield* world.setValues(
+          (yield* world.draft).revision,
+          change("height", "30 mm"),
+        );
+        const undone = yield* world.setValues(changed.revision);
+        world.onshape.editTable(SIZES.slice(2));
+        const restartHistoryAt = world.onshape.microversion;
+        expect(yield* Effect.flip(world.mirror.sync({ threadId, keep: undone }))).toMatchObject({
+          reason: "draft-has-edits",
+          syncHistoryAt: restartHistoryAt,
+        });
+        expect((yield* world.history)[0]?.redoTo).toBe(changed.revision);
+        // Dropping incompatible history must neither drop live edits nor apply consent to another main.
+        const live = yield* world.update(undone.revision, update(renamed(extrude, "still mine")));
+        expect(yield* Effect.flip(world.mirror.sync({ threadId, keep: live }))).toMatchObject({
+          reason: "draft-has-edits",
+          syncHistoryAt: restartHistoryAt,
+        });
+        world.onshape.edit([...base, added("new")]);
+        expect(
+          yield* Effect.flip(
+            world.mirror.sync({
+              threadId,
+              keep: { ...live, restartHistoryAt },
+            }),
+          ),
+        ).toEqual(requestError("main-keeps-changing"));
+        yield* world.mirror.sync({
+          threadId,
+          keep: { ...live, restartHistoryAt: world.onshape.microversion },
+        });
+        const result = yield* world.draft;
+        expect(result.workingFeatures[2]?.name).toBe("still mine");
+        const [now] = yield* world.history;
+        expect(now?.redoTo).toBeNull();
+        expect((yield* world.version(now!.undoTo!)).workingFeatures).toEqual(result.baseFeatures);
+      }),
+    );
+
+    it.effect("refuses an answer for another main or an edit made during the read", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const { revision } = yield* world.update(1, update(renamed(extrude, "ours")));
+        world.onshape.edit(base.with(2, renamed(extrude, "theirs")));
+        const resolution = { microversionId: world.onshape.microversion, use: "main" } as const;
+        world.onshape.edit(base.with(2, renamed(extrude, "newer")));
+        expect(
+          yield* Effect.flip(world.mirror.sync({ threadId, keep: { revision, resolution } })),
+        ).toEqual(requestError("main-keeps-changing"));
+        world.onshape.before = (path) =>
+          path.endsWith("/gltf")
+            ? world
+                .update(revision, update(renamed(sketch, "meanwhile")))
+                .pipe(Effect.orDie, Effect.asVoid)
+            : Effect.void;
+        expect(
+          yield* Effect.flip(
+            world.mirror.sync({
+              threadId,
+              keep: {
+                revision,
+                resolution: { ...resolution, microversionId: world.onshape.microversion },
+              },
+            }),
+          ),
+        ).toEqual(requestError("draft-changed"));
+        expect(names((yield* world.draft).workingFeatures)).toContain("meanwhile");
+        expect(world.models.saves).toHaveLength(1);
+      }),
+    );
+
+    it.effect("does not ask for a change both made or turn an undone edit into a live one", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const same = renamed(extrude, "both");
+        yield* world.update(1, update(same));
+        yield* world.update(2, update(renamed(sketch, "undone")));
+        const { revision } = yield* world.update(3, update(sketch));
+        world.onshape.edit(base.with(2, same));
+        yield* world.mirror.sync({ threadId, keep: { revision } });
+        expect((yield* world.draft).operations).toEqual([]);
+        const [now] = yield* world.history;
+        expect((yield* world.version(now!.redoTo!)).workingFeatures).toEqual(
+          base.with(2, same).with(1, renamed(sketch, "undone")),
+        );
       }),
     );
   });

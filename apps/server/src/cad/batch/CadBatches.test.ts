@@ -64,6 +64,7 @@ import { rigidPlace } from "../assembly/rigidPlace.ts";
 import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
+import { rebaseExternal } from "../mirror/rebaseExternal.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import { CanHold } from "../enabled.ts";
@@ -475,14 +476,40 @@ const startWorld = Effect.fn("startWorld")(function* (
       partId: `${prefix}${madeBy}`,
       name: madeBy,
       box: { min: [0, 0, 0], max: [1, 1, 1] },
-      part: { _tag: "draft", madeBy, nth: 0, since: historySince },
+      part: { _tag: "draft", madeBy, nth: 0, since: draft.placementSince ?? historySince },
     }));
   const isExtrude = ({ featureType }: OnshapeFeature) => featureType === "extrude";
   const syncPart: CadPartAndRobot.CadPartAndRobot["Service"]["syncPart"] = ({
     discardRevision,
     expectedMicroversionId,
+    keep,
+    alreadyAdded,
   }) =>
     Effect.gen(function* () {
+      if (keep && draft.manifest) {
+        const before = draft;
+        const target = places[place].onshape;
+        const main = {
+          baseFeatures: target.readMain(),
+          variableStudios: draft.variableStudios,
+          source: draft.manifest.source,
+          alreadyAdded,
+        };
+        const moved = yield* rebaseExternal(
+          draft,
+          main,
+          draft,
+          target.main().microversion,
+          undefined,
+        );
+        importMain(before.revision + 1);
+        draft = {
+          ...draft,
+          ...moved,
+          placementSince: before.placementSince ?? before.historySince,
+        };
+        return;
+      }
       if (discardRevision === undefined) return yield* syncKeepingEdits;
       yield* Queue.offer(syncs, discardRevision);
       if (draft.manifest === null) {
@@ -538,7 +565,11 @@ const startWorld = Effect.fn("startWorld")(function* (
             const inDraft = parts.flatMap((one) => {
               const { part } = one;
               if (part._tag === "known") return [one];
-              const now = asInDraft(part, { since: historySince, fromOnshape }, placing.newIds);
+              const now = asInDraft(
+                part,
+                { since: draft.placementSince ?? historySince, fromOnshape },
+                placing.newIds,
+              );
               const isMade = (here ?? own).some((body) => sameJson(body.part, now));
               return now && isMade ? [{ ...one, part: now }] : [];
             });
@@ -903,6 +934,9 @@ const startWorld = Effect.fn("startWorld")(function* (
         },
       }),
     draft: () => draft,
+    syncKeeping: Effect.suspend(() =>
+      batches().sync({ threadId, keep: { revision: draft.revision } }),
+    ),
     editOther: (tab: string, change: Change) => {
       onshape.addEditable(tab);
       const manifest = draft.manifest!;
@@ -935,7 +969,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       placing.robotAt = robot.microversionId;
       const news = parts.map((one) =>
         one.part._tag === "draft"
-          ? { ...one, part: { ...one.part, since: historySince } }
+          ? { ...one, part: { ...one.part, since: draft.placementSince ?? historySince } }
           : one.part.source.versionId !== null
             ? one
             : {
@@ -6789,6 +6823,10 @@ scenario("L10 a synced merge is undone, sent again after another batch, and rest
     const merged = deleteAddedInMain(world);
     world.change(pocket);
     onshape.edit(onshape.mainId, "restores the merged version", () => merged);
+    // Accepting the restored id into the base would defeat the duplicate guard on the next send.
+    const before = world.draft();
+    assert.strictEqual(yield* reasonOf(world.syncKeeping), "draft-has-edits");
+    assert.strictEqual(world.draft(), before);
     assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
   }),
 );
@@ -12157,6 +12195,23 @@ placing(
       yield* applyAndMerge(world);
       const brace = braceIn(world);
       assert.deepEqual(world.robotInMain(), [...untouched, `${brace} at 200`, `${brace} at 300`]);
+    }),
+);
+
+placing(
+  "sync keeping a placed addition still sends it and records its original identity",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(addBrace);
+      yield* world.place(placedAt("Left", ofDraft, 0.2));
+      const since = world.draft().historySince;
+      world.onshape.edit(world.onshape.mainId, "changes depth", setValue("Boss", "depth", "9 mm"));
+      yield* world.syncKeeping;
+      yield* applyAndMerge(world);
+      assert.deepEqual(world.robotInMain(), [...untouched, `${braceIn(world)} at 200`]);
+      assert.isTrue(
+        world.placing.newIds.some((one) => one.from === extrudeOf && one.since === since),
+      );
     }),
 );
 

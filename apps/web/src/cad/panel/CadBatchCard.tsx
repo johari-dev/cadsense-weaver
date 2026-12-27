@@ -33,7 +33,7 @@ import { textDirection } from "../../textDirection";
 import { valueChanges } from "../edit/sharedSizes";
 import { NO_MODEL, type RebuiltModel, useBatchChecks } from "../edit/useBatchChecks";
 import type { InUse } from "./followAgent";
-import { changeCount, fieldLabel, lengthUnit } from "./cadChanges";
+import { changeCount, conflictValue, fieldLabel, lengthUnit } from "./cadChanges";
 import { CadChangeList } from "./CadChangeList";
 import { CadConfirm } from "./CadConfirm";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
@@ -496,17 +496,6 @@ function ProblemReason({
       ) : null}
     </>
   );
-}
-
-/** Values are Onshape's own JSON. A size shows as the user typed it, and anything larger does not show. */
-function conflictValue(value: unknown): string | null {
-  if (typeof value === "string" || typeof value === "number") return String(value);
-  return typeof value === "object" &&
-    value !== null &&
-    "expression" in value &&
-    typeof value.expression === "string"
-    ? value.expression
-    : null;
 }
 
 const conflictName = ({ _tag, name }: CadConflict) =>

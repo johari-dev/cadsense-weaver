@@ -78,6 +78,7 @@ import * as CadRequests from "./CadRequests.ts";
 import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
+import { type AlreadyAdded, rebaseExternal } from "./rebaseExternal.ts";
 import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
 
 /** Of the states from before each message, for one thread. Packed, a large part's is about 0.2 MB. */
@@ -152,6 +153,7 @@ export class CadMirror extends Context.Service<
      */
     readonly sync: (
       input: CadSyncInput & {
+        readonly alreadyAdded?: AlreadyAdded;
         readonly expectedMicroversionId?: OnshapeMicroversionId;
         /**
          * Nobody asked for it, so it fails with `draft-has-edits` for anything in the draft or its history that
@@ -406,6 +408,7 @@ const draftOf = (copy: LocalCopies.StoredTab & Partial<LocalCopies.OpenCopy>): C
   ...(looksOf(copy).length > 0 && { partLooks: looksOf(copy) }),
   revision: copy.revision,
   historySince: historySinceOf(copy),
+  ...(copy.placementSince !== undefined && { placementSince: copy.placementSince }),
   operations: operationsOf(copy),
   workingFilesProblem: copy.problem ?? null,
 });
@@ -770,6 +773,8 @@ const make = Effect.gen(function* () {
     readonly discardRevision: number | undefined;
     readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
     readonly leavesWork?: boolean;
+    readonly keep?: CadSyncInput["keep"];
+    readonly alreadyAdded?: AlreadyAdded | undefined;
     readonly only?: OnlyInPlaceOf | undefined;
     /** As the user asked for it. Unlike `only`, this waits for all of the part. */
     readonly onlyIfEmpty?: boolean | undefined;
@@ -878,7 +883,24 @@ const make = Effect.gen(function* () {
         if (variableChanges === null) return yield* refuse("draft-has-edits");
         return { ...startOver, variableChanges };
       }
-      yield* requireRevision(copy, discardRevision);
+      yield* requireRevision(copy, input.keep?.revision ?? discardRevision);
+      if (input.keep && copy.hasRefusedEdits) return yield* refuse("draft-changed");
+      // A parked tab still uses its pinned table. Do not publish a new shape or offer to
+      // discard the document when an edited row cannot be shared across the two versions.
+      if (input.keep && copy.document) {
+        for (const other of copy.document.others) {
+          const shared = other.variableStudios.filter(
+            ({ elementId }) =>
+              other.variableChanges.some((row) => row.elementId === elementId) &&
+              variableStudios.some((table) => table.elementId === elementId),
+          );
+          if (
+            !hasSameTables(variableStudios, shared) ||
+            !hasSameTables(copy.variableStudios, shared)
+          )
+            return yield* refuse("shared-table-changed");
+        }
+      }
       if (discardRevision !== undefined && hasEdits(copy)) return startOver;
       // Only another tab changed, so the edits still fit, and so do the versions to undo or redo to.
       // The base stays the one they were made on, apart from ids it was missing.
@@ -899,6 +921,55 @@ const make = Effect.gen(function* () {
           ]),
           history: "continue",
         } as const;
+      if (
+        input.keep &&
+        known !== null &&
+        holdsWork(copy) &&
+        copy.manifest?.apiVersion === manifest.apiVersion
+      ) {
+        const main = {
+          baseFeatures,
+          variableStudios,
+          source: manifest.source,
+          alreadyAdded: input.alreadyAdded,
+        };
+        const moved = yield* rebaseExternal(
+          copy,
+          main,
+          copy,
+          microversionId,
+          input.keep.resolution?.use,
+        );
+        return {
+          ...moved,
+          baseFeatures,
+          unseen: joinReferences([copy.manifest?.unseenReferences, referencesWithoutIds(known)]),
+          // Only run this after checking the revision again, inside the copy lock.
+          history: () =>
+            copies.rebaseHistory(
+              threadId,
+              copy,
+              { baseFeatures, ...moved },
+              input.keep?.restartHistoryAt !== undefined,
+              (edits) =>
+                // Only an explicit undo or redo will put an older value back on top of main.
+                rebaseExternal(
+                  copy,
+                  main,
+                  edits,
+                  microversionId,
+                  "local",
+                  input.keep?.resolution?.use === "main" ? copy.variableChanges : [],
+                ).pipe(
+                  Effect.mapError((error) =>
+                    error.reason === "draft-has-edits"
+                      ? new CadRequestError({ reason: error.reason, syncHistoryAt: microversionId })
+                      : error,
+                  ),
+                ),
+            ),
+        };
+      }
       return discardRevision === undefined && holdsWork(copy)
         ? yield* refuse("draft-has-edits")
         : startOver;
@@ -919,6 +990,7 @@ const make = Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
       const { baseFeatures, workingFeatures, variableChanges, partLooks, unseen, history } =
         yield* nextDraft(latest);
+      const versions = typeof history === "function" ? yield* history() : history;
       const isSamePart = isOf(latest, studio);
       if (shape !== null) {
         yield* models.save({
@@ -956,7 +1028,7 @@ const make = Effect.gen(function* () {
           },
           {
             author: "user",
-            history,
+            history: versions,
             ...(selecting && { selecting: null }),
             discardDocument: discardRevision !== undefined,
           },
@@ -1092,12 +1164,17 @@ const make = Effect.gen(function* () {
   });
 
   const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
-    const { threadId, discardRevision, expectedMicroversionId, leavesWork } = input;
+    const { threadId, discardRevision, leavesWork, keep } = input;
+    if (keep && (discardRevision !== undefined || leavesWork)) return yield* refuse("invalid-edit");
+    const expectedMicroversionId =
+      keep?.resolution?.microversionId ?? keep?.restartHistoryAt ?? input.expectedMicroversionId;
+    if (keep?.restartHistoryAt !== undefined)
+      yield* requireMain(keep.restartHistoryAt, expectedMicroversionId);
     yield* Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openSynced(threadId));
       if (leavesWork && !isOf(opened, leavesWork)) return;
       if (leavesWork && holdsWork(opened)) return yield* refuse("draft-has-edits");
-      yield* requireRevision(opened, discardRevision);
+      yield* requireRevision(opened, keep?.revision ?? discardRevision);
       const { microversionId, ...studio } = opened.manifest.source;
       const { accountId, apiVersion, idsMissing } = opened.manifest;
       const mainAt = DateTime.formatIso(yield* DateTime.now);
@@ -1118,6 +1195,8 @@ const make = Effect.gen(function* () {
           current,
           opened,
           discardRevision,
+          keep,
+          alreadyAdded: input.alreadyAdded,
           expectedMicroversionId,
           leavesWork: leavesWork !== undefined,
           ...(hasShape && { shapeKnownAt: microversionId }),
@@ -1126,7 +1205,7 @@ const make = Effect.gen(function* () {
       const syncedAt = DateTime.formatIso(yield* DateTime.now);
       yield* Effect.gen(function* () {
         const latest = yield* openSynced(threadId);
-        yield* requireRevision(latest, discardRevision);
+        yield* requireRevision(latest, keep?.revision ?? discardRevision);
         if (discardRevision === undefined || !hasEdits(latest))
           return yield* copies.touch(threadId, { syncedAt, mainAt });
         const { unseenReferences: _seen, ...manifest } = latest.manifest;
