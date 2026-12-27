@@ -3065,6 +3065,7 @@ const make = Effect.gen(function* () {
     sibling = false,
     picture?: SavedBatch["picture"],
     pending?: PendingDrawing,
+    joined?: Drawing["reads"],
   ) {
     yield* job.setState({ _tag: "checking" });
     const drawing =
@@ -3111,9 +3112,37 @@ const make = Effect.gen(function* () {
       drawing && !sibling
         ? yield* Effect.forkChild(cancelled ? Effect.raceFirst(draw, cancelled) : draw)
         : null;
-    // Beside the features, which can take a minute. Nobody looks at it before they are judged.
+    // A preview alone never scans the other studios. Start as soon as both
+    // the click and proof of the write are in, in either order.
+    const active = drawingNow.get(job.saved.batch.plan.source.documentId);
+    if (
+      drawing &&
+      !sibling &&
+      active?.job === job &&
+      job.saved.versionAfter === microversionId &&
+      isAllProven(job.saved) &&
+      changedTables(job.saved).length
+    ) {
+      active.reads = {
+        branchId,
+        microversionId,
+        parts,
+        users: yield* Effect.forkIn(
+          Deferred.await(active.joining).pipe(
+            Effect.andThen(findUsers(job, branchId, microversionId)),
+          ),
+          scope,
+        ),
+      };
+    }
+    const same =
+      joined?.branchId === branchId && joined.microversionId === microversionId
+        ? joined
+        : undefined;
     const askedUsers =
-      sibling || drawing ? null : yield* Effect.forkChild(findUsers(job, branchId, microversionId));
+      sibling || drawing
+        ? null
+        : (same?.users ?? (yield* Effect.forkChild(findUsers(job, branchId, microversionId))));
     // Send still checks the live branch, its history and every affected tab. Only the
     // selected tab was drawn and its feature states belong to that exact microversion.
     const list = sibling ? undefined : picture?.list;
@@ -3160,7 +3189,6 @@ const make = Effect.gen(function* () {
       );
       // A clicked Send can finish its checks while the preview mesh is still
       // downloading. Transfer this exact read only if the feature list is complete.
-      const active = drawingNow.get(saved.batch.plan.source.documentId);
       if (
         complete &&
         active?.job === job &&
@@ -3276,7 +3304,12 @@ const make = Effect.gen(function* () {
       previous ??
       (yield* Effect.forkChild(
         picture && !sibling
-          ? readParts(job, microversionId, SHAPE_TIMEOUT).pipe(
+          ? (same?.parts ?? parts).pipe(
+              // Only a complete list at this exact version can replace Send's read.
+              Effect.filterOrElse(
+                (listed) => !same || listed?.identities != null,
+                () => parts,
+              ),
               Effect.map((listed) => ({
                 modelId: picture.modelId,
                 partIds: [...picture.partIds],
@@ -4803,6 +4836,15 @@ const make = Effect.gen(function* () {
   interface Drawing {
     readonly job: Job;
     readonly joining: Deferred.Deferred<void>;
+    reads?: {
+      readonly branchId: OnshapeWorkspaceId;
+      readonly microversionId: OnshapeMicroversionId;
+      readonly parts: ReturnType<typeof readParts>;
+      readonly users: Fiber.Fiber<
+        Effect.Success<ReturnType<typeof findUsers>>,
+        Effect.Error<ReturnType<typeof findUsers>>
+      >;
+    };
     pending?: PendingDrawing;
     readonly finished: Deferred.Deferred<boolean>;
     release?: Deferred.Deferred<boolean>;
@@ -5211,7 +5253,12 @@ const make = Effect.gen(function* () {
       }
       return result;
     }).pipe(
-      Effect.ensuring(Effect.sync(() => drawingNow.delete(documentId))),
+      Effect.ensuring(
+        Effect.sync(() => {
+          drawing.reads?.users.interruptUnsafe();
+          drawingNow.delete(documentId);
+        }),
+      ),
       Effect.ensuring(Deferred.succeed(drawing.finished, false)),
     );
   });
@@ -5466,6 +5513,7 @@ const make = Effect.gen(function* () {
       },
     };
     const owned = jobFor(threadId, ref, sent);
+    const reads = drawing?.reads;
     const check =
       picture || pending
         ? settle(
@@ -5489,6 +5537,7 @@ const make = Effect.gen(function* () {
                 false,
                 preview,
                 pending,
+                reads,
               );
             }).pipe(
               Effect.catch((error) =>
@@ -5510,10 +5559,13 @@ const make = Effect.gen(function* () {
       owned,
       sent,
       check.pipe(
+        Effect.ensuring(Effect.sync(() => reads?.users.interruptUnsafe())),
         Effect.andThen(mergeAsAgreed({ threadId, batchId })),
         Effect.andThen(showUnseen({ threadId, batchId })),
       ),
     );
+    // The check now owns the scan even if the preview listener goes away.
+    if (drawing) delete drawing.reads;
     lastUse.delete(documentId);
     yield* forgetPreview(job.file).pipe(logOnly("Could not remove the preview record after Send"));
     if (drawing?.release) yield* Deferred.succeed(drawing.release, kept);

@@ -16612,6 +16612,83 @@ bigScenario("Preview: a shared edit draws once and leaves the other tabs to Send
   }),
 );
 
+// Neither a preview alone nor an unconfirmed write should scan other studios.
+// Once Send joins, neither the selected studio nor its users may gate the other.
+for (const outcome of ["sent", "stop", "broken", "unread", "branch moved", "main moved"] as const)
+  bigScenario(`Preview: joined variable reads, ${outcome}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const uses = (call: OnshapeCall) => isTableRead(call) && isRead(SIDE)(call);
+      const writing = yield* Deferred.make<void>();
+      const written = yield* Deferred.make<void>();
+      if (outcome === "sent")
+        onshape.interfere({
+          on: isTableWrite,
+          after: Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(written))),
+        });
+      const list = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const scanning = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      onshape.addStudio(
+        outcome === "broken" ? breaksSide : { tab: SIDE, name: "Side", uses: [SIZES] },
+      );
+      onshape.interfere({
+        on: isListRead,
+        after: Deferred.succeed(list, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      onshape.interfere({
+        on: uses,
+        before: Deferred.succeed(scanning, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+        ),
+        ...(outcome === "unread" && { answer: { status: 403, body: {} } }),
+      });
+      world.changeVariable();
+      yield* world.built();
+      const preview = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(outcome === "sent" ? writing : list).pipe(Effect.timeout("4 seconds"));
+      const branch = onshape.branches()[0]!;
+      const version = branch.microversion;
+      assert.isFalse(onshape.calls.some(isTabsRead));
+      yield* world.sendAll;
+      if (outcome === "sent") assert.isFalse(onshape.calls.some(isTabsRead));
+      yield* Deferred.succeed(written, undefined);
+      yield* Deferred.await(list).pipe(Effect.timeout("3 seconds"));
+      const early = yield* Deferred.await(scanning).pipe(Effect.timeoutOption("1 second"));
+      if (outcome === "stop") yield* world.stopSend;
+      if (outcome === "branch moved") onshape.editElsewhere(branch.id);
+      if (outcome === "main moved") onshape.editElsewhere(onshape.mainId);
+      yield* Deferred.succeed(release, undefined);
+      if (Option.isSome(early)) {
+        yield* Fiber.join(preview);
+        if (outcome !== "main moved") assert.isFalse(onshape.calls.some(isMerge));
+      }
+      yield* Deferred.succeed(finish, undefined);
+      const { state } = yield* world.rested;
+      assert.isTrue(Option.isSome(early), "the selected studio blocked the other variable reads");
+      const scans = onshape.calls.filter(uses);
+      assert.lengthOf(scans, outcome === "main moved" ? 2 : 1);
+      if (outcome === "branch moved" || outcome === "main moved") {
+        yield* Deferred.await(cancelled).pipe(Effect.timeout("2 seconds"));
+        if (outcome === "branch moved") assert.strictEqual(stopReason(state), "branch-changed");
+        else assert.notStrictEqual(scans[1]?.path, scans[0]?.path);
+      } else if (outcome === "broken" || outcome === "unread")
+        assert.strictEqual(state._tag === "failed" && state.failure._tag, "other-part-studio");
+      else {
+        assert.strictEqual(state._tag, outcome === "stop" ? "ready-to-merge" : "merged");
+        assert.lengthOf(
+          onshape.calls.filter((call) => listsParts(call) && call.path.includes(version)),
+          1,
+        );
+      }
+      if (outcome !== "main moved")
+        assert.lengthOf(onshape.calls.filter(isMerge), outcome === "sent" ? 1 : 0);
+    }),
+  );
+
 // A preview in progress at the click should draw before a slow feature list.
 // Conversely, without a possible comparison, its slow mesh must not block Main.
 for (const slow of ["features", "shape"] as const) {
