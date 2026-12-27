@@ -264,7 +264,12 @@ it("C1 C14 opens a link that is pasted into an empty chat beside it, and leaves 
   await expect
     .poll(() => app.server.opened)
     .toEqual([
-      { threadId: app.threadRef.threadId, url: LINK, onlyIfEmpty: true, untilShown: true },
+      {
+        threadId: app.threadRef.threadId,
+        url: LINK,
+        onlyIfEmpty: true,
+        openingId: expect.any(String),
+      },
     ]);
   expect(app.text()).toBe(LINK);
   await expect.element(box).toHaveFocus();
@@ -518,29 +523,30 @@ const early = async (text = " make the arm longer") => {
   await expect.element(waiting).toBeVisible();
 };
 
-it("C6 a message waits until the shapes of an assembly are there", async () => {
+it("C6 sends once the assembly list is saved, while the shapes are still loading", async () => {
   await using app = await openChat("empty", "assembly");
   const there = Promise.withResolvers<void>();
   app.server.wait = Effect.promise(() => there.promise);
-  app.server.shows = { status: LOADING, pieces };
-  const robot = { modelId: "robot", revision: 7001, missing: [], isWhole: true, placed: [] };
-  const whole = { ...LOADING, isLoading: false, shapes: ["ready" as const], robot };
-  app.server.gives = { assembly: { status: whole, pieces } };
+  app.server.gives = { assembly: { status: LOADING, pieces } };
   await paste(LINK);
-  await expect.element(page.getByRole("heading", { name: "Opening Practice robot" })).toBeVisible();
   await early();
   await expect.element(opening).toBeVisible();
-  // Another part in the thread is not what it waits for.
-  await act(() => app.cad.set({ draft: draftOf(CHANGES, 3) }));
-  await settle();
-  await expect.element(waiting).toBeVisible();
   expect(app.sent("make the arm longer")).toBe(0);
   await act(() => there.resolve());
   await expect.poll(() => app.sent("make the arm longer")).toBe(1);
+  await expect.element(waiting).not.toBeInTheDocument();
+  await expect.element(page.getByRole("heading", { name: "Opening Practice robot" })).toBeVisible();
+  expect(app.server.opened[0]?.untilShown).not.toBe(true);
+  await act(() => useRightPanelStore.getState().closeSurface(app.threadRef, "cad"));
+  await settle();
+  expect(app.server.cancelled).toBe(0);
+  expect(app.cad.calls.filter(({ method }) => method === "cancelAssembly")).toEqual([]);
+  expect(app.cad.now().assembly?.status.isLoading).toBe(true);
+  expect(app.sent("make the arm longer")).toBe(1);
 });
 
 it.each(["the panel's Cancel", "Keep it as text", "a failure"])(
-  "C5 C6 an assembly that ends while its shapes come takes no message along: %s",
+  "C5 C6 an assembly stopped before the open call answers takes no message along: %s",
   async (how) => {
     await using app = await openChat("empty", `shapes-${how.length}`);
     const there = Promise.withResolvers<void>();
@@ -584,6 +590,14 @@ it("C5 closing the tab while it opens ends it, and the message stays", async () 
   await act(() => useRightPanelStore.getState().closeSurface(app.threadRef, "cad"));
   await expect.element(waiting).not.toBeInTheDocument();
   await expect.poll(() => app.server.cancelled).toBe(1);
+  const openingId = app.server.opened[0]!.openingId;
+  expect(openingId).toBeTruthy();
+  await expect
+    .poll(() => app.cad.calls)
+    .toContainEqual({
+      method: "cancelAssembly",
+      input: { threadId: app.threadRef.threadId, openingId },
+    });
   expect(app.sent("make the arm longer")).toBe(0);
 });
 
@@ -711,7 +725,12 @@ it("C7 a chat with messages offers both ways, and opens it beside", async () => 
   await beside.click();
   await expect.element(panel).toBeVisible();
   expect(app.server.opened).toEqual([
-    { threadId: app.threadRef.threadId, url: LINK, onlyIfEmpty: true, untilShown: true },
+    {
+      threadId: app.threadRef.threadId,
+      url: LINK,
+      onlyIfEmpty: true,
+      openingId: expect.any(String),
+    },
   ]);
   expect(app.text()).toBe(LINK);
   await expect.element(inProject).not.toBeInTheDocument();

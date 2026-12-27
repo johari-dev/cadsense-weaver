@@ -587,6 +587,8 @@ export const CadBatch = Schema.Struct({
   finishing: Schema.optionalKey(Schema.Literals(["checking", "updating"])),
   /** After a merge, while the server still has the shape of the temporary branch to look at. */
   hasBranchShape: Schema.optionalKey(Schema.Literal(true)),
+  /** It goes on to the merge without the shape of the temporary branch, so there is none to look at. */
+  isUnseen: Schema.optionalKey(Schema.Literal(true)),
   /** Onshape's id for each added feature sent so far, by placeholder. */
   featureIds: Schema.Record(OnshapeFeatureId, OnshapeFeatureId),
   createdAt: IsoDateTime,

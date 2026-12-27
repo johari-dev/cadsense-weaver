@@ -371,6 +371,8 @@ export const CadOpenAssemblyInput = Schema.Struct({
    * that takes the assembly away again.
    */
   untilShown: Schema.optionalKey(Schema.Boolean),
+  /** A chat can stop its own opening before it learns the saved revision. */
+  openingId: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type CadOpenAssemblyInput = typeof CadOpenAssemblyInput.Type;
 
@@ -772,15 +774,15 @@ const CadSyncAssemblyRpc = Rpc.make(CAD_WS_METHODS.syncAssembly, {
   error,
 });
 
-/**
- * Closes the assembly whose status has this revision, if it has nothing to show yet. The thread then has
- * none. Does nothing to any other one. Never contacts Onshape.
- */
+const CadCancelAssemblyInput = Schema.Union([
+  Schema.Struct({ ...CadThreadInput.fields, revision: CadAssemblyStatus.fields.revision }),
+  Schema.Struct({ ...CadThreadInput.fields, openingId: Schema.NonEmptyString }),
+]);
+export type CadCancelAssemblyInput = typeof CadCancelAssemblyInput.Type;
+
+/** Closes only this opening, and only while there is nothing to show. Never contacts Onshape. */
 const CadCancelAssemblyRpc = Rpc.make(CAD_WS_METHODS.cancelAssembly, {
-  payload: Schema.Struct({
-    ...CadThreadInput.fields,
-    revision: CadAssemblyStatus.fields.revision,
-  }),
+  payload: CadCancelAssemblyInput,
   error: localError,
 });
 
