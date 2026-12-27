@@ -1,3 +1,4 @@
+import { matrixOf } from "../geometry/Reuse.ts";
 import {
   addBodies,
   chainHistory,
@@ -527,6 +528,16 @@ export const GEOMETRY_BUILTINS = {
       bound(call, definition, "start", throughAll, upTo(-startSign), startSign) * startSign;
     const length = end + start;
     if (Math.abs(length) < 1e-12) return call.fail("The extrude has zero depth.");
+    const step = model.rebuilding?.start(model.geometry, idOf(id), faces, {
+      extrude: direction,
+      start,
+      end,
+      transform: given === undefined ? null : matrixOf(moved),
+    });
+    if (step?.kept) {
+      model.geometry = step.kept;
+      return undefined;
+    }
     const caps = new ShapeSet<"START" | "END">(oc);
     const profiles = profilesOf(oc, model.geometry, faces);
     if (!profiles) return regenError(call, "EXTRUDE_FAILED");
@@ -570,6 +581,7 @@ export const GEOMETRY_BUILTINS = {
         annotate: (s: Shape) => ({ cap: caps.get(s) ?? null }),
       })),
     ).state;
+    step?.save(model.geometry);
     return undefined;
   },
 
@@ -727,6 +739,16 @@ export const GEOMETRY_BUILTINS = {
     if ([...tools, ...targets].some((body) => body.bodyType !== "SOLID"))
       return call.unsupported("Booleans on surface bodies are not supported locally yet.");
 
+    const reuse = keepTools
+      ? undefined
+      : model.rebuilding?.start(model.geometry, idOf(id), [...tools, ...targets], {
+          boolean: operation,
+          tools: tools.length,
+        });
+    if (reuse?.kept) {
+      model.geometry = reuse.kept;
+      return undefined;
+    }
     type Algorithm = InstanceType<Oc["BRepAlgoAPI_BooleanOperation"]>;
     /** What came out, and what became of what went in. */
     interface Built {
@@ -864,6 +886,8 @@ export const GEOMETRY_BUILTINS = {
           ...(part.maybeCreatedBy ?? []),
         ]),
       }));
+    // A target merely touched can be marked in place, without being reinserted.
+    if (!parts?.against.length) reuse?.save(model.geometry);
     return undefined;
   },
 

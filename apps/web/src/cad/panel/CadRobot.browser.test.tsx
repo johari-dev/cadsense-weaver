@@ -1486,7 +1486,7 @@ it("E2 keeps the previous tab if the server cannot preserve its history", async 
   expect(imports(app)).toHaveLength(1);
 });
 
-it("E2 E9 reads nothing and locks the sizes while a send is under way", async () => {
+it("E2 E9 keeps sizes editable while a send is under way", async () => {
   const draft = partOf("4", 431);
   const batch = batchOf(
     { _tag: "merging" },
@@ -1496,8 +1496,7 @@ it("E2 E9 reads nothing and locks the sizes while a send is under way", async ()
   await app.click("arm p1");
   await expect.element(sizesCard).toBeVisible();
   await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
-  await expect.element(sizesCard.getByText("0.020 in").first()).toBeVisible();
-  await expect.element(sizesCard.getByRole("textbox")).not.toBeInTheDocument();
+  await expect.element(sizesCard.getByRole("textbox", { name: /^Bore lead-in/ })).toBeVisible();
   await act(() => app.cad.set({ draft: partOf("4", 432, []) }));
   await app.click("arm b1");
   await expect.element(page.getByText("4 × Bolt").or(button("Bolt <1>. In Arm."))).toBeVisible();
@@ -1753,7 +1752,7 @@ it("E5 says when nobody knows of a last send, for which no other part is opened"
   await vi.waitFor(() => expect(imports(app)).toHaveLength(1));
 });
 
-it("E9 keeps the sizes locked while a merge is asked for, whichever view is open", async () => {
+it("E9 keeps sizes editable while a merge is asked for, whichever view is open", async () => {
   const draft = partOf("4", 495);
   const { source } = draft.manifest!;
   const batch = batchOf(
@@ -1769,21 +1768,20 @@ it("E9 keeps the sizes locked while a merge is asked for, whichever view is open
   app.cad.holdMerges(answer.promise);
   await button("Merge 3 changes").click();
   await expect.element(dialog).not.toBeInTheDocument();
-  await expect.element(radius).not.toBeInTheDocument();
+  await expect.element(radius).toBeVisible();
   // The batch does not say so yet.
   await act(() => app.cad.set({ batch }));
   await button("Back to Bracket").click();
   await button("5 features").click();
   const row = sizesCard.getByRole("button", { name: /^Bore lead-in/ });
   await row.click();
-  await expect.element(sizesCard.getByText("0.020 in").first()).toBeVisible();
-  await expect.element(radius).not.toBeInTheDocument();
+  await expect.element(radius).toBeVisible();
   app.cad.refuse(new CadRequestError({ reason: "batch-changed" }));
   answer.resolve();
   await expect.element(radius).toBeVisible();
 });
 
-it("E9 frees the sizes when the send is ready again on another branch, without an answer", async () => {
+it("E9 still edits sizes when the send is ready again on another branch, without an answer", async () => {
   const draft = partOf("4", 499);
   const { source } = draft.manifest!;
   const batch = batchOf(
@@ -1799,12 +1797,14 @@ it("E9 frees the sizes when the send is ready again on another branch, without a
   app.cad.holdMerges(answer.promise);
   await button("Merge 3 changes").click();
   await expect.element(dialog).not.toBeInTheDocument();
-  await expect.element(radius).not.toBeInTheDocument();
+  await expect.element(radius).toBeVisible();
   // Main had moved. The news between the two was for another chat.
   const checkedBranch = OnshapeMicroversionId.make(id("f"));
   await act(() => app.cad.set({ batch: { ...batch, checkedBranch } }));
   await expect.element(radius).toBeVisible();
   answer.resolve();
+  // The fake server reads the current batch after the hold. Keep it until that read.
+  await vi.waitFor(() => expect(sent(app, "merge")).toHaveLength(1));
 });
 
 it("E5 says once when the draft of a part cannot be read, and reads it on a click", async () => {
@@ -4952,20 +4952,20 @@ it.each([
   await expect.element(list).toBeVisible();
   await app.click("arm gear motor");
   await expect.element(button(/^Motor slide is broken\./)).toBeVisible();
-  await vi.waitFor(() => expect(coveredButtons()).toEqual([]));
+  await expect.poll(() => coveredButtons()).toEqual([]);
   await shot(`robot-mates-crowded-${width}-${height}`);
   await button("Section").click();
   await expect.element(button("Cut across X")).toBeVisible();
-  await vi.waitFor(() => expect(coveredButtons()).toEqual([]));
+  await expect.poll(() => coveredButtons()).toEqual([]);
   await app.click(null);
-  await vi.waitFor(() => expect(coveredButtons()).toEqual([]));
+  await expect.poll(() => coveredButtons()).toEqual([]);
   await button("Section").click();
   await app.click("arm gear motor");
   await act(() => app.cad.set({ batch: sentBatch(world) }));
   await expect.element(button(/^Merge/)).toBeVisible();
   // Where there is no room for both, the send lies over the part's card, and never the other way round.
   const within = isTight ? "[data-robot-send]" : undefined;
-  await vi.waitFor(() => expect(coveredButtons(within)).toEqual([]));
+  await expect.poll(() => coveredButtons(within)).toEqual([]);
   await shot(`robot-mates-crowded-send-${width}-${height}`);
 });
 
@@ -4973,7 +4973,14 @@ it("keeps the same selected occurrence as its local and exact drawings arrive", 
   const assembly = robot();
   const baseModelId = assembly.status.robot!.modelId;
   const draft = partOf("4", 302);
-  const drawing = { baseModelId, draftRevision: 302, modelId: "partial robot", exact: false };
+  const drawing = {
+    baseModelId,
+    draftRevision: 302,
+    modelId: "partial robot",
+    exact: false,
+    partModelId: "partial part",
+    replacements: [{ id: "arm p1", partId: "p1" }],
+  };
   const result = rebuiltHere(302);
   const rebuild = { result, rebuilding: null, drawing };
   await using app = await openRobot({ assembly, draft, rebuild });

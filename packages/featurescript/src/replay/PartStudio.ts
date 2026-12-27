@@ -1,3 +1,4 @@
+import { GeometryReuse, type SavedGeometry } from "../geometry/Reuse.ts";
 import type { GeometryState } from "../geometry/Model.ts";
 import type { Oc } from "../geometry/occt.ts";
 import type { FeatureRun, FeatureStep } from "../Runtime.ts";
@@ -89,6 +90,7 @@ interface Engine {
 
 /** A feature that ran: what decided how, how it went, and the context after it. */
 interface Kept {
+  readonly steps: readonly SavedGeometry[];
   readonly key: string;
   readonly run: FeatureRun;
   readonly context: FsValue;
@@ -170,14 +172,15 @@ export class PartStudio {
       ({ featureId, source }) =>
         `${allowed(featureId) ? "may fail" : ""}\n${setBy(featureId).join("\n")}\n${source}`,
     );
-    const fails = ({ run }: Kept, index: number) =>
+    const fails = (run: FeatureRun, index: number) =>
       run.fault !== null || (run.status === "ERROR" && !allowed(features[index]!.featureId));
     const unchanged = this.kept.slice(0, this.unchanged(features, keys));
     // One that was left out the last time ends this one, if nothing is to be left out now.
-    const end = leaveOut ? -1 : unchanged.findIndex(fails);
+    const end = leaveOut ? -1 : unchanged.findIndex(({ run }, index) => fails(run, index));
     const kept = end < 0 ? unchanged : unchanged.slice(0, end + 1);
     const reused = kept.length;
     // A rebuild a crash cuts short leaves only what was true before it.
+    const previous = this.kept.map(({ steps }) => steps);
     this.kept = kept;
     let ended = end >= 0;
     for (let index = reused; index < features.length && !ended; index++) {
@@ -186,20 +189,24 @@ export class PartStudio {
       const context = forked(kept.at(-1)?.context ?? this.engine.start);
       const step = { module, feature: functionName(featureId), id: featureId, isStd: true };
       const missing = kept.findIndex(
-        (one, at) => fails(one, at) && repeats(given.get(featureId), features[at]!.featureId),
+        (one, at) => fails(one.run, at) && repeats(given.get(featureId), features[at]!.featureId),
       );
+      const model = modelIn(context);
+      const rebuilding = new GeometryReuse(previous[index]);
+      model.rebuilding = rebuilding;
       const run =
         missing < 0
           ? this.engine.run(context, step, index)
           : withoutOne(features[missing]!.name || features[missing]!.featureId);
-      const isLeftOut = fails({ key: "", run, context }, index);
+      model.rebuilding = undefined;
+      const isLeftOut = fails(run, index);
       // What a variable was before isn't what a feature that would have set it left.
-      if (isLeftOut) for (const name of setBy(featureId)) modelIn(context).unset(name);
-      kept.push({ key: keys[index]!, run, context });
+      if (isLeftOut) for (const name of setBy(featureId)) model.unset(name);
+      kept.push({ key: keys[index]!, run, context, steps: isLeftOut ? [] : rebuilding.built });
       ended = isLeftOut && !leaveOut;
     }
     const leftOut = kept.flatMap((one, index) =>
-      leaveOut && fails(one, index) ? [features[index]!.featureId] : [],
+      leaveOut && fails(one.run, index) ? [features[index]!.featureId] : [],
     );
     const contexts = [this.engine.start, ...kept.map((one) => one.context)];
     const context = forked(contexts.at(-1)!);

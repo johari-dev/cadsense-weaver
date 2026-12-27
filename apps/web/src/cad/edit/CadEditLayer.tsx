@@ -108,7 +108,7 @@ export interface CadEditLayerProps {
   readonly readVersion: ReadVersion;
   /** Null while the model loads. */
   readonly viewer: CadEditViewer | null;
-  /** A batch is being applied, checked or merged. */
+  /** Whether edits to the local draft are disabled. */
   readonly readOnly: boolean;
   /** The thread's latest batch. */
   readonly batch: CadBatch | null;

@@ -211,6 +211,19 @@ export const CadDraftPreview = Schema.Union([
 ]);
 export type CadDraftPreview = typeof CadDraftPreview.Type;
 
+/** An assembly drawing for one edit. Unlisted occurrences still use their synced shapes. */
+export const CadDraftDrawing = Schema.Struct({
+  draftRevision: NonNegativeInt,
+  baseModelId: TrimmedNonEmptyString,
+  modelId: TrimmedNonEmptyString,
+  exact: Schema.Boolean,
+  /** The Part Studio model from which the replacements were drawn. */
+  partModelId: TrimmedNonEmptyString,
+  /** Occurrence path id in the assembly and the body it displays in that Part Studio. */
+  replacements: Schema.Array(Schema.Struct({ id: Schema.String, partId: Schema.String })),
+});
+export type CadDraftDrawing = typeof CadDraftDrawing.Type;
+
 export const CadLocalRebuild = Schema.Struct({
   /** The draft being rebuilt now, null when none is. A newer edit takes its place. */
   rebuilding: Schema.NullOr(NonNegativeInt),
@@ -221,13 +234,6 @@ export const CadLocalRebuild = Schema.Struct({
   result: Schema.NullOr(CadLocalResult),
   preview: Schema.optionalKey(CadDraftPreview),
   /** The assembly drawing with the draft's solids substituted, for this assembly and edit only. */
-  drawing: Schema.optionalKey(
-    Schema.Struct({
-      draftRevision: NonNegativeInt,
-      baseModelId: TrimmedNonEmptyString,
-      modelId: TrimmedNonEmptyString,
-      exact: Schema.Boolean,
-    }),
-  ),
+  drawing: Schema.optionalKey(CadDraftDrawing),
 });
 export type CadLocalRebuild = typeof CadLocalRebuild.Type;

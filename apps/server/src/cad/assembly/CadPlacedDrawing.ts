@@ -1,5 +1,7 @@
 import {
   type CadAssemblyPiece,
+  type CadDraft,
+  type CadDraftDrawing,
   type CadLocalError,
   type CadLocalResult,
   type CadLocalRebuild,
@@ -92,6 +94,10 @@ export class CadPlacedDrawing extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
     /** Once, with the draft rebuilt as it is now if one of its parts is placed. */
     readonly draw: (input: CadThreadInput) => Effect.Effect<void, CadLocalError>;
+    /** Reuses the panel's drawing or builds one locally, even without a subscriber. */
+    readonly latestDraft: (
+      input: CadThreadInput,
+    ) => Effect.Effect<CadDraftDrawing | null, CadLocalError>;
     /** Adds a separate draft drawing for the open assembly without delaying the part. */
     readonly withDraft: (
       input: CadThreadInput,
@@ -407,74 +413,113 @@ const make = Effect.gen(function* () {
     },
   );
 
-  /** The drawing is for the panel alone. Placement and Send still use the saved assembly. */
-  const drawDraft = Effect.fn("CadPlacedDrawing.drawDraft")(function* (
-    threadId: ThreadId,
-    baseModelId: string,
-    { result, preview }: CadLocalRebuild,
-  ) {
-    if (!result) return null;
-    const { draftRevision, partly } = result;
-    const ready =
-      preview?._tag === "ready" && preview.draftRevision === draftRevision ? preview : null;
-    const modelId = ready?.modelId ?? partly?.modelId ?? result.modelId;
-    if (!modelId) return null;
+  const editedTab = (draft: CadDraft) =>
+    draft.workingFilesProblem === null &&
+    (draft.operations.length || draft.variableChanges.length || draft.partLooks?.length)
+      ? draft.manifest?.source
+      : undefined;
+
+  const stillCurrent = Effect.fnUntraced(function* (threadId: ThreadId, drawn: CadDraftDrawing) {
     const draft = yield* mirror.readDraft({ threadId });
-    if (
-      !draft.manifest ||
-      draft.revision !== draftRevision ||
-      draft.workingFilesProblem !== null ||
-      !(draft.operations.length || draft.variableChanges.length || draft.partLooks?.length)
-    )
-      return null;
-    const tab = draft.manifest.source;
-    const header = (id: string) =>
-      readModelHeader(cadModelPath(path, stateDir, id)).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-      );
-    const partIds = new Map<string, string>();
-    if (ready) {
-      for (const { partId } of (yield* header(modelId)).parts) partIds.set(partId, partId);
-    } else if (partly) {
-      for (const { partId, syncedPartId } of partly.made)
-        if (syncedPartId) partIds.set(syncedPartId, partId);
-    } else {
-      if (!sameOutlines(draft.baseFeatures, draft.workingFeatures)) return null;
-      const synced = yield* models.read({ threadId, source: { _tag: "synced", base: tab } });
-      const bodies = draftBodies(
-        yield* header(modelId),
-        draft.workingFeatures.map((f) => f.featureId),
-        draft.historySince,
-      );
-      const original = draftBodies(
-        yield* header(synced.modelId),
-        draft.baseFeatures.map((f) => f.featureId),
-        draft.historySince,
-      );
-      for (const { part, partId } of original) {
-        if (!part) continue;
-        const matches = bodies.filter((b) => b.part?.madeBy === part.madeBy);
-        // Even with the same count, two bodies can have traded places.
-        if (
-          matches.length !== 1 ||
-          original.filter((b) => b.part?.madeBy === part.madeBy).length !== 1
-        )
-          continue;
-        const [next] = matches;
-        if (next) partIds.set(partId, next.partId);
+    return draft.revision === drawn.draftRevision && editedTab(draft) ? drawn : null;
+  });
+
+  /** This drawing never replaces the synced assembly. */
+  const drawDraft = Effect.fn("CadPlacedDrawing.drawDraft")(
+    function* (threadId: ThreadId, baseModelId: string, { result, preview }: CadLocalRebuild) {
+      if (!result) return null;
+      const { draftRevision, partly } = result;
+      const ready =
+        preview?._tag === "ready" && preview.draftRevision === draftRevision ? preview : null;
+      const modelId = ready?.modelId ?? partly?.modelId ?? result.modelId;
+      const draft = yield* mirror.readDraft({ threadId });
+      const tab = editedTab(draft);
+      if (!tab || draft.revision !== draftRevision) return null;
+      const input = { threadId, baseModelId, tab, draftRevision };
+      // The panel can finish an exact drawing while a local lookup is rebuilding the same edit.
+      const current = yield* assemblies.readDraftDrawing(input);
+      if (
+        current &&
+        ((!ready && current.exact) ||
+          (current.partModelId === modelId && current.exact === !!ready))
+      )
+        return yield* stillCurrent(threadId, current);
+      if (!modelId) return null;
+      const header = (id: string) =>
+        readModelHeader(cadModelPath(path, stateDir, id)).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.catch(storageFailed),
+        );
+      const partIds = new Map<string, string>();
+      if (ready) {
+        for (const { partId } of (yield* header(modelId)).parts) partIds.set(partId, partId);
+      } else if (partly) {
+        for (const { partId, syncedPartId } of partly.made)
+          if (syncedPartId) partIds.set(syncedPartId, partId);
+      } else {
+        if (!sameOutlines(draft.baseFeatures, draft.workingFeatures)) return null;
+        const synced = yield* models.read({ threadId, source: { _tag: "synced", base: tab } });
+        const bodies = draftBodies(
+          yield* header(modelId),
+          draft.workingFeatures.map((f) => f.featureId),
+          draft.historySince,
+        );
+        const original = draftBodies(
+          yield* header(synced.modelId),
+          draft.baseFeatures.map((f) => f.featureId),
+          draft.historySince,
+        );
+        for (const { part, partId } of original) {
+          if (!part) continue;
+          const matches = bodies.filter((b) => b.part?.madeBy === part.madeBy);
+          // Even with the same count, two bodies can have traded places.
+          if (
+            matches.length !== 1 ||
+            original.filter((b) => b.part?.madeBy === part.madeBy).length !== 1
+          )
+            continue;
+          const [next] = matches;
+          if (next) partIds.set(partId, next.partId);
+        }
       }
+      if (!partIds.size) return null;
+      const drawn = yield* assemblies.drawDraft({
+        ...input,
+        modelId,
+        partIds,
+        exact: ready !== null,
+      });
+      return drawn && (yield* stillCurrent(threadId, drawn));
+    },
+    (effect, threadId) => drawing.withLock(threadId, effect),
+  );
+
+  const latestDraft: CadPlacedDrawing["Service"]["latestDraft"] = Effect.fn(
+    "CadPlacedDrawing.latestDraft",
+  )(function* ({ threadId }) {
+    const status = Option.getOrNull(yield* assemblies.status({ threadId }).pipe(Stream.runHead));
+    if (!status?.robot || status.isLoading) return null;
+    const draft = yield* mirror.readDraft({ threadId }).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
+        () => Effect.succeed(null),
+      ),
+    );
+    if (!draft) return null;
+    const tab = editedTab(draft);
+    if (!tab) return null;
+    const baseModelId = status.robot.modelId;
+    const draftRevision = draft.revision;
+    const lookup = assemblies.readDraftDrawing({ threadId, baseModelId, tab, draftRevision });
+    const current = yield* lookup;
+    if (current) return yield* stillCurrent(threadId, current);
+    const result = yield* rebuilt(threadId);
+    if (!result) {
+      const late = yield* lookup;
+      return late && (yield* stillCurrent(threadId, late));
     }
-    if (!partIds.size) return null;
-    const drawn = yield* assemblies.drawDraft({
-      threadId,
-      tab,
-      baseModelId,
-      modelId,
-      partIds,
-      exact: ready !== null,
-    });
-    if (!drawn || (yield* mirror.readDraft({ threadId })).revision !== draftRevision) return null;
-    return { draftRevision, baseModelId, modelId: drawn, exact: ready !== null };
+    if (result.draftRevision !== draftRevision) return null;
+    return yield* drawDraft(threadId, baseModelId, { rebuilding: null, result });
   });
 
   const withDraft: CadPlacedDrawing["Service"]["withDraft"] = ({ threadId }, results) => {
@@ -568,6 +613,7 @@ const make = Effect.gen(function* () {
     whereabouts,
     mateTargets,
     draw,
+    latestDraft,
     withDraft,
     follow,
   });

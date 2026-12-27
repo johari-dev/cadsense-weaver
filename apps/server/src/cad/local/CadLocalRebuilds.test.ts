@@ -812,9 +812,16 @@ it.live("R1 R2 R6 lists the parts that the draft adds, with what to save for a n
       });
       const gusset = { ...where, name: "Gusset", color: [1, 2, 3] } as const;
       assert.deepEqual(yield* name(gusset), [{ label: "Gusset", ...where, look: gusset }]);
+      const sent = yield* world.mirror.readDraft({ threadId: empty });
       // One that has lost its part says nothing about the one that is there.
       const lost = { ...gusset, given: { count: 1, min: [9, 9, 9], max: [10, 10, 10] } } as const;
       assert.deepEqual(yield* name(lost), [part!]);
+      // A later edit can even remove the body while its earlier name is queued.
+      yield* world.edit(empty, [{ _tag: "delete-feature", featureId }]);
+      assert.isUndefined((yield* world.rebuild(empty)).ownParts);
+      const header = yield* world.rebuilds.headerForSend({ threadId: empty, draft: sent });
+      assert.lengthOf(header!.parts, 1);
+      assert.isUndefined((yield* world.rebuild(empty)).ownParts);
     }),
   ),
 );

@@ -218,6 +218,10 @@ const makeWorld = Effect.gen(function* () {
     /** The selected tab of the assembly, using the real draft revision. */
     inRobot: Layer.build(Layer.fresh(CadPlacedDrawing.layer)).pipe(
       Effect.map(Context.get(CadPlacedDrawing.CadPlacedDrawing)),
+      Effect.provideService(CadLocalRebuilds.CadLocalRebuilds, {
+        ...rebuilds,
+        rebuild: (input) => Effect.suspend(() => gate.rebuilt ?? rebuilds.rebuild(input)),
+      }),
       Effect.provideService(CadMirror.CadMirror, {
         ...mirror,
         readDraft: (input) =>
@@ -330,7 +334,8 @@ const has =
   ({ placed }: NonNullable<CadAssemblyStatus["robot"]>) =>
     placed.length === ids.length && ids.every((id) => placed.some((one) => one.placedId === id));
 
-// A local id is not a synced id. A late answer must not update another revision or the synced file.
+// A local id is not a synced id. A late rebuild must not displace an exact drawing or follow an
+// edit. A lookup without the panel must not need a subscription or make any Onshape calls.
 live("the assembly follows the partial and exact draft, never an old revision", (world) =>
   Effect.gen(function* () {
     const drawing = yield* world.inRobot;
@@ -363,8 +368,22 @@ live("the assembly follows the partial and exact draft, never an old revision", 
         Effect.map((one) => Option.getOrThrow(one).drawing!),
         Effect.timeout("5 seconds"),
       );
+    const started = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    world.gate.rebuilt = Deferred.succeed(started, undefined).pipe(
+      Effect.andThen(Deferred.await(resume)),
+      Effect.as(local.result),
+    );
+    const waiting = yield* Effect.forkScoped(drawing.latestDraft({ threadId }));
+    yield* Deferred.await(started);
     const first = yield* shown(local);
-    expect(first).toMatchObject({ draftRevision, baseModelId, exact: false });
+    expect(first).toMatchObject({
+      draftRevision,
+      baseModelId,
+      exact: false,
+      partModelId: modelId,
+      replacements: [{ id: "Own", partId: "OLD" }],
+    });
     expect(first.modelId).not.toBe(baseModelId);
     const exact = {
       ...local,
@@ -376,12 +395,28 @@ live("the assembly follows the partial and exact draft, never an old revision", 
         modelId: yield* world.saveSynced(BASE, "PART"),
       },
     } satisfies CadLocalRebuild;
-    expect(yield* shown(exact)).toMatchObject({ draftRevision, baseModelId, exact: true });
+    const ready = yield* shown(exact);
+    expect(ready).toMatchObject({
+      draftRevision,
+      baseModelId,
+      exact: true,
+      partModelId: exact.preview.modelId,
+      replacements: [{ id: "Own", partId: "PART" }],
+    });
+    yield* Deferred.succeed(resume, undefined);
+    expect(yield* Fiber.join(waiting)).toEqual(ready);
+    world.gate.rebuilt = Effect.die("A closed panel should still have its exact drawing");
+    expect(yield* drawing.latestDraft({ threadId })).toEqual(ready);
+    world.gate.rebuilt = Effect.succeed(local.result);
     yield* world.editAsUser(threadId, [thickness("15 mm")]);
     const old = yield* drawing
       .withDraft({ threadId }, Stream.make(exact))
       .pipe(Stream.take(1), Stream.runCollect);
     expect(old[0]?.drawing).toBeUndefined();
+    expect(yield* drawing.latestDraft({ threadId })).toBeNull();
+    const { revision } = yield* world.mirror.readDraft({ threadId });
+    world.gate.rebuilt = Effect.succeed({ ...local.result, draftRevision: revision });
+    expect(yield* drawing.latestDraft({ threadId })).toEqual({ ...first, draftRevision: revision });
     expect((yield* world.assemblies.readModel({ threadId })).modelId).toBe(baseModelId);
     expect(world.onshape.calls).toBe(calls);
   }),

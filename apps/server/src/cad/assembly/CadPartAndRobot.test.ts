@@ -557,6 +557,11 @@ scenario("C work that begins while the part is being read stays too", (world) =>
         : Effect.void;
     yield* together.syncRobot({ threadId });
     yield* Deferred.await(reached);
+    // An agent can read and edit this draft while Onshape still owes us the feature list.
+    const local = yield* TestClock.withLive(
+      together.partLag({ threadId }, "local").pipe(Effect.timeout("3 seconds")),
+    );
+    assert.strictEqual(local, "being-read");
     yield* world.edit(95);
     const edited = yield* world.draft;
     yield* Deferred.succeed(released, undefined);

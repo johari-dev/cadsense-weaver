@@ -41,18 +41,23 @@ const aboutPart = (lag: CadPartAndRobot.PartLag | null, older: string) =>
   // With work in it, the user has chosen to go on from it, and the agent goes on with them.
   lag === null ? null : { canEdit: lag === "has-work", words: `${older} ${WORDS[lag]}` };
 
-/**
- * Before an agent reads or edits the open part: brings it up to the robot it is on, and gives what to say when
- * it is older all the same. Null when it is not. `onRobot` is for a tool that places copies of it.
- */
-const lagOf = Effect.fnUntraced(function* (onRobot: boolean) {
+/** Local edits use the revision the agent saw, even while the assembly is catching up. */
+export const partLag = Effect.gen(function* () {
   const { thread } = yield* McpInvocationContext.McpInvocationContext;
   const together = yield* CadPartAndRobot.CadPartAndRobot;
-  const lag = yield* together.partLag({ threadId: thread.threadId });
-  return aboutPart(lag, onRobot ? ON_ROBOT : IN_PART);
+  const lag = yield* together.partLag({ threadId: thread.threadId }, "local");
+  if (lag === null) return null;
+  return {
+    words: `${IN_PART} Keep working in the local draft. Tell the user that its sizes may differ from the assembly.`,
+  };
 });
-export const partLag = lagOf(false);
-export const partLagOnRobot = lagOf(true);
+
+/** Placement still checks the part against the assembly. */
+export const partLagOnRobot = Effect.gen(function* () {
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  const together = yield* CadPartAndRobot.CadPartAndRobot;
+  return aboutPart(yield* together.partLag({ threadId: thread.threadId }), ON_ROBOT);
+});
 
 /** The same for an agent that reads the robot. While that is being read, nothing else can be drawn on it. */
 export const lagsOnRobot = Effect.gen(function* () {

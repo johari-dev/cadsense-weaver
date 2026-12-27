@@ -2169,11 +2169,16 @@ robotTest(
         threadId,
         baseModelId,
         tab,
+        draftRevision: 4,
         modelId: changed.shapes[0]!,
         partIds: new Map([["PART", "NEW"]]),
       };
       const calls = onshape.calls.length;
-      const draftModelId = (yield* assemblies.drawDraft(draft))!;
+      const { modelId: draftModelId, replacements } = (yield* assemblies.drawDraft(draft))!;
+      assert.deepEqual(replacements, [
+        { id: "Left", partId: "NEW" },
+        { id: "Right", partId: "NEW" },
+      ]);
       assert.isString(draftModelId);
       assert.notStrictEqual(draftModelId, baseModelId);
       const shown = yield* assemblies.readModel({ threadId, draftModelId });
@@ -2256,6 +2261,7 @@ robotTest(
         threadId,
         baseModelId: before.robot!.modelId,
         tab: { ...assembly.ref, elementId: OnshapeElementId.make(PLATE) },
+        draftRevision: 4,
         modelId: changed.shapes[0]!,
         partIds: new Map([["PART", "NEW"]]),
       });

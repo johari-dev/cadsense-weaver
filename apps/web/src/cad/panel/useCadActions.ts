@@ -35,7 +35,7 @@ const isAsAsked = (asked: CadBatch, now: CadBatch | null) =>
   now.state._tag === asked.state._tag &&
   now.checkedBranch === asked.checkedBranch &&
   now.branchWorkspaceId === asked.branchWorkspaceId;
-/** The draft must not change under a merge, whose state comes from the server only later. */
+/** Keep replacement and milestone restoration guarded until the server announces the merge. */
 export const useIsMerging = (threadRef: ScopedThreadRef) => {
   const key = scopedThreadKey(threadRef);
   return useAskedMerges((now) => now[key] !== undefined);
@@ -279,6 +279,10 @@ export function useCadActions(
     /** With the new parts on the robot as they were on screen, if any. */
     apply: (way: SendWay, revision: number, placing?: SeenPlacing) =>
       run("apply", apply(inputOf(way, revision, placing))),
+    queue: (batch: CadBatch, revision: number) => {
+      const { input } = inputOf("merge", revision);
+      return run("apply", apply({ environmentId, input: { ...input, queueAfter: batch.batchId } }));
+    },
     /** A check stays a check. Continuing a send cannot approve a different batch. */
     resume: ({ batchId, agreed, plan }: CadBatch) => {
       const { input } = inputOf("check", plan.draftRevision, plan.placed);

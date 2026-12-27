@@ -16,7 +16,10 @@ import { variableChangesOn } from "./variableChanges.ts";
 /** From the saved send, only once the merge was found in main. */
 export type Sent = Pick<CadBatch, "plan" | "featureIds"> &
   Pick<CadManifest, "accountId" | "apiVersion"> &
-  Pick<CadDraft, "workingFeatures" | "historySince">;
+  Pick<CadDraft, "workingFeatures" | "historySince"> & {
+    /** The cutoff for a second click, in the freshly numbered undo history. */
+    readonly onRebased?: (revisionAt: (before: number) => number) => void;
+  };
 
 /** Compare with the click, so returning to a pre-send value counts as a new edit too. */
 export const afterSend = (

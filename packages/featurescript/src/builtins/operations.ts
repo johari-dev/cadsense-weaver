@@ -1,3 +1,4 @@
+import { matrixOf } from "../geometry/Reuse.ts";
 import {
   copyOf,
   addBodies,
@@ -1422,6 +1423,11 @@ export const OPERATION_BUILTINS = {
     if (edges.length === 0) return call.fail("Nothing to fillet.");
     rejectUnpropagated(call, oc, model, definition, edges);
     for (const [body, bodyEdges] of solidsOf(call, model, edges)) {
+      const step = model.rebuilding?.start(model.geometry, idOf(id), bodyEdges, { fillet: radius });
+      if (step?.kept) {
+        model.geometry = step.kept;
+        continue;
+      }
       const result = blended(
         call,
         oc,
@@ -1447,6 +1453,7 @@ export const OPERATION_BUILTINS = {
         },
       );
       modifyBody(oc, model, body, result.shape, result.history, id);
+      step?.save(model.geometry);
     }
     return undefined;
   },
@@ -1615,6 +1622,17 @@ export const OPERATION_BUILTINS = {
         id,
         untag(definition.getField("copyPropertiesAndAttributes")) !== false,
       );
+    const step = rest.length
+      ? undefined
+      : model.rebuilding?.start(model.geometry, idOf(id), entities, {
+          pattern: names,
+          transforms: placed.map(({ trsf }) => matrixOf(trsf)),
+          copy: untag(definition.getField("copyPropertiesAndAttributes")) !== false,
+        });
+    if (step?.kept) {
+      model.geometry = step.kept;
+      return undefined;
+    }
     const copies = placed.flatMap(({ trsf, name }) => {
       return entities.map((body) => {
         const moved = new oc.BRepBuilderAPI_Transform(body.shape, trsf, true, false);
@@ -1644,6 +1662,7 @@ export const OPERATION_BUILTINS = {
       });
     });
     model.geometry = addBodies(oc, model.geometry, copies).state;
+    step?.save(model.geometry);
     return undefined;
   },
 

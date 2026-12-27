@@ -29,6 +29,7 @@ import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useWriteInChat } from "../edit/useAskInChat";
 import { cn } from "../../lib/utils";
+import { tickLiveDuration } from "../../lib/tickTextContent";
 import { textDirection } from "../../textDirection";
 import { valueChanges } from "../edit/sharedSizes";
 import { NO_MODEL, type RebuiltModel, useBatchChecks } from "../edit/useBatchChecks";
@@ -1839,8 +1840,63 @@ function usePlanSummary() {
   };
 }
 
-/** A send that goes on by itself, in one line, and the way out for as long as main is untouched. */
-function GoingOn({ batch, draft, actions, notices }: BatchCardProps) {
+/** A second click consents to just the draft on screen. */
+function NextSend({
+  batch,
+  draft,
+  actions,
+  openEdits,
+  leavesCopies,
+  unreadableEdits,
+}: BatchCardProps) {
+  const gt = useGT();
+  if (batch.queuedRevision !== undefined)
+    return (
+      <>
+        <p role="status">
+          <T>Next send queued</T>
+        </p>
+        {draft && draft.revision > batch.queuedRevision && isCopyBehind(batch, draft) ? (
+          <p>
+            <T>Newer edits stay in the draft.</T>
+          </p>
+        ) : null}
+      </>
+    );
+  if (
+    !batch.agreed ||
+    (!isUnderWay(batch) && !batch.canQueue) ||
+    !draft ||
+    draft.documentHistory ||
+    !isCopyBehind(batch, draft) ||
+    draft.revision <= batch.plan.draftRevision
+  )
+    return null;
+  return (
+    <>
+      <NewerChanges batch={batch} draft={draft} />
+      <Button
+        size="xs"
+        className="self-start"
+        disabled={!!leavesCopies || unreadableEdits || actions.pending !== null}
+        onClick={async (event) => {
+          const revision = openEdits
+            ? await openEdits.settle(draft.revision, event.currentTarget.ownerDocument)
+            : draft.revision;
+          if (revision !== null) void actions.queue(batch, revision);
+        }}
+      >
+        {gt`Send to Onshape and merge`}
+      </Button>
+      {openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
+    </>
+  );
+}
+
+/** The current step, elapsed time and a way out until the merge starts. */
+function GoingOn(props: BatchCardProps) {
+  const messages = useMessages();
+  const { batch, actions, notices } = props;
   const gt = useGT();
   const { state } = batch;
   const isStopping = actions.pending === "stop";
@@ -1863,7 +1919,11 @@ function GoingOn({ batch, draft, actions, notices }: BatchCardProps) {
     >
       <div className="flex min-h-7 items-center gap-2">
         <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info" />
-        <p className="min-w-0 flex-1 font-medium tabular-nums">{where}</p>
+        <p className="min-w-0 flex-1 font-medium">{where}</p>
+        <time
+          className="shrink-0 tabular-nums text-muted-foreground"
+          ref={tickLiveDuration(Date.parse(batch.createdAt), messages)}
+        />
         {["merging", "merged-unverified"].includes(state._tag) ? null : (
           <Button
             size="xs"
@@ -1876,7 +1936,7 @@ function GoingOn({ batch, draft, actions, notices }: BatchCardProps) {
         )}
       </div>
       <div className="flex flex-col gap-1.5 pr-2 text-muted-foreground empty:hidden">
-        <NewerChanges batch={batch} draft={draft} />
+        <NextSend {...props} />
         {/* Known since the merge, and nothing that the check could still change. */}
         <MixedMerge batch={batch} />
         {notices}
@@ -1959,8 +2019,11 @@ function InMain(props: BatchCardProps) {
           <HowHeld {...batch.plan.placed} />
         </p>
       )}
-      {/* Without newer work, Weaver syncs by itself. */}
-      {hasNewerChanges(batch, draft) ? <LeftToDo batch={batch} draft={draft} /> : null}
+      {batch.canQueue || batch.queuedRevision !== undefined ? (
+        <NextSend {...props} />
+      ) : hasNewerChanges(batch, draft) ? (
+        <LeftToDo batch={batch} draft={draft} />
+      ) : null}
       {notices}
     </Card>
   );
