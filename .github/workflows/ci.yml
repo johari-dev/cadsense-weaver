@@ -402,7 +402,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.test_server != 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # A slow runner reached 10 minutes with all its tests passing, before it could finish the job.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
