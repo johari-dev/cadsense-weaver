@@ -522,6 +522,14 @@ const make = Effect.gen(function* () {
           (current.partModelId === modelId && current.exact === !!ready))
       )
         return yield* stillCurrent(threadId, current);
+      // Replacing just the posts of a frame can leave its rails floating in midair.
+      // Keep incomplete solids in the Part Studio, out of the robot and its picks.
+      if (
+        !ready &&
+        result?.stop &&
+        (!partly || partly.doubtful.length || partly.leftOut.length || partly.missesParts)
+      )
+        return null;
       if (!modelId) return null;
       const header = (id: string) =>
         readModelHeader(cadModelPath(path, stateDir, id)).pipe(

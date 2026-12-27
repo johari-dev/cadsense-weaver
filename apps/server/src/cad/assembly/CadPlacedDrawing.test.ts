@@ -383,6 +383,20 @@ live("the assembly follows the partial and exact draft, never an old revision", 
         Effect.map((one) => Option.getOrThrow(one).drawing!),
         Effect.timeout("5 seconds"),
       );
+    // One solid may already fit while another still has the old size. Neither the
+    // picture nor the targets may use that mixture, even before the panel opens.
+    for (const partial of [
+      { doubtful: [{ partId: "other", name: "Arm" }] },
+      { missesParts: true as const },
+      { leftOut: [{ featureId: bracket[0]!.featureId, name: "Arm", change: "edited" as const }] },
+    ]) {
+      world.gate.rebuilt = Effect.succeed({
+        ...local.result,
+        partly: { ...local.result.partly, ...partial },
+      });
+      expect(yield* drawing.latestDraft({ threadId })).toBeNull();
+      expect(yield* targets).toBeNull();
+    }
     const started = yield* Deferred.make<void>();
     const resume = yield* Deferred.make<void>();
     world.gate.rebuilt = Deferred.succeed(started, undefined).pipe(
