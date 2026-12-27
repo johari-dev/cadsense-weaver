@@ -143,7 +143,7 @@ interface Rebuilding {
   readonly modelPath: string;
   readonly state: SubscriptionRef.SubscriptionRef<CadLocalRebuild>;
   base: Base | null;
-  edited: CadPartStudioRef | null;
+  selection: { source: CadPartStudioRef; clean: boolean; justSynced: boolean } | null;
   warming: Fiber.Fiber<void> | null;
   /** The last rebuild, which may be done. */
   running: {
@@ -306,7 +306,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       modelPath: path.join(folder, `${threads.size}.cadm`),
       state,
       base: null,
-      edited: null,
+      selection: null,
       warming: null,
       running: null,
     };
@@ -338,7 +338,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (last.type === "built") {
       base.comparison = last.comparison;
       base.stop = last.stop;
-      return;
+      return last;
     }
     base.isInVain = last.featureId === base.endedAt;
     const { featureId, reason } = last;
@@ -355,7 +355,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         // Nothing is built from no features, here as in Onshape. A part started here begins like this.
         base.comparison = { result: onshape?.path === null ? "same" : "not-compared" };
       }
-      if (base.comparison === null && !base.isInVain) yield* compareBase(threadId, modelPath, base);
+      if (base.comparison === null && !base.isInVain)
+        return yield* compareBase(threadId, modelPath, base);
     },
     (effect, _threadId, _modelPath, base) => judging.withLock(base, effect),
   );
@@ -423,7 +424,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (typeof onshape?.path !== "string" || base.endedInParts > 1) return null;
     // Keep the last version per Part Studio outside the temporary model folder.
     const part = NodeCrypto.createHash("sha256")
-      .update(encodeParts([source?.documentId, source?.elementId]))
+      .update(encodeParts([source?.documentId, source?.workspaceId, source?.elementId]))
       .digest("hex");
     return {
       ...request,
@@ -474,7 +475,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     prepareFor?: Rebuilding,
   ) {
     const { onshape, features: baseFeatures } = base.request;
-    yield* judgeBase(threadId, modelPath, base);
+    const original = yield* judgeBase(threadId, modelPath, base);
     // As Onshape had them at the last sync. Only their look would be missing, so nothing fails for it.
     const lastLooks =
       typeof onshape?.path === "string"
@@ -495,7 +496,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         : [];
     const looks = [...(lastLooks ?? []), ...(draft.partLooks ?? [])];
     const wanted = { ...toBuild(threadId, modelPath, base.request, draft), looks };
-    const built = yield* build(wanted);
+    // For a clean draft with no trusted shape, the original already gives every status.
+    // A complete shape still goes through build to apply the synced names and colors.
+    const built =
+      prepareFor && original && original.comparison.result !== "same"
+        ? original
+        : yield* build(wanted);
 
     if (isBuiltAsInBase(draft, built, base.endedAt)) {
       base.endedAt = undefined;
@@ -511,7 +517,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         : null;
     // A clean panel already has the synced shape. The original can be prepared independently
     // of the published result, even if the user starts editing while the worker is busy.
-    if (partial && prepareFor)
+    if (partial && prepareFor && !prepareFor.selection?.justSynced)
       prepareFor.warming = yield* Effect.forkIn(builder.prepare(partial), scope);
     const inParts = partial && !prepareFor ? yield* buildInParts(partial, base) : null;
     /** Whether what was built is saved, to be looked at. */
@@ -696,12 +702,21 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       draft.variableChanges.length === 0 &&
       !draft.partLooks?.length &&
       sameJson(draft.baseFeatures, draft.workingFeatures);
-    if (
-      !clean ||
-      entry.edited?.elementId !== selected?.elementId ||
-      entry.edited?.documentId !== selected?.documentId
-    )
-      entry.edited = !clean ? (selected ?? null) : null;
+    const previous = entry.selection;
+    // A sync can publish the version, model and sketch text separately. Skip speculative
+    // work for that clean version following an edit, until a new selection or another sync.
+    const justSynced = !!(
+      clean &&
+      selected &&
+      previous &&
+      previous.source.documentId === selected.documentId &&
+      previous.source.workspaceId === selected.workspaceId &&
+      previous.source.elementId === selected.elementId &&
+      (previous.source.microversionId === selected.microversionId
+        ? previous.justSynced
+        : !previous.clean)
+    );
+    entry.selection = selected ? { source: selected, clean, justSynced } : null;
     if (!isSameBase && entry.warming) {
       yield* Fiber.interrupt(entry.warming);
       entry.warming = null;
@@ -718,19 +733,6 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (result?.draftRevision === revision) return;
 
     entry.base = base;
-    // After Send, sync can publish the new version, its model and its sketch text separately.
-    // None needs a second build of the edit. A later edit or explicit request still builds.
-    if (
-      watching &&
-      clean &&
-      selected &&
-      entry.edited &&
-      selected.microversionId !== entry.edited.microversionId
-    ) {
-      entry.running = null;
-      yield* SubscriptionRef.set(entry.state, EMPTY);
-      return;
-    }
     yield* SubscriptionRef.set(entry.state, {
       rebuilding: revision,
       result,
@@ -776,7 +778,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
 
   /** Starts on the draft as it is now, and says which one that is. */
   const start = Effect.fn("CadLocalRebuilds.start")(
-    function* (threadId: ThreadId, watching = false) {
+    function* (threadId: ThreadId, watching: boolean) {
       const entry = yield* entryOf(threadId);
       const draft = yield* mirror.readDraft({ threadId });
       yield* take(threadId, entry, draft, watching);
@@ -805,7 +807,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
 
   const rebuild: CadLocalRebuilds["Service"]["rebuild"] = Effect.fn("CadLocalRebuilds.rebuild")(
     function* ({ threadId }) {
-      const revision = yield* start(threadId);
+      const revision = yield* start(threadId, false);
       const { state } = yield* entryOf(threadId);
       const done = yield* SubscriptionRef.changes(state).pipe(
         Stream.filter(

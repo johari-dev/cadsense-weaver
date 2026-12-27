@@ -129,60 +129,57 @@ it.live("builds the recorded bracket into a model file, and only what changed af
 
 // A warm-up must not draw a draft, a new worker must skip the original but build the edit,
 // and stale or damaged comparisons must never stand in for the matching original.
-it.live(
-  "uses the prepared original after the worker exits, only for the same inputs",
-  () =>
-    run(
-      Effect.gen(function* () {
-        const { builder, build, modelPath, fs } = yield* setUp({ replaceAtBytes: 0 });
-        yield* build("base", bracket.features);
-        const cache = { path: modelPath + ".original", engineId: "one" };
-        const original = {
-          features: bracket.features,
-          variables: [],
-          mayFail: [],
-          sketchText: null,
-          onshapePath: modelPath,
-        };
-        const request = {
-          ...original,
-          draft: "part",
-          looks: [],
-          onshape: null,
-          original,
-          cache,
-          modelPath: modelPath + ".draft",
-          features: bracket.features.slice(0, -1),
-          variables: [{ name: "added", value: "0.01 meter" }],
-        };
-        const warm = yield* builder.build({ ...request, prepareOnly: true });
-        if (warm.type !== "built") return assert.fail(warm.reason);
-        assert.isNull(warm.modelId);
-        assert.isFalse(yield* fs.exists(request.modelPath));
-        const kept = yield* fs.readFile(cache.path);
-        const preview = yield* builder.build(request);
-        if (preview.type !== "built") return assert.fail(preview.reason);
-        assert.isTrue(preview.usedOriginal);
-        assert.isNotNull(preview.modelId);
-        assert.lengthOf(preview.partly!.features, request.features.length);
-        yield* fs.writeFile(cache.path, kept.subarray(0, kept.length - 1));
-        const cold = yield* builder.build(request);
-        if (cold.type !== "built") return assert.fail(cold.reason);
-        assert.isFalse(cold.usedOriginal);
-        assert.deepEqual(cold.partly, preview.partly);
-        assert.strictEqual(cold.modelId, preview.modelId);
-        for (const changed of [
-          { cache: { ...cache, engineId: "two" } },
-          { original: { ...original, variables: request.variables } },
-          { original: { ...original, onshapePath: request.modelPath } },
-        ]) {
-          yield* fs.writeFile(cache.path, kept);
-          const fresh = yield* builder.build({ ...request, ...changed, prepareOnly: true });
-          assert.isTrue(fresh.type === "built" && !fresh.usedOriginal);
-        }
-      }),
-    ),
-  60_000,
+it.live("uses the prepared original after the worker exits, only for the same inputs", () =>
+  run(
+    Effect.gen(function* () {
+      const { builder, build, modelPath, fs } = yield* setUp({ replaceAtBytes: 0 });
+      yield* build("base", bracket.features);
+      const cache = { path: modelPath + ".original", engineId: "one" };
+      const original = {
+        features: bracket.features,
+        variables: [],
+        mayFail: [],
+        sketchText: null,
+        onshapePath: modelPath,
+      };
+      const request = {
+        ...original,
+        draft: "part",
+        looks: [],
+        onshape: null,
+        original,
+        cache,
+        modelPath: modelPath + ".draft",
+        features: bracket.features.slice(0, -1),
+        variables: [{ name: "added", value: "0.01 meter" }],
+      };
+      const warm = yield* builder.build({ ...request, prepareOnly: true });
+      if (warm.type !== "built") return assert.fail(warm.reason);
+      assert.isNull(warm.modelId);
+      assert.isFalse(yield* fs.exists(request.modelPath));
+      const kept = yield* fs.readFile(cache.path);
+      const preview = yield* builder.build(request);
+      if (preview.type !== "built") return assert.fail(preview.reason);
+      assert.isTrue(preview.usedOriginal);
+      assert.isNotNull(preview.modelId);
+      assert.lengthOf(preview.partly!.features, request.features.length);
+      yield* fs.writeFile(cache.path, kept.subarray(0, kept.length - 1));
+      const cold = yield* builder.build(request);
+      if (cold.type !== "built") return assert.fail(cold.reason);
+      assert.isFalse(cold.usedOriginal);
+      assert.deepEqual(cold.partly, preview.partly);
+      assert.strictEqual(cold.modelId, preview.modelId);
+      for (const changed of [
+        { cache: { ...cache, engineId: "two" } },
+        { original: { ...original, variables: request.variables } },
+        { original: { ...original, onshapePath: request.modelPath } },
+      ]) {
+        yield* fs.writeFile(cache.path, kept);
+        const fresh = yield* builder.build({ ...request, ...changed, prepareOnly: true });
+        assert.isTrue(fresh.type === "built" && !fresh.usedOriginal);
+      }
+    }),
+  ),
 );
 
 it.live("P1 S2 U1 names the feature that never ends, and builds the next draft", () =>

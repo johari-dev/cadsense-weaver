@@ -96,6 +96,19 @@ const compared = (then: readonly FeatureJson[], now: readonly FeatureJson[]) => 
 const nothing = { features: [], gone: [], made: [] };
 
 describe("what a change made different", () => {
+  it("keeps the two studios' different first picks apart across a restart", () => {
+    const run = (id: string) => {
+      const features = [...sizes("10 mm"), ...rods, custom("X", written("part", bodyOf(id)))];
+      return {
+        list: { features },
+        rebuild: runtime.partStudio().rebuild({ features }, { leaveOut: true }),
+      };
+    };
+    const before = run("Rod_1");
+    const after = run("Rod_2");
+    expect(changesBetween(before, after).on.get("X")).toEqual(new Set(["Rod_1", "Rod_2"]));
+  });
+
   it("requires a new comparison if a formerly unknown pick now names a feature", () => {
     const run = (features: readonly FeatureJson[]) => ({
       list: { features },
