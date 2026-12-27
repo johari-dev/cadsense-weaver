@@ -62,7 +62,6 @@ export class CadLocalRebuilds extends Context.Service<
       input: CadMirror.PickInputs &
         CadThreadInput & {
           readonly modelId: string;
-          readonly isPicked: () => boolean;
         },
     ) => Effect.Effect<void>;
     /**
@@ -439,16 +438,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const preparePart: CadLocalRebuilds["Service"]["preparePart"] = Effect.fn(
     "CadLocalRebuilds.preparePart",
   )(
-    function* ({
-      threadId,
-      source,
-      features,
-      featureStatuses,
-      variableTables,
-      text,
-      modelId,
-      isPicked,
-    }) {
+    function* ({ threadId, source, features, featureStatuses, variableTables, text, modelId }) {
       if (!features.length) return;
       let sketchText: BuildRequest["sketchText"] = null;
       if (text !== null) {
@@ -464,21 +454,18 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         sketchText,
         onshapePath: cadModelPath(path, stateDir, modelId),
       };
-      yield* builder.prepare(
-        {
-          draft: threadId,
-          original,
-          cache: yield* cacheFor(source),
-          features: [],
-          variables: [],
-          looks: [],
-          mayFail: [],
-          sketchText: null,
-          onshape: null,
-          modelPath: "",
-        },
-        isPicked,
-      );
+      yield* builder.prepareAssembly({
+        draft: threadId,
+        original,
+        cache: yield* cacheFor(source),
+        features: [],
+        variables: [],
+        looks: [],
+        mayFail: [],
+        sketchText: null,
+        onshape: null,
+        modelPath: "",
+      });
     },
     Effect.scoped,
     Effect.ignore({ log: true }),

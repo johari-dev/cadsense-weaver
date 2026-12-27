@@ -137,10 +137,11 @@ export interface PickInputs {
 export class CadMirror extends Context.Service<
   CadMirror,
   {
-    /** Starts the variable reads together and returns a reader for each tab in turn. */
-    readonly preparePicks: (
-      sources: ReadonlyArray<CadPartStudioRef>,
-    ) => Effect.Effect<(source: CadPartStudioRef) => Effect.Effect<PickInputs, CadError>, CadError>;
+    /** A reader bound to the opening account. Null when there is no allowance to spare. */
+    readonly preparePicks: () => Effect.Effect<
+      (source: CadPartStudioRef) => Effect.Effect<PickInputs | null, CadError>,
+      CadError
+    >;
     /** Answers with the revision of the new copy. */
     readonly importPartStudio: (
       input: CadImportInput,
@@ -670,18 +671,16 @@ const make = Effect.gen(function* () {
         Exit.isSuccess(exit) && exit.value !== null ? Duration.infinity : Duration.zero,
     },
   );
-  const preparePicks = Effect.fn("CadMirror.preparePicks")(function* (
-    sources: ReadonlyArray<CadPartStudioRef>,
-  ) {
+  const preparePicks = Effect.fn("CadMirror.preparePicks")(function* () {
     const accountId = yield* signedInAccount;
-    yield* Effect.forEach(
-      sources,
-      (source) => Cache.get(ahead, new Pick({ ...source, accountId })).pipe(Effect.ignore),
-      { concurrency: 3, discard: true },
-    ).pipe(Effect.forkIn(scope));
     return Effect.fnUntraced(function* (source: CadPartStudioRef) {
+      if (bridge.canReadAhead?.() === false) return null;
       const key = new Pick({ ...source, accountId });
-      const { features, featureStatuses } = yield* Cache.get(listsAhead, key);
+      const [{ features, featureStatuses }, variableTables] = yield* Effect.all(
+        [Cache.get(listsAhead, key), Cache.get(ahead, key)],
+        { concurrency: 2 },
+      );
+      if (bridge.canReadAhead?.() === false) return null;
       const text =
         wordlessReferences(features).size === 0
           ? null
@@ -689,7 +688,6 @@ const make = Effect.gen(function* () {
               Effect.timeout(TEXT_TIMEOUT),
               Effect.orElseSucceed(() => null),
             );
-      const variableTables = yield* Cache.get(ahead, key);
       return { source, features, featureStatuses, variableTables, text };
     });
   });

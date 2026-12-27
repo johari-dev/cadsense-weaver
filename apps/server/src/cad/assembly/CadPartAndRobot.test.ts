@@ -15,6 +15,7 @@ import {
   OnshapeUnavailableError,
   OnshapeUserId,
   ThreadId,
+  RunId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -31,6 +32,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as TurnNotes from "../../orchestration-v2/TurnNotes.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
@@ -88,6 +90,7 @@ const makeOnshape = () => {
     tabsAt: new Map<string, Record<string, string>>(),
     saysVersions: true,
     calls: [] as Array<OnshapeCall>,
+    remaining: "99",
     before: (_path: string): Effect.Effect<void> => Effect.void,
     /** Once Onshape has looked, and before its answer is here. */
     after: (_path: string): Effect.Effect<void> => Effect.void,
@@ -189,14 +192,14 @@ const makeOnshape = () => {
         if (error) return yield* error;
         const found = answer(path);
         yield* onshape.after(path);
-        const headers = { "x-api-version": "v17" };
+        const headers = { "x-api-version": "v17", "x-rate-limit-remaining": onshape.remaining };
         return found === null
           ? { status: 400, headers, body: {} }
           : { status: 200, headers, ...found };
       }),
     session: Stream.make({ _tag: "signed-in", accountId, name: "Someone" } as never),
   });
-  return { onshape, bridge };
+  return { onshape, bridge: OnshapeBridge.withReadBudget(bridge) };
 };
 
 const decodeFeature = Schema.decodeUnknownSync(OnshapeFeature);
@@ -247,6 +250,7 @@ const makeWorld = Effect.gen(function* () {
           ),
         ),
       ),
+      Layer.provideMerge(TurnNotes.layer),
       Layer.provideMerge(CadAssemblies.layer),
       Layer.provide(CadLocalRebuilds.layer),
       Layer.provideMerge(
@@ -283,6 +287,10 @@ const makeWorld = Effect.gen(function* () {
   return {
     onshape,
     hooks,
+    message: Context.get(context, TurnNotes.TurnNotes).of({
+      threadId,
+      runId: RunId.make("message"),
+    }),
     mirror,
     assemblies,
     together,
@@ -1387,7 +1395,9 @@ scenario(
       yield* Deferred.await(first);
       assert.isNull(yield* world.status);
       assert.deepEqual(started, [PLATE]);
+      assert.isFalse(world.onshape.calls.some(({ path }) => path.endsWith(`/e/${ARM}/features`)));
       yield* Deferred.succeed(next, undefined);
+      yield* world.message;
       yield* Deferred.await(both);
       assert.deepEqual(started, [PLATE, ARM]);
       yield* pick(world, PLATE, null);
@@ -1396,6 +1406,38 @@ scenario(
         world.askedOf(PLATE).filter((read) => read === "features"),
         1,
       );
+    }),
+);
+
+// Low allowance on any read must stop guesses for later openings too, without
+// blocking the real pick. An unchanged reopening must spend no second feature read.
+scenario(
+  "reopening reuses the largest tab and a low allowance stops speculation for the session",
+  (world) =>
+    Effect.gen(function* () {
+      const first = yield* Deferred.make<void>();
+      const second = yield* Deferred.make<void>();
+      world.hooks.prepare = () => Effect.asVoid(Deferred.succeed(first, undefined));
+      yield* world.openRobot;
+      yield* Deferred.await(first);
+      world.hooks.prepare = () => Effect.asVoid(Deferred.succeed(second, undefined));
+      yield* world.openRobot;
+      yield* Deferred.await(second);
+      assert.lengthOf(
+        world.askedOf(PLATE).filter((read) => read === "features"),
+        1,
+      );
+      world.onshape.remaining = "2";
+      world.onshape.save(PLATE, ROBOT);
+      yield* world.openRobot;
+      world.onshape.remaining = "99";
+      yield* world.message;
+      yield* world.openRobot;
+      yield* world.message;
+      assert.notInclude(world.askedOf(PLATE), "features");
+      yield* pick(world, PLATE, null);
+      assert.deepEqual(yield* world.heel, OLD);
+      assert.include(world.askedOf(PLATE), "features");
     }),
 );
 
@@ -1439,6 +1481,7 @@ scenario("a failed early feature read leaves the pick free to try again", (world
         : null;
     world.hooks.prepare = () => Effect.asVoid(Deferred.succeed(failed, undefined));
     yield* world.openRobot;
+    yield* world.message;
     yield* Deferred.await(failed);
     world.onshape.fails = () => null;
     yield* pick(world, PLATE, null);

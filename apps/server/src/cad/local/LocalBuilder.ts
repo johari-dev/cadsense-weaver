@@ -229,29 +229,56 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     Effect.onInterrupt(() => stop),
   );
 
-  // Speculative work takes only an idle worker. An edit of this part needs that same
-  // comparison, so let it finish. Other drafts should never have to wait for it.
-  let warming: { draft: string; isPicked: () => boolean; cancel: Deferred.Deferred<void> } | null =
+  // Only a partial preview can use a pending assembly comparison. Strict checks
+  // run in another studio and must be able to interrupt it, even in the same chat.
+  type Request = Omit<BuildRequest, "id">;
+  let warming: { neededBy: (next: Request) => boolean; cancel: Deferred.Deferred<void> } | null =
     null;
-  const prepare = Effect.fn("LocalBuilder.prepare")(
-    function* (request: Omit<BuildRequest, "id">, isPicked: () => boolean = () => true) {
+  let foreground = 0;
+  const warm = Effect.fnUntraced(
+    function* (request: Request, assembly: boolean) {
       const cancel = yield* Deferred.make<void>();
-      warming = { draft: request.draft, cancel, isPicked };
-      yield* Effect.raceFirst(execute({ ...request, prepareOnly: true }), Deferred.await(cancel));
+      if (foreground) return false;
+      warming = {
+        cancel,
+        neededBy: (next) =>
+          request.draft === next.draft &&
+          (!assembly || (next.original !== undefined && next.cache?.path === request.cache?.path)),
+      };
+      return yield* Effect.raceFirst(
+        execute({ ...request, prepareOnly: true }).pipe(Effect.as(true)),
+        Deferred.await(cancel).pipe(Effect.as(false)),
+      );
     },
     Effect.ensuring(
       Effect.sync(() => {
         warming = null;
       }),
     ),
-    oneAtATime.withPermitsIfAvailable(1),
-    Effect.asVoid,
   );
-  const build = Effect.fn("LocalBuilder.build")(function* (request: Omit<BuildRequest, "id">) {
-    if (warming && (warming.draft !== request.draft || !warming.isPicked()))
-      yield* Deferred.succeed(warming.cancel, undefined);
-    return yield* oneAtATime.withPermit(execute(request));
+
+  const prepare = (request: Request) =>
+    oneAtATime.withPermitsIfAvailable(1)(warm(request, false)).pipe(Effect.asVoid);
+
+  // Rejoin behind queued foreground builds after losing the worker. The caller
+  // interrupts this wait too when a different tab or assembly takes priority.
+  const prepareAssembly = Effect.fn("LocalBuilder.prepareAssembly")(function* (request: Request) {
+    while (!(yield* oneAtATime.withPermit(warm(request, true)))) yield* Effect.yieldNow;
   });
 
-  return { build, prepare, state: SubscriptionRef.changes(state) };
+  const build = Effect.fn("LocalBuilder.build")(function* (request: Request) {
+    foreground++;
+    return yield* Effect.gen(function* () {
+      if (warming && !warming.neededBy(request)) yield* Deferred.succeed(warming.cancel, undefined);
+      return yield* oneAtATime.withPermit(execute(request));
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          foreground--;
+        }),
+      ),
+    );
+  });
+
+  return { build, prepare, prepareAssembly, state: SubscriptionRef.changes(state) };
 });

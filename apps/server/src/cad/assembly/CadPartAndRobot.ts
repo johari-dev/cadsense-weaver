@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
+import * as TurnNotes from "../../orchestration-v2/TurnNotes.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import { parseTabUrl, type PartStudio } from "../mirror/PartStudioReads.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
@@ -336,7 +337,13 @@ const make = Effect.gen(function* () {
         return Effect.fail(now.stoppedBy ?? new CadRequestError({ reason: "no-model" }));
       }),
     );
-  const priority = new Map<ThreadId, (tab: PartStudio) => Effect.Effect<void>>();
+  const priority = new Map<ThreadId, (tab?: PartStudio) => Effect.Effect<void>>();
+  // The same signal as the CAD note at the start of a message. Never hold up the agent.
+  const notes = yield* Effect.serviceOption(TurnNotes.TurnNotes);
+  if (Option.isSome(notes))
+    yield* notes.value.signUp(({ threadId }) =>
+      Effect.as(priority.get(threadId)?.() ?? Effect.void, null),
+    );
   /** Only on opening, never on a sync. Start with the tabs with the most distinct pieces. */
   const preparePicks = Effect.fnUntraced(function* (threadId: ThreadId, revision: number) {
     const { assembly, revision: now } = yield* assemblies.read({ threadId });
@@ -357,32 +364,34 @@ const make = Effect.gen(function* () {
     }
     if (!tabs.size) return;
     const queue = [...tabs.keys()].map((elementId) => ({ ...ref, elementId }));
-    const read = yield* mirror.preparePicks(queue);
+    const read = yield* mirror.preparePicks();
     const status = assemblies.status({ threadId });
     const replaced = status.pipe(
       Stream.filter((now) => now?.revision !== revision),
       Stream.runHead,
     );
+    const active = yield* Deferred.make<void>();
+    let current: OnshapeElementId | undefined;
+    let cancel: Deferred.Deferred<void> | undefined;
+    const choose = Effect.fnUntraced(function* (tab?: PartStudio) {
+      if (tab) {
+        const wanted =
+          tab.documentId === ref.documentId && tab.workspaceId === ref.workspaceId
+            ? tab.elementId
+            : null;
+        const at = queue.findIndex((source) => source.elementId === wanted);
+        if (at > 0) queue.unshift(...queue.splice(at, 1));
+        if (current !== wanted && cancel) yield* Deferred.succeed(cancel, undefined);
+      }
+      yield* Deferred.succeed(active, undefined);
+    });
+    priority.set(threadId, choose);
     const work = Effect.gen(function* () {
-      let picked = false;
       while (queue.length) {
+        cancel = yield* Deferred.make<void>();
         const source = queue.shift()!;
+        current = source.elementId;
         const index = tabs.get(source.elementId)!;
-        const cancel = yield* Deferred.make<void>();
-        // Once a tab is wanted, leave the worker to it. Let its own comparison finish.
-        const choose = (tab: PartStudio) => {
-          const wanted =
-            tab.documentId === ref.documentId && tab.workspaceId === ref.workspaceId
-              ? tab.elementId
-              : null;
-          picked = true;
-          const next = queue.find((one) => one.elementId === wanted);
-          queue.length = 0;
-          if (wanted === source.elementId) return Effect.void;
-          if (next) queue.push(next);
-          return Effect.asVoid(Deferred.succeed(cancel, undefined));
-        };
-        priority.set(threadId, choose);
         const shape = status.pipe(
           Stream.filter(
             (now) =>
@@ -398,19 +407,21 @@ const make = Effect.gen(function* () {
         );
         const prepare = Effect.gen(function* () {
           const [inputs, modelId] = yield* Effect.all([read(source), shape], { concurrency: 2 });
-          if (modelId !== null)
-            yield* rebuilds.preparePart({ ...inputs, threadId, modelId, isPicked: () => picked });
+          if (inputs && modelId !== null)
+            yield* rebuilds.preparePart({ ...inputs, threadId, modelId });
         });
-        yield* Effect.raceFirst(prepare.pipe(Effect.ignore), Deferred.await(cancel)).pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (priority.get(threadId) === choose) priority.delete(threadId);
-            }),
-          ),
-        );
+        yield* Effect.raceFirst(prepare.pipe(Effect.ignore), Deferred.await(cancel));
+        // Just the largest on open. A pick or a message releases the other two.
+        if (queue.length) yield* Deferred.await(active);
       }
     });
-    yield* Effect.raceFirst(work, replaced);
+    yield* Effect.raceFirst(work, replaced).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (priority.get(threadId) === choose) priority.delete(threadId);
+        }),
+      ),
+    );
   });
 
   const openRobot = (input: CadOpenAssemblyInput): Effect.Effect<void, CadError> =>

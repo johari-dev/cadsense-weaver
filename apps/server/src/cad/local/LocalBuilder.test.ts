@@ -27,10 +27,19 @@ const id = (text: string) => OnshapeFeatureId.make(text);
 /** A worker that does what the draft's name says, for what the engine cannot be made to do. */
 const PUPPET = `
 import * as readline from "node:readline";
+import * as fs from "node:fs";
 const send = (answer) => process.stdout.write(JSON.stringify(answer) + "\\n");
 send({ type: "ready" });
 for await (const line of readline.createInterface({ input: process.stdin })) {
-  const { id, draft } = JSON.parse(line);
+  const { id, draft, prepareOnly, modelPath } = JSON.parse(line);
+  if (draft === "assembly") {
+    const path = modelPath + ".steps";
+    fs.appendFileSync(path, prepareOnly ? "w" : "b");
+    if (fs.readFileSync(path, "utf8") === "w") {
+      send({ type: "feature", id, featureId: "warming" });
+      while (true);
+    }
+  }
   send({ type: "feature", id, featureId: "A" });
   send({ type: "feature", id, featureId: "B" });
   if (draft === "hangs") while (true);
@@ -274,6 +283,35 @@ it.live("a background comparison yields the worker to another draft", () =>
       yield* until((state) => state?.buildingId === "B");
       assert.strictEqual((yield* build("fine").pipe(Effect.timeout("5 seconds"))).type, "built");
       yield* Fiber.join(preparing);
+    }),
+  ),
+);
+
+// A strict check does not use the partial comparison, even for the very same
+// tab. It must preempt that preparation, which can resume once the worker is idle.
+it.live("an assembly yields to a strict check on its own thread and resumes afterwards", () =>
+  run(
+    Effect.gen(function* () {
+      const { builder, build, until, modelPath, fs } = yield* setUp({ puppet: true });
+      const warm = yield* Effect.forkChild(
+        builder.prepareAssembly({
+          draft: "assembly",
+          features: [],
+          variables: [],
+          looks: [],
+          mayFail: [],
+          sketchText: null,
+          modelPath,
+          onshape: null,
+        }),
+      );
+      yield* until((state) => state?.buildingId === "warming");
+      assert.strictEqual(
+        (yield* build("assembly").pipe(Effect.timeout("5 seconds"))).type,
+        "built",
+      );
+      yield* Fiber.join(warm).pipe(Effect.timeout("5 seconds"));
+      assert.strictEqual(yield* fs.readFileString(modelPath + ".steps"), "wbw");
     }),
   ),
 );
