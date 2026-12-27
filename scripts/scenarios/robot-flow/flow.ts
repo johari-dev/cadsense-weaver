@@ -57,6 +57,7 @@ export async function playRobot(input: Input) {
   let expectHeight: "raised" | "base" | null = null;
   let camera = "";
   let settled = 0;
+  let live = false;
   let picked = false;
   let keepPick = false;
   await watchViewer(page, (frame) => {
@@ -79,6 +80,7 @@ export async function playRobot(input: Input) {
       }
     }
     if (frame.event === "screen") {
+      live = frame.live && frame.assembly;
       last = frame.status;
       picked = frame.picked;
       if (!watching) return;
@@ -129,6 +131,8 @@ export async function playRobot(input: Input) {
       const name = (step: string) => (first ? step : "return-" + step);
       const restore = panel.getByRole("button", { name: "Back to " + assembly.name, exact: true });
       await wait("the draft", async () => {
+        if (await page.getByText(/^The scripted agent stopped:/).isVisible())
+          throw new Error("The agent could not make the edit");
         if (await restore.isVisible()) {
           problems.add("The edit left the assembly");
           await restore.click();
@@ -198,6 +202,7 @@ export async function playRobot(input: Input) {
     await sizes.getByRole("searchbox").fill("#" + input.size);
     const value = sizes.getByLabel("#" + input.size + " Value");
     await value.waitFor();
+    if (!picked) problems.add("The part was not selected");
     keepPick = true;
     await shot("sizes");
     await value.fill(input.restore);
@@ -211,6 +216,26 @@ export async function playRobot(input: Input) {
     await page.keyboard.press("Escape");
     await list.waitFor({ state: "hidden" });
     await shot("finished");
+    watching = false;
+    const toggle = page.getByRole("button", { name: "Toggle right panel" });
+    await toggle.click();
+    await panel.waitFor({ state: "hidden" });
+    await toggle.click();
+    await main.waitFor();
+    await wait(
+      "the reopened assembly",
+      () => live && parts >= positions && Math.abs(top - base) < 0.001,
+      30,
+    );
+    await shot("reopened");
+    const reopened = await ask(page, (client) => client["cad.readDraft"]({ threadId }));
+    if (
+      reopened.variableChanges.length !== 0 ||
+      read().value !== before ||
+      read().previews !== 2 ||
+      read().merges !== 2
+    )
+      problems.add("The second merge did not survive reopening");
     if (problems.size) throw new Error([...problems].join(", "));
   } catch (cause) {
     trace("failure", { reason: String(cause), status: last, ...read() });

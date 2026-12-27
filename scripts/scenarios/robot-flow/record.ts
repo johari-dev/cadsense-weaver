@@ -5,7 +5,7 @@ import { join } from "node:path";
 /** Only run on the dedicated virtual display created for the desktop scenario. */
 export async function record(out: string) {
   const display = process.env.DISPLAY;
-  if (!display || display === ":0") throw new Error("Use xvfb-run for the recording.");
+  if (!display || !/^:[1-9]\d+$/.test(display)) throw new Error("Use xvfb-run for the recording.");
   const movie = join(out, "window.mp4");
   const processVideo = spawn(
     "ffmpeg",
@@ -20,6 +20,8 @@ export async function record(out: string) {
       "pipe:1",
       "-f",
       "x11grab",
+      "-probesize",
+      "32",
       "-framerate",
       "12",
       "-i",

@@ -1,0 +1,124 @@
+// oxlint-disable effecttsgo/node-builtin-import -- decode the recording after the app is done
+import { execFileSync, spawn } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const width = 360;
+const height = 225;
+const length = width * height;
+const decode = (file: string) => [
+  "-loglevel",
+  "error",
+  "-threads",
+  "2",
+  "-i",
+  file,
+  "-vf",
+  `scale=${width}:${height}`,
+  "-pix_fmt",
+  "gray",
+  "-f",
+  "rawvideo",
+  "pipe:1",
+];
+
+interface Event {
+  event: string;
+  ms: number;
+  bounds?: [number, number, number, number];
+}
+
+/** Detect a blank compositor frame even when the worker still reports a good model.
+ * The inspector can move the canvas. Match the fixed chassis at each observed center,
+ * then check the pixels that only the extension occupies, relative to that center.
+ */
+export async function checkFrames(out: string) {
+  const events = readFileSync(join(out, "events.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Event);
+  const time = (event: string) => events.find((e) => e.event === event)!.ms;
+  const centers = new Set<number>();
+  const at = (event: string) => {
+    const [x, y, w, h] =
+      events.findLast((e) => e.ms <= time(event) && e.bounds?.length)?.bounds ?? [];
+    if (x === undefined || y === undefined || w === undefined || h === undefined)
+      throw new Error("Missing canvas bounds");
+    const center = Math.round((y + h / 2) / 4) * width + Math.round((x + w / 2) / 4);
+    centers.add(center);
+    return center;
+  };
+  const before = at("base");
+  const after = at("exact");
+  for (const { bounds } of events) {
+    if (!bounds?.length) continue;
+    const [x, y, w, h] = bounds;
+    centers.add(Math.round((y + h / 2) / 4) * width + Math.round((x + w / 2) / 4));
+  }
+  const base = execFileSync("ffmpeg", decode(join(out, "base.png")));
+  const raised = execFileSync("ffmpeg", decode(join(out, "exact.png")));
+  const fixed: number[] = [];
+  const extra: number[] = [];
+  for (let y = -75; y < 70; y++)
+    for (let x = -27; x < 27; x++) {
+      const i = y * width + x;
+      if (raised[after + i]! < 90) continue;
+      if (base[before + i]! > 90) fixed.push(i);
+      if (base[before + i]! < 40 && y < 0) extra.push(i);
+    }
+  if (fixed.length < 100 || extra.length < 20)
+    throw new Error("The edit was not clearly visible in the recording references");
+  const start = time("Enter"),
+    sent = time("Send"),
+    manual = time("return-Enter"),
+    returned = time("return-Send"),
+    end = time("return-refreshed");
+  const child = spawn("ffmpeg", decode(join(out, "window.mp4")), {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const exit = new Promise<number | null>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("exit", resolve);
+  });
+  let buffered = Buffer.alloc(0);
+  let frames = 0;
+  const trace: string[] = [];
+  let previous = "";
+  let failure = "";
+  for await (const chunk of child.stdout) {
+    buffered = Buffer.concat([buffered, chunk]);
+    while (buffered.length >= length) {
+      const frame = buffered.subarray(0, length);
+      buffered = buffered.subarray(length);
+      const ms = Math.round((frames++ * 1000) / 12);
+      if (ms < start || ms > end) continue;
+      const score = (offsets: number[], center: number) =>
+        offsets.reduce((n, i) => n + Number(frame[center + i]! > 50), 0) / offsets.length;
+      let best = 0,
+        extension = 0;
+      for (const center of centers) {
+        const chassis = score(fixed, center);
+        if (chassis > best) {
+          best = chassis;
+          extension = score(extra, center);
+        }
+      }
+      const state = best < 0.25 ? "missing" : extension > 0.4 ? "raised" : "original";
+      if (state !== previous) {
+        trace.push(JSON.stringify({ ms, state, chassis: best, extension }));
+        previous = state;
+      }
+      if (
+        state === "missing" ||
+        (ms >= sent && ms < manual && state !== "raised") ||
+        (ms >= returned && state !== "original")
+      )
+        failure ||= `Unexpected ${state} frame at ${ms} ms`;
+    }
+  }
+  const code = await exit;
+  writeFileSync(join(out, "frames.jsonl"), trace.join("\n") + "\n");
+  if (code !== 0 || (frames * 1000) / 12 < end)
+    throw new Error("The recording ended before the last refresh");
+  if (failure) throw new Error(failure);
+}

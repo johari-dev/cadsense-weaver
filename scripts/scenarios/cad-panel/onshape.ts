@@ -117,15 +117,13 @@ const versionOf = (content: unknown) =>
 const withSharedSizes = (features: Features, tables: Tables): Features =>
   tables[SIZES.tab] === undefined
     ? features
-    : features.map((feature) =>
-        [`#${PLATE_WIDTH}`, `#${lift.size}`].includes(
-          String(Fake.valueOf(feature, PARAMETERS.width)),
-        )
-          ? Fake.withParameter(feature, PARAMETERS.width, {
-              expression: `${sharedSize(tables, String(Fake.valueOf(feature, PARAMETERS.width)).slice(1))} mm`,
-            })
-          : feature,
-      );
+    : features.map((feature) => {
+        const ref = Fake.valueOf(feature, PARAMETERS.width);
+        if (ref !== `#${PLATE_WIDTH}` && ref !== `#${lift.size}`) return feature;
+        return Fake.withParameter(feature, PARAMETERS.width, {
+          expression: `${sharedSize(tables, ref.slice(1))} mm`,
+        });
+      });
 
 const SEGMENTS = 32;
 /** Holes that were added on top of the plate: where, how wide, and the feature that made them. */
@@ -758,7 +756,7 @@ export const start = async (options: {
         );
         remember();
       },
-      /** Of its bracket in main, in millimeters. */
+      /** Shared lift height in Main, in millimeters. */
       height: () => sharedSize(documents[ROBOT]!.fake.main().tables, lift.size),
       width: () => sizeOf(documents[ROBOT]!.fake.main().studio.features, "width"),
       placed: () => placedIn(ROBOT),

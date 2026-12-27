@@ -14,6 +14,7 @@ import {
 } from "../cad-panel/app.ts";
 import { start, ROBOT_LINK } from "../cad-panel/onshape.ts";
 import { lift } from "./fixture.ts";
+import { checkFrames } from "./frames.ts";
 import { playRobot } from "./flow.ts";
 import { record } from "./record.ts";
 
@@ -34,6 +35,9 @@ let refreshes = 0;
 let merges = 0;
 let initial: string | undefined;
 let requests = 0;
+let lists = 0;
+let shapes = 0;
+const counts = new Map<string, number>();
 let startedAt = Date.now();
 const trace = (event: object) =>
   fs.appendFileSync(
@@ -53,6 +57,8 @@ const site = await start({
       path.startsWith("/assemblies/") && method === "GET" && version === main && merges > refreshes;
     const first = list && version !== undefined && !seen.has(version);
     if (first) seen.add(version);
+    const operation = method + " " + path.replace(/[0-9a-f]{24}/g, ":id");
+    counts.set(operation, (counts.get(operation) ?? 0) + 1);
     const delay = first
       ? version === initial
         ? 5000
@@ -68,6 +74,8 @@ const site = await start({
               : 100 + ((id * 127) % 650);
     trace({ id, method, path, delay, version, main });
     done((status) => {
+      if (first && version !== initial && status === 200) lists++;
+      if (shape && version !== initial && status === 200) shapes++;
       if (path.endsWith("/merge") && status < 300) merges++;
       if (confirmation && status === 200) refreshes++;
       trace({ id, status, refreshes });
@@ -116,6 +124,7 @@ try {
       });
     } finally {
       await video.stop();
+      trace({ requests, lists, shapes, counts: Object.fromEntries(counts) });
       const edit = path.join(home.project, "edit.jsonl");
       if (fs.existsSync(edit)) {
         for (const row of fs.readFileSync(edit, "utf8").trim().split("\n")) {
@@ -133,3 +142,6 @@ try {
 } finally {
   await site.site.close();
 }
+if (lists < 2 || shapes < 2)
+  throw new Error("The run did not exercise the delayed feature and geometry reads");
+await checkFrames(out);
