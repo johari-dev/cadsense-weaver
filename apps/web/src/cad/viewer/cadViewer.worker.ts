@@ -71,7 +71,8 @@ const WHEEL_PAUSE = 200;
 const post = (reply: CadViewerReply, transfer: Array<Transferable> = []) =>
   self.postMessage(reply, { transfer });
 
-let renderer: ReturnType<typeof createCadRenderer> | null = null;
+type CadRenderer = ReturnType<typeof createCadRenderer>;
+let renderer: CadRenderer | null = null;
 /** Why there is no renderer. */
 let unavailable: CadViewerError | null = null;
 const models = new Map<string, CadGpuModel>();
@@ -129,7 +130,7 @@ let showing: {
   call: number;
   drawn: boolean;
   keeps: boolean;
-  fence?: ReturnType<NonNullable<typeof renderer>["fencePicture"]>;
+  fence?: ReturnType<CadRenderer["fencePicture"]>;
 } | null = null;
 /** A `setView` waiting for the canvas to have a size and for `show` to have drawn its own camera. */
 let nextView: Extract<CadViewerMessage, { type: "view" }> | null = null;
