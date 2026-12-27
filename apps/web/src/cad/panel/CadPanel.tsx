@@ -39,7 +39,7 @@ import {
 } from "../../state/query";
 import { useQuietThreadShellSelector } from "../../state/entities";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { cn } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { endLink, type OpeningLink, stopLink, takeLink, useOpeningLink } from "../chatLinks";
 import { valueChanges } from "../edit/sharedSizes";
@@ -685,10 +685,10 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
   // Into the field, so that whatever is said about it is said of what stands there.
   if (waiting !== null && !isBusy && url !== waiting.url) setUrl(waiting.url);
   const isDue = session.data?._tag === "signed-in" && !isBusy && url === waiting?.url;
-  // Goes on when this form is gone, because an assembly that loads is on screen already.
+  // The agent can use the parts list as soon as it is saved. The shapes load independently.
   const openFromChat = async (link: OpeningLink) => {
     if (!takeLink(props.threadRef, link, actions.stopOpening)) return;
-    const result = await actions.open(link.url, true);
+    const result = await actions.open(link.url, randomUUID());
     const isStopped = isAtomCommandInterrupted(result);
     endLink(
       props.threadRef,
