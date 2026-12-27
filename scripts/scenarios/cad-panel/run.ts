@@ -399,6 +399,15 @@ const widthOnScreen = async (page: Page) => {
   const { canvas, left, right } = await bracketOnScreen(page);
   return Math.round(((right - left) / canvas.height) * 100);
 };
+/** Leave room for a larger version so the viewer can keep the same scale. */
+const zoomOut = async (page: Page) => {
+  const fitted = await widthOnScreen(page);
+  const { x, y } = await boreOnScreen();
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, 240);
+  await until("a smaller bracket", async () => (await widthOnScreen(page)) < fitted - 3);
+  return { fitted, zoomed: await widthOnScreen(page) };
+};
 /** A size as the saved draft has it. */
 const draftValue = async (page: Page, feature: keyof typeof Onshape.FEATURES) => {
   const threadId = await currentThread(page);
@@ -1371,13 +1380,9 @@ chapter("A restart during a send", async () => {
   let zoomed = 0;
   await step("Open the bracket and zoom out", async (page) => {
     await openBracket("Restart");
-    const fitted = await widthOnScreen(page);
-    const { x, y } = await boreOnScreen();
-    await page.mouse.move(x, y);
-    await page.mouse.wheel(0, 240);
-    await until("a smaller bracket", async () => (await widthOnScreen(page)) < fitted - 3);
-    zoomed = await widthOnScreen(page);
-    return [`Fitted: ${fitted}%, zoomed out: ${zoomed}% of the view height`];
+    const view = await zoomOut(page);
+    zoomed = view.zoomed;
+    return [`Fitted: ${view.fitted}%, zoomed out: ${zoomed}% of the view height`];
   });
   await step("The app dies while a change is on its way", async () => {
     await draftSize("width", "85 mm");
@@ -1729,7 +1734,7 @@ chapter("Milestones", async () => {
     await sendMessage("Build written-bracket.json");
     await button(`${NEW_FEATURES} features`).waitFor();
     await seesLocalShape(page);
-    widths.plate = await widthOnScreen(page);
+    widths.plate = (await zoomOut(page)).zoomed;
     await agentSaid(page, "The bracket is built on this computer");
   });
   await step("The user saves a milestone", async () => {
@@ -1816,6 +1821,7 @@ chapter("Milestones", async () => {
     const wider = await seesMilestone(running.page, "Wider");
     return [
       check("Milestones", await milestones(), all),
+      check("Zoom after closing the window", Math.abs(now - widths.plate) <= 1, true),
       check("On screen it is wider than now", wider > now + 2, true),
       check("As wide as the agent made it", await widthOfMilestone(running.page, "Wider"), 100),
       check("Asked of Onshape so far", onshape.asked() - calls, 0),
