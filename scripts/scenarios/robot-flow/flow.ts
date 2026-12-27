@@ -282,16 +282,43 @@ export async function playRobot(input: Input) {
         throw new Error("Main changed before Send");
       await input.recordedFrame();
       ticks.clear();
+      if (first) {
+        await send.evaluate((button) => {
+          button.addEventListener("click", () => performance.mark("robot-send"), {
+            capture: true,
+            once: true,
+          });
+        });
+        await composer.evaluate((editor) => {
+          editor.addEventListener("keydown", () => performance.mark("robot-key"), {
+            capture: true,
+            once: true,
+          });
+        });
+      }
       trace(name("Send"), { part });
       await send.click();
-      const clicked = time();
-      trace(name("clicked"));
       if (first) {
-        // Begin chatting while Send can still be settling the last field.
+        // Schedule from the actual click. Waiting for progress would hide a canceled Send.
         await composer.focus();
-        await new Promise((resolve) => setTimeout(resolve, Math.max(0, clicked + 100 - time())));
-        trace("first-key", { sinceClick: time() - clicked });
+        await page.evaluate(async () => {
+          const click = performance.getEntriesByName("robot-send")[0]!;
+          await new Promise((resolve) =>
+            setTimeout(resolve, Math.max(0, click.startTime + 100 - performance.now())),
+          );
+        });
         await page.keyboard.type(input.question);
+        const timing = await page.evaluate(() => {
+          const sinceClick = performance.measure("robot-chat", "robot-send", "robot-key");
+          return {
+            clickedAt: performance.timeOrigin + sinceClick.startTime,
+            sinceClick: sinceClick.duration,
+          };
+        });
+        trace("first-key", {
+          clickMs: timing.clickedAt - startedAt,
+          sinceClick: timing.sinceClick,
+        });
         await composer.press("Enter");
         trace("follow-up");
       }
