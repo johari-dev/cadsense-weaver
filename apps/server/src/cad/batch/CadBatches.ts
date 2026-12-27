@@ -4657,6 +4657,14 @@ const make = Effect.gen(function* () {
   // A document has one preview, even when two chats have it open. A preview never uses the
   // thread's batch ref, whose contents are what Merge, Discard and the Send card can see.
   const previews = yield* KeyedLock.make<OnshapeDocumentId>();
+  // A click can claim a preview after its last write. The preview still owns the
+  // document lock until Send has saved the branch and received the finished picture.
+  interface Drawing {
+    readonly job: Job;
+    readonly ready: Deferred.Deferred<SavedBatch["picture"]>;
+    claimed?: Deferred.Deferred<boolean>;
+  }
+  const drawingNow = new Map<OnshapeDocumentId, Drawing>();
   const lastUse = new Map<OnshapeDocumentId, number>();
   const forgetPreview = (file: string) =>
     fs
@@ -4989,7 +4997,11 @@ const make = Effect.gen(function* () {
     );
     yield* job.set(next);
     const start = yield* Clock.currentTimeMillis;
-    yield* settle(job, applyBatch(job, 0));
+    const drawing: Drawing = { job, ready: yield* Deferred.make() };
+    drawingNow.set(documentId, drawing);
+    yield* settle(job, applyBatch(job, 0)).pipe(
+      Effect.ensuring(Effect.sync(() => drawingNow.delete(documentId))),
+    );
     const end = yield* Clock.currentTimeMillis;
     lastUse.set(documentId, end);
     const result = previewResult(job.saved);
@@ -4998,6 +5010,17 @@ const make = Effect.gen(function* () {
         partKey(part.batch.plan.source),
         Math.max(1, Math.round((end - start) / 1000)),
       );
+    if (drawing.claimed && (yield* Deferred.await(drawing.claimed))) {
+      const { picture, batch } = job.saved;
+      const kept =
+        picture &&
+        (yield* models.keepPreview({ threadId, batchId: batch.batchId, modelId: picture.modelId }));
+      lastUse.delete(documentId);
+      yield* forgetPreview(job.file).pipe(
+        logOnly("Could not remove the preview record after Send"),
+      );
+      yield* Deferred.succeed(drawing.ready, kept ? picture : undefined);
+    }
     return result;
   });
 
@@ -5091,21 +5114,26 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     ref: Ref,
     next: SavedBatch,
+    drawing?: Required<Drawing>,
   ) {
     const { plan } = next.batch;
     const { documentId } = plan.source;
-    const job = yield* readPreview(documentId).pipe(Effect.orElseSucceed(() => null));
+    const job =
+      drawing?.job ?? (yield* readPreview(documentId).pipe(Effect.orElseSucceed(() => null)));
     if (!job || job.threadId !== threadId) return null;
     const { previewThread: _, picture, ...saved } = job.saved;
     const { batch, checked } = saved;
     const { branchWorkspaceId, batchId } = batch;
     const shown = picture ?? checked;
+    const versionAfter = drawing ? saved.versionAfter : shown?.microversionId;
     if (
-      !shown?.modelId ||
+      !versionAfter ||
       !branchWorkspaceId ||
-      (picture
-        ? batch.state._tag !== "draft" || checked !== null || !saved.start
-        : batch.state._tag !== "ready-to-merge") ||
+      (drawing && (batch.state._tag !== "checking" || saved.siblings?.length || shown)) ||
+      (!drawing && !shown?.modelId) ||
+      ((picture || drawing) && (!saved.start || checked !== null)) ||
+      (picture && batch.state._tag !== "draft") ||
+      (checked && batch.state._tag !== "ready-to-merge") ||
       !isOfThisApp(saved) ||
       !samePreviewInputs(saved, next) ||
       !isAllProven(saved) ||
@@ -5115,7 +5143,7 @@ const make = Effect.gen(function* () {
     // Writing a table replaces every row. Before Send takes ownership, confirm that
     // even the unchanged rows in a picture's starting table still match Main. On any
     // doubt, let the ordinary Send read its own fresh branch and resolve conflicts.
-    if (picture && saved.tables?.start) {
+    if ((picture || drawing) && saved.tables?.start) {
       const main = yield* readTables(job, job.mainId).pipe(Effect.orElseSucceed(() => []));
       if (
         main.length !== saved.tables.start.length ||
@@ -5126,7 +5154,7 @@ const make = Effect.gen(function* () {
     const version = (id: OnshapeWorkspaceId) =>
       job.onshape.microversion(id).pipe(Effect.orElseSucceed(() => null));
     if (
-      (yield* version(branchWorkspaceId)) !== shown.microversionId ||
+      (yield* version(branchWorkspaceId)) !== versionAfter ||
       (yield* version(job.mainId)) !== batch.checkedAgainst
     )
       return null;
@@ -5137,7 +5165,11 @@ const make = Effect.gen(function* () {
       tabs.some((tab) => tab.revision < plan.draftRevision || tab.workingFilesProblem !== null)
     )
       return yield* requestError("draft-changed");
-    if (!(yield* models.keepPreview({ threadId, batchId, modelId: shown.modelId }))) return null;
+    if (
+      shown?.modelId &&
+      !(yield* models.keepPreview({ threadId, batchId, modelId: shown.modelId }))
+    )
+      return null;
     const sent: SavedBatch = {
       ...next,
       ...saved,
@@ -5145,25 +5177,40 @@ const make = Effect.gen(function* () {
         ...batch,
         plan,
         createdAt: next.batch.createdAt,
-        state: picture ? { _tag: "checking" } : batch.state,
+        state: picture || drawing ? { _tag: "checking" } : batch.state,
       },
     };
     const owned = jobFor(threadId, ref, sent);
-    const check = picture
-      ? settle(
-          owned,
-          Effect.gen(function* () {
-            for (const other of otherJobs(owned))
-              yield* checkBranch(other, branchWorkspaceId, other.saved.start!, null, true, picture);
-            yield* checkBranch(owned, branchWorkspaceId, saved.start!, null, false, picture);
-          }),
-        )
-      : noteNewIds(threadId, sent);
-    const answer = yield* startWork(
+    const check =
+      picture || drawing
+        ? settle(
+            owned,
+            Effect.gen(function* () {
+              for (const other of otherJobs(owned))
+                yield* checkBranch(
+                  other,
+                  branchWorkspaceId,
+                  other.saved.start!,
+                  null,
+                  true,
+                  picture,
+                );
+              const preview = drawing ? yield* Deferred.await(drawing.ready) : picture;
+              yield* checkBranch(owned, branchWorkspaceId, saved.start!, null, false, preview);
+            }),
+          )
+        : noteNewIds(threadId, sent);
+    const start = startWork(
       owned,
       sent,
       check.pipe(Effect.andThen(mergeAsAgreed({ threadId, batchId }))),
     );
+    if (drawing)
+      return yield* start.pipe(
+        Effect.tap(() => Deferred.succeed(drawing.claimed, true)),
+        Effect.uninterruptible,
+      );
+    const answer = yield* start;
     lastUse.delete(documentId);
     yield* forgetPreview(job.file).pipe(logOnly("Could not remove the preview record after Send"));
     return answer;
@@ -5365,6 +5412,18 @@ const make = Effect.gen(function* () {
           },
         }),
       };
+      if (!next.places && !next.looks && drawingNow.has(source.documentId)) {
+        // Keep cleanup out even if the preview finishes during the version reads.
+        const claimed = yield* Deferred.make<boolean>();
+        const drawing = drawingNow.get(source.documentId);
+        if (drawing?.job.threadId === threadId && !drawing.claimed) {
+          drawing.claimed = claimed;
+          const joined = yield* takePreview(threadId, ref, next, { ...drawing, claimed }).pipe(
+            Effect.ensuring(Deferred.succeed(claimed, false)),
+          );
+          if (joined) return joined;
+        }
+      }
       if (!next.places && !next.looks && lastUse.has(source.documentId)) {
         // Never queue the user's click behind a rebuild or cleanup, even one in another chat.
         const taken = yield* previews.tryWithLock(

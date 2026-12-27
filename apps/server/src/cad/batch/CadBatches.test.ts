@@ -16390,6 +16390,46 @@ bigScenario("Preview: a shared edit draws once and leaves the other tabs to Send
   }),
 );
 
+// A click while the exact feature list is in flight must publish a stoppable Send
+// without writing twice. A branch edit in the meantime must still stop the merge.
+for (const during of ["unchanged", "branch changed", "stopped"] as const) {
+  bigScenario(`Preview: Send joins a pending list, ${during}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isListRead,
+        after: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      world.changeVariable();
+      yield* world.built();
+      const result = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      const sent = yield* world.sendAll.pipe(Effect.timeout("2 seconds"));
+      const branch = onshape.branches()[0]!;
+      assert.strictEqual((yield* world.read)?.batchId, sent.batchId);
+      if (during === "stopped") yield* world.stopSend;
+      if (during === "branch changed") onshape.editElsewhere(branch.id);
+      yield* Deferred.succeed(release, undefined);
+      const shown = yield* Fiber.join(result);
+      if (shown._tag !== "ready") return assert.fail(shown._tag);
+      assert.strictEqual(sent.batchId, shown.batchId);
+      const { state } = yield* world.rested;
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+      assert.lengthOf(onshape.calls.filter(isMerge), during === "unchanged" ? 1 : 0);
+      if (during === "branch changed") {
+        assert.strictEqual(state._tag, "failed");
+        assert.isDefined(onshape.workspace(branch.id));
+      } else {
+        assert.strictEqual(state._tag, during === "stopped" ? "ready-to-merge" : "merged");
+        assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), 1);
+      }
+    }),
+  );
+}
+
 bigScenario("Preview: the picture starts while the feature states are still coming", (world) =>
   Effect.gen(function* () {
     const waiting = yield* Deferred.make<void>();
