@@ -188,6 +188,17 @@ export class CadBatches extends Context.Service<
       work: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
     readonly latest: (input: CadThreadInput) => Stream.Stream<CadBatch | null, CadLocalError>;
+    /** The user's last click, including the original sizes even after the draft refreshes.
+     * These full feature lists stay on the server. Preview jobs have a separate store. */
+    readonly lastSend: (input: CadThreadInput) => Effect.Effect<
+      {
+        readonly accountId: OnshapeUserId;
+        readonly batch: CadBatch;
+        readonly variableStudios: CadDraft["variableStudios"];
+        readonly tabs: ReadonlyArray<Pick<Tab, "plan" | "baseFeatures" | "workingFeatures">>;
+      } | null,
+      CadLocalError
+    >;
   }
 >()("t3/cad/batch/CadBatches") {}
 
@@ -6270,6 +6281,16 @@ const make = Effect.gen(function* () {
     checkMerge,
     discard,
     betweenActions: actions.withLock,
+    lastSend: Effect.fn("CadBatches.lastSend")(function* ({ threadId }) {
+      const saved = yield* SubscriptionRef.get(yield* open(threadId));
+      if (!saved) return null;
+      return {
+        accountId: saved.accountId,
+        batch: published(saved),
+        variableStudios: saved.tables?.base ?? [],
+        tabs: [partOf(saved), ...(saved.siblings ?? [])],
+      };
+    }),
     latest: ({ threadId }) =>
       Stream.unwrap(
         Effect.map(open(threadId), (ref) =>

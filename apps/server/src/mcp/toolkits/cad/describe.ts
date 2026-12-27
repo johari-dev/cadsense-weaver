@@ -83,8 +83,8 @@ const usersOf = ({ usedBy }: CadVariableStudio) =>
       : `also available in ${firstFew(usedBy, MAX_CHANGES)}`;
 
 /** A row restored to its synced value disappears from variableChanges. Compare both drafts. */
-export const sizeChangeLines = (
-  { variableStudios, variableChanges }: CadDraft,
+export const sizeChanges = (
+  { variableStudios, variableChanges }: Pick<CadDraft, "variableStudios" | "variableChanges">,
   previous: CadDraft["variableChanges"] = [],
 ) => {
   const rows = (changes: CadDraft["variableChanges"]) =>
@@ -93,23 +93,24 @@ export const sizeChangeLines = (
   const to = rows(variableChanges);
   return [...new Map([...to, ...from])].flatMap(([key, { elementId, name }]) => {
     const studio = variableStudios.find((one) => one.elementId === elementId);
-    const synced = studio?.variables.find((one) => one.name === name)?.expression;
-    if (!studio || synced === undefined) return [];
-    const before = from.get(key)?.expression ?? synced;
-    const after = to.get(key)?.expression ?? synced;
-    return before === after
-      ? []
-      : [
-          `Set #${name} in Variable Studio "${studio.name}" (${usersOf(studio)}): ${before} -> ${after}`,
-        ];
+    const row = studio?.variables.find((one) => one.name === name);
+    if (!studio || !row) return [];
+    const before = from.get(key)?.expression ?? row.expression;
+    const after = to.get(key)?.expression ?? row.expression;
+    return before === after ? [] : [{ studio, row, before, after }];
   });
 };
 
-/** The draft against Onshape's last synced list, one line for each value and each feature. */
-export const changeLines = (draft: CadDraft): ReadonlyArray<string> => {
+export const sizeChangeLines = (draft: CadDraft, previous?: CadDraft["variableChanges"]) =>
+  sizeChanges(draft, previous).map(
+    ({ studio, row, before, after }) =>
+      `Set #${row.name} in Variable Studio "${studio.name}" (${usersOf(studio)}): ${before} -> ${after}`,
+  );
+
+export const featureChangeLines = (draft: Pick<CadDraft, "baseFeatures" | "operations">) => {
   const { baseFeatures, operations } = draft;
   const base = new Map(baseFeatures.map((feature) => [feature.featureId, feature]));
-  const features = operations.map((operation) => {
+  return operations.map((operation) => {
     if (operation._tag === "delete-feature") {
       const deleted = base.get(operation.featureId);
       return `Deleted "${deleted === undefined ? operation.featureId : shownName(deleted)}"`;
@@ -120,8 +121,13 @@ export const changeLines = (draft: CadDraft): ReadonlyArray<string> => {
       ? `Added ${feature.featureType} "${shownName(feature)}" ${firstFew(sizesOf(feature), MAX_SIZES)}`.trim()
       : `Edited "${shownName(before)}" ${editsBetween(before, feature)}`;
   });
-  return [...sizeChangeLines(draft), ...features];
 };
+
+/** The draft against Onshape's last synced list, one line for each value and each feature. */
+export const changeLines = (draft: CadDraft): ReadonlyArray<string> => [
+  ...sizeChangeLines(draft),
+  ...featureChangeLines(draft),
+];
 
 interface VariableRows {
   /** Says which table the rows are of, and what a change there means. Null for the part's own. */
