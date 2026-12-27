@@ -528,8 +528,10 @@ it("keeps a measurement and labels the local drawing until the exact download fi
   await expect.poll(app.model, SLOW).toBe("local");
   await button("Measure").click();
   await app.clickModel();
-  const measured = page.getByRole("status").filter({ hasText: "Area" });
+  // The same point can hit a face or its edge as the panel settles. Keep the very same reading.
+  const measured = page.getByRole("status").filter({ hasText: /^(Area|Length)/ });
   await expect.element(measured, SLOW).toBeInTheDocument();
+  const reading = measured.element().textContent;
   const download = Promise.withResolvers<void>();
   app.waiting.of = ["batch"];
   app.waiting.for = download.promise;
@@ -543,7 +545,7 @@ it("keeps a measurement and labels the local drawing until the exact download fi
   await act(() => app.cad.set({ rebuild: { ...build, preview } }));
   const exact = row.getByRole("button", { name: "Now, from Onshape" });
   await expect.element(exact).toHaveAttribute("aria-pressed", "false");
-  await expect.element(measured).toBeInTheDocument();
+  expect(measured.element().textContent).toBe(reading);
   await expect.element(label).toHaveTextContent("Local only3 features not shown");
   await button("Measure").click();
   await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("batch");
