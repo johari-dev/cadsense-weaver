@@ -132,6 +132,12 @@ export interface OpenCadModel {
  */
 export function createCadModelStore(input: CadModelStoreInput) {
   const { stills } = input;
+  /** A panel can reopen before the viewer hands back its last picture. */
+  const capturing = new Map<string, Promise<void>>();
+  const lastStill = async (key: string) => {
+    await capturing.get(key);
+    return stills.get(key);
+  };
   /** The server's last answer for each still. */
   const known = new Map<string, { readonly version: string; readonly modelId: string | null }>();
   /**
@@ -314,8 +320,16 @@ export function createCadModelStore(input: CadModelStoreInput) {
     const capture = async () => {
       if (drawn === null) return;
       const { viewer, key, modelId } = drawn;
-      const view = await viewer.capture().catch(() => null);
-      if (view) await stills.put(key, modelId, view);
+      // Take pictures at once, but put them in order even if the worker answers out of order.
+      const previous = capturing.get(key);
+      const ready = Promise.withResolvers<void>();
+      capturing.set(key, ready.promise);
+      const [, view] = await Promise.all([previous, viewer.capture().catch(() => null)]);
+      // put adds the picture to memory at once. Reopening needn't wait for encoding or disk.
+      const saving = view && stills.put(key, modelId, view);
+      ready.resolve();
+      if (capturing.get(key) === ready.promise) capturing.delete(key);
+      await saving;
     };
 
     const waitForNext = () => onState({ phase: "loading", onScreen: live?.request ?? null });
@@ -325,7 +339,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       const key = stillKey(thread, source);
       const [file, last] = await Promise.all([
         ask(thread, source, revision, signal),
-        stills.get(key),
+        lastStill(key),
       ]);
       if (signal.aborted) return;
       if (file === null) {
@@ -428,11 +442,19 @@ export function createCadModelStore(input: CadModelStoreInput) {
       const key = stillKey(thread, asked.source);
       const answer = known.get(key);
       const isAnswered = answer?.version === versionOf(asked.source, asked.revision);
-      const recent = stills.peek(key);
+      const pending = capturing.get(key);
+      const recent = pending ? null : stills.peek(key);
       const isCurrent = isAnswered && recent !== null && answer.modelId === recent.modelId;
       if (isAnswered && answer.modelId === null) onState({ phase: "empty" });
       else waitForNext();
       setStill(isCurrent ? recent : null);
+      // A paused panel has no fresh server answer coming, and a reopened one may be offline.
+      if (pending) {
+        const { signal } = attempt;
+        void pending.then(() => {
+          if (!signal.aborted) showKnown();
+        });
+      }
     };
     const fail = (error: unknown) => {
       attempt.abort();
@@ -462,6 +484,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
     };
     const pause = () => {
       attempt.abort();
+      attempt = new AbortController();
       hideLive();
       showKnown();
     };
