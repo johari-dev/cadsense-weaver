@@ -5737,7 +5737,6 @@ scenario(
       if (shown._tag !== "ready") return assert.fail(shown._tag);
       const sent = yield* world.sendAll;
       assert.strictEqual(sent.batchId, shown.batchId);
-      assert.strictEqual(sent.checkedModelId, shown.modelId);
       assert.strictEqual((yield* world.landed).state._tag, "merged");
       yield* world.refreshed;
       assert.deepEqual(sizesIn(world), newSizes);
@@ -5789,6 +5788,7 @@ scenario(
       if (shown._tag !== "ready") return assert.fail(shown._tag);
       const sent = yield* applyAndSettle(world);
       assert.strictEqual(sent.batchId, shown.batchId);
+      assert.strictEqual(sent.checkedModelId, shown.modelId);
       yield* world.restart;
       world.change(setValue("Boss", "depth", "7 mm"));
       yield* world.built();
