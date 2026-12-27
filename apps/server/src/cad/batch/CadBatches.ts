@@ -2402,11 +2402,17 @@ const make = Effect.gen(function* () {
     return lostIn(job.saved, main.features, now);
   });
 
+  // Edited tabs have their own full check. A retry keeps checks already saved.
+  const needsList = (saved: SavedBatch, id: OnshapeElementId) =>
+    !saved.siblings?.some(({ plan }) => plan.source.elementId === id) &&
+    !saved.tables?.checked.some((one) => one.tab === id && one.hasWarning !== undefined);
+
   /** The other Part Studios that have one of the changed tables on the branch. Null when no table changes. */
   const findUsers = Effect.fn("CadBatches.findUsers")(function* (
     { saved }: Job,
     branchId: OnshapeWorkspaceId,
     microversionId: OnshapeMicroversionId,
+    click: Job,
   ) {
     const changed = changedTables(saved).map(({ before }) => before.elementId);
     if (changed.length === 0) return null;
@@ -2418,7 +2424,37 @@ const make = Effect.gen(function* () {
       microversionId,
       tables: changed,
     });
-    return { tabs, ...usersOf(uses, changed) };
+    const found = usersOf(uses, changed);
+    const { accountId, batch } = saved;
+    const sent = click.saved;
+    const remaining = found.users.filter(({ id }) => needsList(saved, id));
+    // Workspace reads share the desktop's write queue. A proven write lets us
+    // read immutable lists beside the selected studio, leaving one slot for it.
+    const lists = Effect.forEach(
+      remaining,
+      ({ id }) =>
+        BatchOnshape.make({ bridge, source: { ...batch.plan.source, elementId: id }, accountId })
+          .listAt(microversionId)
+          .pipe(
+            Effect.result,
+            Effect.map((answer) => [id, answer] as const),
+          ),
+      { concurrency: 3 },
+    ).pipe(Effect.map((entries) => new Map(entries)));
+    const stopped = SubscriptionRef.changes(click.ref).pipe(
+      Stream.filter(() => isTakenBack(sent)),
+      Stream.runHead,
+      Effect.as(null),
+    );
+    const early =
+      found.unread ||
+      !remaining.length ||
+      saved.versionAfter !== microversionId ||
+      !isAllProven(saved) ||
+      isTakenBack(sent)
+        ? null
+        : yield* sent.agreed ? Effect.raceFirst(lists, stopped) : lists;
+    return { tabs, ...found, early, microversionId };
   });
 
   /**
@@ -2443,21 +2479,24 @@ const make = Effect.gen(function* () {
     const seen = () =>
       job.saved.tables?.checked.filter((one) => one.hasWarning !== undefined) ?? [];
     for (const { id, name, names } of users) {
-      // Edited tabs already passed the full check, including warnings and the rollback bar.
-      if (job.saved.siblings?.some(({ plan }) => plan.source.elementId === id)) continue;
-      if (seen().some(({ tab }) => tab === id)) continue;
+      if (!needsList(job.saved, id)) continue;
       const onshape = BatchOnshape.make({
         bridge,
         source: { ...source, elementId: id },
         accountId,
       });
-      const read = (workspaceId: OnshapeWorkspaceId) =>
-        onshape
-          .features(workspaceId)
-          .pipe(Effect.catchIf(BatchOnshape.isRejected, () => Effect.fail(failed(name, []))));
-      const now = yield* untilConfirmed(read(branchId), (list) =>
-        isBeforeOurs(job.saved, list.microversionId),
+      // Stop leaves the branch for manual review. Discard speculative answers
+      // and finish that check with ordinary workspace reads.
+      const early = !isTakenBack(job.saved) && found.early?.get(id);
+      const read = early
+        ? Effect.fromResult(early)
+        : untilConfirmed(onshape.features(branchId), (list) =>
+            isBeforeOurs(job.saved, list.microversionId),
+          );
+      const now = yield* read.pipe(
+        Effect.catchIf(BatchOnshape.isRejected, () => Effect.fail(failed(name, []))),
       );
+      if (now.microversionId !== found.microversionId) return yield* failed(name, []);
       // Features below the bar have no state. They are not built in main either.
       let hasWarning = false;
       const problemsHere = now.features.filter(({ featureId }) => {
@@ -3143,7 +3182,7 @@ const make = Effect.gen(function* () {
         parts,
         users: yield* Effect.forkIn(
           Deferred.await(active.joining).pipe(
-            Effect.andThen(findUsers(job, branchId, microversionId)),
+            Effect.flatMap((click) => findUsers(job, branchId, microversionId, click)),
           ),
           scope,
         ),
@@ -3156,7 +3195,7 @@ const make = Effect.gen(function* () {
     const askedUsers =
       sibling || drawing
         ? null
-        : (same?.users ?? (yield* Effect.forkChild(findUsers(job, branchId, microversionId))));
+        : (same?.users ?? (yield* Effect.forkChild(findUsers(job, branchId, microversionId, job))));
     // Send still checks the live branch, its history and every affected tab. Only the
     // selected tab was drawn and its feature states belong to that exact microversion.
     const list = sibling ? undefined : picture?.list;
@@ -4853,7 +4892,7 @@ const make = Effect.gen(function* () {
   };
   interface Drawing {
     readonly job: Job;
-    readonly joining: Deferred.Deferred<void>;
+    readonly joining: Deferred.Deferred<Job>;
     reads?: {
       awaitingFeatures: boolean;
       readonly branchId: OnshapeWorkspaceId;
@@ -5224,7 +5263,7 @@ const make = Effect.gen(function* () {
         );
         const active: Drawing = {
           job,
-          joining: yield* Deferred.make<void>(),
+          joining: yield* Deferred.make<Job>(),
           finished: yield* Deferred.make<boolean>(),
         };
         drawingNow.set(documentId, active);
@@ -5660,7 +5699,7 @@ const make = Effect.gen(function* () {
     const release = Deferred.makeUnsafe<boolean>();
     drawing.release = release;
     const resume = Effect.gen(function* () {
-      yield* Deferred.succeed(drawing.joining, undefined);
+      yield* Deferred.succeed(drawing.joining, job);
       // On an initial save failure the lock is gone. The file may already
       // belong to another preview. Neither take it nor retire it.
       if (!(yield* Deferred.await(drawing.finished))) {
