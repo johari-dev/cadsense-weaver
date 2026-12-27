@@ -445,10 +445,10 @@ it("picks the part, face or edge under the pointer by its Onshape id", async () 
 it("edits the geometry of only one assembly copy at a time", async () => {
   using opened = await openCubes([
     THREE_CUBES[0]!,
-    { ...THREE_CUBES[1]!, copyOf: "near", turned: true },
+    { ...THREE_CUBES[1]!, at: [0.01, 0, 0], copyOf: "near", turned: true },
   ]);
   const { viewer, picks } = opened;
-  const beside = 200 + 0.03 * PIXELS_PER_METER;
+  const beside = 200 + 0.01 * PIXELS_PER_METER;
   const pickAt = async (x: number, y: number) => {
     picks.select.mockClear();
     await click(viewer, x, y);
@@ -456,6 +456,8 @@ it("edits the geometry of only one assembly copy at a time", async () => {
     return picks.select.mock.lastCall![0]!;
   };
   viewer.setPickMode({ partId: "beside" });
+  // Two pixels inside the other part, within snapping range of the shared seam.
+  expect(await pickAt(228, 150)).toMatchObject({ kind: "part", partId: "near" });
   expect(await pickAt(200, 121)).toMatchObject({ kind: "part", partId: "near" });
   expect(await pickAt(beside, 121)).toMatchObject({ kind: "edge", partId: "beside" });
   const face = await pickAt(beside, 150);

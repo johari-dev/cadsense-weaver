@@ -482,7 +482,10 @@ export function pickModel(
     return { entity, depth, square, pick };
   };
 
-  if (reach > 0) {
+  // A click just across a seam belongs to the neighboring part, even within
+  // snapping distance of the part being edited.
+  const direct = cutPart ?? surface?.part;
+  if (reach > 0 && (direct === undefined || geometryOf(direct))) {
     // An edge of the surface under the pointer can be a little behind the point under it.
     const front = cutPart === null ? (surface?.depth ?? Infinity) : near;
     const limit = front * (1 + 4 * reach);
