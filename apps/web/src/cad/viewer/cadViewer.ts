@@ -256,8 +256,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       send({ type: "clay", on });
     },
     isClay: () => isClay,
-    outlineOf: (faceId) => call("outlineOf", { faceId }),
-    select: (ids) => send({ type: "select", ids }),
+    outlineOf: (faceId, partId) => call("outlineOf", { faceId, partId }),
+    select: (ids, partId) => send({ type: "select", ids, partId }),
     setFocus: (focus) => send({ type: "focus", focus }),
     setPlaces: (places) => send({ type: "places", places }),
     setHint: (volumes) =>

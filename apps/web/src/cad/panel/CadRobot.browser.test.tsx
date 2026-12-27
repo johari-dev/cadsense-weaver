@@ -74,6 +74,7 @@ import {
   CAMERA_MOVED_BY_USER,
   type CadFocus,
   type CadPick,
+  type CadPickMode,
   type CadPlaces,
   type CadViewer,
   CadViewerError,
@@ -207,7 +208,7 @@ const makeViewer = () => {
   const settled = new Set<() => void>();
   const asked = {
     lit: [] as ReadonlyArray<string>,
-    mode: "geometry",
+    mode: "geometry" as CadPickMode,
     models: [] as string[],
     focus: null as CadFocus | null,
     places: null as CadPlaces | null,

@@ -111,6 +111,9 @@ export class CadPlacedDrawing extends Context.Service<
 export interface MateGeometry {
   readonly name: string;
   readonly modelId: string;
+  readonly draft?: Pick<CadDraftDrawing, "baseModelId" | "draftRevision" | "exact"> & {
+    readonly replaced: boolean;
+  };
   readonly placingRevision: number;
   /** Boxes of the other pieces from this same snapshot, for a moving part. */
   readonly others?: ReadonlyArray<Whereabouts>;
@@ -248,6 +251,7 @@ const make = Effect.gen(function* () {
   const currentDrawing = Effect.fn("CadPlacedDrawing.currentDrawing")(function* (
     threadId: ThreadId,
     ids: ReadonlyArray<string> | null,
+    draft?: CadDraftDrawing | null,
   ) {
     const status = Option.getOrNull(
       Option.flatten(
@@ -258,9 +262,17 @@ const make = Effect.gen(function* () {
     );
     const { assembly, revision } = yield* assemblies.read({ threadId });
     const { parts, revision: placingRevision } = yield* placed.read({ threadId });
-    const { modelId } = yield* assemblies.readModel({ threadId });
+    const { modelId } = yield* assemblies.readModel({
+      threadId,
+      ...(draft && { draftModelId: draft.modelId }),
+    });
     // During a sync the file is still of the robot before it, whose pieces were in other places.
-    if (status?.robot?.modelId !== modelId || status.robot.revision !== revision) return null;
+    if (
+      status?.robot?.modelId !== (draft?.baseModelId ?? modelId) ||
+      status.robot.revision !== revision ||
+      (draft && draft.modelId !== modelId)
+    )
+      return null;
     // It can have parts as they were, with another size by now, though their new shape may be here already.
     if (status.robot.isUnconfirmed) return null;
     const model = yield* openModel(cadModelPath(path, stateDir, modelId)).pipe(
@@ -280,7 +292,7 @@ const make = Effect.gen(function* () {
       const transform = own.has(id) ? combined(place, own.get(id)!) : part.transform;
       return [{ part: { ...part, transform }, place, mesh: model.header.meshes[part.mesh]! }];
     });
-    return { model, modelId, revision, pieces, parts, placingRevision };
+    return { assembly, model, modelId, revision, pieces, parts, placingRevision };
   });
 
   const boxesOf = (
@@ -332,10 +344,31 @@ const make = Effect.gen(function* () {
     return draft;
   });
 
+  const openDraft = (threadId: ThreadId) =>
+    mirror.readDraft({ threadId }).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
+        () => Effect.succeed(null),
+      ),
+    );
   const mateTargets: CadPlacedDrawing["Service"]["mateTargets"] = Effect.fn(
     "CadPlacedDrawing.mateTargets",
   )(function* ({ threadId, id, revision, forPicture }) {
-    const drawn = yield* currentDrawing(threadId, forPicture === "moving" ? null : [id]);
+    // A draft file can be evicted during lookup. A failed lookup is not permission
+    // to fall back to the synced assembly.
+    const lookup = yield* latestDraft({ threadId }).pipe(Effect.option);
+    if (Option.isNone(lookup)) return null;
+    const drawing = lookup.value;
+    const drawn = yield* currentDrawing(
+      threadId,
+      forPicture === "moving" ? null : [id],
+      drawing,
+    ).pipe(
+      Effect.catchIf(
+        () => drawing !== null,
+        () => Effect.succeed(null),
+      ),
+    );
     if (!drawn || (revision !== undefined && revision !== drawn.revision)) return null;
     const piece = drawn.pieces.find((one) => one.part.partId === id);
     if (!piece) return null;
@@ -373,8 +406,47 @@ const make = Effect.gen(function* () {
           return null;
       }
     }
+    // A partial rebuild can leave old bodies in the file. Only an explicit replacement
+    // gives us a pick on an edited source, including a copy placed from the synced list.
+    const draft = yield* openDraft(threadId);
+    const tab = draft?.manifest?.source;
+    const replaced = drawing?.replacements.some((one) => one.id === id) ?? false;
+    if (drawing) {
+      if (!draft || !tab || !editedTab(draft) || draft.revision !== drawing.draftRevision)
+        return null;
+      const current = yield* assemblies
+        .readDraftDrawing({
+          threadId,
+          tab,
+          baseModelId: drawing.baseModelId,
+          draftRevision: draft.revision,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (!sameJson(current, drawing)) return null;
+    }
+    if (!replaced && tab && draft && (draft.workingFilesProblem !== null || editedTab(draft))) {
+      const { pieces, sources, ref } = drawn.assembly;
+      const shape = pieces.find((one) => pieceId(one.path) === id)?.shape;
+      const source =
+        copy?.part._tag === "known" ? copy.part.source : shape && sources[shape.source];
+      if (
+        source?.versionId === null &&
+        source.documentId === tab.documentId &&
+        source.elementId === tab.elementId &&
+        ref.workspaceId === tab.workspaceId
+      )
+        return null;
+    }
     return {
       modelId: drawn.modelId,
+      ...(drawing && {
+        draft: {
+          baseModelId: drawing.baseModelId,
+          draftRevision: drawing.draftRevision,
+          exact: drawing.exact,
+          replaced,
+        },
+      }),
       placingRevision: drawn.placingRevision,
       ...(forPicture === "moving" && { others: boxesOf(drawn, id) }),
       place: piece.place,
@@ -499,12 +571,7 @@ const make = Effect.gen(function* () {
   )(function* ({ threadId }) {
     const status = Option.getOrNull(yield* assemblies.status({ threadId }).pipe(Stream.runHead));
     if (!status?.robot || status.isLoading) return null;
-    const draft = yield* mirror.readDraft({ threadId }).pipe(
-      Effect.catchIf(
-        (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
-        () => Effect.succeed(null),
-      ),
-    );
+    const draft = yield* openDraft(threadId);
     if (!draft) return null;
     const tab = editedTab(draft);
     if (!tab) return null;

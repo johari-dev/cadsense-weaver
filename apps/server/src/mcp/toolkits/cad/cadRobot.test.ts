@@ -159,6 +159,7 @@ const connect = Effect.fn("connect")(function* (
     readonly status: CadAssemblyStatus;
     readonly pieces?: CadAssembly["pieces"];
     readonly mates?: CadMates;
+    readonly mateDrawing?: (id: string) => { modelId: string; draftRevision: number };
     /** Bodies of the open draft, by name. Those of `shapeless` cannot be drawn. */
     readonly bodies?: ReadonlyArray<string>;
     /** The draft is being rebuilt, and that does not end. */
@@ -257,8 +258,17 @@ const connect = Effect.fn("connect")(function* (
                 Effect.map(placed.read({ threadId }), (placing) => {
                   const added = placing.parts.find((part) => part.placedId === id);
                   const place = added?.place ?? UNMOVED;
+                  const draft = world?.mateDrawing?.(id);
                   const common = {
-                    modelId: "robot file",
+                    modelId: draft?.modelId ?? "robot file",
+                    ...(draft && {
+                      draft: {
+                        baseModelId: "robot file",
+                        draftRevision: draft.draftRevision,
+                        exact: draft.modelId === "exact",
+                        replaced: id === "arm p1",
+                      },
+                    }),
                     placingRevision: placing.revision,
                     place,
                     transform: added ? place.with(12, place[12]! + 0.01) : place,
@@ -1469,6 +1479,44 @@ live(
       yield* place(inserted.structuredContent.revision, { action: "move", id, at: [160, 0, 0] });
       expect((yield* look({ mate })).text).toContain("Pick again");
     }),
+);
+
+// A synced connector may have moved. Neither a new model of the same edit nor a new edit of
+// the same shape may reuse the picks. A redraw between ends must not produce a mixed picture.
+live("mate preview uses one draft drawing for geometry, picks and the rendered picture", () =>
+  Effect.gen(function* () {
+    let modelId = "local";
+    let draftRevision = 7;
+    let changeBetweenEnds = false;
+    const { mates, look } = yield* connect({
+      status,
+      pieces: [...held, { ...piece("axle", "Axle", BOLT), transform: UNMOVED }],
+      mates: heldMates,
+      mateDrawing: (id) => ({
+        modelId: changeBetweenEnds && id === "axle" ? "local" : modelId,
+        draftRevision,
+      }),
+    });
+    const pick = (id: string) =>
+      Effect.map(mates({ only: "targets", of: [id] }), ({ structuredContent }) => {
+        expect(structuredContent.lines.join(" ")).not.toContain("connector of");
+        return { id, pick: /pick ([\w-]+)/.exec(structuredContent.lines[0]!)![1]! };
+      });
+    const mate = { kind: "revolute", move: yield* pick("axle"), onto: yield* pick("arm p1") };
+    const local = yield* look({ mate });
+    expect(local.drawn?.modelId).toBe("local");
+    expect(local.structuredContent.notes.join(" ")).toContain("draft");
+    modelId = "exact";
+    expect((yield* look({ mate })).isError).toBe(true);
+    const exact = { ...mate, move: yield* pick("axle"), onto: yield* pick("arm p1") };
+    expect((yield* look({ mate: exact })).drawn?.modelId).toBe("exact");
+    changeBetweenEnds = true;
+    expect((yield* look({ mate: { ...exact, move: mate.move } })).isError).toBe(true);
+    changeBetweenEnds = false;
+    draftRevision++;
+    expect((yield* look({ mate: exact })).isError).toBe(true);
+    expect((yield* look()).drawn?.modelId).toBe("robot file");
+  }),
 );
 
 live(

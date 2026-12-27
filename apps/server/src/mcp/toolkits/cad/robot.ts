@@ -480,7 +480,11 @@ const tryMate = Effect.fn("tryMate")(function* (robot: Robot, request: MatePrevi
     const one = yield* drawing
       .mateTargets({ threadId, id, revision: status.revision, forPicture })
       .pipe(Effect.mapError(toFailure));
-    if (!one || one.modelId !== status.robot?.modelId || one.placingRevision !== placing.revision)
+    if (
+      !one ||
+      (one.draft?.baseModelId ?? one.modelId) !== status.robot?.modelId ||
+      one.placingRevision !== placing.revision
+    )
       return yield* invalid(
         "The drawing is missing or out of date. Pick again with cad_read_mates once both parts are drawn.",
       );
@@ -499,9 +503,17 @@ const tryMate = Effect.fn("tryMate")(function* (robot: Robot, request: MatePrevi
       min.every((value, i) => Math.min(max[i]!, box.max[i]!) - Math.max(value, box.min[i]!) > 1e-6),
   );
   return {
+    modelId: moving.modelId,
     transform,
     motion,
     notes: [
+      ...(moving.draft
+        ? [
+            moving.draft.exact
+              ? "This picture includes the open draft's Onshape preview."
+              : "This picture includes the local draft. Some changes may be missing.",
+          ]
+        : []),
       ...(pose.assumedTurn
         ? [
             "The picks leave the turn about the axis open. This shows one possible turn." +
@@ -675,6 +687,7 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
         const more = added === 0 ? "" : `, with ${count(added, "new part")} not in Onshape`;
         const title = `The assembly ${titleOf(robot)}${more}`;
         const places = placesNow(robot);
+        let modelId = status.robot.modelId;
         let motion: string | undefined;
         if (mate) {
           if (
@@ -684,13 +697,14 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
           )
             return yield* invalid("Keep both parts in the picture to preview a mate.");
           const preview = yield* tryMate(robot, mate);
+          modelId = preview.modelId;
           places[mate.move.id] = preview.transform;
           motion = preview.motion;
           warnings.push(...preview.notes);
         }
         const picture = yield* pictures
           .draw(
-            status.robot.modelId,
+            modelId,
             {
               views,
               fit: toFit.ids,
