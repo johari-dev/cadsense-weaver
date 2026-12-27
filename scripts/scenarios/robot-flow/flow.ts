@@ -24,6 +24,7 @@ interface Input {
   readonly restore: string;
   readonly before: number;
   readonly after: number;
+  readonly topAt: (height: number) => number;
   readonly read: () => {
     value: number;
     main: string;
@@ -110,6 +111,12 @@ export async function playRobot(input: Input) {
           if (parts < positions) problems.add("The assembly was replaced by a part or lost pieces");
           const matches =
             targetHeight === "raised" ? top > base + 0.5 : Math.abs(top - base) < 0.001;
+          if (
+            targetHeight &&
+            matches &&
+            Math.abs(top - input.topAt(targetHeight === "raised" ? after : before)) > 0.001
+          )
+            problems.add("The cross tube did not follow the lift in the preview");
           if (targetHeight && matches && !reached) {
             reached = true;
             // The taller assembly may need one fit when it first arrives.
@@ -165,6 +172,8 @@ export async function playRobot(input: Input) {
       await list.waitFor({ state: "hidden" });
     }
     base = top;
+    if (Math.abs(base - input.topAt(before)) > 0.001)
+      throw new Error("The cross tube is missing from the top of the lift");
     positions = parts;
     await shot("base");
     watching = true;

@@ -551,7 +551,9 @@ export const start = async (options: {
         if (workspace === undefined)
           return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
         const placed = workspace.robots[ROBOT_TAB.id] ?? [];
-        return answer(itsRobot.definition(workspace.microversion, placed));
+        const height =
+          options.robotFlow && documentId === ROBOT ? sharedSize(workspace.tables, lift.size) : 0;
+        return answer(itsRobot.definition(workspace.microversion, placed, height));
       }
       if (request.method === "GET" && path === `/documents/${documentId}`) {
         // As Onshape's API description has it. Nobody has recorded one yet.

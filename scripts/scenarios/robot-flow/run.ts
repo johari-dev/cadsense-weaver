@@ -126,6 +126,8 @@ try {
         prompt: "Raise the lift to 1500 mm",
         before: lift.before,
         after: lift.after,
+        // The plates start at 100 mm. A separate 30 mm tube rides on their ends.
+        topAt: (height) => (100 + height + 30) / 1000,
         out,
         startedAt,
         read: () => ({

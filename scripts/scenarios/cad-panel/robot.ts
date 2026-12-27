@@ -233,6 +233,7 @@ const UPRIGHT = [
 interface Piece {
   readonly name: string;
   readonly place: ReadonlyArray<number>;
+  readonly onLift?: boolean;
 }
 /** Of the robot, by the group it is in. `bolts` is how many small parts it has beside those. */
 const piecesOf = (bolts: number, lift: boolean): Readonly<Record<string, ReadonlyArray<Piece>>> => {
@@ -266,7 +267,11 @@ const piecesOf = (bolts: number, lift: boolean): Readonly<Record<string, Readonl
         name: "Upright",
         place: placed([side * 0.15, -0.15, 0.36], ...UPRIGHT),
       })),
-      ...[0.13, 0.33, 0.56].map((z) => ({ name: "Cross tube", place: placed([0, -0.15, z]) })),
+      ...[0.13, 0.33].map((z) => ({ name: "Cross tube", place: placed([0, -0.15, z]) })),
+      // The top tube sits on the lift plates, 100 mm above the floor plus their height.
+      lift
+        ? { name: "Cross tube", place: placed([0, -0.05, 0.115]), onLift: true }
+        : { name: "Cross tube", place: placed([0, -0.15, 0.56]) },
       ...sides.map((side) => ({
         name: "Bracket",
         place: placed([side * 0.21, -0.05, lift ? 0.14 : 0.2], ...UPRIGHT),
@@ -300,7 +305,13 @@ export interface RobotBracket {
 }
 
 export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true, lift = false) => {
-  const shapes = lift ? { ...SHAPES, ...HARDWARE_SHAPES } : SHAPES;
+  const shapes = lift
+    ? {
+        ...SHAPES,
+        ...HARDWARE_SHAPES,
+        [id("b6")]: { ...SHAPES[id("b6")]!, size: [0.42, 0.05, 0.03] as const },
+      }
+    : SHAPES;
   let isBatteryMoved = false;
   let withheld: string | null = null;
   let isSlow = false;
@@ -311,7 +322,11 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true, 
     })
     .filter(([, pieces]) => pieces.length > 0);
   /** The whole assembly as Onshape describes it at one version of the document. */
-  const definition = (microversionId: string, more: ReadonlyArray<FakeCopy> = []) => {
+  const definition = (
+    microversionId: string,
+    more: ReadonlyArray<FakeCopy>,
+    liftHeight: number,
+  ) => {
     const own = (elementId: string) => ({
       documentId: bracket.documentId,
       documentMicroversion: microversionId,
@@ -324,12 +339,16 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true, 
     const parts = groups.map(([group, pieces], at) => {
       const groupId = `G${at}`;
       occurrences.push({ path: [groupId], transform: placed([0, 0, 0]), hidden: false });
-      const instances = pieces.map(({ name, place }, index) => {
+      const instances = pieces.map(({ name, place, onLift }, index) => {
         const count = (counts.get(name) ?? 0) + 1;
         counts.set(name, count);
         const instance = `P${index}`;
         const isMoved = name === "Battery" && isBatteryMoved;
-        const transform = isMoved ? place.with(7, place[7]! - 0.09) : place;
+        const transform = onLift
+          ? place.with(11, place[11]! + liftHeight / 1000)
+          : isMoved
+            ? place.with(7, place[7]! - 0.09)
+            : place;
         occurrences.push({ path: [groupId, instance], transform, hidden: false });
         const isBracket = name === "Bracket";
         const tab = isBracket ? bracket.tab : tabOf(name);
