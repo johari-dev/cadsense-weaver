@@ -1445,7 +1445,7 @@ it("shows only the selected body’s sizes, with changes first and a searchable 
     feature("other", "extrude", "Plate", { depth: "#other" }),
   ];
   const draft = {
-    ...partOf("4", 450, []),
+    ...partOf("4", 4450, []),
     baseFeatures: features,
     workingFeatures: features,
     variableTables: [{ variableStudioReference: { referenceElementId: elementId }, variables }],
@@ -1491,7 +1491,17 @@ it("shows only the selected body’s sizes, with changes first and a searchable 
   }
   const height = sizesCard.getByLabelText("#height Value");
   await height.fill("97 mm");
-  await act(() => app.cad.set({ draft: { ...draft, workingFeatures: [...features] } }));
+  await act(() =>
+    app.cad.set({
+      draft: {
+        ...draft,
+        revision: draft.revision + 1,
+        workingFeatures: [...features],
+        variableChanges: [{ elementId, name: "length", expression: "91 mm" }],
+      },
+    }),
+  );
+  await expect.element(sizesCard.getByLabelText("#length Value")).toHaveValue("91 mm");
   await expect.element(height).toHaveValue("97 mm");
   await userEvent.keyboard("{Escape}");
   await button(/^All sizes/).click();
@@ -1536,7 +1546,7 @@ it("shows only the selected part's first six reads from sixty sizes and counts i
     feature("frame", "extrude", "Frame", { depth: "#pitch3" }),
   ];
   const draft = {
-    ...partOf("4", 451, []),
+    ...partOf("4", 4452, []),
     baseFeatures: features,
     workingFeatures: features,
     variableTables: [{ variableStudioReference: { referenceElementId: elementId }, variables }],
@@ -1604,6 +1614,7 @@ it("shows only the selected part's first six reads from sixty sizes and counts i
   await expect.element(detail).toBeVisible();
   await summary.click();
   await expect.element(button(/^Turns on Entry wheel assembly long name <11>/)).toBeInTheDocument();
+  await expect.element(detail).not.toBeInTheDocument();
   await shot("assembly-sixty-mates");
   await button(/^Turns on Entry wheel assembly long name <1>\./).click();
   await button(/^All sizes/).click();
@@ -1618,7 +1629,11 @@ it("shows only the selected part's first six reads from sixty sizes and counts i
   await shot("assembly-sixty-unknown");
   await act(() =>
     app.cad.set({
-      draft: { ...draft, variableChanges: [{ elementId, name: "pitch55", expression: formula }] },
+      draft: {
+        ...draft,
+        revision: draft.revision + 1,
+        variableChanges: [{ elementId, name: "pitch55", expression: formula }],
+      },
     }),
   );
   await expect.element(sizesCard.getByLabelText("#pitch55 Value")).toHaveValue(formula);
