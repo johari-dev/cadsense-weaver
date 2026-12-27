@@ -482,8 +482,8 @@ export function pickModel(
     return { entity, depth, square, pick };
   };
 
-  // A click just across a seam belongs to the neighboring part, even within
-  // snapping distance of the part being edited.
+  // A direct hit on any other part wins over snapping to the edited part.
+  // This includes both a shared seam and a part behind the silhouette.
   const direct = cutPart ?? surface?.part;
   if (reach > 0 && (direct === undefined || geometryOf(direct))) {
     // An edge of the surface under the pointer can be a little behind the point under it.
