@@ -1,5 +1,6 @@
 import {
   type CadAssembly,
+  type CadVariableStudio,
   type CadAssemblyPiece,
   type CadMates,
   type CadPlacedOn,
@@ -20,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import { type OnshapeBridge, unusableAnswer } from "../OnshapeBridge.ts";
 import {
   type MateOwner,
@@ -344,6 +346,30 @@ const surroundingsOf = (
     : null;
 };
 
+/** Keep the document's shared sizes with the assembly. Messages never need to ask Onshape.
+ * Tables are read from the workspace, so discard them if it moved since we read the assembly.
+ */
+const sharedSizes = Effect.fn("sharedSizes")(function* (
+  { bridge, tab, accountId }: AssemblyRead,
+  tabs: Effect.Success<ReturnType<typeof readTabs>>["tabs"],
+  version: OnshapeMicroversionId,
+) {
+  const studios = tabs.filter(({ elementType }) => elementType === "VARIABLESTUDIO");
+  if (!studios.length) return { studios: [], incomplete: !tabs.length };
+  const reads = PartStudioReads.make(bridge, tab, accountId);
+  const found = yield* Effect.forEach(
+    studios,
+    ({ id, name }) =>
+      reads.ownTable(OnshapeElementId.make(id)).pipe(
+        Effect.map((table) => table && { ...table, name }),
+        Effect.orElseSucceed(() => null),
+      ),
+    { concurrency: 4 },
+  );
+  if ((yield* reads.microversion) !== version) return { studios: [], incomplete: true };
+  return { studios: found.filter((table) => table !== null), incomplete: found.includes(null) };
+});
+
 /**
  * An assembly as it is in a workspace now, with its name, and the versions of the tabs it was read with. It is
  * at least as new as `askedAt`.
@@ -354,6 +380,10 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
   {
     readonly assembly: CadAssembly;
     readonly tabVersions: TabVersions;
+    readonly readStudios: Effect.Effect<{
+      readonly studios: ReadonlyArray<CadVariableStudio>;
+      readonly incomplete: boolean;
+    }>;
     /** As in `surroundingsOf`. */
     readonly surroundings: string | null;
     readonly askedAt: DateTime.Utc;
@@ -388,6 +418,10 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
       ...found,
       ...(known && { mates: known }),
     },
+    readStudios: sharedSizes(input, tabs, microversionId).pipe(
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => ({ studios: [], incomplete: true })),
+    ),
     tabVersions: versions,
     surroundings: surroundingsOf({ tabs, versions }, tab.documentId, found.sources),
     askedAt,

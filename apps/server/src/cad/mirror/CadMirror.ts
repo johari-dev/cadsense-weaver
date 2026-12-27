@@ -110,7 +110,9 @@ const TABLE_USERS_TIMEOUT = "8 seconds";
  * here, because a send waits for it that only needs those. The shape follows, and who else uses a Variable Studio is not asked.
  */
 export interface OnlyInPlaceOf {
-  /** A click in the assembly, as opposed to the import for a send. */
+  /** An edit of a named assembly part may only activate the version the agent inspected. */
+  readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
+  /** Picking a part in the assembly, as opposed to the import for a send. */
   readonly picked?: true;
   /**
    * The revision of the copy that may go, or null when there must be none. Else `draft-changed`, also with
@@ -1099,12 +1101,23 @@ const make = Effect.gen(function* () {
     return yield* Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openToReplace(threadId, discardRevision));
       const accountId = yield* signedInAccount;
+      // Ordinary clicks can reopen a retained draft offline. A named edit must also
+      // match live main, even when replaceCopy can use the retained tab as-is.
+      const expectedMicroversionId = only?.expectedMicroversionId;
+      if (expectedMicroversionId !== undefined) {
+        const current = yield* PartStudioReads.make(bridge, studio.value, accountId).microversion;
+        yield* requireMain(current, expectedMicroversionId);
+      }
       return yield* replaceCopy({
         threadId,
         only,
         onlyIfEmpty: input.onlyIfEmpty,
         studio: studio.value,
         accountId,
+        ...(expectedMicroversionId !== undefined && {
+          expectedMicroversionId,
+          current: expectedMicroversionId,
+        }),
         opened,
         discardRevision,
       });
