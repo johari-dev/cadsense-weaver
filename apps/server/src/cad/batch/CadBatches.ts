@@ -3105,13 +3105,9 @@ const make = Effect.gen(function* () {
     if (earlier && earlier.microversionId !== microversionId) yield* dropModel(job);
     const forPanel = pending?.faces ?? (visible ? yield* Effect.forkIn(draw, scope) : null);
     if (forPanel) panelDrawings.set(batchId, { microversionId, faces: forPanel });
-    // Undo can reach disk before the rebuild notification. Once the desktop starts
-    // the feature read it holds the same queue as Send, even if we stop listening.
+    // Once the desktop starts the feature read it holds the same queue as Send.
+    if (yield* obsoletePreview(job)) return;
     const active = drawingNow.get(job.saved.batch.plan.source.documentId);
-    if (job.obsolete) {
-      if (active?.job === job && !active.release) yield* supersede(active);
-      if (yield* Deferred.isDone(job.obsolete)) return;
-    }
     // Only reads can be interrupted. A write must finish recording its reply
     // so the next preview or the cleanup pass can prove which branch it owns.
     const cancelled = job.obsolete && Deferred.await(job.obsolete).pipe(Effect.as(null));
@@ -3792,7 +3788,7 @@ const make = Effect.gen(function* () {
 
     const isAllSent = !hasStepsLeft(job.saved);
     // First, because Onshape refuses a feature that needs a variable it does not know.
-    if (job.obsolete && (yield* Deferred.isDone(job.obsolete))) return;
+    if (yield* obsoletePreview(job)) return;
     yield* sendTables(job, branchId);
     if (isResumed && isAllSent && !job.saved.previewThread) {
       yield* job.setState({ _tag: "checking" });
@@ -5349,6 +5345,15 @@ const make = Effect.gen(function* () {
 
   const coversEdit = ({ stop, partly }: CadLocalResult) =>
     !stop || (partly && !partly.doubtful.length && !partly.leftOut.length && !partly.missesParts);
+
+  // Undo can reach disk before the rebuild notification while we wait for the
+  // workspace list or write history. Check again before starting the next phase.
+  const obsoletePreview = Effect.fnUntraced(function* (job: Job) {
+    if (!job.obsolete) return false;
+    const active = drawingNow.get(job.saved.batch.plan.source.documentId);
+    if (active?.job === job && !active.release) yield* supersede(active);
+    return yield* Deferred.isDone(job.obsolete);
+  });
 
   const supersede = Effect.fn("CadBatches.supersede")(function* (
     drawing: Drawing,

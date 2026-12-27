@@ -16516,6 +16516,7 @@ const bigScenario = (
 // A version still behind that proof must not strand our workspace as foreign.
 for (const pause of [
   "workspace list",
+  "workspace list before rebuild notification",
   "foreign edit",
   "write history",
   "write before rebuild notification",
@@ -16571,8 +16572,8 @@ for (const pause of [
       });
       world.undoVariable();
       if (written) world.changeVariable("width", "60 mm");
-      // The history reply can beat both Send and the notification for an already saved Undo.
-      const delayed = pause === "write before rebuild notification";
+      // The workspace list or history can return before the notification for a saved Undo.
+      const delayed = pause.endsWith("before rebuild notification");
       if (!delayed) {
         yield* world.built(true);
         yield* Deferred.await(undone).pipe(Effect.timeout("2 seconds"));
@@ -16582,8 +16583,8 @@ for (const pause of [
       yield* Deferred.await(decision).pipe(Effect.timeout("2 seconds"));
       yield* Fiber.interrupt(watching);
       assert.deepEqual(onshape.calls.slice(beforeUndo).filter(obsoleteRead), []);
-      if (delayed) yield* world.sendAll;
       if (written) {
+        if (delayed) yield* world.sendAll;
         yield* world.refreshed;
         assert.deepEqual(sizesIn(world)?.slice(0, 2), ["width 60 mm", "height 20 mm"]);
         assert.lengthOf(onshape.calls.filter(isMerge), 1);
