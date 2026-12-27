@@ -5,6 +5,7 @@ import {
   type CadCancelAssemblyInput,
   type CadOpenAssemblyInput,
   CadAssemblyStatus,
+  type CadDraftDrawing,
   type CadError,
   type CadLocalError,
   type CadPartStudioRef,
@@ -170,18 +171,20 @@ export class CadAssemblies extends Context.Service<
     readonly expectShape: (
       input: CadThreadInput & { readonly tab: CadPartStudioRef; readonly modelId: string },
     ) => Effect.Effect<void, CadLocalError>;
-    /** A separate drawing for the panel. Only the occurrences named by the part id map change. */
+    /** A drawing already made for this tab, edit and assembly, while its file is still here. */
+    readonly readDraftDrawing: (
+      input: DraftInput,
+    ) => Effect.Effect<CadDraftDrawing | null, CadLocalError>;
+    /** A separate drawing. Only the occurrences named by the part id map change. */
     readonly drawDraft: (
-      input: CadThreadInput & {
-        readonly baseModelId: string;
-        readonly tab: CadPartStudioRef;
+      input: DraftInput & {
         readonly modelId: string;
         /** Part id as last synced to the id of its replacement in the draft model. */
         readonly partIds: ReadonlyMap<string, string>;
         /** A missing solid must never be filled in from the sync in an exact drawing. */
         readonly exact?: boolean;
       },
-    ) => Effect.Effect<string | null, CadLocalError>;
+    ) => Effect.Effect<CadDraftDrawing | null, CadLocalError>;
     /** Optional, shared by everyone watching this first load. */
     readonly readThumbnail: (
       input: CadThreadInput & { readonly revision: number },
@@ -275,7 +278,18 @@ interface Opening {
   readonly onSaved: ((revision: number) => void) | undefined;
 }
 
+interface DraftInput extends CadThreadInput {
+  readonly baseModelId: string;
+  readonly tab: CadPartStudioRef;
+  readonly draftRevision: number;
+}
+
 interface Opened {
+  draft?: {
+    readonly tab: CadPartStudioRef;
+    readonly drawing: CadDraftDrawing;
+    readonly robot: Saved["robot"];
+  };
   /** Remember even a cancelled list, so an older reopen of the same tab cannot bring it back. */
   lastRead: { readonly order: number; readonly tab: CadPlacedOn } | null;
   saved: Saved | null;
@@ -624,8 +638,34 @@ const make = Effect.gen(function* () {
     })),
   ];
 
+  const readDraftDrawing: CadAssemblies["Service"]["readDraftDrawing"] = Effect.fn(
+    "CadAssemblies.readDraftDrawing",
+  )(function* ({ threadId, baseModelId, tab, draftRevision }) {
+    const opened = yield* find(threadId);
+    const { saved, draft } = opened;
+    if (
+      !draft?.drawing.replacements.length ||
+      !saved?.robot ||
+      isMissingShapes(saved) ||
+      opened.isLoading ||
+      saved.isDrawingBroken ||
+      saved.robot !== draft.robot ||
+      saved.robot.revision !== saved.revision ||
+      draft.drawing.baseModelId !== baseModelId ||
+      draft.drawing.draftRevision !== draftRevision ||
+      !sameJson(tab, draft.tab)
+    )
+      return null;
+    const file = yield* models
+      .readAssembly({ threadId, draftModelId: draft.drawing.modelId })
+      .pipe(Effect.orElseSucceed(() => null));
+    return file && opened.draft === draft && opened.saved === saved && !opened.isLoading
+      ? draft.drawing
+      : null;
+  });
+
   const drawDraft: CadAssemblies["Service"]["drawDraft"] = Effect.fn("CadAssemblies.drawDraft")(
-    function* ({ threadId, tab, baseModelId, modelId, partIds, exact }) {
+    function* ({ threadId, tab, baseModelId, modelId, partIds, exact = false, draftRevision }) {
       const opened = yield* find(threadId);
       const { saved, extra } = opened;
       if (
@@ -666,25 +706,44 @@ const make = Effect.gen(function* () {
       )
         return null;
       const shapes = [...saved.shapes.map((s) => s.modelId), ...extra.shapes];
-      let changed = false;
+      const replacements: Array<{ id: string; partId: string }> = [];
       const shown = pieces.map((piece) => {
-        if (piece.shape?.source !== source || piece.state !== "shown") return piece;
+        if (piece.shape?.source !== source || piece.state !== "shown" || !piece.transform)
+          return piece;
         const partId = partIds.get(piece.shape.partId);
         if (!partId) return piece;
-        changed = true;
+        replacements.push({ id: pieceId(piece.path), partId });
         return { ...piece, shape: { source: shapes.length, partId } };
       });
-      if (!changed) return null;
+      if (!replacements.length) return null;
       const answer = yield* models.saveAssembly({
         threadId,
         draftOf: saved.robot,
         pieces: withPlaced(shown, extra, sources.length),
         shapes: [...shapes, modelId],
-        movable: [],
+        movable: replacements.map(({ id }) => id),
         isWhole: true,
-        whenSaved: () => Effect.void,
+        whenSaved: ({ modelId: drawn, own }) =>
+          Effect.sync(() => {
+            if (!drawn) return;
+            const drawnParts = replacements.filter(({ id }) => Object.hasOwn(own, id));
+            opened.draft = {
+              tab,
+              robot: saved.robot,
+              drawing: {
+                draftRevision,
+                baseModelId,
+                exact,
+                modelId: drawn,
+                partModelId: modelId,
+                replacements: drawnParts,
+              },
+            };
+          }),
       });
-      return answer.modelId;
+      return answer.modelId && opened.draft?.drawing.replacements.length
+        ? opened.draft.drawing
+        : null;
     },
     (effect, { threadId }) => threadLock.withLock(threadId, effect),
   );
@@ -1252,6 +1311,7 @@ const make = Effect.gen(function* () {
     studioFor,
     drawWith,
     drawDraft,
+    readDraftDrawing,
     shapeOf,
     loadShape,
     expectShape,

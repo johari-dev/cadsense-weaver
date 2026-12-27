@@ -4974,7 +4974,14 @@ it("keeps the same selected occurrence as its local and exact drawings arrive", 
   const assembly = robot();
   const baseModelId = assembly.status.robot!.modelId;
   const draft = partOf("4", 302);
-  const drawing = { baseModelId, draftRevision: 302, modelId: "partial robot", exact: false };
+  const drawing = {
+    baseModelId,
+    draftRevision: 302,
+    modelId: "partial robot",
+    exact: false,
+    partModelId: "partial part",
+    replacements: [{ id: "arm p1", partId: "p1" }],
+  };
   const result = rebuiltHere(302);
   const rebuild = { result, rebuilding: null, drawing };
   await using app = await openRobot({ assembly, draft, rebuild });
