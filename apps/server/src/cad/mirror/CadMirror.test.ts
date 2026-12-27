@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
+  type CadDraft,
   type CadModelBase,
   type CadPartLook,
   CadRequestError,
@@ -1807,6 +1808,199 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(yield* world.draft).toEqual(before);
         expect(world.models.saves).toHaveLength(1);
       }),
+    );
+  });
+
+  // A merge refresh can lose a later edit (including one made during the read), replay
+  // a sent add, forget an undo back to the old value, or carry another draft onto main.
+  // A broken working file and a moved main must still stop it, even after a lost reply.
+  describe("edits after Send", () => {
+    const refresh = (world: Effect.Success<typeof makeWorld>, click: CadDraft, featureIds = {}) => {
+      const { source, accountId, apiVersion } = click.manifest!;
+      return world.mirror.sync({
+        threadId,
+        discardRevision: click.revision,
+        expectedMicroversionId: world.onshape.microversion,
+        sent: {
+          plan: {
+            source,
+            draftRevision: click.revision,
+            operations: click.operations,
+            variableChanges: click.variableChanges,
+            partLooks: click.partLooks ?? [],
+          },
+          workingFeatures: click.workingFeatures,
+          historySince: click.placementSince ?? click.historySince,
+          featureIds,
+          accountId,
+          apiVersion,
+        },
+      });
+    };
+
+    it.effect.each(["62 mm", "40 mm"])("keeps a later shared width of %s after restart", (width) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        yield* world.import();
+        yield* world.setValues(1, change("width", "50 mm"));
+        const click = yield* world.draft;
+        yield* world.setValues(click.revision, change("width", width));
+        world.onshape.editTable([row("width", "50 mm"), row("height", "30 mm"), SIZES[2]!]);
+        yield* refresh(world, click);
+        const draft = yield* (yield* world.restart).readDraft({ threadId });
+        expect(draft.manifest?.source.microversionId).toBe(world.onshape.microversion);
+        expect(draft.variableChanges).toEqual([change("width", width)]);
+        const history = yield* world.history;
+        const start = history.at(-1);
+        expect(history[0]?.undoTo).toBe(start?.revision);
+        expect(start?.undoTo).toBeNull();
+        expect((yield* world.version(start!.revision)).variableChanges).toEqual([]);
+      }),
+    );
+
+    it.effect("keeps an edit during the shape read on top of main's other field", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const sent = renamed(extrude, "sent");
+        yield* world.update(1, update(sent));
+        const click = yield* world.draft;
+        const merged = { ...sent, suppressed: true };
+        world.onshape.edit(base.with(2, merged));
+        world.onshape.before = (path) =>
+          path.endsWith("/tessellatededges")
+            ? world
+                .update(click.revision, update(renamed(sent, "later")))
+                .pipe(Effect.orDie, Effect.asVoid)
+            : Effect.void;
+        yield* refresh(world, click);
+        const draft = yield* world.draft;
+        expect(draft.workingFeatures).toEqual(base.with(2, renamed(merged, "later")));
+        expect(draft.operations).toEqual([update(renamed(merged, "later"))]);
+      }),
+    );
+
+    it.effect("retargets later edits to the id assigned by the merge and keeps undo on main", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const local = added("temporary");
+        const actual = { ...local, featureId: id("actual") };
+        yield* world.update(1, {
+          _tag: "add-feature",
+          feature: local,
+          afterFeatureId: fillet.featureId,
+        });
+        const click = yield* world.draft;
+        const look: CadPartLook = {
+          madeBy: local.featureId,
+          nth: 0,
+          name: "New part",
+          given: { min: [0, 0, 0], max: [1, 1, 1], count: 1 },
+        };
+        const edit = yield* world.update(click.revision, update(renamed(local, "later")));
+        yield* world.mirror.updateDraft(
+          { threadId, revision: edit.revision, operations: [], partLooks: [look] },
+          "user",
+        );
+        world.onshape.edit([...base, actual]);
+        yield* refresh(world, click, { temporary: actual.featureId });
+        const draft = yield* world.draft;
+        expect(draft.operations).toEqual([update(renamed(actual, "later"))]);
+        expect(draft.partLooks).toEqual([{ ...look, madeBy: actual.featureId }]);
+        const history = yield* world.history;
+        const last = history.find((one) => one.revision === history[0]?.undoTo)!;
+        expect((yield* world.version(last.revision)).partLooks ?? []).toEqual([]);
+        expect((yield* world.version(last.undoTo!)).workingFeatures).toEqual([...base, actual]);
+        expect(history.at(-1)?.revision).toBe(last.undoTo);
+      }),
+    );
+
+    // Later edits have no consent to overwrite a teammate's change outside the send.
+    it.effect.each(["rename", "delete", "variable"] as const)(
+      "keeps the old draft and its history for a teammate's %s",
+      (what) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          yield* world.import();
+          yield* world.update(1, update(renamed(sketch, "sent")));
+          const click = yield* world.draft;
+          if (what === "variable") {
+            yield* world.setValues(click.revision, change("width", "53 mm"));
+            world.onshape.table = [row("width", "48 mm"), ...SIZES.slice(1)];
+          } else yield* world.update(click.revision, update(renamed(fillet, "later")));
+          world.onshape.edit(
+            what === "delete"
+              ? click.workingFeatures.slice(0, -1)
+              : click.workingFeatures.with(3, renamed(fillet, "theirs")),
+          );
+          const before = yield* world.draft;
+          const history = yield* world.history;
+          expect(yield* Effect.flip(refresh(world, click))).toEqual(requestError("draft-changed"));
+          expect(yield* world.draft).toEqual(before);
+          expect(yield* world.history).toEqual(history);
+        }),
+    );
+
+    // An undo can remove a name or just one field of an appearance. The previous
+    // Onshape appearance is not in the click, so dropping that undo would be silent.
+    it.effect.each(["name", "color"] as const)("leaves an undone %s intact", (what) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const look: CadPartLook = {
+          madeBy: extrude.featureId,
+          nth: 0,
+          name: "Bracket",
+          given: { min: [0, 0, 0], max: [1, 1, 1], count: 1 },
+        };
+        const paint = (revision: number, partLooks: CadPartLook[]) =>
+          world.mirror.updateDraft({ threadId, revision, operations: [], partLooks }, "user");
+        yield* paint(1, what === "name" ? [look] : [{ ...look, color: [1, 2, 3] }]);
+        const click = yield* world.draft;
+        yield* paint(click.revision, what === "name" ? [] : [look]);
+        world.onshape.edit(base);
+        const before = yield* world.draft;
+        expect(yield* Effect.flip(refresh(world, click))).toEqual(requestError("draft-changed"));
+        expect(yield* world.draft).toEqual(before);
+      }),
+    );
+
+    it.effect("accepts the verified spelling of a sent field while preserving its later edit", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        yield* world.update(1, update(renamed(sketch, "sent")));
+        const click = yield* world.draft;
+        yield* world.update(click.revision, update(renamed(sketch, "later")));
+        world.onshape.edit(base.with(1, renamed(sketch, "Sent")));
+        yield* refresh(world, click);
+        expect((yield* world.draft).operations).toEqual([update(renamed(sketch, "later"))]);
+      }),
+    );
+
+    it.effect.each(["replacement", "unreadable", "moved main"] as const)(
+      "refuses a stale refresh after %s",
+      (why) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          yield* world.import();
+          yield* world.update(1, update(renamed(sketch, "sent")));
+          const click = yield* world.draft;
+          if (why === "replacement") yield* world.import(click.revision);
+          yield* world.update((yield* world.draft).revision, update(renamed(sketch, "later")));
+          if (why === "unreadable") yield* world.fs.writeFileString(world.workingPath, "{");
+          world.onshape.edit(click.workingFeatures);
+          const run = refresh(world, click);
+          if (why === "moved main") world.onshape.edit(base);
+          const before = yield* world.draft;
+          expect(yield* Effect.flip(run)).toEqual(
+            requestError(why === "moved main" ? "main-keeps-changing" : "draft-changed"),
+          );
+          expect(yield* world.draft).toEqual(before);
+        }),
     );
   });
 

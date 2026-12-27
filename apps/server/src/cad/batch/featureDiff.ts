@@ -298,7 +298,7 @@ const withReferences = (
  */
 export const planSteps = (input: {
   /** A sync makes a draft, so keep its names as typed. Only conflicts take the requested side. */
-  readonly forDraft?: "main" | "local";
+  readonly forDraft?: "main" | "local" | { readonly beforeSend: ReadonlyArray<OnshapeFeature> };
   readonly base: ReadonlyArray<OnshapeFeature>;
   readonly main: ReadonlyArray<OnshapeFeature>;
   readonly operations: ReadonlyArray<CadOperation>;
@@ -311,6 +311,15 @@ export const planSteps = (input: {
   readonly hasMissingPick: boolean;
 } => {
   const baseById = byId(input.base);
+  // Onshape can rewrite the fields it received. Only those fields were verified by
+  // holdsPlan. An edit to any other field must still find a concurrent change.
+  const beforeSend =
+    typeof input.forDraft === "object" ? byId(input.forDraft.beforeSend) : undefined;
+  const wasSent = (feature: OnshapeFeature, field: Field) => {
+    if (!beforeSend) return false;
+    const before = beforeSend.get(feature.featureId);
+    return !before || isEdited(read(before, field), read(feature, field));
+  };
   const mainById = byId(input.main);
   const conflicts: Array<CadConflict> = [];
   const steps: Array<BatchStep> = [];
@@ -335,7 +344,7 @@ export const planSteps = (input: {
     if (operation._tag === "delete-feature") {
       if (main === undefined) return;
       const isEditedInMain = fieldsOf(base, main).some(
-        (field) => !sameFeatureJson(read(base, field), read(main, field)),
+        (field) => !wasSent(base, field) && !sameFeatureJson(read(base, field), read(main, field)),
       );
       if (isEditedInMain) {
         conflicts.push({ _tag: "edit-versus-delete", ...conflict, deletedBy: "local" });
@@ -364,7 +373,7 @@ export const planSteps = (input: {
       };
       const isChangedInMain = !sameFeatureJson(values.base, values.main);
       if (isChangedInMain && !isEdited(values.main, values.local)) continue;
-      if (isChangedInMain) {
+      if (isChangedInMain && !wasSent(base, field)) {
         conflicts.push({
           _tag: "same-field",
           ...conflict,
@@ -517,7 +526,15 @@ const withNumbers = (feature: OnshapeFeature): OnshapeFeature => {
  * the ids Onshape filled in, because sending those back freezes the pick. A compressed pick keeps them,
  * unless its list came back empty: then its text alone says what it picks.
  */
-export const toSend = (feature: OnshapeFeature, featureIds: FeatureIds): OnshapeFeature => {
+export const toSend = (feature: OnshapeFeature, featureIds: FeatureIds): OnshapeFeature =>
+  withNumbers(withFeatureIds(feature, featureIds, true));
+
+/** Locally only the placeholder ids change. Keep picks and sketch numbering intact. */
+export const withFeatureIds = (
+  feature: OnshapeFeature,
+  featureIds: FeatureIds,
+  sending = false,
+): OnshapeFeature => {
   const placeholders = Object.entries(featureIds);
   const chosen = new Map(placeholders);
   const visit = (value: Json, key: string): Json => {
@@ -535,14 +552,14 @@ export const toSend = (feature: OnshapeFeature, featureIds: FeatureIds): Onshape
     const { deterministicIds, queryString } = value;
     const hasIds = Array.isArray(deterministicIds) && deterministicIds.length > 0;
     const isCompressed = typeof queryString === "string" && queryString.includes("qCompressed(");
-    const dropsIds = hasQuery(value) && !(isCompressed && hasIds);
+    const dropsIds = sending && hasQuery(value) && !(isCompressed && hasIds);
     return Object.fromEntries(
       Object.entries(value)
         .filter(([name]) => !(dropsIds && name === "deterministicIds"))
         .map(([name, item]) => [name, visit(item, name)]),
     );
   };
-  return withNumbers(visit(feature, "") as OnshapeFeature);
+  return visit(feature, "") as OnshapeFeature;
 };
 
 interface Difference {
