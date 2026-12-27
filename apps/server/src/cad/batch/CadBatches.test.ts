@@ -480,7 +480,10 @@ const startWorld = Effect.fn("startWorld")(function* (
       part: { _tag: "draft", madeBy, nth: 0, since: draft.placementSince ?? historySince },
     }));
   const isExtrude = ({ featureType }: OnshapeFeature) => featureType === "extrude";
-  const syncPart: CadPartAndRobot.CadPartAndRobot["Service"]["syncPart"] = ({
+  type SyncPart = CadPartAndRobot.CadPartAndRobot["Service"]["syncPart"];
+  let lastSent: Parameters<SyncPart>[0]["sent"];
+  const syncPart: SyncPart = ({
+    sent,
     discardRevision,
     expectedMicroversionId,
     keep,
@@ -512,6 +515,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         return;
       }
       if (discardRevision === undefined) return yield* syncKeepingEdits;
+      lastSent = sent;
       yield* Queue.offer(syncs, discardRevision);
       if (draft.manifest === null) {
         return yield* new CadRequestError({ reason: "not-in-onshape" });
@@ -936,6 +940,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         },
       }),
     draft: () => draft,
+    lastSent: () => lastSent,
     syncKeeping: Effect.suspend(() =>
       batches().sync({ threadId, keep: { revision: draft.revision } }),
     ),
@@ -6859,6 +6864,34 @@ for (const [title, prepare] of [
           world.onshape.editElsewhere(world.onshape.mainId);
           assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
         }
+      }),
+  );
+}
+
+// The refresh could use the live draft instead of the click, or forget the new ids
+// after recovering a merge whose reply was lost.
+for (const lost of [false, true]) {
+  scenario(
+    `edits after Send: refresh gets the frozen draft and assigned ids, lost=${lost}`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(pocket);
+        const click = world.draft();
+        yield* world.apply;
+        const checked = yield* world.settled;
+        world.change(setValue("Fillet", "radius", "8 mm"));
+        if (lost) world.onshape.interfere({ on: isMerge, lose: "answer" });
+        yield* world.merge;
+        if (lost) {
+          yield* world.settled;
+          yield* world.restart;
+          yield* world.merge;
+        }
+        yield* world.refreshed;
+        assert.strictEqual(world.onshape.calls.filter(isMerge).length, 1);
+        assert.deepEqual(world.lastSent()?.workingFeatures, click.workingFeatures);
+        assert.deepEqual(world.lastSent()?.plan, checked.plan);
+        assert.deepEqual(world.lastSent()?.featureIds, checked.featureIds);
       }),
   );
 }

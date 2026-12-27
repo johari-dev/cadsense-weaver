@@ -1091,7 +1091,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     threadId: ThreadId,
     previous: OpenCopy,
     next: Edits & Pick<NextCopy, "baseFeatures">,
-    restart: boolean,
+    restart: boolean | { readonly after: number },
     move: (edits: Edits) => Effect.Effect<Edits, CadRequestError>,
   ) {
     const history: Array<typeof StoredVersion.Type> = [];
@@ -1101,12 +1101,13 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     >();
     const current = previous.history[0];
     // Document steps can still refer to a file that has fallen out of the tab's own history.
-    const stage = Effect.fnUntraced(function* (id: string) {
+    const stage = Effect.fnUntraced(function* (id: string, baseline = false) {
       const saved = known.get(id);
       if (saved) return saved;
       const old = yield* readVersion(threadId, id);
-      const edits =
-        current && id === versionFile(current)
+      const edits = baseline
+        ? { workingFeatures: next.baseFeatures, variableChanges: [], partLooks: [] }
+        : current && id === versionFile(current)
           ? next
           : yield* move({
               ...old,
@@ -1120,16 +1121,24 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       const file = path.join(pathsOf(threadId).versions, `${fileId}.json`);
       yield* writeAtomically(file, text).pipe(Effect.catch(storageFailed));
       const moved = { contentId, fileId, changesVariables: variableChanges.length > 0 };
-      known.set(id, moved);
+      if (!baseline) known.set(id, moved);
       return moved;
     });
     // Keep a clean baseline for undo and the live draft with its request ids.
-    const versions = restart
-      ? previous.history.filter((_, i, all) => i === 0 || i === all.length - 1)
-      : previous.history;
-    for (const version of versions.toReversed()) {
+    const versions =
+      restart === true
+        ? previous.history.filter((_, i, all) => i === 0 || i === all.length - 1)
+        : previous.history;
+    // The merge replaces all edits through the click. Keep a clean undo target even
+    // when the version at the click was coalesced into a later edit or expired.
+    const toMove =
+      typeof restart === "boolean"
+        ? versions
+        : [...versions.filter((one) => one.revision > restart.after), versions.at(-1)!];
+    for (const version of toMove.toReversed()) {
       const { changesVariables: _before, fileId: _old, ...summary } = version;
-      const moved = yield* stage(versionFile(version));
+      const baseline = typeof restart !== "boolean" && history.length === 0;
+      const moved = yield* stage(versionFile(version), baseline);
       history.unshift({
         ...summary,
         revision: previous.revision + history.length + 1,

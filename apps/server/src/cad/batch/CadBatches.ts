@@ -3724,7 +3724,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Brings the merged result into the local copy, unless the draft has newer edits or is another part by now,
+   * Brings the merged result into the local copy, keeping any newer edits to the same part,
    * and into the robot it is on in any case. Then removes the branches. Runs only when main holds the whole
    * draft; otherwise both stay for the user to decide.
    */
@@ -3744,6 +3744,16 @@ const make = Effect.gen(function* () {
         .syncPart({
           threadId,
           discardRevision: plan.draftRevision,
+          ...(job.saved.historySince !== undefined && {
+            sent: {
+              plan,
+              featureIds: job.saved.batch.featureIds,
+              workingFeatures: job.saved.workingFeatures,
+              historySince: job.saved.historySince,
+              accountId: job.saved.accountId,
+              apiVersion: job.saved.apiVersion,
+            },
+          }),
           // Only this main was seen to hold the draft. Someone may have restored an older one since.
           expectedMicroversionId: microversionId,
         })
