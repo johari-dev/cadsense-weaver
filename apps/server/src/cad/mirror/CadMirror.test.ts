@@ -2145,6 +2145,97 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         }).pipe(Effect.provide(TestClock.layer())),
     );
 
+    // A late mesh must not delay a return to the old value, overwrite a
+    // newer copy, or force a second read unless the first one failed.
+    it.effect.each(["ready", "missing", "superseded"] as const)(
+      "saves the next edit while the checked mesh is pending (%s)",
+      (end) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+          const click = yield* world.draft;
+          const { source, syncedAt, featureStatuses } = click.manifest!;
+          const rows = [row("width", "60 mm"), ...SIZES.slice(1)];
+          world.onshape.editTable(rows);
+          const microversionId = world.onshape.microversion;
+          const mesh = yield* Deferred.make<string | null>();
+          const dropped = yield* Deferred.make<void>();
+          world.onshape.calls.length = 0;
+          yield* refresh(world, click, {}, [], {
+            batchId: CadBatchId.make("sent"),
+            mainAt: syncedAt,
+            microversionId,
+            takeModel: () => ({
+              ready: Deferred.await(mesh),
+              release: Deferred.succeed(dropped, undefined).pipe(Effect.asVoid),
+            }),
+            variableStudios: [{ ...click.variableStudios[0]!, variables: rows }],
+            tabs: [
+              {
+                elementId: source.elementId,
+                features: click.baseFeatures,
+                featureStatuses,
+                serializationVersion: "1.2.27",
+                libraryVersion: 3200,
+              },
+            ],
+          });
+          yield* world.setValues(click.revision, change("width", "40 mm"));
+          const next = yield* world.draft;
+          expect(next.manifest?.source.microversionId).toBe(microversionId);
+          expect(next.variableStudios[0]?.variables[0]?.expression).toBe("60 mm");
+          expect(next.variableChanges).toEqual([change("width", "40 mm")]);
+          expect(world.onshape.calls).toEqual([]);
+          expect(yield* Deferred.isDone(dropped)).toBe(false);
+          if (end === "superseded") {
+            world.onshape.edit([variable, renamed(sketch, "Outside"), extrude, fillet]);
+            yield* world.mirror.sync({ threadId, keep: { revision: next.revision } });
+            yield* Deferred.await(dropped);
+          }
+          yield* Deferred.succeed(mesh, end === "missing" ? null : "checked");
+          yield* Deferred.await(dropped);
+          yield* world.mirror.status({ threadId }).pipe(
+            Stream.filter(({ syncing }) => !syncing),
+            Stream.runHead,
+          );
+          expect(world.models.stored.base?.microversionId).toBe(world.onshape.microversion);
+          expect((yield* world.draft).variableChanges).toEqual(next.variableChanges);
+          expect(world.onshape.calls.filter(({ path }) => path.endsWith("/gltf"))).toHaveLength(
+            end === "ready" ? 0 : 1,
+          );
+        }),
+    );
+
+    // Restart has no panel download to join. Only the missing shape of the
+    // exact copy can resume, without touching the next edit or its history.
+    it.effect("resumes just the missing shape of a merged copy after a later edit", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        yield* world.setValues(yield* world.import(), change("width", "42 mm"));
+        const draft = yield* world.draft;
+        const { source, accountId } = draft.manifest!;
+        const input = { threadId, source, accountId };
+        world.onshape.calls.length = 0;
+        expect(yield* world.mirror.resumeShape(input)).toBeNull();
+        world.models.stored.partsWithoutShape = null;
+        expect(
+          yield* world.mirror.resumeShape({
+            ...input,
+            source: { ...source, microversionId: version(999) },
+          }),
+        ).toBeNull();
+        expect(world.onshape.calls).toEqual([]);
+        const read = yield* world.mirror.resumeShape(input);
+        expect(read).not.toBeNull();
+        yield* Fiber.join(read!);
+        expect(world.onshape.calls.filter(({ path }) => path.endsWith("/gltf"))).toHaveLength(1);
+        expect(world.models.stored.partsWithoutShape).toBe(0);
+        expect(yield* world.draft).toEqual(draft);
+      }),
+    );
+
     // A second download can hide a slow merge. Stale rows, a lost edit,
     // or retaining a version through a foreign change are worse.
     it.effect("adopts checked data and notices an edit on the next Sync", () =>

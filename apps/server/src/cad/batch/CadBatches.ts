@@ -2311,6 +2311,7 @@ const make = Effect.gen(function* () {
                 orElse: () => Effect.succeed(null),
               }),
             );
+      yield* waitForBase(job.threadId, batch.batchId);
       const model = yield* models
         .save({
           threadId: job.threadId,
@@ -2408,6 +2409,22 @@ const make = Effect.gen(function* () {
     }));
     return { ...check, places };
   });
+
+  // The next click can start all its reads. Only publishing its model and
+  // comparing against the base need the previous drawing to be adopted first.
+  const adopting = new Map<ThreadId, { batchId: CadBatchId; done: Deferred.Deferred<void> }>();
+  const adoptingBase = (threadId: ThreadId, batchId: CadBatchId) => {
+    const done = Deferred.makeUnsafe<void>();
+    adopting.set(threadId, { batchId, done });
+    return () => {
+      if (adopting.get(threadId)?.done === done) adopting.delete(threadId);
+      Deferred.doneUnsafe(done, Effect.void);
+    };
+  };
+  const waitForBase = (threadId: ThreadId, own?: CadBatchId) => {
+    const previous = adopting.get(threadId);
+    return previous && previous.batchId !== own ? Deferred.await(previous.done) : Effect.void;
+  };
 
   // A display-only download can outlive the merge. Stop it before it can save
   // over the next batch's model or keep the preview workspace locked.
@@ -3418,6 +3435,18 @@ const make = Effect.gen(function* () {
     // The shape is for the comparison and for the user's eyes. When neither is going to happen, the merge does not
     // wait for it: that can take as long as all the rest. With a part gone, there is something to see.
     // Only the final document check can publish readiness, after comparing every edited tab.
+    yield* waitForBase(job.threadId, saved.batch.batchId);
+    // A second Send can replace the first one's restart record while its
+    // mesh is still downloading. Recover that base before deciding to skip comparison.
+    const { operations, variableChanges = [], partLooks = [], source } = saved.batch.plan;
+    if (saved.baseFeatures.length > 0 && operations.length + variableChanges.length > 0) {
+      const reading = yield* mirror.resumeShape({
+        threadId: job.threadId,
+        source,
+        accountId: saved.accountId,
+      });
+      if (reading) yield* Fiber.await(reading);
+    }
     const incomparable = saved.siblings?.length || picture ? null : yield* whyIncomparable(job);
     const { batch } = saved;
     const { checkedAgainst } = batch;
@@ -3494,7 +3523,6 @@ const make = Effect.gen(function* () {
             )
           : saveShape(job, branchId, microversionId, now.features, parts, sibling && !!picture),
       ));
-    const { operations, variableChanges = [], partLooks = [] } = saved.batch.plan;
     const isForPlacesOnly =
       operations.length + variableChanges.length + partLooks.length === 0 &&
       saved.places?.parts.every(({ part }) => part._tag === "known") === true;
@@ -4342,10 +4370,21 @@ const make = Effect.gen(function* () {
               },
             }),
         });
-      // The assembly can check its other studios while this mesh is still coming.
+      // The checked lists already give the next edit its base. Only the
+      // matching copy can take over the panel download and its cleanup.
+      let claimed = false;
       if (merged && pendingModel) {
-        const modelId = yield* pendingModel;
-        if (modelId) merged = { ...merged, modelId };
+        merged = {
+          ...merged,
+          takeModel: () => {
+            claimed = true;
+            const done = adoptingBase(threadId, input.batchId);
+            return {
+              ready: pendingModel,
+              release: dropModel(job).pipe(Effect.ensuring(Effect.sync(done))),
+            };
+          },
+        };
       }
       let revisionAt: ((before: number) => number) | undefined;
       const sent = sentDraft(job.saved, merged, (map) => {
@@ -4369,7 +4408,9 @@ const make = Effect.gen(function* () {
             (error) => Effect.logWarning("Did not refresh the CAD draft after a merge", { error }),
           ),
         );
-      yield* sync.pipe(Effect.ensuring(dropShape(job)));
+      yield* sync.pipe(
+        Effect.ensuring(Effect.suspend(() => (claimed ? Effect.void : dropShape(job)))),
+      );
       if (state._tag === "merged" && !state.unchecked) {
         yield* removeBranches(job, { onlyUnchanged: true });
         takingNext.delete(input.batchId);
@@ -4466,6 +4507,7 @@ const make = Effect.gen(function* () {
     const ref = yield* open(threadId);
     const saved = yield* SubscriptionRef.get(ref);
     if (!saved?.finishingAt || saved.batch.batchId !== batchId || branchesOf(saved).length) return;
+    yield* waitForBase(threadId);
     const status = Option.getOrNull(
       yield* together.robotStatus({ threadId }).pipe(
         Stream.filter((now) => !now?.isLoading || now.ref.microversionId !== saved.finishingAt),
@@ -5201,6 +5243,13 @@ const make = Effect.gen(function* () {
         discardRevision: plan.draftRevision,
         expectedMicroversionId: microversionId,
       });
+    } else if (saved.checked?.isUnseen) {
+      const reading = yield* mirror.resumeShape({
+        threadId,
+        source: manifest.source,
+        accountId: saved.accountId,
+      });
+      if (reading) reading.addObserver(adoptingBase(threadId, saved.batch.batchId));
     }
     yield* together.syncRobot({
       threadId,

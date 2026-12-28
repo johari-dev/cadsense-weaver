@@ -416,6 +416,7 @@ const connect = Effect.fn("connect")(function* (
             preparedUsers: () => Effect.die("unused"),
             hasSmallPart: () => Effect.die("unused"),
             learnTabVersion: () => Effect.die("unused"),
+            resumeShape: () => Effect.die("unused"),
             importPartStudio: () => Effect.die("An agent opens nothing."),
             sync: () => Effect.die("An agent syncs nothing."),
             setTarget: () => Effect.die("An agent sends nothing."),
