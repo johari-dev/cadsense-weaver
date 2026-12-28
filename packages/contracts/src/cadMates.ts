@@ -6,7 +6,7 @@ import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 const Path = Schema.Array(TrimmedNonEmptyString);
 const Vector = Schema.Array(Schema.Finite).check(Schema.isMinLength(3), Schema.isMaxLength(3));
 
-/** A saved pick resolved by the local builder. The part id belongs to that build. */
+/** A saved pick resolved by the local builder. The part id identifies its solid in the corresponding model. */
 export const CadMateCenter = Schema.Struct({
   query: TrimmedNonEmptyString,
   partId: TrimmedNonEmptyString,
