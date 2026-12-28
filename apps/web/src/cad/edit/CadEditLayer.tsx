@@ -285,13 +285,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   }
   const canCircle = props.toolbar && !isBranch && !props.measuring;
   if (circling !== null && (!canCircle || circling !== modelVersion)) setCircling(null);
-  /** How many size fields have text that is not saved yet. */
-  const [typing, setTyping] = useState(0);
-  const startTyping = (isSaving: () => boolean) => {
-    setTyping((count) => count + 1);
+  /** Keep a shared row in the short list until its text is saved or cancelled. */
+  const [typing, setTyping] = useState<readonly { shared?: string | undefined }[]>([]);
+  const startTyping = (isSaving: () => boolean, shared?: string) => {
+    const field = { shared };
+    setTyping((fields) => [...fields, field]);
     const stopTyping = props.onTyping(isSaving);
     return () => {
-      setTyping((count) => count - 1);
+      setTyping((fields) => fields.filter((one) => one !== field));
       stopTyping();
     };
   };
@@ -301,7 +302,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     (open !== null && open.viewer !== null) ||
     circling !== null ||
     (props.measuring && viewer !== null) ||
-    typing > 0 ||
+    typing.length > 0 ||
     deleting !== null;
   /** Main and the branch are of one version, and a new check gives the branch another shape. */
   const onScreen = shows === "batch" ? `branch ${props.batch?.checkedBranch}` : "";
@@ -870,7 +871,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       featureName={`#${name}`}
       isShared
       onLost={reportLost}
-      onTyping={startTyping}
+      onTyping={(isSaving) => startTyping(isSaving, `${studio.elementId} ${name}`)}
       // Only a feature's own size can be drawn on the model while it is typed.
       onSizeChange={() => {}}
       onSave={(expression, expected) => saveShared(studio, name, expression, expected)}
@@ -1002,6 +1003,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           {renderSizes(feature)}
         </>
       )}
+      isTyping={(key) => typing.some((field) => field.shared === key)}
       renderShared={renderShared}
       renderSize={renderSize}
       selectedId={selected?.featureId ?? null}

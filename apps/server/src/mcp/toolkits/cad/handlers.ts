@@ -458,8 +458,15 @@ const handlersWith = (
           // check lag once before saving, and let updateDraft recheck the revision under lock.
           const lag = tables ? null : yield* partLag;
           const draft = tables && selected ? selected : yield* readDraft;
-          // Before its edits are looked at, which may name features that are gone since.
-          if (draft.revision !== revision)
+          // Only shared sizes can cross our own merge. The copy lock checks
+          // that handoff. Never resolve stale feature ids against a newer list.
+          if (
+            draft.revision !== revision &&
+            !(
+              written?.every((edit) => edit.action === "set_variable") &&
+              mirror.sizesBeforeSend(thread, draft.revision)?.before === revision
+            )
+          )
             return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
           const read =
             steps === undefined
@@ -471,7 +478,7 @@ const handlersWith = (
           const { operations, held } = yield* operationsFor(draft, read.success);
           const edits = read.success.flatMap((one) => (one.action === "replace" ? [] : [one]));
           const variableChanges = yield* valuesFor(
-            draft,
+            draft.revision === revision ? draft : { ...draft, variableChanges: [] },
             tables
               ? edits.map((edit, i) =>
                   edit.action === "set_variable" ? { ...edit, table: tables[i]! } : edit,

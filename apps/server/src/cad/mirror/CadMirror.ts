@@ -61,7 +61,7 @@ import {
   referencesWithoutIds,
 } from "../batch/featureDiff.ts";
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
-import { findValueConflicts } from "../batch/tables.ts";
+import { findValueConflicts, withValues } from "../batch/tables.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { GeometryCalls, geometryCalls } from "../readGeometry.ts";
@@ -80,7 +80,7 @@ import * as CadRequests from "./CadRequests.ts";
 import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
-import { afterSend, matchesSend, type Sent, sentForTab } from "./afterSend.ts";
+import { afterSend, matchesSend, originalsOf, type Sent, sentForTab } from "./afterSend.ts";
 import { type AlreadyAdded, rebaseExternal } from "./rebaseExternal.ts";
 import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
 
@@ -132,6 +132,13 @@ export interface PickInputs {
   readonly featureStatuses: CadManifest["featureStatuses"];
   readonly variableTables: CadDraft["variableTables"];
   readonly text: Uint8Array | null;
+}
+
+interface SentSizes {
+  readonly before: number;
+  readonly after: number;
+  readonly base: CadPartStudioRef;
+  readonly originals: CadDraft["variableChanges"];
 }
 
 /** Each thread's local copy of a Part Studio and the draft edited in it. */
@@ -205,6 +212,8 @@ export class CadMirror extends Context.Service<
     readonly readDocument: (
       input: CadThreadInput,
     ) => Effect.Effect<ReadonlyArray<CadDraft>, CadLocalError>;
+    /** The previous revision, only when Send made its visible sizes the current base. */
+    readonly sizesBeforeSend: (threadId: ThreadId, revision: number) => SentSizes | undefined;
     readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
     /**
      * With `joinsLast`, it belongs to the edit that made `revision`, and one undo takes back both. That one
@@ -487,6 +496,13 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   /** Held while a copy is opened and saved, never while Onshape is read. */
   const copyLock = yield* KeyedLock.make<ThreadId>();
+  // A field edit can be waiting for the copy lock while Send makes its visible
+  // values the new base. Keep the old defaults until the pending edit arrives.
+  const sentSizes = new Map<ThreadId, SentSizes>();
+  const sizesBeforeSend = (threadId: ThreadId, revision: number) => {
+    const sent = sentSizes.get(threadId);
+    return sent?.after === revision ? sent : undefined;
+  };
   /** Held for a whole import or sync, so an older read of main cannot land after a newer one. */
   const syncLock = yield* KeyedLock.make<ThreadId>();
   /** The edits of agents that have not ended yet. */
@@ -1410,6 +1426,24 @@ const make = Effect.gen(function* () {
           // In one step, or a caller that leaves in between would keep the shape of the copy before this one coming.
           Effect.uninterruptible,
         );
+      if (
+        checked &&
+        latest &&
+        input.sent?.plan.draftRevision === latest.revision &&
+        !input.sent.plan.operations.length &&
+        !input.sent.plan.otherParts?.length &&
+        !input.sent.plan.partLooks?.length &&
+        latest.variableChanges.length &&
+        !variableChanges.length &&
+        hasSameTables(variableStudios, withValues(latest.variableStudios, latest.variableChanges))
+      ) {
+        sentSizes.set(threadId, {
+          before: latest.revision,
+          after: revision,
+          base: input.sent.plan.source,
+          originals: originalsOf(latest.variableStudios, latest.variableChanges),
+        });
+      } else sentSizes.delete(threadId);
       if (input.sent?.onRebased && latest && typeof versions !== "string") {
         // A later edit can coalesce with the click. The last version through the
         // click is then the undo boundary, even if the click itself is gone.
@@ -1852,7 +1886,31 @@ const make = Effect.gen(function* () {
             : yield* asked.current(threadId);
       const saved = yield* Effect.gen(function* () {
         const copy = yield* openExisting(threadId);
-        if (copy.revision !== revision) return yield* refuse("draft-changed");
+        const sent = sizesBeforeSend(threadId, copy.revision);
+        let values = wanted;
+        if (copy.revision !== revision) {
+          if (
+            sent?.before !== revision ||
+            copy.problem !== null ||
+            copy.hasRefusedEdits ||
+            operations.length ||
+            partLooks?.length ||
+            step ||
+            about?.joinsLast ||
+            !wanted
+          )
+            return yield* refuse("draft-changed");
+          // Undo sends a whole version. A missing row there meant the old
+          // base value. An agent names only the rows it is setting.
+          if (author === "user")
+            values = [
+              ...wanted,
+              ...sent.originals.filter(
+                ({ elementId, name }) =>
+                  !wanted.some((row) => row.elementId === elementId && row.name === name),
+              ),
+            ];
+        }
         if (step) {
           if (operations.length || wanted || partLooks || about?.joinsLast)
             return yield* refuse("invalid-edit");
@@ -1862,11 +1920,27 @@ const make = Effect.gen(function* () {
         if (Result.isFailure(workingFeatures)) return yield* refuse(workingFeatures.failure);
         if (workingListProblem(copy.baseFeatures, workingFeatures.success) !== null)
           return yield* refuse("invalid-edit");
-        const variableChanges = variableChangesOn(
+        let variableChanges = variableChangesOn(
           copy.variableStudios,
-          wanted ?? copy.variableChanges,
+          values ?? copy.variableChanges,
         );
         if (variableChanges === null) return yield* refuse("invalid-edit");
+        if (copy.revision !== revision) {
+          // The old input cannot know about a different size just saved on
+          // the new base. Keep it. Never replace a competing edit to this row.
+          for (const row of variableChanges)
+            if (
+              copy.variableChanges.some(
+                (other) => row.elementId === other.elementId && row.name === other.name,
+              )
+            )
+              return yield* refuse("draft-changed");
+          variableChanges = variableChangesOn(copy.variableStudios, [
+            ...copy.variableChanges,
+            ...variableChanges,
+          ]);
+          if (variableChanges === null) return yield* refuse("invalid-edit");
+        }
         const idsIn = (tag: "add-feature" | "delete-feature") =>
           operations.flatMap((one) =>
             one._tag !== tag
@@ -1893,6 +1967,9 @@ const make = Effect.gen(function* () {
           request,
           ...about,
         });
+        if (sent && copy.revision === revision && wanted && !operations.length && !partLooks)
+          sentSizes.set(threadId, { ...sent, after: now });
+        else sentSizes.delete(threadId);
         if (author === "agent" && running.has(threadId))
           lastByAgent.set(threadId, { revision: now, messageId });
         return now;
@@ -2487,6 +2564,7 @@ const make = Effect.gen(function* () {
     sync,
     learnTabVersion,
     readDraft,
+    sizesBeforeSend,
     readDocument,
     updateDraft,
     inSteps,

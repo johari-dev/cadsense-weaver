@@ -2330,11 +2330,17 @@ robotTest(
       };
       yield* assemblies.sync({ threadId, seen: before.revision, merged: { source, checked } });
       const after = yield* settled(assemblies);
+      assert.deepEqual((yield* assemblies.read({ threadId, waitForSizes: true })).mergedFrom, {
+        revision: before.revision,
+        draftRevision,
+        base,
+      });
       assert.deepEqual(onshape.calls.slice(calls), []);
       assert.strictEqual(after.ref.microversionId, source.microversionId);
       assert.isTrue(after.robot?.isWhole);
       const restarted = yield* world.start;
       const { assembly, studios } = yield* restarted.read({ threadId });
+      assert.isUndefined((yield* restarted.read({ threadId, waitForSizes: true })).mergedFrom);
       assert.strictEqual(assembly.mates?.features[0]?.state, "broken");
       assert.isTrue(assembly.mates?.features[0]?.isOff);
       assert.deepEqual(studios, variableStudios);

@@ -2266,6 +2266,51 @@ it("E5 says once when the draft of a part cannot be read, and reads it on a clic
   await expect.element(sizesCard).toBeVisible();
 });
 
+it.each(["60 mm", "65 mm"])(
+  "keeps a shared field open while the sent size becomes Main (%s)",
+  async (now) => {
+    const elementId = OnshapeElementId.make(id("b"));
+    const copy = (revision: number, expression: string) => {
+      const sizes = {
+        elementId,
+        name: "Sizes",
+        variables: [{ name: "span", type: "LENGTH", expression, value: "0.04 meter" }],
+      };
+      return {
+        ...partOf("4", revision, []),
+        variableStudios: [sizes],
+        variableTables: [{ variableStudioReference: { referenceElementId: elementId }, ...sizes }],
+      };
+    };
+    const draft = {
+      ...copy(451, "40 mm"),
+      variableChanges: [{ elementId, name: "span", expression: "60 mm" }],
+    };
+    await using app = await openRobot({ ...withNew([]), draft });
+    await app.click("arm p1");
+    const field = sizesCard.getByLabelText("#span Value");
+    await expect.element(field).toHaveValue("60 mm");
+    await userEvent.fill(field, "40 mm");
+    await act(() => app.cad.set({ draft: copy(452, now) }));
+    await expect.poll(() => app.cad.draft()?.revision).toBe(452);
+    await expect.element(field).toHaveValue("40 mm");
+    await userEvent.keyboard("{Enter}");
+    if (now === "65 mm") {
+      await expect
+        .element(sizesCard.getByRole("alert"))
+        .toMatchTextContent(/This changed to 65 mm/);
+      await expect.element(field).toHaveValue("40 mm");
+      expect(app.cad.draft()?.variableChanges).toEqual([]);
+      await userEvent.keyboard("{Escape}");
+      await expect.element(field).not.toBeInTheDocument();
+    } else {
+      await expect
+        .poll(() => app.cad.draft()?.variableChanges)
+        .toEqual([{ elementId, name: "span", expression: "40 mm" }]);
+    }
+  },
+);
+
 it("E1 changes a value that other parts use too, and says so", async () => {
   const elementId = OnshapeElementId.make(id("b"));
   const sizes = {

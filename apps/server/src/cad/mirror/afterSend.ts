@@ -117,6 +117,19 @@ export const sentForTab = (
   };
 };
 
+/** Values an Undo from before Send leaves implicit in the old base. */
+export const originalsOf = (
+  tables: CadDraft["variableStudios"],
+  values: CadDraft["variableChanges"],
+) =>
+  tables.flatMap(({ elementId, variables }) =>
+    variables.flatMap(({ name, expression }) =>
+      values.some((one) => one.elementId === elementId && one.name === name)
+        ? [{ elementId, name, expression }]
+        : [],
+    ),
+  );
+
 /** Compare with the click, so returning to a pre-send value counts as a new edit too. */
 export const afterSend = (
   sent: SentTab,
@@ -134,13 +147,7 @@ export const afterSend = (
     baseFeatures: features(sent.workingFeatures),
     variableStudios: withValues(tables, values),
   };
-  const previousValues = tables.flatMap(({ elementId, variables }) =>
-    variables.flatMap(({ name, expression }) =>
-      values.some((one) => one.elementId === elementId && one.name === name)
-        ? [{ elementId, name, expression }]
-        : [],
-    ),
-  );
+  const previousValues = originalsOf(tables, values);
   const laterLook = ({ madeBy, nth, given, name, color }: CadPartLook): CadPartLook[] => {
     const old = plan.partLooks?.find((one) => one.madeBy === madeBy && one.nth === nth);
     const renamed = name !== undefined && name !== old?.name;

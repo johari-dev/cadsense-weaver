@@ -95,6 +95,12 @@ export interface CheckedMerge {
   };
 }
 
+interface MergedFrom {
+  readonly revision: number;
+  readonly draftRevision: number;
+  readonly base: CadPartStudioRef;
+}
+
 interface PendingShape {
   readonly key: string;
   readonly ready: Effect.Effect<void>;
@@ -136,6 +142,8 @@ export class CadAssemblies extends Context.Service<
         readonly assembly: CadAssembly;
         readonly studios?: ReadonlyArray<CadVariableStudio>;
         readonly sizes?: "loading" | "incomplete";
+        /** Only for shared size edits crossing the last checked merge. */
+        readonly mergedFrom?: MergedFrom;
       },
       CadLocalError
     >;
@@ -331,7 +339,11 @@ interface Opened {
     readonly robot: Saved["robot"];
   };
   /** Remember even a cancelled list, so an older reopen of the same tab cannot bring it back. */
-  lastRead: { readonly order: number; readonly tab: CadPlacedOn } | null;
+  lastRead: {
+    readonly order: number;
+    readonly tab: CadPlacedOn;
+    readonly mergedFrom?: MergedFrom;
+  } | null;
   saved: Saved | null;
   openingId: string | undefined;
   thumbnail: Effect.Effect<string | null> | null;
@@ -1341,7 +1353,17 @@ const make = Effect.gen(function* () {
     // Save and tell the caller together even if cancellation crosses the reply.
     yield* threadLock.withLock(
       input.threadId,
-      Effect.uninterruptible(replaceWith(input, request, order, accountId, read, known?.pending)),
+      Effect.uninterruptible(
+        replaceWith(
+          input,
+          request,
+          order,
+          accountId,
+          read,
+          known?.pending,
+          known ? merged : undefined,
+        ),
+      ),
     );
   });
   const stopLoading = Effect.fnUntraced(function* (opened: Opened) {
@@ -1363,6 +1385,7 @@ const make = Effect.gen(function* () {
       askedAt,
     }: Effect.Success<ReturnType<typeof readAssembly>>,
     pending?: PendingShape,
+    merged?: CheckedMerge,
   ) {
     const opened = yield* find(threadId);
     const tab = placeOf(assembly);
@@ -1425,10 +1448,22 @@ const make = Effect.gen(function* () {
     };
     yield* save(saved);
     const sizesReady = yield* Latch.make();
+    const mergedFrom =
+      merged &&
+      before &&
+      sameTab &&
+      before.assembly.ref.microversionId === merged.checked.base.microversionId &&
+      assembly.ref.microversionId === merged.source.microversionId
+        ? {
+            revision: before.revision,
+            draftRevision: merged.checked.draftRevision,
+            base: merged.checked.base,
+          }
+        : undefined;
     const next = Object.assign(opened, {
       saved,
       sizesReady,
-      lastRead: { order, tab },
+      lastRead: { order, tab, ...(mergedFrom && { mergedFrom }) },
       openingId,
       thumbnail: robot === null ? yield* thumbnailFor(accountId, assembly.ref) : null,
       isLoading: true,
@@ -1553,6 +1588,8 @@ const make = Effect.gen(function* () {
     if (saved === null) return yield* refuse("no-assembly");
     return {
       revision: saved.revision,
+      ...(waitForSizes &&
+        opened.lastRead?.mergedFrom && { mergedFrom: opened.lastRead.mergedFrom }),
       ...((!saved.studios || saved.missingSizes) && {
         sizes: opened.sizesReady.isOpen() ? ("incomplete" as const) : ("loading" as const),
       }),

@@ -246,9 +246,9 @@ export class DraftWriter {
       });
       if (saved._tag === "Failure") return input.explain(saved);
       this.#own.add(saved.value.revision);
-      // A document step can change another tab and shared values. Only the server
-      // knows the result, so the next queued edit must wait for that revision.
-      if (edit.step) {
+      // A document step or a save that crossed a merge can include changes
+      // this writer hasn't seen. Never build the next edit on the old base.
+      if (edit.step || saved.value.revision > revision + 1) {
         const arrived = await this.#until(() => this.#shown.draft.revision >= saved.value.revision);
         return arrived ? null : (input.historyProblem ?? null);
       }

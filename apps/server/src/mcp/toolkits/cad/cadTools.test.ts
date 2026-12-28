@@ -16,6 +16,7 @@ import {
   OnshapeElementId,
   type OnshapeFeature,
   OnshapeFeatureId,
+  OnshapeMicroversionId,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -31,6 +32,7 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
+import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import * as OnshapeBridge from "../../../cad/OnshapeBridge.ts";
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
@@ -118,6 +120,7 @@ interface Result {
 const connect = Effect.fn("connect")(function* (
   features: unknown,
   variableTables: Parameters<typeof importParts>[1] = [],
+  robot?: CadAssemblies.CadAssemblies["Service"]["read"],
 ) {
   const copies = yield* importParts(
     new Map([[other, plate], ...(features === null ? [] : [[mine, features] as const])]),
@@ -179,6 +182,9 @@ const connect = Effect.fn("connect")(function* (
     );
   yield* HttpRouter.serve(
     McpHttpServer.layerMcpTransport(McpHttpServer.layerCadToolkit, CadLoaded.loadedTools).pipe(
+      Layer.updateService(CadAssemblies.CadAssemblies, (service) =>
+        robot ? { ...service, read: robot } : service,
+      ),
       Layer.provide(noAssembly),
       Layer.provide(
         Layer.succeed(CadPlacedParts.CadPlacedParts)(
@@ -2243,6 +2249,126 @@ const setSpan = (expression: string, more = {}) => ({
   expression,
   ...more,
 });
+
+for (const order of ["numeric", "robot first", "draft first", "both", "next send"] as const)
+  live(`cad_edit carries a shared size across its own checked merge only (${order})`, () =>
+    Effect.gen(function* () {
+      let robot:
+        | Effect.Success<ReturnType<CadAssemblies.CadAssemblies["Service"]["read"]>>
+        | undefined;
+      const agent = yield* connect(bracket.features, [sizes], () =>
+        robot ? Effect.succeed(robot) : Effect.die("robot not opened"),
+      );
+      const { revision } = yield* agent.call("cad_read");
+      yield* agent.call("cad_edit", { revision, edits: [setSpan("90 mm")] });
+      const click = agent.drafts.get(mine)!;
+      const { source, accountId, apiVersion, featureStatuses, syncedAt } = click.manifest!;
+      const microversionId = OnshapeMicroversionId.make("9".repeat(24));
+      const table = click.variableStudios[0]!;
+      const merged = [
+        {
+          ...table,
+          variables: table.variables.map((row) =>
+            row.name === "span" ? { ...row, expression: "90 mm" } : row,
+          ),
+        },
+      ];
+      const refreshed = order === "robot first" || order === "both";
+      robot = {
+        revision: refreshed ? 11 : 7,
+        assembly: {
+          formatVersion: 1,
+          name: "Robot",
+          pieces: [],
+          sources: [],
+          ref: {
+            ...source,
+            elementId: OnshapeElementId.make("a".repeat(24)),
+            ...(refreshed && { microversionId }),
+          },
+        },
+        studios: refreshed ? merged : [table],
+        ...(refreshed && {
+          mergedFrom: { revision: 7, draftRevision: click.revision, base: source },
+        }),
+      };
+      const takeover = agent.copies.mirror.sync({
+        threadId: mine,
+        discardRevision: click.revision,
+        expectedMicroversionId: microversionId,
+        sent: {
+          plan: {
+            source,
+            draftRevision: click.revision,
+            operations: [],
+            variableChanges: click.variableChanges,
+          },
+          accountId,
+          apiVersion,
+          featureIds: {},
+          historySince: click.historySince,
+          workingFeatures: click.workingFeatures,
+          merged: {
+            batchId: CadBatchId.make("span"),
+            mainAt: syncedAt,
+            microversionId,
+            variableStudios: merged,
+            tabs: [
+              {
+                elementId: source.elementId,
+                features: click.baseFeatures,
+                featureStatuses,
+                serializationVersion: "1.2.26",
+                libraryVersion: 3149,
+              },
+            ],
+          },
+        },
+      });
+      if (order !== "robot first") yield* takeover;
+      if (order === "next send") {
+        // A normal edit follows the first takeover. The next robot gets
+        // ahead of that draft before the second takeover finishes.
+        const main = yield* agent.copies.mirror.readDraft({ threadId: mine });
+        yield* agent.call("cad_edit", { revision: main.revision, edits: [setSpan("80 mm")] });
+        const next = agent.drafts.get(mine)!;
+        robot = {
+          ...robot,
+          revision: 12,
+          assembly: {
+            ...robot.assembly,
+            ref: {
+              ...robot.assembly.ref,
+              microversionId: OnshapeMicroversionId.make("8".repeat(24)),
+            },
+          },
+          studios: [table],
+          mergedFrom: { revision: 11, draftRevision: next.revision, base: next.manifest!.source },
+        };
+        yield* agent.call("cad_edit", {
+          revision: `A11-${next.revision}`,
+          edits: [setSpan("85 mm")],
+        });
+        expect(agent.drafts.get(mine)?.variableChanges).toEqual([
+          { elementId: SIZES, name: "span", expression: "85 mm" },
+        ]);
+        return;
+      }
+      const returning = {
+        revision: order === "numeric" ? click.revision : `A7-${click.revision}`,
+        edits: [setSpan("80 mm")],
+      };
+      expect(
+        yield* agent.refusal("cad_edit", { ...returning, revision: `A6-${click.revision}` }),
+      ).toMatch(/assembly or draft changed/i);
+      yield* agent.call("cad_edit", returning);
+      if (order === "robot first") yield* takeover;
+      expect((yield* agent.copies.mirror.readDraft({ threadId: mine })).variableChanges).toEqual([
+        { elementId: SIZES, name: "span", expression: "80 mm" },
+      ]);
+      expect(yield* agent.refusal("cad_edit", returning)).toMatch(/draft changed/i);
+    }),
+  );
 
 live("G2 G3 G4 G8 sets a shared size and names who else it changes", () =>
   Effect.gen(function* () {

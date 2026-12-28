@@ -331,6 +331,7 @@ const makeModels = Effect.gen(function* () {
   const hooks = {
     /** Runs once the synced model is gone, before its caller goes on. */
     afterDrop: Effect.void as Effect.Effect<void>,
+    afterAdopt: Effect.void as Effect.Effect<void>,
     noteDraftShape: ((_input) => Effect.void) as CadModels.CadModels["Service"]["noteDraftShape"],
   };
   const file = (microversionId: OnshapeMicroversionId) => ({
@@ -369,7 +370,7 @@ const makeModels = Effect.gen(function* () {
           if ("modelId" in from && from.modelId !== "checked") return false;
           stored.base = base;
           return true;
-        }),
+        }).pipe(Effect.tap(() => hooks.afterAdopt)),
       dropSynced: ({ threadId, base, partsWithoutShape, isSamePart }) =>
         Effect.sync(() => {
           drops.push(threadId);
@@ -2043,6 +2044,104 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         },
       });
     };
+
+    // Enter can reach the copy lock before the merge, while it is saving, or
+    // after it published the new base but before the panel heard about it.
+    it.effect.each([0, 200, 500, 2000, "undo", "conflict", "other size"] as const)(
+      "keeps a shared size entered across our own merge (%s)",
+      (delay) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+          const click = yield* world.draft;
+          const { source, featureStatuses, syncedAt } = click.manifest!;
+          const rows = [row("width", "60 mm"), ...SIZES.slice(1)];
+          world.onshape.editTable(rows);
+          const microversionId = world.onshape.microversion;
+          const takeover = refresh(world, click, {}, [], {
+            batchId: CadBatchId.make("sent"),
+            mainAt: syncedAt,
+            microversionId,
+            modelId: "checked",
+            variableStudios: [{ ...click.variableStudios[0]!, variables: rows }],
+            tabs: [
+              {
+                elementId: source.elementId,
+                features: click.baseFeatures,
+                featureStatuses,
+                serializationVersion: "1.2.27",
+                libraryVersion: 3200,
+              },
+            ],
+          });
+          const restore = world.setValues(click.revision, change("width", "40 mm"));
+          if (delay === 0) {
+            yield* restore;
+            yield* takeover;
+          } else if (delay === 200) {
+            const saving = yield* Deferred.make<void>();
+            const resume = yield* Deferred.make<void>();
+            world.models.hooks.afterAdopt = Deferred.succeed(saving, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+            );
+            const merge = yield* Effect.forkChild(takeover);
+            yield* Deferred.await(saving);
+            yield* TestClock.adjust(delay);
+            const typing = yield* Effect.forkChild(restore);
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(resume, undefined);
+            yield* Fiber.join(merge);
+            yield* Fiber.join(typing);
+          } else {
+            yield* takeover;
+            const main = yield* world.draft;
+            if (delay === "conflict") {
+              yield* world.setValues(main.revision, change("width", "75 mm"));
+              expect(yield* Effect.flip(restore)).toEqual(requestError("draft-changed"));
+              expect((yield* world.draft).variableChanges).toEqual([change("width", "75 mm")]);
+              return;
+            }
+            expect(
+              yield* Effect.flip(world.update(click.revision, update(renamed(fillet, "stale")))),
+            ).toEqual(requestError("draft-changed"));
+            if (delay === "other size") {
+              yield* world.setValues(main.revision, change("height", "25 mm"));
+              yield* restore;
+              expect((yield* world.draft).variableChanges).toEqual([
+                change("width", "40 mm"),
+                change("height", "25 mm"),
+              ]);
+              return;
+            }
+            if (delay === "undo")
+              yield* world.mirror.updateDraft(
+                {
+                  threadId,
+                  revision: click.revision,
+                  operations: [],
+                  variableChanges: [],
+                  partLooks: [],
+                },
+                "user",
+              );
+            else {
+              yield* TestClock.adjust(delay);
+              yield* restore;
+            }
+          }
+          const next = yield* world.draft;
+          expect(next.variableStudios[0]?.variables[0]?.expression).toBe("60 mm");
+          expect(next.variableChanges).toEqual([change("width", "40 mm")]);
+          expect(yield* Effect.flip(restore)).toEqual(requestError("draft-changed"));
+          const history = yield* world.history;
+          const last = history[0];
+          const first = history.at(-1);
+          expect(last?.undoTo).toBe(first!.revision);
+          expect((yield* world.version(first!.revision)).variableChanges).toEqual([]);
+          expect(first?.undoTo).toBeNull();
+        }).pipe(Effect.provide(TestClock.layer())),
+    );
 
     // A second download can hide a slow merge. Stale rows, a lost edit,
     // or retaining a version through a foreign change are worse.

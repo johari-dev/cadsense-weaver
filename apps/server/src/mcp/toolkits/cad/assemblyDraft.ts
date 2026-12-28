@@ -15,6 +15,8 @@ import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
+import { withValues } from "../../../cad/batch/tables.ts";
+import { hasSameTables } from "../../../cad/mirror/variableChanges.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { sameJson } from "../../../cad/mirror/featureList.ts";
 import * as PartStudioReads from "../../../cad/mirror/PartStudioReads.ts";
@@ -243,7 +245,11 @@ export const inspectPart = Effect.fn("inspectPart")(function* (threadId: ThreadI
   return { revision: `${revisionKey}-${key}`, about, ...list } as const;
 });
 
-const targetForSizes = Effect.fnUntraced(function* (seen: View, edits: ReadonlyArray<CadEdit>) {
+const targetForSizes = Effect.fnUntraced(function* (
+  seen: View,
+  edits: ReadonlyArray<CadEdit>,
+  across?: CadDraft["variableStudios"],
+) {
   const ids = new Set<OnshapeElementId>();
   const tables: OnshapeElementId[] = [];
   if (!edits.length) return yield* invalid("Read the named part with cad_read before editing it.");
@@ -275,13 +281,18 @@ const targetForSizes = Effect.fnUntraced(function* (seen: View, edits: ReadonlyA
     for (const id of ids) {
       const base = draft.variableStudios.find((t) => t.elementId === id);
       const shared = seen.studios?.find((t) => t.elementId === id);
-      if (!base || !shared || !sameJson(base.variables, shared.variables))
+      if (
+        !base ||
+        !shared ||
+        !(across ? hasSameTables(across, [shared]) : sameJson(base.variables, shared.variables))
+      )
         return yield* invalid(
           "The draft and assembly have different shared values. Use cad_read without arguments and edit from the draft's own revision.",
         );
     }
     return { elementId: draft.manifest.source.elementId, tables };
   }
+  if (across) return yield* invalid(changed);
   const bridge = yield* OnshapeBridge.OnshapeBridge;
   const accountId = yield* OnshapeBridge.signedInAccount(bridge).pipe(Effect.mapError(failure));
   const { ref } = assembly;
@@ -340,6 +351,35 @@ export const selectForEdit = Effect.fn("selectForEdit")(function* (
   const { draft, assembly, revisionKey } = seen;
   const { documentId, workspaceId, microversionId } = assembly.ref;
   const current = sameDocument(draft, assembly) ? draft?.manifest?.source : undefined;
+  // The robot and the part publish independently. An old size key can
+  // only edit the already selected tab, and still goes to the copy lock
+  // with the revision the agent actually read.
+  if (shared && draft && current && typeof revision === "string" && revision !== revisionKey) {
+    const mirror = yield* CadMirror.CadMirror;
+    const sent = mirror.sizesBeforeSend(threadId, draft.revision);
+    const robot = seen.mergedFrom;
+    let before: number;
+    let comparable: CadDraft["variableStudios"];
+    if (robot && revision === `A${robot.revision}-${robot.draftRevision}`) {
+      before = robot.draftRevision;
+      // The part may still remember an earlier Send. Prefer the actual
+      // current draft if it is the one that this robot just took over.
+      if (before === draft.revision && sameJson(current, robot.base))
+        comparable = withValues(draft.variableStudios, draft.variableChanges);
+      else if (before === sent?.before && sameJson(sent.base, robot.base))
+        comparable = draft.variableStudios;
+      else return yield* invalid(changed);
+    } else if (
+      sent &&
+      revision === `A${seen.revision}-${sent.before}` &&
+      sent.base.microversionId === microversionId
+    ) {
+      before = sent.before;
+      comparable = withValues(draft.variableStudios, sent.originals);
+    } else return yield* invalid(changed);
+    const { tables } = yield* targetForSizes(seen, edits, comparable);
+    return { revision: before, tables, selected: draft };
+  }
   if (
     typeof revision === "number"
       ? draft?.revision !== revision
