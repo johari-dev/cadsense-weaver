@@ -24,6 +24,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -39,6 +40,7 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadRequests from "../mirror/CadRequests.ts";
+import { filesDirectory } from "../mirror/LocalCopies.ts";
 import * as CadModels from "../models/CadModels.ts";
 import { syntheticGlb, syntheticTessellation } from "../models/syntheticTessellation.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -312,6 +314,7 @@ const makeWorld = Effect.gen(function* () {
     ),
     draft,
     status,
+    path: Context.get(context, Path.Path),
     fs: Context.get(context, FileSystem.FileSystem),
     config: Context.get(context, ServerConfig.ServerConfig),
     heel: draft.pipe(
@@ -375,6 +378,17 @@ const shortenInOnshape = Effect.fnUntraced(function* ({ onshape, open, openRobot
   onshape.save(PLATE);
   onshape.calls.length = 0;
 });
+
+// Reading the part again is optional. A damaged part cannot fail a successful assembly Sync.
+scenario("robot Sync still succeeds with an unreadable part", (world) =>
+  Effect.gen(function* () {
+    yield* shortenInOnshape(world);
+    const files = filesDirectory(world.path, world.config.stateDir, threadId);
+    yield* world.fs.writeFileString(world.path.join(files, "..", "local-copy.json"), "{");
+    yield* world.together.syncRobot({ threadId });
+    assert.strictEqual(yield* world.robotShows, world.onshape.now);
+  }),
+);
 
 // A failed deferred read leaves a copy already on the robot's version. Sync
 // must restore just that reference without replacing the unsent draft.
