@@ -24,12 +24,13 @@ type Condition =
   | readonly ["and" | "or", Condition, Condition];
 type Rule =
   | readonly ["input", id: string, kind: string, enumName?: string]
+  /** Declared, but the value is not checked. */
+  | readonly ["unchecked", id: string]
   /** Rules for every item of a list input. */
   | readonly ["each", list: string, readonly Rule[]]
   | readonly ["if", Condition, readonly Rule[], readonly Rule[]];
 type Default = string | boolean | null;
 
-/** `isAnything` is left out: it also accepts a missing input. */
 const QUANTITIES = new Set(["isLength", "isAngle", "isInteger", "isReal"]);
 const KINDS: Readonly<Record<string, string>> = {
   Query: "query",
@@ -155,15 +156,13 @@ const rulesOf = (statement: Statement | null, definition: string): readonly Rule
         const { name } = expression.type;
         if (id === null) return [];
         if (enums.has(name)) return [["input", id, "enum", name]];
-        return KINDS[name] === undefined ? [] : [["input", id, KINDS[name]]];
+        return KINDS[name] === undefined ? [["unchecked", id]] : [["input", id, KINDS[name]]];
       }
-      if (
-        expression.kind === "Call" &&
-        expression.callee.kind === "Identifier" &&
-        QUANTITIES.has(expression.callee.name)
-      ) {
+      if (expression.kind === "Call" && expression.callee.kind === "Identifier") {
         const id = fieldOf(expression.args[0], definition);
-        return id === null ? [] : [["input", id, "quantity"]];
+        if (id === null) return [];
+        if (QUANTITIES.has(expression.callee.name)) return [["input", id, "quantity"]];
+        return [["unchecked", id]];
       }
       return [];
     }
@@ -176,7 +175,7 @@ const enumNames = (rules: readonly Rule[]): readonly string[] =>
   rules.flatMap((rule) => {
     if (rule[0] === "if") return [...enumNames(rule[2]), ...enumNames(rule[3])];
     if (rule[0] === "each") return enumNames(rule[2]);
-    return rule[3] === undefined ? [] : [rule[3]];
+    return rule[0] === "unchecked" || rule[3] === undefined ? [] : [rule[3]];
   });
 
 /** Selections a file's code refuses to find empty: the `x` in `verifyNonemptyQuery(_, _, "x", _)`. */

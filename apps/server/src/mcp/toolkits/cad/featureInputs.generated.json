@@ -941,6 +941,7 @@
     "decal": {
       "defaults": {},
       "rules": [
+        ["unchecked", "image"],
         ["input", "face", "query"],
         ["input", "angle", "quantity"],
         ["input", "angleOppositeDirection", "boolean"],
@@ -1009,7 +1010,7 @@
       ],
       "selections": []
     },
-    "derivedMirror": { "defaults": {}, "rules": [], "selections": [] },
+    "derivedMirror": { "defaults": {}, "rules": [["unchecked", "partStudio"]], "selections": [] },
     "draft": {
       "defaults": {
         "draftFeatureType": "NEUTRAL_PLANE",
@@ -2350,6 +2351,7 @@
         "lockProfile": false
       },
       "rules": [
+        ["unchecked", "profileSketch"],
         ["input", "selections", "query"],
         ["input", "lockProfile", "boolean"],
         ["if", ["is", "lockProfile", true], [["input", "profileLockFaces", "query"]], []],
@@ -2634,6 +2636,7 @@
         ["input", "featureName", "string"],
         ["input", "threadStandard", "enum", "ThreadStandard"],
         ["input", "hasClearance", "boolean"],
+        ["unchecked", "locationSignatures"],
         [
           "if",
           ["is", "isV2", true],
@@ -3004,7 +3007,8 @@
             ]
           ],
           []
-        ]
+        ],
+        ["unchecked", "toleranceMatching"]
       ],
       "selections": []
     },
@@ -3026,6 +3030,7 @@
           "if",
           ["is", "newUI", true],
           [
+            ["unchecked", "partStudio"],
             ["input", "preserveActiveSheetMetal", "boolean"],
             ["input", "location", "query"],
             ["input", "placement", "enum", "DerivedPlacementType"],
@@ -3034,6 +3039,7 @@
               ["is", "placement", "AT_MATE_CONNECTOR"],
               [
                 ["input", "mateConnectorIndex", "quantity"],
+                ["unchecked", "mateConnectorId"],
                 ["input", "mateConnectorIndexInFeature", "quantity"]
               ],
               []
@@ -3041,7 +3047,10 @@
             ["input", "includeMateConnectors", "boolean"],
             ["input", "includeProperties", "boolean"]
           ],
-          [["input", "parts", "query"]]
+          [
+            ["input", "parts", "query"],
+            ["unchecked", "buildFunction"]
+          ]
         ]
       ],
       "selections": ["parts"]
@@ -3065,6 +3074,12 @@
       },
       "rules": [
         ["input", "dependsOnBlob", "boolean"],
+        [
+          "if",
+          ["is", "dependsOnBlob", true],
+          [["unchecked", "blobData"]],
+          [["unchecked", "foreignId"]]
+        ],
         ["input", "importAppearances", "boolean"],
         ["input", "specifyMaterialData", "boolean"],
         [
@@ -3407,7 +3422,8 @@
               "connections",
               [
                 ["input", "connectionEntities", "query"],
-                ["input", "connectionEdgeQueries", "query"]
+                ["input", "connectionEdgeQueries", "query"],
+                ["unchecked", "connectionEdgeParameters"]
               ]
             ]
           ],
@@ -4844,11 +4860,13 @@
                     ["input", "samples", "quantity"]
                   ],
                   [
+                    ["unchecked", "inputData"],
                     ["input", "startColumn", "quantity"],
                     ["input", "csvUnit", "enum", "LengthUnitNames"]
                   ]
                 ],
-                ["input", "overwritePoints", "boolean"]
+                ["input", "overwritePoints", "boolean"],
+                ["unchecked", "processInputs"]
               ]
             ],
             ["input", "isPeriodic", "boolean"],
@@ -4863,7 +4881,8 @@
                 ["each", "selectedIndices", [["input", "indexValue", "quantity"]]],
                 ["input", "multiDx", "quantity"],
                 ["input", "multiDy", "quantity"],
-                ["input", "multiDz", "quantity"]
+                ["input", "multiDz", "quantity"],
+                ["unchecked", "multiRotationMatrix"]
               ],
               [
                 ["input", "pointIndex", "quantity"],
@@ -4900,6 +4919,7 @@
                     ["input", "dx", "quantity"],
                     ["input", "dy", "quantity"],
                     ["input", "dz", "quantity"],
+                    ["unchecked", "rotationMatrix"],
                     [
                       "if",
                       null,
@@ -4937,6 +4957,7 @@
                 ]
               ]
             ],
+            ["unchecked", "resetTriad"],
             [
               "if",
               ["is", "pointsEditType", "SINGLE"],
@@ -4960,7 +4981,10 @@
                   [
                     ["input", "orthoCsys", "enum", "OrthoCoordSystem"],
                     ["if", ["is", "orthoCsys", "OTHER"], [["input", "orthoCsysMate", "query"]], []],
-                    ["input", "solutionIndex", "quantity"]
+                    ["input", "solutionIndex", "quantity"],
+                    ["unchecked", "orthoPrevious"],
+                    ["unchecked", "orthoNext"],
+                    ["unchecked", "confirmOrthoPath"]
                   ],
                   []
                 ]
@@ -5503,6 +5527,7 @@
     "sheetMetalFormed": {
       "defaults": {},
       "rules": [
+        ["unchecked", "formPartStudio"],
         ["input", "locations", "query"],
         ["input", "flipDirection", "boolean"],
         ["input", "targetFaces", "query"]
@@ -5751,7 +5776,8 @@
               [
                 ["input", "connectionEntities", "query"],
                 ["input", "isRip", "boolean"],
-                ["input", "connectionEdgeQueries", "query"]
+                ["input", "connectionEdgeQueries", "query"],
+                ["unchecked", "connectionEdgeParameters"]
               ]
             ]
           ],
@@ -6657,18 +6683,20 @@
                       "if",
                       ["is", "variableType", "NUMBER"],
                       [["input", "numberValue", "quantity"]],
-                      []
+                      [["if", ["is", "variableType", "ANY"], [["unchecked", "anyValue"]], []]]
                     ]
                   ]
                 ]
               ]
-            ]
+            ],
+            ["unchecked", "value"]
           ],
           [
             [
               "if",
               ["is", "mode", "TABLE"],
               [
+                ["unchecked", "csv"],
                 ["input", "rowAccessType", "enum", "AccessType"],
                 ["if", ["is", "rowAccessType", "INDEX"], [["input", "rowIndex", "quantity"]], []],
                 [
@@ -6728,7 +6756,8 @@
                   [["input", "columnLabelIndex", "quantity"]],
                   []
                 ],
-                ["input", "useConversionFactor", "boolean"]
+                ["input", "useConversionFactor", "boolean"],
+                ["if", ["is", "useConversionFactor", true], [["unchecked", "conversionFactor"]], []]
               ],
               [
                 [

@@ -1,4 +1,4 @@
-import type { OnshapeFeature } from "@t3tools/contracts";
+import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
 import type * as Schema from "effect/Schema";
 
 import { inputsOf, isObject, type JsonObject } from "./feature.ts";
@@ -22,6 +22,7 @@ type Condition =
   | readonly ["and" | "or", Condition, Condition];
 type Rule =
   | readonly ["input", id: string, kind: InputKind, enumName?: string]
+  | readonly ["unchecked", id: string]
   | readonly ["each", list: string, ReadonlyArray<Rule>]
   | readonly ["if", Condition, ReadonlyArray<Rule>, ReadonlyArray<Rule>];
 interface FeatureRules {
@@ -97,11 +98,62 @@ const BT_TYPES = {
   features: "BTMParameterFeatureList-1749",
 } as const satisfies Record<InputKind, string>;
 
+const custom = ({ namespace }: OnshapeFeature) =>
+  typeof namespace === "string" && namespace.trim() !== "";
+
 /** Custom features, and any type the library does not have, cannot be checked. */
 export const rulesFor = (feature: OnshapeFeature) =>
-  typeof feature.namespace === "string" && feature.namespace !== ""
-    ? undefined
-    : RULES.get(feature.featureType);
+  custom(feature) ? undefined : RULES.get(feature.featureType);
+
+/** Rank by edit distance, bounding the work even for a pasted value. */
+const closest = (name: string, candidates: Iterable<string>) => {
+  const text = name.slice(0, 80).toLowerCase();
+  const distance = (candidate: string) => {
+    let row = Array.from({ length: text.length + 1 }, (_, i) => i);
+    for (const letter of candidate.toLowerCase()) {
+      const next = [row[0]! + 1];
+      for (let i = 0; i < text.length; i++)
+        next.push(Math.min(next[i]! + 1, row[i + 1]! + 1, row[i]! + Number(text[i] !== letter)));
+      row = next;
+    }
+    return row[text.length]!;
+  };
+  return [...candidates]
+    .map((id) => ({ id, distance: distance(id) }))
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, 3)
+    .map(({ id }) => id)
+    .join(", ");
+};
+
+/** Include inactive branches too. Onshape keeps their inputs when the user changes a choice. */
+const declared = (rules: ReadonlyArray<Rule>): string[] =>
+  rules.flatMap((rule) =>
+    rule[0] === "if" ? [...declared(rule[2]), ...declared(rule[3])] : [rule[1]],
+  );
+
+/** Only the studio before this call can vouch for names missing from the standard library. */
+export const unknownName = (feature: OnshapeFeature, draft: CadDraft): string | null => {
+  if (custom(feature)) return null;
+  const { featureType } = feature;
+  const usedHere = (other: OnshapeFeature) => other.featureType === featureType && !custom(other);
+  const rules = RULES.get(featureType);
+  if (!rules)
+    return draft.baseFeatures.some(usedHere) || draft.workingFeatures.some(usedHere)
+      ? null
+      : `Unknown featureType "${featureType}". Closest standard types: ${closest(featureType, RULES.keys())}.`;
+  // Sketches have only a hand-written plane rule. Holes generate tolerance ids dynamically.
+  if (featureType === "newSketch" || featureType === "hole") return null;
+  const ids = new Set([...Object.keys(rules.defaults), ...declared(rules.rules)]);
+  for (const id of inputsOf(feature.parameters).keys()) {
+    if (ids.has(id)) continue;
+    const hasInput = (other: OnshapeFeature) =>
+      usedHere(other) && inputsOf(other.parameters).has(id);
+    if (draft.baseFeatures.some(hasInput) || draft.workingFeatures.some(hasInput)) continue;
+    return `Unknown parameterId "${id}" for ${featureType}. Closest inputs: ${closest(id, ids)}.`;
+  }
+  return null;
+};
 
 const valueOf = (
   inputs: ReadonlyMap<string, JsonObject>,
@@ -117,7 +169,7 @@ const valueOf = (
 const shownInputs = (
   inputs: ReadonlyMap<string, JsonObject>,
   feature: FeatureRules,
-): ReadonlyArray<Exclude<Rule, readonly ["if", ...unknown[]]>> => {
+): ReadonlyArray<Exclude<Rule, readonly ["if" | "unchecked", ...unknown[]]>> => {
   const holds = (condition: Condition): boolean | null => {
     if (condition === null) return null;
     if (condition[0] === "is") {
@@ -135,6 +187,7 @@ const shownInputs = (
   };
   const visit = (rules: ReadonlyArray<Rule>): ReturnType<typeof shownInputs> =>
     rules.flatMap((rule) => {
+      if (rule[0] === "unchecked") return [];
       if (rule[0] !== "if") return [rule];
       const outcome = holds(rule[1]);
       return outcome === null ? [] : visit(rule[outcome ? 2 : 3]);

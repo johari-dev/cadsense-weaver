@@ -3155,6 +3155,111 @@ live("finds references to suppressed and later features inside picks too", () =>
   }),
 );
 
+live("refuses an unknown standard feature before saving any edit and suggests the right type", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect([]);
+    const bodies = query("entities", "query=qEverything(EntityType.BODY);");
+    const reflected = {
+      action: "add",
+      feature: {
+        featureId: "pair",
+        featureType: "mirror",
+        name: "Pair of blocks",
+        parameters: [
+          bodies,
+          query("mirrorPlane", 'query=qCreatedBy(makeId("Right"), EntityType.FACE);'),
+        ],
+      },
+    };
+    const remove = {
+      featureId: "trim",
+      featureType: "deletePart",
+      name: "Remove spare",
+      parameters: [bodies],
+    };
+    const message = yield* agent.refusal("cad_edit", {
+      revision: 1,
+      edits: [reflected, { action: "add", feature: remove }],
+    });
+    expect(message).toContain("Remove spare");
+    expect(message).toContain("deletePart");
+    expect(message).toContain("deleteBodies");
+    expect(message).toContain("deleteFace");
+    expect(message).toContain("nothing was saved");
+    expect(agent.drafts.get(mine)).toMatchObject({ revision: 1, workingFeatures: [] });
+
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [reflected, { action: "add", feature: { ...remove, featureType: "deleteBodies" } }],
+    });
+    expect(
+      yield* agent.refusal("cad_edit", {
+        revision: 2,
+        edits: [
+          {
+            action: "update",
+            featureId: "trim",
+            changes: { featureType: "deleteBodes", namespace: " " },
+          },
+        ],
+      }),
+    ).toContain("deleteBodies");
+    expect(agent.drafts.get(mine)?.revision).toBe(2);
+  }),
+);
+
+live("allows unlisted features imported here and custom features only in their namespace", () =>
+  Effect.gen(function* () {
+    const old = { featureId: "one", featureType: "legacyBlock", name: "Block", parameters: [] };
+    const custom = {
+      ...old,
+      featureId: "plugin",
+      featureType: "makeBlock",
+      namespace: "parts::blocks",
+    };
+    const agent = yield* connect([old, custom]);
+    expect(
+      yield* agent.refusal("cad_edit", {
+        revision: 1,
+        edits: [{ action: "add", feature: { ...custom, featureId: "two", namespace: "" } }],
+      }),
+    ).toContain("makeBlock");
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        { action: "delete", featureId: "one" },
+        { action: "add", feature: { ...old, featureId: "two" } },
+        { action: "add", feature: { ...custom, featureId: "three", featureType: "otherBlock" } },
+      ],
+    });
+    expect(agent.drafts.get(mine)?.revision).toBe(2);
+  }),
+);
+
+live("refuses a misspelled parameter or enum but keeps inactive and imported inputs", () =>
+  Effect.gen(function* () {
+    const bodies = query("entities", "query=qEverything(EntityType.BODY);");
+    const agent = yield* connect([
+      {
+        featureId: "remove",
+        featureType: "deleteBodies",
+        name: "Remove block",
+        parameters: [bodies, query("oldSelector", "query=qNothing();")],
+      },
+    ]);
+    const change = (parameter: object) => ({ revision: 1, edits: [update("remove", parameter)] });
+    const refusal = yield* agent.refusal("cad_edit", change({ ...bodies, parameterId: "entites" }));
+    expect(refusal).toContain("entites");
+    expect(refusal).toContain("entities");
+    const invalid = yield* agent.refusal("cad_edit", change(choice("compositePartOption", "DROP")));
+    expect(invalid).toContain("DROP");
+    expect(invalid).toContain("DISSOLVE");
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+    yield* agent.call("cad_edit", change({ ...bodies, parameterId: "nonCompositeEntities" }));
+    expect(agent.drafts.get(mine)?.revision).toBe(2);
+  }),
+);
+
 live("refuses inputs that are there but hold nothing, and a cut without a scope", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);
