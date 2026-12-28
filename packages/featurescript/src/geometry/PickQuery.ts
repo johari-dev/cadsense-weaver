@@ -536,8 +536,20 @@ function findAnother(
   return [...drawn.values()].some(isOneIn) || !isFound;
 }
 
+// Several picks can name different pieces of the same operation. Only the
+// original ids depend on this immutable map. Resolve their descendants anew.
+const madeIds = new WeakMap<GeometryState["origins"], Map<string, readonly string[]>>();
+
 /** Ids of every entity of `type` that `operation` made as `kind`, gone or not. */
 function madeBy(state: GeometryState, operation: string, kind: Origin["kind"], type: EntityType) {
+  let index = madeIds.get(state.origins);
+  if (!index) {
+    index = new Map();
+    madeIds.set(state.origins, index);
+  }
+  const key = JSON.stringify([operation, kind, type]);
+  const cached = index.get(key);
+  if (cached) return cached;
   const found: string[] = [];
   for (const [id, origins] of state.origins)
     for (const origin of origins)
@@ -549,11 +561,12 @@ function madeBy(state: GeometryState, operation: string, kind: Origin["kind"], t
         found.push(id);
         break;
       }
+  index.set(key, found);
   return found;
 }
 
 /** The ids of the entities a saved pick names, as its operation made them. */
-function madeAs(env: QueryEnv, query: FsMap): string[] {
+function madeAs(env: QueryEnv, query: FsMap): readonly string[] {
   const kind = text(query, "queryType");
   const type = typeOf(query);
   const operation = parts(env, query).join(".");
