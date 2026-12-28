@@ -85,7 +85,7 @@ const makeOnshape = () => {
     heels: { [PLATE]: 110, [ARM]: 50, [LOOSE]: 20 } as Record<string, number>,
     /** What else is in the plate's one feature. */
     more: {} as object,
-    plateTables: [] as ReadonlyArray<object>,
+    tables: {} as Record<string, ReadonlyArray<object>>,
     now: "",
     tabVersions: {} as Record<string, string>,
     /** The same at each version of the document. */
@@ -154,7 +154,7 @@ const makeOnshape = () => {
     if (path.endsWith("/variables"))
       return {
         body: [
-          ...(tab === PLATE ? onshape.plateTables : []),
+          ...(onshape.tables[tab] ?? []),
           {
             variableStudioReference: null,
             variables: [
@@ -263,18 +263,18 @@ const makeWorld = Effect.gen(function* () {
       Layer.provide(CadLocalRebuilds.layer),
       Layer.provideMerge(
         CadMirror.layer.pipe(
-          Layer.provide(CadRequests.layer.pipe(Layer.provide(ProjectionStore.layer))),
+          Layer.provideMerge(CadRequests.layer.pipe(Layer.provide(ProjectionStore.layer))),
         ),
       ),
       Layer.provideMerge(CadModels.layer),
-      Layer.provide(Layer.succeed(OnshapeBridge.OnshapeBridge)(bridge)),
+      Layer.provideMerge(Layer.succeed(OnshapeBridge.OnshapeBridge)(bridge)),
       Layer.provide(AssetSigner.layer),
       Layer.provide(ServerSecretStore.layer),
       Layer.provide(SqlitePersistence.layerMemory),
       Layer.provideMerge(
         ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "cad-part-and-robot-" }),
       ),
-      Layer.provide(NodeCrypto.layer),
+      Layer.provideMerge(NodeCrypto.layer),
       Layer.provideMerge(NodeServices.layer),
     ),
   );
@@ -301,6 +301,10 @@ const makeWorld = Effect.gen(function* () {
       runId: RunId.make("message"),
     }),
     mirror,
+    restartMirror: Layer.build(CadMirror.layer).pipe(
+      Effect.provide(context),
+      Effect.map(Context.get(CadMirror.CadMirror)),
+    ),
     assemblies,
     together,
     /** As a send does it once its new parts are in Onshape. */
@@ -1538,10 +1542,11 @@ scenario("an early shared size edit uses only the saved tab and a version check"
   Effect.gen(function* () {
     const { mirror, onshape } = world;
     const table = OnshapeElementId.make(LOOSE);
-    onshape.plateTables = [
+    onshape.tables[PLATE] = [
       { variableStudioReference: { referenceElementId: table }, variables: [] },
     ];
     yield* world.open(PLATE);
+    yield* world.edit(220);
     const base = yield* world.draft;
     const source = base.manifest!.source;
     const tables = new Set([table]);
@@ -1592,21 +1597,86 @@ scenario("an early shared size edit uses only the saved tab and a version check"
   }),
 );
 
-scenario("ambiguous saved tables cannot choose the tab for a shared size", (world) =>
+scenario("an older profile learns the table on open and remembers it after restart", (world) =>
   Effect.gen(function* () {
-    const { mirror, onshape } = world;
     const table = OnshapeElementId.make(LOOSE);
-    onshape.plateTables = [
+    const tables = new Set([table]);
+    world.onshape.tables[PLATE] = [
       { variableStudioReference: { referenceElementId: table }, variables: [] },
-      { variableStudioReference: null, variables: [] },
     ];
     yield* world.open(PLATE);
-    const source = (yield* world.draft).manifest!.source;
-    const startup = yield* mirror.preparePicks(accountId);
-    yield* startup(source);
-    assert.isEmpty([...(yield* mirror.preparedUsers(source, accountId, new Set([table])))]);
+    const base = yield* world.draft;
+    const source = base.manifest!.source;
+    // An older profile has the same copy but no record of the original response.
+    yield* world.fs.remove(world.config.stateDir + "/cad/table-checks", {
+      recursive: true,
+      force: true,
+    });
+    const first = yield* world.restartMirror;
+    world.onshape.calls.length = 0;
+    yield* (yield* first.preparePicks(accountId))(source);
+    assert.isEmpty([...(yield* first.preparedUsers(source, accountId, tables))]);
+    assert.isEmpty(world.onshape.calls);
+    yield* (yield* first.preparePicks())(source);
+    assert.deepEqual(world.askedOf(PLATE), ["variables"]);
+    const second = yield* world.restartMirror;
+    yield* (yield* second.preparePicks(accountId))(source);
+    yield* (yield* second.preparePicks())(source);
+    assert.isTrue((yield* second.preparedUsers(source, accountId, tables)).has(source.elementId));
+    assert.isEmpty(world.onshape.calls);
+    assert.deepEqual(yield* world.draft, base);
   }),
 );
+
+for (const problem of ["anonymous table", "malformed row"]) {
+  scenario(`a saved ${problem} cannot choose a tab for a shared size`, (world) =>
+    Effect.gen(function* () {
+      const table = OnshapeElementId.make(LOOSE);
+      const tables = new Set([table]);
+      world.onshape.tables[PLATE] = [
+        {
+          variableStudioReference: { referenceElementId: table },
+          variables: problem === "malformed row" ? [null] : [],
+        },
+        ...(problem === "anonymous table"
+          ? [{ variableStudioReference: null, variables: [] }]
+          : []),
+      ];
+      yield* world.open(PLATE);
+      const source = (yield* world.draft).manifest!.source;
+      yield* (yield* world.mirror.preparePicks())(source);
+      const second = yield* world.restartMirror;
+      yield* (yield* second.preparePicks(accountId))(source);
+      assert.isEmpty([...(yield* second.preparedUsers(source, accountId, tables))]);
+    }),
+  );
+}
+
+for (const changed of ["tab", "version"]) {
+  scenario(
+    `an identical stored list cannot borrow a table check from another ${changed}`,
+    (world) =>
+      Effect.gen(function* () {
+        const table = OnshapeElementId.make(LOOSE);
+        const variableStudioReference = { referenceElementId: table };
+        const { onshape } = world;
+        onshape.tables[PLATE] = [{ variableStudioReference, variables: [] }];
+        yield* world.open(PLATE);
+        const tab = changed === "tab" ? ARM : PLATE;
+        if (changed === "version") onshape.save(PLATE);
+        onshape.heels[tab] = onshape.heels[PLATE]!;
+        onshape.tables[tab] = [{ variableStudioReference, variables: [null] }];
+        const other = ThreadId.make("other");
+        yield* world.mirror.importPartStudio({ threadId: other, url: linkTo(tab) });
+        const draft = yield* world.mirror.readDraft({ threadId: other });
+        assert.deepEqual(draft.variableTables, (yield* world.draft).variableTables);
+        const source = draft.manifest!.source;
+        const second = yield* world.restartMirror;
+        yield* (yield* second.preparePicks(accountId))(source);
+        assert.isEmpty([...(yield* second.preparedUsers(source, accountId, new Set([table])))]);
+      }),
+  );
+}
 
 // Missing ids on just one reference are filled from the old base for the
 // existing draft. They are not an Onshape answer for any other chat.

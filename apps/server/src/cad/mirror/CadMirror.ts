@@ -65,7 +65,7 @@ import { findValueConflicts, withValues } from "../batch/tables.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { GeometryCalls, geometryCalls } from "../readGeometry.ts";
-import { readUses, standsAlone, usersOf, usesIn } from "../variableUsers.ts";
+import { readUses, standsAlone, usersOf } from "../variableUsers.ts";
 import {
   applyOperations,
   contentIdOf,
@@ -851,16 +851,20 @@ const make = Effect.gen(function* () {
         // the engine is ready. The pick still checks Main before saving.
         const tables = copy.variableTables;
         const editable = new Set(copy.variableStudios.map((studio) => studio.elementId));
-        if (
-          editable.size &&
-          usesIn(tables, source.documentId) !== null &&
+        const complete =
+          editable.size > 0 &&
           tables.every((table) => {
             const id = changeableStudioOf(table);
             return id === null || editable.has(id);
-          })
-        )
+          });
+        const check = copies.tableCheck(source, accountId, tables);
+        if (complete && (yield* check.matches)) {
           yield* Cache.set(ahead, key, { tables, unambiguous: true });
-        else if (savedFor === undefined) yield* Cache.get(ahead, key);
+        } else if (savedFor === undefined) {
+          // Older copies learn from the ordinary opening read. Startup stays offline.
+          const answer = yield* Cache.get(ahead, key);
+          if (complete && answer.unambiguous && sameJson(answer.tables, tables)) yield* check.save;
+        }
         if (bridge.canReadAhead?.() === false) return null;
         return {
           source,
@@ -913,10 +917,12 @@ const make = Effect.gen(function* () {
     const early = picked
       ? yield* readPicked(reads, studio, accountId, current, neededTables)
       : null;
-    const { microversionId, mainAt, variableTables, studioTables, tablesRead } =
+    const { microversionId, mainAt, variableTables, studioTables, tablesRead, unambiguous } =
       early?.variables ?? (yield* reads.variables(current, neededTables));
     // Reading the variables follows main when it changes, so the first check does not cover this.
     yield* requireMain(microversionId, expected);
+    if (unambiguous && tablesRead && studioTables.length)
+      yield* copies.tableCheck({ ...studio, microversionId }, accountId, variableTables).save;
     const isEditable = new Set(studioTables.map(({ elementId }) => elementId));
     const fixedStudios = variableTables.flatMap((table) => {
       const elementId = studioInDocument(table, studio.documentId);
@@ -1115,12 +1121,12 @@ const make = Effect.gen(function* () {
         standsAlone(known.features.features) &&
         (yield* names).tabVersion === known.names.tabVersion
       )
-        return known.variables.variableTables;
+        return { tables: known.variables.variableTables, unambiguous: false };
       const prepared = yield* Cache.getOption(
         ahead,
         new Pick({ ...studio, accountId, microversionId: current }),
       ).pipe(Effect.orElseSucceed(Option.none));
-      return Option.isSome(prepared) ? prepared.value.tables : yield* reads.readTables;
+      return Option.isSome(prepared) ? prepared.value : yield* reads.readPick;
     });
     const pick = new Pick({ ...studio, accountId, microversionId: current });
     const pinned = Cache.getOption(listsAhead, pick).pipe(

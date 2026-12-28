@@ -218,12 +218,12 @@ export const make = (
   const variables = Effect.fn("PartStudioReads.variables")(function* (
     current: OnshapeMicroversionId,
     needed: ReadonlyArray<OnshapeElementId>,
-    first: typeof readTables = readTables,
+    first: typeof readPick = readPick,
   ) {
     let before = current;
     for (let attempt = 0; attempt < VARIABLE_READ_ATTEMPTS; attempt += 1) {
       // A workspace change invalidates every early answer, even if the earlier tab still exists.
-      const variableTables = yield* attempt === 0 ? first : readTables;
+      const { tables: variableTables, unambiguous } = yield* attempt === 0 ? first : readPick;
       const used = new Set(variableTables.flatMap((table) => changeableStudioOf(table) ?? []));
       const own = yield* Effect.forEach(used, (table) =>
         needed.includes(table)
@@ -244,6 +244,7 @@ export const make = (
           /** Main was asked for its version after this, and still had it. */
           mainAt,
           variableTables,
+          unambiguous,
           studioTables: own.filter((table) => table !== null && table !== "unread"),
           /** False when one could not be reached. One that cannot be changed from here never can. */
           tablesRead: !own.includes("unread"),
