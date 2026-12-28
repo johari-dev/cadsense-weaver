@@ -3169,6 +3169,7 @@ it.each([380, 760])("keeps the part still under bottom notices at %i px", async 
   );
   await expect.element(page.getByText(/cannot reach Onshape/)).toBeVisible();
   await expect.element(button("Measure"), SLOW).toBeVisible();
+  expect(live.querySelector("button")).toBeNull();
   await shot("offline");
   check();
   await act(() =>
@@ -3204,6 +3205,19 @@ it.each([380, 760])("keeps the part still under bottom notices at %i px", async 
   await expect.element(progress.getByText(/Your draft has newer changes/)).toBeVisible();
   await shot("newer");
   check();
+  // A Send only covers the revision that went to Onshape. A later edit can still fail.
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        result: rebuiltHere(4),
+        rebuilding: null,
+        preview: { _tag: "failed", draftRevision: 4, problems: [problem()] },
+      },
+    }),
+  );
+  expect(live.textContent).toContain("The edge this fillet used");
+  await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
+  await expect.element(button("Measure"), SLOW).toBeVisible();
   for (const step of ["checking", "merging"] as const) {
     await act(() => app.cad.set({ batch: { ...sending, state: { _tag: step } } }));
     expect(row.element().textContent).toContain("Sending");

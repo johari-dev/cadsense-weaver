@@ -257,22 +257,17 @@ export function CadShapeRow(props: {
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
-  const isOnshapesTurn = (isWithoutPreview || !!rebuild.preview) && props.isSent;
+  const showingSend = batch && (isSendProgress(batch) || isSendResult(batch));
+  const isOnshapesTurn = props.isSent && (isWithoutPreview || !!rebuild.preview || showingSend);
+  // Only a warning with a way back to it on Now can be closed.
   const warningKey =
-    news && (news.text || news.isProblem || rebuild.preview?._tag === "unavailable")
-      ? JSON.stringify([
-          scopedThreadKey(props.threadRef),
-          copy.draftRevision,
-          news.text,
-          rebuild.preview,
-        ])
+    now && isIncomplete && news?.text
+      ? JSON.stringify([scopedThreadKey(props.threadRef), now.draftRevision, news.text])
       : null;
-  const showingSend = batch && (isSendProgress(batch) || (props.isSent && isSendResult(batch)));
   const shownNews =
     !isDraftShown ||
     isOnshapesTurn ||
     (isOpen && !folded) ||
-    showingSend ||
     (warningKey && warningKey === props.closedWarning)
       ? null
       : waitingForExact && !props.seen?.isCurrent
