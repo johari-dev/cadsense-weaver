@@ -799,7 +799,11 @@ const make = Effect.gen(function* () {
 
   // Reuse the checked tab only for the exact copy the click came from.
   // In particular, another tab can have become selected while Send was running.
-  const fromMerge = (before: LocalCopies.StoredTab, sent: Sent, current: OnshapeMicroversionId) => {
+  const fromMerge = (
+    before: LocalCopies.StoredTab,
+    sent: Sent,
+    current: OnshapeMicroversionId,
+  ): Effect.Success<ReturnType<typeof readMain>> | null => {
     const { merged } = sent;
     const { manifest } = before;
     if (!manifest || !merged || merged.microversionId !== current) return null;
@@ -808,6 +812,7 @@ const make = Effect.gen(function* () {
     if (
       !old ||
       manifest.accountId !== sent.accountId ||
+      manifest.apiVersion !== OnshapeApiVersion.literal ||
       manifest.apiVersion !== sent.apiVersion ||
       (before.placementSince ?? historySinceOf(before)) !== old.historySince
     )
