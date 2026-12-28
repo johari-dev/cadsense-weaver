@@ -7278,6 +7278,21 @@ it.each([
   await expect.element(button("Section")).toBeDisabled();
   if (order === "48") {
     await expect.element(checking).toBeVisible();
+    const unavailable = page.getByText(/The exact shape is unavailable/);
+    const { finishing: _finishing, ...finished } = sent;
+    await act(() =>
+      app.cad.set({
+        shapeStoredAt: null,
+        syncing: false,
+        rebuild: { rebuilding: null, result: waiting },
+        batch: finished,
+      }),
+    );
+    expect(unavailable.query()).not.toBeNull();
+    expect(app.asked.models.slice(since)).toEqual([]);
+    await act(() => app.cad.set({ syncing: true, readingShapeOnly: true }));
+    await expect.element(unavailable).not.toBeInTheDocument();
+    await act(() => app.cad.set({ syncing: false, shapeModelId: "read again" }));
     await act(() => app.cad.set({ rebuild: { rebuilding: 305, result: null, preview: building } }));
     await expect.element(checking).toBeVisible();
   }

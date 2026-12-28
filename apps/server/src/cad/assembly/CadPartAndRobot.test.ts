@@ -376,6 +376,29 @@ const shortenInOnshape = Effect.fnUntraced(function* ({ onshape, open, openRobot
   onshape.calls.length = 0;
 });
 
+// A failed deferred read leaves a copy already on the robot's version. Sync
+// must restore just that reference without replacing the unsent draft.
+scenario("robot Sync retries a missing reference once on the same base", (world) =>
+  Effect.gen(function* () {
+    yield* world.open(PLATE);
+    yield* world.openRobot;
+    yield* world.edit(95);
+    const before = yield* world.draft;
+    const base = before.manifest!.source;
+    yield* world.models.dropSynced({ threadId, base, partsWithoutShape: null, isSamePart: true });
+    assert.propertyVal(yield* world.models.shapesOf(threadId, base), "referencePending", true);
+    world.askedOf(PLATE);
+    yield* world.syncRobot;
+    yield* world.status;
+    assert.isDefined((yield* world.models.shapesOf(threadId, base)).shapeModelId);
+    assert.deepEqual(yield* world.draft, before);
+    assert.include(world.askedOf(PLATE), "gltf");
+    yield* world.syncRobot;
+    yield* world.status;
+    assert.notInclude(world.askedOf(PLATE), "gltf");
+  }),
+);
+
 // A: a part keeps the sizes from before a robot sync, and nobody is told: neither the user nor an agent.
 scenario("A after a robot sync the open part has the new sizes, without another sync", (world) =>
   Effect.gen(function* () {
