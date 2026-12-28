@@ -186,7 +186,14 @@ function rebuild(
 ) {
   const list: FeatureListJson = { features };
   const ran: string[] = [];
-  const result = studio.rebuild(list, { ...options, onFeature: (_, id) => ran.push(id) });
+  let firstRun: number | undefined;
+  const result = studio.rebuild(list, {
+    ...options,
+    onFeature: (index, id) => {
+      firstRun ??= index;
+      ran.push(id);
+    },
+  });
   const fresh = runtime.partStudio().rebuild(list, options);
   expect(fresh.reused).toBe(0);
   expect(outcomes(result)).toEqual(outcomes(fresh));
@@ -198,7 +205,7 @@ function rebuild(
   expect(outcomes(fresh)).toEqual(outcomes(plain).slice(0, fresh.features.length));
   const volumes = solidVolumes(result);
   solidVolumes(fresh).forEach((expected, i) => expect(volumes[i]).toBeCloseTo(expected, 6));
-  expect(result.reused + ran.length).toBe(result.features.length);
+  expect(result.reused).toBe(firstRun ?? result.features.length);
   return { ...result, volumes, ran };
 }
 const replaced = (one: FeatureJson, features = all) =>
@@ -975,5 +982,72 @@ export const sum = function() { return (({ "x" : 1 } as Pair) + ({ "x" : 2 } as 
       )
         expect(inside(fork)[key], key).not.toBe(mine);
     }
+  });
+});
+
+// A table edit can insert or remove assignments. Keeping an old variable table,
+// missing a read through a formula or a missing name, or keeping a pick after its
+// input shape changes can all make the drawing disagree with a fresh rebuild.
+// A changed sketch or a later pattern seed must also invalidate the old work.
+describe("replaying after a variable table edit", () => {
+  const run = (studio: PartStudio, features: readonly FeatureJson[]) => {
+    const ran: string[] = [];
+    const result = studio.rebuild(
+      { features },
+      {
+        leaveOut: true,
+        onFeature: (_, id) => ran.push(id),
+      },
+    );
+    const fresh = runtime.partStudio().rebuild({ features }, { leaveOut: true });
+    expect(outcomes(result)).toEqual(outcomes(fresh));
+    expect(result.leftOut).toEqual(fresh.leftOut);
+    expect(tessellate(oc!, result.geometry!)).toEqual(tessellate(oc!, fresh.geometry!));
+    return { ...result, ran };
+  };
+
+  it("keeps geometry only up to the first changed read, including indirect reads", () => {
+    const studio = runtime.partStudio();
+    const driven = variable("thk", "#input * 2");
+    const shape = [outline, plate, round, boss];
+    const first = run(studio, [variable("input", "5 mm"), driven, ...shape]);
+    const changed = run(studio, [variable("input", "7 mm"), driven, ...shape]);
+    expect(changed.ran).toEqual(["V_input", "V_thk", "Plate_2", "Boss_1", "Boss_2"]);
+    expect(first.features[2]!.execution).toBeDefined();
+    expect(changed.features[2]!.execution).toBe(first.features[2]!.execution);
+    expect(changed.features[3]!.execution).not.toBe(first.features[3]!.execution);
+    expect(changed.features[4]!.execution).not.toBe(first.features[4]!.execution);
+    expect(solidVolumes(changed)[0]).toBeCloseTo(volume(14, 2, 0, 5, 0), 6);
+  });
+
+  it("carries new variables through unchanged parts, patterns and a subsequent edit", () => {
+    const studio = runtime.partStudio();
+    const first = run(studio, all);
+    const more = run(studio, [variable("extra", "9 mm"), ...all]);
+    // The drill writes the standard library's hole counter. Run it again.
+    expect(more.ran).toEqual(["V_extra", "V_thk", "Drill_1"]);
+    expect(more.features.at(-2)!.execution).toBe(first.features.at(-2)!.execution);
+    expect(more.features.at(-1)!.variables.has("extra")).toBe(true);
+    const less = run(studio, all);
+    expect(less.ran).toEqual(["V_thk", "Drill_1"]);
+    expect(less.features.at(-1)!.variables.has("extra")).toBe(false);
+    const wider = sketchOn("Hole_1", TOP, [circle("hole", [10, 10], 3)]);
+    const edited = run(studio, [variable("other", "3 mm"), ...replaced(wider)]);
+    expect(edited.ran).toContain("Hole_1");
+    expect(edited.ran).toContain("Row_1");
+  });
+
+  it("rechecks missing names, and patterns whose later seeds have changed", () => {
+    const studio = runtime.partStudio();
+    const other = variable("other", "2 mm");
+    const missing = run(studio, [other, outline, plate]);
+    expect(missing.leftOut).toContain("Plate_2");
+    const restored = run(studio, [thick, outline, plate]);
+    expect(restored.ran).toContain("Plate_2");
+    expect(restored.leftOut).toEqual([]);
+    const ahead = [thick, outline, plate, dot, row, hole];
+    run(studio, ahead);
+    const shallow = extrude("Hole_2", "Hole_1", "REMOVE", "4 mm");
+    expect(run(studio, [other, ...replaced(shallow, ahead)]).ran).toContain("Row_1");
   });
 });

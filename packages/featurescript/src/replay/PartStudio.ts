@@ -4,7 +4,7 @@ import type { Oc } from "../geometry/occt.ts";
 import type { FeatureRun, FeatureStep } from "../Runtime.ts";
 import { writePick, type PickOptions, type WrittenPick } from "../geometry/WritePick.ts";
 import { FsFault, FsThrow } from "../runtime/Errors.ts";
-import type { ModelContext } from "../runtime/ModelContext.ts";
+import { TableReads, type ModelContext } from "../runtime/ModelContext.ts";
 import type { ModuleInstance } from "../runtime/Modules.ts";
 import { formatValue, FsBuiltin, FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
 import {
@@ -39,7 +39,10 @@ export interface RebuildOptions {
 
 /** A feature the rebuild got to, and how it went. */
 export type RebuiltFeature = Pick<ReplayFeature, "featureId" | "name" | "featureType" | "isFinal"> &
-  FeatureRun;
+  FeatureRun & {
+    /** Shared by identity only while the exact same feature work is retained in this studio. */
+    readonly execution?: object;
+  };
 
 export interface Rebuild {
   readonly arcNames: ReadonlyMap<string, string>;
@@ -94,6 +97,9 @@ interface Engine {
 
 /** A feature that ran: what decided how, how it went, and the context after it. */
 interface Kept {
+  readonly execution: object;
+  readonly reads: TableReads;
+  readonly featureType: string;
   readonly outlines: readonly { name: string; outline: string | undefined; accepted: boolean }[];
   readonly featureId: string;
   readonly steps: readonly SavedGeometry[];
@@ -190,18 +196,48 @@ export class PartStudio {
     // A table edit can insert rows ahead of the entire studio. Match candidates by feature,
     // then let GeometryReuse check the resolved inputs and history of every operation.
     const previous = new Map(this.kept.map(({ featureId, steps }) => [featureId, steps]));
+    const last = this.kept;
+    const first = features.findIndex((f) => f.featureType !== "assignVariable");
+    const prior = last.findIndex((f) => f.featureType !== "assignVariable");
+    // A table edit can shift all subsequent rows. Compare the program
+    // after the assignments, including any functions a pattern can call.
+    let until = first;
+    if (first > 0 && prior > 0 && reused < first)
+      until += this.unchanged(
+        features.slice(first),
+        keys.slice(first),
+        accepts,
+        last.slice(prior),
+        [...last.slice(0, prior), ...features.slice(0, first)],
+      );
     // A rebuild a crash cuts short leaves only what was true before it.
     this.kept = kept;
     let ended = end >= 0;
     for (let index = reused; index < features.length && !ended; index++) {
       const { featureId } = features[index]!;
-      onFeature?.(index, featureId);
       const context = forked(kept.at(-1)?.context ?? this.engine.start);
       const step = { module, feature: functionName(featureId), id: featureId, isStd: true };
       const missing = kept.findIndex(
         (one, at) => fails(one.run, at) && repeats(given.get(featureId), features[at]!.featureId),
       );
       const model = modelIn(context);
+      if (index >= first && index < until) {
+        const at = prior + index - first;
+        const old = last[at]!;
+        if (
+          missing < 0 &&
+          !fails(old.run, index) &&
+          model.keepAfterTableEdit(modelIn(last[at - 1]!.context), modelIn(old.context), old.reads)
+        ) {
+          kept.push({ ...old, context, run: { ...old.run, variables: model.variables() } });
+          continue;
+        }
+        // Re-run faults to give them today's stack and diagnostic names.
+        if (!fails(old.run, index)) until = index;
+      }
+      onFeature?.(index, featureId);
+      const reads = new TableReads();
+      model.tableReads = reads;
       const rebuilding = new GeometryReuse(previous.get(featureId));
       model.rebuilding = rebuilding;
       const outlines: Kept["outlines"][number][] = [];
@@ -215,12 +251,16 @@ export class PartStudio {
         missing < 0
           ? this.engine.run(context, step, index)
           : withoutOne(features[missing]!.name || features[missing]!.featureId);
+      model.tableReads = undefined;
       model.rebuilding = undefined;
       model.acceptsOutline = undefined;
       const isLeftOut = fails(run, index);
       // What a variable was before isn't what a feature that would have set it left.
       if (isLeftOut) for (const name of setBy(featureId)) model.unset(name);
       kept.push({
+        execution: {},
+        reads,
+        featureType: features[index]!.featureType,
         outlines,
         featureId,
         key: keys[index]!,
@@ -243,9 +283,9 @@ export class PartStudio {
           arcNames.set(name, outline);
     return {
       arcNames,
-      features: kept.map(({ run }, index) => {
+      features: kept.map(({ run, execution }, index) => {
         const { featureId, name, featureType, isFinal } = features[index]!;
-        return { featureId, name, featureType, isFinal, ...run };
+        return { featureId, name, featureType, isFinal, execution, ...run };
       }),
       complete: !ended && leftOut.length === 0,
       leftOut,
@@ -299,18 +339,23 @@ export class PartStudio {
     features: readonly ReplayFeature[],
     keys: readonly string[],
     accepts: (name: string, outline: string | undefined) => boolean,
+    saved = this.kept,
+    assignments: readonly { featureId: string }[] = [],
   ): number {
     const differs = keys.findIndex((key, index) => {
-      const previous = this.kept[index];
+      const previous = saved[index];
       return (
         previous?.key !== key ||
+        previous.featureId !== features[index]!.featureId ||
         previous.outlines.some(({ name, outline, accepted }) => accepts(name, outline) !== accepted)
       );
     });
     let same = differs < 0 ? keys.length : differs;
     // A pattern repeats features by calling their functions, which could be ones further down.
     for (;;) {
-      const later = features.slice(same).map(({ featureId }) => `${functionName(featureId)}(`);
+      const later = [...assignments, ...features.slice(same), ...saved.slice(same)].map(
+        ({ featureId }) => `${functionName(featureId)}(`,
+      );
       const caller = keys
         .slice(0, same)
         .findIndex((key) => later.some((name) => key.includes(name)));

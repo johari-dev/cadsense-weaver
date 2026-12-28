@@ -161,8 +161,16 @@ export const contextBuiltins = (oc: Oc | null) =>
       );
       return undefined;
     },
-    getAllVariables: ([ctx], call) => context(call, ctx).variables(),
-    getAllVariablesAndDescriptions: ([ctx], call) => context(call, ctx).variablesWithDescriptions(),
+    getAllVariables: ([ctx], call) => {
+      const c = context(call, ctx);
+      if (c.tableReads) c.tableReads.all = true;
+      return c.variables();
+    },
+    getAllVariablesAndDescriptions: ([ctx], call) => {
+      const c = context(call, ctx);
+      if (c.tableReads) c.tableReads.all = true;
+      return c.variablesWithDescriptions();
+    },
 
     functionReportFeatureStatus: ([ctx, id, status], call) => {
       context(call, ctx).setStatus(id, plainStatus(map(call, status, "status")));
@@ -190,7 +198,11 @@ export const contextBuiltins = (oc: Oc | null) =>
       );
     },
     getCurrentVersion: ([ctx], call) => untag(context(call, ctx).activeVersion),
-    getLastActiveId: ([ctx], call) => untag(context(call, ctx).lastActiveId),
+    getLastActiveId: ([ctx], call) => {
+      const c = context(call, ctx);
+      if (c.tableReads) c.tableReads.all = true;
+      return untag(c.lastActiveId);
+    },
     // The real id of the last operation (recorded around every op* builtin in createBuiltins).
     lastOperationId: ([ctx], call) =>
       context(call, ctx).lastOperation ??

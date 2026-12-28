@@ -5,6 +5,30 @@ import type { SketchPlane } from "../geometry/Sketch.ts";
 import type { NamedOperations } from "../geometry/Query.ts";
 import { FsMap, FsTagged, keyOf, untag, type FsValue } from "./Value.ts";
 
+/** Inputs that can differ after inserting or changing leading variable assignments. */
+export class TableReads {
+  readonly variables = new Set<string>();
+  readonly order = new Set<string>();
+  all = false;
+}
+
+// Numeric equality in FeatureScript folds signed zero. A replay must also
+// preserve its sign, tags, and map keys. Never reuse a box or closure.
+function identical(a: FsValue, b: FsValue): boolean {
+  if (a instanceof FsTagged)
+    return b instanceof FsTagged && a.tag === b.tag && identical(a.value, b.value);
+  if (a instanceof FsMap) {
+    if (!(b instanceof FsMap) || a.size !== b.size) return false;
+    const entries = b.entries();
+    return a
+      .entries()
+      .every(([k, v], i) => identical(k, entries[i]![0]) && identical(v, entries[i]![1]));
+  }
+  if (Array.isArray(a))
+    return Array.isArray(b) && a.length === b.length && a.every((v, i) => identical(v, b[i]));
+  return typeof a !== "object" && Object.is(a, b);
+}
+
 /** The part of a context that `@abortFeature` rolls back. Immutable, so a snapshot is a reference. */
 export interface ContextState {
   /** Variable name to `{ value, description }`. */
@@ -195,6 +219,8 @@ export class ModelContext {
    * then stops the feature, where a custom feature's preview takes the likeliest answer.
    */
   exact = false;
+  /** Trial runs for ambiguous picks can read other variables. They share the recorder. */
+  tableReads: TableReads | undefined;
   /** Only while a studio runs a feature. Forks for trial runs always build from scratch. */
   rebuilding: GeometryReuse | undefined;
   /** Only while replaying a feature or checking one of its saved picks. */
@@ -227,6 +253,7 @@ export class ModelContext {
     const fork = new ModelContext(this.version, this.oc);
     fork.state = this.state;
     fork.exact = this.exact;
+    fork.tableReads = this.tableReads;
     fork.acceptsOutline = this.acceptsOutline;
     fork.lastActiveId = this.lastActiveId;
     fork.nextToken = this.nextToken;
@@ -234,6 +261,59 @@ export class ModelContext {
     for (const [id, status] of this.statuses) fork.statuses.set(id, status);
     for (const [id, order] of this.started) fork.started.set(id, order);
     return fork;
+  }
+
+  /** Reuse only when every input other than the variable table and start
+   * order is still shared. In particular this includes all query history,
+   * sketches, planes, and even bodies that no pick found the first time. */
+  keepAfterTableEdit(before: ModelContext, after: ModelContext, reads: TableReads): boolean {
+    if (reads.all || after.state.variables !== before.state.variables) return false;
+    for (const name of reads.variables)
+      if (!identical(this.state.variables.getField(name), before.state.variables.getField(name)))
+        return false;
+    for (const key of Object.keys(before.state) as (keyof ContextState)[])
+      if (key !== "variables" && key !== "geometry" && this.state[key] !== before.state[key])
+        return false;
+    // The first variable rounds the next id up to the feature range. Two
+    // such snapshots can differ only by the wrapper around the same maps.
+    const a = this.geometry,
+      b = before.geometry;
+    if (
+      a !== b &&
+      (a.next !== b.next ||
+        a.entities !== b.entities ||
+        a.origins !== b.origins ||
+        a.lineage !== b.lineage ||
+        a.continued !== b.continued ||
+        lineageOf(a)?.previous !== lineageOf(b)?.previous)
+    )
+      return false;
+    if (
+      this.statuses.size !== before.statuses.size ||
+      this.instancesRun.length !== before.instancesRun.length ||
+      this.instancesRun.some((id, i) => id !== before.instancesRun[i])
+    )
+      return false;
+    for (const [key, status] of this.statuses)
+      if (before.statuses.get(key) !== status) return false;
+
+    // Patterns use relative start order. Inserting table rows can shift a
+    // whole group without changing its order or which ids have started.
+    const offset = this.started.size - before.started.size;
+    for (const key of reads.order) {
+      const was = before.started.get(key);
+      if (this.started.get(key) !== (was === undefined ? undefined : was + offset)) return false;
+    }
+
+    this.state = { ...after.state, variables: this.state.variables };
+    this.nextToken += after.nextToken - before.nextToken;
+    if (after.lastActiveId !== before.lastActiveId) this.lastActiveId = after.lastActiveId;
+    for (const [key, order] of after.started)
+      if (order >= before.started.size) this.started.set(key, order + offset);
+    this.statuses.clear();
+    for (const [id, status] of after.statuses) this.statuses.set(id, status);
+    this.instancesRun.push(...after.instancesRun.slice(before.instancesRun.length));
+    return true;
   }
 
   get geometry(): GeometryState {
@@ -301,11 +381,14 @@ export class ModelContext {
   /** Counts `id` as started: a feature, or a sketch, which std draws without starting a feature. */
   noteStart(id: FsValue) {
     const key = keyOf(untag(id));
+    this.tableReads?.order.add(key);
     if (!this.started.has(key)) this.started.set(key, this.started.size);
   }
   /** When `id` first started, counting from 0, or undefined if it never has. */
   startOrder(id: FsValue): number | undefined {
-    return this.started.get(keyOf(untag(id)));
+    const key = keyOf(untag(id));
+    this.tableReads?.order.add(key);
+    return this.started.get(key);
   }
   /** The feature pattern instances now running, outermost first. */
   get patternInstances(): readonly PatternInstance[] {
@@ -539,10 +622,12 @@ export class ModelContext {
   }
 
   getVariable(name: string): FsValue {
+    this.tableReads?.variables.add(name);
     const entry = this.state.variables.getField(name);
     return entry instanceof FsMap ? entry.getField("value") : undefined;
   }
   hasVariable(name: string) {
+    this.tableReads?.variables.add(name);
     return this.state.variables.getField(name) !== undefined;
   }
   /** Forgets a variable, so that reading it fails. */
