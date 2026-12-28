@@ -36,6 +36,7 @@ import {
 } from "@t3tools/contracts";
 import { changeableStudioOf, studioInDocument } from "@t3tools/shared/cadVariables";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as BigDecimal from "effect/BigDecimal";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -426,6 +427,19 @@ const holdsWork = (copy: LocalCopies.OpenCopy) =>
  */
 const changesVariables = (copy: LocalCopies.StoredTab) =>
   copy.history.some((version) => version.changesVariables);
+
+/** The Part Studio and Variable Studio can spell the same result differently. */
+const sameFinishedValue = (own: string, listed: string | null) => {
+  if (own === listed) return true;
+  if (listed === null) return false;
+  const scalar = /^(\S+)(?: (meter|radian|degree))?$/;
+  const left = scalar.exec(own);
+  const right = scalar.exec(listed);
+  if (!left || !right || left[2] !== right[2]) return false;
+  const a = BigDecimal.fromString(left[1]!);
+  const b = BigDecimal.fromString(right[1]!);
+  return Option.isSome(a) && Option.isSome(b) && BigDecimal.equals(a.value, b.value);
+};
 
 const isOf = (
   copy: LocalCopies.OpenCopy | null,
@@ -851,7 +865,7 @@ const make = Effect.gen(function* () {
           return (
             own?.type === row.type &&
             own.expression.trim() === row.expression?.trim() &&
-            own.value === row.value
+            sameFinishedValue(own.value, row.value)
           );
         });
       });

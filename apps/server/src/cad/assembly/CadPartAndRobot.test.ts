@@ -1613,13 +1613,13 @@ scenario("a direct link after restart takes only the exact synced base into a ne
   }),
 );
 
-for (const rows of [
-  "matching",
-  "different formatting",
-  "stale expression",
-  "stale value",
-  "wrong unit",
-]) {
+for (const [rows, mm, value, reusable] of [
+  ["matching", 24, "0.024 meter", true],
+  ["different formatting", 24, "2.4e-2 meter", true],
+  ["stale expression", 20, "0.024 meter", false],
+  ["stale value", 24, "0.020 meter", false],
+  ["wrong unit", 24, "0.024 radian", false],
+] as const) {
   scenario(
     `a direct link after a checked Send opens the sent size without the next edit (${rows})`,
     (world) =>
@@ -1686,15 +1686,7 @@ for (const rows of [
               batchId: CadBatchId.make("sent"),
               mainAt: syncedAt,
               microversionId,
-              variableStudios: [
-                {
-                  ...click.variableStudios[0]!,
-                  variables: shared(
-                    24,
-                    rows === "different formatting" ? "2.4e-2 meter" : undefined,
-                  ).variables,
-                },
-              ],
+              variableStudios: [{ ...click.variableStudios[0]!, variables: shared(24).variables }],
               tabs: [
                 {
                   elementId: source.elementId,
@@ -1702,17 +1694,7 @@ for (const rows of [
                   featureStatuses,
                   serializationVersion: "1.2.26",
                   libraryVersion: 3149,
-                  variableTables: [
-                    shared(
-                      rows === "stale expression" ? 20 : 24,
-                      rows === "stale value"
-                        ? "0.020 meter"
-                        : rows === "wrong unit"
-                          ? "0.024 radian"
-                          : "0.024 meter",
-                    ),
-                    computed,
-                  ],
+                  variableTables: [shared(mm, value), computed],
                 },
               ],
             },
@@ -1731,11 +1713,14 @@ for (const rows of [
         const draft = yield* mirror.readDraft({ threadId: next });
         assert.deepEqual(draft.workingFeatures, click.workingFeatures);
         assert.deepEqual(draft.operations, []);
-        assert.deepEqual(draft.variableTables, [shared(24), computed]);
+        assert.deepEqual(draft.variableTables, [
+          reusable ? shared(mm, value) : shared(24),
+          computed,
+        ]);
         const shape = yield* models.shapesOf(next, draft.manifest!.source);
         assert.strictEqual(shape.shapeModelId, synced.shapeModelId);
         assert.deepEqual(yield* world.draft, original);
-        if (rows !== "matching" && rows !== "different formatting") {
+        if (!reusable) {
           const reads = world.askedOf(PLATE);
           assert.include(reads, "variables");
           assert.notInclude(reads, "gltf");
