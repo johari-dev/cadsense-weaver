@@ -5679,6 +5679,51 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect.each(["retry", "completed"] as const)(
+    "keeps Stop pending when Codex refuses an interrupt due to overload (%s)",
+    (ending) =>
+      Effect.gen(function* () {
+        let interrupts = 0;
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: `overloaded-stop-${ending}`,
+          client: {
+            onTurnStart: () => Effect.void,
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "turn/interrupt" && ++interrupts === 1) {
+                return Effect.fail(codexRpcError(method, -32001, "Server overloaded"));
+              }
+              return fallback();
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("work");
+        yield* turn.awaitStarted();
+        const stopping = yield* turn.interrupt().pipe(Effect.forkScoped);
+        yield* TestClock.adjust("999 millis");
+        assert.equal(interrupts, 1);
+        assert.isUndefined(stopping.pollUnsafe());
+        assert.isEmpty(harness.terminals());
+
+        const target = { threadId: nativeThreadId(), turnId: "fake-codex-turn-1" };
+        if (ending === "completed") {
+          yield* controller.completeTurn({ ...target, status: "completed" });
+        }
+        yield* TestClock.adjust("1 millis");
+        const requests = controller.requests().filter((r) => r.method === "turn/interrupt");
+        assert.deepEqual(
+          requests.map((r) => r.params),
+          ending === "retry" ? [target, target] : [target],
+        );
+        if (ending === "retry") {
+          assert.isUndefined(stopping.pollUnsafe());
+          assert.isEmpty(harness.terminals());
+          yield* controller.completeTurn({ ...target, status: "interrupted" });
+        }
+        yield* Fiber.join(stopping);
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapter native goals", () => {

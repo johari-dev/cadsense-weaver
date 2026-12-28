@@ -430,6 +430,44 @@ describe("Spec: Thread Stop & Held Queues", () => {
     );
   });
 
+  it.effect("retries a refused interrupt for a late turn only until it ends", () => {
+    const t1 = Thread.ref("stop-late-turn-refused");
+    const refused = Story.fail(
+      Provider.interruptTurn,
+      (call) =>
+        new ProviderAdapter.ProviderAdapterInterruptError({
+          driver: call.driver,
+          providerThreadId: call.providerThreadId,
+          providerTurnId: call.providerTurnId,
+          cause: "Provider is busy.",
+        }),
+    );
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "work")),
+      Story.call(Provider.startTurn, { threadId: t1, text: "work" }),
+      Story.succeed(Provider.startTurn),
+      Story.when(Thread.stop(t1)),
+      Story.runs(t1, ["interrupted"]),
+
+      Story.emit(Provider.noWait(Provider.turnRunning(t1))),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      refused,
+      Story.advance("15 seconds"),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      refused,
+
+      // The retry timer must leave the next turn on this thread alone.
+      Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+      Story.when(Thread.send(t1, "next")),
+      Story.turnStarts(t1, "next"),
+      Story.advance("15 seconds"),
+      Story.runs(t1, ["interrupted", "running"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["interrupted", "completed"]),
+    );
+  });
+
   it.effect(
     "leaves the run running and flags Stop when the provider times out on interrupt",
     () => {

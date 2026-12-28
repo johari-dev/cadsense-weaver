@@ -2062,13 +2062,15 @@ export const layer: Layer.Layer<
             );
             storedEventCount = stored;
             if (!owned) {
-              yield* Ref.get(latestProviderThread).pipe(
-                Effect.flatMap((providerThread) =>
-                  input.session.interruptTurn({
-                    providerThread,
-                    providerTurnId: startedRootTurn.id,
-                  }),
-                ),
+              yield* Effect.gen(function* () {
+                if ((yield* Ref.get(terminalEvent)) !== null) return;
+                yield* input.session.interruptTurn({
+                  providerThread: yield* Ref.get(latestProviderThread),
+                  providerTurnId: startedRootTurn.id,
+                });
+              }).pipe(
+                // The run has settled, so another user Stop cannot reach this late turn.
+                Effect.retry({ times: 2, schedule: Schedule.spaced("15 seconds") }),
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
                   (cause) =>
