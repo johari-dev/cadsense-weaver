@@ -4573,8 +4573,7 @@ const make = Effect.gen(function* () {
           if (
             check.threadId === threadId &&
             check.accountId === job.saved.accountId &&
-            isSameWorkspace(source, check.source) &&
-            check.features?.length
+            isSameWorkspace(source, check.source)
           )
             yield* sizes
               .repaired(check, microversionId)

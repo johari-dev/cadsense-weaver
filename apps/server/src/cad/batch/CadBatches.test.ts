@@ -121,6 +121,7 @@ const FAILURES = {
   S9: "The desktop serializes a preview feature read on the write queue, so a ready merge still waits.",
   S10: "An unavailable or unknown sibling hides a confirmed failure, or a transient lost read drops the check.",
   S11: "An interrupted Take back cannot resume, or a discard hides the outstanding warning.",
+  S13: "A repair arrives before a delayed verdict, loses an unread sibling, or leaves a deleted feature broken.",
   S12: "A verified fix leaves a stale warning, or checking one studio clears another studio's failure.",
   S1: "A size Send asks for features or shapes before confirmation, or waits on a preview rebuild.",
   S2: "An old table, stale tip, unowned branch or wrong merge parent passes as the verified edit.",
@@ -19183,6 +19184,66 @@ for (const obstacle of [
         assert.isUndefined((yield* world.read)?.brokenSizes);
       }
     }),
+  );
+for (const order of ["deleted", "repair first", "sibling last", "restart"] as const)
+  tableScenario(
+    `Size Send: S13 reconcile a checked repair with the original verdict, ${order}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        const sibling = order === "sibling last" || order === "restart";
+        if (sibling) onshape.addStudio(breaksSide);
+        world.includeListVersions();
+        world.changeVariable();
+        yield* world.built(true);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        onshape.interfere({
+          on: isMerge,
+          after: Effect.sync(() => onshape.forceState("Boss", "ERROR")),
+        });
+        if (order !== "deleted")
+          onshape.interfere({
+            on: sibling ? isListOf(SIDE) : isListRead,
+            after: Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+            ),
+          });
+        yield* world.sendAll;
+        yield* world.refreshed;
+        const sent = (yield* world.read)!;
+        if (order !== "deleted") yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+        if (order !== "repair first")
+          assert.deepEqual((yield* world.sizeProblem).features, ["Boss"]);
+        onshape.forceState("Boss", "OK");
+        world.change(order === "deleted" ? remove("Boss") : setValue("Boss", "depth", "9 mm"));
+        yield* world.sendAll;
+        const repair = yield* world.rested;
+        assert.strictEqual(repair.state._tag, "merged", describeState(repair.state));
+        yield* world.refreshed;
+        if (order === "restart") {
+          world.onRestart(Stream.make(owner));
+          yield* world.restart;
+        }
+        yield* Deferred.succeed(release, undefined);
+        if (sibling) {
+          assert.deepEqual((yield* world.sizeProblem).features, [
+            "Side plate / Side plate extrude",
+          ]);
+        } else {
+          const receipt = NodePath.resolve(
+            world.file,
+            "../../cad-size-checks",
+            encodeURIComponent(sent.batchId) + ".json",
+          );
+          yield* Effect.sleep("10 millis").pipe(
+            Effect.repeat({ while: () => NodeFS.existsSync(receipt), times: 100 }),
+          );
+          assert.isUndefined((yield* world.read)?.brokenSizes);
+          assert.isFalse(NodeFS.existsSync(receipt));
+        }
+        assert.lengthOf(onshape.calls.filter(isMerge), 2);
+      }),
   );
 const lateReads = [
   ["nothing", () => false, 0],

@@ -7,6 +7,7 @@ import {
   OnshapeFeatureId,
   OnshapeFeatureStatus,
   OnshapeMicroversionId,
+  OnshapeUnavailableError,
   OnshapeUserId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -43,6 +44,7 @@ const Check = Schema.Struct({
     ),
   ),
   complete: Schema.optionalKey(Schema.Boolean),
+  repair: Schema.optionalKey(OnshapeMicroversionId),
 });
 type Check = typeof Check.Type;
 const json = Schema.fromJsonString(Check);
@@ -129,10 +131,10 @@ export const make = Effect.gen(function* () {
   const records = yield* SubscriptionRef.make<ReadonlyMap<CadBatchId, Check>>(checks);
   // A late sibling read cannot bring back a warning already resolved on Main.
   const update = (id: CadBatchId, next: Check | null, expected?: Check) =>
-    SubscriptionRef.updateEffect(
+    SubscriptionRef.modifyEffect(
       records,
       Effect.fnUntraced(function* (old) {
-        if (expected && old.get(id) !== expected) return old;
+        if (expected && old.get(id) !== expected) return [false, old] as const;
         const changed = new Map(old);
         if (!next) {
           yield* fs.remove(file(id), { force: true });
@@ -145,7 +147,7 @@ export const make = Effect.gen(function* () {
           );
           changed.set(id, next);
         }
-        return changed;
+        return [true, changed] as const;
       }),
     ).pipe(Effect.uninterruptible);
   const save = (check: Check) => update(check.batchId, check);
@@ -159,12 +161,68 @@ export const make = Effect.gen(function* () {
         while: (e) => e._tag === "OnshapeUnavailableError",
       }),
     );
+  // The original verdict and a later checked repair can arrive in either order.
+  // Never hold the receipt lock during an Onshape read. If a competing save won,
+  // compare again with the latest repair before publishing any late findings.
+  const reconcile = Effect.fnUntraced(function* (
+    id: CadBatchId,
+    found: NonNullable<Check["features"]>,
+    complete: boolean,
+  ) {
+    for (;;) {
+      const current = (yield* SubscriptionRef.get(records)).get(id);
+      if (!current) return;
+      const { repair, source, accountId, ...rest } = current;
+      let features = [...(current.features ?? [])];
+      for (const f of found)
+        if (!features.some((old) => old.elementId === f.elementId && old.featureId === f.featureId))
+          features.push(f);
+      if (repair) {
+        for (const elementId of new Set(features.map((f) => f.elementId))) {
+          const studio = BatchOnshape.make({ bridge, accountId, source: { ...source, elementId } });
+          const now: BatchOnshape.BranchFeatures = yield* read(studio.listAt(repair));
+          if (now.microversionId !== repair || !now.isRolledToEnd)
+            return yield* Effect.fail(
+              new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" }),
+            );
+          // A complete list gives UNKNOWN for a missing status and omits deleted features.
+          features = features.filter((f) => {
+            if (f.elementId !== elementId) return true;
+            const status = now.statuses[f.featureId];
+            return status === "ERROR" || status === "UNKNOWN";
+          });
+        }
+      }
+      const done = current.complete || complete;
+      const next = done
+        ? features.length
+          ? { ...rest, accountId, source, features, complete: true }
+          : null
+        : { ...current, features };
+      if (yield* update(id, next, current)) return;
+    }
+  });
+  const repaired = Effect.fn("SizeChecks.repaired")(function* (
+    check: Check,
+    version: OnshapeMicroversionId,
+  ) {
+    if (version === check.merged) return;
+    const id = check.batchId;
+    for (;;) {
+      const current = (yield* SubscriptionRef.get(records)).get(id);
+      if (!current) return;
+      if (yield* update(id, { ...current, repair: version }, current)) {
+        if (current.features?.length) yield* reconcile(id, [], false);
+        return;
+      }
+    }
+  });
   const verify = Effect.fn("SizeChecks.verify")(function* (check: Check) {
     const { source, accountId, merged, statuses, batchId } = check;
     const main = BatchOnshape.make({ bridge, source, accountId });
-    const features = [...(check.features ?? [])];
+    if (check.repair && check.features?.length) yield* reconcile(batchId, [], false);
+    if (check.complete) return;
     let complete = true;
-    let saved = check;
     const inspect = Effect.fnUntraced(function* (elementId: OnshapeElementId, name?: string) {
       const studio =
         elementId === source.elementId
@@ -185,7 +243,7 @@ export const make = Effect.gen(function* () {
         complete = false;
         return;
       }
-      const count = features.length;
+      const features = [];
       for (const feature of problems) {
         const { featureId } = feature;
         const before = (old?.statuses ?? statuses)[featureId] ?? "UNKNOWN";
@@ -195,18 +253,13 @@ export const make = Effect.gen(function* () {
           complete = false;
           continue;
         }
-        if (features.some((f) => f.elementId === elementId && f.featureId === featureId)) continue;
         features.push({
           elementId,
           featureId,
           name: (name ? name + " / " : "") + shownName(feature),
         });
       }
-      if (features.length > count) {
-        const next = { ...saved, features: [...features] };
-        yield* update(batchId, next, saved);
-        saved = next;
-      }
+      if (features.length) yield* reconcile(batchId, features, false);
     });
     // Publish the selected tab before any dependent read can stall or fail.
     yield* inspect(source.elementId);
@@ -214,36 +267,13 @@ export const make = Effect.gen(function* () {
       if (tab.elementType === "PARTSTUDIO" && tab.id !== source.elementId)
         yield* inspect(tab.id, tab.name);
     }
-    if (complete)
-      yield* update(batchId, features.length ? { ...saved, complete: true } : null, saved);
+    if (complete) yield* reconcile(batchId, [], true);
   });
 
-  /** A later ordinary Send can repair the part. Only its confirmed version
-   * can clear the warning, and only for features actually known to work. */
-  const repaired = Effect.fn("SizeChecks.repaired")(function* (
-    check: Check,
-    version: OnshapeMicroversionId,
-  ) {
-    const { features, accountId, source } = check;
-    if (!features?.length || version === check.merged) return;
-    const still = [];
-    for (const elementId of new Set(features.map((f) => f.elementId))) {
-      const studio = BatchOnshape.make({ bridge, accountId, source: { ...source, elementId } });
-      const now = yield* read(studio.listAt(version));
-      if (now.microversionId !== version || !now.isRolledToEnd) return;
-      for (const feature of features) {
-        if (feature.elementId !== elementId) continue;
-        if (["ERROR", "UNKNOWN"].includes(now.statuses[feature.featureId] ?? "UNKNOWN"))
-          still.push(feature);
-      }
-    }
-    if (still.length !== features.length)
-      yield* update(check.batchId, still.length ? { ...check, features: still } : null, check);
-  });
   const active = new Set<CadBatchId>();
   const scope = yield* Effect.scope;
   const start = Effect.fnUntraced(function* (check: Check) {
-    if (check.complete || active.has(check.batchId)) return;
+    if ((check.complete && !check.repair) || active.has(check.batchId)) return;
     active.add(check.batchId);
     yield* Effect.timed(verify(check)).pipe(
       Effect.tap(([elapsed]) =>
