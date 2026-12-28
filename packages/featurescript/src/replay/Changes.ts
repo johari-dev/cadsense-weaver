@@ -426,42 +426,48 @@ function unboundedPick(oc: Oc, entity: Entity, use: "axis" | "plane") {
   }
 }
 
-// The kernel cuts each target separately. A changed target cannot alter a sibling
-// when the complete tool and that sibling are the same before the cut.
+// Compare tools and targets where the kernel actually used them, including
+// reapplications after an intervening move or a new value for a variable.
+// A through cut or miss can hide a different tool in the final shape.
+function booleansOf(model: Model, id: string, print: Print, nameOf: (text: string) => number) {
+  return [...model.operations.values()].flatMap((op) => {
+    if (op.id[0] !== id || !op.booleanInputs) return [];
+    const groups = Map.groupBy(op.before.entities.values(), (entity) => entity.body);
+    const body = (key: string) =>
+      nameOf(JSON.stringify(groups.get(key)!.map((e) => [e.createdBy, e.alsoCreatedBy, print(e)])));
+    return [
+      {
+        id: op.id,
+        tools: op.booleanInputs.tools.map(body),
+        targets: op.booleanInputs.targets.map((key) => [key, body(key)] as const),
+      },
+    ];
+  });
+}
+
+// An explicit extrude cuts each target separately. The same tool on an
+// identical target is independent of what happens to the other targets.
 function cutInputs(
   rebuild: Rebuild,
   index: number,
-  id: string,
+  operations: ReturnType<typeof booleansOf>,
   scope: readonly (string | null)[],
-  print: Print,
   nameOf: (text: string) => number,
 ) {
-  const operations = [...rebuild.models[index + 1]!.operations.values()].filter(
-    (op) => op.id[0] === id && op.builtin === "opBoolean",
-  );
-  if (operations.length !== 1) return;
-  const before = rebuild.models[index]!.geometry.entities;
-  const grouped = Map.groupBy(operations[0]!.before.entities.values(), (entity) => entity.body);
-  const tools = [...grouped.keys()].filter((key) => !before.has(key));
-  if (
-    !tools.length ||
-    tools.some((key) => operations[0]!.before.entities.get(key)?.createdBy[0] !== id)
-  )
-    return;
-  const shape = (body: string) =>
-    grouped.get(body)!.map((e) => [e.createdBy, e.alsoCreatedBy, print(e)]);
-  const tool = nameOf(JSON.stringify(tools.map(shape)));
-  const targets = new Map<string, number>();
+  const [op] = operations;
+  if (operations.length !== 1 || !op?.tools.length) return;
+  const targets = new Map(op.targets);
+  const selected = new Set<string>();
   for (const pick of scope) {
     const found = pick && rebuild.find(index, pick);
     if (!found?.length) return;
     for (const key of found) {
-      const body = before.get(key);
-      if (!body || !isPart(body) || !grouped.has(key)) return;
-      targets.set(key, nameOf(JSON.stringify(shape(key))));
+      if (!targets.has(key)) return;
+      selected.add(key);
     }
   }
-  return { targets, tool };
+  if (selected.size !== targets.size) return;
+  return { targets, tool: nameOf(JSON.stringify(op.tools)) };
 }
 
 /** What the comparison needs of a feature. */
@@ -612,18 +618,20 @@ function read(
       }),
     ];
     if (!isOut) {
-      const direct = resolved ? nameOf(JSON.stringify([explicit, seen])) : null;
+      const operations = booleansOf(rebuild.models[index + 1]!, id, print, nameOf);
       const scope =
         cut.size && uses && feature.featureType === "extrude"
           ? cutInputs(
               rebuild,
               index,
-              id,
+              operations,
               [...cut].map((at) => picks[at]!),
-              print,
               nameOf,
             )
           : undefined;
+      const direct = resolved
+        ? nameOf(JSON.stringify([explicit, seen, scope ? [] : operations]))
+        : null;
       return {
         id,
         text,
