@@ -946,8 +946,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       yield* models.dropLocal(threadId, of);
       return false;
     });
-    const published = inParts && (yield* savePartial(inParts.modelId));
-    const partly = inParts && published ? partlyOf(inParts) : undefined;
+    // Saving replaces the local file reference. If this rebuild already drew the
+    // synced bodies, choose between the two drawings before replacing it.
+    const published = inParts && !drawing ? yield* savePartial(inParts.modelId) : null;
+    const partly = inParts && published !== false ? partlyOf(inParts) : undefined;
     if (ahead && partly && draft.manifest) {
       const assessed = checks.assess(draft, base.request, yield* engineId, {
         draftRevision: draft.revision,
@@ -1038,7 +1040,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         return { ...verdict, partly: drawing.partly };
     }
     if (modelId === null) yield* inPlace(models.dropLocal(threadId, of));
-    else if (published !== null) isThere = published;
+    else if (inParts) isThere = published ?? (yield* savePartial(inParts.modelId));
     else {
       const source = { ...of, modelId };
       const save = models.saveLocal({

@@ -768,6 +768,63 @@ it.live("mirrors and deletes whole bodies while the real rebuild stops on a cust
   ),
 );
 
+it.live("keeps the mirrored body readable when the worker can only rebuild the plate", () =>
+  run(
+    Effect.gen(function* () {
+      const tool = custom("tool");
+      const world = yield* startWorld(
+        [
+          [mine, [...plate, tool]],
+          [other, plate],
+        ],
+        { atEnd: true },
+      );
+      yield* world.rebuild(other);
+      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const part = from.header.parts[0]!;
+      const extra = readShapeFile(exampleBodies());
+      const synced = joinParts([
+        { from, part },
+        { from: extra, part: extra.header.parts[1]! },
+      ])!;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(""),
+        withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+          solids: [part.partId, "two"],
+          createdBy: { tool: ["two"] },
+        }),
+      );
+      const saves: string[] = [];
+      world.afterSave(
+        Effect.sync(() => {
+          saves.push(world.saved.get(mine)!.modelId);
+        }),
+      );
+      yield* world.edit(mine, [addLast(mirrorOf(madeBy("tool")), tool.featureId)]);
+      const interim = yield* world
+        .until(mine, (s) => s.rebuilding !== null && !!s.result?.partly?.bodyPreview)
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const result = yield* world.rebuild();
+      const first = (yield* Fiber.join(interim)).result!;
+      assert.strictEqual(first.draftRevision, result.draftRevision);
+      assert.strictEqual(first.stop?.reason, "not-compared");
+      assert.strictEqual(result.stop?.reason, "not-supported");
+      assert.strictEqual(result.partly, first.partly);
+      assert.deepEqual(saves, [result.partly!.modelId]);
+      assert.lengthOf(readIds(world.saved.get(mine)!.bytes), 3);
+
+      // Changing the plate itself needs a new drawing, even if it is incomplete.
+      yield* world.edit(mine, [thickness("20 mm")]);
+      const next = yield* world.rebuild();
+      assert.isAbove(next.draftRevision, result.draftRevision);
+      assert.isUndefined(next.partly?.bodyPreview);
+      assert.isTrue(CadLocalRebuilds.isIncompleteDrawing(next));
+      assert.deepEqual(saves, [first.partly!.modelId, next.partly!.modelId]);
+    }),
+  ),
+);
+
 it.live("replays the whole draft without exact body picks or with an unsupported suffix", () =>
   run(
     Effect.gen(function* () {
