@@ -5,6 +5,9 @@ import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
+import { withPartDetails } from "../models/partLooks.ts";
+import { previewBodies } from "./previewBodies.ts";
+import { shapeDifference } from "./shapeDifference.ts";
 import { makeBuilder } from "./buildDraft.ts";
 
 // Failures these guard against: a part that the change reaches, or may reach through a feature that was left
@@ -1708,4 +1711,107 @@ it("drops a deleted creator only for an OK move that matches the synced part", (
   }
   const size = { ...input, variables: [{ name: "depth", value: "0.012 meter" }] };
   expect(worker.buildPartly(size, before, base)?.features.at(-1)?.status).toBe("OK");
+});
+
+// Compare placements and surfaces against full FeatureScript replay. A move keeps
+// the original pick, a copy has its own, and a pattern must not repeat its seed.
+it("places whole-body moves, copies and centered rows like a full replay", () => {
+  const seed = disc("Pin", 10, "8 mm");
+  const from = withPartDetails(asOnshape(seed), (p) => p, {
+    solids: ["JPin"],
+    createdBy: { Pin: ["JPin"] },
+  });
+  const amount = (parameterId: string, expression: string) => ({
+    btType: "BTMParameterQuantity-147",
+    parameterId,
+    expression,
+  });
+  const transform = (featureId: string, id: string, type: string, values: object[]) => ({
+    btType: "BTMFeature-134",
+    featureId,
+    name: featureId,
+    featureType: "transform",
+    suppressed: false,
+    parameters: [
+      query("entities", bodyOf(id)),
+      choice("transformType", "TransformType", type),
+      ...values,
+    ],
+  });
+  const move = transform("Move", "Pin", "TRANSLATION_3D", [
+    amount("dx", "1 in"),
+    amount("dy", "-13 mm"),
+    amount("dz", "2 cm"),
+    flag("makeCopy", false),
+  ]);
+  const duplicate = transform("Duplicate", "Pin", "COPY", []);
+  const shift = transform("Shift", "Duplicate", "TRANSLATION_DISTANCE", [
+    query("transformDirection", 'qCreatedBy(makeId("Front"), EntityType.FACE)'),
+    amount("distance", "40 mm"),
+    flag("oppositeDirection", true),
+    flag("makeCopy", false),
+  ]);
+  const copy = transform("Copy", "Pin", "TRANSLATION_DISTANCE", [
+    query("transformDirection", TOP),
+    amount("distance", "15 mm"),
+    flag("makeCopy", true),
+    flag("oppositeDirection", false),
+  ]);
+  const row = {
+    btType: "BTMFeature-134",
+    featureId: "Row",
+    featureType: "linearPattern",
+    name: "Row",
+    suppressed: false,
+    parameters: [
+      choice("patternType", "PatternType", "PART"),
+      choice("operationType", "NewBodyOperationType", "NEW"),
+      query("entities", bodyOf("Copy")),
+      query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+      amount("distance", "20 mm"),
+      { ...amount("instanceCount", "2"), isInteger: true },
+      flag("oppositeDirection", false),
+      flag("isCentered", true),
+      flag("hasSecondDir", true),
+      query("directionTwo", TOP),
+      amount("distanceTwo", "30 mm"),
+      { ...amount("instanceCountTwo", "2"), isInteger: true },
+      flag("oppositeDirectionTwo", true),
+      flag("isCenteredTwo", false),
+    ],
+  };
+  const edits = [move, duplicate, shift, copy, row];
+  const expected = asOnshape([...seed, ...edits]);
+  const preview = previewBodies(from, decodeFeatures(edits));
+  expect(preview?.made).toHaveLength(8);
+  expect(readShapeFile(preview!.file).header.meshes).toHaveLength(1);
+  expect(shapeDifference(preview!.file, expected)).toBeNull();
+  expect(preview?.made.filter((part) => part.syncedPartId)).toMatchObject([
+    { syncedPartId: "JPin" },
+  ]);
+  const remove = {
+    btType: "BTMFeature-134",
+    featureId: "remove",
+    featureType: "deleteBodies",
+    name: "Delete row",
+    parameters: [query("entities", bodyOf("Row"))],
+  };
+  expect(previewBodies(from, decodeFeatures([...edits, remove]))?.made).toHaveLength(3);
+
+  for (const unsupported of [
+    { ...row, parameters: [...row.parameters, flag("skipInstances", true)] },
+    {
+      ...row,
+      parameters: row.parameters.map((p) =>
+        p.parameterId === "instanceCount" ? amount("instanceCount", "#count") : p,
+      ),
+    },
+    transform("Unknown", "Pin", "TRANSLATION_DISTANCE", [
+      query("transformDirection", bodyOf("Pin")),
+      amount("distance", "1 mm"),
+      flag("makeCopy", false),
+    ]),
+    transform("Scale", "Pin", "SCALE_UNIFORMLY", []),
+  ])
+    expect(previewBodies(from, decodeFeatures([move, copy, unsupported]))).toBeNull();
 });
