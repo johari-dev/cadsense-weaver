@@ -4208,16 +4208,16 @@ const make = Effect.gen(function* () {
                 draftRevision: plan.draftRevision,
                 ...(merged.modelId && { modelId: merged.modelId }),
                 variableStudios: merged.variableStudios,
-                onlyVariables:
+                // A studio that doesn't read this table could still derive
+                // a part from one that does. Require a positive feature check.
+                unaffected:
                   merged.tabs.length === 1 &&
                   !plan.operations.length &&
-                  changedTables(job.saved).length > 0,
-                affected: [
-                  ...merged.tabs.slice(1).map(({ elementId }) => elementId),
-                  ...(tables?.checked.flatMap(({ tab, isUnaffected }) =>
-                    isUnaffected ? [] : [tab],
-                  ) ?? []),
-                ],
+                  changedTables(job.saved).length > 0
+                    ? (tables?.checked.flatMap(({ tab, isUnaffected, isRolledBack }) =>
+                        isUnaffected && !isRolledBack ? [tab] : [],
+                      ) ?? [])
+                    : [],
               },
             }),
         });

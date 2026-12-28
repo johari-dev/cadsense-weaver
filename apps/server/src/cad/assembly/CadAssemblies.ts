@@ -88,8 +88,7 @@ export interface CheckedMerge {
     readonly modelId?: string;
     readonly draftRevision: number;
     readonly variableStudios: readonly CadVariableStudio[];
-    readonly affected: readonly OnshapeElementId[];
-    readonly onlyVariables: boolean;
+    readonly unaffected: readonly OnshapeElementId[];
   };
 }
 
@@ -1099,7 +1098,7 @@ const make = Effect.gen(function* () {
   const afterMerge = Effect.fn("CadAssemblies.afterMerge")(
     function* (threadId: ThreadId, { source, checked }: CheckedMerge) {
       const { saved, draft } = yield* find(threadId);
-      const { base, modelId, onlyVariables, affected, variableStudios } = checked;
+      const { base, modelId, unaffected, variableStudios } = checked;
       const { documentId, workspaceId, elementId, microversionId } = source;
       if (
         !saved ||
@@ -1116,14 +1115,14 @@ const make = Effect.gen(function* () {
         if (
           from.documentId !== documentId ||
           from.versionId !== null ||
+          from.configuration !== "default" ||
           from.microversionId !== base.microversionId
         )
           continue;
         const shape =
           from.elementId === elementId
-            ? from.configuration === "default" && modelId
-            : onlyVariables &&
-              !affected.includes(from.elementId) &&
+            ? modelId
+            : unaffected.includes(from.elementId) &&
               saved.shapes[index]?.state === "ready" &&
               saved.shapes[index]?.modelId;
         if (!shape || !(yield* models.keepShape({ threadId, modelId: shape }))) continue;

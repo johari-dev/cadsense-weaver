@@ -2290,8 +2290,7 @@ robotTest(
         modelId,
         draftRevision,
         variableStudios,
-        affected: [],
-        onlyVariables: true,
+        unaffected: [OnshapeElementId.make(ARM)],
       };
       yield* assemblies.sync({ threadId, seen: before.revision, merged: { source, checked } });
       const after = yield* settled(assemblies);
@@ -2345,8 +2344,8 @@ robotTest(
         modelId,
         draftRevision: 4,
         variableStudios: [],
-        affected: [OnshapeElementId.make(ARM)],
-        onlyVariables: true,
+        // The neighbour may derive from the edited tab without reading its variables.
+        unaffected: [],
       };
       const source = { ...base, microversionId: OnshapeMicroversionId.make(id("7")) };
       const calls = onshape.calls.length;
