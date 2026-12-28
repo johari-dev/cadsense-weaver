@@ -7139,6 +7139,7 @@ it.each([
     await act(() => app.cad.set({ draft: later, rebuild: picture(304, 50) }));
     await expect.poll(() => app.asked.models.at(-1)).toBe("local 50");
   }
+  using _timers = order === "48" ? fakeTimers() : null;
   const since = app.asked.models.length;
   const robot = {
     ...assembly.status.robot!,
@@ -7243,6 +7244,21 @@ it.each([
   expect(app.asked.models.slice(since)).toEqual([]);
   await expect.element(button("Measure")).toBeDisabled();
   await expect.element(button("Section")).toBeDisabled();
+  if (order === "48") {
+    await act(() => vi.advanceTimersByTime(4100));
+    const checking = page.getByText("Onshape is checking this preview.");
+    await expect.element(checking).not.toBeInTheDocument();
+    await act(() =>
+      app.cad.set({
+        rebuild: {
+          rebuilding: 305,
+          result: null,
+          preview: { _tag: "building", draftRevision: 305 },
+        },
+      }),
+    );
+    await expect.element(checking).toBeVisible();
+  }
   const fresh = picture(305, later === next ? 48 : 50);
   await act(() =>
     app.cad.set({

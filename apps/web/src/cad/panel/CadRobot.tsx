@@ -486,14 +486,13 @@ export function CadRobot(props: {
         : null;
   const pendingShape = (phase: CadModelPhase) => {
     if (phase !== "live" || !pending || pending.preview?._tag === "failed") return pending;
-    if (carryingSize && pending.preview?._tag !== "unavailable")
-      return { ...pending, note: "checking" as const };
+    const checking = pending.preview?._tag === "building" || pending.preview?._tag === "ready";
+    if (carryingSize && checking) return { ...pending, note: "checking" as const };
     if (comparison?.same === false) return { ...pending, note: "corrected" as const };
     if (comparison?.same === null && revised?.level === "probable")
       return { ...pending, note: "checking" as const };
     if (current?.exact || complete || onMain) return null;
-    if (provisional && (pending.preview?._tag === "building" || pending.preview?._tag === "ready"))
-      return { ...pending, note: "checking" as const };
+    if (provisional && checking) return { ...pending, note: "checking" as const };
     return pending;
   };
   return (
