@@ -5577,6 +5577,7 @@ scenario(
       const shown = yield* previewed(world);
       if (shown._tag !== "ready") return assert.fail(shown._tag);
       assert.strictEqual(shown.modelId, "what Onshape rebuilt");
+      assert.deepEqual(shown.partIds, ["Extrude/1+0", "Boss"]);
       assert.strictEqual(world.onshape.calls.filter(isTableWrite).length, 1);
       assert.strictEqual(world.onshape.branches().length, 1);
       assert.include(world.onshape.branches()[0]!.name, "preview");
@@ -5600,6 +5601,23 @@ scenario("Preview: a complete rebuild and an unchanged draft make no calls", (wo
     const complete = yield* world.watch().pipe(Stream.take(1), Stream.runCollect);
     assert.isUndefined(complete[0]?.preview);
     assert.deepEqual(world.onshape.calls, []);
+  }),
+);
+
+scenario("Preview: a probable drawing still needs an Onshape check", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built(false, {
+      level: "probable",
+      modelId: "built",
+      made: [{ partId: "one", name: "Plate", syncedPartId: "original" }],
+      doubtful: [],
+      features: [],
+      leftOut: [],
+    });
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    assert.isFalse(world.onshape.calls.some(isMerge));
   }),
 );
 

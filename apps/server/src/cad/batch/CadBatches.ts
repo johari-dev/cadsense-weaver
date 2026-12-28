@@ -153,6 +153,10 @@ import {
 import { whyAsk } from "./whyAsk.ts";
 import { listParts } from "../readGeometry.ts";
 
+/** Server-only evidence for comparing the complete studio, including parts absent from the robot. */
+export type BranchPreview = CadDraftPreview & { readonly partIds?: readonly string[] };
+export type DraftStatus = CadLocalRebuild & { readonly preview?: BranchPreview };
+
 /**
  * Sends a thread's draft to a temporary Onshape branch, checks it, then merges or discards it.
  * Only `merge` writes to the main workspace, and only these methods start any of it. An `apply` with
@@ -185,12 +189,12 @@ export class CadBatches extends Context.Service<
     /** On a merged batch, only removes branches that were left behind. */
     readonly discard: (input: CadDiscardInput) => Effect.Effect<CadBatch, CadError>;
     /** Follows the local rebuild and fills gaps on a private temporary branch. */
-    readonly watchDraft: (input: CadThreadInput) => Stream.Stream<CadLocalRebuild>;
+    readonly watchDraft: (input: CadThreadInput) => Stream.Stream<DraftStatus>;
     /** A completed part can still be missing a match to its occurrence in the assembly. */
     readonly previewFor: (
       threadId: ThreadId,
       draftRevision: number,
-    ) => Stream.Stream<CadDraftPreview | null>;
+    ) => Stream.Stream<BranchPreview | null>;
     /** Serialize choosing a draft from the assembly with the user's send actions. */
     readonly betweenActions: <A, E, R>(
       threadId: ThreadId,
@@ -260,6 +264,8 @@ const Single = Schema.Struct({
       microversionId: OnshapeMicroversionId,
       modelId: Schema.String,
       partIds: Schema.Array(Schema.String),
+      /** Every row belonged to this studio and this immutable version. */
+      listed: Schema.optionalKey(Schema.Literal(true)),
       /** The selected tab's complete answer, only for this version. Older previews lack it. */
       list: Schema.optionalKey(
         Schema.Struct({
@@ -423,6 +429,7 @@ const Single = Schema.Struct({
       fingerprint: Schema.optionalKey(Schema.String),
       /** The model of the Part Studio as it was seen on the branch. Good to look at, and no proof of what main has. */
       modelId: Schema.optionalKey(Schema.String),
+      partIds: Schema.optionalKey(Schema.Array(Schema.String)),
       /**
        * Went on to an agreed merge without its shape, because nothing was going to be compared with it. Should the
        * merge not begin after all, the check goes over it again and brings the shape for the user.
@@ -972,7 +979,7 @@ const saidOf = (
 
 const withoutModel = (saved: SavedBatch): SavedBatch => {
   if (saved.checked === null) return saved;
-  const { modelId: _, ...checked } = saved.checked;
+  const { modelId: _, partIds: __, ...checked } = saved.checked;
   return { ...saved, checked };
 };
 
@@ -3105,12 +3112,12 @@ const make = Effect.gen(function* () {
 
   // An open draft can still be rebuilding locally when Send starts. Its drawing
   // is independent of whether the merge needs a shape for comparison.
-  type Panel = SubscriptionRef.SubscriptionRef<CadDraftPreview | null>;
+  type Panel = SubscriptionRef.SubscriptionRef<BranchPreview | null>;
   const panels = new Map<ThreadId, Set<Panel>>();
   const showDrawing = Effect.fn("CadBatches.showDrawing")(function* (
     job: Job,
     microversionId: OnshapeMicroversionId,
-    modelId: string,
+    model: NonNullable<Effect.Success<ReturnType<typeof saveShape>>>,
   ) {
     const { batchId, plan, featureIds } = job.saved.batch;
     const sent = yield* SubscriptionRef.get(job.ref);
@@ -3138,9 +3145,12 @@ const make = Effect.gen(function* () {
     for (const panel of panels.get(job.threadId) ?? [])
       yield* SubscriptionRef.set(panel, {
         _tag: "ready",
-        ...(sent.previewThread && { checking: true as const }),
+        ...(sent.previewThread && {
+          checking: true as const,
+          ...(model.identities && { partIds: model.partIds }),
+        }),
         draftRevision: plan.draftRevision,
-        modelId,
+        modelId: model.modelId,
         batchId,
         microversionId,
         featureIds,
@@ -3185,9 +3195,7 @@ const make = Effect.gen(function* () {
     const draw = saveShape(job, branchId, microversionId, [], parts, false, true).pipe(
       Effect.tap((model) =>
         model
-          ? showDrawing(job, microversionId, model.modelId).pipe(
-              logOnly("Could not show the drawing"),
-            )
+          ? showDrawing(job, microversionId, model).pipe(logOnly("Could not show the drawing"))
           : Effect.void,
       ),
     );
@@ -3308,7 +3316,13 @@ const make = Effect.gen(function* () {
       return yield* job.set({
         ...withState(job.saved, { _tag: "draft" }),
         firstSeen: microversionId,
-        picture: { modelId, partIds, microversionId, ...(complete && { list: now }) },
+        picture: {
+          modelId,
+          partIds,
+          microversionId,
+          ...(model.identities && { listed: true as const }),
+          ...(complete && { list: now }),
+        },
       });
     }
     // Only a studio with its own computed variables or indirect references needs
@@ -3505,6 +3519,11 @@ const make = Effect.gen(function* () {
         ...found,
         ...(inserted?.fingerprint && { fingerprint: inserted.fingerprint }),
         ...(!sibling && shownModel !== null && { modelId: shownModel }),
+        ...(!sibling &&
+          drawn?.identities &&
+          (!picture || picture.listed) &&
+          checkedVersion === microversionId &&
+          shownModel === drawn.modelId && { partIds: drawn.partIds }),
       },
     });
   });
@@ -5466,7 +5485,7 @@ const make = Effect.gen(function* () {
     return id && id === update(part) ? next : null;
   };
 
-  const previewResult = ({ batch, checked, picture }: SavedBatch): CadDraftPreview => {
+  const previewResult = ({ batch, checked, picture }: SavedBatch): BranchPreview => {
     const {
       batchId,
       state,
@@ -5480,12 +5499,13 @@ const make = Effect.gen(function* () {
           : undefined;
     const microversionId =
       state._tag === "draft" ? picture?.microversionId : checked?.microversionId;
+    const partIds = state._tag === "draft" ? picture?.listed && picture.partIds : checked?.partIds;
     if (modelId && microversionId)
       return {
         _tag: "ready",
         // Only one studio's mesh is replaced in the synced assembly.
         ...(batch.checkedAgainst === batch.plan.source.microversionId &&
-          !batch.plan.otherParts?.length && { microversionId }),
+          !batch.plan.otherParts?.length && { microversionId, ...(partIds && { partIds }) }),
         draftRevision,
         batchId,
         modelId,
@@ -5653,7 +5673,8 @@ const make = Effect.gen(function* () {
             featureIds: batch.featureIds,
             microversionId: drawing.pending.microversionId,
             modelId: model.modelId,
-          } satisfies CadDraftPreview;
+            ...(model.identities && { partIds: model.partIds }),
+          } satisfies BranchPreview;
       }
       return result;
     }).pipe(
@@ -5671,7 +5692,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     draftRevision: number,
     early = false,
-  ): Stream.Stream<CadDraftPreview | null> => {
+  ): Stream.Stream<BranchPreview | null> => {
     const unavailable: CadDraftPreview = { _tag: "unavailable", draftRevision, reason: "unknown" };
     const start = Effect.gen(function* () {
       const draft = yield* mirror.readDraft({ threadId });
@@ -5704,7 +5725,7 @@ const make = Effect.gen(function* () {
           scope,
         );
         const result = yield* Fiber.join(running);
-        let answer: CadDraftPreview | null;
+        let answer: BranchPreview | null;
         if (result && "sent" in result) {
           // Send won the race with the local worker. Follow its check outside the
           // preview lock, without asking Onshape to build this draft a second time.
@@ -5746,7 +5767,12 @@ const make = Effect.gen(function* () {
   };
 
   const coversEdit = ({ stop, partly }: CadLocalResult) =>
-    !stop || (partly && !partly.doubtful.length && !partly.leftOut.length && !partly.missesParts);
+    !stop ||
+    (partly &&
+      partly.level !== "probable" &&
+      !partly.doubtful.length &&
+      !partly.leftOut.length &&
+      !partly.missesParts);
 
   // Undo can reach disk before the rebuild notification while we wait for the
   // workspace list or write history. Check again before starting the next phase.
@@ -5817,7 +5843,7 @@ const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const kept = yield* reopenPreview(threadId).pipe(Effect.orElseSucceed(() => null));
-        const panel = yield* SubscriptionRef.make<CadDraftPreview | null>(kept);
+        const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
         const watching = panels.get(threadId) ?? new Set<Panel>();
         panels.set(threadId, watching);
         watching.add(panel);

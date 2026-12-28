@@ -231,6 +231,10 @@ export const CadDraftDrawing = Schema.Struct({
   baseModelId: TrimmedNonEmptyString,
   modelId: TrimmedNonEmptyString,
   exact: Schema.Boolean,
+  /** For the viewer already showing this local file. Null while comparing, never a merge receipt. */
+  comparison: Schema.optionalKey(
+    Schema.Struct({ localModelId: TrimmedNonEmptyString, same: Schema.NullOr(Schema.Boolean) }),
+  ),
   preview: Schema.optionalKey(OnshapeMicroversionId),
   /** The Part Studio model from which the replacements were drawn. */
   partModelId: TrimmedNonEmptyString,
