@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- crop the desktop screenshot outside Electron
+import * as NodeChildProcess from "node:child_process";
 import type { Locator } from "playwright-core";
 import { lift, type PreviewCase } from "./fixture.ts";
 import type { Frame } from "./viewer.ts";
@@ -11,9 +13,27 @@ async function picture(panel: Locator) {
   const box = await canvas.boundingBox();
   if (!box) throw new Error("Missing robot canvas");
   const { x, y, width, height } = box;
-  return panel.page().screenshot({
-    clip: { x: x + width * 0.2, y: y + height * 0.2, width: width * 0.6, height: height * 0.6 },
-  });
+  // A clipped screenshot briefly blanks the Electron window on the recorded display.
+  const crop = [width * 0.6, height * 0.6, x + width * 0.2, y + height * 0.2].map(Math.round);
+  return NodeChildProcess.execFileSync(
+    "ffmpeg",
+    [
+      "-loglevel",
+      "error",
+      "-threads",
+      "2",
+      "-i",
+      "pipe:0",
+      "-vf",
+      `crop=${crop.join(":")}`,
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "pipe:1",
+    ],
+    { input: await panel.page().screenshot(), maxBuffer: 3 * width * height },
+  );
 }
 
 /** Hold the new mesh at the stand-in until the local drawing and its highlight
