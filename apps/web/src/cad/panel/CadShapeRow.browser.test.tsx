@@ -3970,10 +3970,8 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
     { _tag: "applying", appliedOperations: 0 },
     { agreed: {}, branchWorkspaceId: null },
   );
-  // Cross a minute during the click without letting the fixture age into thousands of hours.
-  const started = Date.parse(sending.createdAt);
-  vi.setSystemTime(started + 59_000);
-  onTestFinished(() => void vi.useRealTimers());
+  // Cross a minute on the click, then keep the four-second receipt open through the screenshots.
+  using _timers = fakeTimers({ now: Date.parse(sending.createdAt) + 59_000 });
   await act(() => app.cad.set({ batch: sending }));
   const stop = button("Stop");
   const next = button("Send to Onshape and merge");
@@ -4012,7 +4010,7 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await shot("newer");
   // Reject the next Send while the warning about the current drawing is still open.
   app.cad.refuse(new CadRequestError({ reason: "storage-failed" }));
-  vi.setSystemTime(started + 60_000);
+  await act(() => vi.advanceTimersByTime(1000));
   await next.click();
   const failure = page.getByRole("alert").filter({ hasText: "Could not send." });
   await expect.element(failure).toBeVisible();
@@ -4051,6 +4049,9 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await close.click();
   await expect.element(close).not.toBeInTheDocument();
   expect(bounds(receipt)).toEqual(landed);
+  expect(bounds(next)).toEqual(queued);
+  await act(() => vi.advanceTimersByTime(4000));
+  await expect.element(receipt).not.toBeInTheDocument();
   expect(bounds(next)).toEqual(queued);
 });
 
