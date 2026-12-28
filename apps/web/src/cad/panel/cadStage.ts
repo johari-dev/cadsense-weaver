@@ -58,6 +58,69 @@ export const exactMerge = ({ state, checkedAgainst, checkedBranch, plan }: CadBa
     ? state.microversionId
     : null;
 
+// Only for the local viewer and its labels. Send, placement and editing on
+// synced faces still use the independent result checked against the new base.
+export function studioDrawing(
+  partNow: LocalCopy,
+  picture: CadLocalRebuild["partPicture"],
+): CadLocalResult | null {
+  const partSource = partNow.onshape?.source;
+  if (
+    !picture ||
+    !partSource ||
+    !isSamePart(picture.source, partSource) ||
+    picture.source.microversionId !== partSource.microversionId ||
+    picture.result.draftRevision !== partNow.draftRevision ||
+    !partNow.operationCount ||
+    partNow.workingFilesProblem
+  )
+    return null;
+  return picture.result;
+}
+
+export function sizesOf(draft: CadDraft | null) {
+  return draft?.variableChanges.length &&
+    !draft.operations.length &&
+    !draft.partLooks?.length &&
+    !draft.otherParts?.length &&
+    !draft.workingFilesProblem
+    ? draft.variableChanges
+    : undefined;
+}
+
+export function showsRebasedSizes(
+  before: CadDraft["variableChanges"],
+  revision: number,
+  plan: CadBatch["plan"],
+  copy: LocalCopy,
+  draft: CadDraft,
+) {
+  const part = copy.onshape?.source;
+  if (!part || !plan.variableChanges?.length) return false;
+  // The copy status triggers the read of the rebased draft. Leave its
+  // existing frame alone during that read, then check every changed row.
+  if (draft.revision === revision) return true;
+  // A row the user reverted before Send landed can disappear from the old
+  // list. Matching the remaining rows alone would then miss its new base.
+  if (
+    !plan.variableChanges.every((row) =>
+      before.some((size) => size.elementId === row.elementId && size.name === row.name),
+    )
+  )
+    return false;
+  const sizes = sizesOf(draft);
+  return (
+    draft.revision === copy.draftRevision &&
+    draft.manifest?.source.microversionId === part.microversionId &&
+    isSamePart(draft.manifest.source, part) &&
+    sizes?.length === before.length &&
+    sizes.every(({ elementId, name, expression }, i) => {
+      const row = before[i]!;
+      return row.elementId === elementId && row.name === name && row.expression === expression;
+    })
+  );
+}
+
 /** The local copy at `source` still starts from the version the batch was made from. */
 export const isFromSameBase = (batch: CadBatch, source: CadPartStudioRef) =>
   isSamePart(source, batch.plan.source) &&

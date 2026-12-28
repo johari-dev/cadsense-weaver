@@ -55,8 +55,11 @@ import {
   latestPicture,
   originalPicture,
   placePicture,
+  type OriginalAssembly,
   type OriginalPicture,
+  type Picture,
   type SizePicture,
+  type StudioPicture,
 } from "./afterSendPicture.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
@@ -67,6 +70,7 @@ import type { BuildRequest, Comparison } from "./workerMessages.ts";
 /** Only the preview scheduler needs to know what was learned about the unedited part. */
 export type RebuildState = CadLocalRebuild & {
   readonly picture?: SizePicture;
+  readonly partPicture?: StudioPicture;
   readonly original?: "incomplete" | "unknown";
 };
 
@@ -970,7 +974,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       )
       .digest("hex");
 
-  const isWithdrawn = (picture: SizePicture) => !!picture.partly && checks.blocked(picture.partly);
+  const ofPicture = (picture: Picture) =>
+    "robot" in picture ? { picture } : { partPicture: picture };
+  const isWithdrawn = (picture: Picture) => !!picture.partly && checks.blocked(picture.partly);
 
   const forgetPicture = Effect.fnUntraced(function* (entry: Rebuilding) {
     yield* closePreview(entry, true);
@@ -981,13 +987,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     delete entry.showing;
     yield* entry.pictures.stop;
     original.visible.modelId = null;
+    if (!original.assembly)
+      yield* fs.remove(original.request.onshapePath, { force: true }).pipe(Effect.ignore);
     yield* fs.remove(entry.modelPath + ".picture", { force: true }).pipe(Effect.ignore);
     if (original.request.sketchText)
       yield* fs.remove(original.request.sketchText.path, { force: true }).pipe(Effect.ignore);
     yield* SubscriptionRef.update(entry.state, (state) => {
       if (state.rebuilding !== null && !entry.running) return EMPTY;
-      if (!state.picture) return state;
-      const { picture: _, ...rest } = state;
+      if (!state.picture && !state.partPicture) return state;
+      const { picture: _, partPicture: _part, ...rest } = state;
       return rest;
     });
   });
@@ -1000,8 +1008,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     !draft.documentHistory &&
     sameJson(draft.baseFeatures, draft.workingFeatures);
 
-  // Keep only the complete assembly from before the first size Send. The
-  // mirror rotates its sketch file on sync, so hold a link, never a second copy.
+  // A size-only rebase can reuse the prepared original. Keep links to files
+  // that sync or the model cache may retire before the next edit.
   const rememberPicture = Effect.fn("CadLocalRebuilds.rememberPicture")(function* (
     threadId: ThreadId,
     entry: Rebuilding,
@@ -1024,43 +1032,51 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     )
       return;
     const { source, accountId } = draft.manifest;
-    const { assembly, original } = yield* assemblies.value.read({ threadId, forDrawing: true });
+    const drawing = yield* assemblies.value.read({ threadId, forDrawing: true }).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "CadRequestError" && error.reason === "no-assembly",
+        () => Effect.succeed(null),
+      ),
+    );
+    const assembly = drawing?.assembly;
+    const index =
+      assembly?.sources.findIndex(
+        (s) =>
+          s.documentId === source.documentId &&
+          s.elementId === source.elementId &&
+          s.microversionId === source.microversionId &&
+          s.configuration === "default" &&
+          s.versionId === null,
+      ) ?? -1;
     if (
-      !original ||
-      assembly.ref.documentId !== source.documentId ||
-      assembly.ref.workspaceId !== source.workspaceId ||
-      assembly.ref.microversionId !== source.microversionId
+      assembly &&
+      (assembly.ref.documentId !== source.documentId ||
+        assembly.ref.workspaceId !== source.workspaceId ||
+        assembly.ref.microversionId !== source.microversionId ||
+        index < 0 ||
+        drawing?.original?.shapes[index] !== shapes.shapeModelId)
     )
       return;
-    const index = assembly.sources.findIndex(
-      (s) =>
-        s.documentId === source.documentId &&
-        s.elementId === source.elementId &&
-        s.microversionId === source.microversionId &&
-        s.configuration === "default" &&
-        s.versionId === null,
-    );
-    if (index < 0 || original.shapes[index] !== shapes.shapeModelId) return;
     const { onshape: _, sketchText, ...inputs } = base.request;
     const link = entry.modelPath + "." + source.microversionId + ".json";
-    if (sketchText) {
-      yield* fs.makeDirectory(folder, { recursive: true });
-      yield* fs.link(sketchText.path, link);
-    }
+    if (sketchText || !assembly) yield* fs.makeDirectory(folder, { recursive: true });
+    if (sketchText) yield* fs.link(sketchText.path, link);
+    const onshapePath = assembly ? shapes.onshapePath : entry.modelPath + ".original";
+    if (!assembly) yield* fs.link(shapes.onshapePath, onshapePath);
     entry.original = {
-      ...original,
+      ...(assembly && drawing?.original
+        ? { ...drawing.original, assembly, index }
+        : { assembly: null }),
       source,
       account: accountId,
-      assembly,
-      index,
       studio: shapes.shapeModelId,
       tables: draft.variableStudios,
       visible: { modelId: null },
       request: {
         ...inputs,
         sketchText: sketchText && { ...sketchText, path: link },
-        onshapePath: shapes.onshapePath,
-        mateQueries: mateQueries(assembly, source),
+        onshapePath,
+        ...(assembly && { mateQueries: mateQueries(assembly, source) }),
       },
     };
     entry.owner = source;
@@ -1072,7 +1088,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   // assembly to confirm every other live mesh by content before substitution.
   const neighboursMatch = Effect.fnUntraced(function* (
     threadId: ThreadId,
-    original: OriginalPicture,
+    original: OriginalAssembly,
     target: CadPartStudioRef,
   ) {
     const { sources } = original.assembly;
@@ -1183,6 +1199,35 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       if (!assessed.partly?.level || isIncompleteDrawing(assessed)) return null;
       assessedParts = assessed.partly;
     }
+    if (!original.assembly) {
+      const picture: StudioPicture = {
+        source: draft.manifest.source,
+        draftRevision: draft.revision,
+        modelId,
+        ...(assessedParts && { partly: assessedParts }),
+        result: {
+          draftRevision: draft.revision,
+          features: [],
+          modelId: null,
+          stop: {
+            featureId: null,
+            reason: "not-compared",
+            message: "This drawing uses the part from before Send.",
+          },
+          leftOut: [],
+          partly: assessedParts ?? { ...evidence, made, modelId, leftOut: [] },
+        },
+      };
+      const saved = yield* models.saveLocal({
+        threadId,
+        source: { _tag: "local", draftRevision: draft.revision, modelId },
+        modelPath,
+        base: draft.manifest.source,
+        comparedWith: null,
+        picture: original.visible,
+      });
+      return saved ? picture : null;
+    }
     const header = yield* readModelHeader(modelPath).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
     );
@@ -1230,7 +1275,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     entry: Rebuilding,
     draft: CadDraft,
     watching: boolean,
-    picture?: SizePicture,
+    picture?: Picture,
   ) {
     const { revision } = draft;
     const shapes = yield* models.shapesOf(threadId, draft.manifest?.source ?? null);
@@ -1290,7 +1335,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     yield* SubscriptionRef.set(entry.state, {
       rebuilding: revision,
       result,
-      ...(picture && { picture }),
+      ...(picture && ofPicture(picture)),
       ...(mayNeedPreview && {
         original: base.stop || base.comparison?.result === "differs" ? "incomplete" : "unknown",
       }),
@@ -1321,7 +1366,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           ...(picture &&
             !built.modelId &&
             entry.original?.visible.modelId === picture.modelId &&
-            !isWithdrawn(picture) && { picture }),
+            !isWithdrawn(picture) &&
+            ofPicture(picture)),
         });
       }),
       Effect.catchCauseIf(
@@ -1371,10 +1417,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       !sameJson(source, sent.drawingTarget) ||
       !(sameJson(sent.base, owner) || sameJson(source, owner)) ||
       !sameJson({ ...original.source, microversionId: source.microversionId }, source) ||
-      !tab ||
-      !sameJson({ ...original.assembly.ref, microversionId: tab.ref.microversionId }, tab.ref) ||
-      (tab.ref.microversionId !== source.microversionId &&
-        tab.ref.microversionId !== sent.base.microversionId) ||
+      (original.assembly
+        ? !tab ||
+          !sameJson(
+            { ...original.assembly.ref, microversionId: tab.ref.microversionId },
+            tab.ref,
+          ) ||
+          (tab.ref.microversionId !== source.microversionId &&
+            tab.ref.microversionId !== sent.base.microversionId)
+        : tab !== null) ||
       accountId !== original.account ||
       !sizesOnly(draft) ||
       !sameJson(original.request.features, draft.workingFeatures)
@@ -1389,8 +1440,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       // With no base the size worker still owns this revision. Once it
       // hands over, a late or failed mesh read can change the verdict.
       if (entry.base || (!draft.variableChanges.length && entry.checks)) {
-        const { picture } = yield* SubscriptionRef.get(entry.state);
-        yield* take(threadId, entry, draft, !entry.checks, picture);
+        const { picture, partPicture } = yield* SubscriptionRef.get(entry.state);
+        yield* take(threadId, entry, draft, !entry.checks, picture ?? partPicture);
       }
       return true;
     }
@@ -1429,13 +1480,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         if (picture) {
           yield* Effect.annotateCurrentSpan(
             "picture",
-            picture.modelId === original.robot ? "original" : "rebuilt",
+            picture.modelId === (original.assembly ? original.robot : original.studio)
+              ? "original"
+              : "rebuilt",
           );
           if (!current()) return;
           original.visible.modelId = picture.modelId;
           yield* SubscriptionRef.update(entry.state, (state) =>
             current() && state === waiting && !isWithdrawn(picture)
-              ? { ...waiting, picture }
+              ? { ...waiting, ...ofPicture(picture) }
               : state,
           );
         }
@@ -1673,7 +1726,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         return null;
       const state = yield* SubscriptionRef.get(entry.state);
       const { result, rebuilding } = state;
-      const picture = state.picture?.draftRevision === draftRevision ? state.picture : undefined;
+      const shown = state.picture ?? state.partPicture;
+      const picture = shown?.draftRevision === draftRevision ? shown : undefined;
       const partly = picture ? picture.partly : result?.partly;
       if (
         (!picture &&
@@ -1690,7 +1744,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         if (draft.revision !== draftRevision) return false;
         if (picture)
           return (
-            now.picture === picture &&
+            (now.picture ?? now.partPicture) === picture &&
             !isWithdrawn(picture) &&
             sameJson(draft.manifest?.source, picture.source)
           );
@@ -1705,9 +1759,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const compare = builder.build({
         draft: threadId,
         comparePreview: {
-          local: picture
-            ? { modelId: localModelId, path: entry.modelPath + ".picture" }
-            : saved(localModelId),
+          local:
+            picture && "robot" in picture
+              ? { modelId: localModelId, path: entry.modelPath + ".picture" }
+              : saved(localModelId),
           onshape: saved(onshapeModelId),
           ...(partly.bodyPreview && { bodyPreview: true as const }),
           made,
@@ -1744,18 +1799,21 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           });
         // A new listener can receive a completed preview without rebuilding.
         for (const item of threads.values()) {
-          const { picture, result } = yield* SubscriptionRef.get(item.state);
+          const state = yield* SubscriptionRef.get(item.state);
+          const { result } = state;
+          const picture = state.picture ?? state.partPicture;
           if (
             !(picture && isWithdrawn(picture)) &&
             !(result?.partly && checks.blocked(result.partly))
           )
             continue;
           yield* SubscriptionRef.update(item.state, (now) => {
-            const { picture, result, ...rest } = now;
+            const { picture: assembly, partPicture, result, ...rest } = now;
+            const picture = assembly ?? partPicture;
             const removed = picture && isWithdrawn(picture);
             if (removed && item.original?.visible.modelId === picture.modelId)
               item.original.visible.modelId = null;
-            const next = picture && !removed ? { ...rest, picture } : rest;
+            const next = picture && !removed ? { ...rest, ...ofPicture(picture) } : rest;
             if (!result?.partly || !checks.blocked(result.partly)) return { ...next, result };
             const { partly: _, ...stopped } = result;
             return { ...next, result: stopped };

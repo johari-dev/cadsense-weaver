@@ -2492,6 +2492,25 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
+    it.effect(
+      "keeps sketch references across a checked size-only Send without another download",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          const { onshape, mirror, fs } = world;
+          onshape.edit([wordless("Pin")]);
+          onshape.table = SIZES;
+          yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+          const first = yield* mirror.sketchText({ threadId });
+          const text = yield* fs.readFileString(first!);
+          yield* checkedWidth(world, yield* world.draft);
+          const next = yield* mirror.sketchText({ threadId });
+          assert.notStrictEqual(next, first);
+          assert.strictEqual(yield* fs.readFileString(next!), text);
+          expect(onshape.calls.filter(isTextRead)).toHaveLength(1);
+        }),
+    );
+
     it.effect("keeps the text of an unchanged sketch but reads it again after a Send", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
