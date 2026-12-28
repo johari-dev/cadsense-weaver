@@ -369,6 +369,46 @@ describe("independent solids after an edit", () => {
     ]),
   ];
 
+  // A Variable Studio can add rows ahead of a part. Its model file includes transient ids.
+  it("keeps the same geometry ids when unused variables are inserted", () => {
+    const studio = runtime.partStudio();
+    const first = rebuild(studio, [thick, outline, plate]);
+    const next = rebuild(studio, [
+      variable("extra", "2 mm"),
+      thick,
+      outline,
+      variable("other", "3 mm"),
+      plate,
+    ]);
+    expect(first.complete && next.complete).toBe(true);
+    expect(shapeOf(next)).toEqual(shapeOf(first));
+  });
+
+  // Changing an earlier sketch's topology used to renumber all later entities. A stable range
+  // must leave independent solids reusable while still rebuilding the changed sketch and pins.
+  it("keeps the plate and its picks when the first sketch gains a second pin", () => {
+    const studio = runtime.partStudio();
+    const features = studioParts("5 mm");
+    const first = rebuild(studio, features);
+    const pins = sketchOn("Pin_1", TOP, [circle("pin", [-30, 0], 5), circle("other", [-50, 0], 3)]);
+    const next = rebuild(studio, replaced(pins, features));
+    expect(next.complete).toBe(true);
+    expect(next.volumes).toHaveLength(4);
+    const solids = (result: Rebuild, maker: string) =>
+      [...result.geometry!.entities.values()].filter(
+        (entity) =>
+          entity.type === "BODY" && entity.bodyType === "SOLID" && entity.createdBy[0] === maker,
+      );
+    expect(solids(next, "Pin_2")).toHaveLength(2);
+    const [plate] = solids(first, "Plate_2");
+    expect(plate).toBeDefined();
+    expect(solids(next, "Plate_2")[0] === plate).toBe(true);
+    const pick = first.pick(plate!.id);
+    expect(pick).toHaveProperty("query");
+    expect(next.pick(plate!.id)).toEqual(pick);
+    if ("query" in pick) expect(next.find(features.length, pick.query)).toEqual([plate!.id]);
+  });
+
   it("keeps only operations with the same resolved inputs, including after meshing", () => {
     const studio = runtime.partStudio();
     const build = (...args: Parameters<typeof studioParts>) => {
