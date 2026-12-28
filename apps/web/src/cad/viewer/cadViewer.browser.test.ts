@@ -1,4 +1,5 @@
 import {
+  type CadFrameTiming,
   OnshapeFeatureId,
   type CadColor,
   type CadModelHeader,
@@ -400,6 +401,32 @@ it("draws and finds the same whichever mesh is stored first, also before they ar
   viewer.release("late");
   expect((await late).gpuBytes).toBeGreaterThan(0);
   await expect(viewer.show("late", null)).rejects.toMatchObject({ reason: "not-loaded" });
+});
+
+it("reports only timings after a visible fenced picture and skips a discarded one", async () => {
+  const reportCadFrame = vi
+    .fn<(sample: typeof CadFrameTiming.Type) => Promise<void>>()
+    .mockResolvedValue(undefined);
+  using _desktop = stubGlobal("desktopBridge", { reportCadFrame });
+  using opened = await openCubes();
+  const { viewer } = opened;
+  expect(reportCadFrame).not.toHaveBeenCalled();
+  await until(() => expect(reportCadFrame).toHaveBeenCalledTimes(1));
+  expect(reportCadFrame).toHaveBeenCalledWith({
+    fenceMs: expect.any(Number),
+    frameEstimateMs: expect.any(Number),
+  });
+  const [sample] = reportCadFrame.mock.calls[0]!;
+  expect(sample.fenceMs).toBeGreaterThanOrEqual(0);
+  expect(sample.frameEstimateMs).toBeGreaterThanOrEqual(sample.fenceMs);
+  const callbacks: FrameRequestCallback[] = [];
+  using _frames = stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+    callbacks.push(callback),
+  );
+  await viewer.show("cubes", FRONT_CAMERA);
+  opened.host.remove();
+  for (const callback of callbacks) callback(0);
+  expect(reportCadFrame).toHaveBeenCalledTimes(1);
 });
 
 it("picks the part, face or edge under the pointer by its Onshape id", async () => {

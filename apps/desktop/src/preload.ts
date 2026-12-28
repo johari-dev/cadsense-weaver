@@ -58,6 +58,7 @@ if (!primaryPasteEnabled) {
 }
 
 contextBridge.exposeInMainWorld("desktopBridge", {
+  reportCadFrame: (sample) => ipcRenderer.invoke(IpcChannels.REPORT_CAD_FRAME_CHANNEL, sample),
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {

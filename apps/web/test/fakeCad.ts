@@ -354,6 +354,9 @@ const statusOf = ({
     ...(draftEditedAt !== null && { agentEditedAt: draftEditedAt }),
     workingFilesProblem: draft.workingFilesProblem,
     faceMakersKnown: true,
+    ...(draft.variableStudios.some((table) => table.usedBy !== undefined) && {
+      tableUsersKnown: true as const,
+    }),
     ...(readingShapeOnly && { readingShapeOnly }),
     shapeStoredAt,
     ...(shapeModelId && { shapeModelId }),

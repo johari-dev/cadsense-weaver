@@ -136,7 +136,12 @@ export const cadEnvironment = {
   draft: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:draft",
     tag: CAD_WS_METHODS.readDraft,
-    ...rereadOnNewRevision,
+    staleTimeMs: Number.POSITIVE_INFINITY,
+    refreshTrigger: (target) =>
+      Atom.map(localCopy(target), (result) => {
+        const copy = AsyncResult.getOrElse(result, () => null)?.copy;
+        return copy ? `${copy.draftRevision}/${copy.tableUsersKnown ?? false}` : null;
+      }),
   }),
   history: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:history",

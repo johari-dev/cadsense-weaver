@@ -580,17 +580,7 @@ export function CadRobot(props: {
   // orange first can block the viewer from loading the new one.
   const made = props.rebuild?.placingDraft ? undefined : revised?.made;
   const heldId = earlyId ?? shown?.modelId ?? (robot?.modelId !== baseId ? baseId : null);
-  // A proven drawing can finish the progress line even if a check is already running.
-  const partly = result?.partly;
-  const provisional = !!early || (current && !current.exact && revised?.level === "probable");
   const comparison = current?.exact ? current.comparison : undefined;
-  const complete =
-    current &&
-    !provisional &&
-    result?.draftRevision === current.draftRevision &&
-    (result.stop === null ||
-      partly?.level === "proven" ||
-      (partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts));
   const picture: CadDraftPreview | undefined =
     preview?._tag === "ready" && preview.assemblyUnavailable
       ? { _tag: "unavailable", reason: "unknown", draftRevision: preview.draftRevision }
@@ -629,13 +619,8 @@ export function CadRobot(props: {
       };
       return { ...pending, preview: unavailable };
     }
-    const checking = pending.preview?._tag === "building" || pending.preview?._tag === "ready";
-    if (carryingSize && checking) return { ...pending, note: "checking" as const };
     if (comparison?.same === false) return { ...pending, note: "corrected" as const };
-    if (comparison?.same === null && revised?.level === "probable")
-      return { ...pending, note: "checking" as const };
-    if (current?.exact || complete || onMain) return null;
-    if (provisional && checking) return { ...pending, note: "checking" as const };
+    if (current || early || carryingSize || onMain) return null;
     return pending;
   };
   return (
@@ -803,7 +788,7 @@ function useChangedPieces({
 /** Everything that floats over the robot. */
 function OpenedRobot(props: {
   readonly pendingShape: {
-    readonly note?: "checking" | "corrected";
+    readonly note?: "corrected";
     readonly revision: number;
     readonly preview: CadDraftPreview | undefined;
   } | null;

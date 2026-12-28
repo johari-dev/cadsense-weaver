@@ -38,7 +38,7 @@ async function picture(panel: Locator) {
 
 /** Hold the new mesh at the stand-in until the local drawing and its highlight
  * have finished. A fast machine cannot accidentally exercise only the exact path. */
-export function previewCheck(kind: PreviewCase) {
+export function previewCheck(kind: PreviewCase, compared: () => boolean) {
   const gate = Promise.withResolvers<void>();
   const flat = kind !== "nested";
   const plates = flat ? ["G2P5", "G2P6"] : ["G2 P5", "G2 P6"];
@@ -106,9 +106,11 @@ export function previewCheck(kind: PreviewCase) {
       if (flat) {
         await wait(
           "the local lift before Onshape replies",
-          () => changes[0] === lift.after && status.includes(checking) && highlights > 0 && !marked,
+          () => changes[0] === lift.after && highlights > 0 && !marked,
           25,
         );
+        if (status.includes(checking) || /exact shape/i.test(status))
+          throw new Error("The waiting line stayed over the local drawing");
         await shot("local");
       } else {
         await wait("the exact shape notice", () => /exact shape/i.test(status), 15);
@@ -123,6 +125,8 @@ export function previewCheck(kind: PreviewCase) {
         "the checked lift",
         () =>
           replied &&
+          // An unchanged drawing produces neither another frame nor a status line.
+          (kind !== "same" || compared()) &&
           !status.includes(checking) &&
           !/exact shape/i.test(status) &&
           (different ? corrections > 0 && changes.at(-1) === 1300 : changes.at(-1) === lift.after),

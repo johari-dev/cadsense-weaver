@@ -88,7 +88,7 @@ export function RobotSend(props: {
   readonly statusLine: HTMLDivElement | null;
   readonly loading: ReactNode;
   readonly pendingShape: {
-    readonly note?: "checking" | "corrected";
+    readonly note?: "corrected";
     readonly revision: number;
     readonly preview: CadDraftPreview | undefined;
   } | null;
@@ -330,8 +330,6 @@ export function RobotSend(props: {
               <p role="status" className={cn(CAD_NOTE_CLASS, "wrap-anywhere")}>
                 {pendingShape.note === "corrected" ? (
                   gt`Onshape returned a different shape. The preview has been updated.`
-                ) : pendingShape.note === "checking" && !isSignedOut ? (
-                  gt`Onshape is checking this preview.`
                 ) : (
                   <CadPreviewNote
                     key={pendingShape.revision}
