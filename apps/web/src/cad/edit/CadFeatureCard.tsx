@@ -344,7 +344,7 @@ function VariableRow(props: {
       <div
         className={cn(
           "flex min-w-0 justify-end wrap-anywhere [&_s]:max-w-12 [&_s]:shrink-0 [&_s]:truncate [&>div]:min-w-0",
-          props.description === undefined ? "max-w-3/5" : "max-w-[min(7rem,50%)]",
+          props.description === undefined ? "max-w-[55%]" : "max-w-[min(7rem,50%)]",
         )}
       >
         {props.children}
