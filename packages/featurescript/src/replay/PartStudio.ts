@@ -257,8 +257,11 @@ export class PartStudio {
       find: (index, query) => {
         try {
           const at = forked(contexts[index]!);
-          modelIn(at).acceptsOutline = (pick, outline) =>
-            arcNames.get(JSON.stringify([features[index]?.featureId, pick])) === outline;
+          modelIn(at).acceptsOutline = (pick, outline) => {
+            const name = JSON.stringify([features[index]?.featureId, pick]);
+            // A skipped feature contributes no new names, but the original still restricts it.
+            return accepts(name, outline) && arcNames.get(name) === outline;
+          };
           return this.engine.find(at, query);
         } catch (error) {
           if (error instanceof FsFault || error instanceof FsThrow) return null;
