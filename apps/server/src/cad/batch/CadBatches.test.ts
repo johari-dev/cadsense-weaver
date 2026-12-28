@@ -8652,7 +8652,10 @@ const firstSend = (
 firstSend("a new part reaches its empty Part Studio, and then belongs to it", (world) =>
   Effect.gen(function* () {
     yield* linkPart(world);
+    // There is no synced model for the new target and no original to download.
+    world.comparing.missingBase = true;
     assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.strictEqual(world.resumedShapes(), 0);
     assert.deepEqual(summary(world.onshape.main().studio.features), summary(plate));
     assert.strictEqual(world.draft().baseFeatures.length, plate.length);
     assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "already-in-onshape");
