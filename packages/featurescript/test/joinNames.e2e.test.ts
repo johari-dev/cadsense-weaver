@@ -165,7 +165,7 @@ it("finds each joined bore when a pair of plates grows both ways from one sketch
     const picked = run.find(3, bore(i));
     expect(picked).toHaveLength(1);
     for (const z of [-1, 5]) {
-      const onWall = `qContainsPoint(qEverything(EntityType.FACE), vector(${x + 4}, 0, ${z}) * millimeter)`;
+      const onWall = `qContainsPoint(qEverything(EntityType.FACE), vector(${x}, 4, ${z}) * millimeter)`;
       expect(run.find(3, onWall)).toEqual(picked);
     }
   }
