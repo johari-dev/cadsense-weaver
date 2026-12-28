@@ -7015,3 +7015,308 @@ it("keeps the exact robot unconfirmed when Main returns no file after a failure"
   await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
   expect(app.asked.models.at(-1)).toBe("exact robot");
 });
+
+// The receipt makes the local drawing the unconfirmed robot until Main finishes.
+it.each(["stop", "fail", "discard"])(
+  "keeps the sent robot through %s of the next Send",
+  async (end) => {
+    const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+    const local = {
+      ...rebuild.drawing,
+      exact: false,
+      modelId: "local 36",
+      partModelId: "local part",
+    };
+    await using app = await openRobot({
+      assembly,
+      draft,
+      rebuild: { rebuilding: null, result: rebuild.result, drawing: local },
+    });
+    await expect.poll(() => app.asked.models.at(-1)).toBe(local.modelId);
+    const since = app.asked.models.length;
+    const robot = {
+      ...assembly.status.robot!,
+      modelId: local.modelId,
+      isWhole: false,
+      isUnconfirmed: true,
+    };
+    await act(() =>
+      app.cad.set({ batch, assembly: { ...assembly, status: { ...assembly.status, robot } } }),
+    );
+    const source = { ...draft.manifest.source, microversionId: batch.state.microversionId };
+    const next = { ...partOf("4", 304), manifest: { ...draft.manifest, source } };
+    await act(() =>
+      app.cad.set({
+        draft: next,
+        assembly: { ...loading, status: { ...loading.status, robot } },
+        rebuild: { rebuilding: next.revision, result: null },
+      }),
+    );
+    const checking = batchOf(
+      { _tag: "checking" },
+      {
+        batchId: CadBatchId.make("next-height"),
+        checkedAgainst: null,
+        checkedBranch: null,
+        agreed: {},
+        plan: { source, draftRevision: next.revision, operations: next.operations },
+      },
+    );
+    await act(() => app.cad.set({ batch: checking }));
+    const state: CadBatchState =
+      end === "fail"
+        ? { _tag: "failed", failure: { _tag: "rebuild-failed", problems: [] } }
+        : { _tag: "discarded", mayBeInMain: false };
+    await act(() => app.cad.set({ batch: { ...checking, state } }));
+    if (end === "discard")
+      await act(() =>
+        app.cad.set({ batch: null, draft: { ...next, revision: 305, operations: [] } }),
+      );
+    await expect.element(button("Measure")).toBeDisabled();
+    expect(app.asked.models.at(-1)).toBe(local.modelId);
+    const complete = {
+      ...assembly.status.robot!,
+      modelId: "exact 36",
+      revision: loading.status.revision,
+    };
+    await act(() =>
+      app.cad.set({
+        assembly: {
+          ...loading,
+          status: { ...loading.status, robot: complete, isLoading: false, shapes: FULL },
+        },
+      }),
+    );
+    await expect.poll(() => app.asked.models.at(-1)).toBe(complete.modelId);
+    expect(app.asked.models.slice(since)).not.toContain(assembly.status.robot!.modelId);
+  },
+);
+
+it.each([
+  "48",
+  "48 then 50",
+  "intervening merge",
+  "different size",
+  "discard",
+  "undo",
+  "not drawn",
+  "lost viewer",
+  "switch robot",
+  "withdrawn",
+  "preview failed",
+  "other assembly version",
+])("typing through the receipt: %s", async (order) => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  const size = (expression: string) => [
+    { elementId: OnshapeElementId.make(id("8")), name: "height", expression },
+  ];
+  const sent = {
+    ...batch,
+    plan: { ...batch.plan, operations: [], variableChanges: size("36 in") },
+  };
+  const stoppedAtOriginal = (revision: number) => {
+    const stopped = rebuiltHere(revision, "outline", { modelId: null });
+    return { ...stopped, originalStop: stopped.stop! };
+  };
+  const picture = (revision: number, size: number) => ({
+    rebuilding: null,
+    result: {
+      ...stoppedAtOriginal(revision),
+      partly: {
+        level: "probable" as const,
+        modelId: "part " + size,
+        features: rebuiltHere(revision).features,
+        made: [],
+        doubtful: [],
+        leftOut: [],
+      },
+    },
+    drawing: {
+      ...rebuild.drawing,
+      draftRevision: revision,
+      exact: false,
+      modelId: "local " + size,
+      partModelId: "part " + size,
+    },
+  });
+  const start = { ...draft, operations: [], variableChanges: size("36 in") };
+  await using app = await openRobot({ assembly, draft: start, rebuild: picture(302, 36) });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("local 36");
+  await act(() => app.cad.set({ batch: { ...sent, state: { _tag: "merging" } } }));
+  const next = { ...start, revision: 303, variableChanges: size("48 in") };
+  if (order === "not drawn")
+    await act(() => useLate.setState({ late: "local 48", previous: "local 36" }));
+  await act(() => app.cad.set({ draft: next, rebuild: picture(303, 48) }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("local 48");
+  const later =
+    order === "48 then 50" ? { ...next, revision: 304, variableChanges: size("50 in") } : next;
+  if (later !== next) {
+    await act(() => app.cad.set({ draft: later, rebuild: picture(304, 50) }));
+    await expect.poll(() => app.asked.models.at(-1)).toBe("local 50");
+  }
+  using _timers = order === "48" ? fakeTimers() : null;
+  const since = app.asked.models.length;
+  const robot = {
+    ...assembly.status.robot!,
+    modelId: "local 36",
+    isWhole: false,
+    isUnconfirmed: true,
+  };
+  await act(() =>
+    app.cad.set({ assembly: { ...assembly, status: { ...assembly.status, robot } } }),
+  );
+  await act(() =>
+    app.cad.set({
+      batch:
+        order === "intervening merge"
+          ? { ...sent, state: { ...sent.state, unchecked: true } }
+          : sent,
+    }),
+  );
+  const source = { ...draft.manifest.source, microversionId: sent.state.microversionId };
+  await act(() =>
+    app.cad.set({
+      draft: {
+        ...later,
+        revision: 305,
+        manifest: { ...draft.manifest, source },
+        variableChanges:
+          order === "different size"
+            ? size("52 in")
+            : order === "discard"
+              ? []
+              : later.variableChanges,
+      },
+      rebuild: { rebuilding: 305, result: null },
+    }),
+  );
+  const status = {
+    ...loading.status,
+    robot,
+    ...(order === "switch robot" && {
+      ref: { ...loading.status.ref, elementId: OnshapeElementId.make(id("e")) },
+    }),
+    ...(order === "other assembly version" && {
+      ref: { ...loading.status.ref, microversionId: SYNCED },
+    }),
+  };
+  await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  if (order === "lost viewer") {
+    expect(app.asked.models.slice(since)).toEqual([]);
+    await act(() => useBroken.setState({ error: new CadViewerError({ reason: "lost" }) }));
+    await expect.poll(() => app.asked.models.at(-1)).toBe("local 36");
+    await act(() => useBroken.setState({ error: null }));
+    await expect.element(button("Measure")).toBeDisabled();
+    return;
+  }
+  if (order === "undo") {
+    expect(app.asked.models.slice(since)).toEqual([]);
+    await act(() =>
+      app.cad.set({
+        draft: {
+          ...later,
+          revision: 306,
+          manifest: { ...draft.manifest, source },
+          variableChanges: [],
+        },
+        rebuild: { rebuilding: 306, result: null },
+      }),
+    );
+    expect(app.asked.models.slice(since)).toEqual(["local 36"]);
+    return;
+  }
+  const unsupported = stoppedAtOriginal(305);
+  const waiting = { ...unsupported, referencePending: true as const };
+  const checking = page.getByText("Onshape is checking this preview.");
+  const building = { _tag: "building", draftRevision: 305 } as const;
+  if (order === "48") {
+    // The receipt clears before the first rebuild. The synced part file
+    // arrives after the assembly, so the same draft is then rebuilt again.
+    await act(() => vi.advanceTimersByTime(4100));
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: waiting } }));
+    expect(app.asked.models.slice(since)).toEqual([]);
+    await expect.element(checking).not.toBeInTheDocument();
+    await act(() =>
+      app.cad.set({ rebuild: { rebuilding: null, result: waiting, preview: building } }),
+    );
+    await expect.element(checking).toBeVisible();
+  }
+  if (order === "withdrawn" || order === "preview failed")
+    await act(() =>
+      app.cad.set({
+        rebuild:
+          order === "withdrawn"
+            ? { rebuilding: null, result: unsupported, preview: building }
+            : {
+                rebuilding: null,
+                result: waiting,
+                preview: { _tag: "failed", draftRevision: 305, problems: [] },
+              },
+      }),
+    );
+  if (order !== "48" && order !== "48 then 50") {
+    await expect.poll(() => app.asked.models.at(-1)).toBe("local 36");
+    return;
+  }
+  expect(app.asked.models.slice(since)).toEqual([]);
+  await expect.element(button("Measure")).toBeDisabled();
+  const complete = {
+    ...assembly.status.robot!,
+    modelId: "exact 36",
+    revision: loading.status.revision,
+  };
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        ...loading,
+        status: { ...loading.status, robot: complete, isLoading: false, shapes: FULL },
+      },
+    }),
+  );
+  expect(app.asked.models.slice(since)).toEqual([]);
+  await expect.element(button("Measure")).toBeDisabled();
+  await expect.element(button("Section")).toBeDisabled();
+  if (order === "48") {
+    await expect.element(checking).toBeVisible();
+    const unavailable = page.getByText(/The exact shape is unavailable/);
+    const { finishing: _finishing, ...finished } = sent;
+    await act(() =>
+      app.cad.set({
+        shapeStoredAt: null,
+        syncing: false,
+        rebuild: { rebuilding: null, result: waiting },
+        batch: { ...finished, branchWorkspaceId: null },
+      }),
+    );
+    await expect.element(unavailable).toBeVisible();
+    expect(app.asked.models.slice(since)).toEqual([]);
+    await expect.element(button(/Sync$/)).toBeEnabled();
+    await button(/Sync$/).click();
+    expect(app.cad.calls.at(-1)?.method).toBe("syncAssembly");
+    await act(() => app.cad.set({ syncing: true, readingShapeOnly: true }));
+    await expect.element(unavailable).not.toBeInTheDocument();
+    await act(() => app.cad.set({ syncing: false, shapeModelId: "read again" }));
+    await act(() => app.cad.set({ rebuild: { rebuilding: 305, result: null, preview: building } }));
+    await expect.element(checking).toBeVisible();
+  }
+  const fresh = picture(305, later === next ? 48 : 50);
+  if (order === "48") {
+    await act(() =>
+      app.cad.set({
+        rebuild: { rebuilding: null, result: fresh.result, preview: building, placingDraft: true },
+      }),
+    );
+    expect(app.asked.models.slice(since)).toEqual([]);
+  }
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        ...fresh,
+        ...(order === "48" && { preview: building }),
+        drawing: { ...fresh.drawing, baseModelId: complete.modelId, modelId: "rebuilt size" },
+      },
+    }),
+  );
+  await expect.poll(() => app.asked.models.at(-1)).toBe("rebuilt size");
+  expect(app.asked.models.slice(since)).toEqual(["rebuilt size"]);
+});

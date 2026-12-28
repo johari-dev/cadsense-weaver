@@ -220,6 +220,8 @@ export class CadModels extends Context.Service<
       {
         readonly onshapePath: string | null;
         readonly synced: SyncedMatch;
+        /** The copy was saved for this base before its shape or even a part count. */
+        readonly referencePending?: true;
         /** When the shape of `base` was stored, null when that is not noted or it is not here. */
         readonly storedAt: string | null;
         readonly shapeModelId?: string;
@@ -276,10 +278,24 @@ export class CadShapes extends Context.Service<
       /** With nothing to draw, the last one stays, and nothing is saved. */
       readonly isUnconfirmed?: boolean;
       /** With a draft tab substituted. Never replaces the assembly of the last sync. */
-      readonly draftOf?: { readonly modelId: string; readonly missing: ReadonlyArray<string> };
+      readonly draftOf?: {
+        readonly modelId: string;
+        readonly missing: ReadonlyArray<string>;
+        /** Serialize just publication with Send, after the worker has finished. */
+        readonly whileCurrent: <E>(save: Effect.Effect<void, E>) => Effect.Effect<boolean, E>;
+      };
       /** Runs in the same step as the change, which nothing can cut in two. */
       readonly whenSaved: (answer: RobotAnswer) => Effect.Effect<void>;
     }) => Effect.Effect<RobotAnswer, CadLocalError>;
+    /** Keep one draft file through later edits. Restore only on the same base. */
+    readonly holdDraft: (
+      threadId: ThreadId,
+      baseModelId: string,
+      modelId: string,
+    ) => {
+      readonly release: () => void;
+      readonly restore: Effect.Effect<boolean, CadLocalError>;
+    };
     /** The last one put together. Fails with `no-model` when there is none. */
     readonly readAssembly: (
       input: CadThreadInput & { readonly draftModelId?: string },
@@ -984,6 +1000,10 @@ const make = Effect.gen(function* () {
     return {
       onshapePath: synced !== "other" && models.synced ? modelPath(models.synced.modelId) : null,
       synced,
+      ...(base &&
+        isOfBase(models, base) &&
+        !models.synced &&
+        models.partsWithoutShape === null && { referencePending: true as const }),
       storedAt: (synced === "same" && models.syncedStoredAt) || null,
       ...(synced === "same" && models.synced && { shapeModelId: models.synced.modelId }),
       partsWithoutShape: (isOfBase(models, base) && models.partsWithoutShape) || 0,
@@ -1229,7 +1249,7 @@ const make = Effect.gen(function* () {
         return { ...answer, modelId: null };
       const { modelId } = answer;
       if (modelId === null && isUnconfirmed) return answer;
-      yield* Effect.gen(function* () {
+      const commit = Effect.gen(function* () {
         const now = assemblyOf(threadId);
         if (Math.max(now.droppedAt, now.savedAt) > startedAt)
           return yield* new CadRequestError({ reason: "no-model" });
@@ -1257,12 +1277,33 @@ const make = Effect.gen(function* () {
           for (const [shape, at] of now.asked) if (at < startedAt) now.asked.delete(shape);
         yield* whenSaved(answer);
       }).pipe(Effect.uninterruptible, files.withPermit);
+      if (draftOf) {
+        if (!(yield* draftOf.whileCurrent(commit))) return { ...answer, modelId: null };
+      } else yield* commit;
       yield* cleanUp;
       return answer;
     },
     Effect.scoped,
     Effect.catchIf((error) => error._tag !== "CadRequestError", localFailed),
   );
+
+  const holdDraft: CadShapes["Service"]["holdDraft"] = (threadId, baseModelId, modelId) => {
+    const held = [modelId];
+    building.add(held);
+    return {
+      release: () => void building.delete(held),
+      restore: Effect.gen(function* () {
+        if (!building.has(held) || !(yield* fs.exists(modelPath(modelId)))) return false;
+        let restored = false;
+        yield* update(threadId, (models) => {
+          if (models.assembly?.modelId !== baseModelId) return models;
+          restored = true;
+          return { ...models, assembly: { ...models.assembly, draftModelId: modelId } };
+        });
+        return restored;
+      }).pipe(files.withPermit, Effect.catch(localFailed)),
+    };
+  };
 
   const readAssembly: CadShapes["Service"]["readAssembly"] = Effect.fn("CadShapes.readAssembly")(
     function* ({ threadId, draftModelId }) {
@@ -1320,7 +1361,15 @@ const make = Effect.gen(function* () {
   ).pipe(
     Context.add(
       CadShapes,
-      CadShapes.of({ saveShape, keepShape, pinShape, saveAssembly, readAssembly, dropAssembly }),
+      CadShapes.of({
+        saveShape,
+        keepShape,
+        pinShape,
+        saveAssembly,
+        holdDraft,
+        readAssembly,
+        dropAssembly,
+      }),
     ),
   );
 });

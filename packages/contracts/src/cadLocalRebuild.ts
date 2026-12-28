@@ -88,6 +88,9 @@ export const CadLocalResult = Schema.Struct({
    * that is something to do about, and `stop` tells of it.
    */
   originalStop: Schema.optionalKey(CadLocalStop),
+  /** The size rebuild stopped at the same unsupported feature as the original
+   * before the synced reference arrived. No partial drawing was assessed yet. */
+  referencePending: Schema.optionalKey(Schema.Literal(true)),
   /**
    * For a part that this computer does not rebuild as a whole, but some of its solids: Onshape's last shape
    * with what the draft made of those in their place. Only to look at, beside `doubtful`. All else here says
