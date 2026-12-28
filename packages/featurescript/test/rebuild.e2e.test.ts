@@ -409,6 +409,34 @@ describe("independent solids after an edit", () => {
     if ("query" in pick) expect(next.find(features.length, pick.query)).toEqual([plate!.id]);
   });
 
+  // A table edit inserts a row before both solids. Indexing saved work by row loses the
+  // independent plate. Trusting just the feature id would keep the old height of the pin.
+  it("keeps independent geometry across inserted and removed variable rows", () => {
+    const studio = runtime.partStudio();
+    const parts = (height: string, extra = false) => {
+      const result = rebuild(studio, [
+        ...(extra ? [variable("raised", height)] : []),
+        ...studioParts(extra ? "#raised" : height),
+      ]);
+      expect(result.complete).toBe(true);
+      return [...result.geometry!.entities.values()].filter(
+        (entity) => entity.type === "BODY" && entity.bodyType === "SOLID",
+      );
+    };
+    const first = parts("5 mm");
+    const raised = parts("8 mm", true);
+    const lowered = parts("6 mm");
+    expect(first).toHaveLength(3);
+    for (const [before, after] of [
+      [first, raised],
+      [raised, lowered],
+    ] as const) {
+      expect(after[0] === before[0]).toBe(false);
+      expect(after[1] === before[1]).toBe(true);
+      expect(after[2] === before[2]).toBe(true);
+    }
+  });
+
   it("keeps only operations with the same resolved inputs, including after meshing", () => {
     const studio = runtime.partStudio();
     const build = (...args: Parameters<typeof studioParts>) => {
