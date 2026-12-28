@@ -75,6 +75,7 @@ export const transient = (call: BuiltinCall, entity: Entity) =>
 const queryEnv = (call: BuiltinCall, model: ModelContext, oc: Oc): QueryEnv => ({
   oc,
   state: model.geometry,
+  ...(model.acceptsOutline && { acceptsOutline: model.acceptsOutline }),
   fail: call.fail,
   unsupported: call.unsupported,
   locate: (id) => model.locate(id),

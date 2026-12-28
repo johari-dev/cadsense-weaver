@@ -152,6 +152,16 @@ describe("parts named by their edges", () => {
     expect(volumes(drawn, separate, ...holes)).toEqual(near(small!, large! - Math.PI));
     const whole = extrude("Up", "Stairs", "1 mm");
     expect(rebuilt(drawn, whole, ...holes).why).toMatch(gone);
+    const studio = runtime.partStudio();
+    const original = studio.rebuild(
+      { features: [drawn, separate, ...holes] },
+      { arcNames: "sync" },
+    );
+    expect(original.complete).toBe(true);
+    expect(
+      studio.rebuild({ features: [drawn, whole, ...holes] }, { arcNames: original.arcNames })
+        .complete,
+    ).toBe(false);
   });
 
   it("counts separate arcs of a circle before shortening a whole sketch body's name", () => {
@@ -166,12 +176,25 @@ describe("parts named by their edges", () => {
     const up = extrude("Up", "Stairs", "1 mm");
     const short = bodyOf("hub", "north", "west", "south");
     const [whole] = volumes(drawn, up);
-    expect(volumes(drawn, up, ...drill(short))).toEqual(near(whole! - 8 * Math.PI));
+    const studio = runtime.partStudio();
+    const list = { features: [drawn, up, ...drill(short)] };
+    const original = studio.rebuild(list, { arcNames: "sync" });
+    expect(original.complete).toBe(true);
+    expect(solidVolumes(original)).toEqual(near(whole! - 8 * Math.PI));
+    expect(studio.rebuild(list).complete).toBe(false);
+    expect(studio.rebuild(list, { arcNames: original.arcNames }).complete).toBe(true);
+    const changed = sketch("Stairs", ...flower, circle("extra", [13, 13], 3));
+    expect(
+      studio.rebuild({ features: [changed, up, ...drill(short)] }, { arcNames: original.arcNames })
+        .complete,
+    ).toBe(false);
     const wrong = bodyOf("hub", "east", "west", "south");
-    expect(rebuilt(drawn, up, ...drill(wrong)).why).toMatch(gone);
-    expect(rebuilt(drawn, raised(region(0, 0)), ...drill(short)).why).toMatch(gone);
+    const atSync = (...features: FeatureJson[]) =>
+      studio.rebuild({ features }, { arcNames: "sync" }).features.at(-1)?.fault?.message;
+    expect(atSync(drawn, up, ...drill(wrong))).toMatch(gone);
+    expect(atSync(drawn, raised(region(0, 0)), ...drill(short))).toMatch(gone);
     const two = sketch("Stairs", ...flower, circle("other", [40, 0], 3));
-    expect(rebuilt(two, up, ...drill(short)).why).toMatch(gone);
+    expect(atSync(two, up, ...drill(short))).toMatch(gone);
   });
 
   it("doesn't take a whole name of six for a shortened one once its part is gone", () => {

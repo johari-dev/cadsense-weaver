@@ -51,6 +51,7 @@ export function evaluatePick(env: QueryEnv, query: FsMap): Entity[] {
       ...(env.picked && { picked: asked(env.picked) }),
       ...(env.oriented && { oriented: asked(env.oriented) }),
       ...(env.frameOf && { frameOf: asked(env.frameOf) }),
+      ...(env.acceptsOutline && { acceptsOutline: asked(env.acceptsOutline) }),
     },
     query,
   );
@@ -366,15 +367,22 @@ function namedByArcs(
   }
   const ordered = [...ends.keys()].sort((a, b) => a.order - b.order);
   const first = ordered[0];
-  return (
+  const matches =
     ordered.length > 4 &&
     first !== undefined &&
     ends.get(first)!.length >= 6 &&
     curveKind(new env.oc.BRepAdaptor_Curve(env.oc.TopoDS.Edge(first.shape))) === "Circle" &&
     ordered.every((curve) => keyOf(curve.sketch!.sketchId) === keyOf(first.sketch!.sketchId)) &&
     wanted.has(first.id) &&
-    ordered.slice(-3).every((curve) => ends.get(curve)!.length === 2 && wanted.has(curve.id))
-  );
+    ordered.slice(-3).every((curve) => ends.get(curve)!.length === 2 && wanted.has(curve.id));
+  if (!matches) return false;
+  const name = JSON.stringify([operation.id, keyOf(query)]);
+  const signature = ordered.map((curve) => [
+    curve.sketch!.sketchId,
+    curve.sketch!.entityId,
+    ends.get(curve)!.length,
+  ]);
+  return env.acceptsOutline?.(name, JSON.stringify(signature)) === true;
 }
 
 /**

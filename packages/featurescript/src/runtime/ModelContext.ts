@@ -191,6 +191,8 @@ export class ModelContext {
   exact = false;
   /** Only while a studio runs a feature. Forks for trial runs always build from scratch. */
   rebuilding: GeometryReuse | undefined;
+  /** Only while replaying a feature or checking one of its saved picks. */
+  acceptsOutline: ((name: string, outline: string) => boolean) | undefined;
   /** Picks of the replayed feature now running that have found something (see `picked`). */
   private readonly found = new Set<string>();
   /**
@@ -219,6 +221,7 @@ export class ModelContext {
     const fork = new ModelContext(this.version, this.oc);
     fork.state = this.state;
     fork.exact = this.exact;
+    fork.acceptsOutline = this.acceptsOutline;
     fork.lastActiveId = this.lastActiveId;
     fork.nextToken = this.nextToken;
     fork.instancesRun.push(...this.instancesRun);
