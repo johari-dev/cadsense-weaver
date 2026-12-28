@@ -1726,6 +1726,98 @@ for (const stale of [false, true]) {
   );
 }
 
+scenario(
+  "a link during a size Send without a checked model waits for the new Main shape",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, mirror, models } = world;
+      const elementId = OnshapeElementId.make(LOOSE);
+      onshape.tables[PLATE] = [
+        { variableStudioReference: { referenceElementId: elementId }, variables: [] },
+      ];
+      yield* world.open(PLATE);
+      yield* mirror.updateDraft(
+        {
+          threadId,
+          revision: (yield* world.draft).revision,
+          operations: [],
+          variableChanges: [{ elementId, name: "heel", expression: "24 mm" }],
+        },
+        "user",
+      );
+      const click = yield* world.draft;
+      const { source, apiVersion } = click.manifest!;
+      const before = yield* models.shapesOf(threadId, source);
+      // Only the shared row and the resulting geometry change. The list stays identical.
+      onshape.more = extrude(110);
+      onshape.heels[LOOSE] = 24;
+      onshape.heels[PLATE] = 132;
+      onshape.save(LOOSE, PLATE);
+      const microversionId = OnshapeMicroversionId.make(onshape.now);
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const reading = yield* Deferred.make<void>();
+      onshape.before = (path) =>
+        path.endsWith("/gltf")
+          ? Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release)))
+          : Effect.void;
+      onshape.calls.length = 0;
+      const sync = yield* Effect.forkChild(
+        mirror.sync({
+          threadId,
+          discardRevision: click.revision,
+          expectedMicroversionId: microversionId,
+          sent: {
+            accountId,
+            apiVersion,
+            plan: {
+              source,
+              draftRevision: click.revision,
+              operations: [],
+              variableChanges: click.variableChanges,
+            },
+            workingFeatures: click.workingFeatures,
+            historySince: click.placementSince ?? click.historySince,
+            featureIds: {},
+          },
+        }),
+      );
+      yield* Deferred.await(held).pipe(passTime);
+      yield* world.edit(230);
+      onshape.after = (path) =>
+        path.endsWith("/features")
+          ? Deferred.succeed(reading, undefined).pipe(Effect.asVoid)
+          : Effect.void;
+      const next = ThreadId.make("during refresh");
+      const open = yield* Effect.forkChild(
+        mirror.importPartStudio({ threadId: next, url: linkTo(PLATE) }),
+      );
+      yield* Deferred.await(reading).pipe(passTime);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(sync).pipe(passTime);
+      yield* Fiber.join(open).pipe(passTime);
+      const draft = yield* mirror.readDraft({ threadId: next });
+      assert.strictEqual(draft.manifest!.source.microversionId, microversionId);
+      assert.deepEqual(draft.workingFeatures, click.baseFeatures);
+      assert.strictEqual(draft.variableStudios[0]!.variables[0]!.expression, "24 mm");
+      assert.deepEqual(draft.variableChanges, []);
+      assert.strictEqual((yield* world.heel).feature, "230");
+      const shape = yield* models.shapesOf(next, draft.manifest!.source);
+      assert.isString(shape.shapeModelId);
+      assert.notStrictEqual(shape.shapeModelId, before.shapeModelId);
+      for (const { path } of onshape.calls.filter(({ path }) => path.endsWith("/gltf")))
+        assert.include(path, `/m/${microversionId}/`);
+      onshape.calls.length = 0;
+      const later = ThreadId.make("after refresh");
+      yield* mirror.importPartStudio({ threadId: later, url: linkTo(PLATE) });
+      assert.strictEqual(
+        (yield* models.shapesOf(later, draft.manifest!.source)).shapeModelId,
+        shape.shapeModelId,
+      );
+      assert.notInclude(world.askedOf(PLATE), "gltf");
+    }),
+);
+
 // A startup with the exact editable table can identify its user before
 // the engine finishes. The guarded pick must still check Main.
 scenario("an early shared size edit uses only the saved tab and a version check", (world) =>
