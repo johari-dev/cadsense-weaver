@@ -5245,11 +5245,7 @@ const make = Effect.gen(function* () {
           mayRefresh
             ? beginFinishing(input.threadId, "updating").pipe(
                 Effect.flatMap(({ end }) =>
-                  inBackground(
-                    updateAfterMerge(input, mayRefresh).pipe(
-                      Effect.ensuring(end),
-                    ),
-                  ),
+                  inBackground(updateAfterMerge(input, mayRefresh).pipe(Effect.ensuring(end))),
                 ),
                 Effect.uninterruptible,
               )
@@ -5607,6 +5603,7 @@ const make = Effect.gen(function* () {
   const restoreCopy = Effect.fn("CadBatches.restoreCopy")(function* (
     job: Job,
     microversionId: OnshapeMicroversionId,
+    sizeFeatures: Sent["sizeFeatures"],
   ) {
     const { threadId, saved } = job;
     const { plan } = saved.batch;
@@ -5632,7 +5629,7 @@ const make = Effect.gen(function* () {
       const now = yield* documentSnapshot(threadId, { ...draft, manifest });
       if (!samePreviewInputs(saved, now)) return;
       const merged = checkedMerge(job, microversionId, DateTime.formatIso(yield* DateTime.now));
-      const sent = sentDraft(saved, merged ?? undefined);
+      const sent = sentDraft(saved, merged ?? undefined, sizeFeatures);
       if (!sent) return;
       yield* mirror.sync({
         threadId,
@@ -5665,8 +5662,13 @@ const make = Effect.gen(function* () {
   // The user may open a different chat. Inspect saved batches on sign-in without
   // opening every chat or keeping its feature lists in memory.
   const finishAfterRestart = Effect.fnUntraced(function* (accountId: OnshapeUserId) {
-    for (const check of (yield* readChecks()).values())
-      if (check.accountId === accountId) yield* sizes.start(check, reportSizeTabs);
+    const checks = yield* readChecks();
+    const selected = new Map<CadBatchId, NonNullable<Sent["sizeFeatures"]>>();
+    for (const check of checks.values()) {
+      if (check.accountId !== accountId) continue;
+      const read = yield* sizes.start(check, reportSizeTabs);
+      if (read && !check.complete) selected.set(check.batchId, read);
+    }
     if (!(yield* fs.exists(batchesDir))) return;
     for (const name of yield* fs.readDirectory(batchesDir)) {
       if (!name.endsWith(".json")) continue;
@@ -5681,13 +5683,20 @@ const make = Effect.gen(function* () {
         const version = job.saved.finishingAt;
         // A live Send owns its own cleanup, even when sign-in changes mid-refresh.
         if (!version || !restoredMerges.has(job.saved) || job.saved.accountId !== accountId) return;
+        const check = checks.get(input.batchId);
+        const sizeFeatures =
+          check?.threadId === threadId &&
+          check.merged === version &&
+          sameJson(check.source, job.saved.batch.plan.source)
+            ? selected.get(input.batchId)
+            : undefined;
         const restore = actions.withLock(
           threadId,
           Effect.gen(function* () {
             if ((yield* SubscriptionRef.get(job.ref)) !== job.saved) return false;
             // A restore since the merge can leave the branch as the only copy.
             if ((yield* job.onshape.microversion(job.mainId)) !== version) return false;
-            yield* restoreCopy(job, version);
+            yield* restoreCopy(job, version, sizeFeatures);
             yield* removeBranches(job, { onlyUnchanged: true });
             return true;
           }),
@@ -7355,11 +7364,7 @@ const make = Effect.gen(function* () {
             typeof mayRefresh !== "boolean" && mayRefresh.merged
               ? updateAfterMerge(input, mayRefresh)
               : mayRefresh
-                ? whileFinishing(
-                    input.threadId,
-                    "updating",
-                    updateAfterMerge(input, mayRefresh),
-                  )
+                ? whileFinishing(input.threadId, "updating", updateAfterMerge(input, mayRefresh))
                 : Effect.void,
           ),
         ),

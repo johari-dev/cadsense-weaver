@@ -19378,13 +19378,15 @@ tableScenario("Size Send: S20 restart during the pinned read shares its replacem
     world.changeVariable();
     yield* world.built(true);
     const reading = yield* Deferred.make<void>();
-    world.pauseImport(Effect.never);
+    const importing = yield* Deferred.make<void>();
+    world.pauseImport(Deferred.succeed(importing, undefined).pipe(Effect.andThen(Effect.never)));
     onshape.interfere({
       on: (call) => onshape.calls.some(isMerge) && isListRead(call),
       before: Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never)),
     });
     yield* world.sendAll;
     yield* Deferred.await(reading).pipe(Effect.timeout("3 seconds"));
+    yield* Deferred.await(importing).pipe(Effect.timeout("3 seconds"));
     world.pauseImport(Effect.void);
     world.onRestart(Stream.make(owner));
     const start = onshape.calls.length;
@@ -19425,7 +19427,10 @@ for (const invalid of ["version", "API", "partial"] as const)
       const shared = world.lastSent()?.sizeFeatures;
       assert.isDefined(shared);
       const failure = yield* Effect.flip(shared!);
-      assert.strictEqual(failure._tag, invalid === "API" ? "OnshapeVersionMismatchError" : "OnshapeUnavailableError");
+      assert.strictEqual(
+        failure._tag,
+        invalid === "API" ? "OnshapeVersionMismatchError" : "OnshapeUnavailableError",
+      );
       assert.lengthOf(onshape.calls.filter(isMerge), 1);
     }),
   );
