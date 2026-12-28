@@ -85,6 +85,7 @@ const makeOnshape = () => {
     heels: { [PLATE]: 110, [ARM]: 50, [LOOSE]: 20 } as Record<string, number>,
     /** What else is in the plate's one feature. */
     more: {} as object,
+    plateTables: [] as ReadonlyArray<object>,
     now: "",
     tabVersions: {} as Record<string, string>,
     /** The same at each version of the document. */
@@ -153,6 +154,7 @@ const makeOnshape = () => {
     if (path.endsWith("/variables"))
       return {
         body: [
+          ...(tab === PLATE ? onshape.plateTables : []),
           {
             variableStudioReference: null,
             variables: [
@@ -1527,6 +1529,82 @@ scenario("a fresh assembly pick reuses only the exact synced part across chats",
     const changed = yield* imported("new version");
     assert.include(changed.asked, "features");
     assert.deepEqual(changed.draft.workingFeatures, [decodeFeature(extrude(88))]);
+  }),
+);
+
+// A startup with the exact editable table can identify its user before
+// the engine finishes. The guarded pick must still check Main.
+scenario("an early shared size edit uses only the saved tab and a version check", (world) =>
+  Effect.gen(function* () {
+    const { mirror, onshape } = world;
+    const table = OnshapeElementId.make(LOOSE);
+    onshape.plateTables = [
+      { variableStudioReference: { referenceElementId: table }, variables: [] },
+    ];
+    yield* world.open(PLATE);
+    const base = yield* world.draft;
+    const source = base.manifest!.source;
+    const tables = new Set([table]);
+    const next = ThreadId.make("fresh");
+    const pickAt = (threadId: ThreadId) =>
+      mirror.importPartStudio(
+        { threadId, url: linkTo(PLATE) },
+        {
+          revision: null,
+          picked: true,
+          expectedMicroversionId: source.microversionId,
+          during: (replace) => replace,
+        },
+      );
+    onshape.calls.length = 0;
+    const startup = yield* mirror.preparePicks(accountId);
+    yield* startup(source);
+    const users = yield* mirror.preparedUsers(source, accountId, tables);
+    assert.isTrue(users.has(source.elementId));
+    const other = OnshapeUserId.make(id("b"));
+    assert.isEmpty([...(yield* mirror.preparedUsers(source, other, tables))]);
+    const open = yield* mirror.preparePicks();
+    yield* open(source);
+    yield* pickAt(next);
+    const revision = (yield* mirror.readDraft({ threadId: next })).revision;
+    const variableChanges = [{ elementId: table, name: "heel", expression: "24 mm" }];
+    yield* mirror.updateDraft(
+      { threadId: next, revision, operations: [], variableChanges },
+      "agent",
+    );
+    assert.deepEqual(
+      (yield* mirror.readDraft({ threadId: next })).variableChanges,
+      variableChanges,
+    );
+    assert.deepEqual(yield* world.draft, base);
+    assert.deepEqual(
+      onshape.calls
+        .filter(({ method }) => method === "GET")
+        .map(({ path }) => path.split("/").at(-1)),
+      ["currentmicroversion"],
+    );
+    onshape.save(LOOSE);
+    const moved = { ...source, microversionId: OnshapeMicroversionId.make(onshape.now) };
+    assert.isEmpty([...(yield* mirror.preparedUsers(moved, accountId, tables))]);
+    assert.deepInclude(yield* Effect.flip(pickAt(ThreadId.make("stale"))), {
+      reason: "main-keeps-changing",
+    });
+  }),
+);
+
+scenario("ambiguous saved tables cannot choose the tab for a shared size", (world) =>
+  Effect.gen(function* () {
+    const { mirror, onshape } = world;
+    const table = OnshapeElementId.make(LOOSE);
+    onshape.plateTables = [
+      { variableStudioReference: { referenceElementId: table }, variables: [] },
+      { variableStudioReference: null, variables: [] },
+    ];
+    yield* world.open(PLATE);
+    const source = (yield* world.draft).manifest!.source;
+    const startup = yield* mirror.preparePicks(accountId);
+    yield* startup(source);
+    assert.isEmpty([...(yield* mirror.preparedUsers(source, accountId, new Set([table])))]);
   }),
 );
 
