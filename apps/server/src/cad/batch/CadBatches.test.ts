@@ -486,6 +486,8 @@ const startWorld = Effect.fn("startWorld")(function* (
   });
   let signedIn = accountId;
   let sessions: Stream.Stream<OnshapeSession> = Stream.empty;
+  let sessionReads = 0;
+  let immediateSize: number | undefined;
   let listVersions = false;
   const accounts = new Set([accountId]);
   const bridge: OnshapeBridge.OnshapeBridge["Service"] = {
@@ -508,7 +510,10 @@ const startWorld = Effect.fn("startWorld")(function* (
           })),
         );
       }),
-    session: Stream.suspend(() => sessions),
+    session: Stream.suspend(() => {
+      sessionReads++;
+      return sessions;
+    }),
   };
   const on = {
     documentId: OnshapeDocumentId.make(places.here.documentId),
@@ -975,7 +980,12 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
-        current: () => SubscriptionRef.get(local),
+        current: () =>
+          SubscriptionRef.get(local).pipe(
+            Effect.map((state) =>
+              immediateSize === undefined ? state : { ...state, immediateSize },
+            ),
+          ),
         watch: () => SubscriptionRef.changes(local),
         rebuild: () => Effect.die("A batch needs no preview."),
         rebuildMilestone: () => Effect.die("A batch needs no milestone."),
@@ -1125,11 +1135,16 @@ const startWorld = Effect.fn("startWorld")(function* (
       accounts.add(signedIn);
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
+    sessionReads: () => sessionReads,
+    immediateSize: () => {
+      immediateSize = draft.revision;
+    },
     watch: () => batches().watchDraft({ threadId }),
     previewStatus: (result?: CadLocalResult) =>
       batches()
         .previewStatus({ threadId }, result)
         .pipe(Stream.runHead, Effect.map(Option.getOrThrow)),
+    placementPreview: () => batches().previewFor(threadId, draft.revision),
     preview: () => batches().previewFor(threadId, draft.revision).pipe(Stream.runLast),
     previewSignedOut: () => {
       sessions = Stream.make({ _tag: "signed-out" });
@@ -6064,6 +6079,59 @@ scenario("Preview: early rebuild ends locally before typing settles", (world) =>
     assert.deepEqual(world.onshape.calls, []);
   }).pipe(Effect.provide(TestClock.layer())),
 );
+
+// Both automatic previews share the same quiet time. A slow rebuild
+// already waited 650 ms, an unmatched assembly asks directly.
+for (const slow of [false, true]) {
+  scenario(
+    `Preview: a saved size gives Undo time before remote work (slow: ${slow})`,
+    (world) =>
+      Effect.gen(function* () {
+        if (slow) world.change(setValue("Boss", "depth", "6 mm"));
+        world.changeVariable();
+        world.immediateSize();
+        yield* world.rebuilding("incomplete");
+        const requests = slow
+          ? world.watch().pipe(Stream.map((s) => s.preview))
+          : world.placementPreview();
+        const building = yield* Deferred.make<void>();
+        const seen = yield* Deferred.make<void>();
+        const reads = world.sessionReads();
+        const watch = yield* requests.pipe(
+          Stream.runForEach((p) =>
+            Deferred.succeed(p?._tag === "building" ? building : seen, undefined),
+          ),
+          Effect.forkScoped,
+        );
+        if (slow) {
+          yield* Deferred.await(seen);
+          yield* TestClock.adjust("650 millis");
+        }
+        yield* Deferred.await(building);
+        yield* TestClock.adjust(slow ? "250 millis" : "900 millis");
+        assert.strictEqual(world.sessionReads(), reads);
+        world.undoVariable();
+        yield* world.built(true);
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.interrupt(watch);
+        assert.deepEqual(world.onshape.calls, []);
+        world.changeVariable();
+        world.immediateSize();
+        const started = yield* Deferred.make<void>();
+        const next = yield* world.placementPreview().pipe(
+          Stream.tap(() => Deferred.succeed(started, undefined)),
+          Stream.runLast,
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("1100 millis");
+        assert.strictEqual(Option.getOrThrow(yield* Fiber.join(next))?._tag, "ready");
+        assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+    plate,
+    withSizes,
+  );
+}
 
 // A slow local build must not hold up the exact preview. A late local answer, even
 // a complete one, must neither cancel the branch already in use nor start another.
