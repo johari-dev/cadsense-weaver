@@ -34,7 +34,8 @@ export interface CadViewerCalls {
       animate: boolean;
       margin: FitMargin;
     };
-    output: null;
+    /** First observation of a completed GPU fence in the worker's absolute performance clock. */
+    output: number | null;
   };
   pickInside: {
     input: { outline: ReadonlyArray<{ x: number; y: number }> };

@@ -2330,6 +2330,13 @@ it("E1 changes a value that other parts use too, and says so", async () => {
   await expect
     .element(page.getByRole("tooltip").getByText("Other Part Studios may use it too."))
     .toBeVisible();
+  // A slow sibling scan can finish without the draft revision changing.
+  await act(() =>
+    app.cad.set({ draft: { ...draft, variableStudios: [{ ...sizes, usedBy: ["Cover"] }] } }),
+  );
+  await expect
+    .element(page.getByRole("tooltip").getByText("Also available in Cover"))
+    .toBeVisible();
   await userEvent.fill(sizesCard.getByLabelText("#span Value"), "100 mm");
   await userEvent.keyboard("{Enter}");
   const change = { elementId, name: "span", expression: "100 mm" };

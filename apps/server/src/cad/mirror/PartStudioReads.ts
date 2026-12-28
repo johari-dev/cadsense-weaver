@@ -348,7 +348,7 @@ export const make = (
 
   /**
    * Which features made each face, earliest first, or null when Onshape will not say. It allows few
-   * of these calls and refills them slowly, so make it once per import or changed sync, and last.
+   * of these calls and refills them slowly, so make it once per import or changed sync.
    */
   const faceMakers = Effect.fn("PartStudioReads.faceMakers")(
     function* (microversionId: OnshapeMicroversionId, features: ReadonlyArray<OnshapeFeature>) {

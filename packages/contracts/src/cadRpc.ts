@@ -497,6 +497,8 @@ export const CadLocalCopyStatus = Schema.Struct({
       workingFilesProblem: CadDraft.fields.workingFilesProblem,
       /** False when Onshape did not say which features made this copy's faces. The copy itself is complete. */
       faceMakersKnown: Schema.Boolean,
+      /** Sibling names can arrive after the shape, without a new draft revision. */
+      tableUsersKnown: Schema.optionalKey(Schema.Literal(true)),
       /** Syncing only the shape of a saved copy. No pending import or sync can replace the draft. */
       readingShapeOnly: Schema.optionalKey(Schema.Boolean),
       /**

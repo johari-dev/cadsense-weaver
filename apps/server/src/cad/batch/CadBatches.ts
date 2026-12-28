@@ -3305,8 +3305,7 @@ const make = Effect.gen(function* () {
     alreadyRead: Effect.Success<ReturnType<typeof readBranch>> | null,
     sibling = false,
     picture?: SavedBatch["picture"],
-    pending?: PendingDrawing,
-    joined?: Drawing["reads"],
+    joined?: Pick<Drawing, "reads" | "verified" | "pending">,
   ) {
     yield* job.setState({ _tag: "checking" });
     const drawing =
@@ -3328,6 +3327,7 @@ const make = Effect.gen(function* () {
       panels.has(job.threadId) &&
       job.saved.versionAfter === microversionId &&
       job.saved.batch.checkedAgainst === job.saved.batch.plan.source.microversionId;
+    const pending = joined?.pending;
     const parts =
       pending?.parts ?? (yield* Effect.cached(readParts(job, microversionId, SHAPE_TIMEOUT)));
     // Both reads trigger the same rebuild. Keep the preview under the document
@@ -3378,8 +3378,8 @@ const make = Effect.gen(function* () {
       };
     }
     const same =
-      joined?.branchId === branchId && joined.microversionId === microversionId
-        ? joined
+      joined?.reads?.branchId === branchId && joined.reads.microversionId === microversionId
+        ? joined.reads
         : undefined;
     const askedUsers =
       sibling || drawing
@@ -3407,13 +3407,32 @@ const make = Effect.gen(function* () {
       return yield* stopped("branch-changed");
     if (!now.isRolledToEnd && !saved.movedRollbackBar) return yield* stopped("rolled-back");
 
-    // Settled first: whatever turns out not to be lost has to be stored as it was sent.
-    const stillLost = yield* findLost(job, start, now.features);
+    // Only the live handoff can carry a verdict. A saved picture, even with a
+    // list, must be checked again. takePreview has matched the entire draft.
+    const verified = joined?.verified?.now === now ? joined.verified : undefined;
+    // The live preview already saw the written tables. Its computed rows can
+    // load alongside history and the fresh readback, which still gate Send.
+    // Elsewhere wait for the first confirmed readback before starting them.
+    const startRows =
+      now.details &&
+      saved.needsVariables &&
+      saved.batch.checkedAgainst === saved.batch.plan.source.microversionId
+        ? Effect.forkChild(
+            PartStudioReads.make(
+              bridge,
+              { ...saved.batch.plan.source, workspaceId: branchId },
+              saved.accountId,
+            ).readTables.pipe(Effect.orElseSucceed(() => null)),
+          )
+        : Effect.succeed(null);
+    const earlyRows = verified ? yield* startRows : null;
+    const stillLost = verified?.stillLost ?? (yield* findLost(job, start, now.features));
     const { foreign, historyRead, isAllOurs } =
       drawing && isAllProven(saved) && saved.versionAfter === microversionId
         ? { foreign: null, historyRead: null, isAllOurs: true }
         : yield* askHistory(job, branchId, now);
-    yield* verifyBranch(job, start, now, stillLost, isAllOurs);
+    // A preview compares only our writes. Inconclusive history needs a full comparison.
+    if (!verified || !isAllOurs) yield* verifyBranch(job, start, now, stillLost, isAllOurs);
     if (hasOtherWork(saved, microversionId)) return yield* stopped("branch-changed");
     if (foreign !== null) return yield* foreign;
     if (historyRead !== null) job.remember(looked(job.saved, historyRead));
@@ -3421,7 +3440,7 @@ const make = Effect.gen(function* () {
     if (!now.isRolledToEnd) return yield* stopped("unexpected-result");
     const variableStudios = sibling ? [] : yield* verifyTables(job, branchId);
 
-    const { problems } = yield* findProblems(job, branchId, now, stillLost);
+    const { problems } = verified ?? (yield* findProblems(job, branchId, now, stillLost));
     if (problems.some(blocks)) {
       return yield* new BatchStopped({
         failure: { _tag: "rebuild-failed", problems: problemsIn(job, problems) },
@@ -3438,12 +3457,13 @@ const make = Effect.gen(function* () {
       if (
         complete &&
         active?.job === job &&
-        !faces.pollUnsafe() &&
         !saved.siblings?.length &&
         isAllProven(job.saved) &&
         job.saved.versionAfter === microversionId
       ) {
-        yield* Effect.race(Fiber.await(faces), Deferred.await(active.joining));
+        active.verified = { now, stillLost, problems };
+        if (!faces.pollUnsafe())
+          yield* Effect.race(Fiber.await(faces), Deferred.await(active.joining));
         if (active.release && !faces.pollUnsafe()) {
           active.pending = { microversionId, now, faces, parts };
           return;
@@ -3465,22 +3485,14 @@ const make = Effect.gen(function* () {
         },
       });
     }
-    // Only a studio with its own computed variables or indirect references needs
-    // its listed rows. A shared edit already has the evaluated Variable Studio.
-    const rows =
-      now.details &&
-      saved.needsVariables &&
-      saved.batch.checkedAgainst === saved.batch.plan.source.microversionId
-        ? yield* PartStudioReads.make(
-            bridge,
-            { ...saved.batch.plan.source, workspaceId: branchId },
-            saved.accountId,
-          ).readTables.pipe(Effect.orElseSucceed(() => null))
-        : undefined;
-    const copy =
-      now.details && rows !== null && saved.needsVariables !== undefined
+    // For the copy after merge only. Finish before any more branch writes.
+    const readingRows = verified ? earlyRows : yield* startRows;
+    const checkedCopy = Effect.gen(function* () {
+      const rows = readingRows ? yield* Fiber.join(readingRows) : undefined;
+      return now.details && rows !== null && saved.needsVariables !== undefined
         ? { details: now.details, variableStudios, ...(rows && { variableTables: rows }) }
         : {};
+    });
     // One entry for each feature. The doubt is what is new, so it leads.
     const others = new Map(problems.map((problem) => [problem.featureId, problem]));
     const doubts = findDoubts(saved, start, now.features).map((doubt) => {
@@ -3555,6 +3567,7 @@ const make = Effect.gen(function* () {
           );
         if (hasAllParts)
           alreadyLooked = yield* lookForLostParts(microversionId, { branchParts, mainParts });
+        const copy = yield* checkedCopy;
         const isUnseen =
           alreadyLooked?.lostParts.length === 0 &&
           alreadyLooked.isComplete &&
@@ -3606,6 +3619,7 @@ const make = Effect.gen(function* () {
     const modelId = model?.modelId ?? null;
     // Before the names, which change nothing about it but give it another version.
     const shape = yield* compareShape(job, model);
+    if (readingRows && (saved.looks || saved.places)) yield* Fiber.join(readingRows);
     // First, because a copy on the assembly is called after its part.
     const named = yield* sendLooks(job, branchId, { microversionId, now, modelId });
     if (saved.siblings?.length && named?.looks.missing.length)
@@ -3632,6 +3646,7 @@ const make = Effect.gen(function* () {
           })));
     // The user can look at it before they merge.
     const drawn = yield* Fiber.join(readingShape);
+    const copy = yield* checkedCopy;
     const shownModel = named?.modelId ?? drawn?.modelId ?? null;
     const related = sibling ? [] : (saved.siblings ?? []);
     const checks = related.flatMap(({ checked }) => checked?.assemblies ?? []);
@@ -5420,6 +5435,11 @@ const make = Effect.gen(function* () {
         Effect.Error<ReturnType<typeof findUsers>>
       >;
     };
+    verified?: {
+      readonly now: BatchOnshape.BranchFeatures;
+      readonly stillLost: ReturnType<typeof lostIn>;
+      readonly problems: ReadonlyArray<CadFeatureProblem>;
+    };
     pending?: PendingDrawing;
     readonly finished: Deferred.Deferred<boolean>;
     release?: Deferred.Deferred<boolean>;
@@ -6219,6 +6239,7 @@ const make = Effect.gen(function* () {
     ref: Ref,
     next: SavedBatch,
     drawing?: Drawing,
+    startingRows?: Effect.Effect<Effect.Success<ReturnType<typeof readTables>>>,
   ) {
     const { plan } = next.batch;
     const { documentId } = plan.source;
@@ -6250,7 +6271,9 @@ const make = Effect.gen(function* () {
     // even the unchanged rows in a picture's starting table still match Main. On any
     // doubt, let the ordinary Send read its own fresh branch and resolve conflicts.
     if ((pending || picture) && saved.tables?.start) {
-      const main = yield* readTables(job, job.mainId).pipe(Effect.orElseSucceed(() => []));
+      const main = yield* (
+        startingRows ?? readTables(job, job.mainId).pipe(Effect.orElseSucceed(() => []))
+      );
       if (
         main.length !== saved.tables.start.length ||
         !saved.tables.start.every((table, index) => sameRows(table, main[index]!))
@@ -6298,7 +6321,8 @@ const make = Effect.gen(function* () {
       },
     };
     const owned = jobFor(threadId, ref, sent);
-    const reads = drawing?.reads;
+    // The check runs after the listener relinquishes its reads.
+    const joined = drawing && { ...drawing };
     const check =
       picture || pending
         ? settle(
@@ -6321,8 +6345,7 @@ const make = Effect.gen(function* () {
                 pending ?? null,
                 false,
                 preview,
-                pending,
-                reads,
+                joined,
               );
             }).pipe(
               Effect.catch((error) =>
@@ -6344,7 +6367,7 @@ const make = Effect.gen(function* () {
       owned,
       sent,
       check.pipe(
-        Effect.ensuring(Effect.sync(() => reads?.users.interruptUnsafe())),
+        Effect.ensuring(Effect.sync(() => joined?.reads?.users.interruptUnsafe())),
         Effect.andThen(mergeAsAgreed({ threadId, batchId })),
         Effect.andThen(showUnseen({ threadId, batchId })),
       ),
@@ -6379,6 +6402,11 @@ const make = Effect.gen(function* () {
     drawing.release = release;
     const resume = Effect.gen(function* () {
       yield* Deferred.succeed(drawing.joining, job);
+      // The click fixes the base tables. Read Main while the preview finishes,
+      // then still check both tips under the document lock before taking it.
+      const main = yield* Effect.forkChild(
+        readTables(job, job.mainId).pipe(Effect.orElseSucceed(() => [])),
+      );
       // On an initial save failure the lock is gone. The file may already
       // belong to another preview. Neither take it nor retire it.
       if (!(yield* Deferred.await(drawing.finished))) {
@@ -6389,7 +6417,7 @@ const make = Effect.gen(function* () {
       }
       // Stop withdraws permission to merge. A valid branch still finishes
       // checking and belongs to the card until the user merges or discards it.
-      const taken = yield* takePreview(threadId, ref, waiting, drawing);
+      const taken = yield* takePreview(threadId, ref, waiting, drawing, Fiber.join(main));
       if (taken && taken !== "branch-changed") return;
       // The preview was never ours. Retire only proven work. If it failed,
       // apply the frozen click from scratch, never to a half-written workspace.
