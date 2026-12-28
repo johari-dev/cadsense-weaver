@@ -486,6 +486,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   });
   let signedIn = accountId;
   let sessions: Stream.Stream<OnshapeSession> = Stream.empty;
+  const sessionStarted = yield* Deferred.make<void>();
   let sessionReads = 0;
   let immediateSize: number | undefined;
   let listVersions = false;
@@ -512,6 +513,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       }),
     session: Stream.suspend(() => {
       sessionReads++;
+      Deferred.doneUnsafe(sessionStarted, Effect.void);
       return sessions;
     }),
   };
@@ -1135,6 +1137,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       accounts.add(signedIn);
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
+    sessionStarted: Deferred.await(sessionStarted),
     sessionReads: () => sessionReads,
     immediateSize: () => {
       immediateSize = draft.revision;
@@ -6096,6 +6099,8 @@ for (const slow of [false, true]) {
           : world.placementPreview();
         const building = yield* Deferred.make<void>();
         const seen = yield* Deferred.make<void>();
+        // Recovery subscribes once on startup, independently of any preview.
+        yield* world.sessionStarted;
         const reads = world.sessionReads();
         const watch = yield* requests.pipe(
           Stream.runForEach((p) =>
