@@ -11,6 +11,7 @@ import { shownName } from "@t3tools/shared/cadNames";
 import {
   changesBetween,
   changesSince,
+  movesWithoutDeletedFaces,
   prepareComparison,
   entitiesByBody,
   type Entity,
@@ -62,6 +63,8 @@ export interface DraftToBuild {
   readonly mayFail: ReadonlyArray<OnshapeFeatureId>;
   /** Names and colors of what comes out. A part without a name is called after the feature that made it. */
   readonly looks: ReadonlyArray<CadPartLook>;
+  /** Move Face features explicitly reported OK in the synced feature list. */
+  readonly okMoves?: ReadonlyArray<OnshapeFeatureId>;
   /** Circular edges picked by mates in the assembly of this draft. */
   readonly mateQueries?: ReadonlyArray<string>;
 }
@@ -69,7 +72,7 @@ export interface DraftToBuild {
 /** The part as it was synced, for one that this computer does not rebuild as Onshape has it. */
 export interface Original extends Pick<
   DraftToBuild,
-  "features" | "variables" | "references" | "mayFail" | "mateQueries"
+  "features" | "variables" | "references" | "mayFail" | "mateQueries" | "okMoves"
 > {
   /** Onshape's shape of it, as a model file. */
   readonly onshape: Uint8Array;
@@ -271,7 +274,8 @@ const inputsOf = ({
   features,
   variables,
   references,
-}: Pick<DraftToBuild, "features" | "variables" | "references">) => {
+  mayFail,
+}: Pick<DraftToBuild, "features" | "variables" | "references" | "mayFail">) => {
   // Of two with one name the last counts, whether it can be read or not.
   const table = [...new Map(variables.map((variable) => [variable.name, variable])).values()];
   const inputs = table.flatMap((variable) => {
@@ -284,7 +288,7 @@ const inputsOf = ({
     features: [...rows, ...(features as unknown as FeatureListJson["features"])],
   };
   const sketchReferences: SketchReferences = new Map(references);
-  return { table, inputs, rows, list, references: sketchReferences };
+  return { table, inputs, rows, list, references: sketchReferences, mayFail };
 };
 
 /**
@@ -299,8 +303,36 @@ const calledIn = (
   return feature?.namespace && /^#\w+$/.test(feature.name) ? feature.featureType : null;
 };
 
+/** An offset acts on the bodies of the selected faces. Require all of them
+ * to have a unique match in the original, including the parts not edited. */
+function checkedMove(
+  rebuild: Rebuild,
+  feature: FeatureListJson["features"][number],
+  known: ReadonlyMap<string, string>,
+) {
+  const at = rebuild.features.findIndex((f) => f.featureId === feature.featureId);
+  const pick = feature.parameters.find((p) => p.parameterId === "moveFaces")?.queries?.[0];
+  if (!pick?.queryString || rebuild.features[at]?.status !== "OK") return false;
+  const faces = rebuild.find(at, pick.queryString.replace(/^query=|;$/g, ""));
+  if (!faces?.length || faces.length !== pick.deterministicIds?.length) return false;
+  const before = rebuild.models[at]!.geometry;
+  const bodies = new Set<string>();
+  for (const id of faces) {
+    const face = before.entities.get(id);
+    if (face?.type !== "FACE" || !known.has(face.body)) return false;
+    bodies.add(face.body);
+  }
+  // A later split can leave one piece with the original id. Matching it
+  // alone says nothing about its sibling.
+  for (const [child, parents] of rebuild.geometry!.continued)
+    if (parents.some((id) => bodies.has(id) && !before.continued.get(child)?.includes(id)))
+      return false;
+  return true;
+}
+
 /** Plain data only. The worker can keep this after the geometry kernel exits. */
 export interface JudgedOriginal {
+  readonly moves?: ReturnType<typeof movesWithoutDeletedFaces>;
   readonly arcNames: Rebuild["arcNames"];
   readonly base: ReturnType<typeof originalParts>;
   readonly comparison: ReturnType<typeof prepareComparison>;
@@ -338,11 +370,14 @@ export const makeBuilder = (
   /** Goes on past what can't be built, and says so of nothing. */
   const rebuiltPast = (
     draft: string,
-    given: Pick<DraftToBuild, "features" | "variables" | "references" | "mayFail">,
+    { list: before, references, rows, mayFail }: ReturnType<typeof inputsOf>,
     arcNames: "sync" | ReadonlyMap<string, string | null>,
     assembly = false,
+    moves?: JudgedOriginal["moves"],
   ): Rebuilt => {
-    const { list, references, rows } = inputsOf(given);
+    const list = moves?.size
+      ? { features: before.features.map((f) => moves.get(f.featureId) ?? f) }
+      : before;
     // Prime an empty worker on opening. Later assembly tabs must not displace
     // the incremental history of the part already being edited.
     const next =
@@ -351,23 +386,43 @@ export const makeBuilder = (
     const rebuild = next.studio.rebuild(list, {
       arcNames,
       references,
-      mayFail: new Set<string>(given.mayFail),
+      mayFail: new Set<string>(mayFail),
       leaveOut: true,
       onFeature: (index, featureId) => {
         if (index >= rows.length) on.onFeature(featureId as OnshapeFeatureId);
       },
     });
+    if (moves?.size && rebuild.leftOut.some((id) => moves.has(id))) {
+      return {
+        list: {
+          features: list.features.map((f, i) =>
+            rebuild.leftOut.includes(f.featureId) ? before.features[i]! : f,
+          ),
+        },
+        references,
+        rebuild,
+      };
+    }
     return { list, references, rebuild };
   };
 
   const prepare = (draft: string, original: Original, assembly = false): JudgedOriginal => {
     const { onshape } = original;
-    const base = rebuiltPast(draft, original, "sync", assembly);
+    const inputs = inputsOf(original);
+    const moves = movesWithoutDeletedFaces(inputs.list.features, original.okMoves ?? []);
+    const base = rebuiltPast(draft, inputs, "sync", assembly, moves);
     const model = modelOf(base.rebuild, nameIn(original.features));
     const known =
       model === null || model === "undrawable"
         ? new Map<string, string>()
         : knownParts(model, onshape);
+    // A different missing pick can still stop the move. Keep the strict
+    // query in the comparison and the draft if the trial did no work.
+    for (const [id, feature] of moves) {
+      if (base.rebuild.leftOut.includes(id)) moves.delete(id);
+      else if (!checkedMove(base.rebuild, feature, known))
+        return prepare(draft, { ...original, okMoves: [] }, assembly);
+    }
     const baseCenters = resolveCenters(base.rebuild, original.mateQueries ?? []).flatMap(
       (center) => {
         const partId = known.get(center.partId);
@@ -377,6 +432,7 @@ export const makeBuilder = (
     return {
       base: originalParts(base.rebuild),
       arcNames: base.rebuild.arcNames,
+      ...(moves.size > 0 && { moves }),
       comparison: prepareComparison(base),
       known,
       baseCenters,
@@ -387,21 +443,24 @@ export const makeBuilder = (
   const buildPartly = (
     input: DraftToBuild,
     original: Original,
-    { base, comparison, known, baseCenters, arcNames } = prepare(input.draft, original),
+    { base, comparison, known, baseCenters, arcNames, moves } = prepare(input.draft, original),
   ): BuiltPartly | null => {
     if (known.size === 0) return null;
     const sameSelections =
       JSON.stringify(input.features) === JSON.stringify(original.features) &&
       JSON.stringify(input.references) === JSON.stringify(original.references);
+    if (moves && !sameSelections) return buildPartly(input, { ...original, okMoves: [] });
     const draft = rebuiltPast(
       input.draft,
-      input,
+      inputsOf(input),
       sameSelections ? arcNames : new Map([...arcNames.keys()].map((name) => [name, null])),
+      false,
+      moves,
     );
     on.onDrawing();
     const changes =
       changesSince(comparison, draft) ??
-      changesBetween(rebuiltPast(input.draft, original, "sync"), draft);
+      changesBetween(rebuiltPast(input.draft, inputsOf(original), "sync", false, moves), draft);
     // partByPart takes every unchanged mesh straight from the synced file.
     const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made);
     if (drawn === "undrawable") return null;
@@ -460,7 +519,7 @@ export const makeBuilder = (
       rows,
       list,
       references: sketchReferences,
-    } = inputsOf({ features, variables, references });
+    } = inputsOf({ features, variables, references, mayFail });
     /** Says what is really missing when a feature stops for a value that was left out. */
     const explained = (message: string) => {
       const missing = table.find(

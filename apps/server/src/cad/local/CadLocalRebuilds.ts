@@ -135,7 +135,7 @@ type Features = ReadonlyArray<OnshapeFeature>;
 /** Everything the comparison of the unedited part with Onshape's shape depends on. */
 type BaseRequest = Pick<
   BuildRequest,
-  "features" | "variables" | "mayFail" | "sketchText" | "onshape"
+  "features" | "variables" | "mayFail" | "sketchText" | "onshape" | "okMoves"
 >;
 
 type OnshapeShape = Pick<
@@ -453,6 +453,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     statuses: CadMirror.PickInputs["featureStatuses"] | undefined,
   ) => features.map(({ featureId }) => featureId).filter((id) => statuses?.[id] === "ERROR");
 
+  const okMoves = (
+    features: Features,
+    statuses: CadMirror.PickInputs["featureStatuses"] | undefined,
+  ) =>
+    features.flatMap(({ featureId, featureType }) =>
+      featureType === "moveFace" && statuses?.[featureId] === "OK" ? [featureId] : [],
+    );
+
   const connectors = Effect.fnUntraced(function* (
     threadId: ThreadId,
     source: CadPartStudioRef | null,
@@ -483,6 +491,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         features,
         variables: insertedVariables({ variableTables, variableStudios: [], variableChanges: [] }),
         mayFail: allowedFailures(features, featureStatuses),
+        okMoves: okMoves(features, featureStatuses),
         sketchText,
         onshapePath: cadModelPath(path, stateDir, modelId),
         ...(yield* connectors(threadId, source)),
@@ -737,6 +746,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       features,
       variables: insertedVariables({ ...draft, variableChanges: [] }),
       mayFail: allowedFailures(features, manifest?.featureStatuses),
+      okMoves: okMoves(features, manifest?.featureStatuses),
       sketchText: textPath === null ? null : { path: textPath, keys: [...wordless.keys()] },
       // Without features there is nothing that could come out differently.
       onshape: synced !== "other" || features.length === 0 ? { path: onshapePath } : null,
