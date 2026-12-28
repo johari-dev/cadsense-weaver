@@ -52,6 +52,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -118,6 +119,9 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  S16: "A queued or newer preview writes ahead of the clicked Send and holds the only desktop write slot.",
+  S17: "Waiting for Send blocks its own preview, loses the next edit or writes a stale draft after refresh.",
+  S18: "A slow drawing after the receipt keeps a fresh preview waiting for a finished Send.",
   S15: "The pinned tab directory lacks per-tab versions, so the check never reaches dependent studios.",
   S14: "A fast receipt omits checked shared tabs, names unrelated ones, or adds late details to a newer Send.",
   S9: "The desktop serializes a preview feature read on the write queue, so a ready merge still waits.",
@@ -373,6 +377,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     null;
   let beforeSyncReads = () => {};
   let beforeImport = Effect.void;
+  let settling = Effect.void;
   let robotStatus: Stream.Stream<CadAssemblyStatus | null> = Stream.make(null);
   let resumed = 0;
   let resumedShapes = 0;
@@ -490,6 +495,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let sessionReads = 0;
   let immediateSize: number | undefined;
   let listVersions = false;
+  let desktopQueue: Semaphore.Semaphore | undefined;
   const accounts = new Set([accountId]);
   const bridge: OnshapeBridge.OnshapeBridge["Service"] = {
     call: (call) =>
@@ -498,7 +504,9 @@ const startWorld = Effect.fn("startWorld")(function* (
         if (signedIn !== accountId && call.accountId !== signedIn)
           return Effect.fail(new OnshapeSignedOutError());
         const isElsewhere = call.path.includes(places.elsewhere.documentId);
-        const answer = (isElsewhere ? elsewhere : onshape).call(call);
+        const request = (isElsewhere ? elsewhere : onshape).call(call);
+        const answer =
+          desktopQueue && call.route === "apply" ? desktopQueue.withPermit(request) : request;
         if (!listVersions || !isListRead(call)) return answer;
         return answer.pipe(
           Effect.map((reply) => ({
@@ -648,7 +656,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     Layer.provide(
       Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
         syncPart,
-        settled: () => Effect.void,
+        settled: () => settling,
         followMerge: ({ source }) =>
           Effect.sync(() => {
             const isMain = source.microversionId === places[place].onshape.main().microversion;
@@ -1198,6 +1206,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     includeListVersions: () => {
       listVersions = true;
     },
+    serializeDesktopWrites: (queue: Semaphore.Semaphore) => {
+      desktopQueue = queue;
+    },
     keepLaterEdits: () => {
       keepLater = true;
     },
@@ -1540,6 +1551,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     pauseImport: (until: Effect.Effect<void>) => {
       beforeImport = until;
+    },
+    pauseDrawing: (until: Effect.Effect<void>) => {
+      settling = until;
     },
     beforeSync: (act: () => void) => {
       beforeSyncReads = act;
@@ -19196,6 +19210,73 @@ const onBranch =
 
 const rebuildRead = (call: OnshapeCall) =>
   isListRead(call) || isFaces(call) || call.path.endsWith("/parts");
+tableScenario("Size Send: S16 S17 S18 a newer preview waits for the receipt only", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.keepLaterEdits();
+    world.serializeDesktopWrites(yield* Semaphore.make(1));
+    const reading = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const previewWrite = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const drawing = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    world.pauseDrawing(
+      Deferred.succeed(drawing, undefined).pipe(Effect.andThen(Deferred.await(finish))),
+    );
+    // The branch's first table read runs outside the desktop apply queue.
+    onshape.interfere({
+      on: onBranch(world, isTableRead),
+      after: Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+    });
+    onshape.interfere({
+      on: (call) => isTableWrite(call) && JSON.stringify(call).includes("48 mm"),
+      before: Deferred.succeed(previewWrite, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      ),
+    });
+    world.changeVariable("width", "60 mm");
+    yield* world.built(true);
+    yield* world.sendAll;
+    yield* Deferred.await(reading).pipe(Effect.timeout("3 seconds"));
+    world.undoVariable();
+    world.changeVariable("width", "48 mm");
+    yield* world.built();
+    const pending = yield* Effect.forkScoped(world.preview());
+    // Prove the preview reached the document lock while Send was still reading.
+    yield* world
+      .duringPreviewLookup(() => onshape.events.push("Preview: looking up the workspace for 48 mm"))
+      .pipe(Effect.timeout("3 seconds"));
+    yield* Deferred.await(previewWrite).pipe(Effect.timeoutOption("1 second"));
+    yield* Deferred.succeed(resume, undefined);
+    const receipt = yield* world.rested.pipe(
+      Effect.timeoutOption("2 seconds"),
+      Effect.ensuring(Deferred.succeed(release, undefined)),
+    );
+    assert.strictEqual(
+      Option.getOrNull(receipt)?.state._tag,
+      "merged",
+      JSON.stringify(onshape.events),
+    );
+    yield* world.refreshed;
+    yield* Deferred.await(drawing).pipe(Effect.timeout("3 seconds"));
+    // The old request is stale. The preview of the rebased edit may proceed
+    // even though the previous robot is still downloading.
+    const ready = yield* Fiber.join(pending).pipe(
+      Effect.tap(() => Effect.sync(() => assert.lengthOf(onshape.calls.filter(isTableWrite), 1))),
+      Effect.andThen(world.built()),
+      Effect.andThen(Effect.suspend(() => previewed(world))),
+      Effect.timeoutOption("3 seconds"),
+      Effect.ensuring(Deferred.succeed(finish, undefined)),
+    );
+    assert.strictEqual(sizesIn(world)?.[0], "width 60 mm");
+    assert.strictEqual(world.draft().variableChanges[0]?.expression, "48 mm");
+    assert.lengthOf(onshape.calls.filter(isMerge), 1);
+    assert.strictEqual(Option.getOrNull(ready)?._tag, "ready", JSON.stringify(onshape.events));
+    assert.isTrue(yield* Deferred.isDone(previewWrite));
+    assert.lengthOf(onshape.calls.filter(isTableWrite), 2);
+  }),
+);
 for (const late of ["branch rows", "Main rows", "Main tip"] as const)
   tableScenario(`Size Send: S1 S2 confirm ${late} before reporting success`, (world) =>
     Effect.gen(function* () {

@@ -63,6 +63,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -5170,6 +5171,12 @@ const make = Effect.gen(function* () {
   const inBackground = (effect: Effect.Effect<void>) =>
     Effect.forkIn(Effect.interruptible(effect), scope);
 
+  // All chats share the desktop's single apply queue. Keep the click ahead of
+  // speculative work through the handoff from apply to the verified receipt.
+  const sends = yield* FiberSet.make<void, never>();
+  const runSend = (work: Effect.Effect<void>) =>
+    FiberSet.run(sends, Effect.interruptible(work), { startImmediately: false });
+
   /** Saves `next` and starts the work on it, or does neither. */
   const startWork = (job: Job, next: SavedBatch, work: Effect.Effect<void>) =>
     holdDrawing(job.threadId, next).pipe(
@@ -5179,7 +5186,7 @@ const make = Effect.gen(function* () {
           if (next.agreed) takeDrawing(next.agreed.yesId)?.release();
         }),
       ),
-      Effect.tap(() => inBackground(work)),
+      Effect.tap(() => runSend(work)),
       Effect.map(published),
       Effect.uninterruptible,
     );
@@ -6079,6 +6086,8 @@ const make = Effect.gen(function* () {
       return kept;
     }
     if (old) {
+      // A cache hit is local, but replacing an old preview can delete its workspace.
+      if (yield* FiberSet.size(sends)) return "sending" as const;
       if (old.threadId === threadId) replacement = onPreviousBranch(old.saved, part);
       if (
         replacement &&
@@ -6115,6 +6124,7 @@ const make = Effect.gen(function* () {
           sent.batch.state._tag !== "discarded"
         )
           return { sent: sent.batch.batchId };
+        if (yield* FiberSet.size(sends)) return "sending" as const;
         const next = withState(
           {
             ...withEarlierTabs(replacement ?? part, sent),
@@ -6138,7 +6148,7 @@ const make = Effect.gen(function* () {
         return active;
       }),
     );
-    if (!drawing || "sent" in drawing) return drawing;
+    if (!drawing || drawing === "sending" || "sent" in drawing) return drawing;
     const { job } = drawing;
     return yield* Effect.gen(function* () {
       yield* job.set(job.saved);
@@ -6274,11 +6284,16 @@ const make = Effect.gen(function* () {
         }
         // Cancelling a listener must never interrupt a write between Onshape's reply and our
         // record of it. Queued jobs re-read the revision under the lock before doing anything.
-        const running = yield* Effect.forkIn(
+        const attempt = Effect.forkIn(
           previews.withLock(manifest.source.documentId, preview(threadId, part)),
           scope,
-        );
-        const result = yield* Fiber.join(running);
+        ).pipe(Effect.flatMap(Fiber.join));
+        let result = yield* attempt;
+        while (result === "sending") {
+          // Wait outside both locks. A refresh or another edit may replace this revision.
+          yield* FiberSet.awaitEmpty(sends);
+          result = yield* attempt;
+        }
         let answer: BranchPreview | null;
         if (result && "sent" in result) {
           // Send won the race with the local worker. Follow its check outside the
@@ -7315,7 +7330,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-    yield* whileFinishing(
+    const finish = whileFinishing(
       input.threadId,
       "checking",
       verify.pipe(
@@ -7331,6 +7346,10 @@ const make = Effect.gen(function* () {
         Effect.ensuring(clearQueue(input)),
       ),
     );
+    // The merge still owns refresh and cleanup. Only the write and its
+    // readback take priority over previews in the shared desktop queue.
+    yield* inBackground(finish);
+    yield* Deferred.await(verified);
   });
 
   /** Transfer only a proven table write to the user's existing merge path. */
@@ -7413,7 +7432,7 @@ const make = Effect.gen(function* () {
             if (running && late) yield* requirePreview(yield* Fiber.join(running));
             return;
           }
-          yield* inBackground(mergeInBackground(job, input, branchId, null, false));
+          yield* runSend(mergeInBackground(job, input, branchId, null, false));
         }).pipe(Effect.uninterruptible);
         return !!job.saved.sizeBranch;
       }),
