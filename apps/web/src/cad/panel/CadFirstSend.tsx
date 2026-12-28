@@ -2,6 +2,7 @@ import { isAtomCommandOutcomeUnknown } from "@t3tools/client-runtime/state/runti
 import type { CadLocalCopyStatus, CadPlacing, ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "../../components/ui/button";
 import { CadSendButton } from "./CadSendButton";
@@ -16,6 +17,7 @@ import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { OtherAccount } from "./OtherAccount";
 import { SignInButton } from "./SignInButton";
 import { cadPanelSlots } from "./slots";
+import { CAD_NOTE_CLASS } from "./surface";
 import { type SendWay, useCadActions } from "./useCadActions";
 
 /** The new parts on the open robot, which go with the part that is sent. */
@@ -46,6 +48,7 @@ export function CadFirstSend(props: {
   readonly places: PlacesToSend | null;
   /** Absent where nothing of the part can be edited. */
   readonly openEdits?: OpenEdits;
+  readonly statusLine: HTMLDivElement | null;
   readonly className?: string;
 }) {
   const { threadRef, copy, places, syncing, showsMilestone, isHeld, isAsking, onAsk, onClose } =
@@ -210,29 +213,39 @@ export function CadFirstSend(props: {
           />
         </form>
       )}
-      {showsMilestone ? (
-        // Not true while the draft is held. Its place stays, or the button would move away from under it.
-        <p role="status" className={cn("text-muted-foreground", isHeld && "invisible")}>
-          <T>The model shows a milestone. Choose Now to send your draft.</T>
-        </p>
-      ) : null}
-      {props.openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
-      {failed === null ? null : (
-        <p id={errorId} role="alert" className="text-destructive-foreground">
-          {cadFailureText(failed.error, messages)}
-        </p>
-      )}
-      {isUnsure ? (
-        <p role="alert" className="text-warning-foreground">
-          <T>
-            The connection was lost, so Weaver does not know yet whether this was sent. If the
-            sending does not appear here, send it again.
-          </T>
-        </p>
-      ) : null}
+      {props.statusLine &&
+        (failed || isUnsure || props.openEdits?.isStopped || (showsMilestone && !isHeld)) &&
+        createPortal(
+          <div className={cn(CAD_NOTE_CLASS, "flex flex-col gap-1.5")}>
+            {showsMilestone && !isHeld ? (
+              <p role="status" className="text-muted-foreground">
+                <T>The model shows a milestone. Choose Now to send your draft.</T>
+              </p>
+            ) : null}
+            {props.openEdits?.isStopped ? (
+              <OpenEditNote className="text-warning-foreground" />
+            ) : null}
+            {failed === null ? null : (
+              <p id={errorId} role="alert" className="text-destructive-foreground">
+                {cadFailureText(failed.error, messages)}
+              </p>
+            )}
+            {isUnsure ? (
+              <p role="alert" className="text-warning-foreground">
+                <T>
+                  The connection was lost, so Weaver does not know yet whether this was sent. If the
+                  sending does not appear here, send it again.
+                </T>
+              </p>
+            ) : null}
+            <div className="flex flex-wrap items-center justify-center gap-1.5 empty:hidden">
+              <OpenOnshapeButton error={failed?.error} />
+              <OtherAccount actions={actions} error={failed?.error} />
+            </div>
+          </div>,
+          props.statusLine,
+        )}
       <div className="flex flex-wrap items-center gap-1.5">
-        <OpenOnshapeButton error={failed?.error} />
-        <OtherAccount actions={actions} error={failed?.error} />
         {signIn === null || session?._tag !== "signed-in" || failed !== null ? null : (
           <Button size="xs" variant="outline" onClick={signIn}>
             <T>Open Onshape</T>

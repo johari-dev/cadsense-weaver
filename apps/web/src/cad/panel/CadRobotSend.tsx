@@ -463,6 +463,7 @@ export function RobotSend(props: {
       {lastSend}
       {link.isAsking && copy !== null ? (
         <CadFirstSend
+          statusLine={statusLine}
           threadRef={threadRef}
           copy={copy}
           syncing={props.syncing}
