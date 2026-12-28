@@ -62,6 +62,7 @@ export class CadPlacedSends extends Context.Service<
     readonly copiesOn: (input: CadThreadInput) => Effect.Effect<CadPlacedOn | null, CadLocalError>;
     /** As in `CadAssemblies`. */
     readonly studioFor: CadAssemblies.CadAssemblies["Service"]["studioFor"];
+    readonly holdDrawing: CadAssemblies.CadAssemblies["Service"]["holdDrawing"];
     readonly keepSentDrawing: (
       input: Parameters<CadAssemblies.CadAssemblies["Service"]["keepSentDrawing"]>[0],
     ) => Effect.Effect<void>;
@@ -216,6 +217,7 @@ const make = Effect.gen(function* () {
     copiesOn,
     studioFor: assemblies.studioFor,
     expectShape,
+    holdDrawing: assemblies.holdDrawing,
     keepSentDrawing: Effect.fn("CadPlacedSends.keepSentDrawing")(
       (input) => assemblies.keepSentDrawing(input),
       Effect.ignore({ log: true }),

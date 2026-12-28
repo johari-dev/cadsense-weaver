@@ -504,6 +504,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     inOnshape: null as ReadonlyArray<DraftBody> | null,
     syncs: 0,
     /** The shapes that the assembly was told to expect after a merge. */
+    holdDrawing: undefined as CadPlacedSends.CadPlacedSends["Service"]["holdDrawing"] | undefined,
     keepSentDrawing: undefined as
       | CadPlacedSends.CadPlacedSends["Service"]["keepSentDrawing"]
       | undefined,
@@ -675,6 +676,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               bodies: here ?? own,
             });
           }),
+        holdDrawing: (input) => placing.holdDrawing?.(input) ?? null,
         keepSentDrawing: (input) =>
           placing.keepSentDrawing?.(input) ??
           Effect.sync(() => {
@@ -15199,6 +15201,7 @@ for (const delay of [
           Effect.provide(store),
         );
         const assemblies = Context.get(yield* startAssembly, CadAssemblies.CadAssemblies);
+        placing.holdDrawing = assemblies.holdDrawing;
         placing.keepSentDrawing = (input) => assemblies.keepSentDrawing(input).pipe(Effect.orDie);
         const tab = world.draft().manifest!.source;
         yield* assemblies.open({

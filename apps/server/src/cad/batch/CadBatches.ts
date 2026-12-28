@@ -1642,6 +1642,19 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  // Only the click that owns this drawing can hand it to a verified receipt.
+  const heldDrawings = new Map<string, NonNullable<ReturnType<typeof placedSends.holdDrawing>>>();
+  const takeDrawing = (yesId: string) => {
+    const held = heldDrawings.get(yesId);
+    heldDrawings.delete(yesId);
+    return held;
+  };
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      for (const held of heldDrawings.values()) held.release();
+    }),
+  );
+
   /** By `yesId`, what the user has taken back. The work that is running still has it in what it saves. */
   const takenBack = new Set<string>();
   const isTakenBack = ({ agreed }: SavedBatch) =>
@@ -1652,6 +1665,7 @@ const make = Effect.gen(function* () {
     SubscriptionRef.update(ref, (saved) => {
       if (saved?.agreed === undefined) return saved;
       takenBack.add(saved.agreed.yesId);
+      takeDrawing(saved.agreed.yesId)?.release();
       return withoutYes(saved);
     });
 
@@ -1668,40 +1682,79 @@ const make = Effect.gen(function* () {
   const publish = (ref: Ref, { queued: _, ...next }: SavedBatch) =>
     SubscriptionRef.update(ref, (before) => {
       const saved = asAgreed(next);
+      const state = saved.batch.state;
+      if (
+        before?.agreed &&
+        (before.agreed.yesId !== saved.agreed?.yesId ||
+          state._tag === "interrupted" ||
+          state._tag === "merged" ||
+          state._tag === "merged-broken" ||
+          (state._tag === "merged-unverified" && state.unchecked))
+      )
+        takeDrawing(before.agreed.yesId)?.release();
       return before?.queued && acceptsNext(saved) && before.agreed?.yesId === saved.agreed?.yesId
         ? { ...saved, queued: before.queued }
         : saved;
     });
 
-  // A quick Send may finish before the branch mesh. Keep only a still-approved
-  // drawing of this click, before publishing the verified merge.
+  const drawingAt = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    { source, draftRevision, variableChanges, operations }: CadBatch["plan"],
+  ) {
+    const current = Option.getOrNull(yield* Stream.runHead(rebuilds.watch({ threadId })));
+    const local = current?.result;
+    const sizeOnly = !!variableChanges?.length && !operations.length;
+    const localModelId =
+      current?.rebuilding === null &&
+      local?.draftRevision === draftRevision &&
+      !CadLocalRebuilds.isIncompleteDrawing(local) &&
+      !(sizeOnly && local.stop && !local.partly?.level)
+        ? (local.partly?.modelId ?? local.modelId)
+        : null;
+    return {
+      input: { threadId, tab: source, draftRevision, localModelId },
+      advanced: (current?.rebuilding ?? local?.draftRevision ?? -1) > draftRevision,
+    };
+  });
+
+  const holdDrawing = Effect.fnUntraced(function* (threadId: ThreadId, saved: SavedBatch) {
+    const {
+      agreed,
+      batch: { plan, state },
+    } = saved;
+    if (
+      !agreed ||
+      isTakenBack(saved) ||
+      heldDrawings.has(agreed.yesId) ||
+      state._tag === "merging" ||
+      plan.placed ||
+      plan.otherParts?.length
+    )
+      return;
+    const { input } = yield* drawingAt(threadId, plan);
+    if (isTakenBack(saved)) return;
+    const held = placedSends.holdDrawing(input);
+    if (held) heldDrawings.set(agreed.yesId, held);
+  });
+
+  // A checked part mesh can arrive before its assembly positions. Keep the
+  // local drawing until the exact robot has been put together.
   const keepSentDrawing = Effect.fnUntraced(function* (threadId: ThreadId, saved: SavedBatch) {
-    const { source, draftRevision, otherParts, operations, variableChanges } = saved.batch.plan;
+    const { plan, checkedAgainst } = saved.batch;
     if (
       saved.checked &&
       (saved.checked.isUnseen || saved.checked.modelId) &&
-      !saved.batch.plan.placed &&
-      !otherParts?.length &&
+      !plan.placed &&
+      !plan.otherParts?.length &&
       needsFinishing(saved) &&
-      saved.batch.checkedAgainst === source.microversionId
+      checkedAgainst === plan.source.microversionId
     ) {
-      // A checked part mesh can arrive before its assembly positions. The local
-      // drawing is still on screen until the exact robot has been put together.
-      const current = Option.getOrNull(yield* Stream.runHead(rebuilds.watch({ threadId })));
-      const local = current?.result;
-      const sizeOnly = !!variableChanges?.length && !operations.length;
-      const localModelId =
-        current?.rebuilding === null &&
-        local?.draftRevision === draftRevision &&
-        !CadLocalRebuilds.isIncompleteDrawing(local) &&
-        !(sizeOnly && local.stop && !local.partly?.level)
-          ? (local.partly?.modelId ?? local.modelId)
-          : null;
+      const { input, advanced } = yield* drawingAt(threadId, plan);
+      if (isTakenBack(saved)) return;
+      const held = advanced && saved.agreed && takeDrawing(saved.agreed.yesId);
       yield* placedSends.keepSentDrawing({
-        threadId,
-        tab: source,
-        draftRevision,
-        localModelId,
+        ...input,
+        ...(held && { held }),
         preview: saved.checked.microversionId,
         ...(saved.checked.modelId && { checkedModelId: saved.checked.modelId }),
       });
@@ -4805,6 +4858,7 @@ const make = Effect.gen(function* () {
   /** Saves `next` and starts the work on it, or does neither. */
   const startWork = (job: Job, next: SavedBatch, work: Effect.Effect<void>) =>
     job.set(next).pipe(
+      Effect.tap(() => holdDrawing(job.threadId, next)),
       Effect.tap(() => inBackground(work)),
       Effect.map(published),
       Effect.uninterruptible,

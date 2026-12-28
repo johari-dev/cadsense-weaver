@@ -228,12 +228,17 @@ export class CadAssemblies extends Context.Service<
     readonly expectShape: (
       input: CadThreadInput & { readonly tab: CadPartStudioRef; readonly modelId: string },
     ) => Effect.Effect<void, CadLocalError>;
+    /** The drawing approved at the click, before a later edit can replace its file. */
+    readonly holdDrawing: (
+      input: Omit<DraftInput, "baseModelId"> & { readonly localModelId: string | null },
+    ) => HeldDrawing | null;
     /** Keep the matching branch or local drawing for display if a verified Send outlives the app. */
     readonly keepSentDrawing: (
       input: Omit<DraftInput, "baseModelId"> & {
         readonly preview: OnshapeMicroversionId;
         readonly localModelId: string | null;
         readonly checkedModelId?: string;
+        readonly held?: HeldDrawing;
       },
     ) => Effect.Effect<void, CadLocalError>;
     /** A drawing already made for this tab, edit and assembly, while its file is still here. */
@@ -360,6 +365,10 @@ interface DraftInput extends CadThreadInput {
   readonly tab: CadPartStudioRef;
   readonly draftRevision: number;
 }
+
+type HeldDrawing = ReturnType<CadModels.CadShapes["Service"]["holdDraft"]> & {
+  readonly draft: NonNullable<Opened["draft"]>;
+};
 
 interface Opened {
   draft?: {
@@ -818,28 +827,70 @@ const make = Effect.gen(function* () {
     })),
   ];
 
+  const holdDrawing: CadAssemblies["Service"]["holdDrawing"] = ({
+    threadId,
+    tab,
+    draftRevision,
+    localModelId,
+  }) => {
+    const opened = threads.get(threadId);
+    const draft = opened?.draft;
+    if (
+      !draft ||
+      !opened.saved?.robot ||
+      opened.isLoading ||
+      opened.saved.isDrawingBroken ||
+      draft.robot !== opened.saved.robot ||
+      draft.assembly !== opened.saved.assembly ||
+      opened.saved.robot.placed.length ||
+      opened.extra.pieces.length ||
+      !sameJson(draft.tab, tab) ||
+      draft.drawing.draftRevision !== draftRevision ||
+      !draft.drawing.replacements.length ||
+      (!draft.drawing.exact && draft.drawing.partModelId !== localModelId)
+    )
+      return null;
+    return {
+      draft,
+      ...models.holdDraft(threadId, draft.drawing.baseModelId, draft.drawing.modelId),
+    };
+  };
+
   const keepSentDrawing: CadAssemblies["Service"]["keepSentDrawing"] = Effect.fn(
     "CadAssemblies.keepSentDrawing",
-  )(
-    function* ({ threadId, tab, draftRevision, preview, localModelId, checkedModelId }) {
-      const opened = yield* find(threadId);
-      const { saved, draft } = opened;
+  )(function* ({ threadId, tab, draftRevision, preview, localModelId, checkedModelId, held }) {
+    const keep = Effect.gen(function* () {
+      const opened = threads.get(threadId);
+      const saved = opened?.saved;
       if (
+        !opened ||
         !saved?.robot ||
-        !draft ||
         opened.isLoading ||
+        saved.isDrawingBroken ||
+        saved.robot.placed.length ||
+        opened.extra.pieces.length
+      )
+        return;
+      // Only a newer edit can displace the clicked drawing. A replacement of
+      // the same revision must still pass the live approval check.
+      const draft =
+        opened.draft && opened.draft.drawing.draftRevision > draftRevision
+          ? held?.draft
+          : opened.draft;
+      if (
+        !draft ||
         draft.robot !== saved.robot ||
         draft.assembly !== saved.assembly ||
-        saved.robot.placed.length ||
-        opened.extra.pieces.length ||
         !sameJson(draft.tab, tab) ||
         draft.drawing.draftRevision !== draftRevision ||
+        !draft.drawing.replacements.length ||
         (draft.drawing.exact
           ? draft.drawing.preview !== preview ||
             (checkedModelId !== undefined && draft.drawing.partModelId !== checkedModelId)
-          : draft.drawing.partModelId !== localModelId)
+          : draft.drawing.partModelId !== localModelId && draft !== held?.draft)
       )
         return;
+      if (draft !== opened.draft && !(yield* held!.restore)) return;
       // Only the displayed file changes. Neither the studio shapes nor the positions
       // are evidence of Main until the normal assembly read has finished.
       const robot = {
@@ -850,23 +901,19 @@ const make = Effect.gen(function* () {
       };
       yield* save({ ...saved, robot });
       yield* changeSaved(threadId, opened, { robot });
-    },
-    // A placement redraw can hold the lock through a worker run. It cannot
-    // supply a sent picture. Recheck the winning drawing under the lock.
-    (effect, { threadId }) =>
-      Effect.suspend(() => {
-        const opened = threads.get(threadId);
-        if (
-          !opened?.draft ||
-          opened.isLoading ||
-          opened.saved?.isDrawingBroken ||
-          opened.extra.pieces.length ||
-          opened.saved?.robot?.placed.length
-        )
-          return Effect.void;
-        return threadLock.withLock(threadId, effect);
-      }),
-  );
+    }).pipe(Effect.uninterruptible, Effect.ensuring(Effect.sync(() => held?.release())));
+    // A sync can have the first placement redraw queued behind it. Never
+    // delay a receipt for either. Recheck under the lock when it is free.
+    if (Option.isNone(yield* threadLock.tryWithLock(threadId, keep))) {
+      yield* threadLock
+        .withLock(threadId, keep)
+        .pipe(
+          Effect.ignore({ log: true }),
+          Effect.interruptible,
+          Effect.forkIn(scope, { startImmediately: true }),
+        );
+    }
+  });
 
   const readDraftDrawing: CadAssemblies["Service"]["readDraftDrawing"] = Effect.fn(
     "CadAssemblies.readDraftDrawing",
@@ -1968,6 +2015,7 @@ const make = Effect.gen(function* () {
     studioFor,
     drawWith,
     drawDraft,
+    holdDrawing,
     keepSentDrawing,
     readDraftDrawing,
     shapeOf,

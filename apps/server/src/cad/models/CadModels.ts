@@ -285,6 +285,15 @@ export class CadShapes extends Context.Service<
       /** Runs in the same step as the change, which nothing can cut in two. */
       readonly whenSaved: (answer: RobotAnswer) => Effect.Effect<void>;
     }) => Effect.Effect<RobotAnswer, CadLocalError>;
+    /** Keep one draft file through later edits. Restore only on the same base. */
+    readonly holdDraft: (
+      threadId: ThreadId,
+      baseModelId: string,
+      modelId: string,
+    ) => {
+      readonly release: () => void;
+      readonly restore: Effect.Effect<boolean, CadLocalError>;
+    };
     /** The last one put together. Fails with `no-model` when there is none. */
     readonly readAssembly: (
       input: CadThreadInput & { readonly draftModelId?: string },
@@ -1272,6 +1281,24 @@ const make = Effect.gen(function* () {
     Effect.catchIf((error) => error._tag !== "CadRequestError", localFailed),
   );
 
+  const holdDraft: CadShapes["Service"]["holdDraft"] = (threadId, baseModelId, modelId) => {
+    const held = [modelId];
+    building.add(held);
+    return {
+      release: () => void building.delete(held),
+      restore: Effect.gen(function* () {
+        if (!building.has(held) || !(yield* fs.exists(modelPath(modelId)))) return false;
+        let restored = false;
+        yield* update(threadId, (models) => {
+          if (models.assembly?.modelId !== baseModelId) return models;
+          restored = true;
+          return { ...models, assembly: { ...models.assembly, draftModelId: modelId } };
+        });
+        return restored;
+      }).pipe(files.withPermit, Effect.catch(localFailed)),
+    };
+  };
+
   const readAssembly: CadShapes["Service"]["readAssembly"] = Effect.fn("CadShapes.readAssembly")(
     function* ({ threadId, draftModelId }) {
       const recordPath = yield* threadPath(threadId);
@@ -1328,7 +1355,15 @@ const make = Effect.gen(function* () {
   ).pipe(
     Context.add(
       CadShapes,
-      CadShapes.of({ saveShape, keepShape, pinShape, saveAssembly, readAssembly, dropAssembly }),
+      CadShapes.of({
+        saveShape,
+        keepShape,
+        pinShape,
+        saveAssembly,
+        holdDraft,
+        readAssembly,
+        dropAssembly,
+      }),
     ),
   );
 });
