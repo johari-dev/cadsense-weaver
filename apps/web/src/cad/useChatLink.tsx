@@ -86,7 +86,8 @@ export function useChatLink({
     const { current } = pasted;
     pasted.current = null;
     if (current === null || !links.includes(current)) return;
-    void preload({ environmentId: threadRef.environmentId, input: { url: current } });
+    if (appAtomRegistry.get(onshapeStatusAtom)._tag === "signed-in")
+      void preload({ environmentId: threadRef.environmentId, input: { url: current } });
     reconsider(threadRef, current);
     if (chat === "empty" && hasCad === false && canAutoOpenCad()) openLink(threadRef, current);
   });

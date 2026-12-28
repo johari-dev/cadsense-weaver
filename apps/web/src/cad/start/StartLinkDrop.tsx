@@ -29,18 +29,26 @@ export function StartLinkDrop() {
   useEffect(() => {
     if (!environmentId || !account) return;
     checkLast();
-    let away: number | undefined;
-    const leave = () => {
-      away = Date.now();
+    let activeAt = Date.now();
+    const active = () => {
+      activeAt = Date.now();
     };
     const back = () => {
-      if (away !== undefined && Date.now() - away >= 30 * 60_000) checkLast();
-      away = undefined;
+      if (Date.now() - activeAt >= 30 * 60_000) checkLast();
+      active();
     };
-    window.addEventListener("blur", leave);
+    // A lid wake with Weaver in front need not blur the window. Keep the time
+    // of the last input too, so a brief sleep during work stays quiet.
+    const unsubscribe = window.desktopBridge?.onSystemResume?.(back);
+    window.addEventListener("keydown", active);
+    window.addEventListener("pointerdown", active);
+    window.addEventListener("blur", active);
     window.addEventListener("focus", back);
     return () => {
-      window.removeEventListener("blur", leave);
+      unsubscribe?.();
+      window.removeEventListener("keydown", active);
+      window.removeEventListener("pointerdown", active);
+      window.removeEventListener("blur", active);
       window.removeEventListener("focus", back);
     };
   }, [environmentId, account]);

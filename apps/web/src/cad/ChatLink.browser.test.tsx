@@ -436,6 +436,7 @@ it("C4 goes on by itself once somebody has signed in", async () => {
     .element(page.getByRole("heading", { name: "Sign in to Onshape to open it" }))
     .toBeVisible();
   await shot("signed-out");
+  expect(app.cad.preloads.some((call) => call.url === LINK)).toBe(false);
   expect(app.server.opened).toEqual([]);
   const { session } = app.cad.now();
   expect(session).toEqual(signedOut);

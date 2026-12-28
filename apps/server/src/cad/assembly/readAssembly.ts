@@ -419,6 +419,12 @@ const sharedSizes = Effect.fn("sharedSizes")(function* (
   return { studios: found.filter((table) => table !== null), incomplete: found.includes(null) };
 });
 
+/** Shared by early shape reads and the full load, from the same pinned list. */
+export interface AssemblyTabs {
+  readonly versions: TabVersions;
+  readonly surroundings: string | null;
+}
+
 /**
  * An assembly as it is in a workspace now, with its name, and the versions of the tabs it was read with. It is
  * at least as new as `askedAt`.
@@ -427,7 +433,7 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
   input: AssemblyRead,
   startShapes?: (
     pieces: Pick<CadAssembly, "sources" | "pieces" | "ref">,
-    versions: Effect.Effect<TabVersions>,
+    tabs: Effect.Effect<AssemblyTabs>,
   ) => Effect.Effect<void>,
 ): Effect.fn.Return<
   {
@@ -458,18 +464,17 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
           Effect.as({ tabs: [], versions: new Map() }),
         ),
       ),
+      Effect.map((list) => ({
+        ...list,
+        surroundings: surroundingsOf(list, tab.documentId, found.sources),
+      })),
     ),
   );
-  const [{ tabs, versions }, known] = yield* Effect.all(
+  const [{ tabs, versions, surroundings }, known] = yield* Effect.all(
     [
       list,
       readStates(input, microversionId, mates),
-      startShapes
-        ? startShapes(
-            { ...found, ref },
-            Effect.map(list, ({ versions }) => versions),
-          )
-        : Effect.void,
+      startShapes ? startShapes({ ...found, ref }, list) : Effect.void,
     ],
     { concurrency: 3 },
   );
@@ -486,7 +491,7 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
       Effect.orElseSucceed(() => ({ studios: [], incomplete: true })),
     ),
     tabVersions: versions,
-    surroundings: surroundingsOf({ tabs, versions }, tab.documentId, found.sources),
+    surroundings,
     askedAt,
   };
 });

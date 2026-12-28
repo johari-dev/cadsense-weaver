@@ -429,6 +429,46 @@ robotTest(
     }),
 );
 
+robotTest("preload joins a definition still on its way six seconds after the click", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const service = yield* world.start;
+    const url = linkTo(ROBOT);
+    const list = yield* hold(onshape, `/e/${ROBOT}`);
+    const work = yield* Effect.forkChild(service.preload({ url }));
+    yield* list.reached;
+    const check = yield* hold(onshape, "/currentmicroversion");
+    const open = yield* Effect.forkChild(service.open({ threadId, url }));
+    yield* check.reached;
+    yield* check.release;
+    yield* TestClock.adjust("6 seconds");
+    yield* list.release;
+    yield* Fiber.join(open);
+    yield* Fiber.join(work);
+    assert.isTrue((yield* settled(service)).robot?.isWhole);
+    assert.lengthOf(
+      onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+      1,
+    );
+  }),
+);
+
+robotTest("preload remembers the last robot's successful Sync across a restart", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const service = yield* world.start;
+    yield* service.open({ threadId, url: linkTo(ROBOT) });
+    yield* settled(service);
+    onshape.now = id("7");
+    yield* service.sync({ threadId });
+    yield* settled(service);
+    onshape.calls.length = 0;
+    const restarted = yield* world.start;
+    yield* restarted.preload({});
+    assert.lengthOf(onshape.calls, 1);
+  }),
+);
+
 robotTest(
   "preload discards old positions and geometry if the workspace moved before Open",
   (world) =>
@@ -880,6 +920,7 @@ robotTest("R2.16 reads no tab again while nothing it can be made from has change
       const reads = shapeReads().filter(({ path }) => path.includes(ARM)).length;
       return { reads, modelId: robot?.modelId, calls: onshape.calls.length };
     });
+    yield* assemblies.preload({ url: linkTo(ROBOT) });
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     const first = (yield* settled(assemblies)).robot?.modelId;
     // Only the assembly itself is another one now, as after a send that places a part.

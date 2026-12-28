@@ -67,6 +67,7 @@ import {
   previewPositions,
   readAssembly,
   readTabs,
+  type AssemblyTabs,
   type TabVersions,
 } from "./readAssembly.ts";
 
@@ -1162,7 +1163,7 @@ const make = Effect.gen(function* () {
   const warmShapes = (threadId: ThreadId, accountId: OnshapeUserId, request: Opening) =>
     Effect.fnUntraced(function* (
       found: Pick<CadAssembly, "sources" | "pieces" | "ref">,
-      versions: Effect.Effect<TabVersions>,
+      tabs: Effect.Effect<AssemblyTabs>,
     ) {
       const missing = yield* Effect.filter(
         orderOf(found),
@@ -1183,7 +1184,7 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const source = found.sources[index]!;
             if (follows(source, found.ref)) {
-              const version = (yield* versions).get(source.elementId);
+              const version = (yield* tabs).versions.get(source.elementId);
               if (version && (yield* fs.exists(yield* tabFile(source, version)))) return;
             }
             // A second opening may have saved the shape while the list was on its way.
@@ -1199,7 +1200,7 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const ahead = yield* PreloadAssembly.make((accountId, found, versions, canContinue) =>
+  const ahead = yield* PreloadAssembly.make((accountId, found, tabs, canContinue) =>
     Effect.forEach(
       orderOf(found),
       (index) =>
@@ -1209,12 +1210,12 @@ const make = Effect.gen(function* () {
           if (yield* knownShape(null, source)) return;
           // Leave ambiguous siblings to the normal load. Never pay for extra
           // feature reads to speculate about a tab whose own version is unchanged.
-          const version = follows(source, found.ref)
-            ? (yield* versions).get(source.elementId)
-            : undefined;
+          const own = follows(source, found.ref) ? yield* tabs : null;
+          const version = own?.versions.get(source.elementId);
           if (version && (yield* fs.exists(yield* tabFile(source, version)))) return;
           if (!canContinue()) return;
-          const tab = version ? { version, among: null } : null;
+          const among = own?.surroundings ? yield* hashOf(own.surroundings) : null;
+          const tab = version ? { version, among } : null;
           yield* askForShape(null, accountId, source, tab).pipe(Effect.flatten);
         }).pipe(Effect.scoped),
       { concurrency: SOURCES_AT_ONCE, discard: true },
@@ -1360,11 +1361,10 @@ const make = Effect.gen(function* () {
       [
         load(threadId, accountId, next, { tabVersions, among }, reads).pipe(
           Effect.tap(() =>
-            request &&
             opened.saved?.assembly === assembly &&
             opened.saved.robot?.isWhole &&
             opened.saved.robot.revision === saved.revision
-              ? ahead.remember(order, accountId, assembly.ref)
+              ? ahead.remember(order, accountId, assembly.ref, request !== undefined)
               : Effect.void,
           ),
         ),

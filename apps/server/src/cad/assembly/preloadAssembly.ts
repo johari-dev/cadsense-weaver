@@ -21,7 +21,7 @@ import { parseLink } from "../links/CadLinks.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
-import { placeOf, readAssembly, type TabVersions } from "./readAssembly.ts";
+import { placeOf, readAssembly, type AssemblyTabs } from "./readAssembly.ts";
 
 const Last = Schema.fromJsonString(
   Schema.Struct({ accountId: OnshapeUserId, ref: CadAssembly.fields.ref }),
@@ -43,7 +43,7 @@ export const make = Effect.fnUntraced(function* (
   warm: (
     accountId: OnshapeUserId,
     found: Pick<CadAssembly, "sources" | "pieces" | "ref">,
-    versions: Effect.Effect<TabVersions>,
+    tabs: Effect.Effect<AssemblyTabs>,
     canContinue: () => boolean,
   ) => Effect.Effect<void>,
 ) {
@@ -57,14 +57,21 @@ export const make = Effect.fnUntraced(function* (
     Effect.flatMap(decode),
     Effect.orElseSucceed(() => null),
   );
+  let lastOpen = 0;
   let lastOrder = 0;
   let checkedAt = -Infinity;
   let ahead: Ahead | null = null;
 
   // Finishing an older opening last must not make it the next startup's choice.
   const remember = Effect.fnUntraced(
-    function* (order: number, accountId: OnshapeUserId, ref: CadAssembly["ref"]) {
-      if (order < lastOrder) return;
+    function* (order: number, accountId: OnshapeUserId, ref: CadAssembly["ref"], isOpen: boolean) {
+      const same = last?.accountId === accountId && sameJson(placeOf(last), placeOf({ ref }));
+      if (isOpen) {
+        if (order < lastOpen) return;
+        lastOpen = order;
+      } else if (!same) return;
+      // A sync of the old tab may finish during a newer opening of another one.
+      if (same && order < lastOrder) return;
       lastOrder = order;
       if (last?.accountId === accountId && sameJson(last.ref, ref)) return;
       last = { accountId, ref };
@@ -112,9 +119,9 @@ export const make = Effect.fnUntraced(function* (
     if (!canContinue()) return;
     const scope = yield* Effect.scope;
     let shapes: Fiber.Fiber<void> | undefined;
-    const read = yield* readAssembly({ bridge, accountId, tab }, (found, versions) =>
+    const read = yield* readAssembly({ bridge, accountId, tab }, (found, tabs) =>
       Effect.gen(function* () {
-        shapes = yield* Effect.forkIn(warm(accountId, found, versions, canContinue), scope);
+        shapes = yield* Effect.forkIn(warm(accountId, found, tabs, canContinue), scope);
       }),
     );
     yield* Deferred.succeed(job.ready, read);
@@ -184,10 +191,7 @@ export const make = Effect.fnUntraced(function* (
     const [version, read] = yield* Effect.all(
       [PartStudioReads.make(bridge, tab, accountId).microversion, Deferred.await(job.ready)],
       { concurrency: 2 },
-    ).pipe(
-      Effect.timeout("5 seconds"),
-      Effect.orElseSucceed(() => [null, null] as const),
-    );
+    ).pipe(Effect.orElseSucceed(() => [null, null] as const));
     if (ahead !== job) return null;
     if (!read || version !== read.assembly.ref.microversionId) {
       yield* stop;
