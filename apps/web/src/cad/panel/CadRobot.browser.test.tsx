@@ -5894,19 +5894,13 @@ it.each([
     );
     await expect.poll(() => app.asked.focus?.marked).toContain("arm p1");
     expect(app.asked.focus?.marked).toContain("arm");
-    if (level === "probable")
-      await expect.element(page.getByText("Onshape is checking this preview.")).toBeVisible();
-    else
-      await expect
-        .element(page.getByText(/Onshape is checking|Exact shape is coming/))
-        .not.toBeInTheDocument();
+    const waiting = page.getByText(/Onshape is checking|exact shape (is coming|in about)/i);
+    await expect.element(waiting).not.toBeInTheDocument();
     const initiallyMarked = app.asked.focus?.marked;
     await act(() => vi.advanceTimersByTime(2000));
     // The checked studio arrives before the assembly has its new placements.
     await act(() => app.cad.set({ rebuild: { ...rebuild, result, drawing: local } }));
-    if (level === "probable")
-      expect(page.getByText("Onshape is checking this preview.").query()).not.toBeNull();
-    expect(page.getByText(/Exact shape is coming/).query()).toBeNull();
+    expect(waiting.query()).toBeNull();
     const checked = {
       ...rebuild,
       result,
@@ -5924,8 +5918,7 @@ it.each([
         },
       }),
     );
-    if (level === "probable")
-      await expect.element(page.getByText("Onshape is checking this preview.")).toBeVisible();
+    await expect.element(waiting).not.toBeInTheDocument();
     expect(app.asked.focus?.marked).toEqual(initiallyMarked);
     await act(() => app.cad.set({ rebuild: checked }));
     await expect
@@ -7338,7 +7331,7 @@ it.each([
 
   const unsupported = stoppedAtOriginal(305);
   const waiting = { ...unsupported, referencePending: true as const };
-  const checking = page.getByText("Onshape is checking this preview.");
+  const checking = page.getByText(/Onshape is checking|exact shape (is coming|in about)/i);
   const building = { _tag: "building", draftRevision: 305 } as const;
   if (order === "48") {
     // The receipt clears before the first rebuild. The synced part file
@@ -7350,7 +7343,7 @@ it.each([
     await act(() =>
       app.cad.set({ rebuild: { rebuilding: null, result: waiting, preview: building } }),
     );
-    await expect.element(checking).toBeVisible();
+    await expect.element(checking).not.toBeInTheDocument();
   }
   if (order === "withdrawn" || order === "preview failed")
     await act(() =>
@@ -7388,7 +7381,7 @@ it.each([
   await expect.element(button("Measure")).toBeDisabled();
   await expect.element(button("Section")).toBeDisabled();
   if (order === "48") {
-    await expect.element(checking).toBeVisible();
+    await expect.element(checking).not.toBeInTheDocument();
     const unavailable = page.getByText(/The exact shape is unavailable/);
     const { finishing: _finishing, ...finished } = sent;
     await act(() =>
@@ -7408,7 +7401,7 @@ it.each([
     await expect.element(unavailable).not.toBeInTheDocument();
     await act(() => app.cad.set({ syncing: false, shapeModelId: "read again" }));
     await act(() => app.cad.set({ rebuild: { rebuilding: 305, result: null, preview: building } }));
-    await expect.element(checking).toBeVisible();
+    await expect.element(checking).not.toBeInTheDocument();
   }
   const fresh = picture(305, later === next ? 48 : 50);
   if (order === "48") {
@@ -7450,6 +7443,7 @@ it("shows the newest size while the last Send is loading, only on the matching t
   const rebuild = { rebuilding: 304, result: null, afterSend };
   await using app = await openRobot({ assembly: loading, draft, batch, rebuild });
   await expect.poll(() => app.asked.models.at(-1)).toBe("next local");
+  await expect.element(page.getByText(/exact shape is coming/i)).not.toBeInTheDocument();
   await act(() =>
     app.cad.set({ rebuild: { ...rebuild, afterSend: { ...afterSend, draftRevision: 303 } } }),
   );
