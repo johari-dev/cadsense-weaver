@@ -604,11 +604,19 @@ const make = Effect.gen(function* () {
       // Equal versions need no new draft, but the deferred read of the
       // original shape may have failed. Retry it on Sync.
       if (input.seen !== undefined || input.merged) return;
-      const { threadId } = input;
-      const pair = yield* openPair(threadId);
-      if (!pair || pair.manifest.source.microversionId !== pair.robot.ref.microversionId) return;
-      const { source, accountId } = pair.manifest;
-      yield* mirror.resumeShape({ threadId, source, accountId, onlyPending: true });
+      yield* Effect.gen(function* () {
+        const { threadId } = input;
+        const pair = yield* openPair(threadId);
+        if (!pair || pair.manifest.source.microversionId !== pair.robot.ref.microversionId) return;
+        const { source, accountId } = pair.manifest;
+        yield* mirror.resumeShape({ threadId, source, accountId, onlyPending: true });
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not retry the open part's shape after syncing the robot.", {
+            error,
+          }),
+        ),
+      );
     },
   );
   const openPart = Effect.fn("CadPartAndRobot.openPart")(function* (
