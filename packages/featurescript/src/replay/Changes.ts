@@ -524,7 +524,12 @@ function read(
     const isOut = leftOut.has(id);
     const on = new Set<string>();
     const model = rebuild.models[index]!;
-    const keys = new Set([...text.matchAll(/#([A-Za-z_]\w*)/g)].map((match) => match[1]!));
+    // A pattern evaluates the seed functions again in its own context. Read
+    // their inputs even for a copy that failed and left no operations behind.
+    const reapplied =
+      !isOut && valueOf("fullFeaturePattern") === true ? features.map((key) => byId.get(key)) : [];
+    const inputsHere = reapplied.length ? JSON.stringify([text, reapplied]) : text;
+    const keys = new Set([...inputsHere.matchAll(/#([A-Za-z_]\w*)/g)].map((match) => match[1]!));
     const explicit = [...keys].map((key) => [key, keyOf(model.getVariable(key))]);
     if (!isOut && !picks.length && !features.length) {
       return {
@@ -618,6 +623,23 @@ function read(
       }),
     ];
     if (!isOut) {
+      for (const seed of reapplied) {
+        if (
+          !seed ||
+          seed.namespace ||
+          seed.parameters.some((p) => p.parameterId === "defaultScope" && p.value === true)
+        ) {
+          resolved = false;
+          break;
+        }
+        const inputs = picksOf(seed, references, ids, mentions);
+        if (inputs.given.length) resolved = false;
+        for (const pick of inputs.picks) {
+          const found = pick === null ? null : rebuild.find(index, pick);
+          if (!found?.length) resolved = false;
+          else seen.push(seenFrom(found.map((key) => entities.get(key)!)));
+        }
+      }
       const operations = booleansOf(rebuild.models[index + 1]!, id, print, nameOf);
       const scope =
         cut.size && uses && feature.featureType === "extrude"

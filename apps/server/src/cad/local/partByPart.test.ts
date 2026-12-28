@@ -1118,56 +1118,124 @@ it("withholds a feature pattern that repeats a cut on an unmatched solid", () =>
 
 // A reapplied feature evaluates its definition again, after another assignment.
 // Its own result is unchanged and the copy cuts through the thin local part at both depths.
-it("checks the actual tool in a pattern even when its seed stayed the same", () => {
-  const variable = (id: string, expression: string) => ({
-    btType: "BTMFeature-134",
-    featureId: id,
-    featureType: "assignVariable",
-    name: id,
-    suppressed: false,
-    parameters: [
-      choice("mode", "VariableMode", "ASSIGNED"),
-      choice("variableType", "VariableType", "LENGTH"),
-      { btType: "BTMParameterString-149", parameterId: "name", value: "cut" },
-      { btType: "BTMParameterQuantity-147", parameterId: "lengthValue", expression },
-    ],
-  });
-  const list = (thickness: string, depth: string) => [
-    ...disc("A", 60, depth),
-    ...disc("B", 0, thickness, { radius: 30 }),
-    variable("Before", "5 mm"),
-    ...disc("Drill", 0, "#cut", { cuts: "B", radius: 2 }),
-    variable("After", depth),
-    {
+it.each(["extrude", "hole", "miss"])(
+  "checks a reapplied %s after a variable was reassigned",
+  (kind) => {
+    const variable = (id: string, expression: string) => ({
       btType: "BTMFeature-134",
-      featureId: "Row",
-      featureType: "linearPattern",
-      name: "Row",
+      featureId: id,
+      featureType: "assignVariable",
+      name: id,
       suppressed: false,
       parameters: [
-        choice("patternType", "PatternType", "FEATURE"),
-        {
-          btType: "BTMParameterFeatureList-1749",
-          parameterId: "instanceFunction",
-          featureIds: ["DrillSketch", "Drill"],
-        },
-        query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
-        { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "10 mm" },
-        {
-          btType: "BTMParameterQuantity-147",
-          parameterId: "instanceCount",
-          expression: "2",
-          isInteger: true,
-        },
-        flag("oppositeDirection", false),
-        flag("isCentered", false),
-        flag("hasSecondDir", false),
-        flag("fullFeaturePattern", true),
+        choice("mode", "VariableMode", "ASSIGNED"),
+        choice("variableType", "VariableType", "LENGTH"),
+        { btType: "BTMParameterString-149", parameterId: "name", value: "cut" },
+        { btType: "BTMParameterQuantity-147", parameterId: "lengthValue", expression },
       ],
-    },
-  ];
-  const result = resized([opaque, ...list("8 mm", "#depth")], asOnshape(list("20 mm", "10 mm")));
-  expect(["OK", "INFO"]).toContain(result?.features.at(-1)?.status);
-  expect(result?.made).toMatchObject([{ syncedPartId: "JA" }]);
-  expect(result?.level).toBeUndefined();
-});
+    });
+    const drill =
+      kind === "extrude"
+        ? disc("Drill", 0, "#cut", { cuts: "B", radius: 2 })
+        : [
+            {
+              btType: "BTMSketch-151",
+              featureId: "DrillSketch",
+              featureType: "newSketch",
+              name: "Spot",
+              suppressed: false,
+              parameters: [query("sketchPlane", TOP)],
+              constraints: [],
+              entities: [
+                {
+                  btType: "BTMSketchPoint-158",
+                  entityId: "spot",
+                  isConstruction: true,
+                  x: 0,
+                  y: 0,
+                },
+              ],
+            },
+            {
+              btType: "BTMFeature-134",
+              featureId: "Drill",
+              featureType: "hole",
+              name: "Drill",
+              suppressed: false,
+              parameters: [
+                flag("isV2", true),
+                choice("holeVersion", "HoleVersion", "V3"),
+                choice("unitsSystem", "UnitsSystem", "METRIC"),
+                choice("styleV2", "HoleStyle", "SIMPLE"),
+                choice("endStyleV2", "HoleEndStyleV2", "BLIND"),
+                choice("startStyle", "HoleStartStyle", "SKETCH"),
+                choice("tipAngleStyle", "TipAngleStyle", "FLAT"),
+                flag("oppositeDirection", true),
+                {
+                  btType: "BTMParameterQuantity-147",
+                  parameterId: "holeDiameterV3",
+                  expression: "4 mm",
+                },
+                {
+                  btType: "BTMParameterQuantity-147",
+                  parameterId: "holeDepthV3",
+                  expression: "#cut",
+                },
+                query(
+                  "locations",
+                  'qBodyType(qCreatedBy(makeId("DrillSketch"), EntityType.VERTEX), BodyType.POINT)',
+                ),
+                query("scope", bodyOf("B")),
+                {
+                  btType: "BTMParameterLookupTablePath-1419",
+                  parameterId: "isoHoleTableEx",
+                  value: { size: "4", holeType: "Drilled" },
+                },
+                {
+                  btType: "BTMParameterQuantity-147",
+                  parameterId: "tappedDepthV3",
+                  expression: "2 mm",
+                },
+              ],
+            },
+          ];
+    const list = (thickness: string, depth: string) => [
+      ...disc("A", 60, depth),
+      ...disc("B", 0, thickness, { radius: kind === "miss" && thickness === "8 mm" ? 5 : 30 }),
+      variable("Before", "5 mm"),
+      ...drill,
+      variable("After", depth),
+      {
+        btType: "BTMFeature-134",
+        featureId: "Row",
+        featureType: "linearPattern",
+        name: "Row",
+        suppressed: false,
+        parameters: [
+          choice("patternType", "PatternType", "FEATURE"),
+          {
+            btType: "BTMParameterFeatureList-1749",
+            parameterId: "instanceFunction",
+            featureIds: ["DrillSketch", "Drill"],
+          },
+          query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+          { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "10 mm" },
+          {
+            btType: "BTMParameterQuantity-147",
+            parameterId: "instanceCount",
+            expression: "2",
+            isInteger: true,
+          },
+          flag("oppositeDirection", false),
+          flag("isCentered", false),
+          flag("hasSecondDir", false),
+          flag("fullFeaturePattern", true),
+        ],
+      },
+    ];
+    const result = resized([opaque, ...list("8 mm", "#depth")], asOnshape(list("20 mm", "10 mm")));
+    expect(["OK", "INFO"]).toContain(result?.features.at(-1)?.status);
+    expect(result?.made).toMatchObject([{ syncedPartId: "JA" }]);
+    expect(result?.level).toBeUndefined();
+  },
+);
