@@ -677,3 +677,86 @@ describe("what a change made different", () => {
     expect(compared(list(false), list(true)).features).toEqual(["One", "X"]);
   });
 });
+
+// A failed pattern consumes only the directed line, and an untrimmed split an
+// infinite plane. Moving either still matters, as do bounds for a custom feature.
+it("distinguishes extending a pattern axis from moving or reversing it", () => {
+  const pattern = (length: number, x = 0, namespace = "") => [
+    feature("Missing", "importDerived", []),
+    sketch("Axis", line("a", [x, 0], [x, length])),
+    feature(
+      "Pattern",
+      "circularPattern",
+      [
+        choice("patternType", "PatternType", "PART"),
+        written("entities", bodyOf("Missing")),
+        picks("axis", curve("Axis", "a")),
+        amount("angle", "90 deg"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+      ],
+      { namespace },
+    ),
+  ];
+  const changed = (a: FeatureJson[], b: FeatureJson[]) =>
+    compared(a, b).features.includes("Pattern");
+  expect(changed(pattern(10), pattern(20))).toBe(false);
+  expect(changed(pattern(10), pattern(-10))).toBe(true);
+  expect(changed(pattern(10), pattern(10, 1))).toBe(true);
+  expect(
+    changed(
+      pattern(10, 0, "d0123456789abcdef01234567::v1::m2"),
+      pattern(20, 0, "d0123456789abcdef01234567::v1::m2"),
+    ),
+  ).toBe(true);
+});
+
+it("compares a split plane by orientation and offset only for an untrimmed split", () => {
+  const split = (size: number, trimmed = false, offset = 0, reversed = false) => [
+    feature("Missing", "importDerived", []),
+    feature("Base", "cPlane", [
+      choice("cplaneType", "CPlaneType", "OFFSET"),
+      written("entities", 'qCreatedBy(makeId("Top"), EntityType.FACE)'),
+      amount("offset", offset + " mm"),
+      flag("oppositeDirection", false),
+    ]),
+    feature(
+      "Marks",
+      "newSketch",
+      [written("sketchPlane", 'qCreatedBy(makeId("Base"), EntityType.FACE)')],
+      {
+        btType: "BTMSketch-151",
+        entities: [
+          [0, 0],
+          [size, 0],
+          [0, size],
+        ].map(([x, y], i) => ({
+          btType: "BTMSketchPoint-158",
+          entityId: "p" + i,
+          isConstruction: true,
+          x: x! / 1000,
+          y: y! / 1000,
+        })),
+        constraints: [],
+      },
+    ),
+    feature("Plane", "cPlane", [
+      choice("cplaneType", "CPlaneType", "THREE_POINT"),
+      written(
+        "entities",
+        ...(reversed ? [0, 2, 1] : [0, 1, 2]).map(
+          (i) => 'sketchEntityQuery(makeId("Marks"), EntityType.VERTEX, "p' + i + '")',
+        ),
+      ),
+    ]),
+    feature("Split", "splitPart", [
+      choice("splitType", "SplitType", "PART"),
+      written("targets", bodyOf("Missing")),
+      written("tool", 'qCreatedBy(makeId("Plane"), EntityType.FACE)'),
+      flag("useTrimmed", trimmed),
+    ]),
+  ];
+  expect(compared(split(10), split(50)).features).toEqual(["Marks", "Plane"]);
+  expect(compared(split(10), split(10, false, 2)).features).toContain("Split");
+  expect(compared(split(10), split(10, false, 0, true)).features).toContain("Split");
+  expect(compared(split(10, true), split(50, true)).features).toContain("Split");
+});

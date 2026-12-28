@@ -255,6 +255,9 @@ function picksOf(
   mentions?: Set<string>,
 ) {
   const picks: (string | null)[] = [];
+  // Only the top-level standard feature gives these picks their geometric meaning.
+  const unbounded = new Map<number, "axis" | "plane">();
+  const valueOf = (id: string) => feature.parameters.find((p) => p.parameterId === id)?.value;
   /** The ones of `picks` that a cut only cuts. */
   const cut = new Set<number>();
   const isCut = feature.parameters.some(
@@ -268,6 +271,21 @@ function picksOf(
   ) => {
     for (const parameter of parameters) {
       const known = reference?.(parameter.parameterId);
+      if (
+        !feature.namespace &&
+        parameters === feature.parameters &&
+        parameter.queries?.length === 1
+      ) {
+        if (feature.featureType === "circularPattern" && parameter.parameterId === "axis")
+          unbounded.set(picks.length, "axis");
+        if (
+          feature.featureType === "splitPart" &&
+          valueOf("splitType") === "PART" &&
+          valueOf("useTrimmed") !== true &&
+          parameter.parameterId === "tool"
+        )
+          unbounded.set(picks.length, "plane");
+      }
       const isTarget = isCut && !feature.namespace && parameter.parameterId === "booleanScope";
       if (isTarget) for (const at of (parameter.queries ?? []).keys()) cut.add(picks.length + at);
       if (known !== undefined) picks.push(known);
@@ -286,7 +304,7 @@ function picksOf(
     for (const { entityId, parameters } of one.constraints ?? [])
       visit(parameters, (id) => references?.get(referenceKey(one.featureId, entityId, id)));
   }
-  return { picks, given, cut };
+  return { picks, given, cut, unbounded };
 }
 
 /** Queries that find nothing but what the features named in them made. */
@@ -340,6 +358,33 @@ function namedIn(
   return isRead && known.length > 0 ? known : null;
 }
 
+// Rotations use the directed line, not how far a sketch drew it. Likewise a
+// construction plane splits through the entire part, regardless of its display size.
+function unboundedPick(oc: Oc, entity: Entity, use: "axis" | "plane") {
+  if (use === "axis" && entity.type === "EDGE" && entity.sketch) {
+    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape));
+    if (curveKind(curve) !== "Line") return;
+    const { Point, D1 } = curve.EvalD1(curve.FirstParameter());
+    return [
+      "axis",
+      rounded(xyz(Point)),
+      rounded(xyz(D1).map((value) => value / D1.Magnitude())),
+      String(entity.shape.Orientation()),
+    ];
+  }
+  if (use === "plane" && entity.type === "FACE" && entity.construction && !entity.sketch) {
+    const normal = flatNormal(oc, entity.shape);
+    if (!normal) return;
+    const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(entity.shape), true);
+    const origin = xyz(surface.Plane().Location());
+    return [
+      "plane",
+      rounded(normal),
+      rounded([normal.reduce((sum, v, i) => sum + v * origin[i]!, 0)]),
+    ];
+  }
+}
+
 /** What the comparison needs of a feature. */
 interface Read {
   readonly id: string;
@@ -368,7 +413,12 @@ function read(
   const unset = new Map<string, Read>();
   const features = rebuild.features.map(({ featureId: id }, index): Read => {
     const { name: _, ...feature } = byId.get(id)!;
-    const { picks, given: features, cut } = picksOf(byId.get(id)!, references, ids, mentions);
+    const {
+      picks,
+      given: features,
+      cut,
+      unbounded,
+    } = picksOf(byId.get(id)!, references, ids, mentions);
     const text = JSON.stringify([feature, picks]);
     const valueOf = (key: string) =>
       feature.parameters.find((one) => one.parameterId === key)?.value;
@@ -440,9 +490,14 @@ function read(
     const bodies = [...entities.values()].filter(({ type }) => type === "BODY");
     const seen = [
       seenFrom(uses === null || isSilent ? bodies : madeBy(new Set(features))),
-      ...picks.map((pick) => {
+      ...picks.map((pick, at) => {
         if (pick === null) return "";
         const found = rebuild.find(index, pick)?.map((one) => entities.get(one)!);
+        const use = unbounded.get(at);
+        if (use && found?.length === 1) {
+          const input = unboundedPick(rebuild.oc!, found[0]!, use);
+          if (input) return input;
+        }
         // Of one that finds nothing certain, all that the features it names have made.
         return seenFrom(found ?? madeBy(new Set(namedIn(pick, ids))));
       }),
