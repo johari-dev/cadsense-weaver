@@ -3701,6 +3701,49 @@ it.each([380, 760])(
   },
 );
 
+it.each([380, 760])("keeps Send actions anchored as notices change at %i px", async (width) => {
+  await using app = await openPanel(
+    { draft, ...rebuilt(rebuiltHere(3)) },
+    { width, on: threadWithHistory(`send-actions-${width}`, 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const sending = batchOf(
+    { _tag: "applying", appliedOperations: 0 },
+    { agreed: {}, branchWorkspaceId: null },
+  );
+  await act(() => app.cad.set({ batch: sending }));
+  const stop = button("Stop");
+  const next = button("Send to Onshape and merge");
+  const receipt = button("In Onshape");
+  const bounds = (control: typeof stop) => control.element().getBoundingClientRect().toJSON();
+  await expect.element(stop).toBeEnabled();
+  const initial = bounds(stop);
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4, "bolts")) }));
+  await expect.element(next).toBeEnabled();
+  await expect.element(page.getByText("3 features cannot be shown here")).toBeVisible();
+  expect(bounds(stop)).toEqual(initial);
+  const queued = bounds(next);
+  await act(() =>
+    app.cad.set({ batch: { ...sending, state: { _tag: "checking" } }, ...rebuilt(rebuiltHere(4)) }),
+  );
+  expect(bounds(stop)).toEqual(initial);
+  expect(bounds(next)).toEqual(queued);
+  await act(() => app.cad.set({ batch: { ...sending, state: { _tag: "merging" } } }));
+  expect(bounds(next)).toEqual(queued);
+  const sent = batchOf(
+    { _tag: "merged", ...merge },
+    { agreed: {}, finishing: "updating", canQueue: true },
+  );
+  await act(() => app.cad.set({ batch: sent }));
+  await expect.element(receipt).toBeEnabled();
+  expect(bounds(next)).toEqual(queued);
+  const landed = bounds(receipt);
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(rebuiltHere(5, "bolts")) }));
+  await expect.element(page.getByText("3 features cannot be shown here")).toBeVisible();
+  expect(bounds(receipt)).toEqual(landed);
+  expect(bounds(next)).toEqual(queued);
+});
+
 it.each([380, 760])("keeps the part still under bottom notices at %i px", async (width) => {
   await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) }, { width });
   await expect.poll(app.model, SLOW).toBe("local");

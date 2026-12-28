@@ -3434,6 +3434,31 @@ const openVariables = async (
 };
 const span = (expression: string) => ({ elementId: SIZES, name: "span", expression });
 
+it("keeps variable names on one line beside long editable expressions", async () => {
+  const expression = "#distanceFromCenter + #wheelDiameter / 2";
+  const names = ["axisX", "horizontalDistanceFromTheCenterToTheOuterWheel"];
+  const studio = { ...sizes, variables: names.map((name) => row(name, expression)) };
+  await using panel = await openVariables({
+    variableStudios: [studio],
+    variableTables: [{ ...sizesTable, variables: studio.variables }],
+  });
+  const { screen } = panel;
+  for (const name of names) {
+    const label = screen.getByText(`#${name}`, { exact: true });
+    const input = screen.getByLabelText(`#${name} Value`);
+    await expect.element(input).toHaveValue(expression);
+    const box = label.element().getBoundingClientRect();
+    expect(box.height).toBeLessThanOrEqual(
+      parseFloat(getComputedStyle(label.element()).lineHeight),
+    );
+    expect(box.width).toBeGreaterThanOrEqual(80);
+    expect(box.right).toBeLessThan(input.element().getBoundingClientRect().left);
+    await userEvent.hover(label);
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent(`#${name}`);
+    await userEvent.unhover(label);
+  }
+});
+
 it("P1 P2 saves a shared size to its table, and undo and redo follow", async () => {
   await using panel = await openVariables();
   const { screen, server } = panel;
