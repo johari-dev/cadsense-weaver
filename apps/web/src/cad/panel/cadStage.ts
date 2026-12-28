@@ -164,7 +164,15 @@ export function shownBatch(
 export const isOver = (batch: CadBatch | null, draft: CadDraft | null) =>
   batch?.state._tag === "merged" &&
   !isMixedMerge(batch) &&
-  shownBatch(batch, draft, dismissalOf(batch)) === null;
+  (shownBatch(batch, draft, dismissalOf(batch)) === null ||
+    // Only the drawing can still be pending once recovery has cleaned up
+    // and the open draft is based on this very merge.
+    (batch.finishing === "restoring" &&
+      !hasBranches(batch) &&
+      !!draft?.manifest &&
+      draft.revision > batch.plan.draftRevision &&
+      isSamePart(draft.manifest.source, batch.plan.source) &&
+      draft.manifest.source.microversionId === batch.state.microversionId));
 
 /** Edits made now would be left out of what Onshape has, and the next sync would drop them. */
 export function locksDraft(batch: CadBatch, draft: CadDraft | null): boolean {

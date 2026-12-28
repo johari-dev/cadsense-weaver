@@ -586,9 +586,9 @@ export const CadBatch = Schema.Struct({
   /**
    * After a merge, for as long as Weaver goes on by itself: it reads whether main holds what was sent, or brings
    * the local copy, the assembly and the temporary branches up to date. Absent once it has stopped, for whatever
-   * reason. Never saved, so that nothing seems to go on after a restart.
+   * reason. A restart publishes restoring only while it finishes a verified merge.
    */
-  finishing: Schema.optionalKey(Schema.Literals(["checking", "updating"])),
+  finishing: Schema.optionalKey(Schema.Literals(["checking", "updating", "restoring"])),
   /** Only in memory, and only until the first send finishes or needs a decision. */
   queuedRevision: Schema.optionalKey(NonNegativeInt),
   /** The original send still takes another click while reading main back. */

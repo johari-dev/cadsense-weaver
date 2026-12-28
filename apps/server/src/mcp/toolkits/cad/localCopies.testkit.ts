@@ -120,6 +120,7 @@ export const importParts = Effect.fn("importParts")(function* (
             }),
           dropSynced: () => Effect.void,
           keepPreview: () => Effect.die("unused"),
+          syncedCopies: () => Effect.succeed([]),
           adoptSynced: () => Effect.die("unused"),
           noteFaceMakers: () => Effect.die("unused"),
           lookBatch: () => Effect.die("unused"),

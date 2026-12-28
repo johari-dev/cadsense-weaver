@@ -116,6 +116,8 @@ type Document = typeof Document.Type;
 
 const StoredCopy = Schema.Struct({
   ...StoredTab.fields,
+  /** This selected base still has the exact feature list read from Onshape, without recovered ids. */
+  directList: Schema.optionalKey(Schema.Literal(true)),
   /** The selected tab owns the working files. All tabs and their undo order commit together. */
   document: Schema.optionalKey(Document),
   /** Digest of the working file this revision replaces. Its edits are in the draft, so it may be dropped. */
@@ -170,6 +172,7 @@ const decodeWorkingFile = Schema.decodeUnknownResult(
 export interface OpenCopy extends Pick<
   StoredCopy,
   | "manifest"
+  | "directList"
   | "revision"
   | "baseFeatures"
   | "workingFeatures"
@@ -918,6 +921,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       history,
       selecting,
       discardDocument,
+      directList,
       ...about
     }: About & {
       author: CadDraftAuthor;
@@ -927,6 +931,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         | { versions: StoredCopy["history"]; document: Document | undefined };
       selecting?: StoredTab | null;
       discardDocument?: boolean;
+      directList?: boolean;
     },
   ) {
     const paths = pathsOf(threadId);
@@ -975,7 +980,12 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
           ? undefined
           : (previous?.placementSince ??
             (history === "continue" ? undefined : previous?.history.at(-1)?.revision));
+    const unchangedList =
+      previous?.directList &&
+      previous.manifest === next.manifest &&
+      previous.baseFeatures === next.baseFeatures;
     const copy: StoredCopy = {
+      ...((directList || unchangedList) && { directList: true as const }),
       ...(placementSince !== undefined && { placementSince }),
       ...(document && { document }),
       manifest: next.manifest,
@@ -1471,6 +1481,8 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         Effect.map(({ size }) => Number(size)),
         Effect.orElseSucceed(() => null),
       ),
+    /** Never reconcile another chat's working files while looking for a synced base. */
+    stored: (threadId: ThreadId) => read(pathsOf(threadId)),
     open,
     readVersion,
     rebaseHistory,

@@ -6362,6 +6362,52 @@ it("keeps the exact preview quiet after dismissal until Main reaches the canvas"
   await expect.element(bar).not.toBeInTheDocument();
 });
 
+it("asks for sign-in before offering actions on a restored send", async () => {
+  const { assembly, draft, batch } = previewedRobot();
+  const { checkedModelId: _, hasBranchShape: _shape, finishing: _step, ...sent } = batch;
+  await using app = await openRobot({
+    assembly,
+    draft,
+    batch: sent,
+    session: { _tag: "signed-out" },
+  });
+  await expect.element(button("Sign in to Onshape")).toBeVisible();
+  await expect
+    .element(
+      page.getByRole("region", { name: "In Onshape" }).getByRole("button", { name: /Sync$/ }),
+    )
+    .not.toBeInTheDocument();
+  await act(() =>
+    app.cad.set({
+      session: { _tag: "signed-in", accountId: OnshapeUserId.make(id("4")), name: "Test user" },
+    }),
+  );
+  await expect
+    .element(
+      page.getByRole("region", { name: "In Onshape" }).getByRole("button", { name: /Sync$/ }),
+    )
+    .toBeVisible();
+});
+
+it("lets a new edit send while finishing the robot after restart", async () => {
+  const { assembly, draft, batch, loading } = previewedRobot();
+  const { checkedModelId: _, hasBranchShape: _shape, ...result } = batch;
+  const restored = { ...result, finishing: "restoring" as const };
+  await using app = await openRobot({ assembly, draft, batch: restored });
+  await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  await expect.element(send).not.toBeInTheDocument();
+  const edited = partOf("4", 304);
+  const source = { ...edited.manifest.source, microversionId: batch.state.microversionId };
+  await act(() =>
+    app.cad.set({
+      assembly: loading,
+      batch: { ...restored, branchWorkspaceId: null },
+      draft: { ...edited, manifest: { ...edited.manifest, source } },
+    }),
+  );
+  await expect.element(send).toBeEnabled();
+});
+
 it("keeps both loading indicators out of the confirmation during the handoff to main", async () => {
   const { assembly, batch, loading } = previewedRobot();
   const main = partOf("4", 303, []);

@@ -290,9 +290,11 @@ const makeWorld = Effect.gen(function* () {
       return { release };
     }),
     /** Starts the service. A second time is as after a restart. */
-    start: Layer.build(Layer.fresh(CadAssemblies.layer)).pipe(
+    start: Effect.scope.pipe(
+      Effect.flatMap((scope) =>
+        Layer.buildWithScope(Layer.fresh(CadAssemblies.layer), scope).pipe(Effect.provide(context)),
+      ),
       Effect.map(Context.get(CadAssemblies.CadAssemblies)),
-      Effect.provide(context),
     ),
     /** The pieces in the file that the thread's robot is drawn from. */
     drawn: Effect.gen(function* () {
@@ -2579,6 +2581,115 @@ robotTest(
       );
     }),
 );
+
+robotTest("restart adoption keeps a later Main and a different account out of this chat", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const before = yield* settled(assemblies);
+    const base = { ...before.ref, elementId: OnshapeElementId.make(PLATE) };
+    const resume = { accountId, base, microversionId: OnshapeMicroversionId.make(id("7")) };
+    onshape.now = OnshapeMicroversionId.make(id("8"));
+    yield* assemblies.sync({ threadId, resume });
+    assert.deepEqual((yield* settled(assemblies)).ref, before.ref);
+    onshape.now = resume.microversionId;
+    onshape.signedIn = OnshapeUserId.make(id("5"));
+    yield* assemblies.sync({ threadId, resume });
+    assert.deepEqual((yield* settled(assemblies)).ref, before.ref);
+    onshape.signedIn = accountId;
+    yield* assemblies.sync({ threadId, resume });
+    assert.strictEqual((yield* settled(assemblies)).ref.microversionId, resume.microversionId);
+    const count = onshape.calls.length;
+    yield* assemblies.sync({ threadId, resume });
+    assert.lengthOf(onshape.calls, count);
+  }),
+);
+
+for (const reason of ["quit", "different draft", "limited"]) {
+  robotTest(
+    `a restart during a merge refresh keeps only a matching checked picture (${reason})`,
+    (world) =>
+      Effect.gen(function* () {
+        const same = reason !== "different draft";
+        const { onshape } = world;
+        onshape.assemblies[ROBOT] = robot.map((p) =>
+          p.tab === PLATE ? { ...p, partId: "NEW" } : p,
+        );
+        onshape.partIds[PLATE] = "NEW";
+        const { before, drawing, source } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const assemblies = yield* world.start;
+            yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+            const before = yield* settled(assemblies);
+            const base = { ...before.ref, elementId: OnshapeElementId.make(PLATE) };
+            const preview = OnshapeMicroversionId.make(id("6"));
+            onshape.now = preview;
+            onshape.places.set("Arm", UNMOVED.with(11, 0.42));
+            const modelId = (yield* extraOf(world, [], 0.55)).shapes[0]!;
+            const drawing = yield* assemblies.drawDraft({
+              threadId,
+              baseModelId: before.robot!.modelId,
+              tab: base,
+              draftRevision: 4,
+              modelId,
+              partIds: new Map([["NEW", "NEW"]]),
+              exact: true,
+              preview,
+            });
+            assert.isNotNull(drawing);
+            const source = { ...base, microversionId: OnshapeMicroversionId.make(id("7")) };
+            onshape.now = source.microversionId;
+            const checked = {
+              base,
+              microversionId: preview,
+              draftRevision: same ? 4 : 5,
+              modelId,
+              unaffected: [],
+              variableStudios: [],
+            };
+            const neighbour = yield* hold(onshape, `/e/${ARM}/gltf`);
+            yield* assemblies.sync({ threadId, merged: { source, checked } });
+            yield* neighbour.reached;
+            if (reason === "limited") {
+              onshape.fails = () => new OnshapeBlockedError({ reason: "limited" });
+              yield* neighbour.release;
+              const stopped = yield* settled(assemblies);
+              assert.isNotNull(stopped.stoppedBy);
+              assert.strictEqual(stopped.robot?.modelId, drawing!.modelId);
+              assert.isTrue(stopped.robot?.isUnconfirmed);
+              onshape.fails = () => null;
+            }
+            // Closing the service interrupts the read, as on quit.
+            return { before, drawing, source };
+          }),
+        );
+        const calls = onshape.calls.length;
+        const restarted = yield* world.start;
+        const during = yield* settled(restarted);
+        assert.strictEqual(during.ref.microversionId, source.microversionId);
+        const shown = yield* restarted.readModel({ threadId });
+        assert.strictEqual(shown.modelId, same ? drawing!.modelId : before.robot!.modelId);
+        assert.strictEqual(during.robot?.modelId, shown.modelId);
+        if (same) {
+          assert.isTrue(during.robot?.isUnconfirmed);
+          assert.isFalse(during.robot?.isWhole);
+        }
+        assert.strictEqual(onshape.calls.length, calls);
+        yield* restarted.sync({
+          threadId,
+          resume: {
+            base: { ...source, microversionId: before.ref.microversionId },
+            accountId,
+            microversionId: source.microversionId,
+          },
+        });
+        const finished = yield* settled(restarted);
+        assert.isTrue(finished.robot?.isWhole);
+        assert.isUndefined(finished.robot?.isUnconfirmed);
+      }),
+  );
+}
 
 robotTest(
   "a merge without a preview reads positions and the affected neighbour, keeping the checked tab",
