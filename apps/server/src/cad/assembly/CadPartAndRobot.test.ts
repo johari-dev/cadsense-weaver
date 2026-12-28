@@ -24,6 +24,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -39,6 +40,7 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadRequests from "../mirror/CadRequests.ts";
+import { filesDirectory } from "../mirror/LocalCopies.ts";
 import * as CadModels from "../models/CadModels.ts";
 import { syntheticGlb, syntheticTessellation } from "../models/syntheticTessellation.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -312,6 +314,7 @@ const makeWorld = Effect.gen(function* () {
     ),
     draft,
     status,
+    path: Context.get(context, Path.Path),
     fs: Context.get(context, FileSystem.FileSystem),
     config: Context.get(context, ServerConfig.ServerConfig),
     heel: draft.pipe(
@@ -375,6 +378,40 @@ const shortenInOnshape = Effect.fnUntraced(function* ({ onshape, open, openRobot
   onshape.save(PLATE);
   onshape.calls.length = 0;
 });
+
+// Reading the part again is optional. A damaged part cannot fail a successful assembly Sync.
+scenario("robot Sync still succeeds with an unreadable part", (world) =>
+  Effect.gen(function* () {
+    yield* shortenInOnshape(world);
+    const files = filesDirectory(world.path, world.config.stateDir, threadId);
+    yield* world.fs.writeFileString(world.path.join(files, "..", "local-copy.json"), "{");
+    yield* world.together.syncRobot({ threadId });
+    assert.strictEqual(yield* world.robotShows, world.onshape.now);
+  }),
+);
+
+// A failed deferred read leaves a copy already on the robot's version. Sync
+// must restore just that reference without replacing the unsent draft.
+scenario("robot Sync retries a missing reference once on the same base", (world) =>
+  Effect.gen(function* () {
+    yield* world.open(PLATE);
+    yield* world.openRobot;
+    yield* world.edit(95);
+    const before = yield* world.draft;
+    const base = before.manifest!.source;
+    yield* world.models.dropSynced({ threadId, base, partsWithoutShape: null, isSamePart: true });
+    assert.propertyVal(yield* world.models.shapesOf(threadId, base), "referencePending", true);
+    world.askedOf(PLATE);
+    yield* world.syncRobot;
+    yield* world.status;
+    assert.isDefined((yield* world.models.shapesOf(threadId, base)).shapeModelId);
+    assert.deepEqual(yield* world.draft, before);
+    assert.include(world.askedOf(PLATE), "gltf");
+    yield* world.syncRobot;
+    yield* world.status;
+    assert.notInclude(world.askedOf(PLATE), "gltf");
+  }),
+);
 
 // A: a part keeps the sizes from before a robot sync, and nobody is told: neither the user nor an agent.
 scenario("A after a robot sync the open part has the new sizes, without another sync", (world) =>

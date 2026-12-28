@@ -124,6 +124,19 @@ const make = Effect.gen(function* () {
   }
   const adopting = new Map<ThreadId, Adoption>();
 
+  const openPair = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const robot = yield* assemblies.readFrom({ threadId });
+    if (robot === null) return null;
+    const draft = yield* mirror.readDraft({ threadId }).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
+        () => Effect.succeed(null),
+      ),
+    );
+    if (!draft?.manifest || !isOn(robot, draft.manifest.source)) return null;
+    return { robot, draft, manifest: draft.manifest };
+  });
+
   /**
    * Which of the two shows an older state of the open part, null when neither does, from what is on this
    * computer. `isTold` when that has to be said for as long as it stays so.
@@ -138,18 +151,12 @@ const make = Effect.gen(function* () {
     } | null,
     CadLocalError
   > {
-    const robot = yield* assemblies.readFrom({ threadId });
-    if (robot === null) return null;
-    const draft = yield* mirror.readDraft({ threadId }).pipe(
-      Effect.catchIf(
-        (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
-        () => Effect.succeed(null),
-      ),
-    );
-    if (!draft?.manifest) return null;
-    const { source, tabVersion, syncedAt, mainAt = syncedAt } = draft.manifest;
+    const pair = yield* openPair(threadId);
+    if (!pair) return null;
+    const { robot, draft, manifest } = pair;
+    const { source, tabVersion, syncedAt, mainAt = syncedAt } = manifest;
     const { microversionId, ...studio } = source;
-    if (!isOn(robot, studio) || microversionId === robot.ref.microversionId) return null;
+    if (microversionId === robot.ref.microversionId) return null;
     const sent = adopting.get(threadId);
     if (
       sent?.mergedAt === robot.ref.microversionId &&
@@ -589,9 +596,29 @@ const make = Effect.gen(function* () {
     },
   );
   const syncAndCompare = andThenRefresh(assemblies.sync);
-  // A restart is pinned to a receipt. Comparing afterwards could pick up a later Main.
-  const syncRobot: CadPartAndRobot["Service"]["syncRobot"] = (input) =>
-    input.resume ? assemblies.sync(input) : syncAndCompare(input);
+  const syncRobot: CadPartAndRobot["Service"]["syncRobot"] = Effect.fn("CadPartAndRobot.syncRobot")(
+    function* (input) {
+      // A restart is pinned to a receipt. Comparing afterwards could pick up a later Main.
+      if (input.resume) return yield* assemblies.sync(input);
+      yield* syncAndCompare(input);
+      // Equal versions need no new draft, but the deferred read of the
+      // original shape may have failed. Retry it on Sync.
+      if (input.seen !== undefined || input.merged) return;
+      yield* Effect.gen(function* () {
+        const { threadId } = input;
+        const pair = yield* openPair(threadId);
+        if (!pair || pair.manifest.source.microversionId !== pair.robot.ref.microversionId) return;
+        const { source, accountId } = pair.manifest;
+        yield* mirror.resumeShape({ threadId, source, accountId, onlyPending: true });
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not retry the open part's shape after syncing the robot.", {
+            error,
+          }),
+        ),
+      );
+    },
+  );
   const openPart = Effect.fn("CadPartAndRobot.openPart")(function* (
     input: CadImportInput,
     during: OnlyInPlaceOf["during"] = (replace) => replace,

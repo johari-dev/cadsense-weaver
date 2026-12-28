@@ -153,12 +153,13 @@ type BaseRequest = Pick<
 
 type OnshapeShape = Pick<
   Effect.Success<ReturnType<CadModels.CadModels["Service"]["shapesOf"]>>,
-  "onshapePath" | "synced"
+  "onshapePath" | "synced" | "referencePending"
 >;
 
 /** What a draft was made from. What was found for one request says nothing about any other. */
 interface Base {
   readonly request: BaseRequest;
+  readonly referencePending: boolean;
   /** Null while nothing is known. */
   comparison: Comparison | null;
   /** Where the unedited part itself cannot be built any further here. Null while no such place is known. */
@@ -714,6 +715,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         features: built.features,
         stop,
         ...(originalStop !== null && { originalStop }),
+        ...(of._tag === "local" &&
+          draft.variableChanges.length &&
+          base.referencePending &&
+          onshape === null &&
+          originalStop?.reason === "not-supported" &&
+          stop?.reason === "not-supported" &&
+          stop.featureId === originalStop.featureId && { referencePending: true }),
         // Without a feature to blame, nothing that was built can be relied on.
         leftOut: built.stop ? leftOutOf(draft, inShape, built.stop.featureId !== null) : [],
         modelId: isTrusted ? modelId : null,
@@ -798,10 +806,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     shape: OnshapeShape,
   ) {
     const request = yield* baseRequest(threadId, draft, shape);
-    return known !== null && sameJson(known.request, request)
+    const referencePending = !!shape.referencePending;
+    return known?.referencePending === referencePending && sameJson(known.request, request)
       ? known
       : ({
           request,
+          referencePending,
           comparison: null,
           stop: null,
           endedAt: undefined,
