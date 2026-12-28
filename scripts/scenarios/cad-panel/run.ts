@@ -825,6 +825,7 @@ chapter("A new hole", async () => {
     await button("Add hole").click();
     // On Main, while the draft has changes, that goes to this computer's shape first.
     await seesLiveModel(page);
+    await panel().getByText("Click a flat face where the hole goes.", { exact: true }).waitFor();
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
     await page.mouse.click(canvas.x + canvas.width * spot.x, canvas.y + canvas.height * spot.y);
     const form = panel().getByRole("form", { name: "Add hole" });
@@ -2303,6 +2304,7 @@ chapter("A size that parts share", async () => {
   );
   await step("An agent sets the next one, too wide for the other part", async (page) => {
     await waitForResultToClear();
+    const calls = onshape.asked();
     await draftSize("plate_width", "200 mm");
     // It says so only once its check of the draft found nothing, and names who else changes.
     await running.page
@@ -2311,10 +2313,12 @@ chapter("A size that parts share", async () => {
     await seesLocalShape(page);
     const { canvas, left, right } = await bracketOnScreen(page);
     const room = Math.min(left, canvas.width - right);
+    const asked = onshape.asked() - calls;
     await sendDraft();
     await card("Side plate would break in Onshape").waitFor();
     return [
       `Beside the bracket, twice as wide now, ${Math.round(room)} pixels are free`,
+      check("Asked of Onshape before Send", asked, 0),
       check("Neither end is cut off", room > 5, true),
       check("Main's width", shared.width(), 100),
     ];

@@ -1641,7 +1641,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       yield* SubscriptionRef.set(entry.state, EMPTY);
       return true;
     }
-    const waiting: RebuildState = { rebuilding: revision, result: null, original: "incomplete" };
+    // A retained Studio drawing alone says nothing about the new base.
+    // Give its first comparison the usual cold start before asking Onshape.
+    const waiting: RebuildState = {
+      rebuilding: revision,
+      result: null,
+      original: original.assembly || originalStopOf(original.base, null) ? "incomplete" : "unknown",
+    };
     yield* SubscriptionRef.set(entry.state, waiting);
     yield* entry.pictures.submit((current) =>
       Effect.gen(function* () {
