@@ -2982,6 +2982,24 @@ it.each([1, 1.25, 1.5])(
       } finally {
         held.mockRestore();
       }
+      const pickCenter = async () => {
+        opened.picks.select.mockClear();
+        const frame = window.frameElement!.getBoundingClientRect();
+        for (const type of ["mousePressed", "mouseReleased"] as const) {
+          await client.send("Input.dispatchMouseEvent", {
+            type,
+            x: frame.x + 140,
+            y: frame.y + 150,
+            button: "left",
+            clickCount: 1,
+          });
+        }
+        await until(() => expect(opened.picks.select).toHaveBeenCalled());
+        expect.soft(opened.picks.select.mock.lastCall![0]?.partId).toBe("near");
+      };
+      await pickCenter();
+      viewer.select([]);
+      await userEvent.unhover(viewer.canvas);
       expect.soft(waiting.length).toBe(1);
       for (const deliver of waiting) deliver();
       await until(() => expect(frames.at(-1)).toBeCloseTo(280));
@@ -2991,18 +3009,7 @@ it.each([1, 1.25, 1.5])(
       expect(viewer.camera()).toEqual(FRONT_CAMERA);
       await check("final");
       expect(viewer.canvas.width).toBe(280 * scale);
-      const frame = window.frameElement!.getBoundingClientRect();
-      for (const type of ["mousePressed", "mouseReleased"] as const) {
-        await client.send("Input.dispatchMouseEvent", {
-          type,
-          x: frame.x + 140,
-          y: frame.y + 150,
-          button: "left",
-          clickCount: 1,
-        });
-      }
-      await until(() => expect(opened.picks.select).toHaveBeenCalled());
-      expect(opened.picks.select.mock.lastCall![0]?.partId).toBe("near");
+      await pickCenter();
     } finally {
       await client.send("Emulation.clearDeviceMetricsOverride");
     }
@@ -3022,6 +3029,64 @@ const isWithin = (viewer: CadViewer, width: number, parts: ReadonlyArray<TestPar
     const { x } = viewer.project(at)!;
     return x > 0 && x < width;
   });
+
+it("fits the last assembly draft against the last drawn robot when requests overlap", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  viewer.suspend();
+  viewer.show("large", "assembly-draft").catch(() => {});
+  const shown = viewer.show("huge", "assembly-draft");
+  viewer.resume();
+  await shown;
+  expect(isInPicture(viewer, pair(0.2))).toBe(true);
+});
+
+// Let the worker receive the size but prevent the corresponding frame until resume.
+async function resizeWhileSuspended({ viewer, host }: ReturnType<typeof open>, width: number) {
+  viewer.suspend();
+  using post = vi.spyOn(Worker.prototype, "postMessage");
+  host.style.width = `${width}px`;
+  await until(() =>
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "resize", width: width * devicePixelRatio }),
+      [],
+    ),
+  );
+}
+
+it("fits a larger revision when the panel widens before its next frame", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  await narrow(opened, 80);
+  await resizeWhileSuspended(opened, 400);
+  const shown = viewer.show("large", "in-view");
+  viewer.resume();
+  await shown;
+  expect(isInPicture(viewer, pair(0.05))).toBe(true);
+});
+
+it("keeps a cropped comparison when resizing an already narrow panel", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  await narrow(opened, 80);
+  const before = viewer.camera();
+  await viewer.show("huge", "current");
+  await narrow(opened, 81);
+  expect(viewer.camera()).toEqual(before);
+});
+
+it("defers a resize still until the dispatched size has been drawn", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  await resizeWhileSuspended(opened, 280);
+  viewer.followSize();
+  expect(await viewer.capture()).toBeNull();
+  const settled = vi.fn<() => void>();
+  viewer.onCameraSettled(settled);
+  viewer.resume();
+  await until(() => expect(settled).toHaveBeenCalledTimes(1));
+  expect((await viewer.capture())?.image.width).toBe(280 * devicePixelRatio);
+});
 
 it("W1 W3 W4 fits an untouched view on the first narrower frame and restores it on widening", async () => {
   using opened = await openCubes(pair(0.025));

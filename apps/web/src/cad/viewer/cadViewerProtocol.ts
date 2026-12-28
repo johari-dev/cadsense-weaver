@@ -64,7 +64,7 @@ export type CadViewerCall = {
   };
 }[keyof CadViewerCalls];
 
-/** Pointer positions and movements are in CSS pixels from the canvas's top left corner. */
+/** Pointer positions are in CSS pixels from the canvas center, positive down and right. */
 export type CadViewerMessage =
   | CadViewerCall
   | { type: "start"; canvas: OffscreenCanvas }

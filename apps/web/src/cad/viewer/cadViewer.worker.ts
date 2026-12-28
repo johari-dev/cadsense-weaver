@@ -351,7 +351,7 @@ function abandonShow(cause: unknown) {
 function pick([x, y]: readonly [number, number]): CadHit | null {
   if (!shown || !hasSize()) return null;
   const [width, height] = [size.width / size.ratio, size.height / size.ratio];
-  const ray = cameraRay(shown.camera, (x / width) * 2 - 1, 1 - (y / height) * 2, aspect());
+  const ray = cameraRay(shown.camera, (x / width) * 2, (-y / height) * 2, aspect());
   return pickModel(shown.model.geometry, ray, {
     mode: pickMode,
     explode: shown.explode,
@@ -379,7 +379,9 @@ function fitted(
   );
 }
 
-const cornersOf = ({ model, explode }: Shown) => [...partCorners(model.geometry, explode)];
+const cornersOf = ({ model, explode }: Pick<Shown, "model" | "explode">) => [
+  ...partCorners(model.geometry, explode),
+];
 
 const isInView = (
   corners: ReadonlyArray<Vec3>,
@@ -402,7 +404,7 @@ function resize(message: Extract<CadViewerMessage, { type: "resize" }>) {
   if (camera.manual) return;
   const original = shown.original ?? camera;
   const corners = cornersOf(shown);
-  if (!shown.original && !isInView(corners, camera, onCanvas.size)) return;
+  if (!isInView(corners, goal ?? onCanvas.camera, onCanvas.size)) return;
   const fit = fitted(shown.model, original, shown.explode, message.margin, corners);
   const narrow = fit.distance > original.distance || !isInView(corners, original);
   const next = narrow ? fit : original;
@@ -587,8 +589,14 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
   // a later animation. A comparison ("current") does not replace the last working version.
   if (kept && asked !== "current" && !dragging && !nextView) {
     const from = goal ?? kept.camera;
-    const previous = asked === "assembly-draft" ? cornersOf(kept) : grewFrom;
-    if (!from.manual && previous && isInView(previous, from, onCanvas?.size ?? size)) {
+    // Judge the camera and geometry of the same finished frame. Either may already
+    // have changed for a pending resize or a draft that never made it to the canvas.
+    const previous = asked === "assembly-draft" ? cornersOf(onCanvas ?? kept) : grewFrom;
+    if (
+      !from.manual &&
+      previous &&
+      isInView(previous, goal ?? onCanvas?.camera ?? from, onCanvas?.size ?? size)
+    ) {
       fitFrom = { camera: from, margin };
     }
   }
@@ -918,9 +926,9 @@ function receive(message: CadViewerMessage) {
       const half = TAN_HALF_FOV * from.distance;
       const [width, height] = [size.width / size.ratio, size.height / size.ratio];
       const anchor = add(
-        add(from.target, right, ((x / width) * 2 - 1) * half * aspect()),
+        add(from.target, right, (x / width) * 2 * half * aspect()),
         up,
-        (1 - (y / height) * 2) * half,
+        (-y / height) * 2 * half,
       );
       return moveTo(zoom(from, distance / from.distance, anchor), EASE.wheel);
     }

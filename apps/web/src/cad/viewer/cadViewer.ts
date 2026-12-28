@@ -106,7 +106,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
         drawn = data;
         model = data.model ?? model;
         viewChange.emit();
-        if (captureAfterResize && !resizePending) {
+        if (captureAfterResize && sizeIsDrawn()) {
           captureAfterResize = false;
           settled.emit();
         }
@@ -142,6 +142,15 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     /** The last report, in device pixels. Null while the first is on its way. */
     told: { readonly width: number; readonly height: number; readonly ratio: number } | null;
   } | null = null;
+  const sizeIsDrawn = () => {
+    const size = sizes?.told;
+    return (
+      !resizePending &&
+      size &&
+      drawn?.width === size.width / size.ratio &&
+      drawn.height === size.height / size.ratio
+    );
+  };
   const flushSize = () => {
     if (!resizePending || !sizes?.told) return;
     resizePending = false;
@@ -200,15 +209,23 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
   };
   watchSize();
 
+  // The panel and the last complete picture share a center even when their edges differ.
+  const pointer = (event: MouseEvent) => {
+    const rect = canvas.getBoundingClientRect();
+    return [
+      event.clientX - rect.left - rect.width / 2,
+      event.clientY - rect.top - rect.height / 2,
+    ] as const;
+  };
   const tellMoved = () => canvas.dispatchEvent(new Event(CAMERA_MOVED_BY_USER, { bubbles: true }));
   let press: { id: number; x: number; y: number; dragging: boolean } | null = null;
   const release = (event: PointerEvent) => {
     if (event.pointerId !== press?.id) return;
     if (press.dragging) {
       send({ type: "dragEnd" });
-      send({ type: "hover", at: [event.offsetX, event.offsetY] });
+      send({ type: "hover", at: pointer(event) });
     } else if (event.type === "pointerup" && event.button === 0)
-      send({ type: "click", at: [event.offsetX, event.offsetY] });
+      send({ type: "click", at: pointer(event) });
     press = null;
   };
   // Chromium redirects touches near buttons to them unless the canvas itself is a click
@@ -224,7 +241,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     if (event.button === 1) event.preventDefault();
   });
   canvas.addEventListener("pointermove", (event) => {
-    if (!press) return send({ type: "hover", at: [event.offsetX, event.offsetY] });
+    if (!press) return send({ type: "hover", at: pointer(event) });
     if (event.pointerId !== press.id) return;
     // Released where the canvas could not see it, such as while it moved to another parent.
     if (event.buttons === 0) return release(event);
@@ -246,7 +263,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       // Sideways, on a trackpad.
       if (event.deltaY === 0) return;
       const delta = event.deltaY * WHEEL_UNITS[event.deltaMode]!;
-      send({ type: "wheel", at: [event.offsetX, event.offsetY], delta });
+      send({ type: "wheel", at: pointer(event), delta });
       tellMoved();
     },
     { passive: false },
@@ -297,7 +314,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     followSize: () => {
       // A slow draw can outlast the store's settle timer even in the middle of a drag.
       // Retry capture on the new picture instead of queuing a draw at an obsolete size.
-      captureAfterResize = resizePending;
+      captureAfterResize = !sizeIsDrawn();
     },
     lookAcross: (normal) => send({ type: "lookAcross", normal, animate: animates() }),
     setPickMode: (mode) => send({ type: "pickMode", mode }),
