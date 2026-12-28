@@ -112,16 +112,23 @@ it("keeps a valid cut through a curved channel when joining the rim edges would 
         },
       ])
       .features.at(-1)!;
+  const straight = pick(
+    "qParallelEdges(qOwnedByBody(qOwnerBody(wall), EntityType.EDGE), vector(0,0,1))",
+  );
+  expect(
+    straight.console.map((s) => s.trim()),
+    straight.fault?.message,
+  ).toEqual(["4"]);
   const wallPick = pick("wall");
   expect(
     wallPick.console.map((s) => s.trim()),
     wallPick.fault?.message ?? wallPick.statusEnum ?? "",
   ).toEqual(["1"]);
   expect(pick("qAdjacent(wall, AdjacencyType.EDGE, EntityType.EDGE)").fault?.message).toMatch(
-    /spline rim/i,
+    /curved rim/i,
   );
   expect(pick("qAdjacent(wall, AdjacencyType.VERTEX, EntityType.VERTEX)").fault?.message).toMatch(
-    /spline rim/i,
+    /curved rim/i,
   );
 });
 
