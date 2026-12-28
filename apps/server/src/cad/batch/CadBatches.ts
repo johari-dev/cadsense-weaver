@@ -3429,6 +3429,17 @@ const make = Effect.gen(function* () {
     // wait for it: that can take as long as all the rest. With a part gone, there is something to see.
     // Only the final document check can publish readiness, after comparing every edited tab.
     yield* waitForBase(job.threadId, saved.batch.batchId);
+    // A second Send can replace the first one's restart record while its
+    // mesh is still downloading. Recover that base before deciding to skip comparison.
+    const { operations, variableChanges = [], partLooks = [], source } = saved.batch.plan;
+    if (operations.length + variableChanges.length > 0) {
+      const reading = yield* mirror.resumeShape({
+        threadId: job.threadId,
+        source,
+        accountId: saved.accountId,
+      });
+      if (reading) yield* Fiber.await(reading);
+    }
     const incomparable = saved.siblings?.length || picture ? null : yield* whyIncomparable(job);
     const { batch } = saved;
     const { checkedAgainst } = batch;
@@ -3505,7 +3516,6 @@ const make = Effect.gen(function* () {
             )
           : saveShape(job, branchId, microversionId, now.features, parts, sibling && !!picture),
       ));
-    const { operations, variableChanges = [], partLooks = [] } = saved.batch.plan;
     const isForPlacesOnly =
       operations.length + variableChanges.length + partLooks.length === 0 &&
       saved.places?.parts.every(({ part }) => part._tag === "known") === true;

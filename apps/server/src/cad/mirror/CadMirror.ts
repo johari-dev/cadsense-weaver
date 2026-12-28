@@ -634,10 +634,10 @@ const make = Effect.gen(function* () {
 
   const resumeShape: CadMirror["Service"]["resumeShape"] = Effect.fn("CadMirror.resumeShape")(
     function* ({ threadId, source, accountId }) {
+      if ((yield* models.shapesOf(threadId, source)).synced === "same") return null;
       const copy = yield* open(threadId);
       if (copy?.manifest?.accountId !== accountId || !sameJson(copy.manifest.source, source))
         return null;
-      if ((yield* models.shapesOf(threadId, source)).synced === "same") return null;
       const current = readingShape.get(threadId);
       if (current && !current.pollUnsafe()) return current;
       const reads = PartStudioReads.make(bridge, source, accountId);
