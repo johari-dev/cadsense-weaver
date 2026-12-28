@@ -714,6 +714,10 @@ function haveHoles(env: QueryEnv, faces: readonly Entity[]): boolean {
   });
 }
 
+// A saved outline asks for many curves in the same sketch. Group them
+// once in creation order, but still resolve the operation in each pattern.
+const sketchNames = new WeakMap<GeometryState["entities"], Map<string | null, Entity[]>>();
+
 function matches(env: QueryEnv, map: FsMap): Entity[] {
   const type = text(map.getField("queryType"));
   const all = (filter: (entity: Entity) => boolean) => ordered(env.state, filter);
@@ -990,10 +994,17 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       // a sketch's wire body is created by the sketch id itself, its wire operation still names it.
       const operation = joined(locatedId("operationId"));
       const entityId = text(map.getField("sketchEntityId"));
-      return all((entity) => {
-        if (entity.sketch?.entityId !== entityId) return false;
+      let names = sketchNames.get(env.state.entities);
+      if (!names) {
+        names = Map.groupBy(
+          ordered(env.state, (entity) => entity.sketch !== null),
+          (entity) => entity.sketch!.entityId,
+        );
+        sketchNames.set(env.state.entities, names);
+      }
+      return (names.get(entityId) ?? []).filter((entity) => {
         if (entityType !== null && entity.type !== entityType) return false;
-        const sketchId = joined(entity.sketch.sketchId);
+        const sketchId = joined(entity.sketch!.sketchId);
         return (
           sketchId === operation ||
           continues(joined(entity.createdBy), operation) ||

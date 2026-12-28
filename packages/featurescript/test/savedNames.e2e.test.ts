@@ -89,6 +89,36 @@ const near = (...sizes: number[]) =>
   sizes.toSorted((a, b) => a - b).map((v) => expect.closeTo(v, 6));
 
 describe("parts named by their edges", () => {
+  // An absent pick can become valid, another sketch can reuse the same curve
+  // names, and editing the first sketch can remove just one of two bodies.
+  it("resolves repeated picks in the history and sketch they were asked in", () => {
+    const studio = runtime.partStudio();
+    const part = (both: boolean) =>
+      studio.rebuild({
+        features: [
+          sketch("Other", ...stair("a", 100, 3)),
+          sketch("Stairs", ...stair("a", 0, 3), ...(both ? stair("b", 40, 3) : [])),
+          extrude("Up", "Stairs", "1 mm"),
+        ],
+      });
+    const a = packed(bodyOf("a0", "a1", "a2", "a5", "a6", "a7"));
+    const b = packed(bodyOf("b0", "b1", "b2", "b5", "b6", "b7"));
+    const two = part(true);
+    expect(two.complete).toBe(true);
+    expect(two.find(2, a)).toBeNull();
+    const first = two.find(3, a);
+    const second = two.find(3, b);
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(first).not.toEqual(second);
+    const one = part(false);
+    expect(one.complete).toBe(true);
+    expect(one.find(3, a)).toHaveLength(1);
+    expect(one.find(3, b)).toBeNull();
+    expect(two.find(3, b)).toEqual(second);
+    expect(two.find(3, a)).toEqual(first);
+  });
+
   it("finds a part of many edges by its first three and its last three", () => {
     const [cutA, cutB, cutC] = [
       near(SHORT, LONG, LONG - HOLE_A),

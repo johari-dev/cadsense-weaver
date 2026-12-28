@@ -101,10 +101,11 @@ export const stateBefore = (
 
 /** The geometry operation `id` left behind, or undefined if it hadn't run by `state`. */
 export function stateAfter(state: GeometryState, id: readonly string[]): GeometryState | undefined {
+  const key = keyOf(id);
   let after: GeometryState | undefined;
   for (
     let step = lineages.get(state);
-    step && hasRun(step.state, id);
+    step && operationsAt.get(step.state)?.has(key);
     step = step.previous ?? undefined
   )
     after = step.state;
