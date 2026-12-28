@@ -5897,6 +5897,11 @@ it.each([
         .not.toBeInTheDocument();
     const initiallyMarked = app.asked.focus?.marked;
     await act(() => vi.advanceTimersByTime(2000));
+    // The checked studio arrives before the assembly has its new placements.
+    await act(() => app.cad.set({ rebuild: { ...rebuild, result, drawing: local } }));
+    if (level === "probable")
+      expect(page.getByText("Onshape is checking this preview.").query()).not.toBeNull();
+    expect(page.getByText(/Exact shape is coming/).query()).toBeNull();
     const checked = {
       ...rebuild,
       result,

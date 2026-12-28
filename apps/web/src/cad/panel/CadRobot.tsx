@@ -387,7 +387,7 @@ export function CadRobot(props: {
     if (comparison?.same === null && revised?.level === "probable")
       return { ...pending, note: "checking" as const };
     if (current?.exact || complete || onMain) return null;
-    if (provisional && pending.preview?._tag === "building")
+    if (provisional && (pending.preview?._tag === "building" || pending.preview?._tag === "ready"))
       return { ...pending, note: "checking" as const };
     return pending;
   };
