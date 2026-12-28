@@ -5883,6 +5883,28 @@ const previewedRobot = () => {
   return { assembly, draft, batch, rebuild, loading };
 };
 
+// A failed preview can leave an ordinary edit without a drawing indefinitely.
+// The confirmed assembly on the draft's own base must still be measurable.
+it("keeps the synced robot measurable when an unsent size preview fails", async () => {
+  const { assembly, draft } = previewedRobot();
+  const variableChanges = [
+    { elementId: OnshapeElementId.make(id("8")), name: "height", expression: "42 mm" },
+  ];
+  await using app = await openRobot({
+    assembly,
+    draft: { ...draft, operations: [], variableChanges },
+    rebuild: {
+      rebuilding: null,
+      result: rebuiltHere(draft.revision),
+      preview: { _tag: "failed", draftRevision: draft.revision, problems: [] },
+    },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  await expect.element(button("Measure")).toBeVisible();
+  expect.soft(button("Measure").element()).toBeEnabled();
+  expect.soft(button("Section").element()).toBeEnabled();
+});
+
 // Keep the old robot for Undo if available. If the refreshed file already
 // replaced it, don't relabel or measure the sent size as the restored draft,
 // even through rebase and a second Send. The replacement must unlock the tools.

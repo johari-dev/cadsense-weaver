@@ -585,11 +585,19 @@ export function CadRobot(props: {
     changed &&
     !onMain &&
     (!keeping || copy.draftRevision > (batch?.plan.draftRevision ?? keeping.draftRevision));
-  // A second Send can replace the receipt before the new size draws. Only
-  // trust the original base for Undo or a drawing of the current size edit.
+  // An unsent size may never draw. Its confirmed base is still measurable.
+  // A Send can replace the receipt before the restored size draws, so keep
+  // the previous file provisional through both the refresh and that click.
+  const syncedBase =
+    sameBase &&
+    !heldId &&
+    !batch?.finishing &&
+    batch?.queuedRevision === undefined &&
+    batch?.plan.draftRevision !== copy.draftRevision;
   const sizeFallback = props.restored
     ? !sameBase
     : !!pendingEdit &&
+      !syncedBase &&
       !current &&
       (props.draft?.revision !== copy.draftRevision || !!props.draft.variableChanges.length);
   const restored = sizeFallback ? null : props.restored;
