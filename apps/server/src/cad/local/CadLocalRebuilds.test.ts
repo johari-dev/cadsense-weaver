@@ -2367,6 +2367,7 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
           ),
           Stream.runHead,
           Effect.map(Option.getOrThrow),
+          Effect.withTracer(tracer),
           Effect.timeout("12 seconds"),
         );
         if (mode !== "independent") {
