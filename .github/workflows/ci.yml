@@ -464,6 +464,21 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
+      - name: Check that every web test file runs exactly once
+        if: strategy.job-index == 0
+        working-directory: apps/web
+        shell: bash
+        run: |
+          list_web_tests() {
+            vp test list --filesOnly --project unit --project browser --json "$@" | jq -r '.[].file'
+          }
+          list_web_tests | sort -u > "$RUNNER_TEMP/web-all"
+          test -s "$RUNNER_TEMP/web-all"
+          for shard in $(seq 1 ${{ strategy.job-total }}); do
+            list_web_tests --shard "$shard/${{ strategy.job-total }}"
+          done > "$RUNNER_TEMP/web-shards"
+          sort "$RUNNER_TEMP/web-shards" | diff -u "$RUNNER_TEMP/web-all" -
+
       - name: Test
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
