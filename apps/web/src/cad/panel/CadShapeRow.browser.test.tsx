@@ -3758,6 +3758,19 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   const queued = bounds(next);
   expect(dismiss.y + dismiss.height).toBeLessThan(queued.y);
   await shot("newer");
+  // Reject the next Send while the warning about the current drawing is still open.
+  app.cad.refuse(new CadRequestError({ reason: "storage-failed" }));
+  await next.click();
+  const failure = page.getByRole("alert").filter({ hasText: "Could not send." });
+  await expect.element(failure).toBeVisible();
+  await expect.element(next).toBeEnabled();
+  await shot("refused");
+  const error = bounds(failure);
+  expect(error.y + error.height).toBeLessThan(dismiss.y);
+  expect(bounds(close)).toEqual(dismiss);
+  expect(bounds(stop)).toEqual(initial);
+  expect(bounds(next)).toEqual(queued);
+  app.cad.refuse(null);
   await act(() =>
     app.cad.set({ batch: { ...sending, state: { _tag: "checking" } }, ...rebuilt(rebuiltHere(4)) }),
   );

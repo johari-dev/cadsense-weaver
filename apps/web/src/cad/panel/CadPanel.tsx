@@ -1458,7 +1458,7 @@ function OpenedPartStudio(props: {
         onDiscard={discardWith(actions, props.link)}
         leavesCopies={props.leavesCopies}
         unreadableEdits={unreadableEdits}
-        notices={notices}
+        notices={floatingSend ? null : notices}
         rebuiltModel={rebuiltModel}
         isOnOtherRobot={
           batch.plan.placed !== undefined &&
@@ -1648,7 +1648,8 @@ function OpenedPartStudio(props: {
           </div>
         )}
         {card === null || isOther || floatingSend ? lost : null}
-        {batch === null && hasNotices ? (
+        {/* A failed queue request must not push the drawing warning or its Close button offscreen. */}
+        {(batch === null || floatingSend) && hasNotices ? (
           <div
             className={cn(
               CAD_SURFACE_CLASS,
