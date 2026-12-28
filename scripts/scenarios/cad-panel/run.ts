@@ -380,6 +380,14 @@ const watchPictures = async (page: Page) => {
       return cadSeen.times;
     });
 };
+const LOCAL_SHAPE = "Local only. Not checked by Onshape";
+const BRANCH_SHAPE = "Onshape · Temporary branch";
+/** The selected tile can change while the old canvas stays live. The label follows the drawing,
+ * and Views is enabled once the viewer has the requested model. */
+const waitForDrawing = async (name: string | RegExp) => {
+  await panel().getByRole("img", { name, exact: true }).waitFor();
+  await panel().getByRole("button", { name: "Views", exact: true, disabled: false }).waitFor();
+};
 /** Where the bracket is on screen, from left to right, in the part of the panel that no control covers. */
 const bracketOnScreen = async (page: Page) => {
   await seesLiveModel(page);
@@ -547,6 +555,7 @@ chapter("The ordinary way", async () => {
   await step("The rebuilt shape shows before the merge", async (page) => {
     landing.resolve();
     await card("Ready to merge").waitFor();
+    await waitForDrawing(BRANCH_SHAPE);
     rebuilt = await widthOnScreen(page);
     return [
       `The bracket's width on screen is ${rebuilt}% of the view's height`,
@@ -556,7 +565,7 @@ chapter("The ordinary way", async () => {
   });
   await step("The synced shape is one click away, and narrower", async (page) => {
     await button("Main, from Onshape").click();
-    await panel().getByText("Onshape Main", { exact: true }).first().waitFor({ state: "attached" });
+    await waitForDrawing("Onshape Main. As last synced");
     const synced = await widthOnScreen(page);
     // Seen at an angle, 80 mm instead of 100 takes about 14% off the whole bracket's width.
     const share = synced / rebuilt;
@@ -900,7 +909,8 @@ chapter("A new hole", async () => {
 
 chapter("Onshape builds something else", async () => {
   /** The marks on the model, in pixels: how many, and how much of its width they reach over. */
-  const orangeOnModel = async (page: Page) => {
+  const orangeOnModel = async (page: Page, source: string) => {
+    await waitForDrawing(source);
     await seesLiveModel(page);
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
     // Not the card over it, whose title is nearly orange too.
@@ -929,7 +939,7 @@ chapter("Onshape builds something else", async () => {
     const thick = onshape.mainSize("thickness");
     const place = `Onshape has less material around (22; -4; ${thick / 2}) mm, in an area of 6 × 6 × ${thick} mm.`;
     await sees(place);
-    const { count, share } = await orangeOnModel(page);
+    const { count, share } = await orangeOnModel(page, BRANCH_SHAPE);
     return [
       place,
       check("It is marked", count > 20, true),
@@ -939,7 +949,7 @@ chapter("Onshape builds something else", async () => {
   });
   await step("The preview beside it has nothing orange", async (page) => {
     await button(/^Now, from this computer/).click();
-    const { count } = await orangeOnModel(page);
+    const { count } = await orangeOnModel(page, LOCAL_SHAPE);
     await button("Branch, from Onshape. It differs from the preview").click();
     return [check("It is marked", count > 20, false)];
   });
@@ -966,7 +976,7 @@ chapter("Onshape builds something else", async () => {
     await sendDraft();
     await card("Ready to merge").waitFor();
     await sees("Onshape built the same shape as this computer did.");
-    return [check("It is marked", (await orangeOnModel(page)).count > 20, false)];
+    return [check("It is marked", (await orangeOnModel(page, BRANCH_SHAPE)).count > 20, false)];
   });
   await step("Merge anyway merges the branch that was checked", async (page) => {
     await button("Discard").click();
@@ -1400,6 +1410,7 @@ chapter("A restart during a send", async () => {
         pressed: true,
       })
       .waitFor();
+    await waitForDrawing(/^(Local only\. Not checked by Onshape|Onshape preview)$/);
     return widthOnScreen(page);
   };
   await step("Open the bracket, zoom out and change its width", async (page) => {
@@ -1620,9 +1631,7 @@ const seesLocalShape = async (page: Page) => {
       pressed: true,
     })
     .waitFor();
-  await panel()
-    .getByRole("img", { name: "Local only. Not checked by Onshape", exact: true })
-    .waitFor();
+  await waitForDrawing(LOCAL_SHAPE);
   await seesLiveModel(page);
 };
 /** What this computer made of the draft, once it has built one with so many features. */
@@ -1679,7 +1688,7 @@ const agentSaid = (page: Page, text: string | RegExp) => page.getByText(text).fi
 /** Its shape is on screen, and the label says whose it is. */
 const seesMilestone = async (page: Page, name: string) => {
   await button(`${name}, a milestone`).and(page.locator("[aria-pressed=true]")).waitFor();
-  await panel().getByText(`${name} · Local only`).waitFor();
+  await waitForDrawing(`${name} · ${LOCAL_SHAPE}`);
   return widthOnScreen(page);
 };
 const withoutUnits = (feature: OnshapeFeature | undefined) =>
@@ -1880,6 +1889,7 @@ chapter("Milestones", async () => {
     ];
   });
   await step("From before the last message, with the user's own words", async (page) => {
+    await waitForDrawing(LOCAL_SHAPE);
     const before = await widthOnScreen(page);
     await sendMessage("Set #width to 80 mm");
     await untilWidth(page, 80);
@@ -3574,6 +3584,7 @@ chapter("An exact draft before Send", async () => {
       await panel()
         .getByRole("button", { name: "Now, from Onshape", pressed: true })
         .waitFor({ timeout: 60_000 });
+      await waitForDrawing("Onshape preview");
       const narrower = await widthOnScreen(page);
       return [
         `Width as a share of the view's height: ${original}% before, ${narrower}% after`,
