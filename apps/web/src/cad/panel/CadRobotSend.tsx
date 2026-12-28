@@ -219,10 +219,9 @@ export function RobotSend(props: {
   const showing = card?.batchId ?? null;
   if (showing !== shown) setShown(showing);
   // The batch can finish before the copy status catches up, then the draft read follows.
-  // Keep the old draft's send guards, but don't show Sync until it needs a click.
+  // Keep the old draft's send guards, but don't offer Sync for it on the confirmation.
   const awaitingCopy =
     card?.state._tag === "merged" &&
-    dismissed === dismissalOf(card) &&
     !card.finishing &&
     !hasBranches(card) &&
     card.queuedRevision === undefined &&
@@ -240,7 +239,7 @@ export function RobotSend(props: {
   const isOfThisRobot =
     card === null || card.plan.placed === undefined || isOfRobot(card, props.robotNow);
   const result =
-    card === null ? null : awaitingCopy ? (
+    card === null ? null : awaitingCopy && cleared ? (
       notices
     ) : (
       <>
@@ -248,7 +247,7 @@ export function RobotSend(props: {
         <CadBatchCard
           key={card.batchId}
           batch={card}
-          draft={isOther ? null : draft}
+          draft={isOther || (awaitingCopy && isCopyBehind(card, draft)) ? null : draft}
           isOfOtherPart={isOther}
           syncing={props.syncing}
           actions={actions}

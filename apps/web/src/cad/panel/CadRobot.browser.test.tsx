@@ -6347,6 +6347,43 @@ it("acknowledges clean merge parents once and shows a later problem after dismis
   await expect.element(page.getByRole("heading", { name: /some features broke/ })).toBeVisible();
 });
 
+it("keeps the confirmation without Sync when another height is saved during takeover", async () => {
+  const { assembly, batch } = previewedRobot();
+  const height = (expression: string) => [
+    { elementId: OnshapeElementId.make(id("8")), name: "height", expression },
+  ];
+  const draft = { ...partOf("4", 302, []), variableChanges: height("60 in") };
+  const sent = {
+    ...batch,
+    batchId: CadBatchId.make("quick-return"),
+    plan: { ...batch.plan, operations: [], variableChanges: draft.variableChanges },
+  };
+  await using app = await openRobot({ assembly, draft });
+  using _timers = fakeTimers();
+  await act(() => app.cad.set({ batch: sent }));
+  const result = button("In Onshape");
+  await expect.element(result).toBeVisible();
+  await act(() => vi.advanceTimersByTime(1000));
+
+  const read = Promise.withResolvers<void>();
+  app.cad.holdDrafts(read.promise);
+  const source = { ...draft.manifest.source, microversionId: sent.state.microversionId };
+  const main = { ...partOf("4", 303, []), manifest: { ...draft.manifest, source } };
+  await act(() => app.cad.set({ draft: main }));
+  const next = { ...main, revision: 304, variableChanges: height("36 in") };
+  await act(() => app.cad.set({ draft: next }));
+  const { finishing: _, ...done } = sent;
+  await act(() => app.cad.set({ batch: { ...done, branchWorkspaceId: null } }));
+  const receipt = page.getByRole("region", { name: "In Onshape" });
+  expect.soft(receipt.getByRole("button", { name: /Sync$/ }).query()).toBeNull();
+  await expect.element(result).toBeVisible();
+  await expect.element(send).not.toBeInTheDocument();
+  await act(() => read.resolve());
+  await expect.element(send).toBeEnabled();
+  await act(() => vi.advanceTimersByTime(3000));
+  await expect.element(result).not.toBeInTheDocument();
+});
+
 it("never brings the dismissed result back with Sync while the merged draft is on its way", async () => {
   const { assembly, draft, batch, loading } = previewedRobot();
   const sent = { ...batch, batchId: CadBatchId.make("delayed-main") };
