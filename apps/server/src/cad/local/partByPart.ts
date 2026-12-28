@@ -415,15 +415,15 @@ export const partByPart = ({
       const [before, after] = [alike(old), alike(current)];
       // Multiple bodies from one operation can exchange places. Require a unique matching
       // profile in both complete sets, and only transfer an occurrence that is going away.
-      const sameProfile = (part: Part) => part.profile === body.profile;
+      const matching = (siblings: ReadonlyArray<Part>) =>
+        siblings.filter((one) =>
+          siblings.length === 1 && (!body.profile || !one.profile)
+            ? true
+            : body.profile !== undefined && one.profile === body.profile,
+        );
+      const candidates = matching(before);
       const candidate =
-        before.length === 1
-          ? before[0]
-          : body.profile &&
-              before.filter(sameProfile).length === 1 &&
-              after.filter(sameProfile).length === 1
-            ? before.find(sameProfile)
-            : undefined;
+        candidates.length === 1 && matching(after).length === 1 ? candidates[0] : undefined;
       const prior =
         keepsOutlines && before.length === after.length && candidate && gone.includes(candidate)
           ? known.get(candidate.id)

@@ -759,21 +759,6 @@ it("does not pair two solids from one extrude by their order", () => {
   }
 });
 
-it("does not place a new sketch outline in the old solid's occurrence", () => {
-  const single = disc("Solo", 0, "10 mm");
-  const [sketch, extrude] = disc("Solo", 30, "12 mm");
-  const replacement = {
-    ...sketch,
-    entities: [{ ...sketch!.entities![0]!, entityId: "new-outline" }],
-  };
-  const partly = builder().buildPartly(given([replacement, extrude!]), {
-    ...given(single),
-    onshape: asOnshape(single),
-  });
-  expect(partly?.made).toHaveLength(1);
-  expect(partly!.made[0]).not.toHaveProperty("syncedPartId");
-});
-
 // A solid can move past its sibling. Its original occurrence and appearance must follow
 // the sketch curves, never file order or location. A new outline has no such evidence.
 it("pairs siblings by their original sketch profiles when the discs trade places", () => {
@@ -819,4 +804,50 @@ it("pairs siblings by their original sketch profiles when the discs trade places
   const redrawn = worker.buildPartly(given(pair(true, "new")), base, prepared)!;
   expect(redrawn.made).toHaveLength(2);
   for (const part of redrawn.made) expect(part).not.toHaveProperty("syncedPartId");
+});
+
+// Switching an extrude to a different region keeps both the sketch ids and the body count.
+// A different source curve contradicts the apparent one-to-one match.
+it("does not transfer a single occurrence when the selected sketch region changes", () => {
+  const from = (index: number) => {
+    const [sketch, extrude] = disc("One", 0, "10 mm");
+    const circle = sketch!.entities![0]!;
+    const other = { ...circle, entityId: "other", geometry: { ...circle.geometry, xCenter: 0.03 } };
+    return [
+      { ...sketch, entities: [circle, other] },
+      {
+        ...extrude,
+        parameters: extrude!.parameters.map((parameter) =>
+          parameter.parameterId === "entities"
+            ? query(
+                "entities",
+                `qContainsPoint(qSketchRegion(makeId("OneSketch"), false), vector(${index * 30}, 0, 0) * millimeter)`,
+              )
+            : parameter,
+        ),
+      },
+    ];
+  };
+  const before = from(0);
+  const partly = builder().buildPartly(given(from(1)), {
+    ...given(before),
+    onshape: asOnshape(before),
+  });
+  expect(partly?.made).toHaveLength(1);
+  expect(partly!.made[0]).not.toHaveProperty("syncedPartId");
+});
+
+it("does not place a new sketch outline in the old solid's occurrence", () => {
+  const single = disc("Solo", 0, "10 mm");
+  const [sketch, extrude] = disc("Solo", 30, "12 mm");
+  const replacement = {
+    ...sketch,
+    entities: [{ ...sketch!.entities![0]!, entityId: "new-outline" }],
+  };
+  const partly = builder().buildPartly(given([replacement, extrude!]), {
+    ...given(single),
+    onshape: asOnshape(single),
+  });
+  expect(partly?.made).toHaveLength(1);
+  expect(partly!.made[0]).not.toHaveProperty("syncedPartId");
 });
