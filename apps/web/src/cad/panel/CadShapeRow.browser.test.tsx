@@ -633,11 +633,27 @@ it("shows a checked partial drawing and names the refusal even if the file goes 
   await using app = await openPanel({ draft, rebuild: { ...build, preview: failure } });
   const refused = app.panel.getByText(/Post.*No such option/);
   await expect.element(refused, SLOW).toBeVisible();
+  // A cached picture may have the same color. Only a live model stays during the download.
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
   await expect.poll(app.model, SLOW).toBe("synced");
+  const download = Promise.withResolvers<void>();
+  app.waiting.of = ["batch"];
+  app.waiting.for = download.promise;
   await act(() => app.cad.set({ rebuild: { ...build, preview: { ...failure, partial } } }));
+  await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("batch");
+  try {
+    await expect.element(refused).toBeVisible();
+    await expect
+      .element(row.getByRole("button", { name: "Now, from Onshape. Incomplete" }))
+      .toBeVisible();
+    await app.panel.screenshot({ path: "__screenshots__/cad-panel/partial-downloading.png" });
+    expect(app.model()).toBe("synced");
+  } finally {
+    download.resolve();
+  }
   await expect.poll(app.model, SLOW).toBe("batch");
   await expect.element(refused).toBeVisible();
-  await expect.element(label).toHaveTextContent("2 features not shown");
+  await expect.element(app.panel.getByText("2 features not shown")).toBeVisible();
   await expect.element(button("Undo")).toBeVisible();
   await expect.element(branch).not.toBeInTheDocument();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/partial-preview.png" });

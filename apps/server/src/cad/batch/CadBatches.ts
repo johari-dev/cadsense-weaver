@@ -3314,9 +3314,12 @@ const make = Effect.gen(function* () {
     joined?: Pick<Drawing, "reads" | "verified" | "pending">,
   ) {
     yield* job.setState({ _tag: "checking" });
+    // A refused write stops the check before names or colors can be applied.
+    // The same geometry read can still show the earlier edits in that case.
     const drawing =
       job.saved.previewThread !== undefined &&
-      !job.saved.batch.plan.partLooks?.length &&
+      (!job.saved.batch.plan.partLooks?.length ||
+        (!!job.saved.notApplied?.length && !job.saved.siblings?.length)) &&
       !job.saved.siblings?.some((tab) => tab.plan.partLooks?.length);
     const microversionId =
       alreadyRead?.microversionId ??
@@ -6301,8 +6304,14 @@ const make = Effect.gen(function* () {
               }),
             };
             const revision = rebuilding ?? result?.draftRevision;
-            if (refused && refused.draftRevision === revision)
-              return { ...local, preview: refused };
+            if (refused && refused.draftRevision === revision) {
+              // Back to draft can report the same failure as the drawing still on screen.
+              const matches =
+                preview?._tag === "failed" &&
+                preview.partial &&
+                sameJson(Struct.omit(preview, ["partial"]), refused);
+              return { ...local, preview: matches ? preview : refused };
+            }
             const shown =
               sent && sent.draftRevision === revision && (!preview || preview._tag === "building")
                 ? sent

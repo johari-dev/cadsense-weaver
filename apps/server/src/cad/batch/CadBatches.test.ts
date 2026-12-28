@@ -5716,13 +5716,15 @@ const withRefusedPost = (world: World, depth = "4 mm") => {
   refuseAdd(world, "Post");
 };
 
-for (const slow of ["features", "geometry"] as const)
-  scenario(`Preview: checked partial drawing with slow ${slow} keeps the refusal`, (world) =>
+for (const slow of ["features", "geometry", "named body"] as const)
+  scenario(`Preview: checked partial drawing keeps the refusal (${slow})`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       withRefusedPost(world);
       const release = yield* Deferred.make<void>();
-      if (slow === "geometry") onshape.interfere({ on: isFaces, before: Deferred.await(release) });
+      if (slow === "named body") world.look(lookOf("base", { name: "Mount" }));
+      else if (slow === "geometry")
+        onshape.interfere({ on: isFaces, before: Deferred.await(release) });
       else {
         onshape.interfere({ on: isFaces, after: Deferred.succeed(release, undefined) });
         onshape.interfere({ on: isListRead, after: Deferred.await(release) });
@@ -5761,6 +5763,34 @@ for (const slow of ["features", "geometry"] as const)
     }),
   );
 
+scenario("Preview: Back to draft keeps a checked partial drawing for the same refusal", (world) =>
+  Effect.gen(function* () {
+    withRefusedPost(world);
+    yield* world.built();
+    let sent = false;
+    const shown = yield* world.watch().pipe(
+      Stream.map(({ preview }) => preview),
+      Stream.filter((preview) => preview?._tag === "failed"),
+      Stream.filter((preview) => sent || !!preview.partial),
+      Stream.tap(() =>
+        Effect.gen(function* () {
+          if (sent) return;
+          sent = true;
+          refuseAdd(world, "Post");
+          assert.strictEqual((yield* applyAndSettle(world)).state._tag, "failed");
+          yield* world.discard;
+        }),
+      ),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.timeout("6 seconds"),
+    );
+    assert.isDefined(shown[0]?.partial);
+    assert.deepEqual(shown[1]?.partial, shown[0]?.partial);
+    assert.isFalse(world.onshape.calls.some(isMerge));
+  }),
+);
+
 for (const action of ["Send", "edit"] as const)
   scenario(`Preview: ${action} can leave a refused preview behind while geometry loads`, (world) =>
     Effect.gen(function* () {
@@ -5773,13 +5803,15 @@ for (const action of ["Send", "edit"] as const)
       });
       yield* world.built();
       const watching = yield* world.watch().pipe(
-        Stream.tap(({preview}) => preview?._tag === "failed" ? Deferred.succeed(refused, undefined) : Effect.void),
-        Stream.filter(({preview}) => preview?._tag === "ready"),
+        Stream.tap(({ preview }) =>
+          preview?._tag === "failed" ? Deferred.succeed(refused, undefined) : Effect.void,
+        ),
+        Stream.filter(({ preview }) => preview?._tag === "ready"),
         Stream.runHead,
         Effect.forkScoped,
       );
       yield* Deferred.await(refused).pipe(Effect.timeout("6 seconds"));
-      if(action === "Send") {
+      if (action === "Send") {
         refuseAdd(world, "Post");
         const sent = yield* applyAndSettle(world).pipe(Effect.timeout("6 seconds"));
         assert.strictEqual(sent.state._tag, "failed");
@@ -5790,7 +5822,9 @@ for (const action of ["Send", "edit"] as const)
       } else {
         world.change(setValue("Boss", "depth", "7 mm"));
         yield* world.built();
-        const next = Option.getOrThrow(yield* Fiber.join(watching).pipe(Effect.timeout("6 seconds")));
+        const next = Option.getOrThrow(
+          yield* Fiber.join(watching).pipe(Effect.timeout("6 seconds")),
+        );
         assert.strictEqual(next.preview?.draftRevision, world.draft().revision);
         yield* Deferred.await(cancelled).pipe(Effect.timeout("3 seconds"));
       }
