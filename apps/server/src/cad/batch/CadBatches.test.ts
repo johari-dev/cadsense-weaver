@@ -356,6 +356,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let displayedModel: string | null = null;
   /** What the comparison with this computer's shape says, and what it was asked to compare. */
   const comparing = {
+    missingBase: false,
     bodyReads: 0,
     /** While the shapes are compared, which is late in the check. */
     meanwhile: Effect.void as Effect.Effect<void>,
@@ -751,9 +752,17 @@ const startWorld = Effect.fn("startWorld")(function* (
         preparedUsers: () => Effect.die("unused"),
         learnTabVersion: () => Effect.die("unused"),
         resumeShape: () =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            if (!comparing.missingBase) return null;
             resumedShapes++;
-            return null;
+            return yield* Effect.forkChild(
+              Effect.yieldNow.pipe(
+                Effect.andThen(() => {
+                  comparing.missingBase = false;
+                  comparing.before = null;
+                }),
+              ),
+            );
           }),
         importPartStudio: ({ url, discardRevision }, only) =>
           Effect.gen(function* () {
@@ -17518,7 +17527,7 @@ for (const slow of ["features", "shape"] as const) {
 
 // The next edit can be a return to the old base. It needs the checked sizes
 // immediately. A late first drawing must not replace the next batch's.
-for (const next of ["Send", "restart"] as const)
+for (const next of ["Send", "restart", "restart during Send"] as const)
   bigScenario(`Send publishes checked sizes before the panel mesh arrives, then ${next}`, (world) =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
@@ -17551,6 +17560,7 @@ for (const next of ["Send", "restart"] as const)
       assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
       assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
       world.changeVariable("width", "42 mm");
+      world.comparing.missingBase = true;
       if (next === "restart") {
         const edited = world.draft();
         yield* turnsForWeaver(world);
@@ -17571,8 +17581,26 @@ for (const next of ["Send", "restart"] as const)
       yield* turnsForWeaver(world);
       assert.isNull(world.shape());
       assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+      if (next === "restart during Send") {
+        // The second Send has replaced the first one's recovery record.
+        world.comparing.check = differsAt("Derived");
+        world.onRestart(Stream.make(owner));
+        yield* world.restart;
+        yield* turnsForWeaver(world);
+        yield* world.apply;
+        const after = yield* world.rested;
+        assert.strictEqual(world.resumedShapes(), 1);
+        assert.deepEqual(
+          after.state._tag === "ready-to-merge" && after.state.shape,
+          differsAt("Derived"),
+        );
+        assert.notProperty(after, "agreed");
+        assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+        return;
+      }
       yield* Deferred.succeed(release, undefined);
       assert.strictEqual(yield* first.ready, "what Onshape rebuilt");
+      world.comparing.missingBase = false;
       world.comparing.before = null;
       world.comparing.check = differsAt("Derived");
       yield* first.release;
