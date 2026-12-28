@@ -495,12 +495,12 @@ export const partByPart = ({
       // A seed alone cannot establish what each copy could reach. Check
       // every repeated target, including misses and unmatched siblings.
       if (changes.repeats.has(id) && (unknown.length || known.size !== then.length)) {
-        const cuts = changes.repeatedCuts.get(id);
+        const targets = changes.repeatTargets.get(id);
         if (
-          !cuts?.parts.size ||
-          [...cuts.parts].some((part) => !known.has(part)) ||
-          meet(cuts.makers, leftOut) ||
-          unknown.some(({ makers }) => meet(makers, cuts.makers))
+          !targets?.parts.size ||
+          [...targets.parts].some((part) => !known.has(part)) ||
+          meet(targets.makers, leftOut) ||
+          unknown.some(({ makers }) => meet(makers, targets.makers))
         )
           return;
       }

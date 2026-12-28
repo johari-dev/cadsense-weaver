@@ -11,7 +11,7 @@ import {
   type Shape,
 } from "../geometry/occt.ts";
 import { readSavedPick, SavedPickError, type SavedValue } from "../geometry/SavedPick.ts";
-import { keyOf } from "../runtime/Value.ts";
+import { FsMap, keyOf, untag } from "../runtime/Value.ts";
 import {
   queryText,
   referenceKey,
@@ -40,8 +40,8 @@ export interface Changes {
   readonly changedInputs: ReadonlySet<string>;
   /** A feature pattern can repeat operations whose scopes do not occur in its own picks. */
   readonly repeats: ReadonlySet<string>;
-  /** Fully reapplied circular cuts whose actual scopes agree with every seed in both rebuilds. */
-  readonly repeatedCuts: ReadonlyMap<
+  /** Verified scopes of repeated cuts or complete solid copies in both rebuilds. */
+  readonly repeatTargets: ReadonlyMap<
     string,
     { readonly parts: ReadonlySet<string>; readonly makers: ReadonlySet<string> }
   >;
@@ -226,7 +226,7 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
   const sameCuts = new Set<string>();
   const changedInputs = new Set<string>();
   const repeats = new Set<string>();
-  const repeatedCuts = new Map<string, NonNullable<Read["copies"]>>();
+  const repeatTargets = new Map<string, NonNullable<Read["copies"]>>();
   const features = new Set<string>();
   is.features.forEach((one, index) => {
     const at = was.at.get(one.id);
@@ -234,7 +234,7 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
     if (at === undefined || !old || one.text !== old.text) return features.add(one.id);
     if (one.repeated?.length) {
       repeats.add(one.id);
-      if (one.copies && one.copies.key === old.copies?.key) repeatedCuts.set(one.id, one.copies);
+      if (one.copies && one.copies.key === old.copies?.key) repeatTargets.set(one.id, one.copies);
       if (one.repeated.some((id) => features.has(id) || changedInputs.has(id)))
         changedInputs.add(one.id);
     }
@@ -295,7 +295,7 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
     sameOmittedInputs,
     changedInputs,
     repeats,
-    repeatedCuts,
+    repeatTargets,
     cutTargets,
     sameCuts,
     gone: new Set(then.keys()),
@@ -586,6 +586,74 @@ function repeatedCutsOf(
   return { parts, makers, key: nameOf(JSON.stringify([paths, [...makers]])) };
 }
 
+// A non-reapplied circular pattern can either copy a whole part or modify
+// an existing solid. Accept only one new extrusion and one distinct, intact
+// copy per requested instance. Even an unchanged seed must match at sync.
+function solidCopiesOf(
+  rebuild: Rebuild,
+  index: number,
+  seed: FeatureJson,
+  finishedPart: ReturnType<typeof finishedParts>,
+  nameOf: (text: string) => number,
+) {
+  const step = rebuild.features[index]!;
+  if (
+    step.status !== "OK" ||
+    seed.namespace ||
+    seed.featureType !== "extrude" ||
+    !seed.parameters.some((p) => p.parameterId === "operationType" && p.value === "NEW") ||
+    rebuild.features[index - 1]?.featureId !== seed.featureId
+  )
+    return;
+  const before = rebuild.models[index]!.geometry;
+  const model = rebuild.models[index + 1]!;
+  const after = model.geometry;
+  const [op, extra] = [...model.operations.values()].filter((one) => one.id[0] === step.featureId);
+  if (!op || extra || op.builtin !== "opPattern") return;
+  const definition = untag(op.definition);
+  if (!(definition instanceof FsMap)) return;
+  const names = untag(definition.getField("instanceNames"));
+  if (!Array.isArray(names) || !names.length || !names.every((name) => typeof name === "string"))
+    return;
+  const pending = new Set<string>(names);
+  if (pending.size !== names.length) return;
+  const [source, other] = [...before.entities.values()].filter(
+    (e) => e.type === "BODY" && e.createdBy[0] === seed.featureId,
+  );
+  if (!source || other || !isPart(source) || source.bodyType !== "SOLID") return;
+  for (const [id, entity] of before.entities) if (after.entities.get(id) !== entity) return;
+  const parts = new Set([source.id]);
+  for (const body of after.entities.values()) {
+    if (body.type !== "BODY" || before.entities.has(body.id)) continue;
+    const origins = after.origins.get(body.id);
+    const origin = origins?.[0];
+    if (
+      !isPart(body) ||
+      body.bodyType !== "SOLID" ||
+      origins?.length !== 1 ||
+      origin?.kind !== "COPY" ||
+      origin.from.length !== 1 ||
+      origin.from[0] !== source.id ||
+      body.createdBy.length !== op.id.length + 1 ||
+      !op.id.every((id, i) => body.createdBy[i] === id) ||
+      !pending.delete(body.createdBy[op.id.length]!)
+    )
+      return;
+    parts.add(body.id);
+  }
+  if (pending.size) return;
+  // A later cut may change a copy. It must still be one solid with the
+  // same identity, not a surviving half of a split.
+  const paths = [];
+  for (const id of parts) {
+    const finished = finishedPart(index + 1, id);
+    if (finished?.id !== id) return;
+    paths.push(finished.path);
+  }
+  const makers = new Set([seed.featureId, step.featureId]);
+  return { parts, makers, key: nameOf(JSON.stringify(["copies", paths])) };
+}
+
 /** What the comparison needs of a feature. */
 interface Read {
   readonly id: string;
@@ -776,21 +844,27 @@ function read(
               nameOf,
             )
           : undefined;
-      const copies =
+      let copies: Read["copies"];
+      if (
         resolved &&
         uses &&
         !feature.namespace &&
         feature.featureType === "circularPattern" &&
-        valueOf("patternType") === "FEATURE" &&
-        valueOf("fullFeaturePattern") === true
-          ? repeatedCutsOf(
-              rebuild.models[index + 1]!.instancesOf(id),
-              features,
-              operations,
-              cuts,
-              nameOf,
-            )
-          : undefined;
+        valueOf("patternType") === "FEATURE"
+      ) {
+        if (reapply === true) {
+          copies = repeatedCutsOf(
+            rebuild.models[index + 1]!.instancesOf(id),
+            features,
+            operations,
+            cuts,
+            nameOf,
+          );
+        } else if (reapply === false && features.length === 1) {
+          const seed = byId.get(features[0]!);
+          if (seed) copies = solidCopiesOf(rebuild, index, seed, finishedPart, nameOf);
+        }
+      }
       const direct = resolved
         ? nameOf(JSON.stringify([explicit, seen, scope ? [] : operations]))
         : null;
