@@ -42,7 +42,7 @@ import {
   OnshapeUserId,
   OnshapeWorkspaceId,
   ThreadId,
-  type CadDraftPreview,
+  CadDraftPreview,
   type CadLocalRebuild,
   type CadLocalResult,
   OnshapeDocumentId,
@@ -519,6 +519,8 @@ const Tab = Schema.Struct({
 type Tab = typeof Tab.Type;
 const SavedBatch = Schema.Struct({
   ...Single.fields,
+  /** Back to draft removes the workspace, but the failed rebuild still describes this edit. */
+  refusal: Schema.optionalKey(CadDraftPreview),
   siblings: Schema.optionalKey(Schema.Array(Tab)),
   /** A clean tab takes no part in this send, but a restored draft could add its features again. */
   inactiveTabs: Schema.optionalKey(
@@ -543,7 +545,11 @@ const partOf = (saved: SavedBatch): Tab => ({
 
 /** The selected plan only names the other tabs and counts their changes. A restored copy
  * can have the same revision and counts but different edits on one of those tabs. */
-const samePreviewInputs = (saved: SavedBatch, next: SavedBatch) => {
+const samePreviewInputs = (
+  saved: SavedBatch,
+  next: SavedBatch,
+  purpose: "reuse" | "refusal" = "reuse",
+) => {
   const sameTab = (a: Tab, b: Tab) =>
     a.historySince === b.historySince &&
     a.isRolledToEnd === b.isRolledToEnd &&
@@ -551,7 +557,8 @@ const samePreviewInputs = (saved: SavedBatch, next: SavedBatch) => {
     sameJson(a.baseFeatures, b.baseFeatures) &&
     sameJson(a.workingFeatures, b.workingFeatures) &&
     sameJson(a.unseenReferences, b.unseenReferences) &&
-    sameJson(a.earlierFeatureIds ?? [], b.earlierFeatureIds ?? []);
+    // Reusing a workspace requires the earlier Send IDs. A raw draft lacks those IDs.
+    (purpose === "refusal" || sameJson(a.earlierFeatureIds ?? [], b.earlierFeatureIds ?? []));
   const before = saved.siblings ?? [];
   const after = next.siblings ?? [];
   const previous = partOf(saved);
@@ -5568,6 +5575,16 @@ const make = Effect.gen(function* () {
     return { _tag: "unavailable", draftRevision, reason: "unknown" };
   };
 
+  const refusedCheck = (saved: SavedBatch | null, part: SavedBatch) =>
+    saved?.refusal?._tag === "failed" &&
+    saved.batch.state._tag === "discarded" &&
+    !saved.batch.state.mayBeInMain &&
+    saved.batch.checkedAgainst === part.batch.plan.source.microversionId &&
+    saved.batch.plan.draftRevision === part.batch.plan.draftRevision &&
+    samePreviewInputs(saved, part, "refusal")
+      ? saved.refusal
+      : null;
+
   // Only actual rebuilds count, never a cache hit or time queued behind another edit.
   const previewSeconds = new Map<string, number>();
   const partKey = ({ documentId, workspaceId, elementId }: CadPartStudioRef) =>
@@ -5640,6 +5657,8 @@ const make = Effect.gen(function* () {
         )
           return null;
         const sent = yield* SubscriptionRef.get(yield* open(threadId));
+        // Discard can finish during the typing delay or while this preview waits for Send.
+        if (refusedCheck(sent, part)) return null;
         if (
           sent &&
           isFrom(sent, source) &&
@@ -5675,7 +5694,8 @@ const make = Effect.gen(function* () {
     return yield* Effect.gen(function* () {
       yield* job.set(job.saved);
       const start = yield* Clock.currentTimeMillis;
-      yield* settle(job, applyBatch(job, 0));
+      if (!job.obsolete || !(yield* Deferred.isDone(job.obsolete)))
+        yield* settle(job, applyBatch(job, 0));
       const end = yield* Clock.currentTimeMillis;
       drawingNow.delete(documentId);
       // A superseded preview was never claimed by Send. Retire it under the
@@ -5750,6 +5770,9 @@ const make = Effect.gen(function* () {
       if (part.batch.plan.operations.length === 0 && !part.batch.plan.variableChanges?.length)
         return Stream.make(null);
       if (!isOfThisApp(part)) return Stream.make(unavailable);
+      // The panel follows the saved refusal directly. Don't even open an old preview workspace.
+      if (refusedCheck(yield* SubscriptionRef.get(yield* open(threadId)), part))
+        return Stream.make(null);
       const work = Effect.gen(function* () {
         if (!early) yield* Effect.sleep("650 millis");
         // Wait for sign-in outside the workspace lock. Local pictures never wait for it.
@@ -5824,12 +5847,20 @@ const make = Effect.gen(function* () {
     return yield* Deferred.isDone(job.obsolete);
   });
 
+  const stopDrawing = Effect.fnUntraced(function* (drawing: Drawing) {
+    const { job } = drawing;
+    const { documentId } = job.saved.batch.plan.source;
+    // A click may have claimed the drawing while we read the draft.
+    if (drawing.release || drawingNow.get(documentId) !== drawing || !job.obsolete) return;
+    drawingNow.delete(documentId);
+    yield* Deferred.succeed(job.obsolete, undefined);
+  });
+
   const supersede = Effect.fn("CadBatches.supersede")(function* (
     drawing: Drawing,
     notifiedRevision?: number,
   ) {
     const { job } = drawing;
-    const { documentId } = job.saved.batch.plan.source;
     const current = yield* mirror.readDraft({ threadId: job.threadId });
     if (current.revision === job.saved.batch.plan.draftRevision) return;
     if (notifiedRevision !== undefined && current.revision !== notifiedRevision) return;
@@ -5844,10 +5875,7 @@ const make = Effect.gen(function* () {
       const sent = yield* SubscriptionRef.get(yield* open(job.threadId));
       if (samePreviewInputs(job.saved, withEarlierTabs(part, sent))) return;
     }
-    // A click may have claimed the drawing while we read the draft.
-    if (drawing.release || drawingNow.get(documentId) !== drawing || !job.obsolete) return;
-    drawingNow.delete(documentId);
-    yield* Deferred.succeed(job.obsolete, undefined);
+    yield* stopDrawing(drawing);
   });
 
   // On reopening, read the kept picture before the local worker's typing delay.
@@ -5903,7 +5931,7 @@ const make = Effect.gen(function* () {
               const revision = rebuilding ?? result?.draftRevision;
               if (revision === undefined) return;
               // Stop before the next write. Only reads can wait for Undo.
-              for (const [id, drawing] of drawingNow) {
+              for (const drawing of drawingNow.values()) {
                 const { job, release } = drawing;
                 if (
                   !job.obsolete ||
@@ -5919,8 +5947,7 @@ const make = Effect.gen(function* () {
                   yield* Effect.forkIn(check, scope);
                   continue;
                 }
-                drawingNow.delete(id);
-                yield* Deferred.succeed(job.obsolete, undefined);
+                yield* stopDrawing(drawing);
               }
             }),
           ),
@@ -5959,12 +5986,38 @@ const make = Effect.gen(function* () {
               : previewFor(threadId, request.revision, request.early),
           ),
         );
-        return Stream.zipLatestAll(updates, pictures, SubscriptionRef.changes(panel)).pipe(
-          Stream.map(([{ rebuilding, result }, preview, sent]) => {
-            if (kept && sent === kept && rebuilding === null && !result)
+        // A listener already open when the user goes back may never get another local rebuild.
+        const refusals = Stream.unwrap(
+          open(threadId).pipe(Effect.map(SubscriptionRef.changes)),
+        ).pipe(
+          Stream.catch(() => Stream.make(null)),
+          Stream.map((saved) => (saved?.refusal ? saved : null)),
+          Stream.changes,
+          Stream.mapEffect((saved) =>
+            Effect.gen(function* () {
+              if (!saved) return null;
+              const draft = yield* mirror.readDraft({ threadId });
+              if (!draft.manifest || draft.workingFilesProblem) return null;
+              return refusedCheck(
+                saved,
+                yield* documentSnapshot(threadId, { ...draft, manifest: draft.manifest }),
+              );
+            }).pipe(Effect.orElseSucceed(() => null)),
+          ),
+        );
+        return Stream.zipLatestAll(
+          updates,
+          pictures,
+          SubscriptionRef.changes(panel),
+          refusals,
+        ).pipe(
+          Stream.map(([{ rebuilding, result }, preview, sent, refused]) => {
+            if (kept && !refused && sent === kept && rebuilding === null && !result)
               return { rebuilding: kept.draftRevision, result, preview: kept };
             const local = { rebuilding, result };
             const revision = rebuilding ?? result?.draftRevision;
+            if (refused && refused.draftRevision === revision)
+              return { ...local, preview: refused };
             const shown =
               sent && sent.draftRevision === revision && (!preview || preview._tag === "building")
                 ? sent
@@ -6848,6 +6901,26 @@ const make = Effect.gen(function* () {
     if (job.saved.retiredBranches.length > shown) return yield* requestError("batch-changed");
   });
 
+  // A multi-tab Send can run beside a preview. A failed preview can also finish
+  // before Send and leave its own workspace. Never wait behind an active write.
+  const retireRefusedPreview = Effect.fnUntraced(function* (job: Job) {
+    const { documentId } = job.saved.batch.plan.source;
+    const matches = (other: Job) =>
+      other.threadId === job.threadId && refusedCheck(job.saved, other.saved);
+    const drawing = drawingNow.get(documentId);
+    if (drawing && matches(drawing.job)) return yield* stopDrawing(drawing);
+    if (!lastUse.has(documentId)) return;
+    yield* previews
+      .tryWithLock(
+        documentId,
+        Effect.gen(function* () {
+          const old = yield* readPreview(documentId);
+          if (old && matches(old)) yield* retirePreview(old);
+        }),
+      )
+      .pipe(logOnly("Could not retire a refused preview"));
+  });
+
   /** Only while holding `actions`. */
   const discardNow = Effect.fn("CadBatches.discardNow")(function* (input: CadDiscardInput) {
     const job = yield* verifiedJobOf(input);
@@ -6887,7 +6960,14 @@ const make = Effect.gen(function* () {
       yield* adoptForDiscard(job);
       yield* removeBranches(job, { onlyUnchanged: false });
       const isLost = job.saved.mergeSentAt !== null;
-      yield* job.setState({ _tag: "discarded", mayBeInMain: mayBeInMain || isLost });
+      const refusal = previewResult(job.saved);
+      yield* job.set(
+        withState(refusal._tag === "failed" ? { ...job.saved, refusal } : job.saved, {
+          _tag: "discarded",
+          mayBeInMain: mayBeInMain || isLost,
+        }),
+      );
+      if (job.saved.refusal) yield* retireRefusedPreview(job);
       if (!isLost) return yield* dropModel(job);
       // A lost merge may have landed until its branch was gone. Now it cannot any more. Without an answer
       // the user is told that main may hold it.

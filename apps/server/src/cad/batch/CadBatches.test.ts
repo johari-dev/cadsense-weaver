@@ -1045,6 +1045,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
     watch: () => batches().watchDraft({ threadId }),
+    preview: () => batches().previewFor(threadId, draft.revision).pipe(Stream.runLast),
     previewSignedOut: () => {
       sessions = Stream.make({ _tag: "signed-out" });
       return batches()
@@ -5799,6 +5800,127 @@ scenario(
       assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
     }),
 );
+
+scenario("Preview: Back to draft keeps the failed check without another branch", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "#missing"));
+    const { state } = yield* applyAndSettle(world);
+    if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed")
+      return assert.fail(state._tag);
+    yield* world.discard;
+    const calls = world.onshape.calls.length;
+    yield* world.built();
+    const refused = {
+      _tag: "failed" as const,
+      draftRevision: world.draft().revision,
+      problems: state.failure.problems,
+    };
+    assert.deepEqual(yield* previewed(world), refused);
+    yield* world.restart;
+    assert.deepEqual(yield* previewed(world), refused);
+    assert.lengthOf(world.onshape.calls, calls);
+    assert.lengthOf(world.onshape.branches(), 0);
+
+    // The user can still ask for another check, and the next edit gets its own picture.
+    assert.strictEqual((yield* applyAndSettle(world)).state._tag, "failed");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 2);
+    yield* world.discard;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 3);
+  }),
+);
+
+scenario("Preview: Back to draft after a previous Send added a feature", (world) =>
+  Effect.gen(function* () {
+    world.change(addLast(variable("new-rib", "rib", "5 mm")));
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    world.sync();
+    world.change(setValue("Fillet", "radius", "999 mm"));
+    assert.strictEqual((yield* applyAndSettle(world)).state._tag, "failed");
+    yield* world.discard;
+    const calls = world.onshape.calls.length;
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "failed");
+    assert.lengthOf(world.onshape.calls, calls);
+    assert.lengthOf(world.onshape.branches(), 0);
+  }),
+);
+
+scenario("Preview: Back to draft also retires an earlier failed preview", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "999 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "failed");
+    assert.strictEqual((yield* applyAndSettle(world)).state._tag, "failed");
+    yield* world.discard;
+    assert.lengthOf(world.onshape.branches(), 0);
+  }),
+);
+
+for (const step of ["save", "write"] as const) {
+  scenario(`Preview: Back to draft while a multi-tab preview waits to ${step}`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "999 mm"));
+      world.editOther(SIDE, setValue("Boss", "depth", "7 mm"));
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const hold = Deferred.succeed(waiting, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      );
+      if (step === "save") world.holdSave(true, hold);
+      else world.onshape.interfere({ on: isUpdate, before: hold });
+      const preview = yield* Effect.forkScoped(world.preview());
+      yield* Effect.gen(function* () {
+        yield* Deferred.await(waiting);
+        assert.strictEqual((yield* applyAndSettle(world)).state._tag, "failed");
+        yield* world.discard;
+      }).pipe(Effect.timeout("4 seconds"), Effect.ensuring(Deferred.succeed(release, undefined)));
+      yield* Fiber.join(preview).pipe(Effect.timeout("4 seconds"));
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), step === "save" ? 1 : 2);
+      assert.lengthOf(world.onshape.branches(), 0);
+      assert.isFalse(world.onshape.calls.some(isMerge));
+    }),
+  );
+}
+
+scenario("Preview: Back to draft tells an open panel which feature failed", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "#missing"));
+    yield* applyAndSettle(world);
+    yield* world.built(true);
+    const shown = yield* world.watch().pipe(
+      Stream.tap(({ preview }) => (preview ? Effect.void : world.discard)),
+      Stream.filter(({ preview }) => preview?._tag === "failed"),
+      Stream.runHead,
+      Effect.timeout("2 seconds"),
+    );
+    const refusal = Option.getOrThrow(shown).preview;
+    if (refusal?._tag !== "failed") return assert.fail("Missing refusal");
+    assert.include(refusal.problems[0], {
+      name: "Fillet 1",
+      reason: "A parameter does not match its feature spec",
+    });
+    assert.lengthOf(world.onshape.branches(), 0);
+  }),
+);
+
+for (const change of ["new main", "restored sibling"] as const) {
+  scenario(`Preview: Back to draft checks again after a ${change}`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "#missing"));
+      if (change === "restored sibling") world.editOther(SIDE, setValue("Boss", "depth", "7 mm"));
+      assert.strictEqual((yield* applyAndSettle(world)).state._tag, "failed");
+      yield* world.discard;
+      if (change === "new main") world.syncOtherTab();
+      else world.restoreOther(setValue("Boss", "depth", "8 mm"));
+      yield* world.built();
+      yield* previewed(world);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 2);
+    }),
+  );
+}
 
 scenario("Preview: a refused feature comes back by name with the reason from Onshape", (world) =>
   Effect.gen(function* () {
