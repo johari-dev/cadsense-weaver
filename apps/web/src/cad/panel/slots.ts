@@ -29,7 +29,7 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
  * `still` is a stored picture of the last view, shown until the live model can take its place.
  * `empty` means the server has no model for that source.
  */
-export type CadModelPhase = "loading" | "still" | "live" | "empty" | "failed";
+export type CadModelPhase = "loading" | "switching" | "still" | "live" | "empty" | "failed";
 
 /** Why a model could not be shown, once the store has given up on it. */
 export interface CadModelFailure {
@@ -73,6 +73,8 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   readonly facts: Facts;
   /** It is there only while a button is held, so the view stays as it is. */
   readonly isHeld?: boolean;
+  /** The user picked this version for comparison, rather than editing the part. */
+  readonly keepView?: boolean;
   /**
    * Everything that floats over the model. `viewer` is there while exactly this model is live.
    * `onScreen` is what can be seen, which is the model before this one while this one loads.

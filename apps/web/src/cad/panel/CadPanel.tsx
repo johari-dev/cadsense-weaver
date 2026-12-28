@@ -40,6 +40,7 @@ import {
 } from "../../state/query";
 import { useQuietThreadShellSelector } from "../../state/entities";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { cn, randomUUID } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { endLink, type OpeningLink, stopLink, takeLink, useOpeningLink } from "../chatLinks";
@@ -167,6 +168,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const [picked, setPicked] = useState<{
     readonly threadKey: string;
     readonly shape: CadShape;
+    readonly revision: string | null;
     readonly branch: string | null;
   }>();
   /** What the user is working on, which no edit or rebuild may replace until they are done. */
@@ -606,16 +608,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       // As for a click in the row, whatever is in use stays, and the card says what to press then.
       lookAt(asked.milestoneId);
     }
+    const revision = modelRevision(source, copy, batch);
+    const pickedVersion = isWanted && picked.shape === source._tag && picked.revision === revision;
     const showShape = (shape: CadShape) => {
       if (shape === "local") setClosedWarning(null);
-      setPicked({ threadKey, shape, branch });
-      setLookingAt((now) => now && { ...now, isWanted: false });
       const next = find(shape);
-      const isOnScreen =
-        next?._tag === source._tag &&
-        modelRevision(next, copy, batch) === modelRevision(source, copy, batch);
+      const chosen = next ? modelRevision(next, copy, batch) : null;
+      setPicked({ threadKey, shape, branch, revision: chosen });
+      setLookingAt((now) => now && { ...now, isWanted: false });
       // The user chose another model, and whatever was in use on this one closes with it.
-      if (!isOnScreen) setHeld(null);
+      if (next?._tag !== source._tag || chosen !== revision) setHeld(null);
     };
     // A server that cannot rebuild a draft itself has nothing to put in the row.
     const row =
@@ -691,6 +693,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             )
           }
           shapes={shapes}
+          pickedVersion={pickedVersion}
           // What the user has chosen. The label over the model says what they see while they hold a button.
           shown={!isFlipped ? source._tag : isMilestoneChosen ? "milestone" : wanted._tag}
           seen={onScreen && { source: onScreen.facts.source, isCurrent: onScreen.isCurrent }}
@@ -710,7 +713,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         threadRef={threadRef}
         visible={visible}
         source={source}
-        revision={modelRevision(source, copy, batch)}
+        revision={revision}
+        keepView={isMilestoneChosen || pickedVersion}
         modelId={
           source._tag === "synced"
             ? copy.shapeModelId
@@ -753,6 +757,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             isComparing={canFlip}
             isFlipped={isFlipped}
             isMilestoneChosen={isMilestoneChosen}
+            pickedVersion={pickedVersion}
             hasRow={row !== null}
             setStatusLine={setStatusLine}
             onRevealWarning={closedWarning && row ? () => setClosedWarning(null) : null}
@@ -1162,6 +1167,7 @@ function OpenedPartStudio(props: {
   readonly isFlipped: boolean;
   /** The user has gone to a milestone, whatever a button shows meanwhile. */
   readonly isMilestoneChosen: boolean;
+  readonly pickedVersion: boolean;
 }) {
   const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
   const { environmentId, threadId } = threadRef;
@@ -1291,8 +1297,8 @@ function OpenedPartStudio(props: {
     isUnbuilt &&
     draft.variableStudios.length + draft.variableTables.length === 0 &&
     (history ?? []).length <= 1;
-  // Without the toolbar there is no way to turn measuring off, so it rests until that is back.
-  const toolbar = !isLoading(phase) && !isBlank;
+  // While the previous drawing is visible its tools stay mounted. Only a live viewer can act on it.
+  const toolbar = !isBlank && (!isLoading(phase) || (phase === "loading" && onScreen !== null));
   const [isRowFolded] = useShapesFolded();
   const { EditLayer } = cadPanelSlots;
   // A part that Onshape has never seen needs no sign-in before it is sent, and the form for that asks.
@@ -1346,7 +1352,7 @@ function OpenedPartStudio(props: {
   const floatingSend = batch && !isOther && (isSendProgress(batch) || isSendResult(batch));
   const notes = (
     <>
-      {(isPreview && (isGone || phase === "loading")) ||
+      {(isPreview && (isGone || (phase === "loading" && !props.pickedVersion))) ||
       (floatingSend && isLoading(phase)) ? null : (
         <ModelNote
           threadRef={threadRef}
@@ -1368,7 +1374,7 @@ function OpenedPartStudio(props: {
           )}
         </p>
       ) : null}
-      {toolbar && measuring && viewer !== null ? (
+      {toolbar && measuring && (viewer !== null || phase === "loading" || phase === "switching") ? (
         <p role="status" className={CAD_NOTE_CLASS}>
           <T>Click one or two faces or edges. Curves are approximate.</T>
         </p>
@@ -1851,17 +1857,7 @@ function DraftControls(props: {
   );
 }
 
-function isLoading(phase: CadModelPhase): boolean {
-  switch (phase) {
-    case "loading":
-    case "still":
-      return true;
-    case "live":
-    case "empty":
-    case "failed":
-      return false;
-  }
-}
+const isLoading = (phase: CadModelPhase) => phase === "loading" || phase === "still";
 
 /** A send is under way, or was merged and not read into the part yet. Until then main is newer because of it. */
 const isSending = (batch: CadBatch | null, draft: CadDraft | null) => {
@@ -1872,6 +1868,15 @@ const isSending = (batch: CadBatch | null, draft: CadDraft | null) => {
     ? isCopyBehind(batch, draft)
     : ["applying", "checking", "merging"].includes(_tag);
 };
+
+function LoadingModel() {
+  const [deadline] = useState(() => Date.now() + 500);
+  return useDeadlinePassed(deadline) ? (
+    <p role="status" className={CAD_NOTE_CLASS}>
+      <T>Loading the model</T>
+    </p>
+  ) : null;
+}
 
 /** Says so whenever the model on screen is not live. */
 function ModelNote(props: {
@@ -1891,11 +1896,9 @@ function ModelNote(props: {
   const messages = useMessages();
   switch (props.phase) {
     case "loading":
-      return (
-        <p role="status" className={CAD_NOTE_CLASS}>
-          <T>Loading the model</T>
-        </p>
-      );
+      return <LoadingModel key={JSON.stringify(props.source)} />;
+    case "switching":
+      return null;
     case "still":
       return (
         <p role="status" className={CAD_NOTE_CLASS}>

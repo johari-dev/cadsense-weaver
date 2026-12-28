@@ -1040,7 +1040,7 @@ it("keeps what the user is typing or measuring when a new shape is ready", async
   await expect.element(branch).toHaveAttribute("aria-pressed", "true");
   await now.click();
   await expect.poll(app.model, SLOW).toBe("local");
-  await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
   await app.clickModel();
   await expect.element(depth, SLOW).toBeVisible();
   await userEvent.click(depth);
@@ -1101,6 +1101,9 @@ it("keeps the model under an open tool when an agent edits the draft", async () 
   await expect.element(page.getByRole("alert")).toMatchTextContent(/needs a shape from Onshape/);
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-tool-refused.png" });
   await expect.element(button("Add fillet")).toHaveAttribute("aria-pressed", "false");
+  await main.click();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(page.getByText(/needs a shape from Onshape/)).not.toBeInTheDocument();
 });
 
 it("folds away, stays folded, and still says when something is missing", async () => {
@@ -3718,4 +3721,164 @@ it.each([380, 760])("keeps the part still under bottom notices at %i px", async 
   await act(() => app.cad.set({ batch: { ...sent, finishing: "restoring" } }));
   await expect.element(page.getByText("Loading the newest model")).toBeVisible();
   check();
+});
+
+it("keeps the part still during model switches without reloading the toolbar", async () => {
+  const { Model } = cadPanelSlots;
+  using _slot = { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }) };
+  const live = Promise.withResolvers<CadViewer>();
+  Object.assign(cadPanelSlots, {
+    Model: (props: CadModelSlotProps) => (
+      <Model {...props}>
+        {(...args) => {
+          if (args[1]) live.resolve(args[1]);
+          return props.children(...args);
+        }}
+      </Model>
+    ),
+  });
+  await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) }, { width: 380 });
+  await expect.poll(app.model, SLOW).toBe("local");
+  await button("5 features").click();
+  const card = page.getByRole("region", { name: "Features and variables" });
+  const measure = button("Measure");
+  await measure.click();
+  const viewer = await live.promise;
+  const beforeZoom = viewer.camera();
+  const settled = Promise.withResolvers<void>();
+  using _listen = { [Symbol.dispose]: viewer.onCameraSettled(settled.resolve) };
+  const box = viewer.canvas.getBoundingClientRect();
+  viewer.canvas.dispatchEvent(
+    new WheelEvent("wheel", {
+      deltaY: 100,
+      clientX: box.x + box.width / 2,
+      clientY: box.y + box.height / 2,
+      cancelable: true,
+    }),
+  );
+  await settled.promise;
+  const view = viewer.camera()!;
+  // Zooming also retargets to the face under the cursor, changing the distance it starts from.
+  expect(view).not.toEqual(beforeZoom);
+  expect(app.model()).toBe("local");
+  const destination = row.getByRole("group", { name: "Onshape" });
+  const nodes = () => [
+    app.panel.element().querySelector("canvas:not([aria-hidden])")!,
+    card.element(),
+    measure.element(),
+    main.element(),
+    now.element(),
+    destination.element(),
+    page.getByTestId("composer-editor").element(),
+  ];
+  await document.fonts.ready;
+  const original = nodes();
+  const rects = () => nodes().map((node) => node.getBoundingClientRect().toJSON());
+  const before = rects();
+  const check = () => {
+    expect(viewer.camera()).toEqual(view);
+    nodes().forEach((node, i) => expect(node).toBe(original[i]));
+    expect(rects()).toEqual(before);
+    expect(measure.element()).toHaveAttribute("aria-pressed", "true");
+  };
+  // Check every frame, since a blank picture or a toolbar remount can last just one.
+  const frames = new Set<ReturnType<typeof app.model>>();
+  const loading = app.panel.getByText("Loading the model", { exact: true });
+  let sawLoading = false;
+  let unmounted = false;
+  let moved = false;
+  let frame = 0;
+  const observe = () => {
+    frames.add(app.model());
+    unmounted ||= original.some((node) => !node.isConnected);
+    moved ||= original.some((node, i) => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      const old = before[i]!;
+      return x !== old.x || y !== old.y || width !== old.width || height !== old.height;
+    });
+    sawLoading ||= loading.query() !== null;
+    // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- inspect the canvas at every paint while changing versions
+    frame = requestAnimationFrame(observe);
+  };
+  observe();
+  using _stop = { [Symbol.dispose]: () => cancelAnimationFrame(frame) };
+  const answer = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => answer.resolve() };
+  app.waiting.for = answer.promise;
+  await main.click();
+  await expect.poll(() => app.asked.at(-1)?._tag).toBe("synced");
+  expect(app.model()).toBe("local");
+  check();
+  await expect.element(loading).toBeVisible();
+  answer.resolve();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  check();
+  await expect.element(loading).not.toBeInTheDocument();
+  sawLoading = false;
+  const count = app.asked.length;
+  for (const [control, color] of [
+    [now, "local"],
+    [main, "synced"],
+    [now, "local"],
+  ] as const) {
+    await control.click();
+    await expect.poll(app.model, SLOW).toBe(color);
+    check();
+  }
+  expect(app.asked).toHaveLength(count);
+  expect(sawLoading).toBe(false);
+  expect(unmounted).toBe(false);
+  expect(moved).toBe(false);
+  expect([...frames]).toEqual(["local", "synced"]);
+  await expect.element(destination).toHaveTextContent("Not sent");
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/steady-switch-now.png" });
+  // An update to the draft must still go through the server.
+  await measure.click();
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4)) }));
+  await expect
+    .poll(() => app.asked.at(-1), SLOW)
+    .toMatchObject({ _tag: "local", draftRevision: 4 });
+});
+
+it("returns to exact Now during a pending Main read and after a completed switch", async () => {
+  const preview = {
+    _tag: "ready",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "checked",
+    featureIds: {},
+  } as const;
+  await using app = await openPanel({
+    draft,
+    rebuild: { rebuilding: 3, result: null, preview },
+  });
+  const exact = row.getByRole("button", { name: "Now, from Onshape" });
+  await expect.poll(app.model, SLOW).toBe("batch");
+  const measure = button("Measure");
+  await measure.click();
+  await app.clickModel();
+  const reading = page.getByRole("status").filter({ hasText: /^(Area|Length)/ });
+  await expect.element(reading, SLOW).toBeVisible();
+  const answer = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => answer.resolve() };
+  app.waiting.for = answer.promise;
+  await main.click();
+  await expect.poll(() => app.asked.at(-1)?._tag).toBe("synced");
+  const reads = app.asked.length;
+  await exact.click();
+  await expect.element(measure, SLOW).toBeEnabled();
+  expect(app.asked).toHaveLength(reads);
+  await expect.element(reading).not.toBeInTheDocument();
+  answer.resolve();
+  await main.click();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  const before = app.asked.length;
+  const messages: string[] = [];
+  const observer = new MutationObserver(() => messages.push(app.panel.element().textContent));
+  observer.observe(app.panel.element(), { childList: true, subtree: true });
+  using _observe = { [Symbol.dispose]: () => observer.disconnect() };
+  await exact.click();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  expect(app.asked).toHaveLength(before);
+  expect(messages.join(" ")).not.toMatch(/Loading the model|Exact shape is coming/);
 });
