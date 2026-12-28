@@ -3098,7 +3098,9 @@ it.each([false, true])(
     );
     await act(() => app.cad.set({ batch: merged, ...rebuilt(null) }));
     await expect.element(label).toHaveTextContent("Onshape Main");
-    await expect.element(still).toBeVisible();
+    // The receipt replaces the loading message, while the saved picture stays in place.
+    await expect.element(button("In Onshape")).toBeVisible();
+    await expect.element(still).not.toBeInTheDocument();
     expect(app.model()).toBe("batch");
     download.resolve();
     await expect.element(button("Measure"), SLOW).toBeEnabled();
