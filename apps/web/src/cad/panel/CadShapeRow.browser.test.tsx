@@ -3667,7 +3667,7 @@ it.each([380, 760])(
     await expect.element(button("Measure"), SLOW).toBeEnabled();
     const tools = page.getByRole("toolbar", { name: "Model tools" });
     const positions = () =>
-      [tools, button("Select"), button("Measure")].map((item) =>
+      [tools, button("Select"), button("Measure"), button("Undo")].map((item) =>
         item.element().getBoundingClientRect().toJSON(),
       );
     const before = positions();
@@ -3676,12 +3676,16 @@ it.each([380, 760])(
     await expect.element(row).toBeVisible();
     expect(positions()).toEqual(before);
     await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, { agreed: {} }) }));
+    await expect
+      .element(page.getByRole("region", { name: "Send to Onshape and merge" }))
+      .toBeVisible();
     expect(positions()).toEqual(before);
     await act(() =>
       app.cad.set({
         batch: batchOf({ _tag: "merged", ...merge }, { agreed: {}, finishing: "updating" }),
       }),
     );
+    await expect.element(button("In Onshape")).toBeVisible();
     expect(positions()).toEqual(before);
     await act(() =>
       app.cad.set({
