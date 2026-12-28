@@ -524,6 +524,8 @@ export const CadLocalCopyStatus = Schema.Struct({
 export type CadLocalCopyStatus = typeof CadLocalCopyStatus.Type;
 
 export const CadApplyInput = Schema.Struct({
+  /** Explicit Take back click. The server supplies the inverse from its confirmed receipt. */
+  undoSizeSend: Schema.optionalKey(CadBatchId),
   ...CadThreadInput.fields,
   /**
    * The draft the user reviewed. Without it, `placing` goes alone: no part of the assembly's own document is

@@ -2509,6 +2509,7 @@
   "cd5ecc149906cb2e": "Bereit zum Zusammenführen",
   "f76849bae0544ee1": "Wird in deinen Hauptarbeitsbereich zusammengeführt",
   "dfad555b47820975": "Zusammengeführt, noch nicht geprüft",
+  "cd28f559e3f3e931": "Nach dem Senden sind Fehler aufgetreten",
   "42e288b32907b1e9": "In Onshape",
   "d60b6b409d88cae5": "Zusammengeführt",
   "51a09c6115f261a1": ["Zusammengeführt, aber ", ["name"], " ist dabei kaputtgegangen"],
@@ -3013,6 +3014,11 @@
         "other": [["count"], " Features haben dieselben Probleme wie vorher."]
       }
     ]
+  ],
+  "240e37388e421ad3": [
+    "Nach der Größenänderung konnte Onshape ",
+    ["names"],
+    " nicht neu aufbauen."
   ],
   "e7bc4bcbd3a22324": "Generierung stoppen",
   "5274e0fdc6fa45c5": "Wird gestoppt…",
@@ -4310,6 +4316,8 @@
   "0be6b2546df12f66": "Stopp",
   "2006b2e85991d03b": "In Onshape öffnen",
   "29ca254c71153479": "Onshape hat alles ohne neue Fehler neu aufgebaut. Weaver konnte die Formen nicht vergleichen.",
+  "f092e436bd913f2d": "Senden rückgängig machen",
+  "65518192aa178982": "Schließe deine aktuellen Änderungen ab, bevor du die Größen zurücksetzt.",
   "ebdad1f4c4b54fc9": "Du kannst diese Änderungen verwerfen, sobald das abgeschlossen ist.",
   "9f22ff07f313d901": "Dieselben Dinge haben sich seit deiner letzten Synchronisierung in Onshape geändert.",
   "f6ec3e9a3cf1a591": "Geh zurück zu deinem Entwurf, nimm diese Änderungen heraus und sende ihn dann erneut.",

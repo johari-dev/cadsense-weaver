@@ -285,6 +285,14 @@ export function useCadActions(
     /** With the new parts on the robot as they were on screen, if any. */
     apply: (way: SendWay, revision: number, placing?: SeenPlacing) =>
       run("apply", apply(inputOf(way, revision, placing))),
+    takeBackSizes: (undoSizeSend: CadBatchId, revision: number) =>
+      run(
+        "apply",
+        apply({
+          environmentId,
+          input: { threadId, revision, mergesWhenClean: true, undoSizeSend },
+        }),
+      ),
     queue: (batch: CadBatch, revision: number) => {
       const { input } = inputOf("merge", revision);
       return run("apply", apply({ environmentId, input: { ...input, queueAfter: batch.batchId } }));

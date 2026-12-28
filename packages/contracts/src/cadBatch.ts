@@ -545,6 +545,13 @@ export const CadBatchId = TrimmedNonEmptyString.pipe(Schema.brand("CadBatchId"))
 export type CadBatchId = typeof CadBatchId.Type;
 
 export const CadBatch = Schema.Struct({
+  /** Newly broken features found on Main, possibly from an earlier Send in this part. */
+  brokenSizes: Schema.optionalKey(
+    Schema.Struct({
+      batchId: CadBatchId,
+      features: Schema.Array(Schema.String),
+    }),
+  ),
   batchId: CadBatchId,
   plan: CadPlan,
   state: CadBatchState,
