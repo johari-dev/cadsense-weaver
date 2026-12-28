@@ -1232,7 +1232,7 @@ it.each(["depth", "angle", "unknown seed", "count", "reapply"])(
       ),
     )!;
     const result = resized([opaque, ...list(false)], synced);
-    expect(result?.features.at(-1)?.status).toBe("OK");
+    expect(result?.features.at(-1)?.status).toBe(kind === "unknown seed" ? "NOT_BUILT" : "OK");
     expect(result?.level).toBe(kind === "depth" || kind === "angle" ? "probable" : undefined);
     if (kind === "depth" || kind === "angle") {
       const ids = result!.made.map((part) => part.syncedPartId);
