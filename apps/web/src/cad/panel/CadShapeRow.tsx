@@ -821,6 +821,7 @@ export function CadShapeLabel(props: {
   readonly merged: boolean;
   readonly isBehind: boolean;
   readonly isPreviewing: boolean;
+  readonly updating: boolean;
   readonly copy: LocalCopy;
   /** The rebuild that made this computer's shape on screen. */
   readonly result: CadLocalResult | null;
@@ -850,12 +851,15 @@ export function CadShapeLabel(props: {
         ? (result.partly?.leftOut ?? missingFeatures(result)).length
         : 0;
   const isOlder = props.isBehind || (isDraft && shown.draftRevision !== copy.draftRevision);
+  // A previous frame stays visible while Now changes. Its age and uncertain
+  // bodies say nothing about the result still being built or sent.
+  const updating = props.updating && !milestone;
   const leavesOut =
     props.isPreviewing && !milestone && !isOlder
       ? []
       : [
-          isOlder ? gt`Without your latest changes` : null,
-          doubtful === 0
+          isOlder && !updating ? gt`Without your latest changes` : null,
+          doubtful === 0 || updating
             ? null
             : gt`${plural(
                 { count: doubtful },

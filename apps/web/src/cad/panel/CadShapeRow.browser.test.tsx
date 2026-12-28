@@ -386,14 +386,14 @@ const NEWS: ReadonlyArray<{
     name: "older",
     result: rebuiltHere(2),
     says: "Not sent",
-    labelled: "Local onlyWithout your latest changes",
+    labelled: "Local only",
     hasNow: true,
   },
   {
     name: "older-and-stopped",
     result: rebuiltHere(2, "bolts"),
     says: "Not sent",
-    labelled: "Local onlyWithout your latest changes3 features not shown",
+    labelled: "Local only3 features not shown",
     hasNow: true,
   },
   {
@@ -639,7 +639,10 @@ it("keeps a measurement and labels the local drawing until the exact download fi
   await expect.element(exact).toHaveAttribute("aria-pressed", "true");
   // Do not step backwards to the incomplete local result of the very same revision.
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(result, 4) }));
-  await expect.element(page.getByText("Without your latest changes").first()).toBeVisible();
+  await expect
+    .element(row.getByRole("button", { name: /Now, from Onshape.*Without your latest changes/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByText("Without your latest changes")).not.toBeInTheDocument();
   expect(app.model()).toBe("batch");
   await act(() => app.cad.set(rebuilt(rebuiltHere(4, "bolts"))));
   await expect.poll(app.model, SLOW).toBe("local");
@@ -3203,6 +3206,122 @@ it.each(["Undo", "typed", "different value"])(
     await expect.element(onMain).toBeVisible();
   },
 );
+
+// The file can win the race with readDraft. A later receipt must not replace that file
+// with Main if the same sizes survive, or retain it if those sizes were changed.
+it.each(["48 mm", "36 mm"])("checks late size rows against %s after Send", async (expression) => {
+  const { Model } = cadPanelSlots;
+  using _slot = { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }) };
+  const live: { size: string | undefined } = { size: undefined };
+  Object.assign(cadPanelSlots, {
+    Model: (props: CadModelSlotProps) => (
+      <Model {...props}>
+        {(phase, viewer, facts, ...rest) => {
+          if (viewer && facts?.source._tag === "local" && facts.source.draftRevision === 4)
+            live.size = facts.sizes?.[0]?.expression;
+          return props.children(phase, viewer, facts, ...rest);
+        }}
+      </Model>
+    ),
+  });
+  const sent = sizeDraft(3, "60 mm");
+  const fields = {
+    plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges },
+    agreed: {},
+  };
+  await using app = await openPanel(
+    { draft: sent, batch: batchOf({ _tag: "checking" }, fields), ...rebuilt(rebuiltHere(3)) },
+    { on: threadWithHistory("late-sizes-" + expression, 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.cad.holdDrafts(read.promise);
+  await act(() => app.cad.set({ draft: sizeDraft(4, "48 mm"), ...rebuilt(rebuiltHere(4)) }));
+  await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 4 });
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  expect(live.size).toBeUndefined();
+  await act(() => read.resolve());
+  await expect.poll(() => live.size).toBe("48 mm");
+  const count = app.asked.length;
+  await act(() =>
+    app.cad.set({
+      batch: batchOf({ _tag: "merged", ...merge }, { ...fields, finishing: "updating" }),
+    }),
+  );
+  await act(() =>
+    app.cad.set({
+      draft: { ...sizeDraft(5, expression, MOVED), historySince: 5 },
+      shapeModelId: "synced",
+      ...rebuilt(withoutPreview(5, { referencePending: true })),
+    }),
+  );
+  if (expression === "48 mm") {
+    await expect.element(button("Measure")).toBeDisabled();
+    expect(app.model()).toBe("local");
+    expect(app.asked.slice(count)).toEqual([]);
+  } else {
+    await expect.poll(app.model, SLOW).toBe("synced");
+  }
+});
+
+// The previous frame can still be visible before the copy status, during the next
+// rebuild and while the viewer reads its file. A real warning must return afterwards.
+it.each([false, true])("keeps the header quiet during a new size, sending %s", async (sending) => {
+  const sent = sizeDraft(3, "60 mm");
+  const partial = (revision: number) =>
+    withoutPreview(revision, {
+      partly: {
+        modelId: "partial-" + revision,
+        features: [],
+        made: [{ partId: "plate", name: "Plate" }],
+        doubtful: ["Belt", "Gear"].map((name) => ({ partId: name, name })),
+        leftOut: [],
+      },
+    });
+  const previous = partial(3);
+  const batch = batchOf(
+    { _tag: "checking" },
+    { plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges }, agreed: {} },
+  );
+  await using app = await openPanel(
+    {
+      draft: sent,
+      batch: sending ? batch : null,
+      rebuild: {
+        result: previous,
+        rebuilding: null,
+        preview: { _tag: "building", draftRevision: 3 },
+      },
+    },
+    { on: threadWithHistory("header-size-" + sending, 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const quiet = () => {
+    expect.soft(label.element().textContent).toBe("Local only");
+    expect.soft(isSeen(label)).toBe(false);
+  };
+  quiet();
+  await act(() => app.cad.set(rebuilt(previous, 4)));
+  quiet();
+  await act(() => app.cad.set({ draft: sizeDraft(4, "48 mm") }));
+  quiet();
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = read.promise;
+  await act(() => app.cad.set(rebuilt(partial(4))));
+  await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 4 });
+  if (sending) quiet();
+  read.resolve();
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  if (sending) {
+    quiet();
+    await act(() => app.cad.set({ batch: null }));
+  }
+  await expect.element(label).toHaveTextContent("Local only2 parts may be out of date");
+  expect(isSeen(label)).toBe(true);
+});
 
 it.each([
   "sent",

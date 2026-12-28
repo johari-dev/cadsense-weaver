@@ -811,6 +811,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onRevealWarning={closedWarning && row ? () => setClosedWarning(null) : null}
             nowPreviewId={now?._tag === "local" ? now.preview?.batchId : undefined}
             localResult={result}
+            updating={
+              (rebuild?.rebuilding != null && rebuild.rebuilding >= copy.draftRevision) ||
+              (batch !== null && isSendProgress(batch))
+            }
             previewing={
               rebuild?.preview?._tag === "building" &&
               rebuild.preview.draftRevision === copy.draftRevision
@@ -1181,6 +1185,7 @@ function OpenedPartStudio(props: {
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
   readonly provisional: boolean;
+  readonly updating: boolean;
   readonly previewing: boolean;
   /** The draft’s last one, whatever is on screen. */
   readonly lastRebuild: CadLocalResult | null;
@@ -1263,6 +1268,7 @@ function OpenedPartStudio(props: {
     onScreen?.source,
     onScreen?.checkedBranch,
     onScreen?.restored?.draftRevision,
+    onScreen?.sizes,
   ]);
   const see = useEffectEvent(() => props.onSee(onScreen && { facts: onScreen, isCurrent }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the model knows what is on screen, and the row of shapes beside it has to say the same
@@ -1619,6 +1625,7 @@ function OpenedPartStudio(props: {
               copy.draftRevision > showsMerge.plan.draftRevision
             }
             isPreviewing={props.previewing}
+            updating={props.updating}
             copy={copy}
             result={labelled.localResult}
             milestone={labelled.milestone}
@@ -1631,10 +1638,11 @@ function OpenedPartStudio(props: {
               labelled.source._tag === source._tag &&
               (source._tag !== "local" ||
                 (labelled.source._tag === "local" &&
-                  source.modelId === labelled.source.modelId &&
                   source.preview?.batchId === labelled.source.preview?.batchId &&
                   source.preview?.batchId === props.nowPreviewId &&
-                  source.draftRevision === labelled.source.draftRevision))
+                  ((props.updating && !source.preview) ||
+                    (source.modelId === labelled.source.modelId &&
+                      source.draftRevision === labelled.source.draftRevision))))
             }
           />
         ) : null}
