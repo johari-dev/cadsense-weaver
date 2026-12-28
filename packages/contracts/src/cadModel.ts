@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadBatchId } from "./cadBatch.ts";
-import { CadReadyPreview } from "./cadLocalRebuild.ts";
+import { CadPartialPreview, CadReadyPreview } from "./cadLocalRebuild.ts";
 import { CadMilestoneId } from "./cadMilestone.ts";
 import { OnshapeElementId, OnshapeFeatureId, OnshapeMicroversionId } from "./cadDocument.ts";
 
@@ -111,11 +111,13 @@ export type CadModelBase = typeof CadModelBase.Type;
 const SyncedSource = Schema.TaggedStruct("synced", { base: Schema.NullOr(CadModelBase) });
 const BatchSource = Schema.TaggedStruct("batch", { batchId: CadBatchId });
 const modelId = TrimmedNonEmptyString;
+export const CadPreviewModel = Schema.Union([CadReadyPreview, CadPartialPreview]);
+export type CadPreviewModel = typeof CadPreviewModel.Type;
 const LocalSource = Schema.TaggedStruct("local", {
   draftRevision: NonNegativeInt,
   modelId,
-  /** The draft tile can show its exact preview. Its bytes are read with the batch source. */
-  preview: Schema.optionalKey(CadReadyPreview),
+  /** The draft tile can show what Onshape built. Its bytes are read with the batch source. */
+  preview: Schema.optionalKey(CadPreviewModel),
 });
 const MilestoneSource = Schema.TaggedStruct("milestone", { milestoneId: CadMilestoneId, modelId });
 

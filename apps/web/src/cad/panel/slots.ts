@@ -7,7 +7,7 @@ import type {
   CadDraftVersion,
   CadDraftVersionSummary,
   CadLocalResult,
-  CadReadyPreview,
+  CadPreviewModel,
   CadMilestone,
   CadMilestoneId,
   CadModelSource,
@@ -100,7 +100,7 @@ export interface CadEditSlotProps {
   /** The thread's latest batch, null when there is none. */
   readonly batch: CadBatch | null;
   /** The model on screen: as last synced, or as that batch rebuilt it, or as this computer did. */
-  readonly shows: "synced" | "batch" | CadReadyPreview | CadLocalResult;
+  readonly shows: "synced" | "batch" | CadPreviewModel | CadLocalResult;
   /** Newest first. Empty until it is known. */
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
   /** What an earlier version holds, null if it could not be read. */

@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type CadBatchState,
+  CadBatchId,
   CAD_WS_METHODS,
   type CadLocalResult,
   CadMilestoneId,
@@ -613,6 +614,41 @@ it.each(["missing", "inaccessible"] as const)(
     }
   },
 );
+
+it("shows a checked partial drawing and names the refusal even if the file goes away", async () => {
+  const build = { rebuilding: null, result: withoutPreview(3) };
+  const failure = {
+    _tag: "failed",
+    draftRevision: 3,
+    problems: [{ ...problem(), name: "Post", reason: "No such option" }],
+  } as const;
+  const partial = {
+    _tag: "partial",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "checked",
+    omitted: 2,
+    featureIds: {},
+  } as const;
+  await using app = await openPanel({ draft, rebuild: { ...build, preview: failure } });
+  const refused = app.panel.getByText(/Post.*No such option/);
+  await expect.element(refused, SLOW).toBeVisible();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await act(() => app.cad.set({ rebuild: { ...build, preview: { ...failure, partial } } }));
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await expect.element(refused).toBeVisible();
+  await expect.element(label).toHaveTextContent("2 features not shown");
+  await expect.element(button("Undo")).toBeVisible();
+  await expect.element(branch).not.toBeInTheDocument();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/partial-preview.png" });
+  const missing = { ...partial, batchId: CadBatchId.make("missing"), modelId: "missing" };
+  app.replaced.add(missing.batchId);
+  await act(() =>
+    app.cad.set({ rebuild: { ...build, preview: { ...failure, partial: missing } } }),
+  );
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(refused).toBeVisible();
+});
 
 it("shows the feature refusal and the connection fallback in the same place", async () => {
   const build = { rebuilding: null, result: withoutPreview(3) };

@@ -770,7 +770,11 @@ export function CadShapeLabel(props: {
           : CloudIcon;
   const doubtful = isLocal ? (result?.partly?.doubtful.length ?? 0) : 0;
   const count =
-    isLocal && result !== null ? (result.partly?.leftOut ?? missingFeatures(result)).length : 0;
+    isDraft && shown.preview?._tag === "partial"
+      ? shown.preview.omitted
+      : isLocal && result !== null
+        ? (result.partly?.leftOut ?? missingFeatures(result)).length
+        : 0;
   const isOlder = props.isBehind || (isDraft && shown.draftRevision !== copy.draftRevision);
   const leavesOut =
     props.isPreviewing && !milestone && !isOlder
