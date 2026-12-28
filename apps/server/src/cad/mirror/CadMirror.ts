@@ -36,6 +36,7 @@ import {
 } from "@t3tools/contracts";
 import { changeableStudioOf, studioInDocument } from "@t3tools/shared/cadVariables";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as BigDecimal from "effect/BigDecimal";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -427,6 +428,19 @@ const holdsWork = (copy: LocalCopies.OpenCopy) =>
 const changesVariables = (copy: LocalCopies.StoredTab) =>
   copy.history.some((version) => version.changesVariables);
 
+/** The Part Studio and Variable Studio can spell the same result differently. */
+const sameFinishedValue = (own: string, listed: string | null) => {
+  if (own === listed) return true;
+  if (listed === null) return false;
+  const scalar = /^(\S+)(?: (meter|radian|degree))?$/;
+  const left = scalar.exec(own);
+  const right = scalar.exec(listed);
+  if (!left || !right || left[2] !== right[2]) return false;
+  const a = BigDecimal.fromString(left[1]!);
+  const b = BigDecimal.fromString(right[1]!);
+  return Option.isSome(a) && Option.isSome(b) && BigDecimal.equals(a.value, b.value);
+};
+
 const isOf = (
   copy: LocalCopies.OpenCopy | null,
   studio: PartStudioReads.PartStudio,
@@ -815,25 +829,46 @@ const make = Effect.gen(function* () {
   );
   // Synced Part Studios are always the default configuration. A model record
   // alone knows neither the account nor the workspace that read the list.
-  const savedPick = Effect.fn("CadMirror.savedPick")(function* (
+  const savedPart = Effect.fn("CadMirror.savedPart")(function* (
     source: CadPartStudioRef,
     accountId: OnshapeUserId,
   ) {
-    for (const from of yield* models.syncedCopies(source)) {
+    const candidates = yield* models.syncedCopies(source);
+    let shape: { from: (typeof candidates)[number]; faceMakersKnown: boolean } | null = null;
+    const missingText = [];
+    for (const from of candidates) {
       const copy = yield* copies.stored(from.syncedThreadId).pipe(Effect.orElseSucceed(() => null));
-      if (!copy?.manifest || !copy.tablesRead) continue;
-      // The first import has no older list to recover ids from. A later
-      // sync can recover just one pick without setting idsMissing.
-      if (copy.revision !== 1 && !copy.directList) continue;
+      if (!copy?.manifest) continue;
       const { unseenReferences: _, ...manifest } = copy.manifest;
       if (
         manifest.accountId !== accountId ||
         manifest.apiVersion !== OnshapeApiVersion.literal ||
-        manifest.idsMissing ||
-        !sameJson(manifest.source, source) ||
-        lacksIds(copy.baseFeatures)
+        !sameJson(manifest.source, source)
       )
         continue;
+      // The synced shape still belongs to this version even when an earlier
+      // sync recovered a pick id or could not reach every Variable Studio.
+      shape ??= { from, faceMakersKnown: copy.faceMakersKnown };
+      if (!copy.tablesRead || manifest.idsMissing || lacksIds(copy.baseFeatures)) continue;
+      // The first import has no older list to recover ids from. A later
+      // sync can recover just one pick without setting idsMissing.
+      if (copy.revision !== 1 && !copy.directList) continue;
+      // Send can read the computed rows before the separate Variable Studio
+      // verification finishes. Don't lend another chat a contradictory size.
+      const consistent = copy.variableTables.every((table) => {
+        const id = changeableStudioOf(table);
+        const studio = copy.variableStudios.find(({ elementId }) => elementId === id);
+        if (!studio) return true;
+        return table.variables.every((row) => {
+          const own = studio.variables.find(({ name }) => name === row.name);
+          return (
+            own?.type === row.type &&
+            own.expression.trim() === row.expression?.trim() &&
+            sameFinishedValue(own.value, row.value)
+          );
+        });
+      });
+      if (!consistent) continue;
       const features = copy.baseFeatures;
       const needsText = wordlessReferences(features).size > 0;
       const file = needsText
@@ -842,8 +877,7 @@ const make = Effect.gen(function* () {
             .pipe(Effect.orElseSucceed(() => null))
         : null;
       const text = file ? yield* fs.readFile(file).pipe(Effect.orElseSucceed(() => null)) : null;
-      if (needsText && !text?.length) continue;
-      return {
+      const pick = {
         from,
         manifest,
         features,
@@ -851,10 +885,13 @@ const make = Effect.gen(function* () {
         variableStudios: copy.variableStudios,
         tablesRead: copy.tablesRead,
         faceMakersKnown: copy.faceMakersKnown,
-        text,
+        text: text?.length ? text : null,
       };
+      if (!needsText || pick.text) return { pick, shape: null, linkOnly: null };
+      // Prefer a complete copy. Only links can fill in a missing sketch later.
+      if (!missingText.length) missingText.push(pick);
     }
-    return null;
+    return { pick: null, shape, linkOnly: missingText[0] };
   });
 
   const preparePicks = Effect.fn("CadMirror.preparePicks")(function* (savedFor?: OnshapeUserId) {
@@ -863,7 +900,7 @@ const make = Effect.gen(function* () {
       if (bridge.canReadAhead?.() === false) return null;
       if (savedFor !== undefined && savedFor !== accountId) return null;
       const key = new Pick({ ...source, accountId });
-      const copy = yield* savedPick(source, accountId);
+      const { pick: copy } = yield* savedPart(source, accountId);
       if (copy) {
         // An exact synced copy can identify a user of a shared size before
         // the engine is ready. The pick still checks Main before saving.
@@ -1184,13 +1221,20 @@ const make = Effect.gen(function* () {
   const readLink = Effect.fn("CadMirror.readLink")(function* (key: Pick) {
     const { accountId, microversionId: current, ...studio } = key;
     const reads = PartStudioReads.make(bridge, studio, accountId);
+    const { pick, shape, linkOnly } = yield* savedPart(
+      { ...studio, microversionId: current },
+      accountId,
+    );
+    const saved = pick ?? linkOnly;
+    if (saved) return { saved, link: null, variables: null };
     const pinned = Effect.gen(function* () {
       const microversionId = current;
       const list = yield* reads.features(microversionId);
       const { features } = list;
-      const mesh = features.length
-        ? yield* Effect.forkScoped(geometry(reads, microversionId), { startImmediately: true })
-        : null;
+      const mesh =
+        features.length && !shape
+          ? yield* Effect.forkScoped(geometry(reads, microversionId), { startImmediately: true })
+          : null;
       return { features: list, mesh };
     });
     const first = yield* Scope.fork(yield* Effect.scope);
@@ -1198,7 +1242,7 @@ const make = Effect.gen(function* () {
     const variables = yield* reads.variables(current, []);
     if (variables.microversionId !== current) {
       yield* Scope.close(first, Exit.void);
-      return { link: null, variables };
+      return { saved: null, link: null, variables };
     }
     const part = yield* Fiber.join(pending);
     const main = yield* readMain(studio, accountId, current, {
@@ -1242,7 +1286,11 @@ const make = Effect.gen(function* () {
       const file = yield* models.save(input);
       if (file) from = { syncedThreadId: input.threadId, modelId: file.modelId };
     }, building.withPermit);
-    return { link: { mesh: part.mesh, main, text, makers, users, save }, variables };
+    return {
+      saved: null,
+      link: { shape, mesh: part.mesh, main, text, makers, users, save },
+      variables,
+    };
   });
 
   // Keep only in-flight reads of this exact version. An open that followed
@@ -1355,14 +1403,11 @@ const make = Effect.gen(function* () {
     const direct = !input.opened && !input.only && input.pickedAt !== undefined;
     // A saved copy can still be waiting for the sibling scan or sketch text.
     // Join it first so both chats see the same result when that read finishes.
-    const active = direct
-      ? Option.getOrUndefined(yield* RcMap.getOption(links, linkKey))
-      : undefined;
+    const opening = direct ? yield* RcMap.get(links, linkKey) : undefined;
     const saved =
-      !active && !input.opened && (!input.only || input.only.picked)
-        ? yield* savedPick({ ...studio, microversionId: current }, input.accountId)
-        : null;
-    const opening = active ?? (direct && !saved ? yield* RcMap.get(links, linkKey) : undefined);
+      !input.opened && input.only?.picked
+        ? (yield* savedPart({ ...studio, microversionId: current }, input.accountId)).pick
+        : opening?.saved;
     const link = opening?.link;
     const { features, variableTables, variableStudios, tablesRead, manifest } =
       saved ??
@@ -1379,7 +1424,7 @@ const make = Effect.gen(function* () {
             ? input.opened.variableStudios.map(({ elementId }) => elementId)
             : [],
         expected: input.expectedMicroversionId,
-        ...(opening && { linked: { variables: opening.variables } }),
+        ...(opening?.variables && { linked: { variables: opening.variables } }),
         asksForUsers: input.only === undefined,
         picked: input.only?.picked,
       }));
@@ -1628,15 +1673,16 @@ const make = Effect.gen(function* () {
       checked && input.sent?.plan.source.elementId === studio.elementId
         ? input.sent.merged
         : undefined;
+    const reuse = saved ?? (features.length ? link?.shape : null);
     const from =
-      saved?.from ??
+      reuse?.from ??
       (merged?.modelId
         ? { batchId: merged.batchId, modelId: merged.modelId }
         : unchanged && source
           ? { before: source }
           : null);
     const isShapeLater =
-      (input.only !== undefined || !!saved || !!checked || !!unchanged) && features.length > 0;
+      (input.only !== undefined || !!reuse || !!checked || !!unchanged) && features.length > 0;
     // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
     const { shape, partsWithoutShape } =
       keepsShape || features.length === 0 || isShapeLater
@@ -1703,8 +1749,8 @@ const make = Effect.gen(function* () {
             partLooks,
             tablesRead,
             faceMakersKnown:
-              adopted && saved
-                ? saved.faceMakersKnown
+              adopted && reuse
+                ? reuse.faceMakersKnown
                 : keepsShape || (adopted && unchanged)
                   ? (latest?.faceMakersKnown ?? false)
                   : makers !== null && !isShapeLater,
@@ -1712,7 +1758,9 @@ const make = Effect.gen(function* () {
           {
             author: "user",
             history: versions,
-            directList: !checked && !unchanged && sameJson(features, baseFeatures),
+            // A checked merge supplies the raw branch list for these exact
+            // parents. Recovered ids still belong only to this draft.
+            directList: !unchanged && sameJson(features, baseFeatures),
             ...(selecting && { selecting: null }),
             discardDocument: discardRevision !== undefined && latest?.revision === discardRevision,
           },
@@ -1765,7 +1813,7 @@ const make = Effect.gen(function* () {
           return versions.versions[newer]!.revision;
         });
       }
-      if (adopted && (checked || !(saved ?? latest)?.faceMakersKnown))
+      if (adopted && (checked || !(reuse ?? latest)?.faceMakersKnown))
         yield* readMakersLater(threadId, reads, manifest.source, baseFeatures);
       yield* readSketchText(
         threadId,
@@ -1775,7 +1823,11 @@ const make = Effect.gen(function* () {
         manifest.accountId,
         unchanged ? source : undefined,
         saved?.text,
-        link?.text ? Fiber.join(link.text) : undefined,
+        link?.text
+          ? Fiber.join(link.text)
+          : direct && saved && !saved.text
+            ? Cache.get(textAhead, linkKey).pipe(Effect.orElseSucceed(() => null))
+            : undefined,
       );
       // The sketch and the sibling scan can outlast the mesh. Transfer their
       // lease before the import returns, without holding the copy lock for I/O.

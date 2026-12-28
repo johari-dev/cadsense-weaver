@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CadBatchId,
   type CadOperation,
   CadRequestError,
   OnshapeBlockedError,
@@ -1612,6 +1613,220 @@ scenario("a direct link after restart takes only the exact synced base into a ne
   }),
 );
 
+for (const [rows, mm, value, reusable] of [
+  ["matching", 24, "0.024 meter", true],
+  ["different formatting", 24, "2.4e-2 meter", true],
+  ["stale expression", 20, "0.024 meter", false],
+  ["stale value", 24, "0.020 meter", false],
+  ["wrong unit", 24, "0.024 radian", false],
+] as const) {
+  scenario(
+    `a direct link after a checked Send opens the sent size without the next edit (${rows})`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape, models } = world;
+        const elementId = OnshapeElementId.make(LOOSE);
+        const shared = (mm: number, value = `${mm / 1000} meter`) => ({
+          variableStudioReference: { referenceElementId: elementId },
+          variables: [
+            {
+              name: "heel",
+              type: "LENGTH",
+              expression: `${mm} mm`,
+              value,
+              description: "",
+            },
+          ],
+        });
+        onshape.tables[PLATE] = [shared(20)];
+        yield* world.open(PLATE);
+        yield* world.mirror.updateDraft(
+          {
+            threadId,
+            revision: (yield* world.draft).revision,
+            operations: [longer(220)],
+            variableChanges: [{ elementId, name: "heel", expression: "24 mm" }],
+          },
+          "user",
+        );
+        const click = yield* world.draft;
+        const { source, apiVersion, featureStatuses, syncedAt } = click.manifest!;
+        onshape.heels[PLATE] = 220;
+        onshape.heels[LOOSE] = 24;
+        onshape.tables[PLATE] = [shared(24)];
+        onshape.save(PLATE, LOOSE);
+        const microversionId = OnshapeMicroversionId.make(onshape.now);
+        const native = click.variableTables[1]!;
+        const computed = {
+          ...native,
+          variables: native.variables.map((row) => ({
+            ...row,
+            expression: "220 mm",
+            value: "0.22 meter",
+          })),
+        };
+        onshape.calls.length = 0;
+        yield* world.mirror.sync({
+          threadId,
+          discardRevision: click.revision,
+          expectedMicroversionId: microversionId,
+          sent: {
+            accountId,
+            apiVersion,
+            plan: {
+              source,
+              draftRevision: click.revision,
+              operations: click.operations,
+              variableChanges: click.variableChanges,
+            },
+            workingFeatures: click.workingFeatures,
+            historySince: click.placementSince ?? click.historySince,
+            featureIds: {},
+            merged: {
+              batchId: CadBatchId.make("sent"),
+              mainAt: syncedAt,
+              microversionId,
+              variableStudios: [{ ...click.variableStudios[0]!, variables: shared(24).variables }],
+              tabs: [
+                {
+                  elementId: source.elementId,
+                  features: click.workingFeatures,
+                  featureStatuses,
+                  serializationVersion: "1.2.26",
+                  libraryVersion: 3149,
+                  variableTables: [shared(mm, value), computed],
+                },
+              ],
+            },
+          },
+        });
+        yield* world.status.pipe(passTime);
+        assert.notInclude(world.askedOf(PLATE), "features");
+        yield* world.edit(230);
+        const original = yield* world.draft;
+        const synced = yield* models.shapesOf(threadId, original.manifest!.source);
+        assert.isString(synced.shapeModelId);
+        const mirror = yield* world.restartMirror;
+        const next = ThreadId.make("after send");
+        onshape.calls.length = 0;
+        yield* mirror.importPartStudio({ threadId: next, url: linkTo(PLATE), onlyIfEmpty: true });
+        const draft = yield* mirror.readDraft({ threadId: next });
+        assert.deepEqual(draft.workingFeatures, click.workingFeatures);
+        assert.deepEqual(draft.operations, []);
+        assert.deepEqual(draft.variableTables, [
+          reusable ? shared(mm, value) : shared(24),
+          computed,
+        ]);
+        const shape = yield* models.shapesOf(next, draft.manifest!.source);
+        assert.strictEqual(shape.shapeModelId, synced.shapeModelId);
+        assert.deepEqual(yield* world.draft, original);
+        if (!reusable) {
+          const reads = world.askedOf(PLATE);
+          assert.include(reads, "variables");
+          assert.notInclude(reads, "gltf");
+        } else
+          assert.deepEqual(
+            onshape.calls
+              .filter(({ method }) => method === "GET")
+              .map(({ path }) => path.split("/").at(-1)),
+            ["currentmicroversion"],
+          );
+      }),
+  );
+}
+
+scenario(
+  "a link during a size Send without a checked model waits for the new Main shape",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, mirror, models } = world;
+      const elementId = OnshapeElementId.make(LOOSE);
+      onshape.tables[PLATE] = [
+        { variableStudioReference: { referenceElementId: elementId }, variables: [] },
+      ];
+      yield* world.open(PLATE);
+      yield* mirror.updateDraft(
+        {
+          threadId,
+          revision: (yield* world.draft).revision,
+          operations: [],
+          variableChanges: [{ elementId, name: "heel", expression: "24 mm" }],
+        },
+        "user",
+      );
+      const click = yield* world.draft;
+      const { source, apiVersion } = click.manifest!;
+      const before = yield* models.shapesOf(threadId, source);
+      // Only the shared row and the resulting geometry change. The list stays identical.
+      onshape.more = extrude(110);
+      onshape.heels[LOOSE] = 24;
+      onshape.heels[PLATE] = 132;
+      onshape.save(LOOSE, PLATE);
+      const microversionId = OnshapeMicroversionId.make(onshape.now);
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const reading = yield* Deferred.make<void>();
+      onshape.before = (path) =>
+        path.endsWith("/gltf")
+          ? Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release)))
+          : Effect.void;
+      onshape.calls.length = 0;
+      const sync = yield* Effect.forkChild(
+        mirror.sync({
+          threadId,
+          discardRevision: click.revision,
+          expectedMicroversionId: microversionId,
+          sent: {
+            accountId,
+            apiVersion,
+            plan: {
+              source,
+              draftRevision: click.revision,
+              operations: [],
+              variableChanges: click.variableChanges,
+            },
+            workingFeatures: click.workingFeatures,
+            historySince: click.placementSince ?? click.historySince,
+            featureIds: {},
+          },
+        }),
+      );
+      yield* Deferred.await(held).pipe(passTime);
+      yield* world.edit(230);
+      onshape.after = (path) =>
+        path.endsWith("/features")
+          ? Deferred.succeed(reading, undefined).pipe(Effect.asVoid)
+          : Effect.void;
+      const next = ThreadId.make("during refresh");
+      const open = yield* Effect.forkChild(
+        mirror.importPartStudio({ threadId: next, url: linkTo(PLATE) }),
+      );
+      yield* Deferred.await(reading).pipe(passTime);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(sync).pipe(passTime);
+      yield* Fiber.join(open).pipe(passTime);
+      const draft = yield* mirror.readDraft({ threadId: next });
+      assert.strictEqual(draft.manifest!.source.microversionId, microversionId);
+      assert.deepEqual(draft.workingFeatures, click.baseFeatures);
+      assert.strictEqual(draft.variableStudios[0]!.variables[0]!.expression, "24 mm");
+      assert.deepEqual(draft.variableChanges, []);
+      assert.strictEqual((yield* world.heel).feature, "230");
+      const shape = yield* models.shapesOf(next, draft.manifest!.source);
+      assert.isString(shape.shapeModelId);
+      assert.notStrictEqual(shape.shapeModelId, before.shapeModelId);
+      for (const { path } of onshape.calls.filter(({ path }) => path.endsWith("/gltf")))
+        assert.include(path, `/m/${microversionId}/`);
+      onshape.calls.length = 0;
+      const later = ThreadId.make("after refresh");
+      yield* mirror.importPartStudio({ threadId: later, url: linkTo(PLATE) });
+      assert.strictEqual(
+        (yield* models.shapesOf(later, draft.manifest!.source)).shapeModelId,
+        shape.shapeModelId,
+      );
+      assert.notInclude(world.askedOf(PLATE), "gltf");
+    }),
+);
+
 // A startup with the exact editable table can identify its user before
 // the engine finishes. The guarded pick must still check Main.
 scenario("an early shared size edit uses only the saved tab and a version check", (world) =>
@@ -1780,6 +1995,83 @@ scenario("a fresh pick cannot inherit ids recovered during Sync", (world) =>
   }),
 );
 
+for (const moved of [false, true]) {
+  scenario(
+    `a direct link after recovered ids rechecks the list and keeps only the current shape (moved=${moved})`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape, models } = world;
+        const picks = (ids: string[]) => ({
+          queries: [{ deterministicIds: ids }, { deterministicIds: ["present"] }],
+        });
+        onshape.more = picks(["old"]);
+        yield* world.open(PLATE);
+        onshape.more = picks([]);
+        onshape.save(PLATE);
+        yield* world.mirror.sync({ threadId });
+        const original = yield* world.draft;
+        assert.deepEqual(original.baseFeatures[0]!.queries, picks(["old"]).queries);
+        const synced = yield* models.shapesOf(threadId, original.manifest!.source);
+        assert.isString(synced.shapeModelId);
+        if (moved)
+          onshape.after = (path) =>
+            Effect.sync(() => {
+              if (!path.endsWith("/variables")) return;
+              onshape.after = () => Effect.void;
+              onshape.heels[PLATE] = 88;
+              onshape.save(PLATE);
+            });
+        const mirror = yield* world.restartMirror;
+        const next = ThreadId.make("new link");
+        onshape.calls.length = 0;
+        yield* mirror.importPartStudio({ threadId: next, url: linkTo(PLATE), onlyIfEmpty: true });
+        const draft = yield* mirror.readDraft({ threadId: next });
+        assert.strictEqual(draft.manifest!.source.microversionId, onshape.now);
+        assert.deepEqual(draft.workingFeatures, [
+          decodeFeature(extrude(moved ? 88 : 110, picks([]))),
+        ]);
+        const shape = yield* models.shapesOf(next, draft.manifest!.source);
+        assert.isString(shape.shapeModelId);
+        assert.strictEqual(shape.shapeModelId === synced.shapeModelId, !moved);
+        const reads = world.askedOf(PLATE);
+        assert.include(reads, "features");
+        assert.strictEqual(reads.filter((name) => name === "gltf").length, moved ? 1 : 0);
+      }),
+  );
+}
+
+scenario("a direct link replaces missing sketch text without downloading the model", (world) =>
+  Effect.gen(function* () {
+    const { mirror, onshape } = world;
+    onshape.more = {
+      constraints: [{ entityId: "one", parameters: [{ parameterId: "edge", queries: [{}] }] }],
+    };
+    yield* world.open(PLATE);
+    const file = yield* mirror.sketchText({ threadId });
+    yield* world.fs.writeFileString(file!, "");
+    const restarted = yield* world.restartMirror;
+    const release = yield* Deferred.make<void>();
+    onshape.before = (path) =>
+      path.endsWith("/featurescriptrepresentation") ? Deferred.await(release) : Effect.void;
+    onshape.calls.length = 0;
+    const chats = [ThreadId.make("no sketch"), ThreadId.make("also needs sketch")];
+    for (const threadId of chats)
+      yield* restarted.importPartStudio({ threadId, url: linkTo(PLATE) });
+    yield* Deferred.succeed(release, undefined);
+    for (const threadId of chats) {
+      const text = yield* restarted.sketchText({ threadId });
+      assert.strictEqual(yield* world.fs.readFileString(text!), "[]");
+    }
+    const reads = world.askedOf(PLATE);
+    assert.lengthOf(
+      reads.filter((name) => name === "featurescriptrepresentation"),
+      1,
+    );
+    assert.notInclude(reads, "gltf");
+    assert.notInclude(reads, "features");
+  }),
+);
+
 scenario("a pick skips a truncated sketch file for another complete copy", (world) =>
   Effect.gen(function* () {
     const { mirror, onshape } = world;
@@ -1800,6 +2092,11 @@ scenario("a pick skips a truncated sketch file for another complete copy", (worl
     const pick = yield* read(source);
     assert.deepEqual(pick?.text, new TextEncoder().encode("[]"));
     assert.deepEqual(world.askedOf(PLATE), ["variables"]);
+    const next = ThreadId.make("link with complete donor");
+    yield* mirror.importPartStudio({ threadId: next, url: linkTo(PLATE) });
+    const text = yield* mirror.sketchText({ threadId: next });
+    assert.strictEqual(yield* world.fs.readFileString(text!), "[]");
+    assert.notInclude(world.askedOf(PLATE), "featurescriptrepresentation");
   }),
 );
 
