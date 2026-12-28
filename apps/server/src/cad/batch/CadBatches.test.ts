@@ -757,7 +757,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             resumedShapes++;
             return yield* Effect.forkChild(
               Effect.yieldNow.pipe(
-                Effect.andThen(() => {
+                Effect.map(() => {
                   comparing.missingBase = false;
                   comparing.before = null;
                 }),
