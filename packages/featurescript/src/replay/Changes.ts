@@ -40,6 +40,11 @@ export interface Changes {
   readonly changedInputs: ReadonlySet<string>;
   /** A feature pattern can repeat operations whose scopes do not occur in its own picks. */
   readonly repeats: ReadonlySet<string>;
+  /** Fully reapplied circular cuts whose actual scopes agree with every seed in both rebuilds. */
+  readonly repeatedCuts: ReadonlyMap<
+    string,
+    { readonly parts: ReadonlySet<string>; readonly makers: ReadonlySet<string> }
+  >;
   /** Finished solids of changed explicit cut targets. Absent if either path is uncertain. */
   readonly cutTargets: ReadonlyMap<string, ReadonlySet<string>>;
   /** The same tools with the same explicitly selected targets, before and after. */
@@ -221,6 +226,7 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
   const sameCuts = new Set<string>();
   const changedInputs = new Set<string>();
   const repeats = new Set<string>();
+  const repeatedCuts = new Map<string, NonNullable<Read["copies"]>>();
   const features = new Set<string>();
   is.features.forEach((one, index) => {
     const at = was.at.get(one.id);
@@ -228,6 +234,7 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
     if (at === undefined || !old || one.text !== old.text) return features.add(one.id);
     if (one.repeated?.length) {
       repeats.add(one.id);
+      if (one.copies && one.copies.key === old.copies?.key) repeatedCuts.set(one.id, one.copies);
       if (one.repeated.some((id) => features.has(id) || changedInputs.has(id)))
         changedInputs.add(one.id);
     }
@@ -288,6 +295,7 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
     sameOmittedInputs,
     changedInputs,
     repeats,
+    repeatedCuts,
     cutTargets,
     sameCuts,
     gone: new Set(then.keys()),
@@ -534,6 +542,50 @@ function cutInputs(
   return { targets, finished, tool: nameOf(JSON.stringify(op.tools)) };
 }
 
+// The standard pattern can catch a failed seed and carry on. Require one
+// actual cut per seed in every entered instance, including those with no
+// surviving operations. Even targets a tool missed have to be accounted for.
+function repeatedCutsOf(
+  instances: readonly (readonly string[])[],
+  seeds: readonly string[],
+  operations: ReturnType<typeof booleansOf>,
+  cuts: ReadonlyMap<string, Read>,
+  nameOf: (text: string) => number,
+) {
+  if (!instances.length || !seeds.length || operations.length !== instances.length * seeds.length)
+    return;
+  const expected = new Set(
+    instances.flatMap((instance) => seeds.map((seed) => JSON.stringify([...instance, seed]))),
+  );
+  const parts = new Set<string>();
+  const makers = new Set<string>();
+  const paths = [];
+  for (const op of operations) {
+    const seed = cuts.get(op.id[2] ?? "");
+    if (
+      op.id.length !== 4 ||
+      !expected.delete(JSON.stringify(op.id.slice(0, 3))) ||
+      !op.tools.length ||
+      !seed?.scope ||
+      !seed.targets.size ||
+      seed.direct === null
+    )
+      return;
+    const { finished } = seed.scope;
+    if (op.targets.length !== finished.size || !finished.size) return;
+    const seen = new Set<string>();
+    for (const [id] of op.targets) {
+      const target = finished.get(id);
+      if (!target || seen.has(id)) return;
+      seen.add(id);
+      parts.add(target.id);
+      paths.push([op.id, id, target.path]);
+    }
+    for (const maker of seed.targets) makers.add(maker);
+  }
+  return { parts, makers, key: nameOf(JSON.stringify([paths, [...makers]])) };
+}
+
 /** What the comparison needs of a feature. */
 interface Read {
   readonly id: string;
@@ -549,6 +601,7 @@ interface Read {
   readonly direct: number | null;
   readonly repeated?: readonly string[];
   readonly scope?: ReturnType<typeof cutInputs>;
+  readonly copies?: ReturnType<typeof repeatedCutsOf>;
 }
 
 // A boolean step defaults to all modifiable solids unless the feature
@@ -572,6 +625,7 @@ function read(
   const byId = new Map(list.features.map((feature) => [feature.featureId, feature]));
   const leftOut = new Set(rebuild.leftOut);
   const finishedPart = finishedParts(rebuild, byId, nameOf);
+  const cuts = new Map<string, Read>();
   const before: { one: Read; parts: ReadonlySet<string>; isSketch: boolean }[] = [];
   /** By name, the last feature that was left out and may have set it. */
   const unset = new Map<string, Read>();
@@ -722,10 +776,25 @@ function read(
               nameOf,
             )
           : undefined;
+      const copies =
+        resolved &&
+        uses &&
+        !feature.namespace &&
+        feature.featureType === "circularPattern" &&
+        valueOf("patternType") === "FEATURE" &&
+        valueOf("fullFeaturePattern") === true
+          ? repeatedCutsOf(
+              rebuild.models[index + 1]!.instancesOf(id),
+              features,
+              operations,
+              cuts,
+              nameOf,
+            )
+          : undefined;
       const direct = resolved
         ? nameOf(JSON.stringify([explicit, seen, scope ? [] : operations]))
         : null;
-      return {
+      const one = {
         id,
         text,
         isOut,
@@ -736,8 +805,12 @@ function read(
         direct,
         found: "",
         ...(scope && { scope }),
+        ...(copies && { copies }),
         ...(features.length && { repeated: features }),
       };
+      if (scope && valueOf("defaultScope") === false && valueOf("operationType") === "REMOVE")
+        cuts.set(id, one);
+      return one;
     }
 
     const reads = (name: string) => uses === null || isSilent || keys.has(name);

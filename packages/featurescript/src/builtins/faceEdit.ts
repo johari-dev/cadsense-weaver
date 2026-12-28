@@ -885,6 +885,11 @@ export function tidied(
     const merged = mergeAcrossStarts(oc, raw, kept);
     if (merged) done = { shape: merged.shape, history: chainHistory(before, merged.history) };
     else if (broken) done = null;
+    else if (!kept.length && algorithm instanceof oc.BRepAlgoAPI_Fuse) {
+      const joined = onSolids(oc, done.shape, (solid) => joinCylinders(oc, solid));
+      if (joined)
+        done = { shape: joined.shape, history: chainHistory(done.history, joined.history) };
+    }
   }
   const seated = done && seatSeams(oc, done.shape, inputs);
   return seated && done
@@ -1269,7 +1274,8 @@ function sameVolume(oc: Oc, a: Shape, b: Shape): boolean {
 
 /**
  * `solid` with each cylinder `face`'s seam moved to run through its `through` point (off the
- * axis), and the history; null when OpenCascade can't. A general fuse with copies of the faces
+ * axis), or with a right-handed surface at its current seam when the point is null.
+ * Returns the history, or null when OpenCascade can't. A general fuse with copies of the faces
  * whose parameters start there gives each face its copy's surface (the first arguments win where
  * faces coincide), and UnifySameDomain rejoins the pieces with the seams where those surfaces
  * start. Each copy is trimmed to its face, so it can't cut through material elsewhere on the
@@ -1279,7 +1285,7 @@ function sameVolume(oc: Oc, a: Shape, b: Shape): boolean {
 function moveSeams(
   oc: Oc,
   solid: Shape,
-  moves: readonly { face: Shape; through: Vec3 }[],
+  moves: readonly { face: Shape; through: Vec3 | null }[],
   keep: readonly Shape[] = redundancies(oc, solid),
 ): { shape: Shape; history: History } | null {
   if (shapeKind(solid) !== "SOLID") return null;
@@ -1290,13 +1296,12 @@ function moveSeams(
       const position = cylinder.Position();
       const axis = xyz(position.Direction());
       const from = xyz(position.XDirection());
-      const offset = sub(through, xyz(position.Location()));
+      const offset = through ? sub(through, xyz(position.Location())) : from;
       const toward = sub(offset, scale(axis, dot(offset, axis)));
       const angle = Math.atan2(dot(cross(from, toward), axis), dot(from, toward));
-      const turned = position.Rotated(
-        new oc.gp_Ax1(position.Location(), position.Direction()),
-        angle,
-      );
+      const turned = through
+        ? position.Rotated(new oc.gp_Ax1(position.Location(), position.Direction()), angle)
+        : new oc.gp_Ax3(position.Location(), position.Direction(), position.XDirection());
       const { VMin, VMax } = oc.BRepTools.UVBounds(oc.TopoDS.Face(face));
       const pad = (VMax - VMin) / 10;
       const whole = new oc.BRepBuilderAPI_MakeFace(
@@ -1540,6 +1545,74 @@ export function seamsClear(
 }
 
 /**
+ * Opposite extrusions of the same circle can leave a full ring between two
+ * halves of one cylinder. OpenCascade won't join them with opposite surface
+ * handedness. Rebuild only the left-handed side, keeping the seam in place.
+ * Only for unions without any deliberate splits to preserve.
+ */
+function joinCylinders(oc: Oc, solid: Shape) {
+  const rings = redundancies(oc, solid).filter(
+    (edge) =>
+      shapeKind(edge) === "EDGE" &&
+      oc.BRep_Tool.IsClosed(edge) &&
+      surfaceCurve(oc, edge) === "Circle",
+  );
+  if (!rings.length) return null;
+  const moves = subShapes(oc, solid, "FACE").flatMap((face) => {
+    if (surfaceType(oc, face) !== "Cylinder") return [];
+    const cylinder = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true).Cylinder();
+    if (cylinder.Direct()) return [];
+    return subShapes(oc, face, "EDGE").some((edge) => rings.some((ring) => edge.IsSame(ring)))
+      ? [{ face, through: null }]
+      : [];
+  });
+  if (!moves.length) return null;
+  const joined = moveSeams(oc, solid, moves, []);
+  return joined && !redundancies(oc, joined.shape).length ? joined : null;
+}
+
+/** Apply an independent repair to each solid and keep the history of its own faces. */
+function onSolids(
+  oc: Oc,
+  shape: Shape,
+  repair: (solid: Shape) => { shape: Shape; history: History } | null,
+): { shape: Shape; history: History } | null {
+  const solids = shapeKind(shape) === "SOLID" ? [shape] : subShapes(oc, shape, "SOLID");
+  // Only plain solids or compounds of them, so rebuilding the compound loses nothing.
+  if (
+    solids.reduce((count, solid) => count + subShapes(oc, solid, "FACE").length, 0) !==
+    subShapes(oc, shape, "FACE").length
+  )
+    return null;
+  const repairs = solids.map(repair);
+  if (!repairs.some(Boolean)) return null;
+  if (shapeKind(shape) === "SOLID") return repairs[0]!;
+  // Chaining independent histories would ask all the preceding solids twice
+  // at each step. Only the solid that owns a shape can answer for it.
+  const owner = new ShapeSet<History | null>(oc);
+  for (const [i, solid] of solids.entries()) {
+    for (const kind of ["FACE", "EDGE", "VERTEX"] as const)
+      for (const part of subShapes(oc, solid, kind)) {
+        const step = repairs[i]?.history ?? null;
+        // A shared edge or vertex can't take two different histories.
+        if (owner.has(part) && owner.get(part) !== step) return null;
+        owner.set(part, step);
+      }
+  }
+  return {
+    shape: compoundOf(
+      oc,
+      solids.map((solid, i) => repairs[i]?.shape ?? solid),
+    ),
+    history: {
+      deleted: (part) => owner.get(part)?.deleted(part) ?? false,
+      modified: (part) => owner.get(part)?.modified(part) ?? [],
+      generated: (part) => owner.get(part)?.generated(part) ?? [],
+    },
+  };
+}
+
+/**
  * `shape`'s solids with each cylinder seam that splits a rim arc moved through a vertex that rim
  * has anyway, the way Parasolid's seamless cylinder has no vertex there; null when none moved. Only
  * cylinder faces that aren't faces of the operation's `inputs` (ones it made or changed) move, all
@@ -1552,32 +1625,21 @@ export function seatSeams(
   shape: Shape,
   inputs: readonly Shape[],
 ): { shape: Shape; history: History } | null {
-  const solids = shapeKind(shape) === "SOLID" ? [shape] : subShapes(oc, shape, "SOLID");
-  // Only plain solids or compounds of them, so rebuilding the compound loses nothing.
-  if (
-    solids.reduce((count, solid) => count + subShapes(oc, solid, "FACE").length, 0) !==
-    subShapes(oc, shape, "FACE").length
-  )
-    return null;
   const untouched = new ShapeSet<true>(oc);
   for (const input of inputs)
     for (const face of subShapes(oc, input, "FACE")) untouched.set(face, true);
-  let history: History | null = null;
-  const seated = solids.map((solid) => {
+  return onSolids(oc, shape, (solid) => {
     const touched = subShapes(oc, solid, "FACE").filter(
       (face) => !untouched.has(face) && surfaceType(oc, face) === "Cylinder",
     );
     const moves = touched.length ? seamTargets(oc, solid, touched) : [];
-    if (moves.length === 0) return solid;
+    if (moves.length === 0) return null;
     const moved = moveSeams(oc, solid, moves);
-    if (!moved) return solid;
+    if (!moved) return null;
     if (topology(oc, moved.shape).vertices.length >= topology(oc, solid).vertices.length)
-      return solid;
-    history = history ? chainHistory(history, moved.history) : moved.history;
-    return moved.shape;
+      return null;
+    return moved;
   });
-  if (!history) return null;
-  return { shape: shapeKind(shape) === "SOLID" ? seated[0]! : compoundOf(oc, seated), history };
 }
 
 /**
