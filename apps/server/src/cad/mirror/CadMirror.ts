@@ -136,9 +136,11 @@ export interface PickInputs {
 }
 
 interface SentSizes {
+  /** Only size edits without placements can use a previous drawing. */
+  readonly drawingTarget?: CadPartStudioRef;
   /** A later draft moved intact. Only its immediate successor may use this handoff. */
   readonly carried: boolean;
-  readonly before: number;
+  readonly before: number | null;
   readonly after: number;
   readonly base: CadPartStudioRef;
   readonly originals: CadDraft["variableChanges"];
@@ -1612,6 +1614,7 @@ const make = Effect.gen(function* () {
         )
       ) {
         sentSizes.set(threadId, {
+          ...(!input.sent.plan.placed && { drawingTarget: manifest.source }),
           carried: input.sent.plan.draftRevision !== latest.revision,
           before: latest.revision,
           after: revision,
@@ -2157,16 +2160,21 @@ const make = Effect.gen(function* () {
           request,
           ...about,
         });
-        if (
-          sent &&
-          !sent.carried &&
-          copy.revision === revision &&
-          wanted &&
-          !operations.length &&
-          !partLooks
-        )
-          sentSizes.set(threadId, { ...sent, after: now });
-        else sentSizes.delete(threadId);
+        if (sent && wanted && !operations.length && !partLooks?.length) {
+          // Keep the drawing separately from the right to cross the merge.
+          // An undo, a stale write, or a change to a carried draft consumes it.
+          const crossed = copy.revision !== revision;
+          sentSizes.set(threadId, {
+            ...sent,
+            after: now,
+            ...((crossed || sent.carried || partLooks) && { before: null, originals: [] }),
+          });
+          yield* Effect.annotateCurrentSpan({
+            crossed,
+            retained: !!sent.drawingTarget,
+            revision: now,
+          });
+        } else sentSizes.delete(threadId);
         if (author === "agent" && running.has(threadId))
           lastByAgent.set(threadId, { revision: now, messageId });
         return now;

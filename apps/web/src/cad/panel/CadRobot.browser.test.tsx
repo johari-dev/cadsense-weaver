@@ -7095,6 +7095,8 @@ it.each(["stop", "fail", "discard"])(
 it.each([
   "48",
   "48 then 50",
+  "send again",
+  "cancel second",
   "intervening merge",
   "different size",
   "discard",
@@ -7154,7 +7156,7 @@ it.each([
     await act(() => app.cad.set({ draft: later, rebuild: picture(304, 50) }));
     await expect.poll(() => app.asked.models.at(-1)).toBe("local 50");
   }
-  using _timers = order === "48" ? fakeTimers() : null;
+  using _timers = order === "48" || order === "undo" ? fakeTimers() : null;
   const since = app.asked.models.length;
   const robot = {
     ...assembly.status.robot!,
@@ -7223,8 +7225,117 @@ it.each([
       }),
     );
     expect(app.asked.models.slice(since)).toEqual(["local 36"]);
+    await act(() => vi.advanceTimersByTime(4100));
+    const { finishing: _, ...done } = sent;
+    await act(() => app.cad.set({ batch: { ...done, branchWorkspaceId: null } }));
+    await expect.element(button("Measure")).toBeDisabled();
+    const bar = page.getByRole("progressbar", { name: "Loading parts" });
+    expect.soft(bar.query()).toBeNull();
+    await act(() => useLate.setState({ late: "local 36" }));
+    await expect.element(bar).toBeVisible();
+    await act(() => useLate.setState({ previous: "local 36", late: "exact 36" }));
+    const complete = { ...assembly.status.robot!, revision: status.revision, modelId: "exact 36" };
+    await act(() =>
+      app.cad.set({
+        assembly: {
+          ...loading,
+          status: { ...status, robot: complete, shapes: FULL, isLoading: false },
+        },
+      }),
+    );
+    const label = page.getByText("Loading the newest model");
+    expect.soft(label.query()).toBeNull();
+    await act(() => useLate.setState({ previous: null }));
+    await expect.element(label).toBeVisible();
+    await act(() => useLate.setState({ late: null }));
+    await act(() =>
+      app.cad.set({
+        assembly: { ...loading, status: { ...status, revision: status.revision + 1 } },
+      }),
+    );
+    await expect.element(bar).toBeVisible();
     return;
   }
+  if (order === "send again" || order === "cancel second") {
+    expect(app.asked.models.slice(since)).toEqual([]);
+    const click = batchOf(
+      { _tag: "checking" },
+      {
+        batchId: CadBatchId.make("send-again"),
+        checkedAgainst: null,
+        checkedBranch: null,
+        agreed: {},
+        plan: {
+          source,
+          draftRevision: 305,
+          operations: [],
+          variableChanges: later.variableChanges,
+        },
+      },
+    );
+    await act(() => app.cad.set({ batch: click }));
+    expect(app.asked.models.slice(since)).toEqual([]);
+    await expect.element(button("Measure")).toBeDisabled();
+    if (order === "cancel second") {
+      await act(() =>
+        app.cad.set({ batch: { ...click, state: { _tag: "discarded", mayBeInMain: false } } }),
+      );
+      await act(() =>
+        app.cad.set({
+          draft: {
+            ...later,
+            revision: 306,
+            manifest: { ...draft.manifest, source },
+            variableChanges: [],
+          },
+          batch: null,
+        }),
+      );
+      await expect.poll(() => app.asked.models.at(-1)).toBe("local 36");
+      return;
+    }
+    const nextMain = OnshapeMicroversionId.make(id("9"));
+    const receipt = {
+      ...sent,
+      batchId: click.batchId,
+      plan: click.plan,
+      checkedAgainst: source.microversionId,
+      state: { ...sent.state, mergedInto: source.microversionId, microversionId: nextMain },
+    };
+    await act(() => app.cad.set({ batch: { ...receipt, state: { _tag: "merging" } } }));
+    expect(app.asked.models.slice(since)).toEqual([]);
+    await act(() => app.cad.set({ batch: receipt }));
+    expect(app.asked.models.slice(since)).toEqual([]);
+    const again = {
+      ...status,
+      ref: { ...status.ref, microversionId: nextMain },
+      revision: status.revision + 1,
+    };
+    await act(() =>
+      app.cad.set({
+        assembly: { ...loading, status: again },
+        draft: {
+          ...later,
+          revision: 306,
+          manifest: { ...draft.manifest, source: { ...source, microversionId: nextMain } },
+          variableChanges: [],
+        },
+        rebuild: { rebuilding: null, result: null },
+      }),
+    );
+    expect(app.asked.models.slice(since)).toEqual([]);
+    await expect.element(button("Measure")).toBeDisabled();
+    const done = { ...assembly.status.robot!, revision: again.revision, modelId: "exact 48" };
+    await act(() =>
+      app.cad.set({
+        assembly: { ...loading, status: { ...again, robot: done, shapes: FULL, isLoading: false } },
+      }),
+    );
+    await expect.poll(() => app.asked.models.at(-1)).toBe("exact 48");
+    expect(app.asked.models.slice(since)).toEqual(["exact 48"]);
+    return;
+  }
+
   const unsupported = stoppedAtOriginal(305);
   const waiting = { ...unsupported, referencePending: true as const };
   const checking = page.getByText("Onshape is checking this preview.");
@@ -7319,4 +7430,53 @@ it.each([
   );
   await expect.poll(() => app.asked.models.at(-1)).toBe("rebuilt size");
   expect(app.asked.models.slice(since)).toEqual(["rebuilt size"]);
+});
+
+it("shows the newest size while the last Send is loading, only on the matching tab and revision", async () => {
+  const { assembly, batch, loading } = previewedRobot();
+  const main = partOf("4", 304, []);
+  const source = { ...main.manifest.source, microversionId: batch.state.microversionId };
+  const variableChanges = [
+    { elementId: OnshapeElementId.make(id("8")), name: "height", expression: "42 in" },
+  ];
+  const draft = { ...main, variableChanges, manifest: { ...main.manifest, source } };
+  const afterSend = {
+    source,
+    robot: loading.status.ref.elementId,
+    draftRevision: 304,
+    modelId: "next local",
+    baseModelId: assembly.status.robot!.modelId,
+  };
+  const rebuild = { rebuilding: 304, result: null, afterSend };
+  await using app = await openRobot({ assembly: loading, draft, batch, rebuild });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("next local");
+  await act(() =>
+    app.cad.set({ rebuild: { ...rebuild, afterSend: { ...afterSend, draftRevision: 303 } } }),
+  );
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        ...rebuild,
+        afterSend: {
+          ...afterSend,
+          source: { ...source, elementId: OnshapeElementId.make(id("1")) },
+        },
+      },
+    }),
+  );
+  expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  const click = batchOf(
+    { _tag: "checking" },
+    {
+      plan: { operations: [], variableChanges, source, draftRevision: draft.revision },
+      checkedAgainst: null,
+      checkedBranch: null,
+    },
+  );
+  await act(() => app.cad.set({ rebuild, batch: click }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("next local");
+  // A comparison withdrew the picture while the same edit was being checked.
+  await act(() => app.cad.set({ rebuild: { rebuilding: 304, result: null } }));
+  expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
 });

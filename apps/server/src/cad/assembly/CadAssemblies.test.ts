@@ -2927,6 +2927,8 @@ robotTest(
       const neighbour = yield* hold(onshape, `/e/${ARM}/features`);
       yield* assemblies.sync({ threadId, merged: { source, checked } });
       yield* neighbour.reached;
+      const drawing = assemblies.read({ threadId, forDrawing: true });
+      assert.isNull((yield* drawing).readyShapes?.[2]);
       yield* neighbour.release;
       const waiting = yield* assemblies.status({ threadId }).pipe(
         Stream.filter((s) => s?.shapes[2] === "ready"),
@@ -2934,8 +2936,13 @@ robotTest(
         Effect.map((s) => Option.getOrThrow(s)!),
       );
       assert.strictEqual(waiting.shapes[1], "waiting");
+      const partial = yield* drawing;
+      assert.isUndefined(partial.original);
+      assert.isNull(partial.readyShapes?.[1]);
+      assert.isString(partial.readyShapes?.[2]);
       yield* Deferred.succeed(release, modelId);
       assert.isTrue((yield* settled(assemblies)).robot?.isWhole);
+      assert.strictEqual((yield* drawing).original?.shapes[2], partial.readyShapes?.[2]);
       assert.isFalse(onshape.calls.some(({ path }) => path.endsWith("/gltf")));
 
       // A save after the merge cannot take the delayed model. The independent arm still holds.

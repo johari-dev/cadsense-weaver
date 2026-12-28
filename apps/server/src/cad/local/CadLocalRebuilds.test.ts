@@ -4,6 +4,9 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  type CadAssembly,
+  type CadAssemblyStatus,
+  type CadPartStudioRef,
   type CadLocalRebuild,
   type CadManifest,
   type CadMilestone,
@@ -33,6 +36,7 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 
 import * as ServerConfig from "../../config.ts";
+import * as CadAssemblies from "../assembly/CadAssemblies.ts";
 import agentHole from "../batch/fixtures/agent-hole.json" with { type: "json" };
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 import { importParts, type TestTable } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
@@ -133,10 +137,12 @@ const startWorld = Effect.fn("startWorld")(function* (
     puppet = false,
     brokenState = false,
     variableTables = [],
+    robot = false,
   }: {
     readonly puppet?: boolean;
     readonly brokenState?: boolean;
     readonly variableTables?: ReadonlyArray<TestTable>;
+    readonly robot?: boolean;
   } = {},
 ) {
   const copies = yield* importParts(new Map(parts), variableTables);
@@ -167,6 +173,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   >();
   const milestoneSaves: Array<CadMilestoneId> = [];
   let beforeSave: Effect.Effect<void> = Effect.void;
+  let beforeDrop: Effect.Effect<void> = Effect.void;
   let afterRead: Effect.Effect<void> = Effect.void;
   let beforeMilestone: Effect.Effect<void> = Effect.void;
   let afterMilestone: Effect.Effect<void> = Effect.void;
@@ -180,6 +187,91 @@ const startWorld = Effect.fn("startWorld")(function* (
   let referencePending = false;
   let text: { readonly path: string; readonly content: string } | null = null;
   const stateDir = path.join(folder, "state");
+  // Two real part copies share one table. Stand in for assembly reads and
+  // the merge receipt, leaving the worker, subscription and verdict live.
+  let base: CadPartStudioRef | undefined;
+  const neighbour = OnshapeElementId.make("1".padStart(24, "0"));
+  let sent: CadPartStudioRef | undefined;
+  let side: string | null = "side";
+  let original: CadAssembly | undefined;
+  let pictures = 0;
+  const unused = () => Effect.die("Only assembly reads and drawing are expected");
+  let beforePicture: Effect.Effect<void> = Effect.void;
+  const robotLayer = robot
+    ? Layer.merge(
+        Layer.succeed(CadAssemblies.CadAssemblies)({
+          preload: unused,
+          open: unused,
+          sync: unused,
+          cancel: unused,
+          studioFor: unused,
+          learnTabVersions: unused,
+          drawWith: unused,
+          shapeOf: unused,
+          loadShape: unused,
+          expectShape: unused,
+          holdDrawing: () => null,
+          keepSentDrawing: unused,
+          readDraftDrawing: unused,
+          drawDraft: unused,
+          readThumbnail: unused,
+          readModel: unused,
+          status: () =>
+            Stream.succeed<CadAssemblyStatus | null>(
+              original
+                ? {
+                    url: "",
+                    name: original.name,
+                    ref: original.ref,
+                    revision: sent ? 2 : 1,
+                    syncedAt: "",
+                    isLoading: referencePending && side !== null,
+                    shapes: [referencePending ? "waiting" : "ready", side ? "ready" : "waiting"],
+                    robot: null,
+                    isDrawingBroken: false,
+                    stoppedBy: null,
+                  }
+                : null,
+            ).pipe(Stream.concat(Stream.never)),
+          read: () =>
+            Effect.sync(() => {
+              if (!original) throw new Error("Missing assembly");
+              const own = referencePending ? null : saved.get(other)!.modelId;
+              return {
+                assembly: original,
+                revision: sent ? 2 : 1,
+                readyShapes: [own, side],
+                ...(own && side && { original: { robot: "original", shapes: [own, side] } }),
+              };
+            }),
+          readFrom: () =>
+            Effect.sync(() =>
+              original && sent
+                ? {
+                    ref: { ...original.ref, microversionId: sent.microversionId },
+                    revision: 2,
+                    askedAt: "",
+                    tabs: new Map(),
+                  }
+                : null,
+            ),
+        }),
+        Layer.succeed(CadModels.CadShapes)({
+          saveShape: unused,
+          keepShape: unused,
+          pinShape: unused,
+          readAssembly: unused,
+          dropAssembly: unused,
+          holdDraft: () => ({ release: () => {}, restore: unused() }),
+          saveAssembly: () =>
+            Effect.map(beforePicture, () => ({
+              modelId: "picture " + ++pictures,
+              missing: [],
+              own: {},
+            })),
+        }),
+      )
+    : Layer.empty;
   if (brokenState) {
     yield* fs.makeDirectory(path.join(stateDir, "userdata"), { recursive: true });
     yield* fs.writeFileString(path.join(stateDir, "userdata", "cad"), "in the way");
@@ -189,9 +281,21 @@ const startWorld = Effect.fn("startWorld")(function* (
       ...LocalBuilder.DEFAULT_OPTIONS,
       ...(puppet ? { worker, stepTimeout: "1 second" } : {}),
     }).pipe(
+      Layer.provide(robotLayer),
       Layer.provide(
         Layer.succeed(CadMirror.CadMirror)({
           ...copies.mirror,
+          sizesBeforeSend: (threadId, revision) =>
+            sent && base && threadId === mine
+              ? {
+                  base,
+                  drawingTarget: sent,
+                  after: revision,
+                  before: null,
+                  carried: false,
+                  originals: [],
+                }
+              : copies.mirror.sizesBeforeSend(threadId, revision),
           readDraft: (input) =>
             copies.mirror.readDraft(input).pipe(
               Effect.map((draft) => ({
@@ -226,6 +330,9 @@ const startWorld = Effect.fn("startWorld")(function* (
             ).pipe(
               Effect.map((onshapePath) => ({
                 onshapePath,
+                ...(robot &&
+                  onshapePath &&
+                  saved.has(other) && { shapeModelId: saved.get(other)!.modelId }),
                 synced,
                 ...(referencePending && { referencePending: true as const }),
                 storedAt: null,
@@ -246,13 +353,16 @@ const startWorld = Effect.fn("startWorld")(function* (
           keptChanges: Stream.empty,
           keptMilestones: () => Effect.sync(() => new Set(kept.keys())),
           dropLocal: (threadId, of) =>
-            Effect.sync(() => {
-              if (of._tag === "local") saved.delete(threadId);
-              else {
-                savedMilestones.delete(threadId);
-                kept.delete(of.milestoneId);
-              }
-            }),
+            Effect.andThen(
+              beforeDrop,
+              Effect.sync(() => {
+                if (of._tag === "local") saved.delete(threadId);
+                else {
+                  savedMilestones.delete(threadId);
+                  kept.delete(of.milestoneId);
+                }
+              }),
+            ),
           saveLocal: ({ threadId, source, modelPath, keep }) =>
             Effect.suspend(() => beforeSave).pipe(
               Effect.andThen(fs.readFile(modelPath)),
@@ -286,6 +396,53 @@ const startWorld = Effect.fn("startWorld")(function* (
   const edit = copies.editAsUser;
   return {
     ...copies,
+    showRobot: (source: CadPartStudioRef, partId: string) => {
+      base = source;
+      original = {
+        formatVersion: 1,
+        name: "Pair",
+        ref: { ...base, elementId: OnshapeElementId.make("e".repeat(24)) },
+        sources: [base.elementId, neighbour].map((elementId) => ({
+          documentId: source.documentId,
+          microversionId: source.microversionId,
+          elementId,
+          versionId: null,
+          configuration: "default",
+        })),
+        pieces: ["Plate", "Side"].map((name, source) => ({
+          path: [name],
+          name,
+          kind: "part",
+          state: "shown",
+          isHidden: false,
+          transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, source, 0, 0, 1],
+          shape: { source, partId },
+        })),
+        mates: {
+          features: [],
+          patterns: [],
+          fixed: [],
+          notKnown: { owners: [], fixed: [], unread: 0 },
+        },
+      };
+    },
+    checked: (target: CadPartStudioRef, neighbourModel: string | null, stale: boolean) => {
+      sent = target;
+      if (!original) throw new Error("Missing assembly");
+      side = neighbourModel;
+      original = {
+        ...original,
+        ref: { ...original.ref, microversionId: target.microversionId },
+        sources: original.sources.map((source, index) => ({
+          ...source,
+          microversionId: stale && index === 1 ? source.microversionId : target.microversionId,
+        })),
+      };
+    },
+    pictures: () => pictures,
+    beforePicture: (effect: Effect.Effect<void>) => {
+      beforePicture = effect;
+    },
     rebuilds,
     edit,
     saved,
@@ -380,6 +537,9 @@ const startWorld = Effect.fn("startWorld")(function* (
       [beforeMilestone, afterMilestone] = [before, after];
     },
     /** Runs before each model is stored. */
+    beforeDrop: (effect: Effect.Effect<void>) => {
+      beforeDrop = effect;
+    },
     beforeSave: (effect: Effect.Effect<void>) => {
       beforeSave = effect;
     },
@@ -2000,6 +2160,171 @@ const readIds = (model: string | undefined) => {
   );
   return header.parts.map(({ partId }) => partId);
 };
+
+// A Send can change a second studio. Its old mesh cannot follow the next size.
+// With independent neighbours, a missing mesh still needs a verdict. Another
+// chat opening a robot or a concurrent agent check cannot erase either result.
+it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
+  "kept drawing after Send with %s neighbour",
+  (mode) =>
+    run(
+      Effect.gen(function* () {
+        const unknown = decodeFeature({
+          ...custom("opaque"),
+          featureType: "external",
+          parameters: [],
+        });
+        const world = yield* startWorld(
+          [
+            [mine, [unknown, ...withoutSizes.slice(0, 2)]],
+            [other, withoutSizes.slice(0, 2)],
+          ],
+          {
+            robot: true,
+            variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+          },
+        );
+        yield* world.rebuild(other);
+        yield* world.onshapeHas(other);
+        const draft = world.mirror.readDraft({ threadId: mine });
+        const part = readIds(world.saved.get(other)?.bytes)[0]!;
+        world.showRobot((yield* draft).manifest!.source, part);
+        yield* setValues(world, { thk: "20 mm" });
+        const first = yield* draft;
+        const watch = world.rebuilds.watch({ threadId: mine });
+        yield* watch.pipe(Stream.runDrain, Effect.forkScoped);
+        yield* world.until(mine, ({ result }) => result?.draftRevision === first.revision);
+        world.onshapeHasNone();
+        world.waitForReference(true);
+        yield* world.syncTables(mine, thicker, first.revision);
+        world.checked(
+          (yield* draft).manifest!.source,
+          mode === "unconfirmed" ? null : mode === "shared" ? "new side at the sent size" : "side",
+          mode === "stale",
+        );
+        if (mode === "clean") {
+          // Pause the agent after the verdict and before publication. The
+          // debounced panel must join it instead of clearing its state.
+          const dropping = yield* Deferred.make<void>();
+          const panel = yield* Deferred.make<void>();
+          world.beforeDrop(
+            Effect.andThen(Deferred.succeed(dropping, undefined), Deferred.await(panel)),
+          );
+          const check = yield* world.rebuild().pipe(Effect.forkScoped);
+          yield* Deferred.await(dropping).pipe(Effect.timeout("5 seconds"));
+          world.afterShapesRead(Effect.asVoid(Deferred.succeed(panel, undefined)));
+          yield* Deferred.await(panel).pipe(Effect.timeout("5 seconds"));
+          const result = yield* Fiber.join(check);
+          assert.strictEqual(result.draftRevision, (yield* draft).revision);
+          assert.strictEqual((yield* world.rebuilds.current({ threadId: mine })).result, result);
+          return;
+        }
+        const drawing = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        if (mode === "independent")
+          world.beforePicture(
+            Effect.andThen(Deferred.succeed(drawing, undefined), Deferred.await(finish)),
+          );
+        yield* setValues(world, { thk: "22 mm" });
+        const revision = (yield* draft).revision;
+        const agent =
+          mode === "independent"
+            ? yield* Deferred.await(drawing).pipe(
+                Effect.andThen(world.rebuild()),
+                Effect.forkScoped,
+              )
+            : null;
+        if (agent) {
+          yield* Deferred.await(drawing).pipe(Effect.timeout("10 seconds"));
+          yield* Effect.yieldNow;
+          yield* Deferred.succeed(finish, undefined);
+        }
+        const observed = yield* watch.pipe(
+          Stream.filter(
+            (state) =>
+              state.picture?.draftRevision === revision || state.result?.draftRevision === revision,
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("12 seconds"),
+        );
+        if (mode !== "independent") {
+          assert.strictEqual(world.pictures(), 0);
+          assert.isUndefined(observed.picture);
+          return;
+        }
+        assert.strictEqual(observed.picture?.modelId, "picture 1");
+        const current = world.rebuilds.current({ threadId: mine });
+        const settled = yield* watch.pipe(
+          Stream.filter(
+            (state) => state.result?.draftRevision === revision && state.rebuilding === null,
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("5 seconds"),
+        );
+        assert.strictEqual(settled.picture?.modelId, "picture 1");
+        assert.isTrue(settled.result?.referencePending);
+        assert.strictEqual((yield* Fiber.join(agent!)).draftRevision, revision);
+        // The edited studio arrives after the picture. It must not replace it or publish twice.
+        yield* world.onshapeHas(other);
+        world.waitForReference(false);
+        assert.strictEqual((yield* world.rebuild()).draftRevision, revision);
+        assert.strictEqual((yield* current).picture?.modelId, "picture 1");
+        yield* world.rebuilds.releaseAssembly;
+        assert.strictEqual((yield* current).picture?.modelId, "picture 1");
+        assert.strictEqual((yield* current).result?.draftRevision, revision);
+        assert.strictEqual(world.pictures(), 1);
+        assert.notProperty((yield* current).result, "referencePending");
+        // A conflicting exact response must withdraw this drawing and block the next size.
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const different = world.saved.get(other)!;
+        const folder = path.join(world.stateDir, "userdata", "cad-models");
+        yield* fs.makeDirectory(folder, { recursive: true });
+        yield* fs.writeFile(
+          path.join(folder, different.modelId + ".cadm"),
+          Buffer.from(different.bytes, "base64"),
+        );
+        assert.strictEqual(
+          yield* world.rebuilds.comparePreview({
+            threadId: mine,
+            draftRevision: revision,
+            localModelId: settled.picture!.partModelId,
+            onshapeModelId: different.modelId,
+            made: settled.picture!.partly!.made,
+          }),
+          "differs",
+        );
+        assert.isUndefined((yield* current).picture);
+        yield* setValues(world, { thk: "23 mm" });
+        yield* world.rebuild();
+        assert.isUndefined((yield* current).picture);
+        assert.strictEqual(world.pictures(), 1);
+      }),
+    ),
+);
+
+it.live("a Send can read the current drawing while an agent is waiting for base inputs", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld();
+      const reading = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      world.afterShapesRead(
+        Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(resume)),
+      );
+      const agent = yield* world.rebuild().pipe(Effect.forkScoped);
+      yield* Deferred.await(reading);
+      const snapshot = yield* Effect.suspend(() => world.rebuilds.current({ threadId: mine })).pipe(
+        Effect.timeoutOption("1 second"),
+        Effect.ensuring(Deferred.succeed(resume, undefined)),
+      );
+      assert.deepEqual(Option.getOrThrow(snapshot), { rebuilding: null, result: null });
+      yield* Fiber.join(agent);
+    }),
+  ),
+);
 
 // Wrong evidence can come from a stale file, revision or mapping, two exchanged
 // parts, or an unchanged id hiding an edit. A check may not certify another size,

@@ -2226,6 +2226,16 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           const next = yield* world.draft;
           expect(next.variableStudios[0]?.variables[0]?.expression).toBe("60 mm");
           expect(next.variableChanges).toEqual([change("width", "40 mm")]);
+          if (delay === 0) {
+            // The new size was already saved before the receipt. Only the
+            // newer field can cross the merge, and the drawing keeps its base.
+            expect(world.mirror.sizesBeforeSend(threadId, next.revision)).toMatchObject({
+              base: click.manifest!.source,
+              drawingTarget: next.manifest!.source,
+              before: click.revision + 1,
+              carried: true,
+            });
+          }
           expect(yield* Effect.flip(restore)).toEqual(requestError("draft-changed"));
           const history = yield* world.history;
           const last = history[0];
@@ -2234,6 +2244,49 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           expect((yield* world.version(first!.revision)).variableChanges).toEqual([]);
           expect(first?.undoTo).toBeNull();
         }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    // The open field can send 42 from the pre-receipt revision. Consuming
+    // that permission must neither lose the drawing nor allow a second stale edit.
+    it.effect("keeps the checked drawing for 42 then 36 immediately after Send", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = [row("width", "36 in"), ...SIZES.slice(1)];
+        yield* world.setValues(yield* world.import(), change("width", "60 in"));
+        const click = yield* world.draft;
+        const { source, syncedAt, featureStatuses } = click.manifest!;
+        const rows = [row("width", "60 in"), ...SIZES.slice(1)];
+        world.onshape.editTable(rows);
+        const mesh = yield* Deferred.make<string | null>();
+        yield* refresh(world, click, {}, [], {
+          batchId: CadBatchId.make("sent"),
+          mainAt: syncedAt,
+          microversionId: world.onshape.microversion,
+          takeModel: () => ({ ready: Deferred.await(mesh), release: Effect.void }),
+          variableStudios: [{ ...click.variableStudios[0]!, variables: rows }],
+          tabs: [
+            {
+              elementId: source.elementId,
+              features: click.baseFeatures,
+              featureStatuses,
+              serializationVersion: "1.2.27",
+              libraryVersion: 3200,
+            },
+          ],
+        });
+        const receipt = yield* world.draft;
+        const retained = (revision: number) => world.mirror.sizesBeforeSend(threadId, revision);
+        const target = receipt.manifest!.source;
+        expect(retained(receipt.revision)).toMatchObject({ base: source, drawingTarget: target });
+        const first = yield* world.setValues(click.revision, change("width", "42 in"));
+        expect(retained(first.revision)).toMatchObject({ base: source, drawingTarget: target });
+        const stale = world.setValues(click.revision, change("height", "24 mm"));
+        expect(yield* Effect.flip(stale)).toEqual(requestError("draft-changed"));
+        const last = yield* world.setValues(first.revision, change("width", "36 in"));
+        expect(retained(last.revision)).toMatchObject({ base: source, drawingTarget: target });
+        expect((yield* world.draft).variableChanges).toEqual([change("width", "36 in")]);
+        yield* Deferred.succeed(mesh, "checked");
+      }),
     );
 
     // A late mesh must not delay a return to the old value, overwrite a

@@ -4,7 +4,12 @@ import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadBatch, CadBatchId, CadFeatureProblem, CadPartLook } from "./cadBatch.ts";
 import { CadMateCenter } from "./cadMates.ts";
 import { CadPlace } from "./cadPlacing.ts";
-import { OnshapeFeatureId, OnshapeMicroversionId } from "./cadDocument.ts";
+import {
+  CadPartStudioRef,
+  OnshapeElementId,
+  OnshapeFeatureId,
+  OnshapeMicroversionId,
+} from "./cadDocument.ts";
 
 /** How one feature of the draft came out on this computer. Onshape has not seen it. */
 export const CadLocalFeature = Schema.Struct({
@@ -268,5 +273,15 @@ export const CadLocalRebuild = Schema.Struct({
   placingDraft: Schema.optionalKey(Schema.Literal(true)),
   /** The assembly drawing with the draft's solids substituted, for this assembly and edit only. */
   drawing: Schema.optionalKey(CadDraftDrawing),
+  /** Display only. The drawing base can predate this edit's actual Send base. */
+  afterSend: Schema.optionalKey(
+    Schema.Struct({
+      source: CadPartStudioRef,
+      robot: OnshapeElementId,
+      draftRevision: NonNegativeInt,
+      baseModelId: TrimmedNonEmptyString,
+      modelId: TrimmedNonEmptyString,
+    }),
+  ),
 });
 export type CadLocalRebuild = typeof CadLocalRebuild.Type;

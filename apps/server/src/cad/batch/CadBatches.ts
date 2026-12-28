@@ -43,7 +43,6 @@ import {
   OnshapeWorkspaceId,
   ThreadId,
   CadDraftPreview,
-  type CadLocalRebuild,
   type CadLocalResult,
   OnshapeDocumentId,
   OnshapeApiVersion,
@@ -155,7 +154,9 @@ import { listParts } from "../readGeometry.ts";
 
 /** Server-only evidence for comparing the complete studio, including parts absent from the robot. */
 export type BranchPreview = CadDraftPreview & { readonly partIds?: readonly string[] };
-export type DraftStatus = CadLocalRebuild & { readonly preview?: BranchPreview };
+export type DraftStatus = Omit<CadLocalRebuilds.RebuildState, "original"> & {
+  readonly preview?: BranchPreview;
+};
 
 /**
  * Sends a thread's draft to a temporary Onshape branch, checks it, then merges or discards it.
@@ -1701,19 +1702,27 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     { source, draftRevision, variableChanges, operations }: CadBatch["plan"],
   ) {
-    const current = Option.getOrNull(yield* Stream.runHead(rebuilds.watch({ threadId })));
+    const current = yield* rebuilds.current({ threadId });
     const local = current?.result;
     const sizeOnly = !!variableChanges?.length && !operations.length;
+    const picture =
+      sizeOnly &&
+      current?.picture?.draftRevision === draftRevision &&
+      sameJson(current.picture.source, source)
+        ? current.picture
+        : undefined;
     const localModelId =
-      current?.rebuilding === null &&
+      picture?.partModelId ??
+      (current?.rebuilding === null &&
       local?.draftRevision === draftRevision &&
       !CadLocalRebuilds.isIncompleteDrawing(local) &&
       !(sizeOnly && local.stop && !local.partly?.level)
         ? (local.partly?.modelId ?? local.modelId)
-        : null;
+        : null);
+    const partly = picture?.partly ?? local?.partly;
     return {
-      input: { threadId, tab: source, draftRevision, localModelId },
-      isBlocked: () => !!local?.partly && rebuilds.isBlocked(local.partly),
+      input: { threadId, tab: source, draftRevision, localModelId, ...(picture && { picture }) },
+      isBlocked: () => !!partly && rebuilds.isBlocked(partly),
       advanced: (current?.rebuilding ?? local?.draftRevision ?? -1) > draftRevision,
     };
   });
@@ -1750,11 +1759,13 @@ const make = Effect.gen(function* () {
       needsFinishing(saved) &&
       checkedAgainst === plan.source.microversionId
     ) {
-      const { input, advanced } = yield* drawingAt(threadId, plan);
+      const { input, advanced, isBlocked } = yield* drawingAt(threadId, plan);
       if (isTakenBack(saved)) return;
       // A busy assembly may save after publication. Transfer the pin to that
       // save, unless the rebuild of the same edit withdrew its approval.
-      const clicked = saved.agreed && takeDrawing(saved.agreed.yesId);
+      const clicked =
+        (saved.agreed && takeDrawing(saved.agreed.yesId)) ??
+        (input.picture ? placedSends.holdDrawing({ ...input, isBlocked }) : null);
       const held =
         clicked &&
         (advanced ||
@@ -6131,10 +6142,23 @@ const make = Effect.gen(function* () {
           SubscriptionRef.changes(panel),
           refusals,
         ).pipe(
-          Stream.map(([{ rebuilding, result }, preview, sent, refused]) => {
+          Stream.map(([{ rebuilding, result, picture }, preview, sent, refused]) => {
             if (kept && !refused && sent === kept && rebuilding === null && !result)
               return { rebuilding: kept.draftRevision, result, preview: kept };
-            const local = { rebuilding, result };
+            const local = {
+              rebuilding,
+              result,
+              ...(picture && {
+                picture,
+                afterSend: {
+                  source: picture.source,
+                  robot: picture.robot,
+                  draftRevision: picture.draftRevision,
+                  modelId: picture.modelId,
+                  baseModelId: picture.baseModelId,
+                },
+              }),
+            };
             const revision = rebuilding ?? result?.draftRevision;
             if (refused && refused.draftRevision === revision)
               return { ...local, preview: refused };
