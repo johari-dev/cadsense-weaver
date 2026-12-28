@@ -146,9 +146,11 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
     );
     // A comparison from disk has no incremental studio. Rebuild precisely
     // its checked list, including any accepted corrections to face moves.
-    if (typeof request.prepareOnly === "object" && usedOriginal) {
-      const { whileExists } = request.prepareOnly;
-      prime(base, judged, () => NodeFS.existsSync(whileExists));
+    const marker = request.prepareOnly;
+    if (typeof marker === "object" && usedOriginal) {
+      prime(base, judged, () => NodeFS.existsSync(marker.whileExists));
+    } else if (marker === "assembly" && base.okMoves?.length) {
+      prime(base, judged);
     }
     const partly = request.prepareOnly
       ? null

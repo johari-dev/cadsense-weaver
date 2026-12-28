@@ -440,10 +440,18 @@ export const makeBuilder = (
     const original = inputsOf(inputs);
     // Before the mesh arrives try exactly what prepare will check. A
     // restored judgment may already have rejected every trial move.
-    const moves = checked
-      ? checked.moves
-      : movesWithoutDeletedFaces(original.list.features, inputs.okMoves ?? []);
-    if (inParts && inParts.key !== keyOf(inputs, moves)) return;
+    const trials = () => movesWithoutDeletedFaces(original.list.features, inputs.okMoves ?? []);
+    const moves = checked ? checked.moves : trials();
+    if (inParts) {
+      if (inParts.draft !== null) return;
+      const key = keyOf(inputs, moves);
+      if (inParts.key !== key) {
+        // Only a matching judgment can replace the speculative list.
+        // The studio replays from the first move that it ruled out.
+        if (!checked || inParts.key !== keyOf(inputs, trials())) return;
+        inParts = { ...inParts, key };
+      }
+    }
     try {
       rebuiltPast(null, inputs, original, "sync", true, moves, keepGoing);
     } catch (error) {

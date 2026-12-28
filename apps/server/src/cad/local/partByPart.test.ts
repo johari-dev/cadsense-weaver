@@ -1649,7 +1649,20 @@ it.each([
   expect(ran).toContain("ASketch");
   ran.length = 0;
   const edit = { ...given(changed("B", "21 mm", features)), draft, variables: before.variables };
+  // The mesh can arrive after speculation has started. A saved decision
+  // dropping a trial must still prepare the strict list for the first edit.
+  const opened = makeBuilder(runtime, {
+    onFeature: (id) => ran.push(id),
+    onDrawing: () => {},
+  });
+  opened.prime(before);
+  opened.prime(before, base);
+  ran.length = 0;
+  const restored = opened.buildPartly(edit, before, base);
+  expect(ran).not.toContain("ASketch");
+  ran.length = 0;
   const result = replacement.buildPartly(edit, before, base);
+  expect(restored?.file).toEqual(result?.file);
   expect(result?.made).toMatchObject([{ syncedPartId: "JB" }]);
   expect(result?.file).toEqual(builder().buildPartly(edit, before, base)?.file);
   expect(ran.filter((id) => id === "B")).toHaveLength(1);
