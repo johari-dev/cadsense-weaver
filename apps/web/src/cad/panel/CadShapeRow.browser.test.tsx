@@ -190,6 +190,7 @@ async function openPanel(
   localStorage.setItem("t3code:theme-appearance-mode", theme);
   localStorage.removeItem("t3code:cad-shapes-folded");
   localStorage.removeItem(`t3code:cad-incomplete-milestones:${scopedThreadKey(ref)}`);
+  localStorage.removeItem(`t3code:cad-dismissed-batch:${scopedThreadKey(ref)}`);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
