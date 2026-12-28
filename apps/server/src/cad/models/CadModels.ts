@@ -220,6 +220,8 @@ export class CadModels extends Context.Service<
       {
         readonly onshapePath: string | null;
         readonly synced: SyncedMatch;
+        /** The copy was saved for this base before its shape or even a part count. */
+        readonly referencePending?: true;
         /** When the shape of `base` was stored, null when that is not noted or it is not here. */
         readonly storedAt: string | null;
         readonly shapeModelId?: string;
@@ -998,6 +1000,10 @@ const make = Effect.gen(function* () {
     return {
       onshapePath: synced !== "other" && models.synced ? modelPath(models.synced.modelId) : null,
       synced,
+      ...(base &&
+        isOfBase(models, base) &&
+        !models.synced &&
+        models.partsWithoutShape === null && { referencePending: true as const }),
       storedAt: (synced === "same" && models.syncedStoredAt) || null,
       ...(synced === "same" && models.synced && { shapeModelId: models.synced.modelId }),
       partsWithoutShape: (isOfBase(models, base) && models.partsWithoutShape) || 0,
