@@ -349,6 +349,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let beforeImport = Effect.void;
   let robotStatus: Stream.Stream<CadAssemblyStatus | null> = Stream.make(null);
   let resumed = 0;
+  let resumedShapes = 0;
   let failKeeping = false;
   let modelsFail: "fail" | "die" | false = false;
   const shapesSaved: Array<string> = [];
@@ -749,6 +750,10 @@ const startWorld = Effect.fn("startWorld")(function* (
         preparePicks: () => Effect.die("unused"),
         preparedUsers: () => Effect.die("unused"),
         learnTabVersion: () => Effect.die("unused"),
+        resumeShape: () => Effect.sync(() => {
+          resumedShapes++;
+          return null;
+        }),
         importPartStudio: ({ url, discardRevision }, only) =>
           Effect.gen(function* () {
             opening.before();
@@ -1412,6 +1417,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     looksShown,
     /** What someone else does before a sync reads main, such as the one after a merge was checked. */
     resumed: () => resumed,
+    resumedShapes: () => resumedShapes,
     robotStatus: (next: Stream.Stream<CadAssemblyStatus | null>) => {
       robotStatus = next;
     },
@@ -17511,7 +17517,8 @@ for (const slow of ["features", "shape"] as const) {
 
 // The next edit can be a return to the old base. It needs the checked sizes
 // immediately. A late first drawing must not replace the next batch's.
-bigScenario("Send publishes checked sizes before the panel mesh arrives", (world) =>
+for (const next of ["Send", "restart"] as const)
+  bigScenario(`Send publishes checked sizes before the panel mesh arrives, then ${next}`, (world) =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
@@ -17543,14 +17550,34 @@ bigScenario("Send publishes checked sizes before the panel mesh arrives", (world
     assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
     assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
     world.changeVariable("width", "42 mm");
-    yield* world.apply;
-    const next = yield* world.settled;
-    assert.strictEqual(next.state._tag, "ready-to-merge");
-    assert.strictEqual(world.shape()?.batchId, next.batchId);
+    if (next === "restart") {
+      const edited = world.draft();
+      yield* turnsForWeaver(world);
+      world.onRestart(Stream.make(owner));
+      yield* world.restart;
+      yield* turnsForWeaver(world);
+      assert.deepEqual(world.draft(), edited);
+      assert.strictEqual(world.resumed(), 1);
+      assert.strictEqual(world.resumedShapes(), 1);
+      return;
+    }
+    // The next click and its reads can start, but its drawing and decision
+    // need the original that the first download is about to supply.
+    const second = yield* Deferred.make<void>();
+    world.onshape.interfere({ on: isFaces, after: Deferred.succeed(second, undefined) });
+    const sent = yield* world.sendAll;
+    yield* Deferred.await(second).pipe(Effect.timeout("4 seconds"));
+    yield* turnsForWeaver(world);
+    assert.isNull(world.shape());
+    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
     yield* Deferred.succeed(release, undefined);
-    yield* first.ready;
+    assert.strictEqual(yield* first.ready, "what Onshape rebuilt");
+    world.comparing.before = null;
+    world.comparing.check = differsAt("Derived");
     yield* first.release;
-    assert.strictEqual(world.shape()?.batchId, next.batchId);
+    yield* waits(world, "ready-to-merge", "shape-differs");
+    assert.strictEqual(world.shape()?.batchId, sent.batchId);
+    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
   }),
 );
 

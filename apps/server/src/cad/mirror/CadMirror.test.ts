@@ -2207,6 +2207,32 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         }),
     );
 
+    // Restart has no panel download to join. Only the missing shape of the
+    // exact copy can resume, without touching the next edit or its history.
+    it.effect("resumes just the missing shape of a merged copy after a later edit", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        yield* world.setValues(yield* world.import(), change("width", "42 mm"));
+        const draft = yield* world.draft;
+        const { source, accountId } = draft.manifest!;
+        const input = { threadId, source, accountId };
+        world.onshape.calls.length = 0;
+        expect(yield* world.mirror.resumeShape(input)).toBeNull();
+        world.models.stored.partsWithoutShape = null;
+        expect(yield* world.mirror.resumeShape({
+          ...input, source: { ...source, microversionId: version(999) },
+        })).toBeNull();
+        expect(world.onshape.calls).toEqual([]);
+        const read = yield* world.mirror.resumeShape(input);
+        expect(read).not.toBeNull();
+        yield* Fiber.join(read!);
+        expect(world.onshape.calls.filter(({path}) => path.endsWith("/gltf"))).toHaveLength(1);
+        expect(world.models.stored.partsWithoutShape).toBe(0);
+        expect(yield* world.draft).toEqual(draft);
+      }),
+    );
+
     // A second download can hide a slow merge. Stale rows, a lost edit,
     // or retaining a version through a foreign change are worse.
     it.effect("adopts checked data and notices an edit on the next Sync", () =>
