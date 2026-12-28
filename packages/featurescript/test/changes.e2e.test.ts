@@ -681,9 +681,9 @@ describe("what a change made different", () => {
 // A failed pattern consumes only the directed line, and an untrimmed split an
 // infinite plane. Moving either still matters, as do bounds for a custom feature.
 it("distinguishes extending a pattern axis from moving or reversing it", () => {
-  const pattern = (length: number, x = 0, namespace = "") => [
+  const pattern = (end: number, x = 0, start = 0, namespace = "") => [
     feature("Missing", "importDerived", []),
-    sketch("Axis", line("a", [x, 0], [x, length])),
+    sketch("Axis", line("a", [x, start], [x, end])),
     feature(
       "Pattern",
       "circularPattern",
@@ -700,18 +700,20 @@ it("distinguishes extending a pattern axis from moving or reversing it", () => {
   const changed = (a: FeatureJson[], b: FeatureJson[]) =>
     compared(a, b).features.includes("Pattern");
   expect(changed(pattern(10), pattern(20))).toBe(false);
+  expect(changed(pattern(10), pattern(10, 0, -10))).toBe(false);
+  expect(changed(pattern(10), pattern(20, 0, -10))).toBe(false);
   expect(changed(pattern(10), pattern(-10))).toBe(true);
   expect(changed(pattern(10), pattern(10, 1))).toBe(true);
   expect(
     changed(
-      pattern(10, 0, "d0123456789abcdef01234567::v1::m2"),
-      pattern(20, 0, "d0123456789abcdef01234567::v1::m2"),
+      pattern(10, 0, 0, "d0123456789abcdef01234567::v1::m2"),
+      pattern(20, 0, 0, "d0123456789abcdef01234567::v1::m2"),
     ),
   ).toBe(true);
 });
 
 it("compares a split plane by orientation and offset only for an untrimmed split", () => {
-  const split = (size: number, trimmed = false, offset = 0, reversed = false) => [
+  const split = (size: number, trimmed: boolean | string = false, offset = 0, reversed = false) => [
     feature("Missing", "importDerived", []),
     feature("Base", "cPlane", [
       choice("cplaneType", "CPlaneType", "OFFSET"),
@@ -752,11 +754,12 @@ it("compares a split plane by orientation and offset only for an untrimmed split
       choice("splitType", "SplitType", "PART"),
       written("targets", bodyOf("Missing")),
       written("tool", 'qCreatedBy(makeId("Plane"), EntityType.FACE)'),
-      flag("useTrimmed", trimmed),
+      { ...flag("useTrimmed", false), value: trimmed },
     ]),
   ];
   expect(compared(split(10), split(50)).features).toEqual(["Marks", "Plane"]);
   expect(compared(split(10), split(10, false, 2)).features).toContain("Split");
   expect(compared(split(10), split(10, false, 0, true)).features).toContain("Split");
+  expect(compared(split(10, "true"), split(50, "true")).features).toContain("Split");
   expect(compared(split(10, true), split(50, true)).features).toContain("Split");
 });

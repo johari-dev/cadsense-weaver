@@ -1,3 +1,4 @@
+import { dot, minus, scaled, unit } from "../builtins/edges.ts";
 import { edgePoints } from "../builtins/faceEdit.ts";
 import { flatNormal, type Entity } from "../geometry/Model.ts";
 import {
@@ -281,7 +282,7 @@ function picksOf(
         if (
           feature.featureType === "splitPart" &&
           valueOf("splitType") === "PART" &&
-          valueOf("useTrimmed") !== true &&
+          feature.parameters.every((p) => p.parameterId !== "useTrimmed" || p.value === false) &&
           parameter.parameterId === "tool"
         )
           unbounded.set(picks.length, "plane");
@@ -365,23 +366,18 @@ function unboundedPick(oc: Oc, entity: Entity, use: "axis" | "plane") {
     const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape));
     if (curveKind(curve) !== "Line") return;
     const { Point, D1 } = curve.EvalD1(curve.FirstParameter());
-    return [
-      "axis",
-      rounded(xyz(Point)),
-      rounded(xyz(D1).map((value) => value / D1.Magnitude())),
-      String(entity.shape.Orientation()),
-    ];
+    const direction = unit(xyz(D1));
+    const point = xyz(Point);
+    // The point closest to the origin stays fixed when either end slides along the line.
+    const nearest = minus(point, scaled(direction, dot(point, direction)));
+    return ["axis", rounded(nearest), rounded(direction), String(entity.shape.Orientation())];
   }
   if (use === "plane" && entity.type === "FACE" && entity.construction && !entity.sketch) {
     const normal = flatNormal(oc, entity.shape);
     if (!normal) return;
     const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(entity.shape), true);
     const origin = xyz(surface.Plane().Location());
-    return [
-      "plane",
-      rounded(normal),
-      rounded([normal.reduce((sum, v, i) => sum + v * origin[i]!, 0)]),
-    ];
+    return ["plane", rounded(normal), rounded([dot(normal, origin)])];
   }
 }
 
