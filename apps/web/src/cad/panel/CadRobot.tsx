@@ -611,6 +611,7 @@ export function CadRobot(props: {
   };
   return (
     <CadModelArea
+      reserveSource
       another={<CadOpenAnother threadRef={threadRef} />}
       back={copy === null ? null : <ShowPartButton compact copy={copy} onClick={onShowPart} />}
     >
@@ -657,7 +658,7 @@ export function CadRobot(props: {
             // The list comes a moment after the status, whose states are for the pieces of its own revision.
             isListCurrent={revision === status.revision}
             phase={phase}
-            hasPicture={onScreen !== null}
+            onScreen={onScreen}
             showingSentPreview={
               (undone !== null && (phase === "live" ? visibleId : onScreen) === undone) ||
               (phase === "loading" &&
@@ -796,7 +797,7 @@ function OpenedRobot(props: {
   readonly assembly: CadAssembly;
   readonly isListCurrent: boolean;
   readonly phase: CadModelPhase;
-  readonly hasPicture: boolean;
+  readonly onScreen: string | null;
   readonly showingSentPreview: boolean;
   readonly failure: CadModelFailure | null;
   readonly viewer: CadViewer | null;
@@ -845,17 +846,34 @@ function OpenedRobot(props: {
   }, [props.confirming, phase]);
   /** Else parts on screen can turn out to have another size, so nothing may go by them. */
   const isConfirmed = !props.confirming && status.robot?.isUnconfirmed !== true;
+  // A replacement can be downloading while the previous drawing is still interactive.
+  // Only the view tools can use it. Picks and placements need the requested revision.
+  const [lastView, setLastView] = useState({ viewer, id: props.onScreen, isConfirmed });
+  const retaining =
+    (phase === "loading" || phase === "switching") &&
+    props.onScreen !== null &&
+    props.onScreen === lastView.id;
+  if (
+    !retaining &&
+    (lastView.viewer !== viewer ||
+      lastView.id !== props.onScreen ||
+      lastView.isConfirmed !== isConfirmed)
+  )
+    setLastView({ viewer, id: props.onScreen, isConfirmed });
+  const toolViewer = retaining ? lastView.viewer : viewer;
+  const canMeasure = isConfirmed && (!retaining || lastView.isConfirmed);
+  const showTools = phase !== "empty" && phase !== "failed";
   const [wantsToMeasure, setMeasuring] = useState(false);
-  const measuring = wantsToMeasure && isConfirmed;
+  const measuring = wantsToMeasure && canMeasure;
   const [wantsToCut, setCutting] = useState(false);
-  const cutting = wantsToCut && isConfirmed;
+  const cutting = wantsToCut && canMeasure;
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
   /** A robot that nobody has seen yet is being read, and then loaded by the browser. */
   const isReading = !props.confirming && isBeingOpened(status);
   const [isOpening, setOpening] = useState(isReading || props.isFirstRead);
   // Not whenever it loads: one that is here already must not make room for this when the thread opens.
-  const waitingForFrame = phase === "loading" && !props.hasPicture;
+  const waitingForFrame = phase === "loading" && props.onScreen === null;
   if (isReading ? !isOpening : isOpening && !waitingForFrame && phase !== "live")
     setOpening(isReading);
 
@@ -1227,7 +1245,7 @@ function OpenedRobot(props: {
       if (isHolding) setHolding(null);
       else if (isListOpen || hasPick) closePanel();
       // Without a robot it only waits to go on.
-      else if (measuring && viewer !== null) setMeasuring(false);
+      else if (measuring && toolViewer !== null) setMeasuring(false);
       else if (cutting) setCutting(false);
       else if (drive && driveOpen) setDriveOpen(false);
       else return false;
@@ -1268,9 +1286,9 @@ function OpenedRobot(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a setting of the viewer, which a Part Studio after this one needs back as it was
   useEffect(() => {
     // A face's id says nothing here, because every copy of a part has the same ones.
-    viewer?.setPickMode(measuring ? "geometry" : "part");
-    return () => viewer?.setPickMode("geometry");
-  }, [viewer, measuring]);
+    toolViewer?.setPickMode(measuring ? "geometry" : "part");
+    return () => toolViewer?.setPickMode("geometry");
+  }, [toolViewer, measuring]);
 
   const { documentId, elementId } = assembly.ref;
   const viewed = `${scopedThreadKey(props.threadRef)} ${documentId} ${elementId}`;
@@ -1386,7 +1404,7 @@ function OpenedRobot(props: {
       >
         {session?._tag === "signed-out" ? <SignInButton /> : null}
       </Notices>
-      {measuring && viewer !== null ? (
+      {measuring && toolViewer !== null ? (
         <p role="status" className={CAD_NOTE_CLASS}>
           <T>Click one or two faces or edges. Curves are approximate.</T>
         </p>
@@ -1479,13 +1497,15 @@ function OpenedRobot(props: {
         ) : null}
         {cutting ? (
           <CadSection
-            viewer={viewer}
+            viewer={toolViewer}
             unit="mm"
             bar={sectionBar}
             onClose={() => setCutting(false)}
           />
         ) : null}
-        {measuring && viewer !== null ? <CadMeasure viewer={viewer} unit="mm" /> : null}
+        {measuring && toolViewer !== null ? (
+          <CadMeasure key={props.onScreen} viewer={toolViewer} unit="mm" />
+        ) : null}
         {move !== null && viewer !== null && !measuring ? (
           <MoveArrows key={move.id} viewer={viewer} move={move} />
         ) : null}
@@ -1546,13 +1566,13 @@ function OpenedRobot(props: {
           />
         ) : null}
         <InModelHeader at="end">
-          {/* Before the changes and Send, whichever of them comes first. */}
-          <div className="order-first">
+          {/* Keep Sync against the edge when Send appears. */}
+          <div className="order-last">
             <SyncRobot status={status} actions={actions} isUpdating={isFollowing} />
           </div>
         </InModelHeader>
         <InModelHeader at="start">
-          <div aria-live="polite" className="flex items-center">
+          <div aria-live="polite" className="order-last flex items-center">
             <PartsCount
               {...counts}
               list={{
@@ -1689,13 +1709,13 @@ function OpenedRobot(props: {
         <div ref={setStatusLine} data-cad-status className={CAD_STATUS_CLASS} />
         {notes}
       </div>
-      {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (
+      {!showTools && !newParts.canUndo && !newParts.canRedo ? null : (
         <CadToolRail>
-          {viewer === null ? null : (
+          {!showTools ? null : (
             <CadViewTools
-              viewer={viewer}
+              viewer={toolViewer}
               measuring={measuring}
-              isConfirmed={isConfirmed}
+              isConfirmed={canMeasure}
               onMeasure={setMeasuring}
               cutting={cutting}
               onCut={setCutting}
@@ -1777,7 +1797,7 @@ function SyncRobot(props: {
       {isBusy ? (
         <T>Syncing</T>
       ) : time === null ? null : (
-        <span className="hidden @3xl:inline">
+        <span className="hidden min-w-28 text-start @3xl:inline">
           <T>
             Synced <Var>{time}</Var>
           </T>
@@ -1809,7 +1829,7 @@ function FirstLoad(props: { readonly status: CadAssemblyStatus; readonly actions
       alt={name}
       draggable={false}
       hidden={shown !== data}
-      className="max-h-[min(300px,max(0px,100cqh-15rem))] max-w-full object-contain"
+      className="size-full object-contain"
       onLoad={({ currentTarget }) => {
         if (currentTarget.naturalWidth === 300 && currentTarget.naturalHeight === 300)
           setShown(data);
@@ -1823,7 +1843,7 @@ function FirstLoad(props: { readonly status: CadAssemblyStatus; readonly actions
       title={gt`Opening ${{ name }}`}
       text={gt`It appears as a whole once every part is here.`}
     >
-      {picture}
+      <div className="size-[min(300px,max(0px,100cqh-15rem))] max-w-full">{picture}</div>
       <LoadingTag status={status} />
       {/* Reserve its space so the picture stays still until the first frame. */}
       <Button

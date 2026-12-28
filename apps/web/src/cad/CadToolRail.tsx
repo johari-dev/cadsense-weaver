@@ -76,12 +76,15 @@ export function CadModelArea({
   back,
   another,
   comparing,
+  reserveSource,
 }: {
   readonly children: ReactNode;
   readonly back?: ReactNode;
   /** The way to another CAD, at the very end. */
   readonly another?: ReactNode;
   readonly comparing?: boolean;
+  /** The assembly source comes and goes as the drawing changes. Keep its row on small panels. */
+  readonly reserveSource?: boolean;
 }) {
   const [below, setBelow] = useState<HTMLDivElement | null>(null);
   const [start, setStart] = useState<HTMLDivElement | null>(null);
@@ -100,14 +103,16 @@ export function CadModelArea({
         <div
           ref={setSource}
           className={cn(
-            "flex min-h-8 min-w-0 flex-1 justify-center empty:hidden pointer-coarse:@max-[460px]:order-last pointer-coarse:@max-[460px]:basis-full",
+            "flex min-h-8 min-w-0 flex-1 justify-center pointer-coarse:@max-[460px]:order-last pointer-coarse:@max-[460px]:basis-full",
+            !reserveSource && "empty:hidden",
             // What stands below the model already is only for screen readers here. On a line of its own it
             // stays, or the model would jump whenever it goes.
             "@min-[460px]:has-[>[data-silent]]:sr-only",
             !back && !comparing && "not-pointer-coarse:has-[>[data-silent]]:sr-only",
             // During comparison the buttons can come and go. Give the source the full
             // width on small panels so larger counts never squeeze its warnings.
-            (back || comparing) && "@max-[460px]:order-last @max-[460px]:basis-full",
+            (back || comparing || reserveSource) &&
+              "@max-[460px]:order-last @max-[460px]:basis-full",
             // Keep room for both warnings when the draft is older and incomplete.
             comparing && "@min-[460px]:@max-xl:min-h-12",
           )}
