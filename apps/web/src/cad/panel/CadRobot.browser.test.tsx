@@ -7114,9 +7114,23 @@ it.each([
     ...batch,
     plan: { ...batch.plan, operations: [], variableChanges: size("36 in") },
   };
+  const stoppedAtOriginal = (revision: number) => {
+    const stopped = rebuiltHere(revision, "outline", { modelId: null });
+    return { ...stopped, originalStop: stopped.stop! };
+  };
   const picture = (revision: number, size: number) => ({
     rebuilding: null,
-    result: rebuiltHere(revision),
+    result: {
+      ...stoppedAtOriginal(revision),
+      partly: {
+        level: "probable" as const,
+        modelId: "part " + size,
+        features: rebuiltHere(revision).features,
+        made: [],
+        doubtful: [],
+        leftOut: [],
+      },
+    },
     drawing: {
       ...rebuild.drawing,
       draftRevision: revision,
@@ -7211,8 +7225,7 @@ it.each([
     expect(app.asked.models.slice(since)).toEqual(["local 36"]);
     return;
   }
-  const stopped = rebuiltHere(305, "outline", { modelId: null });
-  const unsupported = { ...stopped, originalStop: stopped.stop! };
+  const unsupported = stoppedAtOriginal(305);
   const waiting = { ...unsupported, referencePending: true as const };
   const checking = page.getByText("Onshape is checking this preview.");
   const building = { _tag: "building", draftRevision: 305 } as const;
@@ -7269,21 +7282,10 @@ it.each([
     await expect.element(checking).toBeVisible();
   }
   const fresh = picture(305, later === next ? 48 : 50);
-  const rebuilt = {
-    ...unsupported,
-    partly: {
-      level: "probable" as const,
-      modelId: fresh.drawing.partModelId,
-      features: fresh.result.features,
-      made: [],
-      doubtful: [],
-      leftOut: [],
-    },
-  };
   if (order === "48") {
     await act(() =>
       app.cad.set({
-        rebuild: { rebuilding: null, result: rebuilt, preview: building, placingDraft: true },
+        rebuild: { rebuilding: null, result: fresh.result, preview: building, placingDraft: true },
       }),
     );
     expect(app.asked.models.slice(since)).toEqual([]);
@@ -7292,7 +7294,7 @@ it.each([
     app.cad.set({
       rebuild: {
         ...fresh,
-        ...(order === "48" && { result: rebuilt, preview: building }),
+        ...(order === "48" && { preview: building }),
         drawing: { ...fresh.drawing, baseModelId: complete.modelId, modelId: "rebuilt size" },
       },
     }),
