@@ -242,7 +242,8 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
   let foreground = 0;
   let quietAt = 0;
   const warm = Effect.fnUntraced(
-    function* (request: Request, assembly: boolean) {
+    function* (request: Request, prepareOnly: NonNullable<Request["prepareOnly"]>) {
+      const assembly = prepareOnly === "assembly";
       const cancel = yield* Deferred.make<void>();
       if (foreground || (assembly && (yield* Clock.currentTimeMillis) < quietAt)) return false;
       warming = {
@@ -253,7 +254,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
           (!assembly || (next.original !== undefined && next.cache?.path === request.cache?.path)),
       };
       return yield* Effect.raceFirst(
-        execute({ ...request, prepareOnly: assembly ? "assembly" : true }).pipe(Effect.as(true)),
+        execute({ ...request, prepareOnly }).pipe(Effect.as(true)),
         Deferred.await(cancel).pipe(Effect.as(false)),
       );
     },
@@ -265,12 +266,12 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
   );
 
   const prepare = (request: Request) =>
-    oneAtATime.withPermitsIfAvailable(1)(warm(request, false)).pipe(Effect.asVoid);
+    oneAtATime.withPermitsIfAvailable(1)(warm(request, true)).pipe(Effect.asVoid);
 
   // Rejoin behind queued foreground builds after losing the worker. The caller
   // interrupts this wait too when a different tab or assembly takes priority.
   const prepareAssembly = Effect.fn("LocalBuilder.prepareAssembly")(function* (request: Request) {
-    while (!(yield* oneAtATime.withPermit(warm(request, true)))) {
+    while (!(yield* oneAtATime.withPermit(warm(request, "assembly")))) {
       // An interruption ends the process. Avoid another cold start on every edit in a burst.
       const wait = quietAt - (yield* Clock.currentTimeMillis);
       if (wait > 0) yield* Effect.sleep(wait);
@@ -286,9 +287,22 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     yield* oneAtATime.withPermit(Effect.void).pipe(Effect.timeoutOption("2 seconds"));
   });
 
-  const build = Effect.fn("LocalBuilder.build")(function* (request: Work) {
+  // Reopen the exact original in a fresh worker. A same-chat edit can join
+  // this preparation, including the strict step before its partial drawing.
+  const replace = Effect.fn("LocalBuilder.replace")(function* (
+    request: Request,
+    closed: Deferred.Deferred<void>,
+  ) {
+    if (current || foreground || (yield* Deferred.isDone(closed))) return;
+    yield* Effect.raceFirst(warm(request, "replacement"), Deferred.await(closed));
+  }, oneAtATime.withPermitsIfAvailable(1));
+
+  const build = Effect.fn("LocalBuilder.build")(function* (
+    request: Work,
+    closed?: Deferred.Deferred<void>,
+  ) {
     foreground++;
-    return yield* Effect.gen(function* () {
+    const result = yield* Effect.gen(function* () {
       if (warming && !("comparePreview" in request) && !warming.neededBy(request))
         yield* Deferred.succeed(warming.cancel, undefined);
       return yield* oneAtATime.withPermit(execute(request));
@@ -300,6 +314,15 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
         }),
       ),
     );
+    if (
+      closed &&
+      "original" in request &&
+      request.original &&
+      result.type === "built" &&
+      result.memoryBytes >= options.replaceAtBytes
+    )
+      yield* Effect.forkIn(replace(request, closed), scope);
+    return result;
   });
 
   // Cancelling the queue interrupts an active preparation. An already

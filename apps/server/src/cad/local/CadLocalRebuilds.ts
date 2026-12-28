@@ -24,6 +24,7 @@ import { shownName } from "@t3tools/shared/cadNames";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -192,6 +193,7 @@ interface Base {
 interface Rebuilding {
   listeners: number;
   checks: number;
+  previewClosed?: Deferred.Deferred<void>;
   readonly pictures: Effect.Success<ReturnType<typeof latestPicture>>;
   original?: OriginalPicture;
   owner?: CadPartStudioRef;
@@ -594,12 +596,19 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     };
   });
 
+  const closePreview = Effect.fnUntraced(function* (entry: Rebuilding) {
+    const closed = entry.previewClosed;
+    delete entry.previewClosed;
+    if (closed) yield* Deferred.succeed(closed, undefined);
+  });
+
   /** Null when this computer has none of the solids as Onshape does. */
   const buildInParts = Effect.fn("CadLocalRebuilds.buildInParts")(function* (
     request: Omit<BuildRequest, "id">,
     base: Base,
+    closed?: Deferred.Deferred<void>,
   ) {
-    const answer = yield* builder.build(request);
+    const answer = yield* builder.build(request, closed);
     if (answer.type === "ended") {
       base.endedInParts += 1;
       return null;
@@ -633,6 +642,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     madeOf?: string,
     prepareFor?: Rebuilding,
     hasPicture = false,
+    previewClosed?: Deferred.Deferred<void>,
   ) {
     const { onshape, features: baseFeatures } = base.request;
     if (of._tag === "local" && base.comparison === null && onshape?.path)
@@ -681,7 +691,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // of the published result, even if the user starts editing while the worker is busy.
     if (partial && prepareFor && !prepareFor.selection?.justSynced)
       prepareFor.warming = yield* Effect.forkIn(builder.prepare(partial), scope);
-    const inParts = partial && !prepareFor ? yield* buildInParts(partial, base) : null;
+    const inParts =
+      partial && !prepareFor ? yield* buildInParts(partial, base, previewClosed) : null;
     /** Whether what was built is saved, to be looked at. */
     let isThere = isWhole || inParts !== null;
     const modelId = isWhole ? built.modelId : (inParts?.modelId ?? null);
@@ -864,6 +875,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const isWithdrawn = (picture: SizePicture) => !!picture.partly && checks.blocked(picture.partly);
 
   const forgetPicture = Effect.fnUntraced(function* (entry: Rebuilding) {
+    yield* closePreview(entry);
     const original = entry.original;
     if (!original) return;
     delete entry.original;
@@ -1018,18 +1030,21 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const modelPath = entry.modelPath + ".picture";
     const { request } = original;
     if (!(yield* fs.exists(request.onshapePath))) return null;
-    const answer = yield* builder.build({
-      draft: threadId,
-      modelPath,
-      original: request,
-      cache: yield* cacheFor(original.source),
-      features: draft.workingFeatures,
-      variables: insertedVariables(draft),
-      mayFail: request.mayFail,
-      sketchText: request.sketchText,
-      onshape: null,
-      looks: [],
-    });
+    const answer = yield* builder.build(
+      {
+        draft: threadId,
+        modelPath,
+        original: request,
+        cache: yield* cacheFor(original.source),
+        features: draft.workingFeatures,
+        variables: insertedVariables(draft),
+        mayFail: request.mayFail,
+        sketchText: request.sketchText,
+        onshape: null,
+        looks: [],
+      },
+      entry.previewClosed,
+    );
     if (answer.type !== "built" || !answer.partly || !answer.modelId) return null;
     yield* Effect.annotateCurrentSpan({
       prepared: !!answer.usedOriginal,
@@ -1146,6 +1161,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         : !previous.clean)
     );
     entry.selection = selected ? { source: selected, clean, justSynced } : null;
+    // Only a live preview may prepare a replacement. A picture retained across
+    // Send still uses its original list while the new base is being checked.
+    if (!isSameBase && !picture) yield* closePreview(entry);
     if (!isSameBase && entry.warming) {
       yield* Fiber.interrupt(entry.warming);
       entry.warming = null;
@@ -1161,6 +1179,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const result = isSameBase && isKept ? last : null;
     if (result?.draftRevision === revision) return;
 
+    if (entry.listeners) entry.previewClosed ??= yield* Deferred.make<void>();
     entry.base = base;
     if (picture && isWithdrawn(picture)) picture = undefined;
     const mayNeedPreview =
@@ -1185,6 +1204,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       undefined,
       watching && clean ? entry : undefined,
       !!picture,
+      entry.previewClosed,
     ).pipe(
       Effect.tap((built) => {
         if (built.modelId && draft.manifest && base.comparison?.result === "same") {
@@ -1361,6 +1381,24 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     (effect, threadId) => starting.withLock(threadId, effect),
   );
 
+  // An agent can follow a queued edit after the panel closes. Its check
+  // keeps the drawing alive, but must not keep preparing new workers.
+  const follow = Effect.fnUntraced(function* (threadId: ThreadId, entry: Rebuilding) {
+    yield* mirror.status({ threadId }).pipe(
+      Stream.tapError((error) => Effect.logWarning("Could not follow a CAD draft.", { error })),
+      // An unreadable copy can be imported again, and a full disk passes. Ends with the listener.
+      Stream.retry(Schedule.spaced("5 seconds")),
+      Stream.debounce(SETTLE_TIME),
+      Stream.runForEach(({ copy }) =>
+        copy === null
+          ? starting.withLock(threadId, forgetPicture(entry))
+          : Effect.ignore(start(threadId, true), { log: true }),
+      ),
+      Effect.forkScoped,
+    );
+    return SubscriptionRef.changes(entry.state);
+  });
+
   const watch: CadLocalRebuilds["Service"]["watch"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -1369,24 +1407,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         yield* Effect.addFinalizer(() =>
           starting.withLock(
             threadId,
-            Effect.suspend(() =>
-              --entry.listeners === 0 && !entry.checks ? forgetPicture(entry) : Effect.void,
-            ),
+            Effect.suspend(() => {
+              if (--entry.listeners) return Effect.void;
+              return entry.checks ? closePreview(entry) : forgetPicture(entry);
+            }),
           ),
         );
-        yield* mirror.status({ threadId }).pipe(
-          Stream.tapError((error) => Effect.logWarning("Could not follow a CAD draft.", { error })),
-          // An unreadable copy can be imported again, and a full disk passes. Ends with the listener.
-          Stream.retry(Schedule.spaced("5 seconds")),
-          Stream.debounce(SETTLE_TIME),
-          Stream.runForEach(({ copy }) =>
-            copy === null
-              ? starting.withLock(threadId, forgetPicture(entry))
-              : Effect.ignore(start(threadId, true), { log: true }),
-          ),
-          Effect.forkScoped,
-        );
-        return SubscriptionRef.changes(entry.state);
+        return yield* follow(threadId, entry);
       }),
     );
 
@@ -1405,7 +1432,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const revision = yield* start(threadId, false);
       // A newer edit can supersede a queued size even if the panel closes
       // while the agent is waiting. Follow that draft until its verdict.
-      const changes = entry.original ? watch({ threadId }) : SubscriptionRef.changes(entry.state);
+      const changes = entry.original
+        ? yield* follow(threadId, entry)
+        : SubscriptionRef.changes(entry.state);
       const done = yield* changes.pipe(
         Stream.filter(
           ({ rebuilding, result }) =>
@@ -1729,7 +1758,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   );
 
   return CadLocalRebuilds.of({
-    releaseAssembly: builder.releaseAssembly,
+    // A different robot gets the engine, while an existing picture can
+    // still be needed for a pending check in its own chat.
+    releaseAssembly: Effect.forEach(
+      threads,
+      ([id, entry]) => starting.withLock(id, closePreview(entry)),
+      { discard: true },
+    ).pipe(Effect.andThen(builder.releaseAssembly)),
     current: Effect.fn("CadLocalRebuilds.current")(function* ({ threadId }: CadThreadInput) {
       const entry = threads.get(threadId);
       return entry ? yield* SubscriptionRef.get(entry.state) : EMPTY;

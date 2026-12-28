@@ -428,9 +428,9 @@ export const makeBuilder = (
     return { list, references, rebuild };
   };
 
-  const prime = (inputs: Inputs) => {
+  const prime = (inputs: Inputs, moves?: JudgedOriginal["moves"]) => {
     if (inParts) return;
-    rebuiltPast(null, inputs, inputsOf(inputs), "sync", true);
+    rebuiltPast(null, inputs, inputsOf(inputs), "sync", true, moves);
   };
 
   const prepare = (draft: string, original: Original, assembly = false): JudgedOriginal => {
