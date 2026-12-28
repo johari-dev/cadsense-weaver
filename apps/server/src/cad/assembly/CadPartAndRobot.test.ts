@@ -177,6 +177,8 @@ const makeOnshape = () => {
           libraryVersion: 3149,
         },
       };
+    if (path.endsWith("/featurescriptrepresentation"))
+      return { bytes: new TextEncoder().encode("[]") };
     if (path.endsWith("/gltf")) return { bytes: syntheticGlb(shape().faces) };
     if (path.endsWith("/tessellatededges"))
       return { bytes: new TextEncoder().encode(JSON.stringify(shape().edges)) };
@@ -1505,7 +1507,9 @@ scenario("a fresh assembly pick reuses only the exact synced part across chats",
     onshape.calls.length = 0;
     const inputs = yield* read(original.manifest!.source);
     assert.deepEqual(inputs?.features, original.baseFeatures);
-    assert.deepEqual(world.askedOf(PLATE), []);
+    assert.deepEqual(world.askedOf(PLATE), ["variables"]);
+    const prepared = yield* mirror.preparedUsers(original.manifest!.source, accountId, new Set());
+    assert.isTrue(prepared.has(original.manifest!.source.elementId));
     const same = yield* imported("new chat");
     assert.isString(same.shape.shapeModelId);
     assert.deepEqual(same.draft.workingFeatures, original.baseFeatures);
@@ -1522,6 +1526,55 @@ scenario("a fresh assembly pick reuses only the exact synced part across chats",
     const changed = yield* imported("new version");
     assert.include(changed.asked, "features");
     assert.deepEqual(changed.draft.workingFeatures, [decodeFeature(extrude(88))]);
+  }),
+);
+
+// Missing ids on just one reference are filled from the old base for the
+// existing draft. They are not an Onshape answer for any other chat.
+scenario("a fresh pick cannot inherit ids recovered during Sync", (world) =>
+  Effect.gen(function* () {
+    const { mirror, onshape } = world;
+    const picks = (ids: string[]) => ({
+      queries: [{ deterministicIds: ids }, { deterministicIds: ["present"] }],
+    });
+    onshape.more = picks(["old"]);
+    yield* world.open(PLATE);
+    onshape.more = picks([]);
+    onshape.save(PLATE);
+    yield* mirror.sync({ threadId });
+    assert.deepEqual((yield* world.draft).baseFeatures[0]!.queries, picks(["old"]).queries);
+    const next = ThreadId.make("fresh pick");
+    onshape.calls.length = 0;
+    yield* mirror.importPartStudio(
+      { threadId: next, url: linkTo(PLATE) },
+      { revision: null, picked: true, during: (replace) => replace },
+    );
+    assert.include(world.askedOf(PLATE), "features");
+    const fresh = yield* mirror.readDraft({ threadId: next });
+    assert.deepEqual(fresh.workingFeatures[0]!.queries, picks([]).queries);
+  }),
+);
+
+scenario("a pick skips a truncated sketch file for another complete copy", (world) =>
+  Effect.gen(function* () {
+    const { mirror, onshape } = world;
+    onshape.more = {
+      constraints: [{ entityId: "one", parameters: [{ parameterId: "edge", queries: [{}] }] }],
+    };
+    yield* world.open(PLATE);
+    const second = ThreadId.make("second");
+    yield* mirror.importPartStudio({ threadId: second, url: linkTo(PLATE) });
+    const source = (yield* world.draft).manifest!.source;
+    const [first, other] = yield* world.models.syncedCopies(source);
+    const broken = yield* mirror.sketchText({ threadId: first!.syncedThreadId });
+    const complete = yield* mirror.sketchText({ threadId: other!.syncedThreadId });
+    assert.isString(complete);
+    yield* world.fs.writeFileString(broken!, "");
+    onshape.calls.length = 0;
+    const read = yield* mirror.preparePicks();
+    const pick = yield* read(source);
+    assert.deepEqual(pick?.text, new TextEncoder().encode("[]"));
+    assert.deepEqual(world.askedOf(PLATE), ["variables"]);
   }),
 );
 

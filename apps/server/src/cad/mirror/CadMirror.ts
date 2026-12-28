@@ -766,6 +766,9 @@ const make = Effect.gen(function* () {
     for (const from of yield* models.syncedCopies(source)) {
       const copy = yield* copies.stored(from.syncedThreadId).pipe(Effect.orElseSucceed(() => null));
       if (!copy?.manifest || !copy.tablesRead) continue;
+      // The first import has no older list to recover ids from. A later
+      // sync can recover just one pick without setting idsMissing.
+      if (copy.revision !== 1 && !copy.directList) continue;
       const { unseenReferences: _, ...manifest } = copy.manifest;
       if (
         manifest.accountId !== accountId ||
@@ -776,12 +779,14 @@ const make = Effect.gen(function* () {
       )
         continue;
       const features = copy.baseFeatures;
-      const file = wordlessReferences(features).size
+      const needsText = wordlessReferences(features).size > 0;
+      const file = needsText
         ? yield* copies
             .sketchTextPath(from.syncedThreadId, source)
             .pipe(Effect.orElseSucceed(() => null))
         : null;
       const text = file ? yield* fs.readFile(file).pipe(Effect.orElseSucceed(() => null)) : null;
+      if (needsText && !text?.length) continue;
       return {
         from,
         manifest,
@@ -800,23 +805,28 @@ const make = Effect.gen(function* () {
     const accountId = yield* signedInAccount;
     return Effect.fnUntraced(function* (source: CadPartStudioRef) {
       if (bridge.canReadAhead?.() === false) return null;
-      const saved = yield* savedPick(source, accountId);
-      if (saved && (saved.text || !wordlessReferences(saved.features).size)) {
-        const { features, variableTables, text, manifest } = saved;
-        return {
-          source,
-          features,
-          featureStatuses: manifest.featureStatuses,
-          variableTables,
-          text,
-        };
-      }
       const key = new Pick({ ...source, accountId });
-      const [{ features, featureStatuses }, { tables: variableTables }] = yield* Effect.all(
-        [Cache.get(listsAhead, key), Cache.get(ahead, key)],
+      // The live table answer also establishes which tab can take a shared
+      // size edit. A stored list alone cannot establish that.
+      const [list, { tables: variableTables }] = yield* Effect.all(
+        [
+          Effect.gen(function* () {
+            return (yield* savedPick(source, accountId)) ?? (yield* Cache.get(listsAhead, key));
+          }),
+          Cache.get(ahead, key),
+        ],
         { concurrency: 2 },
       );
       if (bridge.canReadAhead?.() === false) return null;
+      if ("manifest" in list)
+        return {
+          source,
+          features: list.features,
+          featureStatuses: list.manifest.featureStatuses,
+          variableTables: list.variableTables,
+          text: list.text,
+        };
+      const { features, featureStatuses } = list;
       const needsText = wordlessReferences(features).size > 0;
       const text = !needsText
         ? null
@@ -1501,6 +1511,7 @@ const make = Effect.gen(function* () {
           {
             author: "user",
             history: versions,
+            directList: !checked && !unchanged && sameJson(features, baseFeatures),
             ...(selecting && { selecting: null }),
             discardDocument: discardRevision !== undefined && latest?.revision === discardRevision,
           },
