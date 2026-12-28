@@ -859,6 +859,7 @@ const make = Effect.gen(function* () {
         if (
           !opened?.draft ||
           opened.isLoading ||
+          opened.saved?.isDrawingBroken ||
           opened.extra.pieces.length ||
           opened.saved?.robot?.placed.length
         )
@@ -1029,7 +1030,7 @@ const make = Effect.gen(function* () {
               Effect.suspend(() =>
                 opened.saved?.robot === saved.robot &&
                 opened.saved.assembly === saved.assembly &&
-                opened.extra === extra &&
+                sameJson(opened.extra, extra) &&
                 !opened.isLoading
                   ? Effect.as(commit, true)
                   : Effect.succeed(false),
