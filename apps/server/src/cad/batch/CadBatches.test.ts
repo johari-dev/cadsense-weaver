@@ -30,6 +30,7 @@ import {
   OnshapeFeature,
   OnshapeFeatureId,
   OnshapeMicroversionId,
+  type OnshapeSession,
   OnshapeSignedOutError,
   OnshapeUnavailableError,
   OnshapeUserId,
@@ -448,7 +449,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     result: null,
   });
   let signedIn = accountId;
-  let signedOut = false;
+  let sessions: Stream.Stream<OnshapeSession> = Stream.empty;
   let listVersions = false;
   const accounts = new Set([accountId]);
   const bridge: OnshapeBridge.OnshapeBridge["Service"] = {
@@ -471,9 +472,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           })),
         );
       }),
-    session: Stream.suspend(() =>
-      signedOut ? Stream.make({ _tag: "signed-out" } as const) : Stream.empty,
-    ),
+    session: Stream.suspend(() => sessions),
   };
   const on = {
     documentId: OnshapeDocumentId.make(places.here.documentId),
@@ -1016,6 +1015,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     rested,
     previewDeletes,
     accounts,
+    onRestart: (changes: Stream.Stream<OnshapeSession>) => {
+      sessions = changes;
+    },
     switchAccount: () => {
       signedIn = OnshapeUserId.make("7".repeat(24));
       accounts.add(signedIn);
@@ -1023,7 +1025,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     watch: () => batches().watchDraft({ threadId }),
     previewSignedOut: () => {
-      signedOut = true;
+      sessions = Stream.make({ _tag: "signed-out" });
       return batches()
         .previewFor(threadId, draft.revision)
         .pipe(Stream.runLast, Effect.map(Option.getOrThrow));
@@ -10810,14 +10812,121 @@ scenario("R13 two clicks start one batch and one merge", (world) =>
   }),
 );
 
+// Quit after the merge is durable, before the workspace deletion reaches Onshape.
+const quitDuringCleanup = Effect.fnUntraced(function* (world: World) {
+  const waiting = yield* Deferred.make<void>();
+  world.onshape.interfere({
+    on: isDeleteBranch,
+    before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+  });
+  world.change(setValue("Fillet", "radius", "4 mm"));
+  yield* world.apply;
+  yield* world.settled;
+  yield* world.merge;
+  yield* Deferred.await(waiting).pipe(Effect.timeout("3 seconds"));
+  assert.strictEqual((yield* world.read)?.state._tag, "merged");
+  return world.onshape.branches()[0]!;
+});
+
+const owner = { _tag: "signed-in", name: "Owner", accountId } as const;
+scenario(
+  "restart cleanup: only the owner can finish deleting a merged branch, without opening the chat",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const own = yield* quitDuringCleanup(world);
+      const other = onshape.addWorkspace(own.name);
+      const session = yield* SubscriptionRef.make<OnshapeSession>({ _tag: "signed-out" });
+      world.onRestart(SubscriptionRef.changes(session));
+      const before = onshape.calls.length;
+      yield* world.restart;
+      yield* SubscriptionRef.set(session, {
+        ...owner,
+        accountId: OnshapeUserId.make("7".repeat(24)),
+      });
+      yield* turnsForWeaver(world);
+      assert.lengthOf(onshape.calls, before);
+      const deleted = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isDeleteBranch,
+        after: Effect.asVoid(Deferred.succeed(deleted, undefined)),
+      });
+      yield* SubscriptionRef.set(session, owner);
+      yield* Deferred.await(deleted).pipe(Effect.timeout("3 seconds"));
+      yield* world.latest.pipe(
+        Stream.filter((batch) => batch?.branchWorkspaceId === null),
+        Stream.runHead,
+        Effect.timeout("3 seconds"),
+      );
+      assert.isUndefined(onshape.workspace(own.id));
+      assert.isDefined(onshape.workspace(other.id));
+      assert.deepEqual(
+        onshape.calls.slice(before).map(({ method }) => method),
+        ["GET", "DELETE"],
+      );
+      yield* world.restart;
+      assert.isNull((yield* world.read)?.branchWorkspaceId);
+      yield* turnsForWeaver(world);
+      assert.lengthOf(onshape.calls, before + 2);
+    }),
+);
+
+scenario("restart cleanup: a later edit on the merged branch stays for the user", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const own = yield* quitDuringCleanup(world);
+    onshape.edit(own.id, "changes the fillet", setValue("Fillet", "radius", "5 mm"));
+    const before = onshape.calls.length;
+    world.onRestart(Stream.make(owner));
+    const checked = yield* Deferred.make<void>();
+    onshape.interfere({
+      on: isVersionRead,
+      after: Effect.asVoid(Deferred.succeed(checked, undefined)),
+    });
+    yield* world.restart;
+    yield* Deferred.await(checked).pipe(Effect.timeout("3 seconds"));
+    yield* turnsForWeaver(world);
+    assert.deepEqual(
+      onshape.calls.slice(before).map(({ method }) => method),
+      ["GET"],
+    );
+    assert.strictEqual((yield* world.read)?.branchWorkspaceId, own.id);
+    assert.isDefined(onshape.workspace(own.id));
+  }),
+);
+
+for (const reason of ["unchecked", "merged-unverified", "other API", "missing receipt"] as const) {
+  scenario(`restart cleanup: skip a merge with insufficient proof (${reason})`, (world) =>
+    Effect.gen(function* () {
+      const own = yield* quitDuringCleanup(world);
+      const before = world.onshape.calls.length;
+      world.onRestart(Stream.make(owner));
+      if (reason === "other API") yield* world.updateApp;
+      else
+        yield* world.rewriteSaved((text) =>
+          reason === "unchecked"
+            ? text.replace('"unchecked":false', '"unchecked":true')
+            : reason === "missing receipt"
+              ? text.replace(/"mergedAs":"[^"]+",?/, "").replace(/,}$/, "}")
+              : text.replace('"_tag":"merged"', '"_tag":"merged-unverified"'),
+        );
+      assert.strictEqual((yield* world.read)?.branchWorkspaceId, own.id);
+      yield* turnsForWeaver(world);
+      assert.lengthOf(world.onshape.calls, before);
+    }),
+  );
+}
+
 scenario("M7 a restart with a checked batch calls nothing by itself", (world) =>
   Effect.gen(function* () {
     world.change(setValue("Fillet", "radius", "4 mm"));
     yield* world.apply;
     yield* world.settled;
     const calls = world.onshape.calls.length;
+    world.onRestart(Stream.make(owner));
     yield* world.restart;
     assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    yield* turnsForWeaver(world);
     assert.strictEqual(world.onshape.calls.length, calls);
   }),
 );
