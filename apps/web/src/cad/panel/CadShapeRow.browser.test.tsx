@@ -49,7 +49,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { drawAround } from "../../../test/drawAround";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { applyOperations } from "../edit/cadFeatures";
 import blockUrl from "../store/fixtures/block.cadm?url";
 import type { CadViewer } from "../viewer/cadViewerTypes";
@@ -378,7 +378,7 @@ const NEWS: ReadonlyArray<{
   {
     name: "building",
     result: null,
-    says: "Exact shape is coming",
+    says: "Not sent",
     labelled: "Onshape Main",
     hasNow: false,
   },
@@ -392,7 +392,7 @@ const NEWS: ReadonlyArray<{
   {
     name: "older-and-stopped",
     result: rebuiltHere(2, "bolts"),
-    says: "3 features cannot be shown here",
+    says: "Not sent",
     labelled: "Local onlyWithout your latest changes3 features not shown",
     hasNow: true,
   },
@@ -410,7 +410,7 @@ const NEWS: ReadonlyArray<{
   {
     name: "older-without-shape",
     result: rebuiltHere(2, null, { modelId: null }),
-    says: "Exact shape is coming",
+    says: "Not sent",
     labelled: "Onshape Main",
     hasNow: false,
   },
@@ -446,7 +446,10 @@ const NEWS: ReadonlyArray<{
 it("says what this computer cannot show, and why", async () => {
   await using app = await openPanel({ draft, ...rebuilt(null, 3) });
   for (const { name, result, says, labelled, hasNow } of NEWS) {
-    await act(() => app.cad.set(rebuilt(result, 3)));
+    const finished = result?.draftRevision === draft.revision;
+    await act(() => app.cad.set(rebuilt(result, finished ? null : draft.revision)));
+    if (!finished)
+      await expect.element(app.panel).not.toMatchTextContent(/Exact shape|cannot be shown here/);
     await expect.element(app.panel.getByText(says).first()).toBeVisible();
     await expect.element(label, SLOW).toHaveTextContent(labelled);
     if (hasNow) await expect.element(now).toBeEnabled();
@@ -467,8 +470,9 @@ const withoutPreview = (revision: number, fields: Partial<CadLocalResult> = {}) 
   return rebuiltHere(revision, "outline", { modelId: null, stop, originalStop: stop, ...fields });
 };
 
-it("stops waiting on the current local shape while the exact branch is still building", async () => {
-  const preview = { _tag: "building", draftRevision: 3, estimateSeconds: 82 } as const;
+it("keeps Main quiet from the size edit through the first local frame", async () => {
+  const previous = withoutPreview(2);
+  const preview = { _tag: "building", draftRevision: 3 } as const;
   const result = withoutPreview(3, {
     partly: {
       modelId: "rebuilt plate",
@@ -479,12 +483,36 @@ it("stops waiting on the current local shape while the exact branch is still bui
       leftOut: [],
     },
   });
-  const waiting = page.getByText(/exact shape (is coming|in about)/i);
-  await using app = await openPanel({ draft, rebuild: { rebuilding: 3, result: null, preview } });
-  await expect.element(waiting, SLOW).toBeVisible();
-  await act(() => app.cad.set({ rebuild: { rebuilding: null, result, preview } }));
+  await using app = await openPanel({ draft: draftOf([], 2), ...rebuilt(previous) });
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const notice = /No preview of changes|Weaver cannot build|Exact shape|Loading the model/i;
+  const quiet = () => {
+    expect(app.model()).toBe("synced");
+    expect.soft(app.panel.element().textContent).not.toMatch(notice);
+  };
+  // The copy can lead the worker, which retains the original stop while Onshape starts.
+  await act(() => app.cad.set({ draft: sizeDraft(3, "60 mm") }));
+  await expect.element(now).toBeDisabled();
+  quiet();
+  await act(() => app.cad.set(rebuilt(previous, 3)));
+  quiet();
+  await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: previous, preview } }));
+  quiet();
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = read.promise;
+  {
+    using _timers = fakeTimers();
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result, preview } }));
+    await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("local");
+    await act(() => vi.advanceTimersByTime(1000));
+    quiet();
+  }
+  read.resolve();
   await expect.poll(app.model, SLOW).toBe("local");
-  await expect.element(waiting).not.toBeInTheDocument();
+  await expect.element(app.panel).not.toMatchTextContent(notice);
   await expect.element(label).toHaveTextContent("Local only");
   await act(() =>
     app.cad.set({
@@ -729,7 +757,7 @@ it("shows the feature refusal and the connection fallback in the same place", as
     .not.toBeInTheDocument();
 });
 
-it("says once that a part has no preview, and nothing more for each change", async () => {
+it("reports no preview only after the current edit finishes without a drawing", async () => {
   await using app = await openPanel({
     draft: draftOf(CHANGES, 2),
     ...rebuilt(withoutPreview(2)),
@@ -747,17 +775,10 @@ it("says once that a part has no preview, and nothing more for each change", asy
   // It is no problem of the change, so nothing here has the color of one.
   expect(status.querySelector(".text-warning-foreground")).toBeNull();
   expect(now.element().querySelector(".bg-warning")).toBeNull();
-  const said: Array<string | null> = [];
-  const observer = new MutationObserver(() => said.push(status.textContent));
-  observer.observe(status, { childList: true, characterData: true, subtree: true });
-  // The next changes are being built, and come out the same.
-  for (const revision of [3, 4]) {
-    const next = { draft: draftOf(CHANGES, revision) };
-    await act(() => app.cad.set({ ...next, ...rebuilt(withoutPreview(revision - 1), revision) }));
-    await act(() => app.cad.set({ ...next, ...rebuilt(withoutPreview(revision)) }));
-  }
-  observer.disconnect();
-  expect(said).toEqual([]);
+  await act(() => app.cad.set({ draft, ...rebuilt(withoutPreview(2), 3) }));
+  await expect.element(title).not.toBeInTheDocument();
+  await act(() => app.cad.set(rebuilt(withoutPreview(3))));
+  await expect.element(title).toBeVisible();
   expect(status.isConnected).toBe(true);
 });
 
@@ -830,10 +851,10 @@ it("names what stops the draft, too, in a part without a preview, for as long as
   await expect.element(said, SLOW).toBeVisible();
   await expect.element(app.panel).toMatchTextContent(/yet\. This computer does not rebuild/);
   await expect.element(app.panel.getByText("No preview of changes for this part")).toBeVisible();
-  // The next change can have taken that feature out. The original stays what it is.
+  // The next change can have taken that feature out. Neither stop belongs to it.
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...unbuildable }));
   await expect.element(said).not.toBeInTheDocument();
-  await expect.element(app.panel.getByText(new RegExp(`^${why}`))).toBeVisible();
+  await expect.element(app.panel.getByText(new RegExp(`^${why}`))).not.toBeInTheDocument();
   const late = "This took too long to build on this computer, so it was stopped.";
   const ended = { featureId: null, reason: "out-of-time", message: `${late} ${why}` } as const;
   await act(() => app.cad.set(rebuilt(withoutPreview(4, { features, stop: ended, originalStop }))));

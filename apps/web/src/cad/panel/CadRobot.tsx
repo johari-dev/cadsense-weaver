@@ -66,6 +66,7 @@ import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
 import {
   exactMerge,
+  finishedLocalResult,
   hasBranches,
   isFromSameBase,
   isOfOtherPart,
@@ -559,24 +560,35 @@ export function CadRobot(props: {
     preview?._tag === "ready" && preview.assemblyUnavailable
       ? { _tag: "unavailable", reason: "unknown", draftRevision: preview.draftRevision }
       : preview;
-  const pending =
+  const pendingEdit =
     changed &&
     !onMain &&
-    (!keeping || copy.draftRevision > (batch?.plan.draftRevision ?? keeping.draftRevision))
-      ? {
-          revision: copy.draftRevision,
-          preview: picture?.draftRevision === copy.draftRevision ? picture : undefined,
-        }
-      : (keeping || confirmed) &&
-          !(keeping ?? confirmed)?.drawing &&
-          !(keeping ?? confirmed)?.earlyId &&
-          batch &&
-          exactMerge(batch) &&
-          !status.shapes.includes("failed")
-        ? { revision: batch.plan.draftRevision, preview: undefined }
-        : null;
+    (!keeping || copy.draftRevision > (batch?.plan.draftRevision ?? keeping.draftRevision));
+  const pending = pendingEdit
+    ? {
+        revision: copy.draftRevision,
+        preview: picture?.draftRevision === copy.draftRevision ? picture : undefined,
+      }
+    : (keeping || confirmed) &&
+        !(keeping ?? confirmed)?.drawing &&
+        !(keeping ?? confirmed)?.earlyId &&
+        batch &&
+        exactMerge(batch) &&
+        !status.shapes.includes("failed")
+      ? { revision: batch.plan.draftRevision, preview: undefined }
+      : null;
   const pendingShape = (phase: CadModelPhase) => {
-    if (phase !== "live" || !pending || pending.preview?._tag === "failed") return pending;
+    if (!pending) return null;
+    // Placement and the first frame are part of showing the local drawing.
+    // A merged Send waiting for Main has its own progress, independent of the worker.
+    if (
+      pendingEdit &&
+      (!finishedLocalResult(props.rebuild, pending.revision) || props.rebuild?.placingDraft)
+    )
+      return null;
+    if (pending.preview?._tag === "failed") return pending;
+    if (phase !== "live")
+      return (current && !current.exact) || comparison || early ? null : pending;
     if (
       carryingSize &&
       !pending.preview &&

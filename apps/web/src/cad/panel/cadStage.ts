@@ -254,6 +254,13 @@ const isComingUp = (batch: CadBatch, { onshape }: LocalCopy) =>
   onshape !== null &&
   isFromSameBase(batch, onshape.source);
 
+/** The copy can arrive before its rebuild starts. The previous result keeps its
+ * drawing available, but says nothing about whether this edit can be shown. */
+export const finishedLocalResult = (rebuild: CadLocalRebuild | null, revision: number) =>
+  rebuild?.rebuilding === null && rebuild.result?.draftRevision === revision
+    ? rebuild.result
+    : null;
+
 /** Main, this computer's rebuild of the draft or of a milestone, or the temporary branch. */
 export type CadShape = CadModelSource["_tag"];
 

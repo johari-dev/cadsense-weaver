@@ -1902,6 +1902,7 @@ function ModelNote(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  if (props.source._tag === "local" && !props.source.preview && isLoading(props.phase)) return null;
   switch (props.phase) {
     case "loading":
       return <LoadingModel key={JSON.stringify(props.source)} />;

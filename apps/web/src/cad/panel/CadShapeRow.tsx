@@ -47,7 +47,13 @@ import { useLookBack } from "./lookBack";
 import { CadPreviewNote } from "./CadPreviewNote";
 import { differs } from "./CadShapeCheck";
 import { stopText } from "./cadErrorText";
-import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
+import {
+  type CadShape,
+  finishedLocalResult,
+  isFromSameBase,
+  missingFeatures,
+  modelRevision,
+} from "./cadStage";
 import { moveAlong } from "../moveAlong";
 import {
   CompareMilestone,
@@ -97,7 +103,10 @@ export function CadShapeRow(props: {
 }) {
   const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes, shown } = props;
   const gt = useGT();
-  const news = useLocalNews(copy, batch, rebuild, shapes, shown, props.seen);
+  const result = finishedLocalResult(rebuild, copy.draftRevision);
+  const preview =
+    rebuild.preview?.draftRevision === copy.draftRevision ? rebuild.preview : undefined;
+  const news = useLocalNews(copy, batch, result, preview, shapes, shown, props.seen);
   const milestoneName = useMilestoneName();
   const [folded, setFolded] = useShapesFolded();
   /** Milestones whose saved previews leave features out. */
@@ -246,24 +255,20 @@ export function CadShapeRow(props: {
   // A merge that is under way says nothing about whether the two agree.
   const isReady = batch?.state._tag === "ready-to-merge";
   const isAnother = isReady && differs(batch.state.shape);
-  const { partly } = rebuild.result ?? {};
+  const partly = result?.partly;
   const isAllShown =
     partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts;
-  const isWithoutPreview = rebuild.result?.originalStop !== undefined && partly === undefined;
+  const isWithoutPreview = result?.originalStop !== undefined && partly === undefined;
   const isIncomplete =
     partialPreview ||
-    (!rebuild.preview &&
-      rebuild.result !== null &&
-      rebuild.result.stop !== null &&
-      !isWithoutPreview &&
-      !isAllShown);
+    (!preview && result !== null && result.stop !== null && !isWithoutPreview && !isAllShown);
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   // Send owns progress, but a partial picture still needs its warning until Main arrives.
   const showingSend = batch && (isSendProgress(batch) || isSendResult(batch));
   const showingPartial = shown === "local" && isIncomplete;
   const isOnshapesTurn =
-    props.isSent && (isWithoutPreview || !!rebuild.preview || (showingSend && !showingPartial));
+    props.isSent && (isWithoutPreview || !!preview || (showingSend && !showingPartial));
   // Only a warning with a way back to it on Now can be closed.
   const warningKey =
     now && isIncomplete && news?.text
@@ -276,6 +281,9 @@ export function CadShapeRow(props: {
     (warningKey && warningKey === props.closedWarning)
       ? null
       : waitingForPreview &&
+          result &&
+          !result.modelId &&
+          !partly &&
           !partialPreview &&
           !props.seen?.isCurrent &&
           !props.pickedVersion &&
@@ -660,41 +668,36 @@ interface LocalNews {
 function useLocalNews(
   copy: LocalCopy,
   batch: CadBatch | null,
-  { result, preview }: CadLocalRebuild,
+  result: CadLocalResult | null,
+  preview: CadLocalRebuild["preview"],
   shapes: ReadonlyArray<CadModelSource>,
   shown: CadShape,
   seen: Seen,
 ): LocalNews | null {
   const gt = useGT();
   const messages = useMessages();
-  if (copy.operationCount === 0) return null;
-  // Keep the newest visible local drawing quiet while the exact one loads.
-  if (
-    preview &&
-    (preview._tag === "building" || preview.draftRevision < copy.draftRevision) &&
-    showsLocalDraft(seen, copy)
-  )
-    return null;
-  if (preview?.draftRevision === copy.draftRevision) {
-    if (preview._tag === "ready") return null;
+  if (copy.operationCount === 0 || !result) return null;
+  if (preview) {
+    // The local file can be ready before its first frame. Only an actual
+    // refusal or loss of the exact preview needs to interrupt that drawing.
+    if (
+      preview._tag === "ready" ||
+      (preview._tag === "building" &&
+        (result.modelId || result.partly || showsLocalDraft(seen, copy)))
+    )
+      return null;
     return {
       title: <CadPreviewNote key={preview.draftRevision} preview={preview} />,
       text: null,
       isProblem: preview._tag === "failed",
     };
   }
-  if (preview && preview.draftRevision < copy.draftRevision)
-    return { title: <CadPreviewNote key={copy.draftRevision} />, text: null, isProblem: false };
-  // No change to such a part can be shown here. So it is said once, and stays as it is while more are made.
-  const originalStop = result?.originalStop;
-  if (originalStop !== undefined && result?.partly === undefined) {
-    const { stop } = result!;
-    // Its text ends with why the original has no shape. An older draft's can be gone by now.
+  const { originalStop, stop } = result;
+  if (originalStop !== undefined && result.partly === undefined) {
     // One that was not compared was built to its end, so only the original has a stop.
     const isDraftsOwn =
       stop !== null &&
       stop.reason !== "not-compared" &&
-      result!.draftRevision === copy.draftRevision &&
       (stop.featureId !== originalStop.featureId || stop.reason !== originalStop.reason);
     return {
       title: gt`No preview of changes for this part`,
@@ -715,11 +718,6 @@ function useLocalNews(
       isProblem: false,
     };
   }
-  const hasShape = Boolean(result?.modelId ?? result?.partly);
-  if (result === null || (!hasShape && result.draftRevision !== copy.draftRevision)) {
-    return { title: <CadPreviewNote key={copy.draftRevision} />, text: null, isProblem: false };
-  }
-  const { stop } = result;
   const hasModel = result.modelId !== null;
   if (stop === null) {
     if (hasModel) return null;
