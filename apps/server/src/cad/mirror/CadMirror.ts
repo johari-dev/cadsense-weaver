@@ -936,6 +936,7 @@ const make = Effect.gen(function* () {
     )
       return null;
     const reads = PartStudioReads.make(bridge, manifest.source, manifest.accountId);
+    const mainAt = DateTime.formatIso(yield* DateTime.now);
     const names = yield* reads.names(current, "all");
     if (!names.tabVersion) return { names, unchanged: null };
     // A merge receipt identifies the document, not the tab. Look back at
@@ -964,7 +965,7 @@ const make = Effect.gen(function* () {
         tabVersion: names.tabVersion,
         name: names.partStudio,
         source: { ...manifest.source, microversionId: current },
-        mainAt: DateTime.formatIso(yield* DateTime.now),
+        mainAt,
       },
     };
     return { names, unchanged };
