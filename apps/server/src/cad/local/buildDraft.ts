@@ -101,9 +101,13 @@ const makersOf = ({ createdBy, alsoCreatedBy = [] }: Entity) => {
 };
 
 /** The shape so far as a model file. Its face and edge ids are the engine's own. */
-const modelOf = ({ geometry, oc }: Rebuild, nameOf: (featureId: string) => string) => {
+const modelOf = (
+  { geometry, oc }: Rebuild,
+  nameOf: (featureId: string) => string,
+  bodyIds?: ReadonlySet<string>,
+) => {
   if (geometry === null || oc === null) return null;
-  const meshes = tessellate(oc, geometry);
+  const meshes = tessellate(oc, geometry, bodyIds && { bodyIds });
   if (meshes.length === 0) return null;
   // Leaving one out would pass for a part that is not there.
   if (meshes.some(({ groups }) => groups.length === 0)) return "undrawable";
@@ -366,7 +370,10 @@ export const makeBuilder = (
     if (known.size === 0) return null;
     const draft = rebuiltPast(input.draft, input);
     on.onDrawing();
-    const drawn = modelOf(draft.rebuild, nameIn(input.features));
+    const changes =
+      changesSince(comparison, draft) ?? changesBetween(rebuiltPast(input.draft, original), draft);
+    // partByPart takes every unchanged mesh straight from the synced file.
+    const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made);
     if (drawn === "undrawable") return null;
     const { withheld, ...shown } = partByPart({
       onshape: original.onshape,
@@ -376,9 +383,7 @@ export const makeBuilder = (
       drawn,
       original: original.features,
       features: input.features,
-      changes:
-        changesSince(comparison, draft) ??
-        changesBetween(rebuiltPast(input.draft, original), draft),
+      changes,
     });
     const leftOut = new Set(draft.rebuild.leftOut);
     const ran = new Map(draft.rebuild.features.map((one) => [one.featureId, one]));

@@ -1,7 +1,8 @@
 import { type CadModelHeader, OnshapeFeature } from "@t3tools/contracts";
+import * as engine from "@t3tools/featurescript";
 import { FeatureScriptRuntime } from "@t3tools/featurescript";
 import * as Schema from "effect/Schema";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { makeBuilder } from "./buildDraft.ts";
@@ -772,4 +773,26 @@ it("does not place a new sketch outline in the old solid's occurrence", () => {
   });
   expect(partly?.made).toHaveLength(1);
   expect(partly!.made[0]).not.toHaveProperty("syncedPartId");
+});
+// A partial drawing must not mesh untouched solids again. A later edit is compared with the
+// original, even if it changes a different solid or restores the entire original.
+it("meshes only replacements and keeps the other synced parts", () => {
+  const worker = builder();
+  const base = { ...given(here), onshape };
+  const prepared = worker.prepare("test", base);
+  const mesh = vi.spyOn(engine, "tessellate");
+  try {
+    for (const id of ["A", "B", null]) {
+      const result = worker.buildPartly(given(id ? changed(id, "14 mm") : here), base, prepared);
+      expect(result?.made.map((part) => part.syncedPartId)).toEqual(id ? [`J${id}`] : []);
+      expect(readShapeFile(result!.file!).header.parts).toHaveLength(3);
+      const drawn = mesh.mock.results.flatMap((entry) =>
+        entry.type === "return" ? entry.value.map((body) => body.bodyId) : [],
+      );
+      expect(drawn).toEqual(result!.made.map((part) => part.partId));
+      mesh.mockClear();
+    }
+  } finally {
+    mesh.mockRestore();
+  }
 });
