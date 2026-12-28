@@ -803,6 +803,39 @@ function settled(oc: Oc, history: History, shapes: readonly Shape[]): History {
 }
 
 /**
+ * SimplifyResult can splice curved intersection edges and damage the cylinder they
+ * lie on, even in the inputs of a non-destructive cut. Try that merge on a copy
+ * before risking the original. Only an already valid cut with no splits to join
+ * can stand in for a failed simplification.
+ */
+function keepRawCut(oc: Oc, raw: Shape): boolean {
+  const splines = subShapes(oc, raw, "EDGE").filter(
+    (edge) => curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))) === "BSplineCurve",
+  );
+  if (splines.length < 2) return false;
+  const seen = new ShapeSet<true>(oc);
+  const meet = splines.some((edge) =>
+    subShapes(oc, edge, "VERTEX").some((vertex) => {
+      if (seen.has(vertex)) return true;
+      seen.set(vertex, true);
+      return false;
+    }),
+  );
+  if (!meet || redundancies(oc, raw).length > 0) return false;
+  const trial = new oc.ShapeUpgrade_UnifySameDomain(copyOf(oc, raw).shape, true, true, true);
+  try {
+    trial.SetAngularTolerance(1e-9);
+    trial.Build();
+    return (
+      !new oc.BRepCheck_Analyzer(trial.Shape(), true, false).IsValid() &&
+      new oc.BRepCheck_Analyzer(raw, true, false).IsValid()
+    );
+  } finally {
+    trial.delete();
+  }
+}
+
+/**
  * What a built boolean made, tidied the way Parasolid tidies: faces left split on one surface and
  * edges split on one curve are merged, except where the operation's `inputs` were already split
  * (a face split on purpose stays split) and any edges or vertices `keep` names. Without anything to
@@ -839,7 +872,8 @@ export function tidied(
   ];
   const before = kept.length ? rawHistory : settled(oc, rawHistory, operands);
   if (kept.length === 0) {
-    algorithm.SimplifyResult(true, true, 1e-9);
+    if (!(algorithm instanceof oc.BRepAlgoAPI_Cut && keepRawCut(oc, raw)))
+      algorithm.SimplifyResult(true, true, 1e-9);
     done = { shape: algorithm.Shape(), history: historyOf(oc, algorithm) };
   } else {
     const unified = unifyKeeping(oc, raw, kept);
