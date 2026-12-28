@@ -40,7 +40,7 @@ export interface Changes {
   readonly changedInputs: ReadonlySet<string>;
   /** A feature pattern can repeat operations whose scopes do not occur in its own picks. */
   readonly repeats: ReadonlySet<string>;
-  /** For an explicit extrude cut, targets whose own input or tool changed, on either side. */
+  /** Finished solids of changed explicit cut targets. Absent if either path is uncertain. */
   readonly cutTargets: ReadonlyMap<string, ReadonlySet<string>>;
   /** The same tools with the same explicitly selected targets, before and after. */
   readonly sameCuts: ReadonlySet<string>;
@@ -238,7 +238,16 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
         if (targets.size === a.size && targets.size === b.size) sameCuts.add(one.id);
         for (const id of targets) if (a.get(id) === b.get(id)) targets.delete(id);
       }
-      cutTargets.set(one.id, targets);
+      // Scope and tool comparisons above concern the bodies at the cut. Only
+      // the later check against synced parts needs their finished identities.
+      const finished = new Set<string>();
+      for (const id of targets) {
+        const before = old.scope.finished.get(id);
+        const after = one.scope.finished.get(id);
+        if (!before || before.path !== after?.path) break;
+        finished.add(before.id);
+      }
+      if (finished.size === targets.size) cutTargets.set(one.id, finished);
       if (targets.size) changedInputs.add(one.id);
     }
     if (one.isOut !== old.isOut) return features.add(one.id);
@@ -445,12 +454,64 @@ function booleansOf(model: Model, id: string, print: Print, nameOf: (text: strin
   });
 }
 
+// A later additive extrude can keep the new material's id. Follow only
+// continuations that consumed the old solid, never copies or cutting tools.
+// Even a discarded split sibling leaves a record in continued.
+function finishedParts(
+  rebuild: Rebuild,
+  byId: ReadonlyMap<string, FeatureJson>,
+  nameOf: (text: string) => number,
+) {
+  const { models, features, geometry } = rebuild;
+  const next = new Map<string, string[]>();
+  for (const [child, parents] of geometry!.continued)
+    for (const parent of parents) next.set(parent, [...(next.get(parent) ?? []), child]);
+
+  return (index: number, id: string) => {
+    const path = [];
+    while (index < models.length) {
+      const at = models[index]!.geometry;
+      const body = at.entities.get(id);
+      if (!body || !isPart(body) || body.bodyType !== "SOLID") return;
+      path.push([id, body.createdBy, body.alsoCreatedBy]);
+      // A split before the cut already has separately selectable pieces.
+      const [child, other] = (next.get(id) ?? []).filter(
+        (key) => !at.continued.get(key)?.includes(id),
+      );
+      if (other) return;
+      if (child === undefined) {
+        const final = geometry!.entities.get(id);
+        if (final && isPart(final) && final.bodyType === "SOLID")
+          return { id, path: nameOf(JSON.stringify(path)) };
+        return;
+      }
+      while (index < features.length && models[index + 1]!.geometry.entities.has(id)) index++;
+      const step = features[index];
+      if (!step) return;
+      const feature = byId.get(step.featureId);
+      if (
+        feature?.featureType !== "extrude" ||
+        feature.namespace ||
+        !feature.parameters.some((p) => p.parameterId === "operationType" && p.value === "ADD")
+      )
+        return;
+      const before = models[index]!.geometry.continued;
+      const parents = models[index + 1]!.geometry.continued.get(child);
+      if (before.get(child)?.includes(id) || !parents?.includes(id)) return;
+      path.push([step.featureId, parents]);
+      id = child;
+      index++;
+    }
+  };
+}
+
 // An explicit extrude cuts each target separately. The same tool on an
 // identical target is independent of what happens to the other targets.
 function cutInputs(
   rebuild: Rebuild,
   index: number,
   operations: ReturnType<typeof booleansOf>,
+  finishedPart: ReturnType<typeof finishedParts>,
   scope: readonly (string | null)[],
   nameOf: (text: string) => number,
 ) {
@@ -467,7 +528,8 @@ function cutInputs(
     }
   }
   if (selected.size !== targets.size) return;
-  return { targets, tool: nameOf(JSON.stringify(op.tools)) };
+  const finished = new Map([...selected].map((id) => [id, finishedPart(index, id)]));
+  return { targets, finished, tool: nameOf(JSON.stringify(op.tools)) };
 }
 
 /** What the comparison needs of a feature. */
@@ -507,6 +569,7 @@ function read(
 ) {
   const byId = new Map(list.features.map((feature) => [feature.featureId, feature]));
   const leftOut = new Set(rebuild.leftOut);
+  const finishedPart = finishedParts(rebuild, byId, nameOf);
   const before: { one: Read; parts: ReadonlySet<string>; isSketch: boolean }[] = [];
   /** By name, the last feature that was left out and may have set it. */
   const unset = new Map<string, Read>();
@@ -652,6 +715,7 @@ function read(
               rebuild,
               index,
               operations,
+              finishedPart,
               [...cut].map((at) => picks[at]!),
               nameOf,
             )
