@@ -59,6 +59,10 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   readonly revision: string;
   /** When already known, the content id of the file at this revision. */
   readonly modelId?: string | undefined;
+  /** A local assembly already on screen with the same shape and positions. */
+  readonly matches?: string | undefined;
+  /** Keep only this already live preview while the surface check runs. */
+  readonly comparing?: string | undefined;
   /** Of `source`. */
   readonly facts: Facts;
   /** It is there only while a button is held, so the view stays as it is. */

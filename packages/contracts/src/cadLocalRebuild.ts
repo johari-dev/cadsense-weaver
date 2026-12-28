@@ -231,6 +231,10 @@ export const CadDraftDrawing = Schema.Struct({
   baseModelId: TrimmedNonEmptyString,
   modelId: TrimmedNonEmptyString,
   exact: Schema.Boolean,
+  /** For the viewer already showing this local file. Null while comparing, never a merge receipt. */
+  comparison: Schema.optionalKey(
+    Schema.Struct({ localModelId: TrimmedNonEmptyString, same: Schema.NullOr(Schema.Boolean) }),
+  ),
   preview: Schema.optionalKey(OnshapeMicroversionId),
   /** The Part Studio model from which the replacements were drawn. */
   partModelId: TrimmedNonEmptyString,
@@ -257,6 +261,8 @@ export const CadLocalRebuild = Schema.Struct({
    */
   result: Schema.NullOr(CadLocalResult),
   preview: Schema.optionalKey(CadDraftPreview),
+  /** The local size result is ready, but the assembly is still trying to place its bodies. */
+  placingDraft: Schema.optionalKey(Schema.Literal(true)),
   /** The assembly drawing with the draft's solids substituted, for this assembly and edit only. */
   drawing: Schema.optionalKey(CadDraftDrawing),
 });

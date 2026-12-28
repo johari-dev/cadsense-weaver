@@ -5845,6 +5845,177 @@ const previewedRobot = () => {
   return { assembly, draft, batch, rebuild, loading };
 };
 
+it.each([
+  ["probable", true],
+  ["probable", false],
+  ["proven", true],
+] as const)(
+  "shows the %s robot with a single highlight when Onshape agrees: %s",
+  async (level, same) => {
+    const { assembly, draft, rebuild } = previewedRobot();
+    const result = rebuiltHere(302, "outline", {
+      modelId: null,
+      partly: {
+        level,
+        modelId: "local part",
+        features: [],
+        leftOut: [],
+        made: [{ name: "Arm", partId: "rebuilt", syncedPartId: "JHD" }],
+        doubtful: [{ name: "Bolt", partId: "other" }],
+      },
+    });
+    const local = {
+      ...rebuild.drawing,
+      modelId: "local robot",
+      partModelId: "local part",
+      moved: [{ id: "arm", place: [1, 0, 0, 0.1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }],
+      exact: false,
+    };
+    await using app = await openRobot({
+      assembly,
+      draft,
+      rebuild: { rebuilding: 302, result: null },
+    });
+    await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+    using _timers = fakeTimers();
+    // The worker reports the new bodies before the assembly has their placements.
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result, placingDraft: true } }));
+    expect(app.asked.focus).toBeNull();
+    expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+    await act(() =>
+      app.cad.set({
+        rebuild: {
+          rebuilding: null,
+          result,
+          drawing: local,
+          preview: { _tag: "building", draftRevision: 302 },
+        },
+      }),
+    );
+    await expect.poll(() => app.asked.focus?.marked).toContain("arm p1");
+    expect(app.asked.focus?.marked).toContain("arm");
+    if (level === "probable")
+      await expect.element(page.getByText("Onshape is checking this preview.")).toBeVisible();
+    else
+      await expect
+        .element(page.getByText(/Onshape is checking|Exact shape is coming/))
+        .not.toBeInTheDocument();
+    const initiallyMarked = app.asked.focus?.marked;
+    await act(() => vi.advanceTimersByTime(2000));
+    // The checked studio arrives before the assembly has its new placements.
+    await act(() => app.cad.set({ rebuild: { ...rebuild, result, drawing: local } }));
+    if (level === "probable")
+      expect(page.getByText("Onshape is checking this preview.").query()).not.toBeNull();
+    expect(page.getByText(/Exact shape is coming/).query()).toBeNull();
+    const checked = {
+      ...rebuild,
+      result,
+      drawing: {
+        ...rebuild.drawing,
+        comparison: { localModelId: local.modelId, same },
+      },
+    };
+    // The checked file is available to Send before surface comparison finishes.
+    await act(() =>
+      app.cad.set({
+        rebuild: {
+          ...checked,
+          drawing: { ...checked.drawing, comparison: { localModelId: local.modelId, same: null } },
+        },
+      }),
+    );
+    if (level === "probable")
+      await expect.element(page.getByText("Onshape is checking this preview.")).toBeVisible();
+    expect(app.asked.focus?.marked).toEqual(initiallyMarked);
+    await act(() => app.cad.set({ rebuild: checked }));
+    await expect
+      .element(page.getByText("Onshape is checking this preview."))
+      .not.toBeInTheDocument();
+    const correction = page.getByText(
+      "Onshape returned a different shape. The preview has been updated.",
+    );
+    if (same) {
+      await expect.element(correction).not.toBeInTheDocument();
+      expect(app.asked.focus?.marked).toEqual(initiallyMarked);
+      await act(() => vi.advanceTimersByTime(1100));
+      expect(app.asked.focus).toBeNull();
+    } else await expect.element(correction).toBeVisible();
+    await act(() => vi.advanceTimersByTime(4100));
+    await act(() => app.cad.set({ rebuild: { ...checked, drawing: { ...checked.drawing } } }));
+    await expect.element(correction).not.toBeInTheDocument();
+  },
+);
+
+it("marks the old robot when the new bodies could not be placed", async () => {
+  const { assembly, draft } = previewedRobot();
+  const result = rebuiltHere(302, "outline", {
+    modelId: null,
+    partly: {
+      level: "probable",
+      modelId: "local part",
+      features: [],
+      leftOut: [],
+      made: [{ name: "Arm", partId: "rebuilt", syncedPartId: "JHD" }],
+      doubtful: [],
+    },
+  });
+  const rebuild = { rebuilding: null, result };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { ...rebuild, placingDraft: true },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  expect(app.asked.focus).toBeNull();
+  await act(() => app.cad.set({ rebuild }));
+  await expect.poll(() => app.asked.focus?.marked).toContain("arm p1");
+  expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+});
+
+it("drops a withdrawn size preview but keeps it through a gap in rebuild updates", async () => {
+  const { assembly, rebuild } = previewedRobot();
+  const draft = {
+    ...partOf("4", 302, []),
+    variableChanges: [
+      { elementId: OnshapeElementId.make(id("8")), name: "width", expression: "60 mm" },
+    ],
+  };
+  const stopped = rebuiltHere(302, "outline", { modelId: null });
+  const preview = { _tag: "building", draftRevision: 302 } as const;
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: {
+      rebuilding: null,
+      preview,
+      result: {
+        ...stopped,
+        partly: {
+          level: "probable",
+          modelId: "local part",
+          features: [],
+          leftOut: [],
+          doubtful: [],
+          made: [{ name: "Arm", partId: "rebuilt", syncedPartId: "JHD" }],
+        },
+      },
+      drawing: {
+        ...rebuild.drawing,
+        exact: false,
+        modelId: "local robot",
+        partModelId: "local part",
+      },
+    },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("local robot");
+  await act(() => app.cad.set({ rebuild: { rebuilding: 302, result: null } }));
+  expect(app.asked.models.at(-1)).toBe("local robot");
+  await act(() => app.cad.set({ rebuild: { rebuilding: null, result: stopped, preview } }));
+  expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  await act(() => app.cad.set({ rebuild }));
+  expect(app.asked.models.at(-1)).toBe("exact robot");
+});
+
 it("keeps the exact robot when the panel reopens after Send took its preview", async () => {
   const { assembly, draft, rebuild, batch, loading } = previewedRobot();
   // The assembly still has the drawing, but Send removed the preview record.
@@ -6002,6 +6173,52 @@ it("marks a changed exact occurrence even when the engine could not identify it"
   expect(app.asked.focus).toBeNull();
 });
 
+// The server may keep the sent picture for restart before the new assembly list arrives.
+it("keeps the local highlight when the receipt saves the drawing before Main loads", async () => {
+  const { assembly, draft, batch: checked, rebuild, loading } = previewedRobot();
+  const { checkedModelId: _, hasBranchShape: _shape, ...sent } = checked;
+  const batch = { ...sent, isUnseen: true as const };
+  const drawing = {
+    ...rebuild.drawing,
+    exact: false,
+    modelId: "local robot",
+    partModelId: "local part",
+    replacements: [{ id: "arm p1", partId: "JHD", changed: true as const }],
+  };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  using _timers = fakeTimers();
+  await act(() => app.cad.set({ rebuild: { result: rebuild.result, rebuilding: null, drawing } }));
+  await act(() => vi.advanceTimersByTime(500));
+  await expect.poll(() => app.asked.focus?.marked).toContain("arm p1");
+  const robot = {
+    ...assembly.status.robot!,
+    modelId: drawing.modelId,
+    isWhole: false,
+    isUnconfirmed: true as const,
+  };
+  await act(() =>
+    app.cad.set({
+      batch: {
+        ...batch,
+        state: { ...batch.state, _tag: "merged-unverified" },
+        finishing: "checking",
+      },
+    }),
+  );
+  await act(() =>
+    app.cad.set({ assembly: { ...assembly, status: { ...assembly.status, robot } } }),
+  );
+  await act(() => app.cad.set({ batch, rebuild: { result: null, rebuilding: null } }));
+  await act(() => app.cad.set({ assembly: { ...loading, status: { ...loading.status, robot } } }));
+  expect(app.asked.focus?.marked).toContain("arm p1");
+  await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
+});
+
 it("finishes a single highlight when Main confirms the same robot during the three seconds", async () => {
   const { assembly, draft, batch, rebuild, loading } = previewedRobot();
   const drawing = {
@@ -6132,6 +6349,9 @@ it("keeps explaining the old height after a quick Send until the new robot arriv
       },
     }),
   );
+  expect(button("In Onshape").query()).toBeNull();
+  await expect.element(page.getByText(/^Sending to Onshape, /)).toBeVisible();
+  await act(() => app.cad.set({ batch: sent }));
   await expect.element(button("In Onshape")).toBeVisible();
   await expect.element(wait).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTime(4100));
@@ -6351,7 +6571,28 @@ it("keeps details open when a newer draft survives cleanup, then shows its shape
   await expect.element(page.getByText(/Exact shape is coming/)).toBeVisible();
 });
 
-it("acknowledges clean merge parents once and shows a later problem after dismissal", async () => {
+it("waits for a recoverable receipt before confirming a Send with the shape pending", async () => {
+  const { assembly, draft, batch } = previewedRobot();
+  const { checkedModelId: _, hasBranchShape: _shape, ...sent } = batch;
+  const pending = { ...sent, isUnseen: true as const };
+  await using app = await openRobot({ assembly, draft });
+  using _timers = fakeTimers();
+  await act(() =>
+    app.cad.set({
+      batch: {
+        ...pending,
+        state: { ...pending.state, _tag: "merged-unverified" },
+        finishing: "checking",
+      },
+    }),
+  );
+  await expect.element(button("In Onshape")).not.toBeInTheDocument();
+  await expect.element(page.getByText(/^Sending to Onshape, /)).toBeVisible();
+  await act(() => app.cad.set({ batch: pending }));
+  await expect.element(button("In Onshape")).toBeVisible();
+});
+
+it("confirms only after checking Main and shows a later problem after dismissal", async () => {
   const { assembly, draft, batch } = previewedRobot();
   const state = { ...batch.state, _tag: "merged-unverified" } as const;
   const sent = {
@@ -6375,6 +6616,10 @@ it("acknowledges clean merge parents once and shows a later problem after dismis
   }
   using _timers = fakeTimers();
   await act(() => app.cad.set({ batch: sent }));
+  expect(result.query()).toBeNull();
+  await act(() => vi.advanceTimersByTime(4100));
+  await expect.element(page.getByText(/^Sending to Onshape, /)).toBeVisible();
+  await act(() => app.cad.set({ batch: { ...batch, batchId: sent.batchId } }));
   await expect.element(result).toBeVisible();
   await act(() => vi.advanceTimersByTime(4000));
   await expect.element(result).not.toBeInTheDocument();

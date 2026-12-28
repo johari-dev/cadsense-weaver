@@ -41,7 +41,6 @@ import { CadConfirm } from "./CadConfirm";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
 import {
   hasBranches,
-  hasMergeReceipt,
   isCopyBehind,
   isMixedMerge,
   isSavedMeanwhile,
@@ -234,7 +233,6 @@ function useBatchTitle() {
       case "merging":
         return gt`Merging into your main workspace`;
       case "merged-unverified":
-        if (hasMergeReceipt(batch)) return gt`In Onshape`;
         // Until it stops, nobody has to do anything.
         return batch.finishing ? gt`Checking your main workspace` : gt`Merged, not checked yet`;
       case "merged":
@@ -1336,7 +1334,7 @@ function AfterMergeButtons(props: BatchCardProps & { readonly readingDetails?: b
     return (
       <p className="flex min-h-6 items-center gap-1.5 text-muted-foreground">
         <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info" />
-        {hasMergeReceipt(batch) ? gt`Checking your main workspace` : gt`Updating the panel`}
+        {gt`Updating the panel`}
       </p>
     );
   if (draft !== null && isCopyBehind(batch, draft)) {
@@ -2121,10 +2119,10 @@ function SendDetails({ batch }: Pick<BatchCardProps, "batch">) {
 /** Progress and the short result belong over the model, outside the inspector. */
 export const isSendProgress = (batch: CadBatch) =>
   (batch.agreed && isUnderWay(batch)) ||
-  (batch.state._tag === "merged-unverified" && !!batch.finishing && !hasMergeReceipt(batch));
+  (batch.state._tag === "merged-unverified" && !!batch.finishing);
 
 export const isSendResult = (batch: CadBatch) =>
-  hasMergeReceipt(batch) || (!!batch.agreed && batch.state._tag === "merged" && isAllInMain(batch));
+  !!batch.agreed && batch.state._tag === "merged" && isAllInMain(batch);
 
 /** Where the applied changes stand and what the user can do about them. */
 export function CadBatchCard(props: BatchCardProps) {

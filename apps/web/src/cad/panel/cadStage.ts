@@ -75,29 +75,9 @@ export const isOfOtherPart = ({ plan }: CadBatch, { onshape, draftRevision }: Lo
 export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
   draft !== null && draft.manifest !== null && isFromSameBase(batch, draft.manifest.source);
 
-/** Onshape returned both checked parents. Rebuild verification is still running. */
-export const hasMergeReceipt = ({
-  state,
-  agreed,
-  finishing,
-  checkedAgainst,
-  checkedBranch,
-}: CadBatch) =>
-  state._tag === "merged-unverified" &&
-  !!agreed &&
-  finishing === "checking" &&
-  checkedBranch !== null &&
-  state.mergedInto !== null &&
-  state.mergedInto === checkedAgainst &&
-  !state.unchecked &&
-  !state.overwritten?.length &&
-  !state.lacksLooks &&
-  !state.lacksHolds;
-
-/** A clean verification continues the same confirmation. Any warning must speak for itself. */
+/** Dismissing a clean merge must never hide a later warning. */
 export const dismissalOf = (batch: CadBatch) => {
   const { batchId, state } = batch;
-  if (hasMergeReceipt(batch)) return `${batchId}:merged`;
   if (
     state._tag === "merged" &&
     (state.unchecked || state.lacksLooks || state.lacksHolds || state.overwritten?.length)

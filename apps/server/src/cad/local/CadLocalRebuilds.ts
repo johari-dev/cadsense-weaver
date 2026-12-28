@@ -56,6 +56,14 @@ import type { BuildRequest, Comparison } from "./workerMessages.ts";
 /** Only the preview scheduler needs to know what was learned about the unedited part. */
 export type RebuildState = CadLocalRebuild & { readonly original?: "incomplete" | "unknown" };
 
+/** Only a probable preview can retain missing parts while Onshape checks it. */
+export const isIncompleteDrawing = ({ partly, stop }: CadLocalResult) =>
+  partly
+    ? partly.leftOut.length > 0 ||
+      (partly.missesParts && partly.level !== "probable") ||
+      (partly.doubtful.length > 0 && !partly.level)
+    : !!stop;
+
 /**
  * Rebuilds each thread's draft on this computer. Never contacts Onshape and never changes the draft.
  * What it says is about this computer only: see `CadLocalResult`.

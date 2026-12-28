@@ -78,9 +78,12 @@ const rounded = (values: readonly number[]) =>
   values.map((value) => (Math.round(value * 1e9) / 1e9 || 0).toString()).join(",");
 const lines = (texts: Iterable<string>) => [...texts].toSorted().join("\n");
 
+// Warm cuts can keep oriented shapes while assigning new IDs and metadata.
+// A body's mate frame belongs to the entity, not its shape.
+const measured = new WeakMap<Shape | Entity, string>();
+
 /** Tells entities by where they are and which way they go. Two alike are the same, wherever they came from. */
 const makePrints = (oc: Oc): Print => {
-  const known = new WeakMap<Entity, string>();
   /** Its size and middle, which any change along a freeform one moves, also between the points looked at. */
   const extentOf = (shape: Shape, kind: "Linear" | "Surface") => {
     const properties = new oc.GProp_GProps();
@@ -128,11 +131,10 @@ const makePrints = (oc: Oc): Print => {
     }
   };
   return (entity) => {
-    const print =
-      known.get(entity) ??
-      `${entity.construction ? "construction " : ""}${entity.type} ${printed(entity)}`;
-    known.set(entity, print);
-    return print;
+    const key = entity.type === "BODY" ? entity : entity.shape;
+    const geometry = measured.get(key) ?? printed(entity);
+    measured.set(key, geometry);
+    return `${entity.construction ? "construction " : ""}${entity.type} ${geometry}`;
   };
 };
 

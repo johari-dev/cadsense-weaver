@@ -1,4 +1,5 @@
 import * as NodeUtil from "node:util";
+import type { SavedCuts } from "../builtins/cuts.ts";
 import type { Entity, GeometryState, Origin } from "./Model.ts";
 import type { Oc } from "./occt.ts";
 import type { SketchEntity, SketchPlane, Vec3 } from "./Sketch.ts";
@@ -32,6 +33,7 @@ export interface SavedGeometry {
   readonly inputs: readonly Input[];
   readonly removed: readonly string[];
   readonly changes: GeometryState;
+  readonly cuts?: SavedCuts;
 }
 
 // replaceBodies removes consumed entities, then appends results, even those keeping their ids.
@@ -112,7 +114,8 @@ export class GeometryReuse {
       };
     }
     return {
-      save: (after: GeometryState) => {
+      cuts: old?.cuts,
+      save: (after: GeometryState, cuts?: SavedCuts) => {
         const removed: string[] = [];
         for (const [id, entity] of before.entities)
           if (after.entities.get(id) !== entity) removed.push(id);
@@ -123,6 +126,7 @@ export class GeometryReuse {
           selection,
           inputs,
           removed,
+          ...(cuts?.size && { cuts }),
           changes: {
             next: after.next,
             entities: writes(before.entities, after.entities),

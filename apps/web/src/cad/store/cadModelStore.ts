@@ -24,6 +24,10 @@ export interface CadModelRequest {
   readonly revision: string;
   /** Content id from the same status as the requested revision. */
   readonly modelId?: string | undefined;
+  /** If this local assembly is already live, its visible geometry was confirmed. */
+  readonly matches?: string | undefined;
+  /** Keep only this already live preview while the surface check runs. */
+  readonly comparing?: string | undefined;
   /** Only for as long as a button is held, to compare. */
   readonly isHeld?: boolean;
 }
@@ -573,6 +577,26 @@ export function createCadModelStore(input: CadModelStoreInput) {
     return {
       show: (request) => {
         if (!panels.includes(panel)) return;
+        // Keep the GPU file only while live. Reopening or losing the device
+        // must fetch the actual Onshape file with its own face and edge ids.
+        if (
+          live &&
+          drawn &&
+          live.request === asked &&
+          isCurrent() &&
+          request.source._tag === "assembly" &&
+          live.request.source._tag === "assembly" &&
+          request.modelId &&
+          live.modelId !== request.modelId &&
+          (live.modelId === request.comparing ||
+            live.modelId === request.matches ||
+            (!live.request.comparing && live.request.modelId === request.modelId))
+        ) {
+          asked = request;
+          live = { ...live, request };
+          onState({ phase: "live", viewer: live.viewer, modelId: live.modelId });
+          return;
+        }
         // A preview can become the checked shape, then Main, without changing a byte.
         // Only hand over a settled live file. An in-flight viewer.show can still replace it.
         if (

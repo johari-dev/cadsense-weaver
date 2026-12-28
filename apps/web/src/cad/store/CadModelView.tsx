@@ -190,7 +190,13 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   // The parent may pass new objects for the same thread and model, so the effects go by their ids.
   const { environmentId, threadId } = props.threadRef;
   const thread = JSON.stringify([environmentId, threadId]);
-  const request = JSON.stringify([environmentId, threadId, props.source, revision]);
+  const request = JSON.stringify([
+    environmentId,
+    threadId,
+    props.source,
+    revision,
+    props.comparing,
+  ]);
   const requested = useRef(request);
   /** Counts the times the user asked for it again after it failed. */
   const [attempt, setAttempt] = useState(0);
@@ -210,7 +216,10 @@ export function CadModelView<Source extends CadShownSource, Facts>(
     reported?.request === request ||
     (reported?.thread === thread &&
       (reported.state.phase === "live" || reported.state.phase === "still") &&
-      reported.state.modelId === props.modelId)
+      (reported.state.modelId === props.modelId ||
+        (reported.state.phase === "live" &&
+          (reported.state.modelId === props.matches ||
+            reported.state.modelId === props.comparing))))
       ? reported.state
       : { phase: "loading", onScreen: null };
   const isShown = state.phase === "live" || state.phase === "still";
@@ -219,8 +228,8 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the model outside React for as long as the panel shows this thread
   useLayoutEffect(() => {
     if (!host.current) return;
-    const nameOf = ({ source, revision: asked }: CadModelRequest) =>
-      JSON.stringify([environmentId, threadId, source, asked]);
+    const nameOf = ({ source, revision: asked, comparing }: CadModelRequest) =>
+      JSON.stringify([environmentId, threadId, source, asked, comparing]);
     const model = cadModels.open({ environmentId, threadId }, host.current, (next) => {
       visible.current =
         next.phase === "live" || next.phase === "still"
@@ -242,6 +251,8 @@ export function CadModelView<Source extends CadShownSource, Facts>(
       source: props.source,
       revision,
       modelId: props.modelId,
+      matches: props.matches,
+      comparing: props.comparing,
       isHeld: props.isHeld ?? false,
     }),
   );

@@ -497,6 +497,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     inOnshape: null as ReadonlyArray<DraftBody> | null,
     syncs: 0,
     /** The shapes that the assembly was told to expect after a merge. */
+    sentPictures: [] as string[],
+    checkedPictures: [] as string[],
     expectedShapes: [] as Array<readonly [version: string, modelId: string]>,
     movedTooLate: [] as ReadonlyArray<CadPlacedPart>,
     /** New ids of features cannot be noted. */
@@ -661,6 +663,11 @@ const startWorld = Effect.fn("startWorld")(function* (
               isWhole: placing.isWhole,
               bodies: here ?? own,
             });
+          }),
+        keepSentDrawing: ({ localModelId, checkedModelId }) =>
+          Effect.sync(() => {
+            if (localModelId) placing.sentPictures.push(localModelId);
+            if (checkedModelId) placing.checkedPictures.push(checkedModelId);
           }),
         expectShape: ({ tab, modelId }) =>
           Effect.sync(() => void placing.expectedShapes.push([tab.microversionId, modelId])),
@@ -5579,6 +5586,7 @@ scenario(
       const shown = yield* previewed(world);
       if (shown._tag !== "ready") return assert.fail(shown._tag);
       assert.strictEqual(shown.modelId, "what Onshape rebuilt");
+      assert.deepEqual(shown.partIds, ["Extrude/1+0", "Boss"]);
       assert.strictEqual(world.onshape.calls.filter(isTableWrite).length, 1);
       assert.strictEqual(world.onshape.branches().length, 1);
       assert.include(world.onshape.branches()[0]!.name, "preview");
@@ -5602,6 +5610,23 @@ scenario("Preview: a complete rebuild and an unchanged draft make no calls", (wo
     const complete = yield* world.watch().pipe(Stream.take(1), Stream.runCollect);
     assert.isUndefined(complete[0]?.preview);
     assert.deepEqual(world.onshape.calls, []);
+  }),
+);
+
+scenario("Preview: a probable drawing still needs an Onshape check", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built(false, {
+      level: "probable",
+      modelId: "built",
+      made: [{ partId: "one", name: "Plate", syncedPartId: "original" }],
+      doubtful: [],
+      features: [],
+      leftOut: [],
+    });
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    assert.isFalse(world.onshape.calls.some(isMerge));
   }),
 );
 
@@ -6109,6 +6134,7 @@ scenario(
       assert.strictEqual(sent.batchId, shown.batchId);
       assert.isNull(sent.checkedBranch);
       assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.deepEqual(world.placing.checkedPictures, [shown.modelId]);
       yield* world.refreshed;
       assert.deepEqual(sizesIn(world), newSizes);
       assert.strictEqual(world.onshape.calls.filter(isCreateBranch).length, 1);
@@ -14955,6 +14981,47 @@ tableScenario("document Send: a known preview mismatch still checks both parts",
     );
   }),
 );
+
+// A quick Send can publish its receipt while only a local picture exists. A
+// withdrawn result or a later edit must never stand in for the merged drawing.
+for (const mode of ["current", "feature", "withdrawn", "newer", "missing"] as const) {
+  scenario(`quick Send stores the local picture before confirmation: ${mode}`, (world) =>
+    Effect.gen(function* () {
+      world.change(wider);
+      world.comparing.before = NOT_HERE;
+      const built = () =>
+        world.built(
+          false,
+          mode === "withdrawn"
+            ? undefined
+            : {
+                ...(mode === "current" && { level: "probable" as const }),
+                ...(mode === "missing" && { missesParts: true }),
+                modelId: "local",
+                made: [{ partId: "one", name: "Plate", syncedPartId: "original" }],
+                doubtful: [],
+                features: [],
+                leftOut: [],
+              },
+        );
+      yield* built();
+      if (mode === "newer")
+        world.onshape.interfere({
+          on: isMerge,
+          after: Effect.suspend(() => {
+            world.change(setValue("Fillet", "radius", "9 mm"));
+            return built();
+          }),
+        });
+      yield* world.sendAll;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.deepEqual(
+        world.placing.sentPictures,
+        mode === "current" || mode === "feature" ? ["local"] : [],
+      );
+    }),
+  );
+}
 
 scenario(
   "one click: Q1 a merge doesn't wait for a shape that nothing can be compared with",

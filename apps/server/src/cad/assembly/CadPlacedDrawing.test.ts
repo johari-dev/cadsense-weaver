@@ -34,6 +34,7 @@ import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type:
 import { importParts } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
+import { mateChoices } from "../mates/previewMate.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import recordedEdges from "../models/fixtures/repeated-part-edges.json" with { type: "json" };
 import * as CadModels from "../models/CadModels.ts";
@@ -82,7 +83,7 @@ const plate = (partId = "PART") =>
   }) satisfies CadPlaceablePart;
 
 const makeWorld = Effect.gen(function* () {
-  const { mirror, editAsUser, drawAsUser, syncFeatures } = yield* importParts(
+  const { mirror, editAsUser, drawAsUser, syncFeatures, syncTables } = yield* importParts(
     new Map([[threadId, []]]),
   );
   const onshape = {
@@ -93,6 +94,7 @@ const makeWorld = Effect.gen(function* () {
     calls: 0,
     recorded: null as Uint8Array | null,
     shaft: false,
+    wheel: false,
   };
   const shape = () => {
     const result = syntheticTessellation([
@@ -115,6 +117,63 @@ const makeWorld = Effect.gen(function* () {
   };
   const answer = (path: string) => {
     const place = { documentId: DOCUMENT, documentMicroversion: onshape.now };
+    if (onshape.wheel && path.startsWith("/assemblies/") && path.endsWith("/features")) {
+      const connectors = ["Own", "Wheel"].map((featureId) => ({
+        featureId,
+        featureType: "mateConnector",
+        namespace: "",
+        suppressed: false,
+        implicit: false,
+        parameters: [
+          { parameterId: "originType", value: "ON_ENTITY" },
+          {
+            parameterId: "originQuery",
+            queries: [
+              {
+                btType: "BTMInferenceQueryWithOccurrence-1083",
+                inferenceType: "CENTER",
+                path: [featureId],
+                deterministicIds: ["edge"],
+                entityQuery: `query=qCompressed(1.0,"${featureId}",id);`,
+                secondEntityQuery: "",
+                secondDeterministicId: "",
+              },
+            ],
+          },
+        ],
+      }));
+      const features = [
+        ...connectors,
+        {
+          featureId: "Axle",
+          featureType: "mate",
+          namespace: "",
+          suppressed: false,
+          parameters: [
+            { parameterId: "mateType", value: "REVOLUTE" },
+            {
+              parameterId: "mateConnectorsQuery",
+              queries: connectors.map(({ featureId }) => ({
+                btType: "BTMFeatureQueryWithOccurrence-157",
+                featureId,
+                path: [],
+              })),
+            },
+          ],
+        },
+      ];
+      return {
+        body: {
+          isComplete: true,
+          microversionSkew: false,
+          sourceMicroversion: onshape.now,
+          features,
+          featureStates: Object.fromEntries(
+            features.map(({ featureId }) => [featureId, { featureStatus: "OK", inactive: false }]),
+          ),
+        },
+      };
+    }
     if (path.startsWith("/assemblies/")) {
       const piece = {
         type: "Part",
@@ -126,6 +185,40 @@ const makeWorld = Effect.gen(function* () {
       const occurrences = [
         { path: ["Own"], transform: [1, 0, 0, onshape.offset, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
       ];
+      if (onshape.wheel) {
+        instances.push({ ...place, ...piece, elementId: id("5"), id: "Wheel", name: "Wheel <1>" });
+        occurrences.push({
+          path: ["Wheel"],
+          transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        });
+        const features = [
+          {
+            id: "Axle",
+            featureType: "mate",
+            suppressed: false,
+            featureData: {
+              mateType: "REVOLUTE",
+              matedEntities: occurrences.map(({ path }) => ({
+                matedOccurrence: path,
+                matedCS: { origin: [0, 0, 0], xAxis: [1, 0, 0], zAxis: [0, 0, 1] },
+              })),
+            },
+          },
+        ];
+        return {
+          body: {
+            rootAssembly: {
+              ...place,
+              elementId: ROBOT,
+              instances,
+              occurrences: occurrences.map((one) => ({ ...one, fixed: false })),
+              features,
+              patterns: [],
+            },
+            subAssemblies: [],
+          },
+        };
+      }
       return {
         body: {
           rootAssembly: { ...place, elementId: ROBOT, instances, occurrences },
@@ -178,6 +271,10 @@ const makeWorld = Effect.gen(function* () {
     /** Some of the shapes in the file are still to be confirmed by Onshape. */
     isConfirming: false,
     evicted: false,
+    comparison: null as "same" | "differs" | null,
+    positionsDiffer: false,
+    comparisons: 0,
+    beforeComparison: Effect.void,
     /** What a rebuild of the draft gives instead, while it is set. */
     rebuilt: null as ReturnType<typeof rebuilds.rebuild> | null,
   };
@@ -217,6 +314,7 @@ const makeWorld = Effect.gen(function* () {
     editAsUser,
     drawAsUser,
     syncFeatures,
+    syncTables,
     robotWhen,
     /** The selected tab of the assembly, using the real draft revision. */
     inRobot: Layer.build(Layer.fresh(CadPlacedDrawing.layer)).pipe(
@@ -230,6 +328,11 @@ const makeWorld = Effect.gen(function* () {
       }),
       Effect.provideService(CadLocalRebuilds.CadLocalRebuilds, {
         ...rebuilds,
+        comparePreview: ({ positionsDiffer }) => {
+          gate.positionsDiffer = positionsDiffer ?? false;
+          gate.comparisons++;
+          return Effect.as(gate.beforeComparison, gate.comparison);
+        },
         rebuild: (input) => Effect.suspend(() => gate.rebuilt ?? rebuilds.rebuild(input)),
       }),
       Effect.provideService(CadMirror.CadMirror, {
@@ -272,12 +375,23 @@ const makeWorld = Effect.gen(function* () {
       }),
       Effect.provide(services),
     ),
-    /** Onshape's shape of the part at the last sync: one body, with all of its faces made by this feature. */
-    saveSynced: Effect.fn("saveSynced")(function* (madeBy: OnshapeFeatureId, partId = "OLD") {
+    /** A model with all faces made by this feature, optionally with another solid. */
+    saveSynced: Effect.fn("saveSynced")(function* (
+      madeBy: OnshapeFeatureId,
+      partId = "OLD",
+      added = false,
+    ) {
       const { source } = (yield* mirror.readDraft({ threadId })).manifest!;
-      const { faces, edges } = syntheticTessellation([
-        { id: partId, size: [0.1, 0.1, 0.1], holes: 0, segments: 8, position: [0, 0, 0] },
-      ]);
+      const ids = added ? [partId, "NEW"] : [partId];
+      const { faces, edges } = syntheticTessellation(
+        ids.map((id, x) => ({
+          id,
+          size: [0.1, 0.1, 0.1],
+          holes: 0,
+          segments: 8,
+          position: [x, 0, 0],
+        })),
+      );
       const ofOld = faces.bodies.flatMap((body) => body.faces.map((face) => face.id));
       const models = Context.get(services, CadModels.CadModels);
       yield* models.save({
@@ -312,6 +426,7 @@ const makeWorld = Effect.gen(function* () {
       const { parts } = yield* placed.edit({ threadId, on, revision, edits }, "agent");
       return parts.at(-1)!.placedId;
     }),
+    headerOf: (id: string) => readModelHeader(cadModelPath(path, stateDir, id)),
     /** How large a part of the robot's file is, in millimeters, the shortest side first. */
     sizeOf: Effect.fn("sizeOf")(function* (partId: string) {
       const robot = yield* robotWhen(() => true);
@@ -343,6 +458,376 @@ const has =
   (...ids: ReadonlyArray<string>) =>
   ({ placed }: NonNullable<CadAssemblyStatus["robot"]>) =>
     placed.length === ids.length && ids.every((id) => placed.some((one) => one.placedId === id));
+
+live("a local edit moves a wheel only with both matching connector picks", (world) =>
+  Effect.gen(function* () {
+    world.onshape.wheel = true;
+    yield* world.assemblies.sync({ threadId });
+    const robot = yield* world.robotWhen(() => true);
+    const drawing = yield* world.inRobot;
+    yield* world.drawAsUser(threadId, bracket);
+    const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
+    const modelId = yield* world.saveSynced(BASE);
+    const base = {
+      query: 'qCompressed(1.0,"Own",id)',
+      partId: "PART",
+      at: [0, 0, 0],
+      x: [1, 0, 0],
+      z: [0, 0, 1],
+    };
+    const made = { name: "Plate", partId: "OLD", syncedPartId: "PART" };
+    const result = {
+      draftRevision,
+      modelId: null,
+      features: [],
+      leftOut: [],
+      stop: { featureId: null, reason: "not-supported", message: "Custom" },
+      partly: {
+        modelId,
+        made: [made],
+        doubtful: [],
+        features: [],
+        leftOut: [],
+        centers: [{ ...base, partId: "OLD", at: [0, 0, 0.05] }],
+        baseCenters: [base],
+      },
+    } satisfies NonNullable<CadLocalRebuild["result"]>;
+    const calls = world.onshape.calls;
+    for (const bad of [
+      { baseCenters: [] },
+      { baseCenters: [{ ...base, at: [0, 0, 0.01] }] },
+      { centers: [] },
+      { made: [made, made] },
+      { made: [made, { name: "Other", partId: "missing", syncedPartId: "OTHER" }] },
+    ]) {
+      const unsafe = {
+        ...result,
+        partly: { ...result.partly, level: "probable" as const, ...bad },
+      };
+      const seen = yield* drawing
+        .withDraft({ threadId }, Stream.make({ rebuilding: null, result: unsafe }), () =>
+          Stream.make({ _tag: "building" as const, draftRevision }),
+        )
+        .pipe(Stream.take(2), Stream.runCollect, Effect.timeout("5 seconds"));
+      expect(seen[0]).toMatchObject({ result: unsafe, placingDraft: true });
+      expect(seen.at(-1)?.placingDraft).toBeUndefined();
+      expect(seen.at(-1)?.drawing).toBeUndefined();
+      expect(seen.at(-1)?.preview?._tag).toBe("building");
+    }
+    // Even if the preview is already under way, release the marks when placement fails.
+    const building = {
+      rebuilding: null,
+      preview: { _tag: "building" as const, draftRevision },
+      result: { ...result, partly: { ...result.partly, level: "probable" as const, centers: [] } },
+    };
+    const held = yield* drawing
+      .withDraft({ threadId }, Stream.make(building))
+      .pipe(Stream.take(2), Stream.runCollect, Effect.timeout("5 seconds"));
+    expect(held).toEqual([{ ...building, placingDraft: true }, building]);
+    // A cutter can miss the local solids but still change a part on Onshape.
+    // Even matching centers and an empty doubtful list cannot authorize motion.
+    const withoutLevel = () =>
+      drawing
+        .withDraft({ threadId }, Stream.make({ rebuilding: null, result }), () =>
+          Stream.make({ _tag: "building" as const, draftRevision }),
+        )
+        .pipe(Stream.take(2), Stream.runCollect, Effect.timeout("5 seconds"));
+    expect((yield* withoutLevel()).at(-1)?.preview?._tag).toBe("building");
+    world.gate.rebuilt = Effect.succeed({
+      ...result,
+      partly: { ...result.partly, level: "probable" },
+    });
+    const drawn = yield* drawing.latestDraft({ threadId });
+    expect(drawn?.exact).toBe(false);
+    expect(drawn?.preview).toBeUndefined();
+    expect(drawn?.moved?.map(({ id, place }) => [id, place[14]])).toEqual([["Wheel", 0.05]]);
+    const header = yield* world.headerOf(drawn!.modelId);
+    expect(header.parts.find((part) => part.partId === "Wheel")?.transform[14]).toBeCloseTo(0.05);
+    const wheel = yield* drawing.mateTargets({ threadId, id: "Wheel", forPicture: "fixed" });
+    const { assembly } = yield* world.assemblies.read({ threadId });
+    expect(wheel?.place[14]).toBeCloseTo(0.05);
+    expect(
+      mateChoices(assembly, "Wheel", wheel!).some(({ seat }) => seat.kind === "connector"),
+    ).toBe(false);
+    expect(wheel?.draft?.replaced).toBe(true);
+    expect((yield* withoutLevel()).at(-1)?.preview?._tag).toBe("building");
+    expect((yield* world.robotWhen(() => true)).modelId).toBe(robot.modelId);
+    expect(world.onshape.calls).toBe(calls);
+  }),
+);
+
+live("a new solid outside the robot does not block a fixed feature edit", (world) =>
+  Effect.gen(function* () {
+    world.onshape.wheel = true;
+    yield* world.assemblies.sync({ threadId });
+    yield* world.robotWhen(() => true);
+    const drawing = yield* world.inRobot;
+    yield* world.drawAsUser(threadId, bracket);
+    const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
+    const modelId = yield* world.saveSynced(BASE, "OLD", true);
+    world.gate.rebuilt = Effect.succeed({
+      draftRevision,
+      modelId: null,
+      features: [],
+      leftOut: [],
+      stop: { featureId: null, reason: "not-supported", message: "Custom" },
+      partly: {
+        modelId,
+        doubtful: [],
+        features: [],
+        leftOut: [],
+        made: [
+          { name: "Plate", partId: "OLD", syncedPartId: "PART" },
+          { name: "Extra", partId: "NEW" },
+        ],
+      },
+    });
+    const drawn = yield* drawing.latestDraft({ threadId });
+    expect(drawn?.replacements).toEqual([{ id: "Own", partId: "OLD" }]);
+    expect(drawn?.moved).toBeUndefined();
+  }),
+);
+
+live("a stopped size edit needs a level even for a fixed part with no warnings", (world) =>
+  Effect.gen(function* () {
+    const elementId = OnshapeElementId.make(id("f"));
+    yield* world.syncTables(threadId, [
+      {
+        variableStudioReference: { referenceElementId: elementId },
+        variables: [
+          {
+            type: "LENGTH",
+            name: "height",
+            expression: "42 mm",
+            value: "0.042 m",
+            description: "",
+          },
+        ],
+      },
+    ]);
+    const { revision } = yield* world.mirror.readDraft({ threadId });
+    yield* world.mirror.updateDraft(
+      {
+        threadId,
+        revision,
+        operations: [],
+        variableChanges: [{ elementId, name: "height", expression: "60 mm" }],
+      },
+      "user",
+    );
+    const drawing = yield* world.inRobot;
+    const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
+    const result = {
+      draftRevision,
+      modelId: null,
+      features: [],
+      leftOut: [],
+      stop: { featureId: null, reason: "failed", message: "Dependent cut" },
+      partly: {
+        modelId: yield* world.saveSynced(BASE),
+        made: [{ name: "Plate", partId: "OLD", syncedPartId: "PART" }],
+        doubtful: [],
+        features: [],
+        leftOut: [],
+      },
+    } satisfies NonNullable<CadLocalRebuild["result"]>;
+    world.gate.rebuilt = Effect.succeed(result);
+    const calls = world.onshape.calls;
+    expect(yield* drawing.latestDraft({ threadId })).toBeNull();
+    const allowed = { ...result, partly: { ...result.partly, level: "probable" as const } };
+    const painted = yield* Deferred.make<void>();
+    const updates = yield* drawing
+      .withDraft(
+        { threadId },
+        Stream.make({ rebuilding: null, result: allowed }).pipe(
+          Stream.concat(
+            Stream.fromEffect(
+              Deferred.await(painted).pipe(Effect.as({ rebuilding: null, result })),
+            ),
+          ),
+        ),
+        (_, revision) => Stream.make({ _tag: "building" as const, draftRevision: revision }),
+      )
+      .pipe(
+        Stream.tap((state) => (state.drawing ? Deferred.succeed(painted, undefined) : Effect.void)),
+        Stream.takeUntil((state) => !!state.preview),
+        Stream.runCollect,
+        Effect.timeout("5 seconds"),
+      );
+    expect(updates.some((state) => state.drawing?.exact === false)).toBe(true);
+    expect(updates.at(-1)?.preview).toEqual({ _tag: "building", draftRevision });
+    expect(
+      updates.filter((state) => state.result === result).every((state) => !state.drawing),
+    ).toBe(true);
+    expect(yield* drawing.latestDraft({ threadId })).toBeNull();
+    expect(yield* drawing.mateTargets({ threadId, id: "Own", forPicture: "fixed" })).toBeNull();
+    expect(world.onshape.calls).toBe(calls);
+    // The robot has moved on to another version. It no longer needs that draft.
+    world.onshape.now = id("2");
+    yield* world.assemblies.sync({ threadId });
+    yield* world.robotWhen(() => true);
+    let requests = 0;
+    yield* drawing
+      .withDraft({ threadId }, Stream.make({ rebuilding: null, result }), () => {
+        requests++;
+        return Stream.make(null);
+      })
+      .pipe(Stream.take(2), Stream.runDrain, Effect.timeoutOption("100 millis"));
+    expect(requests).toBe(0);
+  }),
+);
+
+for (const [level, outcome] of [
+  ["proven", "same"],
+  ["probable", "same"],
+  ["probable", "differs"],
+  ["probable", "moved"],
+  ["probable", "unknown"],
+  ["probable", "early"],
+  ["probable", "missing shape"],
+  ["probable", "no list"],
+  ["probable", "failed"],
+] as const)
+  live(`checks a ${level} robot against the actual preview (${outcome})`, (world) =>
+    Effect.gen(function* () {
+      const drawing = yield* world.inRobot;
+      yield* world.drawAsUser(threadId, bracket);
+      const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
+      const partly = {
+        level,
+        modelId: yield* world.saveSynced(BASE),
+        features: [],
+        leftOut: [],
+        made: [{ name: "Plate", partId: "OLD", syncedPartId: "PART" }],
+        doubtful: [{ name: "Bracket", partId: "other" }],
+        ...(level === "probable" && { missesParts: true as const }),
+      };
+      const local = {
+        rebuilding: null,
+        preview: { _tag: "building", draftRevision },
+        result: {
+          draftRevision,
+          modelId: null,
+          features: [],
+          leftOut: [],
+          stop: { featureId: null, reason: "not-supported", message: "Custom" },
+          partly,
+        },
+      } satisfies CadLocalRebuild;
+      const early = outcome === "early" || outcome === "failed";
+      const unavailable =
+        outcome === "missing shape" || outcome === "no list" || outcome === "failed";
+      const painted = yield* Deferred.make<void>();
+      const checked = yield* Deferred.make<void>();
+      const repeated = yield* Deferred.make<void>();
+      // A slow surface comparison must not keep the checked drawing from the viewer.
+      world.gate.beforeComparison = Deferred.await(repeated);
+      world.gate.comparison =
+        outcome === "unknown" ? null : outcome === "differs" ? "differs" : "same";
+      const exact = Effect.gen(function* () {
+        yield* Deferred.await(painted);
+        if (outcome === "moved") world.onshape.offset = 0.048;
+        return {
+          ...local,
+          preview: {
+            _tag: "ready",
+            draftRevision,
+            batchId: CadBatchId.make("checked"),
+            ...(outcome !== "no list" && {
+              partIds: outcome === "missing shape" ? ["PART", "NOT_INSTANCED"] : ["PART"],
+            }),
+            featureIds: {},
+            modelId: yield* world.saveSynced(BASE, "PART"),
+            microversionId: OnshapeMicroversionId.make(world.onshape.now),
+          },
+        } satisfies CadLocalRebuild;
+      });
+      const states = yield* drawing
+        .withDraft(
+          { threadId },
+          Stream.make(local).pipe(
+            Stream.concat(
+              Stream.fromEffect(
+                Effect.orDie(exact).pipe(
+                  Effect.map((state) =>
+                    early
+                      ? {
+                          ...state,
+                          preview: { ...state.preview, checking: true as const },
+                        }
+                      : state,
+                  ),
+                ),
+              ),
+            ),
+            // A new status for the same preview can arrive while its marks are still visible.
+            Stream.concat(
+              Stream.fromEffect(
+                Deferred.await(checked).pipe(
+                  Effect.andThen(exact),
+                  Effect.map((state) => ({
+                    ...state,
+                    ...(outcome === "failed" && {
+                      preview: {
+                        _tag: "unavailable" as const,
+                        draftRevision,
+                        reason: "offline" as const,
+                      },
+                    }),
+                    result: { ...state.result, partly: { ...partly } },
+                  })),
+                  Effect.orDie,
+                ),
+              ),
+            ),
+          ),
+        )
+        .pipe(
+          Stream.tap((state) =>
+            Effect.gen(function* () {
+              if (!state.drawing) return;
+              if (!state.drawing.exact) return yield* Deferred.succeed(painted, undefined);
+              if (yield* Deferred.succeed(checked, undefined)) {
+                if (early) expect(world.gate.comparisons).toBe(0);
+                if (!unavailable || early)
+                  expect(state.drawing.comparison?.same).toBe(outcome === "moved" ? false : null);
+                expect((yield* drawing.latestDraft({ threadId }))?.modelId).toBe(
+                  state.drawing.modelId,
+                );
+              } else yield* Deferred.succeed(repeated, undefined);
+            }),
+          ),
+          Stream.dropWhile((state) => !state.drawing),
+          Stream.takeUntil(
+            (state) =>
+              state.drawing?.exact === true &&
+              state.result?.partly !== partly &&
+              (outcome === "moved" || state.drawing.comparison?.same !== null),
+          ),
+          Stream.runCollect,
+          Effect.timeout("5 seconds"),
+        );
+      const first = states.find((state) => state.drawing)?.drawing;
+      expect(first?.exact).toBe(false);
+      expect(first?.preview).toBeUndefined();
+      const answer = states.at(-1)?.drawing;
+      expect(answer?.exact).toBe(true);
+      expect(world.gate.comparisons).toBe(unavailable ? 0 : 1);
+      expect(world.gate.positionsDiffer).toBe(outcome === "moved");
+      expect(answer?.partModelId).not.toBe(partly.modelId);
+      expect(answer?.comparison).toEqual(
+        outcome === "unknown" || unavailable
+          ? undefined
+          : {
+              localModelId: first!.modelId,
+              same: outcome === "same" || outcome === "early",
+            },
+      );
+      const persisted = yield* drawing.latestDraft({ threadId });
+      expect(persisted?.modelId).toBe(answer!.modelId);
+      expect(persisted?.comparison).toBeUndefined();
+    }),
+  );
 
 // A local id is not a synced id. A late rebuild must not displace an exact drawing or follow an
 // edit. A lookup without the panel must not need a subscription or make any Onshape calls.
@@ -386,10 +871,14 @@ live("the assembly follows the partial and exact draft, never an old revision", 
       );
     // One solid may already fit while another still has the old size. Neither the
     // picture nor the targets may use that mixture, even before the panel opens.
+    const leftOut = [{ featureId: bracket[0]!.featureId, name: "Arm", change: "edited" as const }];
     for (const partial of [
       { doubtful: [{ partId: "other", name: "Arm" }] },
       { missesParts: true as const },
-      { leftOut: [{ featureId: bracket[0]!.featureId, name: "Arm", change: "edited" as const }] },
+      { level: "proven" as const, missesParts: true as const },
+      { level: "proven" as const, leftOut },
+      { level: "probable" as const, leftOut },
+      { leftOut },
     ]) {
       world.gate.rebuilt = Effect.succeed({
         ...local.result,
@@ -398,6 +887,13 @@ live("the assembly follows the partial and exact draft, never an old revision", 
       expect(yield* drawing.latestDraft({ threadId })).toBeNull();
       expect(yield* targets).toBeNull();
     }
+    // A partial model still has to account for every edit even without a stop.
+    world.gate.rebuilt = Effect.succeed({
+      ...local.result,
+      stop: null,
+      partly: { ...local.result.partly, level: "proven", leftOut },
+    });
+    expect(yield* drawing.latestDraft({ threadId })).toBeNull();
     // An apparently complete result has a mapping for a different body, but
     // cannot attach the one the assembly uses. Ask for the same exact preview.
     const ambiguous = {
