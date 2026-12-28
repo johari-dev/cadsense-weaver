@@ -1186,62 +1186,84 @@ it("checks the tool as a boolean found it after an intervening move", () => {
 
 // Copying an entire new solid cannot cut an unrelated unmatched part. A
 // reapplication, a different set of instances or an unknown seed is not that proof.
-it.each(["depth", "angle", "unknown seed", "count", "reapply", "later cut"])(
-  "checks circular copies of a new solid with a change to %s",
-  (kind) => {
-    const list = (base: boolean) => [
-      ...disc("Hub", 0, "10 mm"),
-      ...disc("Unrelated", 80, base ? "7 mm" : "6 mm"),
-      ...disc("Axle", 25, !base && kind === "depth" ? "#depth" : "10 mm"),
+it.each([
+  "depth",
+  "angle",
+  "unknown seed",
+  "count",
+  "reapply",
+  "later cut",
+  "deleted seed",
+  "coincident",
+])("checks circular copies of a new solid with a change to %s", (kind) => {
+  const pattern = (base: boolean, id: string) => ({
+    btType: "BTMFeature-134",
+    featureId: id,
+    featureType: "circularPattern",
+    name: id,
+    suppressed: false,
+    parameters: [
+      choice("patternType", "PatternType", "FEATURE"),
       {
-        btType: "BTMFeature-134",
-        featureId: "Ring",
-        featureType: "circularPattern",
-        name: "Ring",
-        suppressed: false,
-        parameters: [
-          choice("patternType", "PatternType", "FEATURE"),
-          {
-            btType: "BTMParameterFeatureList-1749",
-            parameterId: "instanceFunction",
-            featureIds: ["Axle"],
-          },
-          query("axis", 'sketchEntityQuery(makeId("HubSketch"), EntityType.EDGE, "round")'),
-          {
-            btType: "BTMParameterQuantity-147",
-            parameterId: "angle",
-            expression: base || kind === "depth" ? "80 deg" : "#depth / millimeter * 8 deg",
-          },
-          {
-            btType: "BTMParameterQuantity-147",
-            parameterId: "instanceCount",
-            isInteger: true,
-            expression: !base && kind === "count" ? "#depth / (2 mm) - 2" : "3",
-          },
-          flag("equalSpace", false),
-          ...(kind === "reapply" ? [flag("fullFeaturePattern", true)] : []),
-        ],
+        btType: "BTMParameterFeatureList-1749",
+        parameterId: "instanceFunction",
+        featureIds: ["Axle"],
       },
-      ...(kind === "later cut" ? disc("Cut", 25, "2 mm", { cuts: "Axle", radius: 1 }) : []),
-    ];
-    const from = readShapeFile(asOnshape(list(true)));
-    const synced = joinParts(
-      from.header.parts.flatMap((part, i) =>
-        kind === "unknown seed" && part.partId === "JAxle"
-          ? []
-          : [{ from, part: { ...part, partId: "P" + i } }],
-      ),
-    )!;
-    const result = resized([opaque, ...list(false)], synced);
-    expect(result?.features.at(-1)?.status).toBe(kind === "unknown seed" ? "NOT_BUILT" : "OK");
-    expect(result?.level).toBe(kind === "depth" || kind === "angle" ? "probable" : undefined);
-    if (kind === "depth" || kind === "angle") {
-      const ids = result!.made.map((part) => part.syncedPartId);
-      expect(ids).not.toContain(undefined);
-      expect(new Set(ids).size).toBe(kind === "depth" ? 3 : 2);
-    }
-  },
-);
+      query("axis", 'sketchEntityQuery(makeId("HubSketch"), EntityType.EDGE, "round")'),
+      {
+        btType: "BTMParameterQuantity-147",
+        parameterId: "angle",
+        expression: base || kind === "depth" ? "80 deg" : "#depth / millimeter * 8 deg",
+      },
+      {
+        btType: "BTMParameterQuantity-147",
+        parameterId: "instanceCount",
+        isInteger: true,
+        expression: !base && kind === "count" ? "#depth / (2 mm) - 2" : "3",
+      },
+      flag("equalSpace", false),
+      ...(kind === "reapply" ? [flag("fullFeaturePattern", true)] : []),
+    ],
+  });
+  const list = (base: boolean) => [
+    ...disc("Hub", 0, "10 mm"),
+    ...disc("Unrelated", 80, base ? "7 mm" : "6 mm"),
+    ...disc("Axle", 25, !base && kind === "depth" ? "#depth" : "10 mm"),
+    pattern(base, "Ring"),
+    ...(kind === "coincident" ? [pattern(true, "Fixed")] : []),
+    ...(kind === "deleted seed"
+      ? [
+          {
+            btType: "BTMFeature-134",
+            featureId: "Drop",
+            featureType: "deleteBodies",
+            name: "Drop",
+            suppressed: false,
+            parameters: [query("entities", bodyOf("Axle"))],
+          },
+        ]
+      : []),
+    ...(kind === "later cut" ? disc("Cut", 25, "2 mm", { cuts: "Axle", radius: 1 }) : []),
+  ];
+  const from = readShapeFile(asOnshape(list(true)));
+  const parts = kind === "coincident" ? from.header.parts.toReversed() : from.header.parts;
+  const synced = joinParts(
+    parts.flatMap((part, i) =>
+      kind === "unknown seed" && part.partId === "JAxle"
+        ? []
+        : [{ from, part: { ...part, partId: "P" + i } }],
+    ),
+  )!;
+  const result = resized([opaque, ...list(false)], synced);
+  expect(result?.features.at(-1)?.status).toBe(kind === "unknown seed" ? "NOT_BUILT" : "OK");
+  const expected = kind === "depth" || kind === "angle" || kind === "later cut";
+  expect(result?.level).toBe(expected ? "probable" : undefined);
+  if (expected) {
+    const ids = result!.made.map((part) => part.syncedPartId);
+    expect(ids).not.toContain(undefined);
+    expect(new Set(ids).size).toBe(kind === "depth" ? 3 : 2);
+  }
+});
 
 // The pattern changes angle while its seed stays put. The repeated cuts
 // must all stay on matched solids, including targets they miss locally.
