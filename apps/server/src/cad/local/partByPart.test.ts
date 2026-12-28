@@ -1186,7 +1186,7 @@ it("checks the tool as a boolean found it after an intervening move", () => {
 
 // Copying an entire new solid cannot cut an unrelated unmatched part. A
 // reapplication, a different set of instances or an unknown seed is not that proof.
-it.each(["depth", "angle", "unknown seed", "count", "reapply"])(
+it.each(["depth", "angle", "unknown seed", "count", "reapply", "later cut"])(
   "checks circular copies of a new solid with a change to %s",
   (kind) => {
     const list = (base: boolean) => [
@@ -1222,6 +1222,7 @@ it.each(["depth", "angle", "unknown seed", "count", "reapply"])(
           ...(kind === "reapply" ? [flag("fullFeaturePattern", true)] : []),
         ],
       },
+      ...(kind === "later cut" ? disc("Cut", 25, "2 mm", { cuts: "Axle", radius: 1 }) : []),
     ];
     const from = readShapeFile(asOnshape(list(true)));
     const synced = joinParts(

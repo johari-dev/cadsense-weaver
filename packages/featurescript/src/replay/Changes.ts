@@ -847,7 +847,7 @@ function read(
         feature.featureType === "circularPattern" &&
         valueOf("patternType") === "FEATURE"
       ) {
-        if (reapply) {
+        if (reapply === true) {
           copies = repeatedCutsOf(
             rebuild.models[index + 1]!.instancesOf(id),
             features,
@@ -855,7 +855,7 @@ function read(
             cuts,
             nameOf,
           );
-        } else if (features.length === 1) {
+        } else if (reapply === false && features.length === 1) {
           const seed = byId.get(features[0]!);
           if (seed) copies = solidCopiesOf(rebuild, index, seed, nameOf);
         }
