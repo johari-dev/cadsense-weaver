@@ -485,6 +485,14 @@ function compile(
     (type === "COINCIDENT" && lines) ||
     (type === "DISTANCE" &&
       (lines ||
+        // A point has no second axis to align. A minimum distance still uses the drawn
+        // side, and stops when neither side is determined.
+        (constraint.direction === "MINIMUM" &&
+          constraint.alignment === "ALIGNED" &&
+          constraint.length >= 0 &&
+          a &&
+          b &&
+          pair(a, b, "point", "line") !== null) ||
         // The shortest way between two points has no sign, so there's nothing for it to turn.
         (a?.kind === "point" && b?.kind === "point")));
   if (constraint.alignment !== "UNSPECIFIED" && !aligns)

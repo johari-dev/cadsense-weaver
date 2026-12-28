@@ -469,6 +469,45 @@ describe("sketch constraints", () => {
     close(r.vector("p2"), [-5, 3, 0]);
   });
 
+  // A point has no axis to align. Taking the alignment as a side could flip the point,
+  // or choose a side when the drawing leaves both equally possible.
+  it("keeps the drawn side for aligned minimum distances from a point to a line", () => {
+    const apart = (y: number, reverse: boolean) =>
+      run(
+        [
+          sketch([
+            line("l", [0, 0], [20, 0]),
+            constrain("held", "FIX", '"localFirst" : "l"'),
+            `skPoint(sketch, "p", { "position" : ${mm(8, y)} });`,
+            constrain(
+              "d",
+              "DISTANCE",
+              [
+                reverse
+                  ? '"localFirst" : "l", "localSecond" : "p"'
+                  : '"localFirst" : "p", "localSecond" : "l"',
+                '"length" : 5 * millimeter',
+                '"direction" : DimensionDirection.MINIMUM',
+                '"alignment" : DimensionAlignment.ALIGNED',
+              ].join(", "),
+            ),
+          ]),
+          record(
+            "p",
+            'evVertexPoint(context, { "vertex" : sketchEntityQuery(id + "sketch", EntityType.VERTEX, "p") }) / millimeter',
+          ),
+        ].join("\n"),
+      );
+    for (const reverse of [false, true]) {
+      for (const side of [-1, 1]) {
+        const result = apart(side * 3, reverse);
+        expect(result.status, result.fault ?? result.exceptions).toBe("OK");
+        close(result.vector("p"), [8, side * 5, 0]);
+      }
+      expect(apart(0, reverse).fault).toMatch(/DISTANCE d .*either side/);
+    }
+  });
+
   it("signs directional distances by alignment, as std's hem uses them", () => {
     // ALIGNED: the second point is that far along +x; ANTI_ALIGNED: that far along -y.
     const r = run(
