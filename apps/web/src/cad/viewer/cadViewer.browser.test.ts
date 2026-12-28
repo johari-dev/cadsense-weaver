@@ -3095,6 +3095,43 @@ it("fits a larger revision when the panel widens before its next frame", async (
   expect(isInPicture(viewer, pair(0.05))).toBe(true);
 });
 
+it("restores the original fit if a revision arrives as the panel widens", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer } = opened;
+  await viewer.show("cubes", null);
+  const original = viewer.camera();
+  await viewer.load("equal", cubes(pair(0.025)));
+  await narrow(opened, 120);
+  await resizeWhileSuspended(opened, 400);
+  const shown = viewer.show("equal", "in-view");
+  viewer.resume();
+  await shown;
+  expect(viewer.camera()).toEqual(original);
+});
+
+it("resolves an outline against the picture drawn while the request was in flight", async () => {
+  using opened = await openCubes(THREE_CUBES.slice(0, 1));
+  const { viewer } = opened;
+  await resizeWhileSuspended(opened, 280);
+  const deliver: Array<() => void> = [];
+  const post = Worker.prototype.postMessage;
+  const area = boxAround(130, 140, 20, 20);
+  const held = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+    this: Worker,
+    ...args
+  ) {
+    deliver.push(() => Reflect.apply(post, this, args));
+  });
+  const result = Promise.all([viewer.pickInside(area), viewer.spotsInside(area)]);
+  held.mockRestore();
+  const drawn = vi.fn<() => void>();
+  viewer.onViewChange(drawn);
+  viewer.resume();
+  await until(() => expect(drawn).toHaveBeenCalled());
+  for (const send of deliver) send();
+  for (const hits of await result) expect(hits[0]?.partId).toBe("near");
+});
+
 it("keeps a cropped comparison when resizing an already narrow panel", async () => {
   using opened = await openPair();
   const { viewer } = opened;

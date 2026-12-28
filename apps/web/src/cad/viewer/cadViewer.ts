@@ -229,9 +229,9 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
         }
       : { x: 0, y: 0 };
   };
-  const inBitmap = (outline: CadViewerCalls["pickInside"]["input"]["outline"]) => {
-    const offset = bitmapOffset();
-    return outline.map(({ x, y }) => ({ x: x - offset.x, y: y - offset.y }));
+  const centered = (outline: CadViewerCalls["pickInside"]["input"]["outline"]) => {
+    const { width, height } = canvas.getBoundingClientRect();
+    return outline.map(({ x, y }) => ({ x: x - width / 2, y: y - height / 2 }));
   };
   const tellMoved = () => canvas.dispatchEvent(new Event(CAMERA_MOVED_BY_USER, { bubbles: true }));
   let press: { id: number; x: number; y: number; dragging: boolean } | null = null;
@@ -307,8 +307,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     },
     camera: () => drawn && drawn.camera,
     model: () => drawn && model,
-    pickInside: (outline) => call("pickInside", { outline: inBitmap(outline) }),
-    spotsInside: (outline) => call("spotsInside", { outline: inBitmap(outline) }),
+    pickInside: (outline) => call("pickInside", { outline: centered(outline) }),
+    spotsInside: (outline) => call("spotsInside", { outline: centered(outline) }),
     cornersOfPart: (partId) => call("cornersOfPart", { partId }),
     boundsOf: (featureId) => call("boundsOf", { featureId }),
     crossings: (partId, rays) =>

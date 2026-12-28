@@ -35,6 +35,7 @@ export interface CadViewerCalls {
     };
     output: null;
   };
+  /** Outlines use CSS pixels relative to the center, like point picks. */
   pickInside: {
     input: { outline: ReadonlyArray<{ x: number; y: number }> };
     output: ReadonlyArray<CadFound>;

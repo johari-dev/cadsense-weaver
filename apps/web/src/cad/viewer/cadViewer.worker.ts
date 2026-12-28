@@ -402,26 +402,22 @@ const isInView = (
 
 /** Use the new aspect before drawing. Never accumulate zoom across a drag or enlarge past the original fit. */
 function fitSize() {
-  if (
-    !shown ||
-    !onCanvas ||
-    size === onCanvas.size ||
-    dragging ||
-    nextView ||
-    (showing && !showing.drawn)
-  )
-    return;
+  if (!shown || !onCanvas || size === onCanvas.size || dragging || nextView) return;
+  // A revision that inherits an automatic view must also inherit a pending resize.
+  // Explicit cameras and comparisons keep the view that was requested.
+  if (showing && !showing.drawn && !(showing.keeps && fitFrom)) return;
   if (size.width === onCanvas.size.width && size.height === onCanvas.size.height && !shown.original)
     return;
   const camera = goal ?? shown.camera;
   if (camera.manual) return;
   const original = shown.original ?? camera;
   const corners = cornersOf(shown);
-  if (!isInView(corners, goal ?? onCanvas.camera, onCanvas.size)) return;
+  if (!fitFrom && !isInView(corners, goal ?? onCanvas.camera, onCanvas.size)) return;
   const fit = fitted(shown.model, original, shown.explode, size.margin, corners);
   const narrow = fit.distance > original.distance || !isInView(corners, original);
   const next = narrow ? fit : original;
   if (goal) goal = next;
+  else fitFrom = null;
   shown = { ...shown, camera: goal ? shown.camera : next, original: narrow ? original : null };
 }
 
@@ -630,6 +626,20 @@ function read(bytes: ArrayBuffer) {
   }
 }
 
+// An outline can cross a redraw on the way here. Resolve its center against the
+// same picture used for the hit test.
+function outlineRows(
+  outline: CadViewerCalls["pickInside"]["input"]["outline"],
+  frame: typeof size,
+) {
+  const x = frame.width / (2 * frame.ratio);
+  const y = frame.height / (2 * frame.ratio);
+  return pixelsInside(
+    outline.map((point) => ({ x: point.x + x, y: point.y + y })),
+    frame,
+  );
+}
+
 function answer(message: CadViewerCall) {
   const { call } = message;
   if (!renderer) throw unavailable ?? new CadViewerError({ reason: "unsupported" });
@@ -651,14 +661,14 @@ function answer(message: CadViewerCall) {
       return show(message.input, call);
     case "pickInside": {
       // The outline was drawn over the picture on the canvas, which `shown` can already be ahead of.
-      const rows = onCanvas && pixelsInside(message.input.outline, onCanvas.size);
+      const rows = onCanvas && outlineRows(message.input.outline, onCanvas.size);
       if (!onCanvas || !rows?.length) return post({ type: "answer", call, output: [] });
       const { model, size: drawn } = onCanvas;
       const output = describeCorners(model.geometry, renderer.look(model, onCanvas, drawn, rows));
       return post({ type: "answer", call, output });
     }
     case "spotsInside": {
-      const rows = onCanvas && pixelsInside(message.input.outline, onCanvas.size);
+      const rows = onCanvas && outlineRows(message.input.outline, onCanvas.size);
       const output =
         onCanvas && rows?.length
           ? findSpots(onCanvas.model.geometry, onCanvas, onCanvas.size, rows)
