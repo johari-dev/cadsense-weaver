@@ -1613,21 +1613,27 @@ scenario("a direct link after restart takes only the exact synced base into a ne
   }),
 );
 
-for (const stale of [false, true]) {
+for (const rows of [
+  "matching",
+  "different formatting",
+  "stale expression",
+  "stale value",
+  "wrong unit",
+]) {
   scenario(
-    `a direct link after a checked Send opens the sent size without the next edit (stale rows=${stale})`,
+    `a direct link after a checked Send opens the sent size without the next edit (${rows})`,
     (world) =>
       Effect.gen(function* () {
         const { onshape, models } = world;
         const elementId = OnshapeElementId.make(LOOSE);
-        const shared = (mm: number) => ({
+        const shared = (mm: number, value = `${mm / 1000} meter`) => ({
           variableStudioReference: { referenceElementId: elementId },
           variables: [
             {
               name: "heel",
               type: "LENGTH",
               expression: `${mm} mm`,
-              value: `${mm / 1000} meter`,
+              value,
               description: "",
             },
           ],
@@ -1680,7 +1686,15 @@ for (const stale of [false, true]) {
               batchId: CadBatchId.make("sent"),
               mainAt: syncedAt,
               microversionId,
-              variableStudios: [{ ...click.variableStudios[0]!, variables: shared(24).variables }],
+              variableStudios: [
+                {
+                  ...click.variableStudios[0]!,
+                  variables: shared(
+                    24,
+                    rows === "different formatting" ? "2.4e-2 meter" : undefined,
+                  ).variables,
+                },
+              ],
               tabs: [
                 {
                   elementId: source.elementId,
@@ -1688,7 +1702,17 @@ for (const stale of [false, true]) {
                   featureStatuses,
                   serializationVersion: "1.2.26",
                   libraryVersion: 3149,
-                  variableTables: [shared(stale ? 20 : 24), computed],
+                  variableTables: [
+                    shared(
+                      rows === "stale expression" ? 20 : 24,
+                      rows === "stale value"
+                        ? "0.020 meter"
+                        : rows === "wrong unit"
+                          ? "0.024 radian"
+                          : "0.024 meter",
+                    ),
+                    computed,
+                  ],
                 },
               ],
             },
@@ -1711,7 +1735,7 @@ for (const stale of [false, true]) {
         const shape = yield* models.shapesOf(next, draft.manifest!.source);
         assert.strictEqual(shape.shapeModelId, synced.shapeModelId);
         assert.deepEqual(yield* world.draft, original);
-        if (stale) {
+        if (rows !== "matching" && rows !== "different formatting") {
           const reads = world.askedOf(PLATE);
           assert.include(reads, "variables");
           assert.notInclude(reads, "gltf");
