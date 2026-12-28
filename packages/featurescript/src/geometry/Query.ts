@@ -2802,13 +2802,22 @@ function tangentChain(env: QueryEnv, seeds: readonly Entity[]): Entity[] {
   return byOrder([...chain.values()]);
 }
 
-/**
- * Sketch regions that aren't inside another: those whose border touches the outer boundary of all
- * the regions together (std: "A region whose border has a vertex or edge on the outside boundary
- * is not considered contained").
- */
-function outerRegions({ oc, state }: QueryEnv, regions: readonly Entity[]): Entity[] {
-  if (regions.length < 2) return [...regions];
+// An extrude asks for the outer boundary several times, including on depth
+// edits. Reuse only the geometric test, and read loop membership from this state.
+const boundaries = new WeakMap<
+  Entity,
+  { regions: readonly Entity[]; outer: ReadonlySet<Entity> }
+>();
+
+function onBoundary(oc: Oc, regions: readonly Entity[]): ReadonlySet<Entity> {
+  const first = regions[0]!;
+  const known = boundaries.get(first);
+  if (
+    known &&
+    known.regions.length === regions.length &&
+    regions.every((r, i) => r === known.regions[i])
+  )
+    return known.outer;
   const fuse = new oc.BRepAlgoAPI_Fuse();
   fuse.SetArguments(toList(oc, [regions[0]!.shape]));
   fuse.SetTools(
@@ -2825,9 +2834,21 @@ function outerRegions({ oc, state }: QueryEnv, regions: readonly Entity[]): Enti
   builder.MakeCompound(boundary);
   for (const face of subShapes(oc, unified.Shape(), "FACE"))
     builder.Add(boundary, oc.BRepTools.OuterWire(oc.TopoDS.Face(face)));
-  const outer = new Set(
-    regions.filter((region) => distance(oc, region.shape, boundary) < CONTAINS_TOLERANCE),
-  );
+  const distances = regions.map((region) => distance(oc, region.shape, boundary));
+  const outer = new Set(regions.filter((_, i) => distances[i]! < CONTAINS_TOLERANCE));
+  if (outer.size && !fuse.HasErrors() && distances.every(Number.isFinite))
+    boundaries.set(first, { regions, outer });
+  return outer;
+}
+
+/**
+ * Sketch regions that aren't inside another: those whose border touches the outer boundary of all
+ * the regions together (std: "A region whose border has a vertex or edge on the outside boundary
+ * is not considered contained").
+ */
+function outerRegions({ oc, state }: QueryEnv, regions: readonly Entity[]): Entity[] {
+  if (regions.length < 2) return [...regions];
+  const outer = onBoundary(oc, regions);
   // A loop the edges of the sketch's face cut up is in or out as a whole.
   const loopOf = (region: Entity) => state.origins.get(region.id)?.[0]?.loop;
   const outerLoops = new Set([...outer].map(loopOf));
