@@ -7481,3 +7481,69 @@ it("shows the newest size while the last Send is loading, only on the matching t
   await act(() => app.cad.set({ rebuild: { rebuilding: 304, result: null } }));
   expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
 });
+
+it.each([380, 760])("keeps the assembly still under bottom notices at %i px", async (width) => {
+  const { assembly, draft, batch } = previewedRobot();
+  await using app = await openRobot(
+    { assembly, draft, rebuild: { rebuilding: 302, result: null } },
+    width,
+  );
+  await app.click("arm p1");
+  const plate = sizesCard.getByRole("button", { name: /^Plate (?!outline)/ });
+  await plate.click();
+  const depth = sizesCard.getByRole("textbox", { name: /^Plate Depth/ });
+  await expect.element(depth).toBeVisible();
+  await document.fonts.ready;
+  const measure = () =>
+    [
+      document.querySelector("[data-cad-frame]")!,
+      app.viewer.canvas,
+      depth.element(),
+      plate.element(),
+      button("Measure").element(),
+      page.getByTestId("composer-editor").element(),
+    ].map((node) => node.getBoundingClientRect().toJSON());
+  const before = measure();
+  const check = () => {
+    expect(measure()).toEqual(before);
+    const box = document.querySelector("[data-cad-status]")!.getBoundingClientRect();
+    expect(box.top).toBeGreaterThan(depth.element().getBoundingClientRect().bottom);
+  };
+  await expect.element(page.getByText(/exact shape is coming/i)).toBeVisible();
+  check();
+  const sent = { ...batch, batchId: CadBatchId.make(`notice-${width}`) };
+  const progress = page.getByRole("region", { name: "Send to Onshape and merge" });
+  const start = Date.parse(sent.createdAt);
+  using _now = vi.spyOn(Date, "now");
+  const at = async (seconds: number) => {
+    _now.mockReturnValue(start + seconds * 1000);
+    await act(() =>
+      app.cad.set({
+        batch: { ...sent, state: { _tag: "applying", appliedOperations: 1 } },
+      }),
+    );
+    await expect.element(progress.getByText(`Sending to Onshape, ${seconds} s`)).toBeVisible();
+    check();
+    return [progress.element(), button("Stop").element()].map((node) =>
+      node.getBoundingClientRect().toJSON(),
+    );
+  };
+  const nine = await at(9);
+  expect(await at(10)).toEqual(nine);
+  expect(await at(100)).toEqual(nine);
+  await act(() => app.cad.set({ draft: partOf("4", 303) }));
+  await expect.element(progress.getByText(/Your draft has newer changes/)).toBeVisible();
+  await expect
+    .element(progress.getByRole("button", { name: "Send to Onshape and merge" }))
+    .toBeVisible();
+  check();
+  await act(() => app.cad.set({ batch: sent }));
+  const receipt = button("In Onshape");
+  await receipt.click();
+  await expect.element(page.getByText("Updating the panel")).toBeVisible();
+  await shot(`steady-assembly-${width}-details`);
+  check();
+  await act(() => app.cad.set({ batch: { ...sent, finishing: "restoring" } }));
+  await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  check();
+});
