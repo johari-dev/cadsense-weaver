@@ -5972,49 +5972,59 @@ it("marks the old robot when the new bodies could not be placed", async () => {
   expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
 });
 
-it("drops a withdrawn size preview but keeps it through a gap in rebuild updates", async () => {
-  const { assembly, rebuild } = previewedRobot();
-  const draft = {
-    ...partOf("4", 302, []),
-    variableChanges: [
-      { elementId: OnshapeElementId.make(id("8")), name: "width", expression: "60 mm" },
-    ],
-  };
-  const stopped = rebuiltHere(302, "outline", { modelId: null });
-  const preview = { _tag: "building", draftRevision: 302 } as const;
-  await using app = await openRobot({
-    assembly,
-    draft,
-    rebuild: {
-      rebuilding: null,
-      preview,
-      result: {
-        ...stopped,
-        partly: {
-          level: "probable",
-          modelId: "local part",
-          features: [],
-          leftOut: [],
-          doubtful: [],
-          made: [{ name: "Arm", partId: "rebuilt", syncedPartId: "JHD" }],
+it.each(["early", "checked"])(
+  "drops a withdrawn %s size preview but keeps it through a gap in rebuild updates",
+  async (phase) => {
+    const { assembly, rebuild } = previewedRobot();
+    const draft = {
+      ...partOf("4", 302, []),
+      variableChanges: [
+        { elementId: OnshapeElementId.make(id("8")), name: "width", expression: "60 mm" },
+      ],
+    };
+    const stopped = rebuiltHere(302, "outline", { modelId: null });
+    const preview = { _tag: "building", draftRevision: 302 } as const;
+    const partial = {
+      ...stopped,
+      partly: {
+        level: "probable",
+        modelId: "local part",
+        features: [],
+        leftOut: [],
+        doubtful: [],
+        made: [{ name: "Arm", partId: "rebuilt", syncedPartId: "JHD" }],
+      },
+    } as const;
+    await using app = await openRobot({
+      assembly,
+      draft,
+      rebuild: {
+        rebuilding: null,
+        preview,
+        ...(phase === "early"
+          ? {
+              rebuilding: 302,
+              result: null,
+              partPicture: { source: draft.manifest!.source, result: partial },
+            }
+          : { result: partial }),
+        drawing: {
+          ...rebuild.drawing,
+          exact: false,
+          modelId: "local robot",
+          partModelId: "local part",
         },
       },
-      drawing: {
-        ...rebuild.drawing,
-        exact: false,
-        modelId: "local robot",
-        partModelId: "local part",
-      },
-    },
-  });
-  await expect.poll(() => app.asked.models.at(-1)).toBe("local robot");
-  await act(() => app.cad.set({ rebuild: { rebuilding: 302, result: null } }));
-  expect(app.asked.models.at(-1)).toBe("local robot");
-  await act(() => app.cad.set({ rebuild: { rebuilding: null, result: stopped, preview } }));
-  expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
-  await act(() => app.cad.set({ rebuild }));
-  expect(app.asked.models.at(-1)).toBe("exact robot");
-});
+    });
+    await expect.poll(() => app.asked.models.at(-1)).toBe("local robot");
+    await act(() => app.cad.set({ rebuild: { rebuilding: 302, result: null } }));
+    expect(app.asked.models.at(-1)).toBe("local robot");
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: stopped, preview } }));
+    expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+    await act(() => app.cad.set({ rebuild }));
+    expect(app.asked.models.at(-1)).toBe("exact robot");
+  },
+);
 
 it("keeps the exact robot when the panel reopens after Send took its preview", async () => {
   const { assembly, draft, rebuild, batch, loading } = previewedRobot();

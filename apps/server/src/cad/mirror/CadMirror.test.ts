@@ -621,6 +621,41 @@ const names = (features: ReadonlyArray<OnshapeFeature>) => features.map((feature
 const layerTest = Layer.merge(NodeServices.layer, Logger.layer([]));
 
 it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
+  // If the app exits as soon as a size reaches the worker, its value and
+  // undo history must survive without any further action from the panel.
+  it.effect("can restart and undo at the first committed size notification", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      const revision = yield* world.import();
+      const saved = yield* world.mirror
+        .committedSizes({ threadId })
+        .pipe(
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      yield* world.setValues(revision, change("width", "65 mm"));
+      const draft = yield* Fiber.join(saved);
+      const again = yield* world.restart;
+      expect(yield* again.readDraft({ threadId })).toEqual(draft);
+      expect(draft.variableChanges).toEqual([change("width", "65 mm")]);
+      const [latest] = yield* again.readHistory({ threadId });
+      expect(latest?.undoTo).toBe(revision);
+      const old = yield* again.readDraftVersion({ threadId, revision });
+      yield* again.updateDraft(
+        {
+          threadId,
+          revision: draft.revision,
+          operations: [],
+          variableChanges: old.variableChanges ?? [],
+        },
+        "user",
+      );
+      expect((yield* again.readDraft({ threadId })).variableChanges).toEqual([]);
+    }),
+  );
+
   // A switch must not overwrite a newer edit, mix feature ids, lose a version on restart,
   // or fork a shared value. A step on a hidden tab must not undo a later, unrelated edit.
   it.effect("keeps each assembly tab and one history through switches and a restart", () =>

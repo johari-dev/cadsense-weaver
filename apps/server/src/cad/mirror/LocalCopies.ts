@@ -913,7 +913,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
    * survives a crash; if it fails the old one is untouched. `previous` is null for a first copy or
    * one that could not be read. `history` says whether earlier versions still apply to it.
    */
-  const save = Effect.fn("LocalCopies.save")(function* (
+  const saveAndOpen = Effect.fn("LocalCopies.save")(function* (
     threadId: ThreadId,
     previous: OpenCopy | null,
     next: NextCopy,
@@ -1021,9 +1021,11 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     };
     if (selecting?.wentBack)
       about = { ...about, wentBack: { ...selecting.wentBack, requests: requestsIn(selecting) } };
-    yield* commit(paths, copy, author, about, selecting === undefined);
-    return revision;
+    return yield* commit(paths, copy, author, about, selecting === undefined);
   }, Effect.uninterruptible);
+
+  const save = (...input: Parameters<typeof saveAndOpen>) =>
+    saveAndOpen(...input).pipe(Effect.map(({ revision }) => revision));
 
   /**
    * Records that `source` has this revision of a part that was started here. The draft stays as it is. Does
@@ -1522,6 +1524,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     sketchTextPath,
     tableCheck,
     save,
+    saveAndOpen,
     touch,
     noteLanding,
     workingDirectory: (threadId: ThreadId) => pathsOf(threadId).working,
