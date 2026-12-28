@@ -109,10 +109,12 @@ describe("what a change made different", () => {
     const after = run("12 mm");
     const oc = after.rebuild.oc!;
     const surface = oc.BRepAdaptor_Surface;
-    let measured = 0;
+    const faces = [...after.rebuild.geometry!.entities.values()].filter((e) => e.type === "FACE");
+    const measured = new Set<string>();
     oc.BRepAdaptor_Surface = new Proxy(surface, {
       construct(target, args) {
-        measured++;
+        const face = faces.find((e) => e.shape.IsSame(args[0]));
+        if (face) measured.add(face.body);
         return Reflect.construct(target, args);
       },
     });
@@ -120,7 +122,7 @@ describe("what a change made different", () => {
       const changes = changesSince(prepared, after)!;
       expect(changes.features).toEqual(new Set(["V_a", "Rod_1"]));
       expect(changes.made.size).toBe(1);
-      expect(measured).toBe(3);
+      expect(measured).toEqual(changes.made);
     } finally {
       oc.BRepAdaptor_Surface = surface;
     }
