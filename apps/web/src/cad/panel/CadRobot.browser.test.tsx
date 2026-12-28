@@ -7092,7 +7092,15 @@ it.each(["stop", "fail", "discard"])(
   },
 );
 
-it("never shows the older Main when typing through the receipt", async () => {
+it.each([
+  "48",
+  "48 then 50",
+  "intervening merge",
+  "different size",
+  "discard",
+  "withdrawn",
+  "other assembly version",
+])("typing through the receipt: %s", async (order) => {
   const { assembly, draft, batch, rebuild, loading } = previewedRobot();
   const size = (expression: string) => [
     { elementId: OnshapeElementId.make(id("8")), name: "height", expression },
@@ -7119,6 +7127,12 @@ it("never shows the older Main when typing through the receipt", async () => {
   const next = { ...start, revision: 303, variableChanges: size("48 in") };
   await act(() => app.cad.set({ draft: next, rebuild: picture(303, 48) }));
   await expect.poll(() => app.asked.models.at(-1)).toBe("local 48");
+  const later =
+    order === "48 then 50" ? { ...next, revision: 304, variableChanges: size("50 in") } : next;
+  if (later !== next) {
+    await act(() => app.cad.set({ draft: later, rebuild: picture(304, 50) }));
+    await expect.poll(() => app.asked.models.at(-1)).toBe("local 50");
+  }
   const since = app.asked.models.length;
   const robot = {
     ...assembly.status.robot!,
@@ -7129,16 +7143,56 @@ it("never shows the older Main when typing through the receipt", async () => {
   await act(() =>
     app.cad.set({ assembly: { ...assembly, status: { ...assembly.status, robot } } }),
   );
-  await act(() => app.cad.set({ batch: sent }));
+  await act(() =>
+    app.cad.set({
+      batch:
+        order === "intervening merge"
+          ? { ...sent, state: { ...sent.state, unchecked: true } }
+          : sent,
+    }),
+  );
   const source = { ...draft.manifest.source, microversionId: sent.state.microversionId };
   await act(() =>
     app.cad.set({
-      draft: { ...next, revision: 305, manifest: { ...draft.manifest, source } },
+      draft: {
+        ...later,
+        revision: 305,
+        manifest: { ...draft.manifest, source },
+        variableChanges:
+          order === "different size"
+            ? size("52 in")
+            : order === "discard"
+              ? []
+              : later.variableChanges,
+      },
       rebuild: { rebuilding: 305, result: null },
     }),
   );
-  await act(() => app.cad.set({ assembly: { ...loading, status: { ...loading.status, robot } } }));
-  await expect.poll(() => app.asked.models.at(-1)).toBe("local 36");
+  const status = {
+    ...loading.status,
+    robot,
+    ...(order === "other assembly version" && {
+      ref: { ...loading.status.ref, microversionId: SYNCED },
+    }),
+  };
+  await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  if (order === "withdrawn")
+    await act(() =>
+      app.cad.set({
+        rebuild: {
+          rebuilding: null,
+          result: rebuiltHere(305, "outline", {
+            modelId: null,
+            stop: { reason: "not-supported", featureId: null, message: "Custom feature" },
+          }),
+        },
+      }),
+    );
+  if (order !== "48" && order !== "48 then 50") {
+    await expect.poll(() => app.asked.models.at(-1)).toBe("local 36");
+    return;
+  }
+  expect(app.asked.models.slice(since)).toEqual([]);
   await expect.element(button("Measure")).toBeDisabled();
   const complete = {
     ...assembly.status.robot!,
@@ -7153,6 +7207,17 @@ it("never shows the older Main when typing through the receipt", async () => {
       },
     }),
   );
-  await expect.poll(() => app.asked.models.at(-1)).toBe(complete.modelId);
-  expect(app.asked.models.slice(since)).not.toContain(assembly.status.robot!.modelId);
+  expect(app.asked.models.slice(since)).toEqual([]);
+  await expect.element(button("Measure")).toBeDisabled();
+  const fresh = picture(305, later === next ? 48 : 50);
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        ...fresh,
+        drawing: { ...fresh.drawing, baseModelId: complete.modelId, modelId: "rebuilt size" },
+      },
+    }),
+  );
+  await expect.poll(() => app.asked.models.at(-1)).toBe("rebuilt size");
+  expect(app.asked.models.slice(since)).toEqual(["rebuilt size"]);
 });
