@@ -17576,7 +17576,10 @@ for (const next of ["Send", "restart"] as const)
       world.comparing.before = null;
       world.comparing.check = differsAt("Derived");
       yield* first.release;
-      yield* waits(world, "ready-to-merge", "shape-differs");
+      const stopped = yield* world.rested;
+      assert.strictEqual(stopped.state._tag, "ready-to-merge");
+      assert.strictEqual(stopped.asks?.reason, "shape-differs");
+      assert.notProperty(stopped, "agreed");
       assert.strictEqual(world.shape()?.batchId, sent.batchId);
       assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
     }),
