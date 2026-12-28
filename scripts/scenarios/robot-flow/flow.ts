@@ -52,6 +52,7 @@ interface Input {
 export async function playRobot(input: Input) {
   const { page, link, prompt, part, before, after, read, out, startedAt } = input;
   const quick = input.sendAfterMs !== undefined;
+  const manual = !quick && input.restartDraft !== "send" && !input.preview;
   let windowPage = page;
   const controls = (window: Page) => {
     const panel = window.locator('section[aria-label^="CAD"]');
@@ -151,8 +152,8 @@ export async function playRobot(input: Input) {
             problems.add("The cross tube did not follow the lift in the preview");
           if (reachedAt === undefined) {
             reachedAt = at;
-            // The taller assembly may need one fit when it first arrives.
-            fitting = targetHeight === "raised";
+            // Only an untouched camera can fit the taller assembly on arrival.
+            fitting = targetHeight === "raised" && !manual;
           }
         }
         if (!watching) camera = frame.camera;
@@ -215,6 +216,19 @@ export async function playRobot(input: Input) {
     if (Math.abs(base - input.topAt(before)) > 0.001)
       throw new Error("The cross tube is missing from the top of the lift");
     positions = parts;
+    const canvas = panel.locator('canvas[style*="touch-action: none"]').first();
+    if (manual) {
+      // Leave space for the extended lift before recording the short one at the same scale.
+      const distance = camera!.distance;
+      const rest = settled;
+      await canvas.hover();
+      await page.mouse.wheel(0, 300);
+      await wait(
+        "room for the raised lift",
+        () => camera!.distance > distance && settled > rest,
+        20,
+      );
+    }
     await shot("base");
     watching = true;
     const composer = page.getByTestId("composer-editor");
@@ -232,7 +246,7 @@ export async function playRobot(input: Input) {
     };
     let label = "";
     const orbit = async () => {
-      const box = await panel.locator('canvas[style*="touch-action: none"]').first().boundingBox();
+      const box = await canvas.boundingBox();
       if (!box) throw new Error("The model has no canvas");
       const x = box.x + box.width / 2,
         y = box.y + box.height * 0.56;
@@ -356,7 +370,7 @@ export async function playRobot(input: Input) {
       } else {
         await shot(name("draft"));
         await wait("the preview branch", () => read().previews >= turn);
-        if (first && input.restartDraft !== "send") {
+        if (first && manual) {
           await orbit();
           await pick();
         }
