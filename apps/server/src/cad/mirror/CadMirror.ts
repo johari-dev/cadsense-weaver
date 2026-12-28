@@ -819,10 +819,10 @@ const make = Effect.gen(function* () {
   const savedPart = Effect.fn("CadMirror.savedPart")(function* (
     source: CadPartStudioRef,
     accountId: OnshapeUserId,
-    forLink = false,
   ) {
     const candidates = yield* models.syncedCopies(source);
     let shape: { from: (typeof candidates)[number]; faceMakersKnown: boolean } | null = null;
+    const missingText = [];
     for (const from of candidates) {
       const copy = yield* copies.stored(from.syncedThreadId).pipe(Effect.orElseSucceed(() => null));
       if (!copy?.manifest) continue;
@@ -840,6 +840,22 @@ const make = Effect.gen(function* () {
       // The first import has no older list to recover ids from. A later
       // sync can recover just one pick without setting idsMissing.
       if (copy.revision !== 1 && !copy.directList) continue;
+      // Send can read the computed rows before the separate Variable Studio
+      // verification finishes. Don't lend another chat a contradictory size.
+      const consistent = copy.variableTables.every((table) => {
+        const id = changeableStudioOf(table);
+        const studio = copy.variableStudios.find(({ elementId }) => elementId === id);
+        if (!studio) return true;
+        return table.variables.every((row) => {
+          const own = studio.variables.find(({ name }) => name === row.name);
+          return (
+            own?.type === row.type &&
+            own.expression.trim() === row.expression?.trim() &&
+            own.value === row.value
+          );
+        });
+      });
+      if (!consistent) continue;
       const features = copy.baseFeatures;
       const needsText = wordlessReferences(features).size > 0;
       const file = needsText
@@ -848,8 +864,6 @@ const make = Effect.gen(function* () {
             .pipe(Effect.orElseSucceed(() => null))
         : null;
       const text = file ? yield* fs.readFile(file).pipe(Effect.orElseSucceed(() => null)) : null;
-      // A link can fill in the sketch separately. Preparation needs it now.
-      if (!forLink && needsText && !text?.length) continue;
       const pick = {
         from,
         manifest,
@@ -860,9 +874,11 @@ const make = Effect.gen(function* () {
         faceMakersKnown: copy.faceMakersKnown,
         text: text?.length ? text : null,
       };
-      return { pick, shape: null };
+      if (!needsText || pick.text) return { pick, shape: null, linkOnly: null };
+      // Prefer a complete copy. Only links can fill in a missing sketch later.
+      if (!missingText.length) missingText.push(pick);
     }
-    return { pick: null, shape };
+    return { pick: null, shape, linkOnly: missingText[0] };
   });
 
   const preparePicks = Effect.fn("CadMirror.preparePicks")(function* (savedFor?: OnshapeUserId) {
@@ -1192,12 +1208,12 @@ const make = Effect.gen(function* () {
   const readLink = Effect.fn("CadMirror.readLink")(function* (key: Pick) {
     const { accountId, microversionId: current, ...studio } = key;
     const reads = PartStudioReads.make(bridge, studio, accountId);
-    const { pick, shape } = yield* savedPart(
+    const { pick, shape, linkOnly } = yield* savedPart(
       { ...studio, microversionId: current },
       accountId,
-      true,
     );
-    if (pick) return { saved: pick, link: null, variables: null };
+    const saved = pick ?? linkOnly;
+    if (saved) return { saved, link: null, variables: null };
     const pinned = Effect.gen(function* () {
       const microversionId = current;
       const list = yield* reads.features(microversionId);
@@ -1794,7 +1810,11 @@ const make = Effect.gen(function* () {
         manifest.accountId,
         unchanged ? source : undefined,
         saved?.text,
-        link?.text ? Fiber.join(link.text) : undefined,
+        link?.text
+          ? Fiber.join(link.text)
+          : direct && saved && !saved.text
+            ? Cache.get(textAhead, linkKey).pipe(Effect.orElseSucceed(() => null))
+            : undefined,
       );
       // The sketch and the sibling scan can outlast the mesh. Transfer their
       // lease before the import returns, without holding the copy lock for I/O.
