@@ -738,6 +738,7 @@ export const GEOMETRY_BUILTINS = {
     };
     const tools = bodies("tools");
     const targets = bodies("targets");
+    model.recordBooleanInputs(tools, targets);
     const operation = String(untag(definition.getField("operationType")));
     const keepTools = untag(definition.getField("keepTools")) === true;
     if (tools.length === 0) return regenError(call, "BOOLEAN_NEED_ONE_SOLID");
