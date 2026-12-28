@@ -1437,3 +1437,86 @@ it.each(["extrude", "hole", "miss", "mirror"])(
     expect(result?.level).toBeUndefined();
   },
 );
+
+// A saved union of the swept sides of A and Gone (both from circles called "round").
+// The synced disc has already been offset. A second disc keeps a comparison possible
+// even if the first is wrong. Missing evidence must not authorize a partial move.
+it("drops a deleted creator only for an OK move that matches the synced part", () => {
+  const packed =
+    "&1b6$eJxlkN1Og0AQhV9mvCxhKbRwuYW1Ei2tMxjTq2bpbtqNCghLtG9vdmtME+/m5+TMd+ZulcDzpIfLJqIMPl1VX3q9yq5TV1MCL1W5rUjCODVOYvTIozzcJMQiUGaUH405TdKari2klZxtov8bb8XmsMVyXVb86VCInagKUeV7yqAbzMm08n3kzBtrGN+0PZ5Fa429lIoSGLqpVSRB+5GnlCD+GopBFGtBDZzNaLtf9hRyFLx2+A10vR48S6lWEZSKM1oGC+DkT32ZQW97DEkBPYo6fziIqi7rPWb5kWK457nABo+ocsY4IxZkwLtefNthUhpDkkCvYlcfnNBlwLl7BMaY4OKaCpeYYoby1kYGMzaHddfqKwWGyELMkCW3qjiYsdSr3D79AamdjL0=";
+  const b = disc("B", 30, "20 mm");
+  const solid = (radius: number) => asOnshape([...disc("A", 0, "10 mm", { radius }), ...b]);
+  const synced = solid(6);
+  const example = (ids = ["side"], extra: object[] = []) => {
+    const pick = query("moveFaces", `qCompressed(1.0,"${packed}",id)`);
+    return given([
+      ...disc("A", 0, "#depth"),
+      ...b,
+      ...extra,
+      {
+        btType: "BTMFeature-134",
+        featureType: "moveFace",
+        featureId: "Offset",
+        name: "Offset",
+        suppressed: false,
+        parameters: [
+          choice("moveFaceType", "MoveFaceType", "OFFSET"),
+          { ...pick, queries: [{ ...pick.queries[0], deterministicIds: ids }] },
+          { btType: "BTMParameterQuantity-147", parameterId: "offsetDistance", expression: "1 mm" },
+          flag("oppositeDirection", false),
+        ],
+      },
+    ]);
+  };
+  const trial = (input: ReturnType<typeof example>, onshape = synced, ok = true) => {
+    const before = {
+      ...input,
+      variables: [{ name: "depth", value: "0.01 meter" }],
+      onshape,
+      okMoves: ok ? [input.features.at(-1)!.featureId] : [],
+    };
+    const after = { ...input, variables: [{ name: "depth", value: "0.012 meter" }] };
+    const worker = builder();
+    const base = worker.prepare("test", before);
+    const warm = worker.buildPartly(after, before, base);
+    const cold = builder().buildPartly(after, before, structuredClone(base));
+    expect(cold?.features).toEqual(warm?.features);
+    expect(cold?.made).toEqual(warm?.made);
+    return warm;
+  };
+  const valid = trial(example());
+  expect(valid?.features.at(-1)?.status).toBe("OK");
+  expect(valid?.made).toMatchObject([{ syncedPartId: "JA" }]);
+  for (const result of [
+    trial(example(), synced, false),
+    trial(example(), solid(7)),
+    trial(example(["side", "other"])),
+    trial(example(["side"], [{ ...disc("Gone", 60, "5 mm")[1], suppressed: true }])),
+  ]) {
+    expect(result?.features.at(-1)?.status).toBe("NOT_BUILT");
+    expect(result?.level).toBeUndefined();
+  }
+
+  // A feature edit must use the strict picks but should only prepare that
+  // comparison once. Coming back to a size edit still needs the checked offset.
+  const ran: string[] = [];
+  const worker = makeBuilder(runtime, { onFeature: (id) => ran.push(id), onDrawing: () => {} });
+  const input = example();
+  const before = {
+    ...input,
+    variables: [{ name: "depth", value: "0.01 meter" }],
+    onshape: synced,
+    okMoves: [input.features.at(-1)!.featureId],
+  };
+  const base = worker.prepare("test", before);
+  for (const depth of ["21 mm", "22 mm"]) {
+    ran.length = 0;
+    const next = { ...given(changed("B", depth, input.features)), variables: before.variables };
+    const result = worker.buildPartly(next, before, base);
+    expect(result?.features.at(-1)?.status).toBe("NOT_BUILT");
+    expect(result?.made).toMatchObject([{ syncedPartId: "JB" }]);
+    if (depth === "22 mm") expect(ran.filter((id) => id === "B")).toHaveLength(1);
+  }
+  const size = { ...input, variables: [{ name: "depth", value: "0.012 meter" }] };
+  expect(worker.buildPartly(size, before, base)?.features.at(-1)?.status).toBe("OK");
+});

@@ -58,6 +58,7 @@ export {
   type Changes,
   type Rebuilt,
 } from "./replay/Changes.ts";
+export { movesWithoutDeletedFaces } from "./replay/MoveFaces.ts";
 export type { PartStudio, Rebuild, RebuildOptions, RebuiltFeature } from "./replay/PartStudio.ts";
 export type { View } from "./preview/Render.ts";
 export { FsFault, FsThrow, type FsFrame } from "./runtime/Errors.ts";

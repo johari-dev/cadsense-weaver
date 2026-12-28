@@ -30,7 +30,7 @@ export interface BuildRequest extends Omit<DraftToBuild, "references"> {
    */
   readonly original?: Pick<
     BuildRequest,
-    "features" | "variables" | "mayFail" | "sketchText" | "mateQueries"
+    "features" | "variables" | "mayFail" | "sketchText" | "mateQueries" | "okMoves"
   > & {
     readonly onshapePath: string;
   };
