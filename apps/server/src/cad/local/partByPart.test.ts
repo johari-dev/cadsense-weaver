@@ -1431,4 +1431,27 @@ it("drops a deleted creator only for an OK move that matches the synced part", (
     expect(result?.features.at(-1)?.status).toBe("NOT_BUILT");
     expect(result?.level).toBeUndefined();
   }
+
+  // A feature edit must use the strict picks but should only prepare that
+  // comparison once. Coming back to a size edit still needs the checked offset.
+  const ran: string[] = [];
+  const worker = makeBuilder(runtime, { onFeature: (id) => ran.push(id), onDrawing: () => {} });
+  const input = example();
+  const before = {
+    ...input,
+    variables: [{ name: "depth", value: "0.01 meter" }],
+    onshape: synced,
+    okMoves: [input.features.at(-1)!.featureId],
+  };
+  const base = worker.prepare("test", before);
+  for (const depth of ["21 mm", "22 mm"]) {
+    ran.length = 0;
+    const next = { ...given(changed("B", depth, input.features)), variables: before.variables };
+    const result = worker.buildPartly(next, before, base);
+    expect(result?.features.at(-1)?.status).toBe("NOT_BUILT");
+    expect(result?.made).toMatchObject([{ syncedPartId: "JB" }]);
+    if (depth === "22 mm") expect(ran.filter((id) => id === "B")).toHaveLength(1);
+  }
+  const size = { ...input, variables: [{ name: "depth", value: "0.012 meter" }] };
+  expect(worker.buildPartly(size, before, base)?.features.at(-1)?.status).toBe("OK");
 });
