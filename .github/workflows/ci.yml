@@ -215,7 +215,7 @@ jobs:
     if: github.event_name == 'pull_request' && needs.changes.outputs.robot_flow != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # Record the different Send timings and the signed-out restart independently.
+    # Keep the short preview checks separate from the timed Send and restart recordings.
     strategy:
       fail-fast: false
       matrix:
@@ -229,6 +229,7 @@ jobs:
             args: --quick-return=15
           - send: 40s
             args: --quick-return=40
+          - send: preview
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -257,9 +258,18 @@ jobs:
         run: vp run build:desktop
 
       - name: Edit the robot and send it to Onshape
+        if: matrix.send != 'preview'
         run: |
           xvfb-run -a -s "-screen 0 1440x900x24" node scripts/scenarios/robot-flow/run.ts \
             ${{ matrix.args }} --out="$RUNNER_TEMP/robot-flow"
+
+      - name: Compare local and checked robot previews
+        if: matrix.send == 'preview'
+        run: |
+          for preview in same different nested; do
+            xvfb-run -a -s "-screen 0 1440x900x24" node scripts/scenarios/robot-flow/run.ts \
+              --preview="$preview" --out="$RUNNER_TEMP/robot-flow/$preview"
+          done
 
       - name: Upload the recording and timing trace
         if: always()
@@ -267,9 +277,9 @@ jobs:
         with:
           name: robot-flow-${{ matrix.send }}
           path: |
-            ${{ runner.temp }}/robot-flow/*.mp4
-            ${{ runner.temp }}/robot-flow/*.png
-            ${{ runner.temp }}/robot-flow/*.jsonl
+            ${{ runner.temp }}/robot-flow/**/*.mp4
+            ${{ runner.temp }}/robot-flow/**/*.png
+            ${{ runner.temp }}/robot-flow/**/*.jsonl
           if-no-files-found: error
           retention-days: 7
 

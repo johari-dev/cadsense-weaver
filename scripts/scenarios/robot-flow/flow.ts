@@ -9,9 +9,11 @@ import { pieceId } from "@t3tools/shared/cadAssembly";
 import type { CadCamera } from "../../../apps/web/src/cad/viewer/cadViewerTypes.ts";
 import { projectPoint } from "../../../apps/web/src/cad/viewer/cadCamera.ts";
 import { watchViewer } from "./viewer.ts";
+import type { previewCheck } from "./preview.ts";
 import { ask } from "../cad-panel/app.ts";
 
 interface Input {
+  readonly preview?: ReturnType<typeof previewCheck> & { editHeight: (mm: number) => void };
   readonly page: Page;
   readonly link: string;
   readonly recordedFrame: () => Promise<void>;
@@ -109,6 +111,7 @@ export async function playRobot(input: Input) {
   let keepPick = false;
   const observe = (window: Page) =>
     watchViewer(window, (frame) => {
+      input.preview?.observe(frame);
       const { at, ...state } = frame;
       NodeFS.appendFileSync(
         NodePath.join(out, "events.jsonl"),
@@ -124,6 +127,7 @@ export async function playRobot(input: Input) {
           problems.add("Restart drew the old robot before the saved lift");
         expectedFirst = undefined;
         if (frame.modelId !== lastModel) {
+          if (input.preview) fitting = true;
           lastModel = frame.modelId;
           try {
             if (!input.liftTogether(frame.modelId))
@@ -196,10 +200,11 @@ export async function playRobot(input: Input) {
     await main.waitFor({ timeout: 240_000 });
     const { assembly } = await ask(page, (client) => client["cad.readAssembly"]({ threadId }));
     trace("assembly", { parts: assembly.pieces.length, sources: assembly.sources.length });
-    if (assembly.pieces.length < 350 || assembly.sources.length < 18)
+    const minimum = input.preview ? 32 : 350;
+    if (assembly.pieces.length < minimum || (!input.preview && assembly.sources.length < 18))
       throw new Error("Expected a robot-sized assembly");
     if (read().value !== before) throw new Error("Unexpected initial dimension");
-    await wait("the assembled model", () => parts >= 350 && top > 0, 15);
+    await wait("the assembled model", () => parts >= minimum && top > 0, 15);
     const list = panel.getByRole("region", { name: "Parts", exact: true });
     const count = panel.getByRole("button", { name: /^(Parts|\d+ parts\b)/ }).first();
     if (await list.isVisible()) {
@@ -590,7 +595,7 @@ export async function playRobot(input: Input) {
       if (final.value !== target || final.merges !== turn)
         problems.add("Expected one merge per edit");
     };
-    if (quick || input.restartDraft === "send") {
+    if (quick || input.restartDraft === "send" || input.preview) {
       // A cold Part Studio import disables Send even after the agent has saved the size.
       // Finish it before timing either edit, without orbiting or subscribing to a preview.
       await pick();
@@ -603,10 +608,11 @@ export async function playRobot(input: Input) {
       );
       await shot("ready");
     }
-    targetHeight = "raised";
-    if (input.restartDraft === "send") {
+    if (!input.preview) targetHeight = "raised";
+    if (input.restartDraft === "send" || input.preview) {
       const field = await size(input.size);
       await field.fill(after + " mm");
+      input.preview?.start();
       trace("Enter");
       await field.press("Enter");
     } else {
@@ -614,6 +620,17 @@ export async function playRobot(input: Input) {
       await page.keyboard.type(prompt);
       trace("Enter");
       await composer.press("Enter");
+    }
+    if (input.preview) {
+      await input.preview.check({
+        wait,
+        shot,
+        send,
+        panel,
+        read,
+        editHeight: input.preview.editHeight,
+      });
+      return problems;
     }
     await cycle(1);
     if (input.restartDraft) return problems;
