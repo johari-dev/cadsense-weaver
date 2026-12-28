@@ -1271,6 +1271,99 @@ describe("MessagesTimeline messages", () => {
     expect(Math.abs(viewport.scrollTop - scrollTop)).toBeLessThanOrEqual(1);
     expect(Math.abs(header().getBoundingClientRect().top - headerTop)).toBeLessThanOrEqual(1);
   });
+
+  const historyControls = {
+    hasMoreHistory: true,
+    loading: false,
+    error: null,
+    onLoadEarlier: () => {},
+  };
+
+  it("keeps a follow-up at the end before and after loading earlier history", async () => {
+    setup();
+    const props = baseProps();
+    const onAnchorReady = vi.fn();
+    const tail = Array.from({ length: 12 }, (_, index) =>
+      message(
+        `Finding ${index}\n\n${"detail line\n\n".repeat(4)}`,
+        { role: "assistant" },
+        `tail-${index}`,
+      ),
+    );
+    const timeline = (entries: Entry[], overrides: Partial<TimelineProps>) => (
+      <div style={{ height: 480, width: 720 }}>
+        <MessagesTimeline
+          {...props}
+          {...overrides}
+          onAnchorReady={onAnchorReady}
+          timelineEntries={entries}
+        />
+      </div>
+    );
+    await using screen = await renderElement(timeline(tail, { historyControls }));
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(200);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+
+    const sending = { isWorking: true, anchorMessageId: MessageId.make("sent") };
+    const entries = [...tail, message("Can you also check the mobile build?", {}, "sent")];
+    const expectFollowUpAtEnd = () => {
+      const row = viewport.querySelector('[data-timeline-row-id="entry-sent"]');
+      expect(row).not.toBeNull();
+      const state = props.listRef.current!.getState();
+      expect(state.sizeAtIndex(state.data.length - 1)).toBeGreaterThan(0);
+      const spaceUnderSent =
+        viewport.getBoundingClientRect().bottom - row!.getBoundingClientRect().bottom;
+      expect(spaceUnderSent + distanceFromEnd()).toBeLessThan(viewport.clientHeight / 2);
+      expect(distanceFromEnd()).toBeLessThan(2);
+      expect(onAnchorReady).not.toHaveBeenCalled();
+    };
+    await screen.rerender(timeline(entries, { ...sending, historyControls }));
+    await vi.waitFor(expectFollowUpAtEnd);
+
+    // The follow-up is still the first user row after this page loads.
+    const earlier = message("Earlier findings", { role: "assistant" }, "earlier");
+    await screen.rerender(timeline([earlier, ...entries], sending));
+    await vi.waitFor(() => {
+      expect(props.listRef.current!.getState().indexByKey(earlier.id)).toBe(0);
+      expectFollowUpAtEnd();
+    });
+  });
+
+  it("anchors the same message ID at index zero only in a fresh thread", async () => {
+    setup();
+    const props = baseProps();
+    const onAnchorReady = vi.fn();
+    const sending = { isWorking: true, anchorMessageId: MessageId.make("sent"), onAnchorReady };
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...props}
+        {...sending}
+        historyControls={historyControls}
+        timelineEntries={[message("Follow-up", {}, "sent")]}
+      />,
+    );
+    await vi.waitFor(() => {
+      const state = props.listRef.current!.getState();
+      expect(state.sizeAtIndex(0)).toBeGreaterThan(0);
+      expect(state.sizeAtIndex(state.data.length - 1)).toBeGreaterThan(0);
+    });
+    expect(onAnchorReady).not.toHaveBeenCalled();
+
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        {...sending}
+        routeThreadKey={`${props.routeThreadKey}-fresh`}
+        timelineEntries={[message("First message", {}, "sent")]}
+      />,
+    );
+    await vi.waitFor(() => expect(onAnchorReady).toHaveBeenCalledWith(sending.anchorMessageId, 0));
+  });
 });
 
 const CITATION_REQUEST = {

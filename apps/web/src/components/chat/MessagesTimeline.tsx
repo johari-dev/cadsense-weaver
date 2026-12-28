@@ -502,6 +502,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
     () => new Map(),
   );
+  const [followUpAnchorId, setFollowUpAnchorId] = useState<MessageId | null>(null);
   const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
   let paintedExpandedRunIds = expandedRunIds;
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
@@ -511,6 +512,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ? timelineListStateFor(listIdentityKey)
     : listState;
   if (identityChanged) {
+    setFollowUpAnchorId(null);
     setPlayingAudioRows(new Map());
     setListState({
       identity: listIdentityKey,
@@ -945,9 +947,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
       onAnchorSizeChanged(anchorMessageId, size);
     }
   };
+  // Unloaded history can hide the first user message. Remember this follow-up even if
+  // earlier history finishes loading before the sent row appears.
+  const anchorIsFollowUp =
+    anchorMessageId !== null &&
+    (historyControls?.hasMoreHistory === true || followUpAnchorId === anchorMessageId);
+  if (anchorIsFollowUp && followUpAnchorId !== anchorMessageId) {
+    setFollowUpAnchorId(anchorMessageId);
+  }
   const anchoredEndSpaceConfig = resolveChatListAnchoredEndSpace(
     rows,
-    anchorMessageId,
+    anchorIsFollowUp ? null : anchorMessageId,
     (row) => (row.kind === "message" && row.message.role === "user" ? row.message.id : null),
     { anchorOffset: CHAT_TIMELINE_ANCHOR_OFFSET },
   );
