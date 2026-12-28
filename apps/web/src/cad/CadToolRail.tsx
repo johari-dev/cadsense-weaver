@@ -3,6 +3,7 @@ import { type LucideIcon } from "lucide-react";
 import { createContext, type MouseEventHandler, type ReactNode, use, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 
 import { Button } from "../components/ui/button";
@@ -138,12 +139,21 @@ export function CadModelArea({
   );
 }
 
+/** Switching to touch can enlarge the buttons and shorten the rail without moving focus. */
+function keepFocusedToolVisible(rail: HTMLDivElement | null) {
+  if (!rail) return;
+  return observeResize(rail, () => {
+    rail.querySelector("button:focus")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+}
+
 /** Reserve the Shapes bar's height even before the first edit so the tools stay put. */
 export function CadToolRail({ children }: { readonly children: ReactNode }) {
   const gt = useGT();
   return (
     <div className="pointer-events-none absolute top-2.5 bottom-2.5 left-2.5 pointer-coarse:left-1.5 mb-(--cad-row-height) z-10 flex flex-col justify-center">
       <div
+        ref={keepFocusedToolVisible}
         role="toolbar"
         aria-label={gt`Model tools`}
         aria-orientation="vertical"
