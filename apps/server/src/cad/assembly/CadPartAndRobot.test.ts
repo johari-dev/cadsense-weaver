@@ -1902,6 +1902,28 @@ for (const moved of [false, true]) {
   );
 }
 
+scenario("a direct link replaces missing sketch text without downloading the model", (world) =>
+  Effect.gen(function* () {
+    const { mirror, onshape } = world;
+    onshape.more = {
+      constraints: [{ entityId: "one", parameters: [{ parameterId: "edge", queries: [{}] }] }],
+    };
+    yield* world.open(PLATE);
+    const file = yield* mirror.sketchText({ threadId });
+    yield* world.fs.writeFileString(file!, "");
+    const next = ThreadId.make("no sketch");
+    const restarted = yield* world.restartMirror;
+    onshape.calls.length = 0;
+    yield* restarted.importPartStudio({ threadId: next, url: linkTo(PLATE) });
+    const text = yield* restarted.sketchText({ threadId: next });
+    assert.strictEqual(yield* world.fs.readFileString(text!), "[]");
+    const reads = world.askedOf(PLATE);
+    assert.include(reads, "featurescriptrepresentation");
+    assert.notInclude(reads, "gltf");
+    assert.notInclude(reads, "features");
+  }),
+);
+
 scenario("a pick skips a truncated sketch file for another complete copy", (world) =>
   Effect.gen(function* () {
     const { mirror, onshape } = world;
