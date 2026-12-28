@@ -2073,58 +2073,88 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     // An edit after the click is carried to the new base. A write waiting for
     // that save must still apply to what was on screen, but cannot step over a
     // subsequent edit, even to discard the draft or to restore the sent value.
-    it.effect.each(["undo", "type", "agent", "discard", "conflict", "stale discard"] as const)(
-      "writes while a later size is carried to main (%s)",
-      (action) =>
-        Effect.gen(function* () {
-          const world = yield* makeWorld;
-          world.onshape.table = SIZES;
-          yield* world.setValues(yield* world.import(), change("width", "60 mm"));
-          const click = yield* world.draft;
-          const { revision } = yield* world.setValues(click.revision, change("width", "48 mm"));
-          const saving = yield* Deferred.make<void>();
-          const resume = yield* Deferred.make<void>();
-          world.models.hooks.afterAdopt = Deferred.succeed(saving, undefined).pipe(
-            Effect.andThen(Deferred.await(resume)),
-          );
-          const merge = yield* Effect.forkChild(checkedWidth(world, click));
-          yield* Deferred.await(saving);
-          const write =
-            action === "discard" || action === "stale discard"
-              ? world.sync(revision)
-              : world.mirror
-                  .updateDraft(
-                    {
-                      threadId,
-                      revision,
-                      operations: [],
-                      ...(action === "undo" && { partLooks: [] }),
-                      variableChanges:
-                        action === "undo" ? click.variableChanges : [change("width", "42 mm")],
-                    },
-                    action === "agent" ? "agent" : "user",
-                  )
-                  .pipe(Effect.asVoid);
-          if (action === "conflict" || action === "stale discard") {
-            yield* Deferred.succeed(resume, undefined);
-            yield* Fiber.join(merge);
-            yield* world.setValues((yield* world.draft).revision, change("width", "75 mm"));
-            expect(yield* Effect.flip(write)).toEqual(requestError("draft-changed"));
-            expect((yield* world.draft).variableChanges).toEqual([change("width", "75 mm")]);
-            return;
-          }
-          const waiting = yield* Effect.forkChild(write);
-          yield* Effect.yieldNow;
+    it.effect.each([
+      "undo",
+      "type",
+      "agent",
+      "agent height",
+      "discard",
+      "conflict",
+      "stale discard",
+      "changed main",
+      "old click",
+    ] as const)("writes while a later size is carried to main (%s)", (action) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+        const click = yield* world.draft;
+        const { revision } = yield* world.setValues(click.revision, change("width", "48 mm"));
+        const saving = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        world.models.hooks.afterAdopt = Deferred.succeed(saving, undefined).pipe(
+          Effect.andThen(Deferred.await(resume)),
+        );
+        const merge = yield* Effect.forkChild(checkedWidth(world, click));
+        yield* Deferred.await(saving);
+        const write =
+          action === "discard" || action === "stale discard" || action === "changed main"
+            ? world.sync(revision)
+            : world.mirror
+                .updateDraft(
+                  {
+                    threadId,
+                    revision,
+                    operations: [],
+                    ...(action === "undo" && { partLooks: [] }),
+                    variableChanges:
+                      action === "undo"
+                        ? click.variableChanges
+                        : action === "agent height"
+                          ? [change("height", "25 mm")]
+                          : [change("width", "42 mm")],
+                  },
+                  action.startsWith("agent") ? "agent" : "user",
+                )
+                .pipe(Effect.asVoid);
+        if (action === "old click" || action === "changed main") {
           yield* Deferred.succeed(resume, undefined);
           yield* Fiber.join(merge);
-          yield* Fiber.join(waiting);
-          const next = yield* world.draft;
-          expect(next.variableStudios[0]?.variables[0]?.expression).toBe("60 mm");
-          expect(next.variableChanges).toEqual(
-            action === "discard" || action === "undo" ? [] : [change("width", "42 mm")],
-          );
+          if (action === "changed main") {
+            world.onshape.editTable(SIZES);
+            expect(yield* Effect.flip(write)).toEqual(requestError("draft-changed"));
+          } else {
+            expect(
+              yield* Effect.flip(world.setValues(click.revision, change("width", "75 mm"))),
+            ).toEqual(requestError("draft-changed"));
+          }
+          expect((yield* world.draft).variableChanges).toEqual([change("width", "48 mm")]);
+          return;
+        }
+        if (action === "conflict" || action === "stale discard") {
+          yield* Deferred.succeed(resume, undefined);
+          yield* Fiber.join(merge);
+          yield* world.setValues((yield* world.draft).revision, change("width", "75 mm"));
           expect(yield* Effect.flip(write)).toEqual(requestError("draft-changed"));
-        }),
+          expect((yield* world.draft).variableChanges).toEqual([change("width", "75 mm")]);
+          return;
+        }
+        const waiting = yield* Effect.forkChild(write);
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(merge);
+        yield* Fiber.join(waiting);
+        const next = yield* world.draft;
+        expect(next.variableStudios[0]?.variables[0]?.expression).toBe("60 mm");
+        expect(next.variableChanges).toEqual(
+          action === "discard" || action === "undo"
+            ? []
+            : action === "agent height"
+              ? [change("width", "48 mm"), change("height", "25 mm")]
+              : [change("width", "42 mm")],
+        );
+        expect(yield* Effect.flip(write)).toEqual(requestError("draft-changed"));
+      }),
     );
 
     // Enter can reach the copy lock before the merge, while it is saving, or
