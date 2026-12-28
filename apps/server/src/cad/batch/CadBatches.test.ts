@@ -119,6 +119,7 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  S23: "A drawing finishes without saving a shape, clearing recovery, or a successful retry repeats forever.",
   S19: "Waiting for geometry hides Undo or changes which edits the next Send includes.",
   S20: "Refresh reads the selected list twice, waits for siblings, or consumes another receipt's list.",
   S21: "A partial list, wrong API, moved Main or changed history becomes an editable base.",
@@ -393,6 +394,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const comparing = {
     withdrawn: new Set<NonNullable<CadLocalResult["partly"]>>(),
     missingBase: false,
+    failedDrawing: null as Deferred.Deferred<void> | null,
     bodyReads: 0,
     pictures: [] as Array<
       Parameters<CadLocalRebuilds.CadLocalRebuilds["Service"]["comparePreview"]>[0]
@@ -813,6 +815,12 @@ const startWorld = Effect.fn("startWorld")(function* (
           Effect.gen(function* () {
             if (!comparing.missingBase) return null;
             resumedShapes++;
+            // The mirror logs a failed download and finishes its fiber normally.
+            if (comparing.failedDrawing) {
+              const failed = comparing.failedDrawing;
+              comparing.failedDrawing = null;
+              return yield* Effect.forkChild(Deferred.succeed(failed, undefined).pipe(Effect.asVoid));
+            }
             return yield* Effect.forkChild(
               Effect.yieldNow.pipe(
                 Effect.map(() => {
@@ -961,15 +969,22 @@ const startWorld = Effect.fn("startWorld")(function* (
         keptChanges: Stream.empty,
         keptMilestones: () => Effect.succeed(new Set()),
         dropLocal: () => Effect.void,
-        shapesOf: () =>
-          Effect.succeed({
+        shapesOf: (_, base) => {
+          const source = draft.manifest?.source;
+          const pending =
+            comparing.missingBase &&
+            base?.elementId === source?.elementId &&
+            base?.microversionId === source?.microversionId;
+          return Effect.succeed({
             onshapePath: null,
-            synced: "same",
+            synced: pending ? "other" : "same",
+            ...(pending && { referencePending: true as const }),
             storedAt: null,
             partsWithoutShape: 0,
             localRevision: null,
             milestoneId: null,
-          }),
+          });
+        },
         keepPreview: ({ batchId }) =>
           Effect.sync(() => {
             if (failKeeping) {
@@ -19370,6 +19385,38 @@ tableScenario(
       assert.deepEqual(world.draft(), edited);
       assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
     }),
+);
+tableScenario("Size Send: S23 retry a failed drawing once on restart without another merge", (world) =>
+  Effect.gen(function* () {
+    world.includeListVersions();
+    const failed = yield* Deferred.make<void>();
+    world.pauseDrawing(
+      Effect.sync(() => {
+        world.comparing.missingBase = true;
+        world.comparing.failedDrawing = failed;
+      }),
+    );
+    world.changeVariable();
+    yield* world.built(true);
+    yield* world.sendAll;
+    yield* world.refreshed;
+    yield* Deferred.await(failed).pipe(Effect.timeout("3 seconds"));
+    yield* turnsForWeaver(world);
+    assert.isTrue(world.comparing.missingBase);
+    assert.isEmpty(world.onshape.branches());
+    world.changeVariable("width", "42 mm");
+    const edited = world.draft();
+    world.onRestart(Stream.make(owner));
+    yield* world.restart;
+    yield* turnsForWeaver(world);
+    assert.isFalse(world.comparing.missingBase);
+    assert.strictEqual(world.resumedShapes(), 2);
+    yield* world.restart;
+    yield* turnsForWeaver(world);
+    assert.strictEqual(world.resumed(), 1);
+    assert.deepEqual(world.draft(), edited);
+    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+  }),
 );
 tableScenario("Size Send: S20 restart during the pinned read shares its replacement", (world) =>
   Effect.gen(function* () {
