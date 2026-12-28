@@ -91,6 +91,7 @@ const makeOnshape = () => {
     tabsAt: new Map<string, Record<string, string>>(),
     saysVersions: true,
     calls: [] as Array<OnshapeCall>,
+    account: accountId,
     remaining: "99",
     before: (_path: string): Effect.Effect<void> => Effect.void,
     /** Once Onshape has looked, and before its answer is here. */
@@ -176,6 +177,8 @@ const makeOnshape = () => {
           libraryVersion: 3149,
         },
       };
+    if (path.endsWith("/featurescriptrepresentation"))
+      return { bytes: new TextEncoder().encode("[]") };
     if (path.endsWith("/gltf")) return { bytes: syntheticGlb(shape().faces) };
     if (path.endsWith("/tessellatededges"))
       return { bytes: new TextEncoder().encode(JSON.stringify(shape().edges)) };
@@ -198,7 +201,9 @@ const makeOnshape = () => {
           ? { status: 400, headers, body: {} }
           : { status: 200, headers, ...found };
       }),
-    session: Stream.make({ _tag: "signed-in", accountId, name: "Someone" } as never),
+    session: Stream.suspend(() =>
+      Stream.make({ _tag: "signed-in", accountId: onshape.account, name: "Someone" } as const),
+    ),
   });
   return { onshape, bridge: OnshapeBridge.withReadBudget(bridge) };
 };
@@ -288,6 +293,7 @@ const makeWorld = Effect.gen(function* () {
   return {
     onshape,
     hooks,
+    models: Context.get(context, CadModels.CadModels),
     message: Context.get(context, TurnNotes.TurnNotes).of({
       threadId,
       runId: RunId.make("message"),
@@ -1476,6 +1482,101 @@ const SEEN = {
 // Coming back can also bypass the checks for intervening edits or keep a failed answer.
 const pick = (world: World, tab: string, draft: number | null) =>
   world.together.openPart({ threadId, url: linkTo(tab), onlyOver: { draft, placing: SEEN } });
+
+// The saved mesh and features belong to the synced tab. The other chat's edits
+// must stay there. A different account or a new Main must read its own answer.
+scenario("a fresh assembly pick reuses only the exact synced part across chats", (world) =>
+  Effect.gen(function* () {
+    const { mirror, onshape } = world;
+    yield* world.open(PLATE);
+    yield* world.edit(220);
+    const original = yield* world.draft;
+    const imported = (name: string) =>
+      Effect.gen(function* () {
+        const next = ThreadId.make(name);
+        onshape.calls.length = 0;
+        yield* mirror.importPartStudio(
+          { threadId: next, url: linkTo(PLATE) },
+          { revision: null, picked: true, during: (replace) => replace },
+        );
+        const draft = yield* mirror.readDraft({ threadId: next });
+        const shape = yield* world.models.shapesOf(next, draft.manifest!.source);
+        return { draft, shape, asked: world.askedOf(PLATE) };
+      });
+    const read = yield* mirror.preparePicks();
+    onshape.calls.length = 0;
+    const inputs = yield* read(original.manifest!.source);
+    assert.deepEqual(inputs?.features, original.baseFeatures);
+    assert.deepEqual(world.askedOf(PLATE), ["variables"]);
+    const prepared = yield* mirror.preparedUsers(original.manifest!.source, accountId, new Set());
+    assert.isTrue(prepared.has(original.manifest!.source.elementId));
+    const same = yield* imported("new chat");
+    assert.isString(same.shape.shapeModelId);
+    assert.deepEqual(same.draft.workingFeatures, original.baseFeatures);
+    assert.deepEqual(same.draft.operations, []);
+    assert.notInclude(same.asked, "features");
+    assert.notInclude(same.asked, "gltf");
+    assert.notInclude(same.asked, "variables");
+    assert.deepEqual(yield* world.draft, original);
+    onshape.account = OnshapeUserId.make(id("b"));
+    assert.include((yield* imported("other user")).asked, "features");
+    onshape.account = accountId;
+    onshape.heels[PLATE] = 88;
+    onshape.save(PLATE);
+    const changed = yield* imported("new version");
+    assert.include(changed.asked, "features");
+    assert.deepEqual(changed.draft.workingFeatures, [decodeFeature(extrude(88))]);
+  }),
+);
+
+// Missing ids on just one reference are filled from the old base for the
+// existing draft. They are not an Onshape answer for any other chat.
+scenario("a fresh pick cannot inherit ids recovered during Sync", (world) =>
+  Effect.gen(function* () {
+    const { mirror, onshape } = world;
+    const picks = (ids: string[]) => ({
+      queries: [{ deterministicIds: ids }, { deterministicIds: ["present"] }],
+    });
+    onshape.more = picks(["old"]);
+    yield* world.open(PLATE);
+    onshape.more = picks([]);
+    onshape.save(PLATE);
+    yield* mirror.sync({ threadId });
+    assert.deepEqual((yield* world.draft).baseFeatures[0]!.queries, picks(["old"]).queries);
+    const next = ThreadId.make("fresh pick");
+    onshape.calls.length = 0;
+    yield* mirror.importPartStudio(
+      { threadId: next, url: linkTo(PLATE) },
+      { revision: null, picked: true, during: (replace) => replace },
+    );
+    assert.include(world.askedOf(PLATE), "features");
+    const fresh = yield* mirror.readDraft({ threadId: next });
+    assert.deepEqual(fresh.workingFeatures[0]!.queries, picks([]).queries);
+  }),
+);
+
+scenario("a pick skips a truncated sketch file for another complete copy", (world) =>
+  Effect.gen(function* () {
+    const { mirror, onshape } = world;
+    onshape.more = {
+      constraints: [{ entityId: "one", parameters: [{ parameterId: "edge", queries: [{}] }] }],
+    };
+    yield* world.open(PLATE);
+    const second = ThreadId.make("second");
+    yield* mirror.importPartStudio({ threadId: second, url: linkTo(PLATE) });
+    const source = (yield* world.draft).manifest!.source;
+    const [first, other] = yield* world.models.syncedCopies(source);
+    const broken = yield* mirror.sketchText({ threadId: first!.syncedThreadId });
+    const complete = yield* mirror.sketchText({ threadId: other!.syncedThreadId });
+    assert.isString(complete);
+    yield* world.fs.writeFileString(broken!, "");
+    onshape.calls.length = 0;
+    const read = yield* mirror.preparePicks();
+    const pick = yield* read(source);
+    assert.deepEqual(pick?.text, new TextEncoder().encode("[]"));
+    assert.deepEqual(world.askedOf(PLATE), ["variables"]);
+  }),
+);
 
 // Opening must not wait for a build, prepare two tabs at once, or install a draft.
 // A pick must cut short a different tab, join the same read, and recover from a failed one.
