@@ -463,24 +463,28 @@ function finishedParts(
   nameOf: (text: string) => number,
 ) {
   const { models, features, geometry } = rebuild;
-  const next = new Map<string, string | null>();
+  const next = new Map<string, string[]>();
   for (const [child, parents] of geometry!.continued)
-    for (const parent of parents) next.set(parent, next.has(parent) ? null : child);
+    for (const parent of parents) next.set(parent, [...(next.get(parent) ?? []), child]);
 
   return (index: number, id: string) => {
     const path = [];
-    for (;;) {
-      const body = models[index]!.geometry.entities.get(id);
+    while (index < models.length) {
+      const at = models[index]!.geometry;
+      const body = at.entities.get(id);
       if (!body || !isPart(body) || body.bodyType !== "SOLID") return;
       path.push([id, body.createdBy, body.alsoCreatedBy]);
-      const child = next.get(id);
+      // A split before the cut already has separately selectable pieces.
+      const [child, other] = (next.get(id) ?? []).filter(
+        (key) => !at.continued.get(key)?.includes(id),
+      );
+      if (other) return;
       if (child === undefined) {
         const final = geometry!.entities.get(id);
         if (final && isPart(final) && final.bodyType === "SOLID")
           return { id, path: nameOf(JSON.stringify(path)) };
         return;
       }
-      if (!child) return;
       while (index < features.length && models[index + 1]!.geometry.entities.has(id)) index++;
       const step = features[index];
       if (!step) return;
