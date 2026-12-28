@@ -109,7 +109,9 @@ describe("what a change made different", () => {
     const after = run("12 mm");
     const oc = after.rebuild.oc!;
     const surface = oc.BRepAdaptor_Surface;
-    const faces = [...after.rebuild.geometry!.entities.values()].filter((e) => e.type === "FACE");
+    const faces = [...after.rebuild.geometry!.entities.values()].filter(
+      (e) => e.type === "FACE" && e.bodyType === "SOLID",
+    );
     const measured = new Set<string>();
     oc.BRepAdaptor_Surface = new Proxy(surface, {
       construct(target, args) {
