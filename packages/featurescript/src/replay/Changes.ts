@@ -799,9 +799,10 @@ function read(
         for (const one of entities.values())
           if (one.type === "EDGE") edges.set(edgeKey(one.shape), one);
       }
-      return subShapes(rebuild.oc!, face.shape, "EDGE").flatMap(
-        (edge) => edges!.get(edgeKey(edge)) ?? [],
-      );
+      return subShapes(rebuild.oc!, face.shape, "EDGE").flatMap((edge) => {
+        const key = native.get(edge);
+        return key ? (edges!.get(key) ?? []) : [];
+      });
     };
     /** Just what one input finds: a face with its outline, a body with all of it, a connector's axes. */
     const exactly = (entity: Entity) => {
