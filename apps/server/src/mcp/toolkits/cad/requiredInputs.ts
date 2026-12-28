@@ -98,7 +98,7 @@ const BT_TYPES = {
   features: "BTMParameterFeatureList-1749",
 } as const satisfies Record<InputKind, string>;
 
-const custom = ({ namespace }: OnshapeFeature) =>
+const custom = ({ namespace }: JsonObject) =>
   typeof namespace === "string" && namespace.trim() !== "";
 
 /** Custom features, and any type the library does not have, cannot be checked. */
@@ -132,25 +132,36 @@ const declared = (rules: ReadonlyArray<Rule>): string[] =>
     rule[0] === "if" ? [...declared(rule[2]), ...declared(rule[3])] : [rule[1]],
   );
 
+const subFeatures = (feature: JsonObject): ReadonlyArray<JsonObject> =>
+  Array.isArray(feature.subFeatures) ? feature.subFeatures.filter(isObject) : [];
+
 /** Only the studio before this call can vouch for names missing from the standard library. */
-export const unknownName = (feature: OnshapeFeature, draft: CadDraft): string | null => {
-  if (custom(feature)) return null;
+export const unknownName = (feature: JsonObject, draft: CadDraft): string | null => {
   const { featureType } = feature;
-  const usedHere = (other: OnshapeFeature) => other.featureType === featureType && !custom(other);
+  if (typeof featureType !== "string") return "A subfeature needs a featureType.";
+  const usedHere = (id?: string) => {
+    const matches = (other: JsonObject): boolean =>
+      (other.featureType === featureType &&
+        !custom(other) &&
+        (id === undefined || inputsOf(other.parameters).has(id))) ||
+      subFeatures(other).some(matches);
+    return draft.baseFeatures.some(matches) || draft.workingFeatures.some(matches);
+  };
   const rules = RULES.get(featureType);
-  if (!rules)
-    return draft.baseFeatures.some(usedHere) || draft.workingFeatures.some(usedHere)
-      ? null
-      : `Unknown featureType "${featureType}". Closest standard types: ${closest(featureType, RULES.keys())}.`;
+  if (!custom(feature) && !rules && !usedHere())
+    return `Unknown featureType "${featureType}". Closest standard types: ${closest(featureType, RULES.keys())}.`;
   // Sketches have only a hand-written plane rule. Holes generate tolerance ids dynamically.
-  if (featureType === "newSketch" || featureType === "hole") return null;
-  const ids = new Set([...Object.keys(rules.defaults), ...declared(rules.rules)]);
-  for (const id of inputsOf(feature.parameters).keys()) {
-    if (ids.has(id)) continue;
-    const hasInput = (other: OnshapeFeature) =>
-      usedHere(other) && inputsOf(other.parameters).has(id);
-    if (draft.baseFeatures.some(hasInput) || draft.workingFeatures.some(hasInput)) continue;
-    return `Unknown parameterId "${id}" for ${featureType}. Closest inputs: ${closest(id, ids)}.`;
+  if (!custom(feature) && rules && featureType !== "newSketch" && featureType !== "hole") {
+    const ids = new Set([...Object.keys(rules.defaults), ...declared(rules.rules)]);
+    for (const id of inputsOf(feature.parameters).keys()) {
+      // defineFeature handles versioning outside the individual feature's precondition.
+      if (id === "asVersion" || ids.has(id) || usedHere(id)) continue;
+      return `Unknown parameterId "${id}" for ${featureType}. Closest inputs: ${closest(id, ids)}.`;
+    }
+  }
+  for (const child of subFeatures(feature)) {
+    const problem = unknownName(child, draft);
+    if (problem) return `Subfeature "${child.name ?? child.featureType}": ${problem}`;
   }
   return null;
 };

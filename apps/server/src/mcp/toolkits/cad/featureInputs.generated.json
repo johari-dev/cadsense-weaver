@@ -222,6 +222,15 @@
     "ExtendedToolBodyType": ["SOLID", "SURFACE", "THIN"],
     "NewBodyOperationType": ["NEW", "ADD", "REMOVE", "INTERSECT"],
     "NewSurfaceOperationType": ["NEW", "ADD"],
+    "TransformType": [
+      "TRANSLATION_ENTITY",
+      "TRANSLATION_DISTANCE",
+      "TRANSLATION_3D",
+      "TRANSFORM_MATE_CONNECTORS",
+      "ROTATION",
+      "COPY",
+      "SCALE_UNIFORMLY"
+    ],
     "VariableMode": ["ASSIGNED", "MEASURED", "TABLE"],
     "VariableMeasurementMode": ["DISTANCE", "LENGTH", "DIAMETER"],
     "AxisWithCustom": ["DISTANCE", "X", "Y", "Z", "CUSTOM"],
@@ -2069,7 +2078,7 @@
                   [["input", "nonCircularRadius", "quantity"]]
                 ]
               ],
-              [["input", "filletWidth", "quantity"]]
+              [["input", "width", "quantity"]]
             ],
             [
               "if",
@@ -4153,6 +4162,14 @@
       "selections": []
     },
     "cube": { "defaults": {}, "rules": [["input", "sideLength", "quantity"]], "selections": [] },
+    "sphere": {
+      "defaults": {},
+      "rules": [
+        ["if", ["set", "center"], [["input", "center", "query"]], []],
+        ["input", "radius", "quantity"]
+      ],
+      "selections": []
+    },
     "projectCurves": {
       "defaults": {
         "curveProjectionType": "TWO_SKETCHES",
@@ -6607,6 +6624,104 @@
         ]
       ],
       "selections": []
+    },
+    "transform": {
+      "defaults": { "oppositeDirection": false, "scale": null, "uniform": true },
+      "rules": [
+        ["input", "entities", "query"],
+        ["input", "transformType", "enum", "TransformType"],
+        [
+          "if",
+          ["is", "transformType", "TRANSLATION_ENTITY"],
+          [
+            ["input", "oppositeDirectionEntity", "boolean"],
+            ["input", "transformLine", "query"]
+          ],
+          [
+            [
+              "if",
+              ["is", "transformType", "ROTATION"],
+              [["input", "transformAxis", "query"]],
+              [
+                [
+                  "if",
+                  ["is", "transformType", "TRANSLATION_DISTANCE"],
+                  [
+                    ["input", "transformDirection", "query"],
+                    ["input", "distance", "quantity"]
+                  ],
+                  [
+                    [
+                      "if",
+                      ["is", "transformType", "SCALE_UNIFORMLY"],
+                      [
+                        ["input", "uniform", "boolean"],
+                        [
+                          "if",
+                          ["is", "uniform", true],
+                          [["input", "scale", "quantity"]],
+                          [
+                            ["input", "scaleX", "quantity"],
+                            ["input", "scaleY", "quantity"],
+                            ["input", "scaleZ", "quantity"]
+                          ]
+                        ]
+                      ],
+                      [
+                        [
+                          "if",
+                          ["is", "transformType", "TRANSFORM_MATE_CONNECTORS"],
+                          [
+                            ["input", "baseConnector", "query"],
+                            ["input", "destinationConnector", "query"],
+                            [
+                              "if",
+                              ["set", "oppositeDirectionMateAxis"],
+                              [["input", "oppositeDirectionMateAxis", "boolean"]],
+                              []
+                            ],
+                            [
+                              "if",
+                              ["set", "secondaryAxisType"],
+                              [["input", "secondaryAxisType", "enum", "MateConnectorAxisType"]],
+                              []
+                            ]
+                          ],
+                          []
+                        ]
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ],
+        ["if", ["is", "transformType", "ROTATION"], [["input", "angle", "quantity"]], []],
+        [
+          "if",
+          [
+            "or",
+            ["is", "transformType", "ROTATION"],
+            ["is", "transformType", "TRANSLATION_DISTANCE"]
+          ],
+          [["input", "oppositeDirection", "boolean"]],
+          []
+        ],
+        [
+          "if",
+          ["is", "transformType", "TRANSLATION_3D"],
+          [
+            ["input", "dx", "quantity"],
+            ["input", "dy", "quantity"],
+            ["input", "dz", "quantity"]
+          ],
+          []
+        ],
+        ["if", ["is", "transformType", "SCALE_UNIFORMLY"], [["input", "scalePoint", "query"]], []],
+        ["if", ["not", ["is", "transformType", "COPY"]], [["input", "makeCopy", "boolean"]], []]
+      ],
+      "selections": ["scalePoint"]
     },
     "copyPart": { "defaults": {}, "rules": [["input", "entities", "query"]], "selections": [] },
     "assignVariable": {

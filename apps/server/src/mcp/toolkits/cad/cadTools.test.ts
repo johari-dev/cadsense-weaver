@@ -3260,6 +3260,79 @@ live("refuses a misspelled parameter or enum but keeps inactive and imported inp
   }),
 );
 
+live("accepts standard wrappers and a shared feature version on a new part", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect([]);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: adding(
+        {
+          featureId: "ball",
+          featureType: "sphere",
+          name: "Ball",
+          parameters: [quantity("radius", "5 mm")],
+        },
+        {
+          featureId: "duplicate",
+          featureType: "transform",
+          name: "Copy",
+          parameters: [
+            query("entities", 'query=qCreatedBy(makeId("ball"), EntityType.BODY);'),
+            choice("transformType", "COPY"),
+            {
+              ...choice("asVersion", "V1634_ALIGNED_SECTION_BODY_MAP"),
+              enumName: "FeatureScriptVersionNumber",
+            },
+          ],
+        },
+      ),
+    });
+    expect(agent.drafts.get(mine)?.revision).toBe(2);
+  }),
+);
+
+live("accepts the standard fillet width independently of the sheet metal field", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const corner = bracket.features.find(({ featureType }) => featureType === "fillet")!;
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update(corner.featureId, quantity("width", "3 mm"))],
+    });
+    expect(agent.drafts.get(mine)?.revision).toBe(2);
+  }),
+);
+
+live("rejects an unknown nested type and keeps imported subfeatures editable", () =>
+  Effect.gen(function* () {
+    const child = {
+      featureId: "support",
+      featureType: "oldSupport",
+      name: "Support",
+      parameters: [],
+    };
+    const parent = { ...lengthVariable("pitch", "8 mm"), subFeatures: [child] };
+    const agent = yield* connect([parent]);
+    const message = yield* agent.refusal("cad_edit", {
+      revision: 1,
+      edits: [
+        {
+          action: "update",
+          featureId: parent.featureId,
+          changes: { subFeatures: [{ ...child, featureType: "deletePart" }] },
+        },
+      ],
+    });
+    expect(message).toContain("deleteBodies");
+    expect(message).toContain("Support");
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update(parent.featureId, quantity("lengthValue", "9 mm"))],
+    });
+    expect(agent.drafts.get(mine)?.revision).toBe(2);
+  }),
+);
+
 live("refuses inputs that are there but hold nothing, and a cut without a scope", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);
