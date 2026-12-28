@@ -5,6 +5,7 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import compression from "compression";
 import { playwright } from "vite-plus/test/browser-playwright";
 import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
+import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 import "vite-plus/test/config";
 import { defineConfig, type Connect, type Plugin } from "vite-plus";
 import * as Hash from "effect/Hash";
@@ -54,6 +55,25 @@ const buildSourcemap: boolean | "hidden" =
     : sourcemapEnv === "hidden"
       ? "hidden"
       : true;
+
+// On two CI pages, starting Robot beside ShapeRow leaves ViewTools waiting several
+// minutes. EditLayer finishes much sooner, so ViewTools can start beside ShapeRow.
+class WebSequencer extends BaseSequencer {
+  override async shard(files: TestSpecification[]) {
+    const picked = await super.shard(files);
+    const shard = this.ctx.config.shard;
+    if (shard?.count !== 2) return picked;
+
+    const normal = new Set(picked);
+    return files.filter((file) => {
+      if (file.moduleId.endsWith("/src/cad/edit/CadEditLayer.browser.test.tsx"))
+        return shard.index === 1;
+      if (file.moduleId.endsWith("/src/cad/panel/CadRobot.browser.test.tsx"))
+        return shard.index === 2;
+      return normal.has(file);
+    });
+  }
+}
 
 const unitTestProject = {
   extends: true,
@@ -492,6 +512,7 @@ export default defineConfig(({ command, mode }) => {
     },
     worker: { format: "es" },
     test: {
+      ...(process.env.CI ? { sequence: { sequencer: WebSequencer } } : {}),
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
         ...(namesBrowserTest === false ? [] : browserTestProjects.map(defineProject)),
