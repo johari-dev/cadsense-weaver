@@ -826,14 +826,13 @@ export function CadShapeLabel(props: {
   readonly isBehind: boolean;
   readonly isPreviewing: boolean;
   readonly updating: boolean;
-  readonly copy: LocalCopy;
   /** The rebuild that made this computer's shape on screen. */
   readonly result: CadLocalResult | null;
   readonly milestone: CadMilestone | null;
   /** The row below has this shape marked. Then only what it leaves out is seen here. */
   readonly isSaidBelow: boolean;
 }) {
-  const { copy, result, shown, milestone, isSaidBelow } = props;
+  const { result, shown, milestone, isSaidBelow } = props;
   const milestoneName = useMilestoneName();
   const gt = useGT();
   const isDraft = shown._tag === "local";
@@ -854,15 +853,14 @@ export function CadShapeLabel(props: {
       : isLocal && result !== null
         ? (result.partly?.leftOut ?? missingFeatures(result)).length
         : 0;
-  const isOlder = props.isBehind || (isDraft && shown.draftRevision !== copy.draftRevision);
   // A previous frame stays visible while Now changes. Its age and uncertain
   // bodies say nothing about the result still being built or sent.
   const updating = props.updating && !milestone;
   const leavesOut =
-    props.isPreviewing && !milestone && !isOlder
+    props.isPreviewing && !milestone && !props.isBehind
       ? []
       : [
-          isOlder && !updating ? gt`Without your latest changes` : null,
+          props.isBehind && !updating ? gt`Without your latest changes` : null,
           doubtful === 0 || updating
             ? null
             : gt`${plural(

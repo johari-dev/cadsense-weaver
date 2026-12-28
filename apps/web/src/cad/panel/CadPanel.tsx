@@ -748,6 +748,14 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           }
         />
       ) : null;
+    // A saved size can reach the panel before its worker starts. A stopped
+    // rebuild waiting for the original file has not assessed the bodies yet.
+    const sizePending =
+      hasChanges &&
+      !!rebuild &&
+      !failed &&
+      !copy.workingFilesProblem &&
+      (rebuild.result?.draftRevision !== copy.draftRevision || !!rebuild.result.referencePending);
     const model = (
       <cadPanelSlots.Model
         threadRef={threadRef}
@@ -822,7 +830,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               (!repeat &&
                 rebuild?.rebuilding != null &&
                 rebuild.rebuilding >= copy.draftRevision) ||
-              (batch !== null && isSendProgress(batch))
+              (batch !== null && isSendProgress(batch)) ||
+              // Keep the previous size quiet through the receipt and file swap.
+              (visibleShape?.source._tag === "local" &&
+                !visibleShape.source.preview &&
+                !!(visibleShape.sizes || sizesOf(draft)) &&
+                (syncing ||
+                  !!batch?.finishing ||
+                  sizePending ||
+                  phase === "loading" ||
+                  phase === "switching"))
             }
             previewing={
               rebuild?.preview?._tag === "building" &&
@@ -1329,6 +1346,17 @@ function OpenedPartStudio(props: {
   const from = copy?.onshape?.source;
   // Identify the visible file even while the viewer is fetching a replacement.
   const mergedAt = latest && exactMerge(latest);
+  // Rebasing can advance the revision without changing any size on screen.
+  const sameSizes =
+    labelled?.source._tag === "local" &&
+    labelled.sizes &&
+    labelled.part &&
+    latest &&
+    isFromSameBase(latest, labelled.part) &&
+    mergedAt === from?.microversionId &&
+    copy &&
+    draft &&
+    showsRebasedSizes(labelled.sizes, labelled.source.draftRevision, latest.plan, copy, draft);
   const showsMerge =
     mergedAt &&
     latest &&
@@ -1630,13 +1658,14 @@ function OpenedPartStudio(props: {
             shown={labelled.source}
             merged={showsMerge !== null}
             isBehind={
-              showsMerge !== null &&
-              copy.operationCount > 0 &&
-              copy.draftRevision > showsMerge.plan.draftRevision
+              labelled.source._tag === "local"
+                ? labelled.source.draftRevision !== copy.draftRevision && !sameSizes
+                : showsMerge !== null &&
+                  copy.operationCount > 0 &&
+                  copy.draftRevision > showsMerge.plan.draftRevision
             }
             isPreviewing={props.previewing}
             updating={props.updating}
-            copy={copy}
             result={labelled.localResult}
             milestone={labelled.milestone}
             isSaidBelow={

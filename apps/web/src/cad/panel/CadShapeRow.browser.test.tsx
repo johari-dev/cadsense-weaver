@@ -3297,21 +3297,22 @@ it.each(["48 mm", "36 mm"])("checks late size rows against %s after Send", async
   }
 });
 
+const partialSize = (revision: number) =>
+  withoutPreview(revision, {
+    partly: {
+      modelId: "partial-" + revision,
+      features: [],
+      made: [{ partId: "plate", name: "Plate" }],
+      doubtful: ["Belt", "Gear"].map((name) => ({ partId: name, name })),
+      leftOut: [],
+    },
+  });
+
 // The previous frame can still be visible before the copy status, during the next
 // rebuild and while the viewer reads its file. A real warning must return afterwards.
 it.each([false, true])("keeps the header quiet during a new size, sending %s", async (sending) => {
   const sent = sizeDraft(3, "60 mm");
-  const partial = (revision: number) =>
-    withoutPreview(revision, {
-      partly: {
-        modelId: "partial-" + revision,
-        features: [],
-        made: [{ partId: "plate", name: "Plate" }],
-        doubtful: ["Belt", "Gear"].map((name) => ({ partId: name, name })),
-        leftOut: [],
-      },
-    });
-  const previous = partial(3);
+  const previous = partialSize(3);
   const batch = batchOf(
     { _tag: "checking" },
     { plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges }, agreed: {} },
@@ -3334,7 +3335,7 @@ it.each([false, true])("keeps the header quiet during a new size, sending %s", a
     expect.soft(isSeen(label)).toBe(false);
   };
   quiet();
-  await act(() => app.cad.set(rebuilt(previous, 4)));
+  if (sending) await act(() => app.cad.set(rebuilt(previous, 4)));
   quiet();
   await act(() => app.cad.set({ draft: sizeDraft(4, "48 mm") }));
   quiet();
@@ -3342,9 +3343,9 @@ it.each([false, true])("keeps the header quiet during a new size, sending %s", a
   using _release = { [Symbol.dispose]: () => read.resolve() };
   app.waiting.of = ["local"];
   app.waiting.for = read.promise;
-  await act(() => app.cad.set(rebuilt(partial(4))));
+  await act(() => app.cad.set(rebuilt(partialSize(4))));
   await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 4 });
-  if (sending) quiet();
+  quiet();
   read.resolve();
   await expect.element(button("Measure"), SLOW).toBeEnabled();
   if (sending) {
@@ -3353,6 +3354,52 @@ it.each([false, true])("keeps the header quiet during a new size, sending %s", a
   }
   await expect.element(label).toHaveTextContent("Local only2 parts may be out of date");
   expect(isSeen(label)).toBe(true);
+});
+
+it("keeps the header quiet from the receipt through a new size and its rebase", async () => {
+  const sent = sizeDraft(3, "60 mm");
+  const fields = {
+    plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges },
+    agreed: {},
+  };
+  await using app = await openPanel(
+    { draft: sent, batch: batchOf({ _tag: "checking" }, fields), ...rebuilt(partialSize(3)) },
+    { on: threadWithHistory("header-size-receipt", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const quiet = (step: string) => {
+    expect.soft(label.element().textContent, step).toBe("Local only");
+  };
+  const receipt = batchOf({ _tag: "merged", ...merge }, { ...fields, finishing: "updating" });
+  await act(() => app.cad.set({ batch: receipt }));
+  quiet("refreshing after Send");
+  await act(() => app.cad.set({ draft: sizeDraft(4, "42 mm") }));
+  quiet("waiting for the new size rebuild");
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = read.promise;
+  await act(() => app.cad.set(rebuilt(partialSize(4))));
+  await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 4 });
+  quiet("loading the new size");
+  read.resolve();
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await act(() =>
+    app.cad.set({
+      batch: batchOf({ _tag: "merged", ...merge }, fields),
+      draft: { ...sizeDraft(5, "42 mm", MOVED), historySince: 5 },
+      shapeStoredAt: null,
+      ...rebuilt(null),
+    }),
+  );
+  quiet("same size on the new base before rebuilding");
+  await act(() => app.cad.set(rebuilt(withoutPreview(5, { referencePending: true }))));
+  quiet("same size while waiting for the new base file");
+  // The old file is still the only drawing. Its doubts remain, but it shows 42.
+  await act(() => app.cad.set(rebuilt(withoutPreview(5))));
+  expect.soft(label.element().textContent).toBe("Local only2 parts may be out of date");
+  await act(() => app.cad.set(rebuilt(partialSize(5))));
+  await expect.element(label, SLOW).toHaveTextContent("Local only2 parts may be out of date");
 });
 
 it.each([
