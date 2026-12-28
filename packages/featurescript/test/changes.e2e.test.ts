@@ -96,6 +96,36 @@ const compared = (then: readonly FeatureJson[], now: readonly FeatureJson[]) => 
 const nothing = { features: [], gone: [], made: [] };
 
 describe("what a change made different", () => {
+  // A new solid can have the same transient IDs as before. Measure its
+  // faces afresh, but don't ask the kernel again about the unchanged rod.
+  it("measures only new faces when comparing a warm edit", () => {
+    const studio = runtime.partStudio();
+    const run = (height: string) => {
+      const list = { features: [...sizes(height), ...rods] };
+      return { list, rebuild: studio.rebuild(list) };
+    };
+    const before = run("10 mm");
+    const prepared = structuredClone(prepareComparison(before));
+    const after = run("12 mm");
+    const oc = after.rebuild.oc!;
+    const surface = oc.BRepAdaptor_Surface;
+    let measured = 0;
+    oc.BRepAdaptor_Surface = new Proxy(surface, {
+      construct(target, args) {
+        measured++;
+        return Reflect.construct(target, args);
+      },
+    });
+    try {
+      const changes = changesSince(prepared, after)!;
+      expect(changes.features).toEqual(new Set(["V_a", "Rod_1"]));
+      expect(changes.made.size).toBe(1);
+      expect(measured).toBe(3);
+    } finally {
+      oc.BRepAdaptor_Surface = surface;
+    }
+  });
+
   it("keeps the two studios' different first picks apart across a restart", () => {
     const run = (id: string) => {
       const features = [...sizes("10 mm"), ...rods, custom("X", written("part", bodyOf(id)))];
