@@ -6118,6 +6118,17 @@ it("explains a missing draft shape while signed out until the restored assembly 
     rebuild: { rebuilding: draft.revision, result: null },
   });
   const missing = page.getByText(/Some changes may not be visible/);
+  // Even signed out, the local rebuild can still supply the drawing.
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  await expect.element(missing).not.toBeInTheDocument();
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        rebuilding: null,
+        result: rebuiltHere(draft.revision, "outline", { modelId: null }),
+      },
+    }),
+  );
   await expect.element(missing).toBeVisible();
   await expect.element(page.getByText(/Exact shape is coming/i)).not.toBeInTheDocument();
   await act(() => app.cad.set({ rebuild }));
