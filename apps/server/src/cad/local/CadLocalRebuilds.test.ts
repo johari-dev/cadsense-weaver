@@ -222,6 +222,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let pictures = 0;
   const unused = () => Effect.die("Only assembly reads and drawing are expected");
   let beforePicture: Effect.Effect<void> = Effect.void;
+  let beforeNeighbours: Effect.Effect<void> = Effect.void;
   const robotLayer = robot
     ? Layer.merge(
         Layer.succeed(CadAssemblies.CadAssemblies)({
@@ -257,7 +258,7 @@ const startWorld = Effect.fn("startWorld")(function* (
                     stoppedBy: null,
                   }
                 : null,
-            ).pipe(Stream.concat(Stream.never)),
+            ).pipe(Stream.tap(() => beforeNeighbours), Stream.concat(Stream.never)),
           read: () =>
             Effect.sync(() => {
               if (!original) throw new Error("Missing assembly");
@@ -301,11 +302,12 @@ const startWorld = Effect.fn("startWorld")(function* (
     yield* fs.makeDirectory(path.join(stateDir, "userdata"), { recursive: true });
     yield* fs.writeFileString(path.join(stateDir, "userdata", "cad"), "in the way");
   }
+  const options = {
+    ...LocalBuilder.DEFAULT_OPTIONS,
+    ...(puppet ? { worker, stepTimeout: "1 second" as const } : {}),
+  };
   const context = yield* Layer.build(
-    CadLocalRebuilds.layerWith({
-      ...LocalBuilder.DEFAULT_OPTIONS,
-      ...(puppet ? { worker, stepTimeout: "1 second" } : {}),
-    }).pipe(
+    CadLocalRebuilds.layerWith(options).pipe(
       Layer.provide(robotLayer),
       Layer.provide(
         Layer.succeed(CadMirror.CadMirror)({
@@ -467,6 +469,12 @@ const startWorld = Effect.fn("startWorld")(function* (
     pictures: () => pictures,
     beforePicture: (effect: Effect.Effect<void>) => {
       beforePicture = effect;
+    },
+    beforeNeighbours: (effect: Effect.Effect<void>) => {
+      beforeNeighbours = effect;
+    },
+    retireWorker: () => {
+      options.replaceAtBytes = 1;
     },
     worker,
     rebuilds,
@@ -2281,7 +2289,20 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
         yield* setValues(world, { thk: "20 mm" });
         const first = yield* draft;
         const watch = world.rebuilds.watch({ threadId: mine });
-        yield* watch.pipe(Stream.runDrain, Effect.forkScoped);
+        let released = false;
+        let fallback = false;
+        let replaced = false;
+        const tracer = Tracer.make({
+          span: (options) => {
+            if (released && options.name === "CadLocalRebuilds.buildInParts") {
+              fallback = true;
+              world.retireWorker();
+            }
+            if (released && options.name === "LocalBuilder.replace") replaced = true;
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        yield* watch.pipe(Stream.runDrain, Effect.withTracer(tracer), Effect.forkScoped);
         yield* world.until(mine, ({ result }) => result?.draftRevision === first.revision);
         world.onshapeHasNone();
         world.waitForReference(true);
@@ -2310,6 +2331,17 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
         }
         const drawing = yield* Deferred.make<void>();
         const finish = yield* Deferred.make<void>();
+        // A switch while checking a sibling must not let the rejected
+        // picture's fallback prepare another worker for the old robot.
+        if (mode === "shared")
+          world.beforeNeighbours(
+            Effect.gen(function* () {
+              yield* world.rebuilds.releaseAssembly;
+              yield* world.onshapeHas(other).pipe(Effect.orDie);
+              world.waitForReference(false);
+              released = true;
+            }),
+          );
         if (mode === "independent")
           world.beforePicture(
             Effect.andThen(Deferred.succeed(drawing, undefined), Deferred.await(finish)),
@@ -2340,6 +2372,11 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
         if (mode !== "independent") {
           assert.strictEqual(world.pictures(), 0);
           assert.isUndefined(observed.picture);
+          if (mode === "shared") {
+            assert.strictEqual((yield* world.rebuild()).draftRevision, revision);
+            assert.isTrue(fallback);
+            assert.isFalse(replaced);
+          }
           return;
         }
         assert.strictEqual(observed.picture?.modelId, "picture 1");
