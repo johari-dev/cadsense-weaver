@@ -1377,7 +1377,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const addComposerFilesToDraft = (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly beforeFileId?: string },
   ) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
       ...options,
@@ -2722,7 +2722,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const insertAttachmentReferences = (
     references: ReadonlyArray<ComposerContextReference>,
-    selection?: { start: number; end: number },
+    selection?: { start: number; end: number; keepsCaret?: boolean },
     pendingInsertion?: ComposerAttachmentInsertion,
     focus = true,
   ): boolean => {
@@ -2738,8 +2738,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (pendingInsertion?.insert(references)) return true;
         if (selection) {
           const edit = inlineContextReferenceReplacement(promptRef.current, selection, references);
+          const caret = selection.keepsCaret ? readLiveComposerSelection().start : undefined;
           return applyPromptReplacementStable(edit.start, edit.end, edit.text, {
             focusEditorAfterReplace: focus,
+            ...(caret === undefined
+              ? {}
+              : {
+                  expandedCursorAfterReplace:
+                    caret < edit.end ? caret : caret + edit.text.length - (edit.end - edit.start),
+                }),
           });
         }
         const text = references.map(formatInlineContextReference).join(" ");

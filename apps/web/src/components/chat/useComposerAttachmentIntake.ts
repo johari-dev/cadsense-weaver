@@ -22,6 +22,7 @@ import {
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
+  fileChipStart,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
@@ -69,6 +70,13 @@ import {
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 
+// Overlapping picks share positions until the last one finishes, including across remounts.
+// Keep them out of the saved draft and use ids so an upload updating a file preserves its place.
+const fileSelections = new Map<
+  string,
+  { pending: number; next: number; positions: Map<string, number> }
+>();
+
 export interface LocalFilePathFallbackEntry {
   readonly path: string;
   readonly fallbackError: string;
@@ -105,7 +113,7 @@ export function useComposerAttachmentIntake(input: {
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
   readonly addComposerFilesToDraft: (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly beforeFileId?: string },
   ) => {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
@@ -113,7 +121,7 @@ export function useComposerAttachmentIntake(input: {
   readonly removeComposerImageFromDraft: (imageId: string) => void;
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
-    selection?: { start: number; end: number },
+    selection?: { start: number; end: number; keepsCaret?: boolean },
     pendingInsertion?: ComposerAttachmentInsertion,
     focus?: boolean,
   ) => boolean;
@@ -165,9 +173,10 @@ export function useComposerAttachmentIntake(input: {
   } = input;
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
 
-  /** Resolves with whether inline references were inserted and how many attachments the draft took. */
-  const stageComposerAttachments = async (
+  const stageSelection = async (
     files: File[],
+    positions: Map<string, number>,
+    offset: number,
     options?: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
@@ -226,9 +235,11 @@ export function useComposerAttachmentIntake(input: {
         file.type === mimeType
           ? file
           : new File([file], file.name, { type: mimeType, lastModified: file.lastModified });
+      const id = randomUUID();
+      positions.set(id, offset + files.indexOf(file));
       return {
         type: "file",
-        id: randomUUID(),
+        id,
         name: attachmentFile.name.trim() ? attachmentFile.name : "file",
         mimeType,
         sizeBytes: attachmentFile.size,
@@ -333,22 +344,53 @@ export function useComposerAttachmentIntake(input: {
     const addFilesToDraft = (
       files: ComposerFileAttachment[],
       selection: { start: number; end: number } | undefined,
-      addOptions?: { readonly allowDuplicates?: boolean },
+      addOptions?: { readonly allowDuplicates?: boolean; readonly beforeFileId?: string },
+      draftLeft = false,
     ) => {
       const { addedIds, committedIds } = addComposerFilesToDraft(files, addOptions);
       const storedIds = new Set(addedIds);
+      // A re-pick replaced an older marker in place. It isn't a later insertion.
+      for (const id of committedIds) {
+        if (!storedIds.has(id)) positions.delete(id);
+      }
       const storedFiles = files.filter((file) => storedIds.has(file.id));
       stagedCount += committedIds.length;
-      if (storedFiles.length > 0) {
+      if (storedFiles.length > 0 && !draftLeft) {
+        const start = addOptions?.beforeFileId
+          ? fileChipStart(promptRef.current, addOptions.beforeFileId)
+          : undefined;
         insertedAny =
           insertAttachmentReferences(
             storedFiles.map(fileContextReference),
-            selection,
+            start === undefined ? selection : { start, end: start, keepsCaret: true },
             undefined,
             options?.focus,
           ) || insertedAny;
       }
       return storedFiles;
+    };
+    // Only delayed files can have been overtaken. Look up the next surviving file at commit time.
+    const addLateFile = (
+      file: ComposerFileAttachment,
+      options: {
+        allowDuplicates?: boolean;
+        draftLeft?: boolean;
+        selection?: { start: number; end: number } | undefined;
+      },
+    ) => {
+      const position = positions.get(file.id)!;
+      const before = getComposerDraft(attachmentDraftTarget)?.files.find(
+        ({ id }) => (positions.get(id) ?? -1) > position,
+      );
+      return addFilesToDraft(
+        [file],
+        options.selection,
+        {
+          ...(options.allowDuplicates ? { allowDuplicates: true } : {}),
+          ...(before ? { beforeFileId: before.id } : {}),
+        },
+        options.draftLeft,
+      );
     };
     if (acceptedFiles.length > 0) {
       const storedFiles = addFilesToDraft(acceptedFiles, options?.selection);
@@ -393,7 +435,7 @@ export function useComposerAttachmentIntake(input: {
           }
           if (drop) continue;
           // Another paste may have taken the last slot during the read.
-          if (addFilesToDraft([file], undefined, { allowDuplicates: true }).length === 0) {
+          if (addLateFile(file, { allowDuplicates: true }).length === 0) {
             setThreadError(threadId, attachmentLimitError);
             storedAll = false;
           }
@@ -435,16 +477,14 @@ export function useComposerAttachmentIntake(input: {
             uploads.push(fileAttachment(entry.file));
           }
         }
-        if (uploads.length > 0 && fallbackResult.draftLeft) {
-          // The draft store appends the chips to this draft's own prompt. The editor shows
-          // another draft, so nothing is inserted there.
-          stagedCount += addComposerFilesToDraft(uploads).committedIds.length;
-        } else if (uploads.length > 0) {
-          // The paste-time range is stale once the prompt changed during path conversion.
-          addFilesToDraft(
-            uploads,
-            insertedAny || promptRef.current !== promptBeforeInsert ? undefined : selection,
-          );
+        for (const file of uploads) {
+          // A changed prompt invalidates the paste-time range. After a switch only the store
+          // adds the chip to the original draft.
+          addLateFile(file, {
+            draftLeft: fallbackResult.draftLeft === true,
+            selection:
+              insertedAny || promptRef.current !== promptBeforeInsert ? undefined : selection,
+          });
         }
         if (failure !== undefined) {
           setThreadError(threadId, failure);
@@ -599,6 +639,25 @@ export function useComposerAttachmentIntake(input: {
       await draftStore.appendPersistedAttachments(movedThread, storedImages, serialized);
     }
     return { inserted: insertedAny, staged: stagedCount };
+  };
+
+  /** Resolves with whether inline references were inserted and how many attachments the draft took. */
+  const stageComposerAttachments = (
+    files: File[],
+    options?: Parameters<typeof stageSelection>[3],
+  ) => {
+    const order = fileSelections.get(attachmentTargetKey) ?? {
+      pending: 0,
+      next: 0,
+      positions: new Map<string, number>(),
+    };
+    const offset = order.next;
+    order.next += files.length;
+    order.pending++;
+    fileSelections.set(attachmentTargetKey, order);
+    return stageSelection(files, order.positions, offset, options).finally(() => {
+      if (--order.pending === 0) fileSelections.delete(attachmentTargetKey);
+    });
   };
 
   const addComposerAttachments = async (
