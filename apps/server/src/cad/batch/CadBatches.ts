@@ -481,6 +481,8 @@ const Single = Schema.Struct({
   asks: CadBatch.fields.asks,
   /** The version of main that Onshape said the merge made. Whatever others did since, it stays readable. */
   mergedAs: Schema.optionalKey(OnshapeMicroversionId),
+  /** Main held the whole draft at this merge. The merge reply alone does not establish that. */
+  cleanupAt: Schema.optionalKey(OnshapeMicroversionId),
 });
 // Only these fields belong to one Part Studio. Branch identity, history proof, tables,
 // placement, agreement and merge state have one owner for the entire document.
@@ -845,6 +847,7 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
     firstSeen: _seen,
     lostAt: _time,
     mergedAs: _merged,
+    cleanupAt: _cleanup,
     ...rest
   } = saved;
   return {
@@ -1596,6 +1599,7 @@ const make = Effect.gen(function* () {
       state.mergedInto !== null &&
       state.mergedInto === batch.checkedAgainst &&
       state.microversionId === mergedAs &&
+      saved.cleanupAt === mergedAs &&
       checked !== null &&
       isOfThisApp(saved) &&
       branchesOf(saved).some(({ isProven }) => isProven)
@@ -4107,15 +4111,18 @@ const make = Effect.gen(function* () {
       problems.push(...problemsIn(tab, result.problems));
       isBlocked ||= result.isBlocked;
     }
-    yield* job.setState(
-      problems.some(blocks)
-        ? { _tag: "merged-broken", ...merged, problems }
-        : { _tag: "merged", ...merged },
-    );
     // After an answered merge main has them, whether its list shows it or not. Otherwise someone may have
     // changed them back since.
     const hasReferences = !merged.unchecked || isShownIn(job.saved, main.features) === true;
     const mayRefresh = !isBlocked && hasReferences && isAllInMain(job.saved, main.features);
+    if (problems.some(blocks)) {
+      yield* job.setState({ _tag: "merged-broken", ...merged, problems });
+    } else {
+      yield* job.set({
+        ...withState(job.saved, { _tag: "merged", ...merged }),
+        ...(mayRefresh && !merged.unchecked && { cleanupAt: merged.microversionId }),
+      });
+    }
     // Else it can be looked at until `afterMerge` has brought main's.
     if (!mayRefresh) yield* dropShape(job);
     return mayRefresh;
@@ -4198,6 +4205,8 @@ const make = Effect.gen(function* () {
             const job = yield* jobOf({ threadId, batchId });
             // A live Send owns its own cleanup, even when sign-in changes mid-refresh.
             if (!restoredMerges.has(job.saved) || job.saved.accountId !== accountId) return;
+            // A restore since the merge can leave the branch as the only copy.
+            if ((yield* job.onshape.microversion(job.mainId)) !== job.saved.cleanupAt) return;
             yield* removeBranches(job, { onlyUnchanged: true });
           }),
         );
@@ -4494,7 +4503,10 @@ const make = Effect.gen(function* () {
       (yield* job.onshape.microversion(job.mainId).pipe(BatchOnshape.refusedMeansBlocked)) ===
         microversionId
     ) {
-      yield* job.setState({ _tag: "merged", ...result });
+      yield* job.set({
+        ...withState(job.saved, { _tag: "merged", ...result }),
+        cleanupAt: microversionId,
+      });
       return copy;
     }
     const main = yield* askAgain(

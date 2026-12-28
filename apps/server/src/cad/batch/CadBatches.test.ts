@@ -8376,6 +8376,11 @@ scenario("L4 main is restored right after its check, and the draft and its branc
     assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
     assert.deepEqual(world.draft(), draft);
     assert.strictEqual(onshape.branches().length, 1, "the only copy of the changes in Onshape");
+    world.onRestart(Stream.make(owner));
+    yield* world.restart;
+    yield* turnsForWeaver(world);
+    assert.lengthOf(onshape.branches(), 1);
+    assert.isFalse(onshape.calls.some(isDeleteBranch));
     yield* world.discard;
     assert.strictEqual(onshape.branches().length, 0);
   }),
@@ -10862,12 +10867,14 @@ scenario(
       assert.isDefined(onshape.workspace(other.id));
       assert.deepEqual(
         onshape.calls.slice(before).map(({ method }) => method),
-        ["GET", "DELETE"],
+        ["GET", "GET", "DELETE"],
       );
+      assert.include(onshape.calls[before]!.path, onshape.mainId);
+      assert.include(onshape.calls[before + 1]!.path, own.id);
       yield* world.restart;
       assert.isNull((yield* world.read)?.branchWorkspaceId);
       yield* turnsForWeaver(world);
-      assert.lengthOf(onshape.calls, before + 2);
+      assert.lengthOf(onshape.calls, before + 3);
     }),
 );
 
@@ -10888,10 +10895,63 @@ scenario("restart cleanup: a later edit on the merged branch stays for the user"
     yield* turnsForWeaver(world);
     assert.deepEqual(
       onshape.calls.slice(before).map(({ method }) => method),
-      ["GET"],
+      ["GET", "GET"],
     );
     assert.strictEqual((yield* world.read)?.branchWorkspaceId, own.id);
     assert.isDefined(onshape.workspace(own.id));
+  }),
+);
+
+scenario("restart cleanup: Main was restored while Weaver was closed", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const original = onshape.readMain();
+    const own = yield* quitDuringCleanup(world);
+    const before = onshape.calls.length;
+    world.onRestart(Stream.make(owner));
+    yield* world.rewriteSaved((text) => {
+      onshape.edit(onshape.mainId, "restores the old part", () => original);
+      return text;
+    });
+    yield* turnsForWeaver(world);
+    assert.lengthOf(onshape.calls, before + 1);
+    assert.include(onshape.calls[before]!.path, onshape.mainId);
+    assert.isDefined(onshape.workspace(own.id));
+  }),
+);
+
+scenario("restart cleanup: the checked merge did not show the whole draft in Main", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const features = onshape.readMain();
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* applyAndSettle(world);
+    onshape.interfere({
+      on: (call) => isListRead(call) && call.path.includes(onshape.mainId),
+      answer: () => ({
+        status: 200,
+        body: {
+          features,
+          featureStates: Object.fromEntries(
+            features.map(({ featureId }) => [featureId, { featureStatus: "OK" }]),
+          ),
+          rollbackIndex: features.length,
+          isComplete: true,
+          sourceMicroversion: onshape.main().microversion,
+        },
+      }),
+    });
+    yield* world.merge;
+    const { state } = yield* world.landed;
+    assert.isTrue(state._tag === "merged" && !state.unchecked);
+    yield* turnsForWeaver(world);
+    assert.lengthOf(onshape.branches(), 1);
+    const before = onshape.calls.length;
+    world.onRestart(Stream.make(owner));
+    yield* world.restart;
+    yield* turnsForWeaver(world);
+    assert.lengthOf(onshape.calls, before);
+    assert.lengthOf(onshape.branches(), 1);
   }),
 );
 
