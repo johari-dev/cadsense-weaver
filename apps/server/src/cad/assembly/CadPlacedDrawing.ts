@@ -508,23 +508,32 @@ const make = Effect.gen(function* () {
     return draft.revision === drawn.draftRevision && editedTab(draft) ? drawn : null;
   });
 
+  // Only a size rebuilt against the current base can use this assembly's
+  // placements. A retained studio picture across Send has its own base.
+  const pendingSize = ({ rebuilding, partPicture }: DraftStatus) =>
+    partPicture?.currentBase &&
+    partPicture.result.draftRevision === rebuilding &&
+    partPicture.result.partly?.level
+      ? partPicture
+      : undefined;
+
   /** This drawing never replaces the synced assembly. */
   const drawDraft = Effect.fn("CadPlacedDrawing.drawDraft")(
-    function* (
-      threadId: ThreadId,
-      baseModelId: string,
-      { result, preview, rebuilding, picture }: DraftStatus,
-    ) {
+    function* (threadId: ThreadId, baseModelId: string, status: DraftStatus) {
+      const { preview, rebuilding, picture } = status;
+      const early = pendingSize(status);
+      const result = early?.result ?? status.result;
       const draftRevision = rebuilding ?? result?.draftRevision;
       if (draftRevision === undefined) return null;
       const ready =
         preview?._tag === "ready" && preview.draftRevision === draftRevision ? preview : null;
-      if (!ready && rebuilding !== null) return null;
+      if (!ready && rebuilding !== null && !early) return null;
       const partly = result?.partly;
       const modelId = ready?.modelId ?? partly?.modelId ?? result?.modelId;
       const draft = yield* mirror.readDraft({ threadId });
       const tab = editedTab(draft);
-      if (!tab || draft.revision !== draftRevision) return null;
+      if (!tab || draft.revision !== draftRevision || (early && !sameJson(early.source, tab)))
+        return null;
       const input = { threadId, baseModelId, tab, draftRevision };
       // The panel can finish an exact drawing while a local lookup is rebuilding the same edit.
       const current = yield* assemblies.readDraftDrawing({
@@ -791,7 +800,7 @@ const make = Effect.gen(function* () {
           (last.drawing.baseModelId !== baseModelId ||
             last.drawing.draftRevision !== revision ||
             (!last.drawing.exact &&
-              last.result?.partly?.level &&
+              (pendingSize(last) || last.result?.partly?.level) &&
               local.result?.stop &&
               !local.result.partly?.level))
         )
@@ -800,7 +809,8 @@ const make = Effect.gen(function* () {
         // ask for a preview. Keep the exact picture and its Send identity together.
         if (!local.preview && last?.drawing.exact && last.preview?._tag === "ready")
           return Stream.make({ ...local, drawing: last.drawing, preview: last.preview });
-        if (!baseModelId || (!exact && (local.rebuilding !== null || !local.result))) {
+        const early = pendingSize(local);
+        if (!baseModelId || (!exact && !early && (local.rebuilding !== null || !local.result))) {
           last = undefined;
           return Stream.make(local);
         }
@@ -835,7 +845,7 @@ const make = Effect.gen(function* () {
           last = { ...state, drawing: answer };
           return last;
         };
-        const placingDraft = !last && !exact && !!local.result?.partly?.level;
+        const placingDraft = !last && !exact && !!(early || local.result?.partly?.level);
         const initial: DraftStatus = placingDraft ? { ...first, placingDraft: true } : first;
         return Stream.make(initial).pipe(
           Stream.concat(
@@ -845,7 +855,7 @@ const make = Effect.gen(function* () {
                   return Stream.make(unavailable(first));
                 if (answer && answer !== "unmatched") return Stream.make(show(local, answer));
                 // If placement failed, the old robot can show the marks while a preview is requested.
-                if (!answer || !previewFor || local.preview || revision === undefined)
+                if (early || !answer || !previewFor || local.preview || revision === undefined)
                   return placingDraft ? Stream.make(first) : Stream.empty;
                 return previewFor(threadId, revision).pipe(
                   Stream.flatMap((preview) => {
@@ -877,15 +887,17 @@ const make = Effect.gen(function* () {
         let checking: CadDraftDrawing | undefined;
         const updates = drawings.pipe(
           Stream.map((state): DraftStatus => {
-            const { drawing, preview, result, rebuilding } = state;
+            const { drawing, preview, rebuilding } = state;
             if (!drawing?.comparison) return state;
-            const original = last?.result?.partly;
+            const early = pendingSize(state);
+            const result = early?.result ?? state.result;
+            const original = last && (pendingSize(last)?.result ?? last.result)?.partly;
             if (
               matches(preview) &&
               (checking === drawing ||
                 (state.picture?.modelId === drawing.comparison.localModelId &&
                   state.picture.partly?.level) ||
-                (rebuilding === null &&
+                ((rebuilding === null || early) &&
                   result?.draftRevision === drawing.draftRevision &&
                   original &&
                   sameJson(result.partly, original)))
@@ -894,10 +906,11 @@ const make = Effect.gen(function* () {
             const { comparison: _, ...exact } = drawing;
             return { ...state, drawing: exact };
           }),
-          Stream.tap(({ drawing, result, preview, picture }) => {
+          Stream.tap((state) => {
+            const { drawing, result, preview, picture } = state;
             if (preview?._tag !== "ready" || preview.checking) return Effect.void;
             const comparison = drawing?.comparison;
-            const partly = picture?.partly ?? result?.partly;
+            const partly = picture?.partly ?? pendingSize(state)?.result.partly ?? result?.partly;
             if (!drawing || !comparison || checking === drawing || !partly) return Effect.void;
             checking = drawing;
             const { comparison: _, ...exact } = drawing;

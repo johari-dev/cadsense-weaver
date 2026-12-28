@@ -157,6 +157,9 @@ import { listParts } from "../readGeometry.ts";
 export type BranchPreview = CadDraftPreview & { readonly partIds?: readonly string[] };
 export type DraftStatus = CadLocalRebuild &
   Pick<CadLocalRebuilds.RebuildState, "picture"> & {
+    readonly partPicture?: NonNullable<CadLocalRebuild["partPicture"]> & {
+      readonly currentBase?: true;
+    };
     readonly preview?: BranchPreview;
   };
 
@@ -6298,7 +6301,11 @@ const make = Effect.gen(function* () {
               rebuilding,
               result,
               ...(partPicture && {
-                partPicture: { source: partPicture.source, result: partPicture.result },
+                partPicture: {
+                  source: partPicture.source,
+                  result: partPicture.result,
+                  ...(partPicture.currentBase && { currentBase: true as const }),
+                },
               }),
               ...(picture && {
                 picture,

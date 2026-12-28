@@ -600,7 +600,7 @@ const make = Effect.gen(function* () {
     );
 
   /** Runs at startup, every hour and after each change. */
-  const cleanUp = Effect.gen(function* () {
+  const startCleanup = Effect.gen(function* () {
     if (!(yield* fs.exists(modelsDir))) return;
     const now = yield* Clock.currentTimeMillis;
     const deletedThreads = new Set(
@@ -698,8 +698,8 @@ const make = Effect.gen(function* () {
     // Of its own, so that whoever began it can leave at once and it still ends with the permit. Node goes on
     // removing a file for someone who has left, and by then another one could have saved it again.
     Effect.forkIn(scope),
-    Effect.flatMap(Fiber.join),
   );
+  const cleanUp = startCleanup.pipe(Effect.flatMap(Fiber.join));
 
   type SaveInput = Parameters<CadModels["Service"]["save"]>[0];
 
@@ -1085,7 +1085,12 @@ const make = Effect.gen(function* () {
       });
       return true;
     }).pipe(files.withPermit);
-    if (!picture) yield* cleanUp;
+    // The local reference already protects this file. Reclaim old previews
+    // under the same permit without holding up a partial drawing.
+    if (!picture) {
+      if (source._tag === "local" && !keep) yield* startCleanup;
+      else yield* cleanUp;
+    }
     return isSaved;
   }, Effect.catch(localFailed));
 

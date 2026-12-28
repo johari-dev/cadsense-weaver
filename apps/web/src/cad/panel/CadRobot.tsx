@@ -529,7 +529,10 @@ export function CadRobot(props: {
       base: robot,
       draftRevision: copy.draftRevision,
       drawing: current,
-      needsLevel: !!current && !current.exact && !!result?.partly?.level,
+      needsLevel:
+        !!current &&
+        !current.exact &&
+        (result?.draftRevision !== current.draftRevision || !!result.partly?.level),
       batchId,
     });
   } else if (
