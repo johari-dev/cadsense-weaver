@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import type * as OnshapeBridge from "../OnshapeBridge.ts";
 import { decodeOwnTable } from "../mirror/PartStudioReads.ts";
 import type { RobotRead } from "../mates/robotRead.ts";
+import { TabDirectory } from "../variableUsers.ts";
 import { type Insert, rowsOf } from "./placing.ts";
 
 /** Onshape answered a call with a 4xx, so the call did nothing. */
@@ -333,6 +334,10 @@ export const make = (input: {
     listAt,
     featuresAt: (microversionId: OnshapeMicroversionId) =>
       listAt(microversionId).pipe(Effect.map(({ features }) => features)),
+
+    /** A pinned directory can name all the studios even when some lack individual versions. */
+    tabDirectoryAt: (microversionId: OnshapeMicroversionId) =>
+      readAt(TabDirectory, `/documents/d/${documentId}/m/${microversionId}/elements`),
 
     /** The document's tabs at one version. Each has a version of its own, which changes only with that tab. */
     tabsAt: (microversionId: OnshapeMicroversionId) =>

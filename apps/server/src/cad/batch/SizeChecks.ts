@@ -278,7 +278,7 @@ export const make = Effect.gen(function* () {
     });
     // Publish the selected tab before any dependent read can stall or fail.
     yield* inspect(source.elementId);
-    const tabs = yield* read(main.tabsAt(merged));
+    const tabs = yield* read(main.tabDirectoryAt(merged));
     for (const tab of tabs) {
       if (tab.elementType === "PARTSTUDIO" && tab.id !== source.elementId)
         yield* inspect(tab.id, tab.name);

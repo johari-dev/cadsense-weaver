@@ -118,6 +118,7 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  S15: "The pinned tab directory lacks per-tab versions, so the check never reaches dependent studios.",
   S14: "A fast receipt omits checked shared tabs, names unrelated ones, or adds late details to a newer Send.",
   S9: "The desktop serializes a preview feature read on the write queue, so a ready merge still waits.",
   S10: "An unavailable or unknown sibling hides a confirmed failure, or a transient lost read drops the check.",
@@ -19254,13 +19255,28 @@ for (const order of ["deleted", "repair first", "sibling last", "restart"] as co
   );
 for (const newer of [false, true])
   tableScenario(
-    `Size Send: S14 verified shared tabs belong to their Send, newer Send ${newer}`,
+    `Size Send: S14 S15 verified shared tabs belong to their Send, newer Send ${newer}`,
     (world) =>
       Effect.gen(function* () {
         const { onshape } = world;
         onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
         onshape.addStudio({ tab: "8".repeat(24), name: "Unrelated", uses: [] });
         onshape.addAssembly({ name: "Gearbox", copies: [] });
+        // The desktop fixture returns the document version in the path,
+        // but only the selected studio has its own per-tab version.
+        if (!newer)
+          for (let i = 0; i < 3; i++)
+            onshape.interfere({
+              on: isTabsRead,
+              answer: {
+                status: 200,
+                body: [
+                  { id: SIDE, name: "Side plate", elementType: "PARTSTUDIO" },
+                  { id: "8".repeat(24), name: "Unrelated", elementType: "PARTSTUDIO" },
+                  { id: "7".repeat(24), name: "Gearbox", elementType: "ASSEMBLY" },
+                ],
+              },
+            });
         world.sharedWith("Side plate");
         world.changeVariable();
         yield* world.built(true);
