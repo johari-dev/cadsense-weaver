@@ -11,6 +11,7 @@ import {
   from,
   line,
   made,
+  packed,
   picks,
   regionsOf,
   type Saved,
@@ -175,6 +176,7 @@ describe("parts named by their edges", () => {
     const original = studio.rebuild(list, { arcNames: "sync" });
     expect(original.complete).toBe(true);
     expect(solidVolumes(original)).toEqual(near(whole! - 8 * Math.PI));
+    expect(original.find(3, packed(short))).toHaveLength(1);
     expect(studio.rebuild(list).complete).toBe(false);
     expect(studio.rebuild(list, { arcNames: original.arcNames }).complete).toBe(true);
     const changed = sketch("Stairs", ...flower, circle("extra", [13, 13], 3));
@@ -186,8 +188,13 @@ describe("parts named by their edges", () => {
     // the four named curves. It is no longer the body recorded at sync.
     const apart = sketch("Stairs", flower[0]!, circle("east", [40, 0], 5), ...flower.slice(2));
     const split = { features: [apart, up, ...drill(short)] };
-    expect(studio.rebuild(split, { arcNames: original.arcNames }).complete).toBe(false);
-    expect(studio.rebuild(split).complete).toBe(true);
+    const skipped = studio.rebuild(split, { arcNames: original.arcNames, leaveOut: true });
+    expect(skipped.leftOut).toEqual(["Cut"]);
+    // Comparing the skipped cut must reject the same pick that stopped it.
+    expect(skipped.find(3, packed(short))).toBeNull();
+    const exact = studio.rebuild(split);
+    expect(exact.complete).toBe(true);
+    expect(exact.find(3, packed(short))).toHaveLength(1);
     const wrong = bodyOf("hub", "east", "west", "south");
     const atSync = (...features: FeatureJson[]) =>
       studio.rebuild({ features }, { arcNames: "sync" }).features.at(-1)?.fault?.message;
