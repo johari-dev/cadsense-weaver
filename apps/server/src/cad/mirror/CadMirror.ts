@@ -1254,10 +1254,10 @@ const make = Effect.gen(function* () {
         ? yield* checkTab(input.opened, current)
         : null;
     const unchanged = tab?.unchanged;
-    // A pick into an empty chat has no edits or history to reconcile. Main
-    // has already been checked, even when a named edit supplied the version.
+    // A link or assembly pick into an empty chat has no edits or history to
+    // reconcile. Main has already been checked for the signed-in account.
     const saved =
-      input.only?.picked && !input.opened
+      !input.opened && (!input.only || input.only.picked)
         ? yield* savedPick({ ...studio, microversionId: current }, input.accountId)
         : null;
     const { features, variableTables, variableStudios, tablesRead, manifest } =
@@ -1513,7 +1513,7 @@ const make = Effect.gen(function* () {
           ? { before: source }
           : null);
     const isShapeLater =
-      (input.only !== undefined || !!checked || !!unchanged) && features.length > 0;
+      (input.only !== undefined || !!saved || !!checked || !!unchanged) && features.length > 0;
     // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
     const { shape, partsWithoutShape } =
       keepsShape || features.length === 0 || isShapeLater
