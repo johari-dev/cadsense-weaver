@@ -19,7 +19,7 @@ function outside(one: Part, other: Part) {
     if (
       a &&
       b &&
-      faces.every((index) => other.faces[index]!.height === 0) &&
+      faces.every((index) => other.faces[index]!.height <= 1e-12) &&
       Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) < 0.9999
     )
       continue;
