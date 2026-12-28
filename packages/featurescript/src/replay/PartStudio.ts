@@ -356,9 +356,11 @@ export class PartStudio {
       const later = [...assignments, ...features.slice(same), ...saved.slice(same)].map(
         ({ featureId }) => `${functionName(featureId)}(`,
       );
+      // Most generated functions never call another feature. Check for
+      // the call syntax once before searching for each possible callee.
       const caller = keys
         .slice(0, same)
-        .findIndex((key) => later.some((name) => key.includes(name)));
+        .findIndex((key) => /run_\w*\(/.test(key) && later.some((name) => key.includes(name)));
       if (caller < 0) return same;
       same = caller;
     }

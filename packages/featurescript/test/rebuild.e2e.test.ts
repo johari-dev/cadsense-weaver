@@ -3,7 +3,7 @@ import { functionName, type FeatureJson, type FeatureListJson } from "../src/rep
 import type { PartStudio, Rebuild, RebuildOptions } from "../src/replay/PartStudio.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
 import type { ModelContext } from "../src/runtime/ModelContext.ts";
-import { untag, type FsBuiltin } from "../src/runtime/Value.ts";
+import { keyOf, untag, type FsBuiltin } from "../src/runtime/Value.ts";
 import type { Shape } from "../src/geometry/occt.ts";
 import { tessellate } from "../src/geometry/Tessellate.ts";
 import {
@@ -157,7 +157,7 @@ const outcomes = ({ features }: Pick<Rebuild, "features">) =>
     message,
     statusEnum,
     fault: fault?.message,
-    variables: [...variables.entries()].length,
+    variables: variables.entries().map(([name, value]) => [name, keyOf(value)]),
   }));
 
 let plainRuns = 0;
@@ -989,6 +989,8 @@ export const sum = function() { return (({ "x" : 1 } as Pair) + ({ "x" : 2 } as 
 // missing a read through a formula or a missing name, or keeping a pick after its
 // input shape changes can all make the drawing disagree with a fresh rebuild.
 // A changed sketch or a later pattern seed must also invalidate the old work.
+// A shifted pattern can lose its seed order or history. A fault or interruption
+// between kept features must never leave the previous suffix in the studio.
 describe("replaying after a variable table edit", () => {
   const run = (studio: PartStudio, features: readonly FeatureJson[]) => {
     const ran: string[] = [];
@@ -1003,8 +1005,79 @@ describe("replaying after a variable table edit", () => {
     expect(outcomes(result)).toEqual(outcomes(fresh));
     expect(result.leftOut).toEqual(fresh.leftOut);
     expect(tessellate(oc!, result.geometry!)).toEqual(tessellate(oc!, fresh.geometry!));
+    const history = (built: Rebuild) => {
+      const model = built.models.at(-1)!;
+      const { origins, lineage, continued } = built.geometry!;
+      return {
+        origins: [...origins],
+        lineage: [...lineage],
+        continued: [...continued],
+        moved: [...model.snapshot().moved],
+        order: features.map(({ featureId }) => model.startOrder([featureId])),
+        statuses: features.map(({ featureId }) => keyOf(model.status([featureId]))),
+      };
+    };
+    expect(history(result)).toEqual(history(fresh));
     return { ...result, ran };
   };
+
+  it("keeps both seeds and their full feature pattern across insertion and removal", () => {
+    const studio = runtime.partStudio();
+    const pattern = {
+      ...row,
+      parameters: [
+        ...row.parameters.map((one) =>
+          one.parameterId === "instanceFunction"
+            ? { ...one, featureIds: ["Hole_1", "Hole_2"] }
+            : one,
+        ),
+        flag("fullFeaturePattern", true),
+      ],
+    };
+    const shape = [thick, outline, plate, dot, hole, pattern];
+    const first = run(studio, shape);
+    expect(first.complete).toBe(true);
+    const added = run(studio, [variable("extra", "9 mm"), ...shape]);
+    expect(added.ran).toEqual(["V_extra", "V_thk"]);
+    const removed = run(studio, shape);
+    expect(removed.ran).toEqual(["V_thk"]);
+    expect(removed.features.at(-1)!.execution).toBe(first.features.at(-1)!.execution);
+  });
+
+  it("reruns a fault between two independent solids while keeping both solids", () => {
+    const studio = runtime.partStudio();
+    const custom = { ...boss, namespace: "d0123456789abcdef01234567::v1::m2" };
+    const pin = sketchOn("Pin_1", TOP, [circle("pin", [90, 10], 3)]);
+    const shape = [thick, outline, plate, custom, pin, extrude("Pin_2", "Pin_1", "NEW", "4 mm")];
+    const first = run(studio, shape);
+    expect(first.leftOut).toEqual(["Boss_2"]);
+    expect(solidVolumes(first)).toHaveLength(2);
+    for (const size of ["3 mm", "6 mm"]) {
+      const next = run(studio, [variable("extra", size), ...shape]);
+      expect(next.leftOut).toEqual(first.leftOut);
+      expect(next.ran).toEqual(["V_extra", "V_thk", "Boss_2"]);
+    }
+  });
+
+  it("discards the unfinished suffix when interrupted after keeping the sketch", () => {
+    const studio = runtime.partStudio();
+    const shape = [thick, outline, plate, round, boss];
+    run(studio, shape);
+    const ran: string[] = [];
+    expect(() =>
+      studio.rebuild(
+        { features: replaced(variable("thk", "12 mm"), shape) },
+        {
+          onFeature: (_, id) => {
+            ran.push(id);
+            if (id === "Plate_2") throw new Error("interrupted");
+          },
+        },
+      ),
+    ).toThrow("interrupted");
+    expect(ran).toEqual(["V_thk", "Plate_2"]);
+    expect(run(studio, shape).ran).toEqual(["V_thk", "Plate_2", "Boss_1", "Boss_2"]);
+  });
 
   it("keeps geometry only up to the first changed read, including indirect reads", () => {
     const studio = runtime.partStudio();
