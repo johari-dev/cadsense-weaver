@@ -6,6 +6,16 @@ import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 const Path = Schema.Array(TrimmedNonEmptyString);
 const Vector = Schema.Array(Schema.Finite).check(Schema.isMinLength(3), Schema.isMaxLength(3));
 
+/** A saved pick resolved by the local builder. The part id belongs to that build. */
+export const CadMateCenter = Schema.Struct({
+  query: TrimmedNonEmptyString,
+  partId: TrimmedNonEmptyString,
+  at: Vector,
+  z: Vector,
+  x: Vector,
+});
+export type CadMateCenter = typeof CadMateCenter.Type;
+
 /** Both together, because two copies of one group share the ids of what is in it. */
 const Named = Schema.Struct({
   /** The copy of the assembly that has it, empty for the open one. */
@@ -42,6 +52,10 @@ const MateEnd = Schema.Struct({
   path: Path,
   /** In the open assembly's space, in meters. What turns does so about `z`. Null when that is not known. */
   frame: Schema.NullOr(Schema.Struct({ at: Vector, x: Vector, z: Vector })),
+  /** Explicit CENTER on one entity with a constant offset along connector Z in meters. */
+  center: Schema.optionalKey(
+    Schema.Struct({ query: TrimmedNonEmptyString, offset: Schema.Finite }),
+  ),
 });
 
 export const CadMateFeature = Schema.Union([
