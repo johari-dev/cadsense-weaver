@@ -95,7 +95,7 @@ const bodiesOf = ({ geometry }: Rebuild): Part[] => {
       if (origin.kind === "IMPRINT")
         for (const source of origin.from) pieces.set(source, (pieces.get(source) ?? 0) + 1);
   }
-  const profileOf = (body: Entity) => {
+  const sweptProfile = (body: Entity) => {
     const [sweep, other] = origins.get(body.id) ?? [];
     if (
       other ||
@@ -124,6 +124,22 @@ const bodiesOf = ({ geometry }: Rebuild): Part[] => {
       curves.add(JSON.stringify([curve.sketchId, curve.entityId]));
     }
     if (curves.size === sweep.from.length) return JSON.stringify([...curves].sort());
+  };
+  // The instance name distinguishes repetitions, but several seeds can share
+  // one instance. Keep each seed's creator on the way back to its outline.
+  const profileOf = (body: Entity) => {
+    const seeds: Entity["createdBy"][] = [];
+    for (;;) {
+      const [origin, other] = origins.get(body.id) ?? [];
+      if (origin?.kind !== "COPY") break;
+      if (other || body.alsoCreatedBy?.length || origin.from.length !== 1) return;
+      const seed = entities.get(origin.from[0]!);
+      if (!seed || !isPart(seed) || seed.bodyType !== "SOLID") return;
+      seeds.push(seed.createdBy);
+      body = seed;
+    }
+    const profile = sweptProfile(body);
+    return profile && seeds.length ? JSON.stringify([seeds, profile]) : profile;
   };
   return [...entities.values()].filter(isPart).map((body) => {
     const { id, createdBy, alsoCreatedBy } = body;
