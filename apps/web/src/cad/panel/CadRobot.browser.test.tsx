@@ -5878,6 +5878,10 @@ it.each([
     });
     await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
     using _timers = fakeTimers();
+    // The worker reports the new bodies before the assembly has their placements.
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result } }));
+    expect(app.asked.focus).toBeNull();
+    expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
     await act(() =>
       app.cad.set({
         rebuild: {
@@ -5889,6 +5893,7 @@ it.each([
       }),
     );
     await expect.poll(() => app.asked.focus?.marked).toContain("arm p1");
+    expect(app.asked.focus?.marked).toContain("arm");
     if (level === "probable")
       await expect.element(page.getByText("Onshape is checking this preview.")).toBeVisible();
     else
