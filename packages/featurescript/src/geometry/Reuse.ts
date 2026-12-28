@@ -18,6 +18,7 @@ type Resolved =
   | { extrude: Vec3; start: number; end: number; transform: number[] | null }
   | { pattern: string[]; transforms: number[][]; copy: boolean }
   | { boolean: string; tools: number }
+  | { move: number[] }
   | { fillet: number };
 
 type Input = Entity | readonly Origin[] | readonly string[] | undefined;
