@@ -253,7 +253,7 @@ export function CadShapeRow(props: {
   const shownNews =
     !isDraftShown || isOnshapesTurn || (isOpen && !folded)
       ? null
-      : waitingForExact && !props.seen?.isCurrent
+      : waitingForExact && !props.seen?.isCurrent && !showsLocalDraft(props.seen, copy)
         ? { title: <CadPreviewNote />, isProblem: false, text: null }
         : news;
   // Warnings, forms and comparisons need their own space below the model.
@@ -590,6 +590,11 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
   );
 }
 
+const showsLocalDraft = (seen: Seen, copy: LocalCopy) =>
+  seen?.source._tag === "local" &&
+  !seen.source.preview &&
+  seen.source.draftRevision === copy.draftRevision;
+
 interface LocalNews {
   readonly title: ReactNode;
   readonly text: string | null;
@@ -608,6 +613,13 @@ function useLocalNews(
   const gt = useGT();
   const messages = useMessages();
   if (copy.operationCount === 0) return null;
+  // Keep the newest visible local drawing quiet while the exact one loads.
+  if (
+    preview &&
+    (preview._tag === "building" || preview.draftRevision < copy.draftRevision) &&
+    showsLocalDraft(seen, copy)
+  )
+    return null;
   if (preview?.draftRevision === copy.draftRevision) {
     if (preview._tag === "ready") return null;
     return {
