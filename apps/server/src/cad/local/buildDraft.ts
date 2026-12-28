@@ -339,7 +339,7 @@ export const makeBuilder = (
   const rebuiltPast = (
     draft: string,
     given: Pick<DraftToBuild, "features" | "variables" | "references" | "mayFail">,
-    arcNames: "sync" | Rebuild["arcNames"],
+    arcNames: "sync" | ReadonlyMap<string, string | null>,
     assembly = false,
   ): Rebuilt => {
     const { list, references, rows } = inputsOf(given);
@@ -393,7 +393,11 @@ export const makeBuilder = (
     const sameSelections =
       JSON.stringify(input.features) === JSON.stringify(original.features) &&
       JSON.stringify(input.references) === JSON.stringify(original.references);
-    const draft = rebuiltPast(input.draft, input, sameSelections ? arcNames : new Map());
+    const draft = rebuiltPast(
+      input.draft,
+      input,
+      sameSelections ? arcNames : new Map([...arcNames.keys()].map((name) => [name, null])),
+    );
     on.onDrawing();
     const changes =
       changesSince(comparison, draft) ??

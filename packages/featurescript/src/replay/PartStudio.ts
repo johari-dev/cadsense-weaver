@@ -17,8 +17,8 @@ import {
 
 export interface RebuildOptions {
   /** Only the original synced list can establish ambiguous arc names. For size edits,
-   * pass its recorded outlines. A changed feature list gets neither. */
-  readonly arcNames?: "sync" | ReadonlyMap<string, string>;
+   * pass its recorded outlines. Use null to disable both interpretations after a selection edit. */
+  readonly arcNames?: "sync" | ReadonlyMap<string, string | null>;
   /** What a sketch's references to other geometry mean, where the list only has transient ids. */
   readonly references?: SketchReferences;
   /** Features whose ERROR doesn't end the rebuild, by id: ones known to fail in Onshape too. */
@@ -94,7 +94,7 @@ interface Engine {
 
 /** A feature that ran: what decided how, how it went, and the context after it. */
 interface Kept {
-  readonly outlines: readonly { name: string; outline: string; accepted: boolean }[];
+  readonly outlines: readonly { name: string; outline: string | undefined; accepted: boolean }[];
   readonly featureId: string;
   readonly steps: readonly SavedGeometry[];
   readonly key: string;
@@ -180,7 +180,7 @@ export class PartStudio {
     );
     const fails = (run: FeatureRun, index: number) =>
       run.fault !== null || (run.status === "ERROR" && !allowed(features[index]!.featureId));
-    const accepts = (name: string, outline: string) =>
+    const accepts = (name: string, outline: string | undefined) =>
       options.arcNames === "sync" || options.arcNames?.get(name) === outline;
     const unchanged = this.kept.slice(0, this.unchanged(features, keys, accepts));
     // One that was left out the last time ends this one, if nothing is to be left out now.
@@ -239,7 +239,8 @@ export class PartStudio {
     const arcNames = new Map<string, string>();
     for (const one of kept)
       for (const { name, outline, accepted } of one.outlines)
-        if (accepted && !one.run.fault && one.run.status !== "ERROR") arcNames.set(name, outline);
+        if (accepted && outline !== undefined && !one.run.fault && one.run.status !== "ERROR")
+          arcNames.set(name, outline);
     return {
       arcNames,
       features: kept.map(({ run }, index) => {
@@ -294,7 +295,7 @@ export class PartStudio {
   private unchanged(
     features: readonly ReplayFeature[],
     keys: readonly string[],
-    accepts: (name: string, outline: string) => boolean,
+    accepts: (name: string, outline: string | undefined) => boolean,
   ): number {
     const differs = keys.findIndex((key, index) => {
       const previous = this.kept[index];

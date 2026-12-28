@@ -192,7 +192,7 @@ export class ModelContext {
   /** Only while a studio runs a feature. Forks for trial runs always build from scratch. */
   rebuilding: GeometryReuse | undefined;
   /** Only while replaying a feature or checking one of its saved picks. */
-  acceptsOutline: ((name: string, outline: string) => boolean) | undefined;
+  acceptsOutline: ((name: string, outline: string | undefined) => boolean) | undefined;
   /** Picks of the replayed feature now running that have found something (see `picked`). */
   private readonly found = new Set<string>();
   /**

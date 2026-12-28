@@ -25,7 +25,9 @@ export function evaluatePick(env: QueryEnv, query: FsMap): Entity[] {
   const ofPick = inState.get(operation) ?? new Map<string, Answer>();
   inState.set(operation, ofPick);
   // Where nothing can be asked of the model, what depends on that isn't checked.
-  const asks = [env.named, env.picked, env.oriented, env.frameOf, env.narrowed].map(Boolean).join();
+  const asks = [env.named, env.picked, env.oriented, env.frameOf, env.narrowed, env.acceptsOutline]
+    .map(Boolean)
+    .join();
   const key = `${asks}\n${contentOf(query)}`;
   const known = ofPick.get(key);
   if (known?.located.every(([id, found]) => env.locate(id).join("\n") === found))
@@ -376,7 +378,7 @@ function namedByArcs(
     wanted.has(first.id) &&
     ordered.slice(-3).every((curve) => ends.get(curve)!.length === 2 && wanted.has(curve.id));
   if (!matches) return false;
-  const name = JSON.stringify([operation.id, keyOf(query)]);
+  const name = operation.id.join(".");
   const signature = ordered.map((curve) => [
     curve.sketch!.sketchId,
     curve.sketch!.entityId,
@@ -573,15 +575,11 @@ function madeAs(env: QueryEnv, query: FsMap): string[] {
           made.kind === origin && made.operation.join(".") === operation ? made.from : [],
         );
     const exact = made.filter((id) => sameSet(rootsOf(env.state, from(id)), wanted));
-    if (
-      !exact.length &&
-      type === "BODY" &&
-      origin === "SWEPT" &&
-      wanted.size === 4 &&
-      made.length === 1 &&
-      namedByArcs(env, query, from(made[0]!), wanted)
-    )
-      return made;
+    if (type === "BODY" && origin === "SWEPT" && wanted.size === 4) {
+      // A split can leave an exact four-curve match for a previously shortened name.
+      if (exact.length) return env.acceptsOutline?.(operation, undefined) === false ? [] : exact;
+      return made.length === 1 && namedByArcs(env, query, from(made[0]!), wanted) ? made : [];
+    }
     // A face at an end is bounded as the body is. Others, and edges, aren't named by an outline.
     const isOutlined = type === "BODY" || (type === "FACE" && ["START", "END"].includes(origin));
     if (!isOutlined || wanted.size !== 6) return exact;
