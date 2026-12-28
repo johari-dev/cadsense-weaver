@@ -369,6 +369,52 @@ describe("independent solids after an edit", () => {
     ]),
   ];
 
+  // A shared cutter can leave a wall on both targets. Changing one target
+  // must keep the other cut, but the wall IDs and histories still depend on
+  // both results. A different cutter must invalidate both, even with the same ID.
+  it("reuses a shared cut only on targets with the same solid and tool", () => {
+    const studio = runtime.partStudio();
+    const build = (height: string, radius = 2) => {
+      const features = [
+        variable("height", height),
+        sketchOn("Pin_1", TOP, [circle("pin", [10, 10], 5)]),
+        extrude("Pin_2", "Pin_1", "NEW", "#height"),
+        ...studioParts(height, radius).slice(3, 7),
+        feature("Cut", "booleanBodies", [
+          choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+          written("tools", 'qCreatedBy(makeId("Tool_2"), EntityType.BODY)'),
+          written(
+            "targets",
+            'qCreatedBy(makeId("Pin_2"), EntityType.BODY)',
+            'qCreatedBy(makeId("Plate_2"), EntityType.BODY)',
+          ),
+          flag("keepTools", false),
+        ]),
+      ];
+      const result = rebuild(studio, features);
+      expect(result.complete).toBe(true);
+      const fresh = runtime.partStudio().rebuild({ features });
+      const state = result.geometry!;
+      expect([...state.origins]).toEqual([...fresh.geometry!.origins]);
+      expect([...state.lineage]).toEqual([...fresh.geometry!.lineage]);
+      expect([...state.continued]).toEqual([...fresh.geometry!.continued]);
+      expect(tessellate(oc!, state)).toEqual(tessellate(oc!, fresh.geometry!));
+      const solids = [...state.entities.values()].filter(
+        (e) => e.type === "BODY" && e.bodyType === "SOLID",
+      );
+      expect(solids).toHaveLength(2);
+      const body = (maker: string) => solids.find((e) => e.createdBy[0] === maker)!.shape;
+      return { pin: body("Pin_2"), plate: body("Plate_2") };
+    };
+    const first = build("5 mm");
+    const taller = build("8 mm");
+    expect(taller.pin.IsSame(first.pin)).toBe(false);
+    expect(taller.plate.IsSame(first.plate)).toBe(true);
+    const wider = build("8 mm", 3);
+    expect(wider.pin.IsSame(taller.pin)).toBe(false);
+    expect(wider.plate.IsSame(taller.plate)).toBe(false);
+  });
+
   // A Variable Studio can add rows ahead of a part. Its model file includes transient ids.
   it("keeps the same geometry ids when unused variables are inserted", () => {
     const studio = runtime.partStudio();
