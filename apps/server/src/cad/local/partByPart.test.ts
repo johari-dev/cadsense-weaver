@@ -172,6 +172,21 @@ it("warms the first partial edit before the shape arrives, even with a saved com
   }
 });
 
+it("yields a replacement to an edit after A and keeps exactly the finished prefix", () => {
+  const base = { ...given(here), onshape };
+  const saved = builder().prepare("test", base);
+  const ran: string[] = [];
+  const worker = makeBuilder(runtime, { onFeature: (id) => ran.push(id), onDrawing: () => {} });
+  worker.prime(base, saved.moves, () => !ran.includes("A"));
+  expect(ran).toEqual(["ASketch", "A"]);
+  ran.length = 0;
+  const edit = given(changed("B", "14 mm"));
+  const warm = worker.buildPartly(edit, base, saved);
+  expect(ran[0]).toBe("BSketch");
+  expect(warm?.made).toHaveLength(1);
+  expect(warm?.file).toEqual(builder().buildPartly(edit, base, saved)?.file);
+});
+
 // Preparing a different tab in the same thread must not evict the edited studio.
 it("keeps the open part's incremental state while preparing another assembly tab", () => {
   const ran: string[] = [];

@@ -120,7 +120,9 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
         if (error.code === "ESRCH") fs.writeFileSync(file + ".gone", "");
       }
       fs.writeFileSync(file + ".priming", String(process.pid));
-      while (!fs.existsSync(file + ".go")) await new Promise(resolve => setTimeout(resolve, 5));
+      // No time left for optional features. Only foreground demand can release this gate.
+      while (!prepareOnly.whileExists || fs.existsSync(prepareOnly.whileExists))
+        await new Promise(resolve => setTimeout(resolve, 5));
       send({ type: "built", id, features: [], stop: null, modelId: null, memoryBytes: 1 });
       continue;
     }
@@ -745,8 +747,8 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
   ),
 );
 
-// Hold the retiring process just before its answer. The next edit must join a
-// replacement already preparing, even though its strict build runs first.
+// The same edit must finish with and without preparation. Hold remaining
+// preparation indefinitely and require the same process for both steps.
 it.live.each(["stay", "close", "switch"])(
   "an edited preview at the worker memory limit, then %s",
   (leave) =>
@@ -760,18 +762,9 @@ it.live.each(["stay", "close", "switch"])(
         const old = yield* world.watchForFile(".old");
         const first = leave === "switch" ? yield* world.watchForFile(".strict") : old;
         if (leave === "switch") yield* fs.writeFileString(file + ".pause", "");
-        let editing = false;
-        const queued = yield* Deferred.make<void>();
-        const tracer = Tracer.make({
-          span: (options) => {
-            if (editing && options.name === "LocalBuilder.build")
-              Deferred.doneUnsafe(queued, Effect.void);
-            return new Tracer.NativeSpan(options);
-          },
-        });
         const view = yield* world.rebuilds
           .watch({ threadId: mine })
-          .pipe(Stream.runDrain, Effect.withTracer(tracer), Effect.forkScoped);
+          .pipe(Stream.runDrain, Effect.forkScoped);
         // Switch during the strict check. Joining that revision must not
         // give the old drawing permission to prepare for the next robot.
         yield* first;
@@ -791,12 +784,8 @@ it.live.each(["stay", "close", "switch"])(
           yield* priming.pipe(Effect.timeout("3 seconds"));
           assert.isTrue(yield* fs.exists(file + ".gone"));
         }
-        editing = true;
         yield* world.edit(mine, [thickness("25 mm")]);
-        const next = yield* Effect.forkScoped(world.rebuild().pipe(Effect.withTracer(tracer)));
-        yield* Deferred.await(queued);
-        yield* fs.writeFileString(file + ".go", "");
-        assert.strictEqual((yield* Fiber.join(next)).draftRevision, 3);
+        assert.strictEqual((yield* world.rebuild()).draftRevision, 3);
         if (leave === "stay") {
           const pid = yield* fs.readFileString(file + ".priming");
           assert.strictEqual(yield* fs.readFileString(file + ".next"), `${pid} ${pid} `);

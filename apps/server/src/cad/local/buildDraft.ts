@@ -384,6 +384,7 @@ export const makeBuilder = (
     const names = new Map<string, string>(features.map((one) => [one.featureId, shownName(one)]));
     return (featureId: string) => names.get(featureId) ?? "Part";
   };
+  const yieldToEdit = Symbol();
   /** Goes on past what can't be built, and says so of nothing. */
   const rebuiltPast = (
     draft: string | null,
@@ -392,6 +393,7 @@ export const makeBuilder = (
     arcNames: "sync" | ReadonlyMap<string, string | null>,
     assembly = false,
     moves?: JudgedOriginal["moves"],
+    keepGoing?: () => boolean,
   ): Rebuilt => {
     const list = moves?.size
       ? { features: before.features.map((f) => moves.get(f.featureId) ?? f) }
@@ -411,6 +413,7 @@ export const makeBuilder = (
       mayFail: new Set<string>(mayFail),
       leaveOut: true,
       onFeature: (index, featureId) => {
+        if (keepGoing && !keepGoing()) throw yieldToEdit;
         if (index >= rows.length) on.onFeature(featureId as OnshapeFeatureId);
       },
     });
@@ -428,9 +431,14 @@ export const makeBuilder = (
     return { list, references, rebuild };
   };
 
-  const prime = (inputs: Inputs, moves?: JudgedOriginal["moves"]) => {
-    if (inParts) return;
-    rebuiltPast(null, inputs, inputsOf(inputs), "sync", true, moves);
+  const prime = (inputs: Inputs, moves?: JudgedOriginal["moves"], keepGoing?: () => boolean) => {
+    if (inParts || (keepGoing && !keepGoing())) return;
+    try {
+      rebuiltPast(null, inputs, inputsOf(inputs), "sync", true, moves, keepGoing);
+    } catch (error) {
+      // PartStudio keeps the completed prefix if onFeature stops the rebuild.
+      if (error !== yieldToEdit) throw error;
+    }
   };
 
   const prepare = (draft: string, original: Original, assembly = false): JudgedOriginal => {
