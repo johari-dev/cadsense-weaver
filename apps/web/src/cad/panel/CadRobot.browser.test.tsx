@@ -7098,6 +7098,8 @@ it.each([
   "intervening merge",
   "different size",
   "discard",
+  "undo",
+  "not drawn",
   "withdrawn",
   "other assembly version",
 ])("typing through the receipt: %s", async (order) => {
@@ -7125,6 +7127,8 @@ it.each([
   await expect.poll(() => app.asked.models.at(-1)).toBe("local 36");
   await act(() => app.cad.set({ batch: { ...sent, state: { _tag: "merging" } } }));
   const next = { ...start, revision: 303, variableChanges: size("48 in") };
+  if (order === "not drawn")
+    await act(() => useLate.setState({ late: "local 48", previous: "local 36" }));
   await act(() => app.cad.set({ draft: next, rebuild: picture(303, 48) }));
   await expect.poll(() => app.asked.models.at(-1)).toBe("local 48");
   const later =
@@ -7176,6 +7180,22 @@ it.each([
     }),
   };
   await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  if (order === "undo") {
+    expect(app.asked.models.slice(since)).toEqual([]);
+    await act(() =>
+      app.cad.set({
+        draft: {
+          ...later,
+          revision: 306,
+          manifest: { ...draft.manifest, source },
+          variableChanges: [],
+        },
+        rebuild: { rebuilding: 306, result: null },
+      }),
+    );
+    expect(app.asked.models.slice(since)).toEqual(["local 36"]);
+    return;
+  }
   if (order === "withdrawn")
     await act(() =>
       app.cad.set({
@@ -7209,6 +7229,7 @@ it.each([
   );
   expect(app.asked.models.slice(since)).toEqual([]);
   await expect.element(button("Measure")).toBeDisabled();
+  await expect.element(button("Section")).toBeDisabled();
   const fresh = picture(305, later === next ? 48 : 50);
   await act(() =>
     app.cad.set({

@@ -337,6 +337,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           threadRef={threadRef}
           visible={visible}
           status={robot}
+          draft={draft}
           batch={batch}
           rebuild={rebuildQuery.data}
           copy={copy}

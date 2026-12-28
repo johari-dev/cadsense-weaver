@@ -6,6 +6,7 @@ import type {
   CadBoughtPart,
   CadLocalCopyStatus,
   CadLocalRebuild,
+  CadDraft,
   CadDraftPreview,
   CadPartStudioRef,
   ScopedThreadRef,
@@ -111,6 +112,7 @@ type RobotPicture = {
   ref: CadAssemblyStatus["ref"];
   part: CadPartStudioRef;
   base: NonNullable<CadAssemblyStatus["robot"]>;
+  sizes?: CadDraft["variableChanges"];
   retired?: boolean;
   confirmed?: boolean;
   needsLevel: boolean;
@@ -118,6 +120,81 @@ type RobotPicture = {
   batchId: CadBatch["batchId"] | null;
   drawing: NonNullable<CadLocalRebuild["drawing"]> | null;
 };
+
+function sizesOf(draft: CadDraft | null) {
+  return draft?.variableChanges.length &&
+    !draft.operations.length &&
+    !draft.partLooks?.length &&
+    !draft.otherParts?.length &&
+    !draft.workingFilesProblem
+    ? draft.variableChanges
+    : undefined;
+}
+
+/** Keep only the frame already on screen. The sent file remains the fallback
+ * if this viewer closes or the next draft no longer describes these sizes. */
+function stillShowsSizes(
+  last: RobotPicture,
+  batch: CadBatch,
+  copy: NonNullable<CadLocalCopyStatus["copy"]>,
+  draft: CadDraft | null,
+  status: CadAssemblyStatus,
+) {
+  const { plan, state } = batch;
+  const part = copy.onshape?.source;
+  const { ref, robot } = status;
+  if (
+    !last.sizes ||
+    !last.drawing ||
+    last.retired ||
+    !part ||
+    !robot ||
+    !draft ||
+    last.base.placed.length ||
+    robot.placed.length ||
+    copy.workingFilesProblem ||
+    !isSamePart(last.ref, ref) ||
+    !isSamePart(last.part, part) ||
+    !isFromSameBase(batch, last.part) ||
+    last.ref.microversionId !== batch.checkedAgainst ||
+    last.draftRevision <= plan.draftRevision ||
+    plan.operations.length ||
+    plan.partLooks?.length ||
+    plan.otherParts?.length ||
+    plan.placed ||
+    !plan.variableChanges?.length
+  )
+    return false;
+
+  const merged = exactMerge(batch);
+  // The unconfirmed robot can be published before the receipt. Until then
+  // neither the part nor the assembly may have moved to a new version.
+  if (
+    !merged &&
+    state._tag !== "merging" &&
+    !(state._tag === "merged-unverified" && !state.unchecked)
+  )
+    return false;
+  if (ref.microversionId !== last.ref.microversionId && ref.microversionId !== merged) return false;
+  if (part.microversionId === last.part.microversionId)
+    return copy.draftRevision === last.draftRevision;
+  if (part.microversionId !== merged || copy.draftRevision <= last.draftRevision) return false;
+  // The copy status triggers the read of the rebased draft. Leave its
+  // existing frame alone during that read, then check every changed row.
+  if (draft.revision === last.draftRevision) return true;
+  const sizes = sizesOf(draft);
+  return (
+    draft.revision === copy.draftRevision &&
+    draft.manifest?.source.microversionId === merged &&
+    sizes?.length === last.sizes.length &&
+    sizes.every(({ elementId, name, expression }, i) => {
+      const before = last.sizes![i]!;
+      return (
+        before.elementId === elementId && before.name === name && before.expression === expression
+      );
+    })
+  );
+}
 
 /** The assembly can report loading before the batch reports the merge. A
  * drawing of the sent part or the marked base is provisional until the
@@ -197,6 +274,7 @@ export function CadRobot(props: {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
   readonly status: CadAssemblyStatus;
+  readonly draft: CadDraft | null;
   readonly rebuild: CadLocalRebuild | null;
   readonly batch: CadBatch | null;
   /** The part that is open beside it, null when there is none. */
@@ -266,16 +344,24 @@ export function CadRobot(props: {
     previous.ref.microversionId === ref.microversionId &&
     isSamePart(previous.part, part) &&
     previous.part.microversionId === part.microversionId;
-  const keeping =
+  const carryingSize =
+    !current &&
+    changed &&
     previous &&
     batch &&
-    part &&
-    (!current ||
-      (current.draftRevision === previous.draftRevision &&
-        ((previous.drawing?.exact &&
-          (!current.exact || current.modelId === previous.drawing.modelId)) ||
-          (!current.exact && previous.drawing?.modelId === current.modelId)))) &&
-    waitingForMain(previous, batch, part, status)
+    !(result?.draftRevision === copy.draftRevision && result.stop && !result.partly?.level) &&
+    stillShowsSizes(previous, batch, copy, props.draft, status);
+  const keeping = carryingSize
+    ? previous
+    : previous &&
+        batch &&
+        part &&
+        (!current ||
+          (current.draftRevision === previous.draftRevision &&
+            ((previous.drawing?.exact &&
+              (!current.exact || current.modelId === previous.drawing.modelId)) ||
+              (!current.exact && previous.drawing?.modelId === current.modelId)))) &&
+        waitingForMain(previous, batch, part, status)
       ? previous
       : null;
   const older =
@@ -387,6 +473,8 @@ export function CadRobot(props: {
         : null;
   const pendingShape = (phase: CadModelPhase) => {
     if (phase !== "live" || !pending || pending.preview?._tag === "failed") return pending;
+    if (carryingSize && pending.preview?._tag !== "unavailable")
+      return { ...pending, note: "checking" as const };
     if (comparison?.same === false) return { ...pending, note: "corrected" as const };
     if (comparison?.same === null && revised?.level === "probable")
       return { ...pending, note: "checking" as const };
@@ -423,6 +511,17 @@ export function CadRobot(props: {
             selectWhileLoading={selectWhileLoading}
             framingRobot={retained ?? robot}
             confirming={!!keeping}
+            liveSizes={
+              current &&
+              !current.exact &&
+              props.draft?.revision === current.draftRevision &&
+              !previous?.sizes
+                ? sizesOf(props.draft)
+                : undefined
+            }
+            onSizesShown={(sizes) => {
+              if (previous && current === previous.drawing) setPrevious({ ...previous, sizes });
+            }}
             onRetired={() => {
               if (keeping && heldId) setPrevious({ ...keeping, retired: true });
             }}
@@ -561,6 +660,8 @@ function OpenedRobot(props: {
   readonly selectWhileLoading: ((ids: readonly string[]) => void) | undefined;
   readonly framingRobot: CadAssemblyStatus["robot"];
   readonly confirming: boolean;
+  readonly liveSizes: CadDraft["variableChanges"] | undefined;
+  readonly onSizesShown: (sizes: CadDraft["variableChanges"]) => void;
   readonly onRetired: () => void;
   readonly threadRef: ScopedThreadRef;
   readonly status: CadAssemblyStatus;
@@ -603,6 +704,12 @@ function OpenedRobot(props: {
   const [clicked, setClicked] = useState<ClickedPart | null>(null);
   const [clicks, setClicks] = useState(0);
   const isMerging = useIsMerging(props.threadRef);
+  const sizesShown = useEffectEvent(props.onSizesShown);
+  const { liveSizes } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the viewer knows when the draft file actually reached the screen
+  useLayoutEffect(() => {
+    if (phase === "live" && liveSizes) sizesShown(liveSizes);
+  }, [phase, liveSizes]);
   const retire = useEffectEvent(props.onRetired);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a recovering viewer can find the draft file already retired by the server
   useEffect(() => {
