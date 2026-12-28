@@ -39,7 +39,16 @@ export function comparePreview(
   local: Uint8Array,
   onshape: Uint8Array,
   made: CompareRequest["comparePreview"]["made"],
+  bodyPreview = false,
 ): Comparison {
+  if (bodyPreview) {
+    // Copied parts have no synced id. Pair the two complete sets in world
+    // space, both at Onshape mesh tolerance. This cannot certify a rebuild.
+    const difference = compareParts(measureModel(local, false), measureModel(onshape, false));
+    return difference
+      ? { result: "differs", how: difference.first.text, places: null }
+      : { result: "same" };
+  }
   const here = readShapeFile(local);
   const there = readShapeFile(onshape);
   const ids = new Set(here.header.parts.map((part) => part.partId));

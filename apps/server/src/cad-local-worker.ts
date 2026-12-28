@@ -98,7 +98,7 @@ const compareSaved = (request: CompareRequest["comparePreview"]): Comparison => 
   const exact = savedModel(request.onshape);
   if (local && exact) {
     try {
-      return comparePreview(local, exact, request.made);
+      return comparePreview(local, exact, request.made, request.bodyPreview);
     } catch {
       // An unreadable mesh cannot establish agreement or a mismatch.
     }

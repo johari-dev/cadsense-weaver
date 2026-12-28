@@ -364,6 +364,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     withdrawn: new Set<NonNullable<CadLocalResult["partly"]>>(),
     missingBase: false,
     bodyReads: 0,
+    pictures: [] as Array<
+      Parameters<CadLocalRebuilds.CadLocalRebuilds["Service"]["comparePreview"]>[0]
+    >,
     /** While the shapes are compared, which is late in the check. */
     meanwhile: Effect.void as Effect.Effect<void>,
     check: { _tag: "same" } as CadShapeCheck,
@@ -957,7 +960,10 @@ const startWorld = Effect.fn("startWorld")(function* (
         releaseAssembly: Effect.void,
         preparePart: () => Effect.die("unused"),
         isBlocked: (partly) => comparing.withdrawn.has(partly),
-        comparePreview: () => Effect.succeed(null),
+        comparePreview: (input) => {
+          comparing.pictures.push(input);
+          return Effect.succeed(null);
+        },
         compareSent: (input) =>
           Effect.gen(function* () {
             comparing.asked.push(input);
@@ -5653,6 +5659,35 @@ scenario("Preview: a complete rebuild and an unchanged draft make no calls", (wo
     assert.isUndefined(complete[0]?.preview);
     assert.deepEqual(world.onshape.calls, []);
   }),
+);
+
+scenario(
+  "Preview: compare a synced-body drawing when the exact shape arrives, without a size verdict",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built(false, {
+        bodyPreview: true,
+        modelId: "interim",
+        made: [],
+        doubtful: [],
+        features: [],
+        leftOut: [],
+      });
+      const preview = yield* previewed(world);
+      if (preview._tag !== "ready") return assert.fail(preview._tag);
+      assert.deepEqual(world.comparing.pictures, [
+        {
+          threadId,
+          draftRevision: preview.draftRevision,
+          localModelId: "interim",
+          onshapeModelId: preview.modelId,
+          made: [],
+        },
+      ]);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.isFalse(world.onshape.calls.some(isMerge));
+    }),
 );
 
 scenario("Preview: a probable drawing still needs an Onshape check", (world) =>

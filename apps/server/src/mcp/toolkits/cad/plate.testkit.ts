@@ -177,7 +177,10 @@ export const blocks = (
   ]),
 ];
 /** One that this computer does not build. */
-export const unbuilt = (id: string) => feature(id, "notBuiltHere", "Special", []);
+export const unbuilt = (id: string) => ({
+  ...feature(id, "notBuiltHere", "Special", []),
+  namespace: "custom",
+});
 
 export const plate = [
   plateSketch,

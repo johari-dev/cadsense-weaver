@@ -6043,6 +6043,8 @@ const make = Effect.gen(function* () {
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        let comparing: string | undefined;
         const kept = yield* reopenPreview(threadId).pipe(Effect.orElseSucceed(() => null));
         const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
         const watching = panels.get(threadId) ?? new Set<Panel>();
@@ -6172,6 +6174,28 @@ const make = Effect.gen(function* () {
             if (shown._tag === "unavailable" && rebuilding === null && result && coversEdit(result))
               return local;
             return { ...local, preview: shown };
+          }),
+          Stream.tap(({ result, preview }) => {
+            const partly = result?.partly;
+            if (
+              !partly?.bodyPreview ||
+              preview?._tag !== "ready" ||
+              preview.checking ||
+              result?.draftRevision !== preview.draftRevision
+            )
+              return Effect.void;
+            const key = [preview.draftRevision, partly.modelId, preview.modelId].join("/");
+            if (comparing === key) return Effect.void;
+            comparing = key;
+            return rebuilds
+              .comparePreview({
+                threadId,
+                draftRevision: preview.draftRevision,
+                localModelId: partly.modelId,
+                onshapeModelId: preview.modelId,
+                made: partly.made,
+              })
+              .pipe(Effect.forkIn(scope));
           }),
         );
       }),

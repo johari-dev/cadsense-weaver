@@ -49,6 +49,7 @@ export interface CompareRequest {
     readonly local: SavedModel;
     readonly onshape: SavedModel;
     readonly made: NonNullable<CadLocalResult["partly"]>["made"];
+    readonly bodyPreview?: true;
   };
 }
 
