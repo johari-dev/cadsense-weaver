@@ -38,6 +38,7 @@ import {
   OnshapeFeatureStatus,
   OnshapeMicroversionId,
   OnshapeUnavailableError,
+  OnshapeVariableTable,
   OnshapeUserId,
   OnshapeWorkspaceId,
   ThreadId,
@@ -48,6 +49,7 @@ import {
   OnshapeApiVersion,
   type CadDraft,
 } from "@t3tools/contracts";
+import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { isNamedAfterVariable, shownName, templateOf } from "@t3tools/shared/cadNames";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -141,7 +143,13 @@ import {
   showsReferences,
   toSend,
 } from "./featureDiff.ts";
-import { afterSend, matchesSend, type Sent, sentForTab } from "../mirror/afterSend.ts";
+import {
+  afterSend,
+  type CheckedMerge,
+  matchesSend,
+  type Sent,
+  sentForTab,
+} from "../mirror/afterSend.ts";
 import { whyAsk } from "./whyAsk.ts";
 import { listParts } from "../readGeometry.ts";
 
@@ -259,6 +267,7 @@ const Single = Schema.Struct({
           features: Features,
           statuses: Schema.Record(OnshapeFeatureId, OnshapeFeatureStatus),
           isRolledToEnd: Schema.Boolean,
+          details: Schema.optionalKey(BatchOnshape.ListDetails),
         }),
       ),
     }),
@@ -283,6 +292,8 @@ const Single = Schema.Struct({
   workingFeatures: Features,
   /** As in `CadManifest`. */
   isRolledToEnd: Schema.optionalKey(Schema.Literal(true)),
+  /** A local or indirect table has evaluated rows the edited studio cannot supply. */
+  needsVariables: Schema.optionalKey(Schema.Boolean),
   /** The branch before the first step, which is main as it was at `checkedAgainst`. */
   start: Schema.NullOr(Features),
   /** The Variable Studios the draft has new values for. Absent when there are none. */
@@ -401,6 +412,9 @@ const Single = Schema.Struct({
     Schema.Struct({
       microversionId: OnshapeMicroversionId,
       features: Features,
+      details: Schema.optionalKey(BatchOnshape.ListDetails),
+      variableStudios: Schema.optionalKey(Schema.Array(CadVariableStudio)),
+      variableTables: Schema.optionalKey(Schema.Array(OnshapeVariableTable)),
       problems: Schema.Array(CadFeatureProblem),
       assemblies: Schema.optionalKey(CadAssemblyCheck),
       alsoChanges: Schema.optionalKey(CadOtherTabs),
@@ -473,6 +487,7 @@ const Single = Schema.Struct({
 const tabFields = [
   "baseFeatures",
   "workingFeatures",
+  "needsVariables",
   "isRolledToEnd",
   "start",
   "looks",
@@ -3234,7 +3249,7 @@ const make = Effect.gen(function* () {
     if (historyRead !== null) job.remember(looked(job.saved, historyRead));
     if (lacksIds(now.features) && stillLost.length > 0) return yield* stopped("picks-unreadable");
     if (!now.isRolledToEnd) return yield* stopped("unexpected-result");
-    if (!sibling) yield* verifyTables(job, branchId);
+    const variableStudios = sibling ? [] : yield* verifyTables(job, branchId);
 
     const { problems } = yield* findProblems(job, branchId, now, stillLost);
     if (problems.some(blocks)) {
@@ -3274,6 +3289,22 @@ const make = Effect.gen(function* () {
         picture: { modelId, partIds, microversionId, ...(complete && { list: now }) },
       });
     }
+    // Only a studio with its own computed variables or indirect references needs
+    // its listed rows. A shared edit already has the evaluated Variable Studio.
+    const rows =
+      now.details &&
+      saved.needsVariables &&
+      saved.batch.checkedAgainst === saved.batch.plan.source.microversionId
+        ? yield* PartStudioReads.make(
+            bridge,
+            { ...saved.batch.plan.source, workspaceId: branchId },
+            saved.accountId,
+          ).readTables.pipe(Effect.orElseSucceed(() => null))
+        : undefined;
+    const copy =
+      now.details && rows !== null && saved.needsVariables !== undefined
+        ? { details: now.details, variableStudios, ...(rows && { variableTables: rows }) }
+        : {};
     // One entry for each feature. The doubt is what is new, so it leads.
     const others = new Map(problems.map((problem) => [problem.featureId, problem]));
     const doubts = findDoubts(saved, start, now.features).map((doubt) => {
@@ -3347,7 +3378,7 @@ const make = Effect.gen(function* () {
           if (!forPanel) yield* dropModel(job);
           return yield* job.set({
             ...withState(job.saved, { _tag: "ready-to-merge", ...found }),
-            checked: { microversionId, features: now.features, ...found, isUnseen: true },
+            checked: { microversionId, features: now.features, ...found, ...copy, isUnseen: true },
           });
         }
       }
@@ -3448,6 +3479,7 @@ const make = Effect.gen(function* () {
       checked: {
         microversionId: checkedVersion,
         features: now.features,
+        ...(checkedVersion === now.microversionId && copy),
         ...found,
         ...(inserted?.fingerprint && { fingerprint: inserted.fingerprint }),
         ...(!sibling && shownModel !== null && { modelId: shownModel }),
@@ -3615,7 +3647,7 @@ const make = Effect.gen(function* () {
     branchId: OnshapeWorkspaceId,
   ) {
     const { tables } = job.saved;
-    if (tables === undefined) return;
+    if (tables === undefined) return [];
     const { start } = tables;
     const expected = withValues(start ?? [], valuesOf(job.saved));
     const isAsSent = (now: typeof expected) =>
@@ -3636,6 +3668,7 @@ const make = Effect.gen(function* () {
       isFromBefore,
     );
     if (!isAsSent(now)) return yield* stopped("unexpected-result");
+    return now;
   });
 
   /**
@@ -4145,23 +4178,56 @@ const make = Effect.gen(function* () {
    * draft; otherwise both stay for the user to decide.
    */
   const afterMerge = Effect.fn("CadBatches.afterMerge")(
-    function* (input: CadBatchInput) {
+    function* (input: CadBatchInput, receipt?: CheckedMerge) {
       const job = yield* jobOf(input);
       const { plan, state } = job.saved.batch;
       if (!isMerged(state)) return;
       const { threadId } = input;
       const { microversionId } = state;
       const source = { ...plan.source, microversionId };
-      // First, because a large part takes long to read, and the robot can show the branch's shape until then.
-      // With something placed on it, `finishMerge` has set that off.
+      const { checked, tables } = job.saved;
+      let merged = receipt;
+      if (merged && checked && !merged.modelId) {
+        const drawing = panelDrawings.get(input.batchId);
+        if (drawing?.microversionId === checked.microversionId) {
+          const model = yield* Fiber.join(drawing.faces);
+          if (model) merged = { ...merged, modelId: model.modelId };
+        }
+      }
+      // Placing parts already starts the assembly refresh in finishMerge.
       if (plan.placed === undefined)
-        yield* together.followMerge({ threadId, source, isPartNext: true });
+        yield* together.followMerge({
+          threadId,
+          source,
+          isPartNext: true,
+          ...(merged &&
+            checked && {
+              checked: {
+                base: plan.source,
+                microversionId: checked.microversionId,
+                draftRevision: plan.draftRevision,
+                ...(merged.modelId && { modelId: merged.modelId }),
+                variableStudios: merged.variableStudios,
+                onlyVariables:
+                  merged.tabs.length === 1 &&
+                  !plan.operations.length &&
+                  changedTables(job.saved).length > 0,
+                affected: [
+                  ...merged.tabs.slice(1).map(({ elementId }) => elementId),
+                  ...(tables?.checked.flatMap(({ tab, isUnaffected }) =>
+                    isUnaffected ? [] : [tab],
+                  ) ?? []),
+                ],
+              },
+            }),
+        });
       let revisionAt: ((before: number) => number) | undefined;
       const sent: Sent | undefined =
         job.saved.historySince === undefined
           ? undefined
           : {
               plan,
+              ...(merged && { merged }),
               ...(job.saved.siblings && {
                 siblings: job.saved.siblings.map(
                   ({ plan, workingFeatures, featureIds, historySince }) => ({
@@ -4290,8 +4356,50 @@ const make = Effect.gen(function* () {
     work: Effect.Effect<A, E, R>,
   ) => Effect.flatMap(beginFinishing(threadId, step), ({ end }) => work.pipe(Effect.ensuring(end)));
   /** Then also the assembly that is read again because of it is through. */
-  const updateAfterMerge = (input: CadBatchInput) =>
-    afterMerge(input).pipe(Effect.andThen(together.settled({ threadId: input.threadId })));
+  const updateAfterMerge = (input: CadBatchInput, merged?: CheckedMerge) =>
+    afterMerge(input, merged).pipe(Effect.andThen(together.settled({ threadId: input.threadId })));
+
+  // The receipt identifies both parents. If either changed, or a later change
+  // has already reached Main, keep the ordinary verification and conflict path.
+  const checkedMerge = (job: Job, microversionId: OnshapeMicroversionId): CheckedMerge | null => {
+    const { batch, checked } = job.saved;
+    if (
+      !checked?.variableStudios ||
+      batch.checkedAgainst !== batch.plan.source.microversionId ||
+      job.saved.historySince === undefined ||
+      !isAllProven(job.saved) ||
+      job.saved.places ||
+      job.saved.looks
+    )
+      return null;
+    const tabs: CheckedMerge["tabs"][number][] = [];
+    for (const tab of [job, ...otherJobs(job)]) {
+      const {
+        checked: list,
+        batch: { plan },
+      } = tab.saved;
+      if (
+        !list?.details ||
+        list.microversionId !== checked.microversionId ||
+        plan.source.microversionId !== batch.checkedAgainst ||
+        !isAllInMain(tab.saved, list.features)
+      )
+        return null;
+      tabs.push({
+        elementId: plan.source.elementId,
+        features: list.features,
+        ...list.details,
+        ...(list.variableTables && { variableTables: list.variableTables }),
+      });
+    }
+    return {
+      batchId: batch.batchId,
+      microversionId,
+      ...(checked.modelId && { modelId: checked.modelId }),
+      variableStudios: checked.variableStudios,
+      tabs,
+    };
+  };
 
   const sendMerge = Effect.fn("CadBatches.sendMerge")(function* (
     job: Job,
@@ -4309,6 +4417,15 @@ const make = Effect.gen(function* () {
     yield* job.noteInMain;
     const unverified = { _tag: "merged-unverified", ...result, ...inDoubt(job.saved) } as const;
     yield* job.set({ ...withState(job.saved, unverified), mergedAs: microversionId });
+    const copy = result.unchecked ? null : checkedMerge(job, microversionId);
+    if (
+      copy &&
+      (yield* job.onshape.microversion(job.mainId).pipe(BatchOnshape.refusedMeansBlocked)) ===
+        microversionId
+    ) {
+      yield* job.setState({ _tag: "merged", ...result });
+      return copy;
+    }
     const main = yield* askAgain(
       job.onshape.features(job.mainId).pipe(BatchOnshape.refusedMeansBlocked),
       (now) => now.microversionId === mergedInto && mergedInto !== microversionId,
@@ -4785,6 +4902,13 @@ const make = Effect.gen(function* () {
       apiVersion: now.manifest.apiVersion,
       baseFeatures: now.baseFeatures,
       workingFeatures: now.workingFeatures,
+      needsVariables:
+        now.variableTables.some(
+          (table) =>
+            table.variables.length > 0 &&
+            !variableStudios.some(({ elementId }) => elementId === changeableStudioOf(table)),
+        ) ||
+        operations.some((op) => "feature" in op && op.feature.featureType === "assignVariable"),
       ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
       historySince: now.placementSince ?? now.historySince,
       start: null,
@@ -6134,7 +6258,7 @@ const make = Effect.gen(function* () {
     const verified = yield* Deferred.make<void>();
     verifying.set(input.threadId, verified);
     takingNext.add(input.batchId);
-    let mayRefresh = false;
+    let mayRefresh: boolean | CheckedMerge = false;
     const verify = settle(
       job,
       sendOnlyMerge(job, branchId, mayBeOvertaken).pipe(
@@ -6178,9 +6302,11 @@ const make = Effect.gen(function* () {
       verify.pipe(
         Effect.andThen(
           Effect.suspend(() =>
-            mayRefresh
-              ? whileFinishing(input.threadId, "updating", updateAfterMerge(input))
-              : Effect.void,
+            typeof mayRefresh !== "boolean"
+              ? updateAfterMerge(input, mayRefresh)
+              : mayRefresh
+                ? whileFinishing(input.threadId, "updating", updateAfterMerge(input))
+                : Effect.void,
           ),
         ),
         Effect.ensuring(clearQueue(input)),

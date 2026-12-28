@@ -1,4 +1,5 @@
 import {
+  CadManifest,
   type CadPartLook,
   type CadPartStudioRef,
   type OnshapeCall,
@@ -34,7 +35,15 @@ export const isRejected = Schema.is(OnshapeRejected);
 
 const isFeatureStatus = Schema.is(OnshapeFeatureStatus);
 
+export const ListDetails = Schema.Struct({
+  serializationVersion: CadManifest.fields.serializationVersion,
+  libraryVersion: CadManifest.fields.libraryVersion,
+  featureStatuses: CadManifest.fields.featureStatuses,
+});
+
 const FeatureList = Schema.Struct({
+  serializationVersion: Schema.optionalKey(Schema.String),
+  libraryVersion: Schema.optionalKey(Schema.Int),
   features: Schema.Array(OnshapeFeature),
   featureStates: Schema.Record(Schema.String, Schema.Struct({ featureStatus: Schema.String })),
   rollbackIndex: Schema.Int,
@@ -53,6 +62,7 @@ const Tabs = Schema.Array(
 
 /** A Part Studio's features. One without a state Onshape and we both know is `UNKNOWN`. */
 export interface BranchFeatures {
+  readonly details?: typeof ListDetails.Type;
   readonly features: ReadonlyArray<OnshapeFeature>;
   readonly statuses: Readonly<Record<OnshapeFeatureId, OnshapeFeatureStatus>>;
   /** False when features sit below the rollback bar. Those are not rebuilt, yet report `OK`. */
@@ -273,7 +283,22 @@ export const make = (input: {
     featureStates,
     rollbackIndex,
     sourceMicroversion,
+    serializationVersion,
+    libraryVersion,
   }: typeof FeatureList.Type): BranchFeatures => ({
+    ...(serializationVersion !== undefined &&
+      libraryVersion !== undefined && {
+        details: {
+          serializationVersion,
+          libraryVersion,
+          featureStatuses: Object.fromEntries(
+            Object.entries(featureStates).map(([id, { featureStatus }]) => [
+              id,
+              isFeatureStatus(featureStatus) ? featureStatus : "UNKNOWN",
+            ]),
+          ),
+        },
+      }),
     features,
     isRolledToEnd: rollbackIndex === features.length,
     microversionId: sourceMicroversion,

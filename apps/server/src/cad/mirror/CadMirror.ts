@@ -797,6 +797,103 @@ const make = Effect.gen(function* () {
     return { features, variableTables, variableStudios, tablesRead, manifest };
   });
 
+  // Reuse the checked tab only for the exact copy the click came from.
+  // In particular, another tab can have become selected while Send was running.
+  const fromMerge = (before: LocalCopies.StoredTab, sent: Sent, current: OnshapeMicroversionId) => {
+    const { merged } = sent;
+    const { manifest } = before;
+    if (!manifest || !merged || merged.microversionId !== current) return null;
+    const { source } = manifest;
+    const old = [sent, ...(sent.siblings ?? [])].find((one) => sameJson(one.plan.source, source));
+    if (
+      !old ||
+      manifest.accountId !== sent.accountId ||
+      manifest.apiVersion !== sent.apiVersion ||
+      (before.placementSince ?? historySinceOf(before)) !== old.historySince
+    )
+      return null;
+    const tab = merged.tabs.find(({ elementId }) => elementId === source.elementId);
+    if (!tab) return null;
+    const { features, libraryVersion, serializationVersion, featureStatuses } = tab;
+    const variableStudios = before.variableStudios.map((studio) => {
+      const checked = merged.variableStudios.find((one) => one.elementId === studio.elementId);
+      return checked ? { ...studio, variables: checked.variables } : studio;
+    });
+    // A Part Studio can reference only a subset of a Variable Studio. Replace
+    // evaluated results as well as expressions, including dependent rows.
+    const variableTables =
+      tab.variableTables ??
+      before.variableTables.map((table) => {
+        const studio = merged.variableStudios.find(
+          (one) => one.elementId === changeableStudioOf(table),
+        );
+        if (!studio) return table;
+        return {
+          ...table,
+          variables: table.variables.map((row) => {
+            const checked = studio.variables.find((one) => one.name === row.name);
+            return checked ? { ...row, ...checked } : row;
+          }),
+        };
+      });
+    return {
+      features,
+      variableStudios,
+      variableTables,
+      tablesRead: before.tablesRead,
+      manifest: {
+        formatVersion: manifest.formatVersion,
+        name: manifest.name,
+        accountId: manifest.accountId,
+        apiVersion: manifest.apiVersion,
+        source: { ...source, microversionId: current },
+        libraryVersion,
+        serializationVersion,
+        featureStatuses,
+        isRolledToEnd: true as const,
+        ...(lacksIds(features) && { idsMissing: true as const }),
+        ...(manifest.fixedStudioNames && { fixedStudioNames: manifest.fixedStudioNames }),
+      },
+    };
+  };
+
+  // A document change alone is not a reason to rebuild an independent studio.
+  // Custom and derived features can change without the tab itself changing.
+  const unchangedTab = Effect.fnUntraced(function* (
+    copy: LocalCopies.OpenCopy,
+    current: OnshapeMicroversionId,
+  ) {
+    const { manifest } = copy;
+    if (
+      !manifest?.tabVersion ||
+      manifest.source.microversionId === current ||
+      manifest.idsMissing ||
+      !copy.tablesRead ||
+      manifest.apiVersion !== OnshapeApiVersion.literal ||
+      !standsAlone(copy.baseFeatures)
+    )
+      return null;
+    const reads = PartStudioReads.make(bridge, manifest.source, manifest.accountId);
+    const names = yield* reads.names(current, "all");
+    if (names.tabVersion !== manifest.tabVersion) return null;
+    const variableStudios = copy.variableStudios.map((studio) => ({
+      ...studio,
+      name: names.nameOf(studio.elementId) ?? studio.name,
+    }));
+    return {
+      features: copy.baseFeatures,
+      variableStudios,
+      variableTables: copy.variableTables,
+      tablesRead: copy.tablesRead,
+      manifest: {
+        ...manifest,
+        name: names.partStudio,
+        source: { ...manifest.source, microversionId: current },
+        mainAt: DateTime.formatIso(yield* DateTime.now),
+      },
+    };
+  });
+
   // Keep only Onshape answers, never a draft, its recovered ids or its edit history.
   type Picked = {
     variables: Effect.Success<ReturnType<PartStudioReads.Reads["variables"]>>;
@@ -937,11 +1034,20 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    const { features, variableTables, variableStudios, tablesRead, manifest } = yield* readMain(
-      studio,
-      input.accountId,
-      input.current ?? (yield* PartStudioReads.make(bridge, studio, input.accountId).microversion),
-      {
+    const current =
+      input.current ?? (yield* PartStudioReads.make(bridge, studio, input.accountId).microversion);
+    const checked =
+      input.sent && input.opened && isOf(input.opened, studio)
+        ? fromMerge(input.opened, input.sent, current)
+        : null;
+    const unchanged =
+      !input.sent && !input.only && input.opened && input.shapeKnownAt && isOf(input.opened, studio)
+        ? yield* unchangedTab(input.opened, current)
+        : null;
+    const { features, variableTables, variableStudios, tablesRead, manifest } =
+      checked ??
+      unchanged ??
+      (yield* readMain(studio, input.accountId, current, {
         // A draft with values must not look as if its table was gone.
         neededTables:
           (discardRevision === undefined || input.sent !== undefined) &&
@@ -952,8 +1058,7 @@ const make = Effect.gen(function* () {
         expected: input.expectedMicroversionId,
         asksForUsers: input.only === undefined,
         picked: input.only?.picked,
-      },
-    );
+      }));
     const { microversionId } = manifest.source;
     const reads = PartStudioReads.make(bridge, studio, input.accountId);
 
@@ -1178,7 +1283,15 @@ const make = Effect.gen(function* () {
     }
 
     const keepsShape = input.shapeKnownAt === microversionId;
-    const isShapeLater = input.only !== undefined && features.length > 0;
+    const merged = checked ? input.sent?.merged : undefined;
+    const from =
+      merged?.modelId && input.sent?.plan.source.elementId === studio.elementId
+        ? { batchId: merged.batchId, modelId: merged.modelId }
+        : unchanged && source
+          ? { before: source }
+          : null;
+    const isShapeLater =
+      (input.only !== undefined || !!merged || !!unchanged) && features.length > 0;
     // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
     const { shape, partsWithoutShape } =
       keepsShape || features.length === 0 || isShapeLater
@@ -1193,6 +1306,13 @@ const make = Effect.gen(function* () {
         yield* nextDraft(latest);
       const versions = typeof history === "function" ? yield* history(parked) : history;
       const isSamePart = isOf(latest, studio);
+      const adopted =
+        from &&
+        (yield* models.adoptSynced({
+          threadId,
+          base: { elementId: studio.elementId, microversionId },
+          from,
+        }));
       if (shape !== null) {
         yield* models.save({
           threadId,
@@ -1202,7 +1322,7 @@ const make = Effect.gen(function* () {
           faceFeatureIds: faceFeatureIds ?? new Map(),
           isSamePart,
         });
-      } else if (!keepsShape) {
+      } else if (!keepsShape && !adopted) {
         yield* models.dropSynced({
           threadId,
           base: manifest.source,
@@ -1223,9 +1343,10 @@ const make = Effect.gen(function* () {
             variableChanges,
             partLooks,
             tablesRead,
-            faceMakersKnown: keepsShape
-              ? (latest?.faceMakersKnown ?? false)
-              : faceFeatureIds !== null && !isShapeLater,
+            faceMakersKnown:
+              keepsShape || (adopted && unchanged)
+                ? (latest?.faceMakersKnown ?? false)
+                : faceFeatureIds !== null && !isShapeLater,
           },
           {
             author: "user",
@@ -1237,7 +1358,9 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.tap(() => leaveShape(threadId)),
           Effect.tap(() =>
-            isShapeLater ? readShapeLater(threadId, reads, manifest.source, features) : Effect.void,
+            isShapeLater && !adopted
+              ? readShapeLater(threadId, reads, manifest.source, features)
+              : Effect.void,
           ),
           // In one step, or a caller that leaves in between would keep the shape of the copy before this one coming.
           Effect.uninterruptible,
@@ -1253,7 +1376,8 @@ const make = Effect.gen(function* () {
           return versions.versions[newer]!.revision;
         });
       }
-      yield* readSketchText(threadId, reads, manifest.source, baseFeatures, manifest.accountId);
+      if (!checked && !unchanged)
+        yield* readSketchText(threadId, reads, manifest.source, baseFeatures, manifest.accountId);
       return revision;
     }).pipe(
       (replace) => input.only?.during(replace) ?? replace,
@@ -1412,13 +1536,16 @@ const make = Effect.gen(function* () {
       return { copy, parts };
     });
     const { parts } = yield* copyLock.withLock(threadId, openTabs());
-    const current = yield* PartStudioReads.make(bridge, sent.plan.source, sent.accountId)
-      .microversion;
+    const current =
+      sent.merged?.microversionId ??
+      (yield* PartStudioReads.make(bridge, sent.plan.source, sent.accountId).microversion);
     yield* requireMain(current, expected);
     const answers = yield* Effect.forEach(
       parts,
       ({ before, click }) => {
         const { microversionId: _, ...studio } = click.plan.source;
+        const checked = fromMerge(before, sent, current);
+        if (checked) return Effect.succeed(checked);
         return readMain(studio, sent.accountId, current, {
           expected,
           neededTables: before.variableStudios.map((table) => table.elementId),
@@ -1466,11 +1593,27 @@ const make = Effect.gen(function* () {
       );
       const { manifest, baseFeatures } = tabs[0]!.next;
       const reads = PartStudioReads.make(bridge, manifest.source, sent.accountId);
-      const drop = models.dropSynced({
-        threadId,
-        base: manifest.source,
-        partsWithoutShape: null,
-        isSamePart: true,
+      let adopted = false;
+      const drop = Effect.gen(function* () {
+        const { merged } = sent;
+        if (
+          merged?.modelId &&
+          manifest.source.elementId === sent.plan.source.elementId &&
+          fromMerge(tabs[0]!.before, sent, current)
+        ) {
+          adopted = yield* models.adoptSynced({
+            threadId,
+            base: manifest.source,
+            from: { batchId: merged.batchId, modelId: merged.modelId },
+          });
+        }
+        if (!adopted)
+          yield* models.dropSynced({
+            threadId,
+            base: manifest.source,
+            partsWithoutShape: null,
+            isSamePart: true,
+          });
       });
       const revisionAt = yield* copies.saveSentDocument(
         threadId,
@@ -1481,8 +1624,10 @@ const make = Effect.gen(function* () {
       );
       sent.onRebased?.(revisionAt);
       yield* leaveShape(threadId);
-      yield* readShapeLater(threadId, reads, manifest.source, baseFeatures);
-      yield* readSketchText(threadId, reads, manifest.source, baseFeatures, manifest.accountId);
+      if (!adopted) {
+        yield* readShapeLater(threadId, reads, manifest.source, baseFeatures);
+        yield* readSketchText(threadId, reads, manifest.source, baseFeatures, manifest.accountId);
+      }
     }).pipe(Effect.uninterruptible, (work) => copyLock.withLock(threadId, work));
   });
 
@@ -1507,7 +1652,9 @@ const make = Effect.gen(function* () {
       const { microversionId, ...studio } = opened.manifest.source;
       const { accountId, apiVersion, idsMissing } = opened.manifest;
       const mainAt = DateTime.formatIso(yield* DateTime.now);
-      const current = yield* PartStudioReads.make(bridge, studio, accountId).microversion;
+      const current =
+        sent?.merged?.microversionId ??
+        (yield* PartStudioReads.make(bridge, studio, accountId).microversion);
       yield* requireMain(current, expectedMicroversionId);
       // An older version of Weaver read it as its version of the API writes it, which cannot be applied.
       const isOfOlderApp = apiVersion !== OnshapeApiVersion.literal;
@@ -1562,7 +1709,10 @@ const make = Effect.gen(function* () {
           !!expectedMicroversionId,
         () => refreshDocument(threadId, sent!, expectedMicroversionId!),
       ),
-      (run) => whileSyncing(threadId, run),
+      (run) =>
+        sent?.merged
+          ? syncLock.withLock(threadId, run).pipe(Effect.ensuring(announce(threadId)))
+          : whileSyncing(threadId, run),
     );
   });
 

@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
+  CadBatchId,
   type CadDraft,
   type CadModelBase,
   type CadPartLook,
@@ -128,6 +129,7 @@ const makeOnshape = () => {
     /** What each microversion held, so a pinned read never follows main. */
     history: new Map<string, ReadonlyArray<OnshapeFeature>>([[version(1), base]]),
     elementType: "PARTSTUDIO",
+    tabVersion: undefined as string | undefined,
     signedIn: true,
     calls: [] as OnshapeCall[],
     /** Runs before a call whose path ends this way is answered. */
@@ -235,7 +237,12 @@ const makeOnshape = () => {
       ];
     if (path.endsWith("/elements"))
       return [
-        { id: ELEMENT, name: "Part Studio 1", elementType: onshape.elementType },
+        {
+          id: ELEMENT,
+          name: "Part Studio 1",
+          elementType: onshape.elementType,
+          microversionId: onshape.tabVersion,
+        },
         { id: OTHER_TAB, name: "Part Studio 2", elementType: onshape.elementType },
         { id: TABLE, name: "Sizes", elementType: "VARIABLESTUDIO" },
         ...onshape.others.map(({ name, type }, index) => ({
@@ -349,6 +356,12 @@ const makeModels = Effect.gen(function* () {
             Object.assign(stored, { base: input.source.base, partsWithoutShape: 0 });
           }
           return file(input.microversionId);
+        }),
+      adoptSynced: ({ base, from }) =>
+        Effect.sync(() => {
+          if ("modelId" in from && from.modelId !== "checked") return false;
+          stored.base = base;
+          return true;
         }),
       dropSynced: ({ threadId, base, partsWithoutShape, isSamePart }) =>
         Effect.sync(() => {
@@ -1988,6 +2001,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       click: CadDraft,
       featureIds = {},
       others: CadDraft[] = [],
+      merged?: import("./afterSend.ts").Sent["merged"],
     ) => {
       const { source, accountId, apiVersion } = click.manifest!;
       return world.mirror.sync({
@@ -1995,6 +2009,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         discardRevision: click.revision,
         expectedMicroversionId: world.onshape.microversion,
         sent: {
+          ...(merged && { merged }),
           plan: {
             source,
             draftRevision: click.revision,
@@ -2021,6 +2036,85 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         },
       });
     };
+
+    // A second download can hide a slow merge. Stale rows, a lost edit,
+    // or retaining a version through a foreign change are worse.
+    it.effect("adopts checked data and notices an edit on the next Sync", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+        const click = yield* world.draft;
+        const later = renamed(fillet, "After Send");
+        yield* world.update(click.revision, update(later));
+        const rows = [
+          row("width", "60 mm", "0.06 meter"),
+          SIZES[1]!,
+          row("half", "#width / 2", "0.03 meter"),
+        ];
+        world.onshape.editTable(rows);
+        const { source, featureStatuses } = click.manifest!;
+        const microversionId = world.onshape.microversion;
+        world.onshape.calls.length = 0;
+        yield* refresh(world, click, {}, [], {
+          batchId: CadBatchId.make("sent"),
+          microversionId,
+          modelId: "checked",
+          variableStudios: [{ ...click.variableStudios[0]!, variables: rows }],
+          tabs: [
+            {
+              elementId: source.elementId,
+              features: click.baseFeatures,
+              featureStatuses,
+              serializationVersion: "1.2.27",
+              libraryVersion: 3200,
+            },
+          ],
+        });
+        expect(world.onshape.calls.map(({ path }) => path.split("/").at(-1))).toEqual([]);
+        const next = yield* world.draft;
+        expect(next.manifest?.source.microversionId).toBe(microversionId);
+        expect(next.manifest?.libraryVersion).toBe(3200);
+        expect(next.variableStudios[0]?.variables).toEqual(rows);
+        expect(next.variableTables[0]?.variables[2]?.value).toBe("0.03 meter");
+        expect(next.variableChanges).toEqual([]);
+        expect(next.workingFeatures[3]).toEqual(later);
+        expect(world.models.stored.base?.microversionId).toBe(microversionId);
+        world.onshape.edit([variable, renamed(sketch, "Outside"), extrude, fillet]);
+        yield* world.mirror.sync({ threadId, keep: { revision: next.revision } });
+        const fresh = yield* world.draft;
+        expect(fresh.workingFeatures[3]).toEqual(later);
+        expect(fresh.baseFeatures[1]?.name).toBe("Outside");
+        expect(fresh.manifest?.source.microversionId).toBe(world.onshape.microversion);
+      }),
+    );
+
+    it.effect("Sync advances an unchanged standalone tab and reads it when it changes", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.tabVersion = version(10);
+        world.onshape.edit([added("Standalone")]);
+        yield* world.import();
+        world.onshape.edit([added("Standalone")]);
+        world.onshape.calls.length = 0;
+        yield* world.sync();
+        expect(world.onshape.calls.map(({ path }) => path.split("/").at(-1))).toEqual([
+          "currentmicroversion",
+          "elements",
+        ]);
+        expect((yield* world.draft).manifest?.source.microversionId).toBe(
+          world.onshape.microversion,
+        );
+        expect(world.models.stored.base?.microversionId).toBe(world.onshape.microversion);
+        world.onshape.tabVersion = version(11);
+        world.onshape.edit([added("Changed")]);
+        yield* world.sync();
+        expect((yield* world.draft).baseFeatures[0]?.name).toBe("Changed");
+        expect(world.onshape.calls.filter(({ path }) => path.endsWith("/features"))).toHaveLength(
+          1,
+        );
+      }),
+    );
 
     // Leaving the clean tab that started a send must not strand a sent sibling.
     // Undoing a post-click change must keep redo, including when the step changed

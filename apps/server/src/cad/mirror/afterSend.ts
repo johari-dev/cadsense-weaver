@@ -1,5 +1,6 @@
 import {
   type CadBatch,
+  type CadBatchId,
   type CadDraft,
   type CadManifest,
   type CadPartLook,
@@ -13,12 +14,30 @@ import { sameJson } from "./featureList.ts";
 import { type Edits, rebaseExternal } from "./rebaseExternal.ts";
 import { variableChangesOn } from "./variableChanges.ts";
 
+/** A merge of the checked branch directly into its base. Only the receipt
+ * for this click authorizes using these lists as the new Main. */
+export interface CheckedMerge {
+  readonly batchId: CadBatchId;
+  readonly microversionId: CadManifest["source"]["microversionId"];
+  readonly modelId?: string;
+  readonly variableStudios: CadDraft["variableStudios"];
+  readonly tabs: readonly (Pick<
+    CadManifest,
+    "featureStatuses" | "libraryVersion" | "serializationVersion"
+  > & {
+    readonly elementId: CadManifest["source"]["elementId"];
+    readonly features: CadDraft["baseFeatures"];
+    readonly variableTables?: CadDraft["variableTables"];
+  })[];
+}
+
 /** From the saved send, only once the merge was found in main. */
 type SentTab = Pick<CadBatch, "plan" | "featureIds"> &
   Pick<CadDraft, "workingFeatures" | "historySince">;
 export type Sent = SentTab &
   Pick<CadManifest, "accountId" | "apiVersion"> & {
     readonly siblings?: readonly SentTab[];
+    readonly merged?: CheckedMerge;
     /** The cutoff for a second click, in the freshly numbered undo history. */
     readonly onRebased?: (revisionAt: (before: number) => number) => void;
   };
