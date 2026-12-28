@@ -90,6 +90,7 @@ function createFakeViewer(
     drew: (name: Color) => when(() => color === name),
     loaded,
     mostLoaded: 0,
+    kept: [] as string[],
     shows: [] as Array<{
       readonly modelId: string;
       readonly camera: CadCamera | CadKeptCamera | null;
@@ -126,12 +127,16 @@ function createFakeViewer(
       fake.mostLoaded = Math.max(fake.mostLoaded, total);
       return { gpuBytes };
     },
-    show: async (modelId, next, wasInView) => {
+    select: vi.fn<CadViewer["select"]>(),
+    setFocus: vi.fn<CadViewer["setFocus"]>(),
+    setPlaces: vi.fn<CadViewer["setPlaces"]>(),
+    show: async (modelId, next, wasInView, keepSelection) => {
+      if (keepSelection) fake.kept.push(modelId);
       fake.shows.push({ modelId, camera: next, ...(wasInView && { wasInView }) });
       await frame();
       const model = loaded.get(modelId);
       if (!model) throw new Error("not loaded");
-      camera = (next !== "current" && next !== "in-view" ? next : blank ? null : camera) ?? view(0);
+      camera = (typeof next !== "string" ? next : blank ? null : camera) ?? view(0);
       blank = false;
       shown = modelId;
       color = model.color;
@@ -166,11 +171,10 @@ function createFakeViewer(
     suspend: () => {},
     resume: () => {},
     camera: () => camera,
-    release: (modelId) => {
+    release: (modelId, how) => {
       loaded.delete(modelId);
       if (modelId !== shown) return;
-      // As in the real viewer, whose worker says a moment later that the canvas is blank. Until then
-      // "current" already fits the next model.
+      if (how !== "keep-picture") context.clearRect(0, 0, canvas.width, canvas.height);
       blank = true;
       void frame().then(() => {
         if (blank) camera = null;
@@ -572,6 +576,62 @@ it.each([
   },
 );
 
+// A robot that arrived in pieces is the baseline for a taller draft. A later
+// confirmation must not ask for another fit. Eviction must keep the same rule.
+it.each([1, 3])("keeps a growing draft in view with space for %i models", async (count) => {
+  await using app = await setUp({ limit: MODEL_BYTES * count });
+  app.models.set("a", "red");
+  app.open("a", robot, "red");
+  await app.until("live");
+  app.models.set("a", "blue");
+  app.show(robot, "blue");
+  await app.until("live");
+  app.fake.orbit(2);
+  await app.saved();
+  app.models.set("a", "green");
+  app.show({ _tag: "assembly", draftModelId: "green" }, "green");
+  await app.until("live");
+  expect(app.fake.shows.at(-1)).toEqual({
+    modelId: "green",
+    ...(count === 1 ? { camera: view(2), wasInView: true } : { camera: "assembly-draft" }),
+  });
+  app.models.set("a", "black");
+  app.show(robot, "black");
+  await app.until("live");
+  expect(app.fake.kept).toEqual(["blue", "green", "black"]);
+  expect(app.fake.viewer.select).not.toHaveBeenCalled();
+  expect(app.fake.shows.at(-1)).toEqual({
+    modelId: "black",
+    camera: count === 1 ? view(2) : "current",
+  });
+});
+
+it.each([1, 3])(
+  "carries selection through a draft and confirmation with room for %i models",
+  async (count) => {
+    await using app = await setUp({ limit: MODEL_BYTES * count });
+    app.models.set("a", "red");
+    app.open("a", robot, "red");
+    await app.until("live");
+    app.models.set("a", "green");
+    app.show({ _tag: "assembly", draftModelId: "green" }, "green");
+    await app.until("live");
+    app.models.set("a", "black");
+    app.show(robot, "black");
+    await app.until("live");
+    expect(app.fake.kept).toEqual(["green", "black"]);
+    const { viewer } = app.fake;
+    expect(viewer.select).not.toHaveBeenCalled();
+    expect(viewer.setFocus).not.toHaveBeenCalled();
+    expect(viewer.setPlaces).not.toHaveBeenCalled();
+    // Leaving the assembly for a Part Studio releases all three on the shared viewer.
+    app.open("a", synced);
+    expect(viewer.select).toHaveBeenCalledExactlyOnceWith([]);
+    expect(viewer.setFocus).toHaveBeenCalledExactlyOnceWith(null);
+    expect(viewer.setPlaces).toHaveBeenCalledExactlyOnceWith(null);
+  },
+);
+
 it("shows no newer assembly before the panel has heard of it", async () => {
   await using app = await setUp();
   app.models.set("a", "red");
@@ -745,7 +805,7 @@ it("P4 says which model was drawn last, also when another was asked for before t
   expect([app.seen(), app.told.onScreen]).toEqual(["blue", "blue"]);
 });
 
-it("P5 says that nothing is on screen once the model has made room or lost its viewer", async () => {
+it("P5 keeps the old model until download and its pixels while making room for the new one", async () => {
   await using app = await setUp({ limit: MODEL_BYTES });
   app.models.set("a", "red").set("a:batch", "green").set("b", "blue");
   app.open("a", synced, "red");
@@ -753,10 +813,13 @@ it("P5 says that nothing is on screen once the model has made room or lost its v
   const release = app.holdDownloads();
   app.show(batch, "green");
   expect(app.told.onScreen).toBe("red");
-  while (app.fake.loaded.has("red")) await frame();
-  while (app.told.onScreen !== null) await frame();
+  while (!app.downloads.includes("green")) await frame();
+  expect(app.fake.loaded.has("red")).toBe(true);
+  app.fake.orbit(4);
   release();
-  await app.until("live");
+  expect(await app.until("live")).toEqual(["red", "green"]);
+  expect(app.fake.viewer.camera()).toEqual(view(4));
+  expect(app.fake.mostLoaded).toBe(MODEL_BYTES);
   expect(app.told.onScreen).toBe("green");
 
   const beside = app.openBeside("b");
@@ -767,7 +830,7 @@ it("P5 says that nothing is on screen once the model has made room or lost its v
   beside.close();
 });
 
-it("P10 says that nothing is on screen when a model was drawn late and has made room already", async () => {
+it("P10 keeps a late frame through eviction until the next model draws", async () => {
   await using app = await setUp({ limit: MODEL_BYTES });
   app.models.set("a", "red").set("a:batch", "green");
   app.open("a", synced, "red");
@@ -778,12 +841,14 @@ it("P10 says that nothing is on screen when a model was drawn late and has made 
   const release = app.holdDownloads();
   app.models.set("a", "blue");
   app.show(synced, "blue");
-  while (app.fake.loaded.has("green")) await frame();
-  answer();
-  for (let frames = 0; frames < 4; frames += 1) await frame();
-  expect(app.told.onScreen).toBe(null);
+  while (!app.downloads.includes("blue")) await frame();
   release();
-  await app.until("live");
+  await app.uploading("blue");
+  expect(app.fake.loaded.has("green")).toBe(false);
+  answer();
+  await frame();
+  expect(app.told.onScreen).toBe("green");
+  expect(await app.until("live")).toEqual(["green", "blue"]);
   expect(app.told.onScreen).toBe("blue");
 });
 
@@ -805,12 +870,11 @@ it("keeps the view when the switch that dropped the shown model is interrupted",
   app.open("a");
   await app.until("live");
   app.fake.orbit(3);
-  const release = app.holdDownloads();
   app.show(batch);
   while (app.fake.viewer.camera() !== null) await frame();
+  expect(app.told.onScreen).toBe("1");
   app.show(batch, "2");
-  release();
-  await app.until("live");
+  expect(await app.until("live")).toEqual(["red", "green"]);
   expect(app.fake.viewer.camera()).toEqual(view(3));
 });
 
@@ -822,7 +886,7 @@ it("keeps the view when the next model turns out too large only after its upload
   await app.until("live");
   app.fake.orbit(3);
   app.show(batch);
-  await app.until("live");
+  expect(await app.until("live")).toEqual(["red", "green"]);
   expect([...app.fake.loaded.keys()]).toEqual(["green"]);
   expect(app.fake.viewer.camera()).toEqual(view(3));
 });
@@ -904,6 +968,27 @@ it("never saves a picture under another model's name", async () => {
   release();
 });
 
+// A superseded upload can evict both itself and the model still visible. Its
+// rejected promise cannot deliver the camera or identify the pixels left behind.
+it("keeps the camera and label when a superseded upload evicts itself", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES * 2 });
+  app.models.set("a", "red").set("a:batch", "green");
+  app.fakeSizes.set("green", MODEL_BYTES * 3);
+  app.open("a", synced, "red");
+  await app.until("live");
+  app.fake.orbit(3);
+  app.show(batch, "green");
+  await app.uploading("green");
+  const release = app.holdDownloads();
+  app.models.set("a", "blue");
+  app.show(synced, "blue");
+  while (app.fake.viewer.camera() !== null) await frame();
+  expect([app.seen(), app.told.onScreen]).toEqual(["red", "red"]);
+  release();
+  expect(await app.until("live")).toEqual(["red", "blue"]);
+  expect(app.fake.viewer.camera()).toEqual(view(3));
+});
+
 it("keeps the open model when an older upload turns out larger than its file", async () => {
   await using app = await setUp({ limit: MODEL_BYTES * 2 });
   app.models.set("a", "red").set("b", "blue");
@@ -945,12 +1030,37 @@ it("ends on the last thread opened, however fast", async () => {
 it("draws the open model again after the GPU is lost", async () => {
   await using app = await setUp();
   app.models.set("a", "red");
-  app.open("a");
+  app.open("a", robot, "red");
   await app.until("live");
   await app.saved();
+  // Recovery may have the whole file long before the replacement viewer has finished drawing.
+  const resume = app.holdDownloads();
   app.fake.lose();
-  expect(app.states.at(-1)).not.toBe("live");
+  await app.until("still");
+  await vi.waitFor(() => expect(app.viewers).toHaveLength(2));
+  const replacement = app.fake;
+  const drawn = replacement.holdAnswers();
+  resume();
+  await replacement.drew("red");
+  expect(app.states.at(-1)).toBe("still");
+  expect(app.seen()).toBe("red");
+  const picture = app.host.lastElementChild!;
+  expect(picture.getAnimations()).toHaveLength(0);
+  // Hold the fade even if the next frame takes longer than the entire animation.
+  using _fade = vi.spyOn(picture, "animate").mockImplementation((...args) => {
+    const animation = Element.prototype.animate.call(picture, ...args);
+    animation.pause();
+    return animation;
+  });
+  drawn();
   await app.until("live");
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    expect(picture.getAnimations()).toHaveLength(1);
+    // The saved view must not flash back while the finish event waits to remove it.
+    picture.getAnimations()[0]!.finish();
+    expect(getComputedStyle(picture).opacity).toBe("0");
+  }
+  await vi.waitFor(() => expect(picture.isConnected).toBe(false));
   expect(app.seen()).toBe("red");
   expect(app.downloads).toEqual(["red", "red"]);
 });

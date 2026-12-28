@@ -4,6 +4,7 @@ import {
   CadRequestError,
   type CadOperation,
   type CadVariableChange,
+  type ThreadId,
   OnshapeFeature,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
@@ -30,7 +31,14 @@ import {
   partsMeant,
 } from "./looks.ts";
 import { type CadProblem, checkDraft, usersOf } from "./check.ts";
-import { changeLines, featureLine, featurePage, firstFew, variableLines } from "./describe.ts";
+import {
+  changeLines,
+  featureLine,
+  featurePage,
+  firstFew,
+  sizeChangeLines,
+  variableLines,
+} from "./describe.ts";
 import { fromBrief, inspectPart, readSizes, selectForEdit } from "./assemblyDraft.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { inTime } from "./inTime.ts";
@@ -95,6 +103,15 @@ const bounded = (lines: ReadonlyArray<string>) =>
   lines.length > MAX_LINES
     ? [...lines.slice(0, MAX_LINES).map(clip), `${lines.length - MAX_LINES} more not shown.`]
     : lines.map(clip);
+const lastSend = Effect.fnUntraced(function* (
+  id: ThreadId,
+  draft: CadDraft | null,
+  tabs?: readonly CadDraft[],
+) {
+  const sent = draft ? yield* sentLines(id, draft, MAX_LINES, tabs) : [];
+  return sent.length ? { sent: bounded(sent) } : {};
+});
+
 const boundedProblems = (problems: ReadonlyArray<CadProblem>) =>
   problems.slice(0, MAX_LINES).map((item) => ({
     ...item,
@@ -335,7 +352,8 @@ const handlersWith = (
       if (variable !== undefined) {
         if (part !== undefined || featureId !== undefined)
           return yield* invalid("Read a shared size or a part, one at a time.");
-        return yield* readSizes(id, variable, cursor);
+        const { draft, ...sizes } = yield* readSizes(id, variable, cursor);
+        return { ...sizes, ...(yield* lastSend(id, draft)) };
       }
       const { early, lag } = yield* settled;
       const named = part === undefined ? null : yield* inspectPart(id, part);
@@ -344,6 +362,7 @@ const handlersWith = (
       const revision = named?.revision ?? draft!.revision;
       const workingFeatures = remote?.features ?? draft!.workingFeatures;
       const manifest = draft?.manifest;
+      const sent = yield* lastSend(id, draft, named?.tabs);
       const warnings = [
         named?.about,
         ...(draft
@@ -357,6 +376,7 @@ const handlersWith = (
           return yield* invalid(`The draft has no feature ${featureId}. ${why}`.trim());
         return {
           revision,
+          ...sent,
           ...featurePage(feature, cursor),
           usedBy: bounded(usersOf(workingFeatures, feature).map(nameOf)),
           ...(why === "" ? {} : { warning: why }),
@@ -392,6 +412,7 @@ const handlersWith = (
       );
       return {
         revision,
+        ...sent,
         partStudio: remote
           ? "Source tab, " +
             workingFeatures.length +
@@ -419,9 +440,9 @@ const handlersWith = (
           Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, byMs - (now - startedAt)));
         if ((steps === undefined) === (written === undefined))
           return yield* invalid("Send either steps or edits. Nothing was saved.");
-        const { revision, tables } =
+        const { revision, tables, selected } =
           typeof asked === "number" && part === undefined
-            ? { revision: asked, tables: undefined }
+            ? { revision: asked, tables: undefined, selected: undefined }
             : yield* selectForEdit(thread, asked, part, written ?? []).pipe(
                 Effect.timeoutOrElse({
                   duration: "38 seconds",
@@ -433,8 +454,10 @@ const handlersWith = (
               );
         // Saves nothing, so it can be left behind.
         const preparing = Effect.gen(function* () {
-          const lag = yield* partLag;
-          const draft = yield* readDraft;
+          // Shared sizes never wait for bodies. Use the draft just verified by selection,
+          // check lag once before saving, and let updateDraft recheck the revision under lock.
+          const lag = tables ? null : yield* partLag;
+          const draft = tables && selected ? selected : yield* readDraft;
           // Before its edits are looked at, which may name features that are gone since.
           if (draft.revision !== revision)
             return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
@@ -541,6 +564,26 @@ const handlersWith = (
                   : "the draft changed again right after"
               }. Use cad_read, then cad_check.`,
             };
+          // An assembly revision without a named part can only set shared sizes. The panel
+          // follows the saved revision and builds its preview independently.
+          if (tables && selected) {
+            const warning = [late?.words, after.workingFilesProblem].filter(Boolean).join(" ");
+            const problems = boundedProblems(checkDraft(after).problems);
+            return {
+              revision: after.revision,
+              changes: bounded(sizeChangeLines(after, selected.variableChanges)),
+              problems,
+              rebuilt: [
+                "Saved in the draft. The panel previews separately.",
+                ...(!warning && problems.length === 0
+                  ? [
+                      "Answer now without further reads or views. Give the old and new values without variable names.",
+                    ]
+                  : []),
+              ],
+              ...(warning && { warning }),
+            };
+          }
           const { lines: rebuilt, result } = yield* rebuildDraft(
             thread,
             after,
@@ -615,7 +658,6 @@ const handlersWith = (
       const { early, lag } = yield* settled;
       const draft = yield* readDraft;
       const { problems, withoutRules, untraceable } = checkDraft(draft);
-      const sent = yield* sentLines(yield* threadId, draft);
       const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
       const { lines: rebuilt, result } = yield* rebuildDraft(
         yield* threadId,
@@ -663,7 +705,7 @@ const handlersWith = (
       // Once, because later the agent may have lost the list.
       told.delete(asked);
       return {
-        ...(sent.length > 0 && { sent: bounded(sent) }),
+        ...(yield* lastSend(yield* threadId, draft)),
         revision: draft.revision,
         changes: isTold ? ["As cad_edit just listed them."] : changes,
         problems: boundedProblems(problems),

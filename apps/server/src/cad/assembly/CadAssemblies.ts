@@ -5,10 +5,10 @@ import {
   type CadCancelAssemblyInput,
   type CadOpenAssemblyInput,
   CadAssemblyStatus,
-  type CadDraftDrawing,
+  CadDraftDrawing,
   type CadError,
   type CadLocalError,
-  type CadPartStudioRef,
+  CadPartStudioRef,
   type CadPlacedOn,
   CadRequestError,
   type CadShapeSource,
@@ -36,11 +36,13 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as RcMap from "effect/RcMap";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -53,9 +55,16 @@ import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
-import { readGeometry } from "../readGeometry.ts";
+import { GeometryCalls, geometryCalls, readGeometry } from "../readGeometry.ts";
 import { standsAlone } from "../variableUsers.ts";
-import { keyOf, placeOf, readAssembly, readTabs, type TabVersions } from "./readAssembly.ts";
+import {
+  keyOf,
+  placeOf,
+  previewPositions,
+  readAssembly,
+  readTabs,
+  type TabVersions,
+} from "./readAssembly.ts";
 
 /** With recorded answer times, more bring nothing: by then it is the largest one that everybody waits for. */
 const SOURCES_AT_ONCE = 4;
@@ -99,8 +108,8 @@ export class CadAssemblies extends Context.Service<
      * yet. Its shapes stay on this computer for a while, for whoever opens it again. Else does nothing.
      */
     readonly cancel: (input: CadCancelAssemblyInput) => Effect.Effect<void, CadLocalError>;
-    /** The local snapshot, even while shared sizes are loading. Fails with `no-assembly` when there is none. */
-    readonly read: (input: CadThreadInput) => Effect.Effect<
+    /** Local snapshot. Shared edits can join the current size load without waiting for shapes. */
+    readonly read: (input: CadThreadInput & { readonly waitForSizes?: boolean }) => Effect.Effect<
       {
         readonly revision: number;
         readonly assembly: CadAssembly;
@@ -174,16 +183,18 @@ export class CadAssemblies extends Context.Service<
     ) => Effect.Effect<void, CadLocalError>;
     /** A drawing already made for this tab, edit and assembly, while its file is still here. */
     readonly readDraftDrawing: (
-      input: DraftInput,
+      input: DraftInput & { readonly preview?: OnshapeMicroversionId },
     ) => Effect.Effect<CadDraftDrawing | null, CadLocalError>;
-    /** A separate drawing. Only the occurrences named by the part id map change. */
+    /** A separate drawing with the draft meshes and, for previews, solved assembly positions. */
     readonly drawDraft: (
       input: DraftInput & {
         readonly modelId: string;
         /** Part id as last synced to the id of its replacement in the draft model. */
         readonly partIds: ReadonlyMap<string, string>;
+        readonly changed?: ReadonlySet<string>;
         /** A missing solid must never be filled in from the sync in an exact drawing. */
         readonly exact?: boolean;
+        readonly preview?: OnshapeMicroversionId;
       },
     ) => Effect.Effect<CadDraftDrawing | null, CadLocalError>;
     /** Optional, shared by everyone watching this first load. */
@@ -207,6 +218,16 @@ export interface ExtraPieces {
   readonly shapes: ReadonlyArray<string>;
 }
 const NO_EXTRA: ExtraPieces = { pieces: [], shapes: [] };
+
+const KeptDrawing = Schema.fromJsonString(
+  Schema.Struct({
+    ref: CadAssembly.fields.ref,
+    tab: CadPartStudioRef,
+    drawing: CadDraftDrawing,
+  }),
+);
+const decodeDrawing = Schema.decodeUnknownEffect(KeptDrawing);
+const encodeDrawing = Schema.encodeEffect(KeptDrawing);
 
 const Saved = Schema.Struct({
   formatVersion: Schema.Literal(1),
@@ -287,6 +308,7 @@ interface DraftInput extends CadThreadInput {
 
 interface Opened {
   draft?: {
+    readonly assembly: CadAssembly;
     readonly tab: CadPartStudioRef;
     readonly drawing: CadDraftDrawing;
     readonly robot: Saved["robot"];
@@ -306,7 +328,7 @@ interface Opened {
   loading: Fiber.Fiber<void> | null;
   /** Null once no more shapes will be requested, even while the last ones are still being built. */
   asksFor: OnshapeUserId | null;
-  loadingSizes: boolean;
+  sizesReady: Latch.Latch;
 }
 
 /** Ends a whole load, unlike one shape that Onshape refuses. */
@@ -343,6 +365,7 @@ const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reas
 const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const bridge = yield* OnshapeBridge.OnshapeBridge;
+  const sharedGeometry = yield* GeometryCalls;
   const models = yield* CadModels.CadShapes;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -363,7 +386,7 @@ const make = Effect.gen(function* () {
   const announce = (threadId: ThreadId) => PubSub.publish(changes, threadId);
   const hashOf = (text: string) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text));
   // Hashed, because ids can hold characters that file names cannot.
-  const fileOf = (folder: "threads" | "shapes" | "tabs", id: string) =>
+  const fileOf = (folder: "threads" | "shapes" | "tabs" | "drafts", id: string) =>
     hashOf(id).pipe(
       Effect.map((hash) => path.join(stateDir, "cad-assemblies", folder, `${hash}.json`)),
     );
@@ -415,7 +438,7 @@ const make = Effect.gen(function* () {
         isLoading: false,
         loading: null,
         asksFor: null,
-        loadingSizes: false,
+        sizesReady: yield* Latch.make(true),
       };
       threads.set(threadId, opened);
       return opened;
@@ -557,11 +580,13 @@ const make = Effect.gen(function* () {
   const readings = yield* RcMap.make({
     lookup: Effect.fnUntraced(
       function* (key: Reading) {
-        const ended: Array<OnshapeError> = [];
+        const shared = yield* sharedGeometry;
+        let terminal: OnshapeError | undefined;
+        let missingLevel: OnshapeUnavailableError | undefined;
         const persistent: OnshapeBridge.OnshapeBridge["Service"] = {
           ...bridge,
           call: (call) =>
-            bridge.call(call).pipe(
+            shared.call(call).pipe(
               Effect.retry({ ...REPEATS, while: ({ _tag }) => _tag === "OnshapeUnavailableError" }),
               Effect.tapError((error) =>
                 Effect.sync(() => {
@@ -570,14 +595,18 @@ const make = Effect.gen(function* () {
                     error._tag === "OnshapeUnavailableError" &&
                     (call.path.endsWith("/tessellatededges") ||
                       call.query?.["angleTolerance"] !== undefined);
-                  if (error._tag !== "OnshapeTooLargeError" && !isExtra) ended.push(error);
+                  if (error._tag === "OnshapeTooLargeError" || isExtra) return;
+                  // A fallback can exhaust its retries while the original faces are still coming.
+                  if (error._tag === "OnshapeUnavailableError" && call.path.endsWith("/gltf"))
+                    missingLevel = error;
+                  else terminal ??= error;
                 }),
               ),
             ),
         };
         const geometry = yield* Effect.result(readGeometry({ bridge: persistent, ...key }));
         // Also when only the parts list is missing, or its shape would be kept without colors for ever.
-        const [error] = ended;
+        const error = terminal ?? (Result.isFailure(geometry) ? missingLevel : undefined);
         if (error !== undefined) return yield* new LoadStopped({ error });
         return yield* Effect.fromResult(geometry);
       },
@@ -644,9 +673,21 @@ const make = Effect.gen(function* () {
 
   const readDraftDrawing: CadAssemblies["Service"]["readDraftDrawing"] = Effect.fn(
     "CadAssemblies.readDraftDrawing",
-  )(function* ({ threadId, baseModelId, tab, draftRevision }) {
+  )(function* ({ threadId, baseModelId, tab, draftRevision, preview }) {
     const opened = yield* find(threadId);
-    const { saved, draft } = opened;
+    const { saved } = opened;
+    let draft = opened.draft;
+    // A local revision can repeat after an import. Only restore after the preview
+    // has matched the whole draft and supplied its immutable Onshape version.
+    if (preview && saved?.robot && !draft) {
+      const kept = yield* fileOf("drafts", threadId).pipe(
+        Effect.flatMap((file) => fs.readFileString(file)),
+        Effect.flatMap(decodeDrawing),
+        Effect.orElseSucceed(() => null),
+      );
+      if (kept?.drawing.preview !== preview || !sameJson(kept.ref, saved.assembly.ref)) return null;
+      draft = { ...kept, robot: saved.robot, assembly: saved.assembly };
+    }
     if (
       !draft?.drawing.replacements.length ||
       !saved?.robot ||
@@ -663,17 +704,64 @@ const make = Effect.gen(function* () {
     const file = yield* models
       .readAssembly({ threadId, draftModelId: draft.drawing.modelId })
       .pipe(Effect.orElseSucceed(() => null));
-    return file && opened.draft === draft && opened.saved === saved && !opened.isLoading
-      ? draft.drawing
-      : null;
+    if (
+      !file ||
+      opened.saved !== saved ||
+      opened.isLoading ||
+      (opened.draft && opened.draft !== draft)
+    )
+      return null;
+    opened.draft = draft;
+    return draft.drawing;
   });
 
+  type Draft = Parameters<CadAssemblies["Service"]["drawDraft"]>[0];
   const drawDraft: CadAssemblies["Service"]["drawDraft"] = Effect.fn("CadAssemblies.drawDraft")(
-    function* ({ threadId, tab, baseModelId, modelId, partIds, exact = false, draftRevision }) {
+    function* (input) {
+      const { threadId, preview } = input;
+      if (!input.exact) return yield* saveDraft(input);
+      const { saved, draft } = yield* find(threadId);
+      if (!preview || !saved || saved.robot?.modelId !== input.baseModelId) return null;
+      const assembly = saved.assembly;
+      // Local placements change the drawing, but not the mates solved for this pair of versions.
+      if (draft?.assembly === assembly && draft.drawing.exact && draft.drawing.preview === preview)
+        return yield* saveDraft({
+          ...input,
+          solved: { assembly, moved: draft.drawing.moved ?? [] },
+        });
+      const moved = yield* OnshapeBridge.signedInAccount(bridge).pipe(
+        Effect.flatMap((accountId) =>
+          previewPositions({ bridge, accountId, tab: assembly.ref }, assembly, preview),
+        ),
+        Effect.retry({ times: 1, while: (error) => error._tag === "OnshapeUnavailableError" }),
+        Effect.timeout("12 seconds"),
+        Effect.orElseSucceed(() => null),
+      );
+      if (!moved) return null;
+      return yield* saveDraft({ ...input, solved: { assembly, moved } });
+    },
+  );
+
+  const saveDraft = Effect.fn("CadAssemblies.saveDraft")(
+    function* ({
+      threadId,
+      tab,
+      baseModelId,
+      modelId,
+      partIds,
+      changed,
+      exact = false,
+      draftRevision,
+      preview,
+      solved,
+    }: Draft & {
+      solved?: { assembly: CadAssembly; moved: NonNullable<CadDraftDrawing["moved"]> };
+    }) {
       const opened = yield* find(threadId);
       const { saved, extra } = opened;
       if (
         !saved?.robot ||
+        (solved && saved.assembly !== solved.assembly) ||
         opened.isLoading ||
         saved.robot.modelId !== baseModelId ||
         saved.robot.revision !== saved.revision ||
@@ -710,13 +798,20 @@ const make = Effect.gen(function* () {
       )
         return null;
       const shapes = [...saved.shapes.map((s) => s.modelId), ...extra.shapes];
-      const replacements: Array<{ id: string; partId: string }> = [];
-      const shown = pieces.map((piece) => {
+      const replacements: Array<CadDraftDrawing["replacements"][number]> = [];
+      const positions = new Map(solved?.moved.map(({ id, place }) => [id, place]));
+      const shown = pieces.map((original) => {
+        const transform = positions.get(pieceId(original.path));
+        const piece = transform ? { ...original, transform } : original;
         if (piece.shape?.source !== source || piece.state !== "shown" || !piece.transform)
           return piece;
         const partId = partIds.get(piece.shape.partId);
         if (!partId) return piece;
-        replacements.push({ id: pieceId(piece.path), partId });
+        replacements.push({
+          id: pieceId(piece.path),
+          partId,
+          ...(changed?.has(partId) && { changed: true as const }),
+        });
         return { ...piece, shape: { source: shapes.length, partId } };
       });
       if (!replacements.length) return null;
@@ -727,23 +822,36 @@ const make = Effect.gen(function* () {
         shapes: [...shapes, modelId],
         movable: replacements.map(({ id }) => id),
         isWhole: true,
-        whenSaved: ({ modelId: drawn, own }) =>
-          Effect.sync(() => {
-            if (!drawn) return;
-            const drawnParts = replacements.filter(({ id }) => Object.hasOwn(own, id));
-            opened.draft = {
+        whenSaved: Effect.fnUntraced(function* ({ modelId: drawn, own }) {
+          if (!drawn) return;
+          const drawnParts = replacements.filter(({ id }) => Object.hasOwn(own, id));
+          opened.draft = {
+            assembly: saved.assembly,
+            tab,
+            robot: saved.robot,
+            drawing: {
+              draftRevision,
+              baseModelId,
+              exact,
+              modelId: drawn,
+              partModelId: modelId,
+              replacements: drawnParts,
+              ...(preview && { preview }),
+              ...(solved?.moved.length && { moved: solved.moved }),
+            },
+          };
+          if (exact && preview)
+            yield* encodeDrawing({
+              ref: saved.assembly.ref,
               tab,
-              robot: saved.robot,
-              drawing: {
-                draftRevision,
-                baseModelId,
-                exact,
-                modelId: drawn,
-                partModelId: modelId,
-                replacements: drawnParts,
-              },
-            };
-          }),
+              drawing: opened.draft.drawing,
+            }).pipe(
+              Effect.flatMap((contents) =>
+                fileOf("drafts", threadId).pipe(Effect.flatMap((file) => write(file, contents))),
+              ),
+              Effect.ignore({ log: true }),
+            );
+        }),
       });
       return answer.modelId && opened.draft?.drawing.replacements.length
         ? opened.draft.drawing
@@ -982,6 +1090,12 @@ const make = Effect.gen(function* () {
       Effect.uninterruptible(replaceWith(input, request, order, accountId, read)),
     );
   });
+  const stopLoading = Effect.fnUntraced(function* (opened: Opened) {
+    if (opened.loading === null) return;
+    yield* Fiber.interrupt(opened.loading);
+    // A fork interrupted before it starts never installs the size read's finalizer.
+    yield* opened.sizesReady.open;
+  });
   const replaceWith = Effect.fnUntraced(function* (
     { threadId, url, openingId }: CadOpenAssemblyInput,
     request: Opening | undefined,
@@ -1028,7 +1142,7 @@ const make = Effect.gen(function* () {
         opened.drawing.withPermit,
       );
     }
-    if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
+    yield* stopLoading(opened);
     const among = surroundings && (yield* hashOf(surroundings));
 
     const before = opened.saved;
@@ -1055,8 +1169,10 @@ const make = Effect.gen(function* () {
       stoppedBy: null,
     };
     yield* save(saved);
+    const sizesReady = yield* Latch.make();
     const next = Object.assign(opened, {
       saved,
+      sizesReady,
       lastRead: { order, tab },
       openingId,
       thumbnail: robot === null ? yield* thumbnailFor(accountId, assembly.ref) : null,
@@ -1064,24 +1180,23 @@ const make = Effect.gen(function* () {
       asksFor: accountId,
       extra: sameTab ? opened.extra : NO_EXTRA,
     });
-    // Load sizes alongside geometry. A later sync interrupts both, and only the same assembly
-    // can receive the answer. Serialize file saves with drawing, just like a new picture.
-    opened.loadingSizes = true;
+    // Publish the bounded size read before queuing its disk write behind any drawing in progress.
+    // A later sync interrupts both. Only the same assembly can receive the answer.
     const sizes = readStudios.pipe(
-      Effect.flatMap(({ studios, incomplete }) =>
-        opened.drawing.withPermit(
-          Effect.gen(function* () {
-            if (opened.saved?.assembly !== assembly) return;
-            if (incomplete && opened.saved.studios && !opened.saved.missingSizes) return;
-            opened.saved = { ...opened.saved, studios, missingSizes: incomplete };
-            yield* save(opened.saved).pipe(Effect.ignore({ log: true }));
-          }),
-        ),
-      ),
-      Effect.ensuring(
-        Effect.sync(() => {
-          opened.loadingSizes = false;
-        }),
+      Effect.map(({ studios, incomplete }) => {
+        if (opened.saved?.assembly !== assembly) return false;
+        if (incomplete && opened.saved.studios && !opened.saved.missingSizes) return false;
+        opened.saved = { ...opened.saved, studios, missingSizes: incomplete };
+        return true;
+      }),
+      Effect.ensuring(sizesReady.open),
+      Effect.flatMap((updated) =>
+        updated
+          ? Effect.suspend(() => (opened.saved ? save(opened.saved) : Effect.void)).pipe(
+              opened.drawing.withPermit,
+              Effect.ignore({ log: true }),
+            )
+          : Effect.void,
       ),
     );
     opened.loading = yield* Effect.all(
@@ -1146,7 +1261,7 @@ const make = Effect.gen(function* () {
       // First, so that nobody hears of an assembly that is no longer read and still there.
       Object.assign(opened, { saved: null, extra: NO_EXTRA, expected: null });
       yield* announce(threadId);
-      if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
+      yield* stopLoading(opened);
       yield* models.dropAssembly({ threadId }).pipe(Effect.ignore({ log: true }));
       yield* fileOf("threads", threadId).pipe(
         Effect.flatMap((filePath) => fs.remove(filePath, { force: true })),
@@ -1159,14 +1274,17 @@ const make = Effect.gen(function* () {
 
   const read: CadAssemblies["Service"]["read"] = Effect.fn("CadAssemblies.read")(function* ({
     threadId,
+    waitForSizes,
   }) {
     const opened = yield* find(threadId);
+    if (waitForSizes && opened.saved && (!opened.saved.studios || opened.saved.missingSizes))
+      yield* opened.sizesReady.await;
     const { saved } = opened;
     if (saved === null) return yield* refuse("no-assembly");
     return {
       revision: saved.revision,
       ...((!saved.studios || saved.missingSizes) && {
-        sizes: opened.loadingSizes ? ("loading" as const) : ("incomplete" as const),
+        sizes: opened.sizesReady.isOpen() ? ("incomplete" as const) : ("loading" as const),
       }),
       assembly: saved.assembly,
       ...(saved.studios && { studios: saved.studios }),
@@ -1352,4 +1470,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(CadAssemblies, make);
+export const layer = Layer.effect(CadAssemblies, make).pipe(Layer.provide(geometryCalls));

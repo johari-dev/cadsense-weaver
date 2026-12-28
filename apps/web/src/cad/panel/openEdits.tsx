@@ -3,27 +3,64 @@ import { useRef, useState } from "react";
 
 import type { RunEdit, UpdateDraft } from "../edit/cadEditing";
 
-const frame = () => new Promise<void>((resolve) => setTimeout(resolve, 16));
-/** A field closes in a moment once its text is saved. */
-const FRAMES_TO_CLOSE = 30;
-/** In milliseconds. Whoever clicked is told then that nothing was sent. */
 const MOST_TO_WAIT = 15_000;
 
-/** An edit that has begun. Once given up, nobody waits for it, and what it still saves goes nowhere unseen. */
 interface RunningEdit {
+  readonly done: Promise<boolean>;
   isGivenUp: boolean;
 }
 
 interface Edits {
-  /** How many fields have text that is not saved. */
-  typing: number;
-  last: Promise<unknown>;
-  /** Those that are not through. One can have something to read before it is saved. */
+  /** Fields with text. A click blurs the field before Send runs, starting the save unless it was invalid. */
+  readonly fields: Set<() => boolean>;
   readonly running: Set<RunningEdit>;
-  /** How many were refused, such as an undo. */
-  refused: number;
-  /** The revisions that the user's saves here made. */
   readonly saved: Set<number>;
+  /** Linking the new part preserves its features and names, but assigns a revision. */
+  linked?: { from: number; to: number };
+  /** Later saves wait only for the server to take this click, never for the merge. */
+  sending: Promise<void> | null;
+}
+
+/** Hold later saves until this click is accepted or fails, even if the request rejects. */
+async function settleEdits(
+  edits: Edits,
+  shown: number,
+  stop: () => null,
+  setSettling: (active: boolean) => void,
+  send?: (revision: number) => Promise<unknown>,
+) {
+  const pending = [...edits.running];
+  const taken = Promise.withResolvers<void>();
+  edits.sending = taken.promise;
+  setSettling(true);
+  try {
+    if (pending.length) {
+      const timeout = Promise.withResolvers<null>();
+      const timer = setTimeout(() => timeout.resolve(null), MOST_TO_WAIT);
+      const answers = await Promise.race([
+        Promise.all(pending.map((edit) => edit.done)),
+        timeout.promise,
+      ]);
+      clearTimeout(timer);
+      if (!answers) {
+        for (const edit of pending) {
+          edit.isGivenUp = true;
+          edits.running.delete(edit);
+        }
+        return stop();
+      }
+      if (answers.includes(false)) return stop();
+    }
+    let revision = shown;
+    // A gap belongs to a different writer. Leave the server's exact revision check in force.
+    while (edits.saved.has(revision + 1)) revision += 1;
+    if (send) await send(revision);
+    return revision;
+  } finally {
+    edits.sending = null;
+    setSettling(false);
+    taken.resolve();
+  }
 }
 
 /**
@@ -37,109 +74,80 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
     const known = all.current.get(threadKey);
     if (known) return known;
     const edits: Edits = {
-      typing: 0,
-      last: Promise.resolve(),
+      fields: new Set(),
+      sending: null,
       running: new Set(),
-      refused: 0,
       saved: new Set(),
     };
     all.current.set(threadKey, edits);
     return edits;
   };
-  const saverOf =
-    (edits: Edits, edit: RunningEdit): UpdateDraft =>
-    (input) => {
-      const saving = updateDraft(input).then((result) => {
-        if (result._tag === "Success" && !edit.isGivenUp) edits.saved.add(result.value.revision);
-        return result;
-      });
-      if (!edit.isGivenUp) edits.last = saving;
-      return saving;
+  // Register before reading an undo version or joining the writer's queue, not when the write starts.
+  const track = <A,>(run: (save: UpdateDraft) => Promise<A>, saved: (answer: A) => boolean) => {
+    const edits = editsHere();
+    const before = edits.sending;
+    const complete = Promise.withResolvers<boolean>();
+    const edit = { isGivenUp: false, done: complete.promise };
+    edits.running.add(edit);
+    const save: UpdateDraft = async (input) => {
+      // Only follow our own setTarget response. The displayed revision may still be behind
+      // or already include another writer. Undo must always use the history it read.
+      const linked = edits.linked;
+      const result = await updateDraft(
+        linked && input.revision === linked.from && !input.step && !input.variableChanges
+          ? { ...input, revision: linked.to }
+          : input,
+      );
+      if (result._tag === "Success" && !edit.isGivenUp) edits.saved.add(result.value.revision);
+      return result;
     };
+    // Wait before the writer builds the change, so it sees the preceding save.
+    const answer = before ? before.then(() => run(save)) : run(save);
+    void answer
+      .then(
+        (value) => complete.resolve(saved(value)),
+        () => complete.resolve(false),
+      )
+      .finally(() => edits.running.delete(edit));
+    return answer;
+  };
   const [stoppedIn, setStoppedIn] = useState<string | null>(null);
+  const [settlingIn, setSettlingIn] = useState<string | null>(null);
   return {
+    isSettling: settlingIn === threadKey,
+    isLinkRevision: (revision: number) => editsHere().linked?.to === revision,
+    onLinked: (from: number, to: number) => {
+      editsHere().linked = { from, to };
+    },
     /** The last click on Send here sent nothing, because of an open edit. */
     isStopped: stoppedIn === threadKey,
-    /** For a save that is an edit by itself. */
-    updateDraft: ((input) => {
+    updateDraft: ((input) =>
+      track(
+        (save) => save(input),
+        (result) => result._tag === "Success",
+      )) satisfies UpdateDraft,
+    runEdit: ((run) => track(run, (problem) => problem === null)) satisfies RunEdit,
+    startTyping: (isSaving: () => boolean = () => false) => {
       const edits = editsHere();
-      const edit = { isGivenUp: false };
-      edits.running.add(edit);
-      return saverOf(edits, edit)(input).finally(() => edits.running.delete(edit));
-    }) satisfies UpdateDraft,
-    /** For an edit that does more than save, from its beginning. `run` answers with why it was not saved, or null. */
-    runEdit: ((run) => {
-      const edits = editsHere();
-      const edit = { isGivenUp: false };
-      edits.running.add(edit);
-      const running = run(saverOf(edits, edit));
-      void running
-        .then(
-          (problem) => problem !== null,
-          () => true,
-        )
-        .then((isRefused) => {
-          edits.running.delete(edit);
-          if (isRefused && !edit.isGivenUp) edits.refused += 1;
-        });
-      return running;
-    }) satisfies RunEdit,
-    /** For a field while it has text that is not saved. Call what it returns once that is over. */
-    startTyping: () => {
-      const edits = editsHere();
-      edits.typing += 1;
-      return () => void (edits.typing -= 1);
+      edits.fields.add(isSaving);
+      return () => void edits.fields.delete(isSaving);
     },
-    /**
-     * Waits until all that was there at the click is saved, and gives the revision that has it: `shown`, or the
-     * user's own edits right after it. With somebody else's edit between them it stays at one from before, which
-     * the server refuses. Null while a field still has text, because it is wrong, was refused or needs an answer.
-     * Also when the user goes on meanwhile, whose next edit they have not sent, or when no answer comes.
-     */
-    settle: async (shown: number, page: Document) => {
+    /** Only the edits already underway belong to this click. Later typing can continue immediately.
+     * When sending, let the server capture this revision before another field saves over it. */
+    settle: async (shown: number, send?: (revision: number) => Promise<unknown>) => {
       const edits = editsHere();
-      const { refused } = edits;
+      if (edits.sending) return null;
       setStoppedIn(null);
-      let hasGoneOn = false;
-      const goOn = () => void (hasGoneOn = true);
-      const events = ["pointerdown", "keydown", "beforeinput"] as const;
-      for (const event of events) page.addEventListener(event, goOn, true);
-      const until = performance.now() + MOST_TO_WAIT;
-      const isLate = () => performance.now() > until;
-      let saving: Promise<unknown>;
-      do {
-        // The field starts to save only after the click that leaves it, and a second edit after the first.
-        await frame();
-        saving = edits.last;
-        let isDone = false;
-        void saving.finally(() => (isDone = true));
-        while ((!isDone || edits.running.size > 0) && !hasGoneOn && !isLate()) await frame();
-        // The next click need not wait for it again. It sends what is on screen then.
-        if (isLate()) {
-          for (const edit of edits.running) edit.isGivenUp = true;
-          edits.running.clear();
-          // An edit can have begun to save since this round started, so not only when this one is not through.
-          edits.last = saving = Promise.resolve();
-        }
-        await frame();
-      } while (saving !== edits.last && !hasGoneOn && !isLate());
-      for (let nth = 0; edits.typing > 0 && nth < FRAMES_TO_CLOSE; nth += 1) await frame();
-      for (const event of events) page.removeEventListener(event, goOn, true);
-      if (
-        hasGoneOn ||
-        isLate() ||
-        saving !== edits.last ||
-        edits.running.size > 0 ||
-        edits.typing > 0 ||
-        // What it was to take out or put in is not what goes to Onshape then.
-        edits.refused !== refused
-      ) {
+      const stop = () => {
         setStoppedIn(threadKey);
         return null;
-      }
-      let revision = shown;
-      while (edits.saved.has(revision + 1)) revision += 1;
-      return revision;
+      };
+      if ([...edits.fields].some((isSaving) => !isSaving())) return stop();
+      const setSettling = (active: boolean) => {
+        if (active) setSettlingIn(threadKey);
+        else setSettlingIn((key) => (key === threadKey ? null : key));
+      };
+      return settleEdits(edits, shown, stop, setSettling, send);
     },
   };
 }
@@ -148,6 +156,6 @@ export type OpenEdits = ReturnType<typeof useOpenEdits>;
 /** After a click on Send that `settle` stopped. */
 export const OpenEditNote = (props: { readonly className: string }) => (
   <p role="alert" className={props.className}>
-    <T>A size or a name was not saved in time, so nothing was sent. Finish it, then send.</T>
+    <T>An edit was not saved, so nothing was sent.</T>
   </p>
 );

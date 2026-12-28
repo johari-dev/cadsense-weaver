@@ -54,10 +54,14 @@ const Revision = Schema.Union([NonNegativeInt, Schema.NonEmptyString]).annotate(
     "From cad_read, cad_start or cad_edit. For a shared size use the assembly revision from the message.",
 });
 
+const SEND =
+  "For questions about Send, use `sent` for the user's last Send, its status, values and later draft changes. Never suggest sending again while the outcome is pending or unknown.";
+
 const CadReadTool = Tool.make("cad_read", {
   ...shared,
   description:
-    "Read the draft or pass part to inspect any editable part in the assembly directly. Use variable to find shared sizes by name or description (empty string for all). Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. CAD work needs no project files: do not look for any, and write no requirements, specs, plans or notes unless the user asks for one.",
+    SEND +
+    " Read the draft or pass part to inspect any editable part in the assembly directly. Use variable to find shared sizes by name or description (empty string for all). Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. CAD work needs no project files: do not look for any, and write no requirements, specs, plans or notes unless the user asks for one.",
   parameters: Schema.Struct({
     part: Part,
     variable: Schema.optional(Schema.String),
@@ -71,6 +75,7 @@ const CadReadTool = Tool.make("cad_read", {
   }),
   success: Schema.Struct({
     revision: Revision,
+    sent: Schema.optional(Lines),
     partStudio: Schema.optional(Schema.String),
     features: Schema.optional(Lines),
     variables: Schema.optional(Lines),
@@ -172,7 +177,7 @@ Each step has a name of its own, and later steps use it. "Text" at the end is wh
 const CadEditTool = Tool.make("cad_edit", {
   ...shared,
   description:
-    'Add, update or delete features in the draft, all or none. Make requested changes directly, with no plan or file. For a named part pass part and its cad_read revision. For a shared size in the message use set_variable directly with the assembly revision, name and new expression. It changes every part that uses it. Change a local variable via its feature. If a revision is stale read again. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Draw only points in that sketch and pick them as `qBodyType(qCreatedBy(makeId(id), EntityType.VERTEX), BodyType.POINT)`: a sketch on a face holds the outline of that face too, so without qBodyType the hole is also drilled at every corner of the part. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Give each part you draw a telling name with set_part in the same call, by the feature that begins it, and a color if the user wants one. The shape is saved also when a name cannot be set, which `notNamed` says. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. You edit the draft. If this computer cannot show the whole change, the open CAD panel may preview it on a temporary Onshape branch. Only the user can send it to main. It is rebuilt on this computer at once: `rebuilt` says how that went, and `parts` what came out and how large. Compare the sizes with what the user asked for, and fix what is wrong. They are of a box around the drawn shape, so a round side can measure a little less, and a turned copy more, without being wrong. No cad_check is needed after it. In one sentence give the old and new values in the draft. Add one sentence only for a problem or something that no longer fits. No tables, plans or instructions. Ask one short question only if two equally likely meanings would change different things.',
+    'Add, update or delete features in the draft, all or none. Make requested changes directly, with no plan or file. For a named part pass part and its cad_read revision. For a shared size in the message use set_variable directly with the assembly revision, name and new expression. It changes every part that uses it. Change a local variable via its feature. If a revision is stale read again. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Draw only points in that sketch and pick them as `qBodyType(qCreatedBy(makeId(id), EntityType.VERTEX), BodyType.POINT)`: a sketch on a face holds the outline of that face too, so without qBodyType the hole is also drilled at every corner of the part. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Give each part you draw a telling name with set_part in the same call, by the feature that begins it, and a color if the user wants one. The shape is saved also when a name cannot be set, which `notNamed` says. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. You edit the draft. If this computer cannot show the whole change, the open CAD panel may preview it on a temporary Onshape branch. Only the user can send it to main. Assembly size edits return before preview. For other edits: `rebuilt` says how that went, and `parts` what came out and how large. Compare the sizes with what the user asked for, and fix what is wrong. They are of a box around the drawn shape, so a round side can measure a little less, and a turned copy more, without being wrong. After a clean edit answer immediately without reading, checking or viewing again unless the user asked for more. Give the old and new draft values in everyday terms. For shared sizes omit variable names and local preview limitations. Add one sentence only for a problem or something that no longer fits. No tables, plans or instructions. Ask one short question only if two equally likely meanings would change different things.',
   parameters: Schema.Struct({
     revision: Revision,
     part: Part,
@@ -205,14 +210,14 @@ const CadEditTool = Tool.make("cad_edit", {
 const CadCheckTool = Tool.make("cad_check", {
   ...shared,
   description:
-    "Check the draft without Onshape: required inputs, expressions, references, features that use a deleted one, sketch dimensions that point the wrong way, `rebuilt`: how a rebuild on this computer went, and where it stopped, and `parts`: what came out, and names that go to no part. `sent` says whether Onshape built the same shape of what the user sent last, and where it differs. cad_edit already answers with `rebuilt` and `parts`, so use this when you come back to a draft, after an edit by the user, to see what `sent` says, or when an answer says so. Fix what it finds. Say what was not rebuilt here. The open CAD panel may already be showing a preview from a temporary Onshape branch. This local check cannot confirm that. Only the user can send the draft to main by clicking Send in the CAD panel. Never claim that a preview was sent to main.",
+    SEND +
+    " Check the draft without Onshape: required inputs, expressions, references, features that use a deleted one, sketch dimensions that point the wrong way, `rebuilt`: how a rebuild on this computer went, and where it stopped, and `parts`: what came out, and names that go to no part. `sent` says whether Onshape built the same shape of what the user sent last, and where it differs. Except for shared assembly sizes, cad_edit already answers with `rebuilt` and `parts`, so use this when you come back to a draft, after an edit by the user, to see what `sent` says, or when an answer says so. Fix what it finds. Say what was not rebuilt here. The open CAD panel may already be showing a preview from a temporary Onshape branch. This local check cannot confirm that. Only the user can send the draft to main by clicking Send in the CAD panel. Never claim that a preview was sent to main.",
   success: Schema.Struct({
     revision: NonNegativeInt,
+    sent: Schema.optional(Lines),
     changes: Lines,
     problems: Problems,
     rebuilt: Lines,
-    /** Absent when nothing that was sent waits for a merge. */
-    sent: Schema.optional(Lines),
     parts: Lines,
     userSaid,
     notChecked: Schema.optional(Lines),

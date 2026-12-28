@@ -16,21 +16,31 @@ import { useTooltipWithAccount } from "./CadNotes";
 export function CadSendButton({
   threadRef,
   onCheckFirst,
+  disabledReason,
   ...props
 }: Pick<
   ComponentProps<typeof Button>,
   "type" | "disabled" | "onClick" | "onPointerDown" | "aria-describedby"
-> & { readonly threadRef: ScopedThreadRef; readonly onCheckFirst?: () => void }) {
+> & {
+  readonly threadRef: ScopedThreadRef;
+  readonly onCheckFirst?: () => void;
+  readonly disabledReason?: string | undefined;
+}) {
   const gt = useGT();
   const label = onCheckFirst ? gt`Send to Onshape and merge` : gt`Send to Onshape`;
   const tooltip = useTooltipWithAccount(threadRef, label);
   const send = (
     <SharedTooltipTrigger
-      label={tooltip}
+      disabled={disabledReason ? false : undefined}
+      label={disabledReason ?? tooltip}
       className="whitespace-pre-line"
       render={
         <Button
-          className="pointer-coarse:min-h-11"
+          className={
+            disabledReason
+              ? "pointer-coarse:min-h-11 disabled:pointer-events-auto disabled:cursor-not-allowed"
+              : "pointer-coarse:min-h-11"
+          }
           size={props.type === "submit" ? "sm" : "xs"}
           aria-label={label}
           {...props}

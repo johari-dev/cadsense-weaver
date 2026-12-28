@@ -580,22 +580,63 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
-  it.effect("falls back to a UTF-8 LC_CTYPE when no locale is available on macOS", () =>
+  it.effect.each([
+    {},
+    { LANG: "SimplifiedChinese.UTF-8" },
+    { LC_ALL: "x-abcdefghij" },
+    { LC_CTYPE: "中文语言.UTF-8" },
+  ])("falls back to a UTF-8 LC_CTYPE without a usable macOS shell locale: %j", (locale) =>
     Effect.gen(function* () {
-      const env: NodeJS.ProcessEnv = {
-        SHELL: "/bin/zsh",
-        PATH: "/usr/bin",
-      };
+      const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
 
       yield* runShellEnvironment({
         env,
         platform: "darwin",
-        handler: () => envOutput({ PATH: "/opt/homebrew/bin:/usr/bin" }),
+        handler: () => envOutput({ PATH: "/opt/homebrew/bin:/usr/bin", ...locale }),
       });
 
+      assert.equal(env.PATH, "/opt/homebrew/bin:/usr/bin");
       assert.equal(env.LANG, undefined);
       assert.equal(env.LC_ALL, undefined);
       assert.equal(env.LC_CTYPE, "en_US.UTF-8");
+    }),
+  );
+
+  it.effect("keeps usable macOS shell locales alongside an overlong language", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+
+      yield* runShellEnvironment({
+        env,
+        platform: "darwin",
+        handler: () =>
+          envOutput({
+            PATH: "/usr/bin",
+            LANG: " zh_Hans_CN.UTF-8 ",
+            LC_ALL: "I_abcdefghij",
+            LC_CTYPE: "x-abcdefghi.UTF-8",
+          }),
+      });
+
+      assert.equal(env.LANG, "zh_Hans_CN.UTF-8");
+      assert.isUndefined(env.LC_ALL);
+      assert.equal(env.LC_CTYPE, "x-abcdefghi.UTF-8");
+    }),
+  );
+
+  it.effect("leaves an inherited macOS locale untouched by the login shell", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin", LANG: "fr_CA.UTF-8" };
+
+      yield* runShellEnvironment({
+        env,
+        platform: "darwin",
+        handler: () => envOutput({ PATH: "/usr/bin", LANG: "de_DE.UTF-8", LC_ALL: "C" }),
+      });
+
+      assert.equal(env.LANG, "fr_CA.UTF-8");
+      assert.isUndefined(env.LC_ALL);
+      assert.isUndefined(env.LC_CTYPE);
     }),
   );
 

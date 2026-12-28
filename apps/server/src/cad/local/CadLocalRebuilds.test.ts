@@ -91,7 +91,9 @@ import * as fs from "node:fs";
 import * as readline from "node:readline";
 const send = (answer) => fs.writeSync(1, JSON.stringify(answer) + "\\n");
 for await (const line of readline.createInterface({ input: process.stdin })) {
-  const { id, features, modelPath, onshape } = JSON.parse(line);
+  const { id, features, modelPath, onshape, original, prepareOnly } = JSON.parse(line);
+  if (original) fs.appendFileSync(original.onshapePath + ".parts", prepareOnly ? "w" : "d");
+  if (prepareOnly) fs.writeFileSync(original.onshapePath + ".prepared", "");
   const onshapePath = onshape && onshape.path;
   if (onshapePath !== null) fs.appendFileSync(onshapePath + ".asked", "x");
   const [crash, ...later] = onshapePath === null ? [] : fs.readFileSync(onshapePath, "utf8").split(" ").filter(Boolean);
@@ -313,13 +315,13 @@ const startWorld = Effect.fn("startWorld")(function* (
       yield* fs.writeFileString(file, text);
       return file;
     }),
-    /** Starts to watch, and gives the wait for the puppet to be inside a feature that never ends. */
-    watchForStuck: Effect.gen(function* () {
+    /** Listen before asking the worker, so even its first write is seen. */
+    watchForFile: Effect.fnUntraced(function* (suffix: string) {
       const watching = yield* Deferred.make<void>();
       const stuck = yield* fs
         .watch(folder, { onReady: () => Deferred.doneUnsafe(watching, Effect.void) })
         .pipe(
-          Stream.filter((event) => event.path.endsWith(".stuck")),
+          Stream.filter((event) => event.path.endsWith(suffix)),
           Stream.runHead,
           Effect.forkScoped,
         );
@@ -393,6 +395,8 @@ it.live("D1 D5 S4 rebuilds an edited draft without touching the draft or Onshape
 
       yield* world.edit(mine, [thickness("20 mm")]);
       const draft = yield* world.mirror.readDraft({ threadId: mine });
+      const rebuilding = yield* world.until(mine, (state) => state.rebuilding === draft.revision);
+      assert.notProperty(rebuilding, "original");
       const second = yield* world.rebuild();
       assert.isNull(second.stop, JSON.stringify(second.stop));
       assert.deepInclude(second, { draftRevision: draft.revision, leftOut: [] });
@@ -519,6 +523,65 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       const failed = yield* world.rebuild();
       assert.deepInclude(failed.stop, { featureId: nothing.featureId, reason: "failed" });
       assert.notProperty(failed, "originalStop");
+    }),
+  ),
+);
+
+// The clean version still needs its stops and face names. It never needs a second
+// partial drawing, and a sync must not leave an explicit caller with no result.
+it.live(
+  "prepares on selection, skips the partial drawing after sync and builds the next edit",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* startWorld([[mine, bracket]], { puppet: true });
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* world.onshapeHasText("");
+        const calls = fs.readFileString(path + ".parts");
+        const waitForDraft = Effect.gen(function* () {
+          const { revision } = yield* world.mirror.readDraft({ threadId: mine });
+          return yield* world.until(mine, ({ result }) => result?.draftRevision === revision);
+        });
+        const prepared = yield* world.watchForFile(".prepared");
+        const clean = yield* world.until(mine, (state) => state.rebuilding !== null);
+        assert.notProperty(clean, "original");
+        yield* waitForDraft;
+        yield* prepared;
+        assert.strictEqual(yield* calls, "w");
+        yield* world.edit(mine, [thickness("20 mm")]);
+        const rebuilding = yield* world.until(mine, (state) => state.rebuilding !== null);
+        assert.propertyVal(rebuilding, "original", "incomplete");
+        yield* waitForDraft;
+        assert.strictEqual(yield* calls, "wd");
+        const draft = yield* world.mirror.readDraft({ threadId: mine });
+        yield* world.syncFeatures(mine, draft.workingFeatures);
+        const { result } = yield* waitForDraft;
+        assert.strictEqual(result?.stop?.reason, "differs-from-onshape");
+        assert.strictEqual(yield* calls, "wd");
+        yield* world.edit(mine, [thickness("25 mm")]);
+        yield* waitForDraft;
+        assert.strictEqual(yield* calls, "wdd");
+      }),
+    ),
+);
+
+it.live("a clean sync supplies fresh face names to a rebuild already waiting for the edit", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld();
+      yield* world.edit(mine, [thickness("20 mm")]);
+      const saving = yield* Deferred.make<void>();
+      world.beforeSave(Effect.andThen(Deferred.succeed(saving, undefined), Effect.never));
+      const waiting = yield* Effect.forkScoped(world.rebuild());
+      yield* Deferred.await(saving);
+      world.beforeSave(Effect.void);
+      const draft = yield* world.mirror.readDraft({ threadId: mine });
+      yield* world.syncFeatures(mine, draft.workingFeatures);
+      const { revision } = yield* world.mirror.readDraft({ threadId: mine });
+      yield* world.until(mine, ({ result }) => result?.draftRevision === revision);
+      const result = yield* Fiber.join(waiting);
+      assert.strictEqual(result.draftRevision, revision);
+      assert.isAbove(result.syncedFaces?.length ?? 0, 0);
     }),
   ),
 );
@@ -1046,6 +1109,8 @@ it.live("W3 a part that could not be compared for lack of text is compared once 
 
       yield* world.haveText(textOf(borePoint));
       yield* world.edit(mine, [thickness("20 mm")]);
+      const rebuilding = yield* world.until(mine, (state) => state.rebuilding !== null);
+      assert.propertyVal(rebuilding, "original", "unknown");
       assert.deepInclude((yield* world.rebuild()).stop, { reason: "differs-from-onshape" });
     }),
   ),
@@ -1360,7 +1425,7 @@ it.live("S5 leaving a milestone ends its rebuild, and the draft's goes on", () =
       yield* world.edit(mine, [addLast(stuck, plate.at(-1)!.featureId)]);
       const milestone = yield* world.keep("Stuck");
       yield* world.edit(mine, [{ _tag: "delete-feature", featureId: stuck.featureId }]);
-      const isStuck = yield* world.watchForStuck;
+      const isStuck = yield* world.watchForFile(".stuck");
       const looking = yield* Effect.forkScoped(world.rebuildMilestone(milestone));
       yield* isStuck;
       const draft = yield* Effect.forkScoped(world.rebuild());

@@ -315,6 +315,28 @@ it("leaves an Escape the composer does not handle unclaimed for app commands", a
   expect(reached).toEqual([false]);
 });
 
+it("keeps the caret at the end when voice typing removes a command just before focus", async () => {
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  await using screen = await render(
+    <Composer value="hello send" richTextEnabled skills={[]} editorRef={editorRef} />,
+  );
+  const editor = editorIn(screen.container);
+  await act(async () => editorRef.current!.focusAtEnd());
+
+  await act(async () => {
+    const text = editor.view.dom.querySelector("p")!.firstChild!;
+    window.getSelection()!.setBaseAndExtent(text, 5, text, 10);
+    document.execCommand("delete");
+    // Refocus in the same task, before ProseMirror reads the browser edit.
+    expect(text.textContent).toBe("hello");
+    expect(editor.state.doc.textContent).toBe("hello send");
+    editorRef.current!.focusAtEnd();
+  });
+
+  await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("hello"));
+  expect(editorRef.current!.readSelectionRange()).toEqual({ start: 5, end: 5 });
+});
+
 it.each([true])(
   "composes an umlaut without wrapping the preedit text (rich text: %s)",
   async (richTextEnabled) => {

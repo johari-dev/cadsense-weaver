@@ -10,6 +10,7 @@ import * as NodeURL from "node:url";
 import { FeatureScriptRuntime, sketchReferences } from "@t3tools/featurescript";
 
 import { type BuiltDraft, makeBuilder } from "./cad/local/buildDraft.ts";
+import { keepOriginal } from "./cad/local/keepOriginal.ts";
 import { differingPlaces } from "./cad/local/differingPlaces.ts";
 import { endWithParent } from "./cad/local/endWithParent.ts";
 import { namesInOnshape } from "./cad/local/namesInOnshape.ts";
@@ -50,10 +51,12 @@ const referencesFor = ({ sketchText }: Pick<BuildRequest, "sketchText">) => {
 };
 
 let id = 0;
-const { build, buildPartly } = makeBuilder(runtime, {
+const { build, buildPartly, prepare } = makeBuilder(runtime, {
   onFeature: (featureId) => send({ type: "feature", id, featureId }),
   onDrawing: () => send({ type: "drawing", id }),
 });
+
+const judge = keepOriginal(prepare);
 
 const compare = (
   { onshape }: BuildRequest,
@@ -98,14 +101,20 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
   };
   if (request.original !== undefined) {
     const { onshapePath, ...original } = request.original;
-    const partly = buildPartly(
-      { ...request, references: referencesFor(request) },
-      {
-        ...original,
-        references: referencesFor(original),
-        onshape: NodeFS.readFileSync(onshapePath),
-      },
+    const base = {
+      ...original,
+      references: referencesFor(original),
+      onshape: NodeFS.readFileSync(onshapePath),
+    };
+    const { judged, usedOriginal } = judge(
+      request.draft,
+      base,
+      request.cache,
+      request.prepareOnly === "assembly",
     );
+    const partly = request.prepareOnly
+      ? null
+      : buildPartly({ ...request, references: referencesFor(request) }, base, judged);
     const { file = null, ...rest } = partly ?? {};
     send({
       type: "built",
@@ -116,6 +125,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       reused: 0,
       modelId: save(file),
       comparison: { result: "not-compared" },
+      usedOriginal,
       partly: partly && (rest as Omit<typeof partly, "file">),
       memoryBytes: runtime.memoryBytes(),
     });

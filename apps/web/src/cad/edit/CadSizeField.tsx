@@ -38,7 +38,7 @@ export function CadSizeField(props: {
   /** The field closed with text that was not saved, so its own message is gone. */
   readonly onLost: (problem: string) => void;
   /** The user started typing. Call what it returns once the text is saved or gone. */
-  readonly onTyping: () => () => void;
+  readonly onTyping: (isSaving: () => boolean) => () => void;
 }) {
   const { size, was } = props;
   const gt = useGT();
@@ -46,7 +46,9 @@ export function CadSizeField(props: {
   const messageId = useId();
   const input = useRef<HTMLInputElement>(null);
   /** The newest value on its way to the draft. A later one can follow before it arrives. */
-  const queued = useRef<{ readonly expression: string } | null>(null);
+  const queued = useRef<{ readonly expression: string; text: string } | null>(null);
+  // A successful save can finish between blur and click, before React closes the field.
+  const savedText = useRef<string | null>(null);
   /** Set while the field warns that the size changed. Only Enter may then replace it. */
   const warned = useRef(false);
   /** The text the field is asking about. Only Enter may then save it. */
@@ -95,7 +97,9 @@ export function CadSizeField(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a click on the model closes the field, and only unmounting tells it so
   useEffect(() => () => close(), []);
-  const startTyping = useEffectEvent(() => props.onTyping());
+  const startTyping = useEffectEvent(() =>
+    props.onTyping(() => (queued.current?.text ?? savedText.current) === input.current?.value),
+  );
   const isTyping = typed !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the model for as long as the text is not saved, also if the field goes away
   useEffect(() => (isTyping ? startTyping() : undefined), [isTyping]);
@@ -120,7 +124,11 @@ export function CadSizeField(props: {
     }
     const { expression } = next;
     // Enter and leaving the field both save.
-    if (queued.current?.expression === expression) return;
+    if (queued.current?.expression === expression) {
+      // For example, blur after replacing “0.3” with “0.3 in” while Enter is saving it.
+      queued.current.text = typed.text;
+      return;
+    }
     const doubt = doubtAbout(gt, isReadable(expression) ? [] : [expression]);
     if (doubt !== null && (by === "blur" || doubted.current !== expression)) {
       doubted.current = expression;
@@ -139,22 +147,23 @@ export function CadSizeField(props: {
     doubted.current = null;
     setProblem(null);
     const expected = queued.current?.expression ?? size.expression;
-    const mine = { expression };
+    const mine = { expression, text: typed.text };
     queued.current = mine;
     const failure = await props.onSave(expression, expected);
     // A newer value is on its way, and reports for both.
     if (queued.current !== mine) return;
     queued.current = null;
+    savedText.current = failure === null ? mine.text : null;
     if (failure !== null && input.current === null) return lose(failure);
     // What the field says about text typed since stays, unless there is something worse to say.
-    if (failure !== null || input.current?.value === typed.text) {
+    if (failure !== null || input.current?.value === mine.text) {
       doubted.current = null;
       setProblem(failure);
     }
     // Anything typed since is newer, and starts from the value just saved.
     if (failure === null) {
       setTyped((now) =>
-        now === null || now.text === typed.text ? null : { ...now, seen: expression },
+        now === null || now.text === mine.text ? null : { ...now, seen: expression },
       );
     }
   };
@@ -192,6 +201,7 @@ export function CadSizeField(props: {
             className="field-sizing-content min-w-6 max-w-56 bg-transparent outline-none selection:bg-primary selection:text-primary-foreground"
             onBlur={() => void save("blur")}
             onChange={(event) => {
+              savedText.current = null;
               warned.current = false;
               doubted.current = null;
               setTyped({ text: event.target.value, seen: typed?.seen ?? size.expression });

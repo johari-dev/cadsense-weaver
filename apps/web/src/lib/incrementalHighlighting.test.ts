@@ -1,6 +1,6 @@
 import { toHtml } from "hast-util-to-html";
 import { disposeHighlighter, getSharedHighlighter } from "@pierre/diffs";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { createIncrementalHighlightedDocument } from "./incrementalHighlighting";
 
@@ -98,6 +98,33 @@ describe.each(["shiki-wasm", "highlights"] as const)(
         );
       }
       highlight.dispose();
+    });
+
+    it("reuses a finished document until its code changes", async () => {
+      const highlighter = await getSharedHighlighter({
+        ...highlighterOptions,
+        preferredHighlighter: engine,
+      });
+      using createTokenizer = vi.spyOn(highlighter, "createStreamTokenizer");
+      const highlight = createIncrementalHighlightedDocument(
+        highlighter,
+        "typescript",
+        "pierre-dark",
+      );
+      const code = "/* open\ncomment\n";
+      const document = highlight(code);
+      highlight.dispose();
+      expect(highlight(code)).toBe(document);
+      expect(createTokenizer).toHaveBeenCalledTimes(1);
+
+      const edited = code + "*/\nconst value = 42;\n";
+      const updated = highlight(edited);
+      expect(toHtml(updated)).toBe(
+        highlighter.codeToHtml(edited, { lang: "typescript", theme: "pierre-dark" }),
+      );
+      highlight.dispose();
+      expect(highlight(edited)).toBe(updated);
+      expect(createTokenizer).toHaveBeenCalledTimes(2);
     });
 
     // MarkdownCodeBlock creates the document outside its plain-text fallback.

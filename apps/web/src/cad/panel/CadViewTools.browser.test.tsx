@@ -431,7 +431,7 @@ it("P2 Send takes along the size that its click saves, and nothing goes with one
   // Left by the click alone, first with something that is no size.
   await plateDepth.fill("0.3 apples");
   await button("Send to Onshape and merge").click();
-  await expect.element(page.getByText(/was not saved in time, so nothing was sent/)).toBeVisible();
+  await expect.element(page.getByText(/was not saved, so nothing was sent/)).toBeVisible();
   expect(app.cad.calls).toEqual([]);
   await plateDepth.fill("0.3 in");
   await button("Send to Onshape and merge").click();
@@ -441,7 +441,7 @@ it("P2 Send takes along the size that its click saves, and nothing goes with one
   expect(app.cad.now().draft?.revision).toBe(63);
 });
 
-it("P2 an edit made while the last one is still being saved stops the send", async () => {
+it("P2 typing again while the last size is being saved belongs to the next send", async () => {
   await using app = await openBlock(760, 71);
   await app.lookFromTop();
   await app.clickModel();
@@ -456,10 +456,62 @@ it("P2 an edit made while the last one is still being saved stops the send", asy
   await button("Send to Onshape and merge").click();
   // The save is on the screen, and its answer is still on the way.
   await expect.element(changes).toMatchTextContent(/0\.3 in/);
-  await userEvent.keyboard("{ArrowDown}");
+  await plateDepth.fill("0.4 in");
+  await userEvent.keyboard("{Enter}");
   answer.resolve();
-  await expect.element(page.getByText(/was not saved in time, so nothing was sent/)).toBeVisible();
-  expect(app.cad.calls).toEqual([]);
+  await expect
+    .poll(() => app.cad.calls)
+    .toMatchObject([{ method: "apply", input: { revision: 73 } }]);
+  await expect.poll(() => app.cad.now().draft?.revision).toBe(74);
+  await expect.element(plateDepth).toHaveValue("0.4 in");
+});
+
+it("P2 equivalent units at blur send the pending size once", async () => {
+  await using app = await openBlock(760, 75);
+  await app.lookFromTop();
+  await app.clickModel();
+  await expect.element(plateDepth, SLOW).toHaveFocus();
+  const answer = Promise.withResolvers<void>();
+  app.cad.answerSaves(answer.promise);
+  await userEvent.keyboard("0.3{Enter}");
+  await expect.element(button("1 change")).toBeVisible();
+  await plateDepth.fill("0.3 in");
+  await button("Send to Onshape and merge").click();
+  answer.resolve();
+  await expect
+    .poll(() => app.cad.calls)
+    .toMatchObject([{ method: "apply", input: { revision: 76 } }]);
+  await expect.element(plateDepth).toHaveAttribute("data-saved", "");
+});
+
+it("P2 a size typed during the first link stays for the next send", async () => {
+  await using app = await openBlock(760, 77);
+  const { draft } = app.cad.now();
+  await act(() =>
+    app.cad.set({ draft: { ...draft!, manifest: null, baseFeatures: [], operations: CHANGES } }),
+  );
+  await app.lookFromTop();
+  await app.clickModel();
+  await expect.element(plateDepth, SLOW).toBeVisible();
+  await button(/^Send to Onshape/).click();
+  await page
+    .getByRole("textbox", { name: "Onshape Part Studio link" })
+    .fill("https://cad.onshape.com/documents/1/w/2/e/3");
+  const answer = Promise.withResolvers<void>();
+  app.cad.holdTarget(answer.promise);
+  await button(/^Send to Onshape/).click();
+  await expect
+    .poll(() => app.cad.calls)
+    .toMatchObject([{ method: "setTarget", input: { revision: 77 } }]);
+  await plateDepth.fill("0.31 in");
+  await userEvent.keyboard("{Enter}");
+  expect(app.cad.draft()?.revision).toBe(77);
+  answer.resolve();
+  await expect
+    .poll(() => app.cad.calls)
+    .toMatchObject([{ method: "setTarget" }, { method: "apply", input: { revision: 78 } }]);
+  await expect.poll(() => app.cad.draft()?.revision).toBe(79);
+  expect(JSON.stringify(app.cad.draft()?.workingFeatures)).toContain("0.31 in");
 });
 
 it("P2 a save that is never answered ends the send after a while", async () => {
@@ -474,7 +526,7 @@ it("P2 a save that is never answered ends the send after a while", async () => {
   await plateDepth.fill("0.3 in");
   await button("Send to Onshape and merge").click();
   await expect
-    .element(page.getByText(/was not saved in time, so nothing was sent/), { timeout: 20_000 })
+    .element(page.getByText(/was not saved, so nothing was sent/), { timeout: 20_000 })
     .toBeVisible();
   expect(app.cad.calls).toEqual([]);
   // The next click does not wait for that answer again. It sends what is on screen.
@@ -551,7 +603,7 @@ it("P2 a new part does not go to its link without a size that is still open", as
   await field.fill(link);
   await plateDepth.fill("0.3 apples");
   await button(/^Send to Onshape/).click();
-  await expect.element(page.getByText(/was not saved in time, so nothing was sent/)).toBeVisible();
+  await expect.element(page.getByText(/was not saved, so nothing was sent/)).toBeVisible();
   expect(app.cad.calls).toEqual([]);
 });
 
@@ -835,10 +887,12 @@ it.each([
     const next = page.getByRole("status").filter({ hasText: /^Click a flat face/ });
     await expect.element(next).toBeVisible();
     // Clicks go through it to the model, so only its place can tell.
-    const card = page.getByRole("heading", { name: "In Onshape's main" }).element();
-    const open = page
-      .getByRole("region", { name: "In Onshape's main" })
-      .getByText("Open in Onshape");
+    const card = page.getByRole("heading", { name: "In Onshape" }).element();
+    const details = button("In Onshape");
+    await expect.element(details).toHaveAttribute("aria-expanded", "false");
+    await vi.waitFor(() => expect(isOnTop(details)).toBe(true));
+    await details.click();
+    const open = page.getByRole("region", { name: "In Onshape" }).getByText("Open in Onshape");
     await vi.waitFor(() => {
       const [words, title] = [next.element(), card].map((each) => each.getBoundingClientRect());
       const done = open.element().getBoundingClientRect();

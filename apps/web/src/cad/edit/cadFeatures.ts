@@ -526,7 +526,7 @@ export const variablesOf = (draft: VariableSource): ReadonlyArray<CadVariable> =
   return [...own, ...others];
 };
 
-const usedVariables = (expression: string) =>
+export const usedVariables = (expression: string) =>
   Array.from(expression.matchAll(new RegExp(`#(${NAME})`, "gu")), ([, name]) => name!);
 
 /** The first variable in the expression of a table's size that no row above it has. */
@@ -636,6 +636,40 @@ const referencesOf = async (feature: OnshapeFeature): Promise<FeatureReferences>
   }
   return { text, variables, unreadable };
 };
+
+export interface PartVariables {
+  readonly local: ReadonlySet<OnshapeFeatureId>;
+  readonly shared: ReadonlySet<string>;
+}
+
+/** Follow the features behind the selected faces back through sketches and local variables.
+ * Without a matching face, no size can be attributed to this part. */
+export async function partVariables(features: Features, faces: readonly OnshapeFeatureId[]) {
+  const roots = new Set(faces);
+  const local = new Set<OnshapeFeatureId>();
+  const shared = new Set<string>();
+  if (!features.some(({ featureId }) => roots.has(featureId))) return { local, shared };
+  const queries: string[] = [];
+  for (const feature of features.toReversed()) {
+    if (feature.suppressed) continue;
+    const name = variableName(feature);
+    if (name !== null) {
+      // The last preceding definition wins. Its own formula can see the previous one.
+      if (!shared.delete(name)) continue;
+      local.add(feature.featureId);
+    } else if (
+      !roots.has(feature.featureId) &&
+      !queries.some((query) => query.includes(feature.featureId))
+    )
+      continue;
+    const { sizes, typeKnown } = sizesOf(feature);
+    for (const size of sizes) for (const used of usedVariables(size.expression)) shared.add(used);
+    const { text, variables } = await referencesOf(feature);
+    queries.push(...text);
+    if (!typeKnown) for (const used of variables) shared.add(used);
+  }
+  return { local, shared };
+}
 
 /**
  * Features that would lose something if `featureId` were deleted, directly or through one another, in

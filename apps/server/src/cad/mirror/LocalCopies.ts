@@ -1,4 +1,5 @@
-// oxlint-disable effecttsgo/node-builtin-import -- sha256 of ids and file text, as elsewhere in the server
+// oxlint-disable effecttsgo/node-builtin-import -- compare file bytes and hash ids and file text
+import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -144,7 +145,11 @@ const parseWorkingFile = (bytes: Uint8Array) =>
   }).pipe(
     Result.flatMap((text) =>
       Result.try({
-        try: (): { text: string; json: unknown } => ({ text, json: JSON.parse(text) }),
+        try: (): { bytes: Uint8Array; text: string; json: unknown } => ({
+          bytes,
+          text,
+          json: JSON.parse(text),
+        }),
         catch: (cause) => {
           const errors: ParseError[] = [];
           parseJsonWithErrors(text, errors, { disallowComments: true });
@@ -483,11 +488,26 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     yield* fs.rename(paths.displaced, path.join(paths.working, name));
   });
 
+  // The panel and an edit open the same large draft many times. Keep just the last
+  // validated copy. Always read the files again, even if size and mtime match.
+  let lastRead:
+    | {
+        file: string;
+        text: string;
+        copy: StoredCopy;
+        base: string;
+        working?: { bytes: Uint8Array; absorbed: string };
+      }
+    | undefined;
+
   /** Puts the base files right, whatever state the working file is in. Nobody's edits are in them. */
   const restoreBase = (paths: Paths, copy: StoredCopy) =>
     Effect.forEach(
       [
-        [paths.baseFeatures, render({ features: copy.baseFeatures })],
+        [
+          paths.baseFeatures,
+          lastRead?.copy === copy ? lastRead.base : render({ features: copy.baseFeatures }),
+        ],
         [paths.variables, render({ variableTables: copy.variableTables })],
       ] as const,
       ([file, contents]) =>
@@ -750,19 +770,37 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       Effect.catch(storageFailed),
     );
     if (text === null) return null;
+    if (lastRead?.file === paths.stored && lastRead.text === text) return lastRead.copy;
     const copy = decodeStoredCopy(text);
-    if (Result.isSuccess(copy)) return copy.success;
+    if (Result.isSuccess(copy)) {
+      lastRead = {
+        file: paths.stored,
+        text,
+        copy: copy.success,
+        base: render({ features: copy.success.baseFeatures }),
+      };
+      return copy.success;
+    }
     yield* Effect.logError("The CAD local copy is damaged.", { cause: copy.failure });
     return yield* new DamagedCopyError();
   });
 
   /** Many tools empty a file before filling it, so one that does not parse gets a second look. */
-  const readWorkingFile = Effect.fn("LocalCopies.readWorkingFile")(function* (paths: Paths) {
+  const readWorkingFile = Effect.fn("LocalCopies.readWorkingFile")(function* (
+    paths: Paths,
+    copy: StoredCopy,
+  ) {
     const parsed = orNullIfMissing(fs.readFile(paths.workingFeatures)).pipe(
-      Effect.map((bytes) => bytes && parseWorkingFile(bytes)),
+      Effect.map((bytes) => {
+        if (!bytes) return null;
+        const known = lastRead?.copy === copy ? lastRead.working : undefined;
+        return known && NodeBuffer.Buffer.compare(known.bytes, bytes) === 0
+          ? known.absorbed
+          : parseWorkingFile(bytes);
+      }),
     );
     const first = yield* parsed;
-    if (first === null || Result.isSuccess(first)) return first;
+    if (first === null || typeof first === "string" || Result.isSuccess(first)) return first;
     yield* Effect.sleep("100 millis");
     return yield* parsed;
   });
@@ -779,14 +817,16 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       Effect.orElseSucceed(() => undefined),
     );
     let savedAt = yield* savedTime;
-    let parsed = yield* readWorkingFile(paths);
+    let parsed = yield* readWorkingFile(paths, copy);
     // Saved once more meanwhile, so the text may be from either time.
     for (let looks = 0, now = yield* savedTime; now !== savedAt && looks < 3; looks += 1) {
       savedAt = now;
-      parsed = yield* readWorkingFile(paths);
+      parsed = yield* readWorkingFile(paths, copy);
       now = yield* savedTime;
     }
     if (parsed === null) return { ...copy, ...(yield* writeFiles(paths, copy)) };
+    if (typeof parsed === "string")
+      return { ...copy, ...inDraft(parsed, yield* rejectedFiles(paths)) };
 
     const refuse = (problem: string): OpenCopy => ({
       ...copy,
@@ -808,8 +848,11 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       return { ...copy, ...(yield* writeFiles(paths, copy)) };
 
     const { features } = file.success;
-    if (sameJson(features, copy.workingFeatures))
-      return { ...copy, ...inDraft(digest(text), yield* rejectedFiles(paths)) };
+    if (sameJson(features, copy.workingFeatures)) {
+      const absorbed = digest(text);
+      if (lastRead?.copy === copy) lastRead.working = { bytes: parsed.success.bytes, absorbed };
+      return { ...copy, ...inDraft(absorbed, yield* rejectedFiles(paths)) };
+    }
     const listProblem = workingListProblem(copy.baseFeatures, features);
     if (listProblem !== null)
       return refuse(`The edits in working/${WORKING_FILE} are not in the draft. ${listProblem}`);

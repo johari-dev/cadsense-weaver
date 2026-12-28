@@ -88,6 +88,7 @@ const makeWorld = Effect.gen(function* () {
   const onshape = {
     now: id("1"),
     length: 0.2,
+    offset: 0,
     isEmpty: false,
     calls: 0,
     recorded: null as Uint8Array | null,
@@ -123,7 +124,7 @@ const makeWorld = Effect.gen(function* () {
       };
       const instances = [{ ...place, ...piece, id: "Own", name: "Plate <1>" }];
       const occurrences = [
-        { path: ["Own"], transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+        { path: ["Own"], transform: [1, 0, 0, onshape.offset, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
       ];
       return {
         body: {
@@ -383,6 +384,44 @@ live("the assembly follows the partial and exact draft, never an old revision", 
         Effect.map((one) => Option.getOrThrow(one).drawing!),
         Effect.timeout("5 seconds"),
       );
+    // One solid may already fit while another still has the old size. Neither the
+    // picture nor the targets may use that mixture, even before the panel opens.
+    for (const partial of [
+      { doubtful: [{ partId: "other", name: "Arm" }] },
+      { missesParts: true as const },
+      { leftOut: [{ featureId: bracket[0]!.featureId, name: "Arm", change: "edited" as const }] },
+    ]) {
+      world.gate.rebuilt = Effect.succeed({
+        ...local.result,
+        partly: { ...local.result.partly, ...partial },
+      });
+      expect(yield* drawing.latestDraft({ threadId })).toBeNull();
+      expect(yield* targets).toBeNull();
+    }
+    // An apparently complete result has a mapping for a different body, but
+    // cannot attach the one the assembly uses. Ask for the same exact preview.
+    const ambiguous = {
+      ...local.result,
+      partly: {
+        ...local.result.partly,
+        made: [
+          { name: "Arm", partId: "arm", syncedPartId: "OTHER" },
+          { name: "Plate", partId: "OLD" },
+        ],
+      },
+    };
+    world.gate.rebuilt = Effect.succeed(ambiguous);
+    expect(yield* drawing.latestDraft({ threadId })).toBeNull();
+    const fallback = yield* drawing
+      .withDraft(
+        { threadId },
+        Stream.make({ rebuilding: null, result: ambiguous }),
+        (_, revision) => Stream.make({ _tag: "building" as const, draftRevision: revision }, null),
+      )
+      .pipe(Stream.take(3), Stream.runCollect, Effect.timeout("5 seconds"));
+    expect(fallback[1]?.preview).toEqual({ _tag: "building", draftRevision });
+    // Send took over while the preview waited. Its progress must disappear.
+    expect(fallback[2]).toEqual({ rebuilding: null, result: ambiguous });
     const started = yield* Deferred.make<void>();
     const resume = yield* Deferred.make<void>();
     world.gate.rebuilt = Deferred.succeed(started, undefined).pipe(
@@ -413,23 +452,76 @@ live("the assembly follows the partial and exact draft, never an old revision", 
         _tag: "ready",
         draftRevision,
         batchId: CadBatchId.make("preview"),
+        microversionId: OnshapeMicroversionId.make(world.onshape.now),
         featureIds: {},
         modelId: yield* world.saveSynced(BASE, "PART"),
       },
     } satisfies CadLocalRebuild;
-    const ready = yield* shown(exact);
+    // No solved positions for this version. Keep the Part Studio usable and end the assembly wait.
+    const wrong = {
+      ...exact,
+      preview: { ...exact.preview, microversionId: OnshapeMicroversionId.make(id("7")) },
+    };
+    const failed = yield* drawing
+      .withDraft({ threadId }, Stream.make(wrong))
+      .pipe(Stream.take(2), Stream.runCollect, Effect.timeout("5 seconds"));
+    expect(failed[1]?.preview).toEqual({ ...wrong.preview, assemblyUnavailable: true });
+    world.onshape.offset = 0.048;
+    // A late synced shape has restarted the local worker. The preview already has all the parts.
+    const ready = yield* shown({ ...exact, rebuilding: draftRevision, result: null });
+    expect(yield* shown(exact)).toEqual(ready);
+    // A late local restart can hide a fallback preview, or lose the link to its Send
+    // when the new result covers every solid. Neither may carry over to a new edit.
+    const painted = yield* Deferred.make<void>();
+    const restarted = yield* Deferred.make<void>();
+    const completed = yield* Deferred.make<void>();
+    const stream = Stream.make(exact).pipe(
+      Stream.concat(
+        Stream.fromEffect(
+          Deferred.await(painted).pipe(Effect.as({ rebuilding: draftRevision, result: null })),
+        ),
+      ),
+      Stream.concat(Stream.fromEffect(Deferred.await(restarted).pipe(Effect.as(local)))),
+      Stream.concat(
+        Stream.fromEffect(
+          Deferred.await(completed).pipe(
+            Effect.as({ rebuilding: draftRevision + 1, result: null }),
+          ),
+        ),
+      ),
+    );
+    const updates = yield* drawing.withDraft({ threadId }, stream).pipe(
+      Stream.tap((state) =>
+        Effect.gen(function* () {
+          if (state.preview && state.drawing) yield* Deferred.succeed(painted, undefined);
+          if (state.rebuilding === draftRevision) yield* Deferred.succeed(restarted, undefined);
+          if (state.result && (yield* Deferred.isDone(restarted)))
+            yield* Deferred.succeed(completed, undefined);
+        }),
+      ),
+      Stream.takeUntil((state) => state.rebuilding === draftRevision + 1),
+      Stream.runCollect,
+      Effect.timeout("5 seconds"),
+    );
+    for (const state of updates.slice(1, -1)) {
+      expect(state.drawing).toEqual(ready);
+      expect(state.preview).toEqual(exact.preview);
+    }
+    expect(updates.at(-1)).toEqual({ rebuilding: draftRevision + 1, result: null });
     expect(ready).toMatchObject({
       draftRevision,
       baseModelId,
       exact: true,
       partModelId: exact.preview.modelId,
-      replacements: [{ id: "Own", partId: "PART" }],
+      replacements: [{ id: "Own", partId: "PART", changed: true }],
     });
     yield* Deferred.succeed(resume, undefined);
     expect(yield* Fiber.join(waiting)).toEqual(ready);
     world.gate.rebuilt = Effect.die("A closed panel should still have its exact drawing");
     expect(yield* drawing.latestDraft({ threadId })).toEqual(ready);
-    expect((yield* targets)?.modelId).toBe(ready.modelId);
+    const pick = yield* targets;
+    expect(pick?.modelId).toBe(ready.modelId);
+    expect(pick?.place[12]).toBeCloseTo(0.048);
     world.gate.rebuilt = Effect.succeed(local.result);
     yield* world.editAsUser(threadId, [thickness("15 mm")]);
     const old = yield* drawing
@@ -442,7 +534,7 @@ live("the assembly follows the partial and exact draft, never an old revision", 
     world.gate.rebuilt = Effect.succeed({ ...local.result, draftRevision: revision });
     expect(yield* drawing.latestDraft({ threadId })).toEqual({ ...first, draftRevision: revision });
     expect((yield* world.assemblies.readModel({ threadId })).modelId).toBe(baseModelId);
-    expect(world.onshape.calls).toBe(calls);
+    expect(world.onshape.calls).toBe(calls + 2);
   }),
 );
 

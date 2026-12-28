@@ -16,7 +16,7 @@ export const readShapeFile = (file: Uint8Array) => {
     const from = start + header.sections[name].byteOffset + span.start * size;
     return file.subarray(from, from + span.count * size);
   };
-  return { header, bytesOf };
+  return { header, bytesOf, data: file.subarray(start) };
 };
 export type ShapeFile = ReturnType<typeof readShapeFile>;
 

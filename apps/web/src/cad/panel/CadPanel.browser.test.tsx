@@ -41,6 +41,7 @@ import {
   installFakeCad,
   MOVED,
   problem,
+  rebuiltHere,
   SYNCED,
 } from "../../../test/fakeCad";
 import {
@@ -794,6 +795,24 @@ it("opens the change list from the keyboard and returns to its button", async ()
   await userEvent.keyboard("{Escape}");
   await expect.element(changes).not.toBeInTheDocument();
   await expect.element(trigger).toHaveFocus();
+});
+
+it("sends from the part while only the old shape is loading", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ draft, syncing: true, readingShapeOnly: true });
+  await using _app = await openPanel(WIDE);
+  const send = button(/^Send to Onshape/);
+  await expect.element(send).toBeEnabled();
+  await act(() => cad.set({ readingShapeOnly: false }));
+  await expect.element(send).toBeDisabled();
+  await act(() => cad.set({ readingShapeOnly: true }));
+  await send.click();
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([
+      { method: "apply", input: { revision: draft.revision, mergesWhenClean: true } },
+    ]),
+  );
 });
 
 it("sends the draft on screen, with an agent's edits next to the user's", async () => {
@@ -1601,12 +1620,20 @@ it("keeps the branch's shape after the merge until main's is here", async () => 
   for (const step of [
     during({ _tag: "merging" }),
     during(unread, { finishing: "checking", hasBranchShape: true }),
-    during(good, { finishing: "updating", hasBranchShape: true }),
+    during({ _tag: "merged", ...raced }, { finishing: "updating", hasBranchShape: true }),
   ]) {
     await act(() => cad.set(step));
     await expect.element(branch).toBeVisible();
-    // It is not what this computer has of main yet, and says so.
     await expect.element(page.getByText("Onshape · Temporary branch")).toBeVisible();
+  }
+  // Cleanup can reach the panel before the copy does. The same checked revision stays on screen.
+  for (const step of [
+    during(good, { finishing: "updating", hasBranchShape: true, checkedModelId: "plate" }),
+    during(good, cleared),
+  ]) {
+    await act(() => cad.set(step));
+    await expect.element(branch).toBeVisible();
+    await expect.element(page.getByText("Onshape Main", { exact: true })).toBeVisible();
   }
   // Main's is here, while the assembly is still being read again.
   await act(() => cad.set({ draft: synced }));
@@ -2583,7 +2610,13 @@ it("F1 to F7 F12 F15 leaves everybody in peace while a merge is being finished, 
   await expect.element(page.getByText("Merging into your main workspace").last()).toBeVisible();
   const unread = { _tag: "merged-unverified", ...merge } as const;
   await act(() => cad.set(during(unread, { ...agreed, finishing: "checking" })));
-  await expect.element(page.getByText("Checking your main workspace").last()).toBeVisible();
+  await expect.element(button("In Onshape")).toBeVisible();
+  await button("In Onshape").click();
+  await expect.element(page.getByText("Checking your main workspace")).toBeVisible();
+  await expect
+    .element(page.getByText(/rebuilt everything without new errors/))
+    .not.toBeInTheDocument();
+  await button("In Onshape").click();
   await isQuiet();
   await page.screenshot({ path: "__screenshots__/cad-panel/finishing-checking.png" });
   // F20: what somebody else saved during the merge is known already.
@@ -2596,7 +2629,9 @@ it("F1 to F7 F12 F15 leaves everybody in peace while a merge is being finished, 
   // What was sent is in main, which is said at once.
   const good = { _tag: "merged", ...merge } as const;
   await act(() => cad.set(during(good, { ...agreed, finishing: "updating" })));
-  await expect.element(page.getByRole("heading", { name: "In Onshape's main" })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "In Onshape" })).toBeVisible();
+  await expect.element(page.getByText("Updating the panel")).not.toBeInTheDocument();
+  await button("In Onshape").click();
   await expect.element(page.getByText("Updating the panel")).toBeVisible();
   await isQuiet();
   await page.screenshot({ path: "__screenshots__/cad-panel/finishing-updating.png" });
@@ -2616,3 +2651,47 @@ it("F1 to F7 F12 F15 leaves everybody in peace while a merge is being finished, 
   await act(() => cad.set(during(good, agreed)));
   await expect.element(button(/Sync$/)).toBeVisible();
 });
+
+it.each(["features", "solids"])(
+  "keeps the engine picture and its missing %s until Main arrives",
+  async (missing) => {
+    using _environment = installFakeEnvironment([thread]);
+    using _slots = fillSlots();
+    const result = rebuiltHere(
+      3,
+      "lead-in",
+      missing === "features"
+        ? {}
+        : {
+            modelId: null,
+            partly: {
+              modelId: "partial",
+              features: rebuiltHere(3).features,
+              made: [],
+              leftOut: [],
+              doubtful: [],
+              missesParts: true,
+            },
+          },
+    );
+    using cad = installFakeCad({ draft, rebuild: { result, rebuilding: null } });
+    await using _app = await openPanel(WIDE);
+    const warning = page
+      .getByText(
+        missing === "features" ? /features? not shown/ : "Some of your changes are not shown",
+      )
+      .first();
+    await expect.element(warning).toBeVisible();
+    await act(() =>
+      cad.set(
+        during({ _tag: "merged", ...merge }, { agreed: {}, finishing: "updating", isUnseen: true }),
+      ),
+    );
+    await act(() => cad.set({ rebuild: { rebuilding: null, result: null } }));
+    await expect.element(warning).toBeVisible();
+    expect(renders.at(-1)).toBe("local");
+    await act(() => cad.set({ draft: synced }));
+    await expect.poll(() => renders.at(-1)).toBe("synced");
+    await expect.element(warning).not.toBeInTheDocument();
+  },
+);

@@ -148,6 +148,7 @@ const connect = Effect.fn("connect")(function* (
   let beforeRebuilt: Effect.Effect<void> = Effect.void;
   /** What the user sent last. */
   let batch: CadBatch | null = null;
+  let clicked: CadDraft | undefined;
   /** Of the last shape that this computer made. */
   let shape: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
   /** As Onshape had it at the last sync. The real one shows it where this computer has no shape. */
@@ -242,8 +243,20 @@ const connect = Effect.fn("connect")(function* (
         Layer.succeed(CadBatches.CadBatches)({
           sync: () => Effect.die("unused"),
           watchDraft: () => Stream.never,
+          previewFor: () => Stream.die("No assembly preview in a tool call."),
           betweenActions: (_, work) => work,
           latest: () => Stream.sync(() => batch),
+          lastSend: () =>
+            Effect.sync(() =>
+              batch && clicked?.manifest
+                ? {
+                    batch,
+                    accountId: clicked.manifest.accountId,
+                    variableStudios: clicked.variableStudios,
+                    tabs: [{ ...clicked, plan: batch.plan }],
+                  }
+                : null,
+            ),
           setTarget: () => Effect.die("unused"),
           apply: () => Effect.die("An agent never sends anything."),
           merge: () => Effect.die("An agent never merges."),
@@ -375,7 +388,10 @@ const connect = Effect.fn("connect")(function* (
     store: (next: object) => void (stored = next),
     slowCaller: () => void (beforeCaller = TestClock.withLive(Effect.sleep("250 millis"))),
     /** The user sends something, or it gets further. */
-    send: (next: CadBatch) => void (batch = next),
+    send: (next: CadBatch) => {
+      if (next.batchId !== batch?.batchId) clicked = drafts.get(mine);
+      batch = next;
+    },
     history: mirror.readHistory({ threadId: mine }),
     editAsUser: (operations: ReadonlyArray<CadOperation>) =>
       copies.editAsUser(mine, operations).pipe(Effect.andThen(look)),
@@ -3879,6 +3895,75 @@ for (const name of recordedLists)
     }),
   );
 
+// A preview is not a Send. A later edit, undo or refresh must not rewrite what the user
+// clicked. A lost reply is not a success or a reason to send again.
+live("answers from the clicked sizes through newer edits, undo and the refresh after merge", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features, [sizes]);
+    const set = (expression: string) =>
+      agent.call("cad_edit", {
+        revision: agent.drafts.get(mine)!.revision,
+        edits: [setSpan(expression)],
+      });
+    yield* set("90 mm");
+    expect((yield* agent.call("cad_read")).sent).toBeUndefined();
+    const clicked = agent.drafts.get(mine)!;
+    const send = (state: CadBatchState) =>
+      agent.send({
+        batchId: CadBatchId.make("span"),
+        plan: {
+          source: clicked.manifest!.source,
+          draftRevision: clicked.revision,
+          operations: [],
+          variableChanges: clicked.variableChanges,
+        },
+        state,
+        agreed: {},
+        branchWorkspaceId: null,
+        checkedAgainst: null,
+        checkedBranch: null,
+        replacedBranchIds: [],
+        featureIds: {},
+        createdAt: "2026-12-25T00:00:00.000Z",
+      });
+    send({ _tag: "applying", appliedOperations: 0 });
+    const read = Effect.map(agent.call("cad_read"), (result) => result.sent?.join(" "));
+    expect(yield* read).toMatch(/running.*#span.*80 mm -> 90 mm/);
+    // An unrelated save advances the document version but keeps the draft and its history.
+    yield* agent.copies.syncTables(mine, [sizes]);
+    expect(yield* read).not.toMatch(/not included/i);
+    expect(agent.drafts.get(mine)!.manifest!.source.microversionId).not.toBe(
+      clicked.manifest!.source.microversionId,
+    );
+    yield* set("100 mm");
+    send({ _tag: "merging" });
+    for (const tool of ["cad_check", "cad_read"]) {
+      const { sent } = yield* agent.call(tool);
+      expect(sent?.join(" ")).toMatch(/running.*80 mm -> 90 mm.*not included.*90 mm -> 100 mm/i);
+    }
+    yield* set("80 mm");
+    expect(yield* read).toMatch(/not included.*90 mm -> 80 mm/i);
+    send({ _tag: "interrupted", during: "merging" });
+    expect(yield* read).toMatch(/unknown.*do not.*again/i);
+    send({ _tag: "failed", failure: { _tag: "stopped", reason: "branch-missing" } });
+    expect(yield* read).toMatch(/failed/i);
+    send({ _tag: "discarded", mayBeInMain: false });
+    expect(yield* read).toMatch(/stopped/i);
+    yield* set("90 mm");
+    const merged = { mergedInto: null, microversionId: clicked.manifest!.source.microversionId };
+    send({ _tag: "merged-unverified", ...merged, unchecked: true });
+    expect(yield* read).toMatch(/unverified/i);
+    send({ _tag: "merged", ...merged, unchecked: false });
+    yield* agent.copies.syncTables(
+      mine,
+      [{ ...sizes, variables: [size("span", "90 mm"), ...sizes.variables.slice(1)] }],
+      agent.drafts.get(mine)!.revision,
+    );
+    expect(yield* read).toMatch(/in Onshape.*80 mm -> 90 mm/);
+    expect(yield* read).not.toMatch(/not included/i);
+  }),
+);
+
 live("tells what became of the last send, and where Onshape built something else", () =>
   Effect.gen(function* () {
     // As Onshape keeps a name that reads "Plate #1".
@@ -3916,7 +4001,7 @@ live("tells what became of the last send, and where Onshape built something else
       ({ _tag: "ready-to-merge", problems: [], ...(shape && { shape }) }) as const;
 
     send({ _tag: "checking" });
-    expect(yield* sentLines).toBeUndefined();
+    expect((yield* sentLines)?.[0]).toMatch(/checking/i);
     // A send of an older version, which compared nothing.
     send(ready());
     expect(yield* sentLines).toHaveLength(1);

@@ -195,10 +195,14 @@ export const importParts = Effect.fn("importParts")(function* (
     editAsUser,
     importInto,
     /** Someone changes only the Variable Studio in Onshape, and the user syncs. */
-    syncTables: (threadId: ThreadId, changed: ReadonlyArray<TestTable>) => {
+    syncTables: (
+      threadId: ThreadId,
+      changed: ReadonlyArray<TestTable>,
+      discardRevision?: number,
+    ) => {
       version += 100;
       tables = changed;
-      return real.sync({ threadId });
+      return real.sync({ threadId, ...(discardRevision !== undefined && { discardRevision }) });
     },
     /** Onshape has other features now, such as after a merge, and the user syncs. */
     syncFeatures: Effect.fn("syncFeatures")(function* (

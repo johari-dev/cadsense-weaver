@@ -18,9 +18,10 @@ import type {
 import type { ComponentType, ReactNode } from "react";
 
 import { CadEditLayer } from "../edit/CadEditLayer";
+import type { DraftWriter } from "../edit/cadEditing";
 import { isElectron } from "../../env";
 import { changeOnshapeAccount, openOnshapeSignIn } from "../../state/onshape";
-import { CadModelPicture, CadModelView } from "../store/CadModelView";
+import { CadModelPicture, CadModelView, readEditBody } from "../store/CadModelView";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 
 /**
@@ -39,6 +40,8 @@ export interface CadModelFailure {
 /** A shape, and what the panel says about it. */
 export interface CadShapeFacts {
   readonly source: CadModelSource;
+  /** A batch can be checked again while its previous file is still on screen. */
+  readonly checkedBranch?: CadBatch["checkedBranch"];
   /** The rebuild that made this computer's shape. */
   readonly localResult: CadLocalResult | null;
   readonly milestone: CadMilestone | null;
@@ -54,6 +57,8 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   readonly source: Source;
   /** Changes whenever `source` has another model than before. */
   readonly revision: string;
+  /** When already known, the content id of the file at this revision. */
+  readonly modelId?: string | undefined;
   /** Of `source`. */
   readonly facts: Facts;
   /** It is there only while a button is held, so the view stays as it is. */
@@ -68,12 +73,14 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
     viewer: CadViewer | null,
     onScreen: Facts | null,
     failure: CadModelFailure | null,
+    selectWhileLoading?: (ids: readonly string[]) => void,
   ) => ReactNode;
 }
 export type CadModelSlotProps = CadShownSlotProps<CadModelSource, CadShapeFacts>;
-export type CadRobotSlotProps = CadShownSlotProps<CadAssemblyModelFile["source"], null>;
+export type CadRobotSlotProps = CadShownSlotProps<CadAssemblyModelFile["source"], string | null>;
 
 export interface CadEditCard {
+  readonly used?: import("../edit/cadFeatures").PartVariables | undefined;
   readonly isOpen: boolean;
   readonly onOpen: (isOpen: boolean) => void;
   /** Null until it is on the page. */
@@ -85,6 +92,7 @@ export interface CadEditSlotProps {
   /** For picking on the model. Null until the model shown is live. */
   readonly viewer: CadViewer | null;
   readonly draft: CadDraft;
+  readonly writer?: DraftWriter | undefined;
   /** The thread's latest batch, null when there is none. */
   readonly batch: CadBatch | null;
   /** The model on screen: as last synced, or as that batch rebuilt it, or as this computer did. */
@@ -117,7 +125,7 @@ export interface CadEditSlotProps {
   /** Whether something is in use that would be lost if the panel showed another model now. */
   readonly onHoldModel: (isHeld: boolean) => void;
   /** A field has text that is not saved, until what this returns is called. */
-  readonly onTyping: () => () => void;
+  readonly onTyping: (isSaving: () => boolean) => () => void;
   /** Runs an edit that saves with what it is given, for whoever has to know of it from its beginning. */
   readonly runEdit?: (
     run: (updateDraft: CadEditSlotProps["updateDraft"]) => Promise<string | null>,
@@ -153,6 +161,7 @@ export type CadPictureSlotProps = Omit<
 
 /** The parts of the panel that live outside this folder. Their folders fill them in below. */
 export interface CadPanelSlots {
+  readonly readEditBody: typeof readEditBody;
   /**
    * Fills the panel with the viewer or the stored picture (`cad/viewer`, `cad/store`). Stays mounted
    * when the panel goes to another thread whose status it already has.
@@ -171,6 +180,7 @@ export interface CadPanelSlots {
 }
 
 export const cadPanelSlots: CadPanelSlots = {
+  readEditBody,
   Model: CadModelView,
   Robot: CadModelView,
   Picture: CadModelPicture,

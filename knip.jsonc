@@ -20,6 +20,7 @@
         // Run by hand. The scenario reads its agent as text.
         "scenarios/cad-panel/{run,measure}.ts",
         "scenarios/cad-panel/agent.mjs",
+        "scenarios/robot-flow/run.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
