@@ -126,6 +126,46 @@ export const isFromSameBase = (batch: CadBatch, source: CadPartStudioRef) =>
   isSamePart(source, batch.plan.source) &&
   source.microversionId === batch.plan.source.microversionId;
 
+/** Returning to the previous values leaves an empty list until the copy catches
+ * up. Its synced file is Now. Only compare values actually read on that file. */
+export function restoredSizes(
+  batch: CadBatch | null,
+  copy: LocalCopy | null,
+  draft: CadDraft | null,
+) {
+  const part = copy?.onshape?.source;
+  const landed = batch && exactMerge(batch);
+  if (
+    !batch ||
+    !copy ||
+    !part ||
+    !landed ||
+    landed === part.microversionId ||
+    !isFromSameBase(batch, part) ||
+    copy.draftRevision <= batch.plan.draftRevision ||
+    copy.operationCount ||
+    copy.workingFilesProblem ||
+    !batch.plan.variableChanges?.length ||
+    batch.plan.operations.length ||
+    batch.plan.partLooks?.length
+  )
+    return null;
+  if (
+    draft?.revision !== copy.draftRevision ||
+    !draft.manifest ||
+    !isFromSameBase(batch, draft.manifest.source)
+  )
+    return [];
+  const sent = batch.plan.variableChanges;
+  return draft.variableStudios.flatMap(({ elementId, variables }) =>
+    variables.flatMap(({ name, expression }) =>
+      sent.some((row) => row.elementId === elementId && row.name === name)
+        ? [{ elementId, name, expression: expression.trim() }]
+        : [],
+    ),
+  );
+}
+
 /**
  * Importing or starting a part can leave an unfinished batch of another one behind. A batch newer than
  * the copy is its own: the news that a part was linked can come after the batch that went there.

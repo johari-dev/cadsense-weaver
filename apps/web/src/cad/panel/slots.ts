@@ -45,6 +45,12 @@ export interface CadShapeFacts {
   readonly base: string;
   readonly part: CadPartStudioRef | undefined;
   readonly sizes: CadDraft["variableChanges"] | undefined;
+  readonly restored?: {
+    receipt: CadBatch;
+    draftRevision: number;
+    revision: string;
+    modelId: string | undefined;
+  };
   readonly studioPicture: boolean;
   /** A batch can be checked again while its previous file is still on screen. */
   readonly checkedBranch?: CadBatch["checkedBranch"];

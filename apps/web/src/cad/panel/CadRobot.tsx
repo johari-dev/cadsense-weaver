@@ -116,6 +116,7 @@ type RobotPicture = {
   part: CadPartStudioRef;
   base: NonNullable<CadAssemblyStatus["robot"]>;
   sizes?: CadDraft["variableChanges"];
+  restored?: CadBatch;
   retired?: boolean;
   confirmed?: boolean;
   needsLevel: boolean;
@@ -143,7 +144,7 @@ function stillShowsSizes(
   const { ref, robot } = status;
   if (
     !before ||
-    !last.drawing ||
+    (!last.drawing && !last.restored) ||
     last.retired ||
     (last.rebased && last.rebased.draftRevision !== copy.draftRevision) ||
     !part ||
@@ -263,6 +264,7 @@ export function CadRobot(props: {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
   readonly status: CadAssemblyStatus;
+  readonly restored: CadDraft["variableChanges"] | null;
   readonly draft: CadDraft | null;
   readonly rebuild: CadLocalRebuild | null;
   readonly batch: CadBatch | null;
@@ -336,6 +338,7 @@ export function CadRobot(props: {
         : lastPicture;
   const changed =
     copy && copy.operationCount > 0 && copy.onshape?.source.documentId === assembly.ref.documentId;
+  const showingDraft = copy && (changed || props.restored);
   const current =
     changed &&
     !status.isLoading &&
@@ -363,18 +366,31 @@ export function CadRobot(props: {
     preview?._tag !== "failed"
       ? afterSend
       : null;
+  // Loading can advance the assembly ref before replacing its whole file.
+  // Undo may still use that exact file with its original ref.
+  const restoringBase =
+    props.restored &&
+    batch &&
+    status.isLoading &&
+    previous &&
+    robot &&
+    robot.revision === previous.base.revision &&
+    robot.isWhole &&
+    !robot.isUnconfirmed &&
+    previous.ref.microversionId === batch.checkedAgainst &&
+    exactMerge(batch) === ref.microversionId;
   const sameBase =
     previous &&
     part &&
     robot &&
     previous.base.modelId === robot.modelId &&
     isSamePart(previous.ref, ref) &&
-    previous.ref.microversionId === ref.microversionId &&
+    (previous.ref.microversionId === ref.microversionId || restoringBase) &&
     isSamePart(previous.part, part) &&
     previous.part.microversionId === part.microversionId;
   const carryingSize =
     !current &&
-    changed &&
+    showingDraft &&
     previous &&
     !early &&
     batch &&
@@ -387,7 +403,7 @@ export function CadRobot(props: {
       !result.referencePending
     ) &&
     !(preview?.draftRevision === copy.draftRevision && preview._tag === "failed") &&
-    stillShowsSizes(previous, batch, copy, props.draft, status);
+    stillShowsSizes(previous, previous.restored ?? batch, copy, props.draft, status);
   const keeping = carryingSize
     ? previous
     : previous &&
@@ -414,6 +430,7 @@ export function CadRobot(props: {
             ((previous.drawing?.exact &&
               (!current.exact || current.modelId === previous.drawing.modelId)) ||
               (!current.exact && previous.drawing?.modelId === current.modelId)))) &&
+        !props.restored &&
         waitingForMain(previous, batch, part, status)
       ? previous
       : null;
@@ -427,6 +444,7 @@ export function CadRobot(props: {
       ? previous.drawing
       : null;
   const onMain =
+    !props.restored &&
     batch &&
     exactMerge(batch) === ref.microversionId &&
     part &&
@@ -468,6 +486,7 @@ export function CadRobot(props: {
   const shown = keeping ? (keeping.retired ? null : keeping.drawing) : (current ?? older);
   if (
     carryingSize &&
+    !previous.restored &&
     robot &&
     part &&
     batch &&
@@ -506,14 +525,15 @@ export function CadRobot(props: {
   else if (
     !keeping &&
     !onMain &&
-    changed &&
+    showingDraft &&
     part &&
     robot &&
-    !status.isLoading &&
-    robot.revision === status.revision &&
+    ((restoringBase && sameBase) ||
+      (!status.isLoading &&
+        robot.revision === status.revision &&
+        ref.microversionId === part.microversionId)) &&
     robot.isWhole &&
     !robot.isUnconfirmed &&
-    ref.microversionId === part.microversionId &&
     (!sameBase || current !== previous.drawing || copy.draftRevision !== previous.draftRevision) &&
     !older
   ) {
@@ -525,7 +545,7 @@ export function CadRobot(props: {
         ? preview.batchId
         : null;
     setPrevious({
-      ref,
+      ref: restoringBase ? previous.ref : ref,
       part,
       base: robot,
       draftRevision: copy.draftRevision,
@@ -541,7 +561,7 @@ export function CadRobot(props: {
     !keeping &&
     !confirmed &&
     !undone &&
-    (!changed || status.isLoading || !sameBase)
+    (!showingDraft || (status.isLoading && !restoringBase) || !sameBase)
   )
     setPrevious(null);
   const retained = keeping && !keeping.retired ? keeping.base : null;
@@ -639,21 +659,33 @@ export function CadRobot(props: {
             framingRobot={retained ?? robot}
             confirming={!!keeping || !!early}
             liveSizes={
-              current &&
-              !current.exact &&
-              props.draft?.revision === current.draftRevision &&
-              !previous?.sizes
-                ? sizesOf(props.draft)
-                : undefined
+              props.restored?.length &&
+              sameBase &&
+              !previous.sizes &&
+              !previous.earlyId &&
+              !previous.drawing &&
+              !current
+                ? props.restored
+                : current &&
+                    !current.exact &&
+                    props.draft?.revision === current.draftRevision &&
+                    !previous?.sizes
+                  ? sizesOf(props.draft)
+                  : undefined
             }
             onSizesShown={(sizes) => {
-              if (previous && current === previous.drawing) setPrevious({ ...previous, sizes });
+              if (previous && current === previous.drawing)
+                setPrevious({
+                  ...previous,
+                  sizes,
+                  ...(!current && props.restored && batch && { restored: batch }),
+                });
             }}
             onRetired={() => {
               if (keeping && heldId) setPrevious({ ...keeping, retired: true });
             }}
             pendingShape={pendingShape(phase)}
-            isDraft={!!shown || !!early}
+            isDraft={!!props.restored || !!shown || !!early}
             assembly={assembly}
             // The list comes a moment after the status, whose states are for the pieces of its own revision.
             isListCurrent={revision === status.revision}

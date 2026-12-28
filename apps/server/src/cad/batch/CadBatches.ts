@@ -4562,6 +4562,11 @@ const make = Effect.gen(function* () {
             ? { ...saved.batch.plan, variableChanges: [] }
             : saved.batch.plan,
           ...(merged && { merged }),
+          ...(saved.sizeBranch &&
+            saved.mergedAs &&
+            needsFinishing(saved) && {
+              readBackSizesAt: saved.mergedAs,
+            }),
           ...(saved.siblings && {
             siblings: saved.siblings.map(({ plan, workingFeatures, featureIds, historySince }) => ({
               plan,

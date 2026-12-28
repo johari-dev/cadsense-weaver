@@ -94,6 +94,8 @@ export function CadShapeRow(props: {
   readonly isMerging: boolean;
   /** All changes went to Onshape, or are on the way, and are not merged and read into the part yet. */
   readonly isSent: boolean;
+  /** The synced file is the restored draft while its replacement is pending. */
+  readonly restoredRevision: string | null;
   readonly shapes: ReadonlyArray<CadModelSource>;
   readonly shown: CadShape;
   readonly pickedVersion: boolean;
@@ -101,7 +103,10 @@ export function CadShapeRow(props: {
   readonly onShow: (shape: CadShape) => void;
   readonly retryPreview: (() => void) | null;
 }) {
-  const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes, shown } = props;
+  const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes } = props;
+  const shown = props.restoredRevision && props.shown === "synced" ? "local" : props.shown;
+  const tile = (shape: CadShape) =>
+    props.restoredRevision && shape === "synced" ? "local" : shape;
   const gt = useGT();
   const result = finishedLocalResult(rebuild, copy.draftRevision);
   const preview =
@@ -207,8 +212,8 @@ export function CadShapeRow(props: {
   const isOffered =
     shown === "milestone"
       ? milestones.some(({ milestoneId }) => milestoneId === openedId)
-      : shapes.some(({ _tag }) => _tag === shown);
-  const tabStop = isOffered ? shown : shapes[0]?._tag;
+      : shapes.some(({ _tag }) => tile(_tag) === shown);
+  const tabStop = isOffered ? shown : shapes[0] && tile(shapes[0]._tag);
 
   const version = (
     shape: "synced" | "local" | "batch",
@@ -216,7 +221,7 @@ export function CadShapeRow(props: {
     label: string,
     badge?: ReactNode,
   ) => {
-    const source = shapes.find(({ _tag }) => _tag === shape);
+    const source = shapes.find(({ _tag }) => tile(_tag) === shape);
     const retry = shape === "local" ? props.retryPreview : null;
     return (
       <Version
@@ -241,7 +246,10 @@ export function CadShapeRow(props: {
           source && {
             threadRef: props.threadRef,
             source,
-            revision: modelRevision(source, copy, batch),
+            revision:
+              shape === "local" && props.restoredRevision
+                ? props.restoredRevision
+                : modelRevision(source, copy, batch),
           }
         }
         behind={shape === "local" && isBehind}

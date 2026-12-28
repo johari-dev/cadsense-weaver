@@ -3117,6 +3117,93 @@ const sizeDraft = (revision: number, expression: string, version = SYNCED) => ({
   ],
 });
 
+// An Undo and typing the old value both leave no rows on the old base. The
+// old file must not pass for Main, nor may its replacement flash the sent size.
+it.each(["Undo", "typed", "different value"])(
+  "shows the restored size through fast Send in the part (%s)",
+  async (action) => {
+    const sent = sizeDraft(3, "60 mm");
+    const plan = { ...ready.plan, operations: [], variableChanges: sent.variableChanges };
+    const batch = batchOf(
+      { _tag: "merged", ...merge },
+      { plan, agreed: {}, finishing: "updating" },
+    );
+    const tables = (expression: string) => [
+      {
+        elementId: sent.variableChanges[0]!.elementId,
+        name: "Sizes",
+        variables: [
+          { name: "width", expression, type: "LENGTH", value: expression, description: "" },
+        ],
+      },
+    ];
+    await using app = await openPanel(
+      { draft: { ...sent, variableStudios: tables("36 mm") }, ...rebuilt(rebuiltHere(3)) },
+      { on: threadWithHistory(`thread-restored-${action}`, 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    await act(() => app.cad.set({ batch }));
+    await act(() =>
+      app.cad.set({
+        draft: { ...draftOf([], 4), variableStudios: tables("36 mm") },
+        ...rebuilt(null),
+      }),
+    );
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    const count = app.asked.length;
+    const onMain = page.getByRole("img", { name: /^Onshape Main/ });
+    expect.soft(onMain.elements()).toHaveLength(0);
+    expect.soft(now.elements()[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect.soft(main.elements()[0]?.hasAttribute("disabled")).toBe(true);
+    const value = action === "different value" ? "52 mm" : "36 mm";
+    const next = { ...sizeDraft(6, value, MOVED), variableStudios: tables("60 mm") };
+    if (action === "typed") await act(() => app.cad.set(rebuilt(null, 6)));
+    await act(() => app.cad.set({ draft: next, shapeStoredAt: "2026-03-18T09:00:00.000Z" }));
+    if (action === "different value") {
+      await expect
+        .poll(() => app.asked.at(-1), SLOW)
+        .toMatchObject({ _tag: "synced", base: { microversionId: MOVED } });
+      return;
+    }
+    if (action === "Undo") await act(() => app.cad.set(rebuilt(null, 6)));
+    await expect.element(row).toBeVisible();
+    expect.soft(onMain.elements()).toHaveLength(0);
+    // The queued Send can replace the first receipt before the worker returns.
+    const again = {
+      batchId: CadBatchId.make("return"),
+      plan: {
+        ...plan,
+        source: next.manifest!.source,
+        draftRevision: 6,
+        variableChanges: next.variableChanges,
+      },
+      checkedAgainst: MOVED,
+      agreed: {},
+    };
+    await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, again) }));
+    expect.soft(now.elements()[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect.soft(onMain.elements()).toHaveLength(0);
+    await act(() => app.cad.set(rebuilt(rebuiltHere(6))));
+    await expect.poll(app.model, SLOW).toBe("local");
+    expect(app.asked.slice(count)).toMatchObject([{ _tag: "local", draftRevision: 6 }]);
+    await expect.element(main).toBeEnabled();
+    await expect.element(now).toHaveAttribute("aria-pressed", "true");
+    await act(() =>
+      app.cad.set({
+        batch: batchOf(
+          { _tag: "merged", ...merge, mergedInto: MOVED, microversionId: ready.checkedBranch! },
+          again,
+        ),
+      }),
+    );
+    expect(app.model()).toBe("local");
+    await act(() => app.cad.set({ draft: draftOf([], 7, ready.checkedBranch!), ...rebuilt(null) }));
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(onMain).toBeVisible();
+  },
+);
+
 it.each([
   "sent",
   "edited during Send",

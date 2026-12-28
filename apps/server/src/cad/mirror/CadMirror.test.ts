@@ -2092,6 +2092,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       featureIds = {},
       others: CadDraft[] = [],
       merged?: import("./afterSend.ts").Sent["merged"],
+      readBackSizesAt?: import("./afterSend.ts").CheckedMerge["microversionId"],
     ) => {
       const { source, accountId, apiVersion } = click.manifest!;
       return world.mirror.sync({
@@ -2100,6 +2101,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expectedMicroversionId: world.onshape.microversion,
         sent: {
           ...(merged && { merged }),
+          ...(readBackSizesAt && { readBackSizesAt }),
           plan: {
             source,
             draftRevision: click.revision,
@@ -2126,6 +2128,58 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         },
       });
     };
+
+    // Going back to the old value leaves no rows until the new base arrives.
+    // Losing the old picture flashes the sent size. A readback for another
+    // version must not retain it, and a picture must never permit a stale write.
+    it.effect.each(["Undo", "typed", "other receipt"] as const)(
+      "retains only the picture of the restored size after fast Send (%s)",
+      (action) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+          const click = yield* world.draft;
+          world.onshape.editTable([row("width", "60 mm"), ...SIZES.slice(1)]);
+          if (action === "Undo") {
+            const old = yield* world.version((yield* world.history)[0]!.undoTo!);
+            yield* world.mirror.updateDraft(
+              {
+                threadId,
+                revision: click.revision,
+                operations: [],
+                variableChanges: old.variableChanges,
+              },
+              "user",
+            );
+          } else yield* world.setValues(click.revision, change("width", "40 mm"));
+          const restored = yield* world.draft;
+          expect(restored.variableChanges).toEqual([]);
+          yield* refresh(
+            world,
+            click,
+            {},
+            [],
+            undefined,
+            action === "other receipt"
+              ? click.manifest!.source.microversionId
+              : world.onshape.microversion,
+          );
+          const next = yield* world.draft;
+          expect(next.variableChanges).toEqual([change("width", "40 mm")]);
+          const picture = world.mirror.sizesBeforeSend(threadId, next.revision);
+          if (action === "other receipt") expect(picture).toBeUndefined();
+          else
+            expect(picture).toMatchObject({
+              drawingTarget: next.manifest!.source,
+              before: null,
+              originals: [],
+            });
+          expect(
+            yield* Effect.flip(world.setValues(restored.revision, change("width", "75 mm"))),
+          ).toEqual(requestError("draft-changed"));
+        }),
+    );
 
     const checkedWidth = (world: Effect.Success<typeof makeWorld>, click: CadDraft) => {
       const { source, featureStatuses, syncedAt } = click.manifest!;

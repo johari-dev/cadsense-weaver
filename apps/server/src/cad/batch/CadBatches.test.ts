@@ -19226,6 +19226,9 @@ for (const late of ["branch rows", "Main rows", "Main tip"] as const)
       assert.isNotOk(batch.checkedModelId);
       assert.deepEqual(sizesIn(world), newSizes);
       assert.lengthOf(calls.filter(isMerge), 1);
+      yield* world.refreshed;
+      assert.strictEqual(world.lastSent()?.readBackSizesAt, onshape.main().microversion);
+      assert.isUndefined(world.lastSent()?.merged);
     }),
   );
 tableScenario("Size Send: S2 never merge a write the table still lacks", (world) =>

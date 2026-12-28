@@ -1784,9 +1784,12 @@ const make = Effect.gen(function* () {
           Effect.uninterruptible,
         );
       if (
-        checked &&
         latest &&
         input.sent?.plan.variableChanges?.length &&
+        (checked ||
+          (input.sent.readBackSizesAt === manifest.source.microversionId &&
+            !input.sent.plan.placed &&
+            canMoveEdits(latest, input.sent))) &&
         !input.sent.plan.operations.length &&
         !input.sent.plan.otherParts?.length &&
         !input.sent.plan.partLooks?.length &&
@@ -1804,10 +1807,13 @@ const make = Effect.gen(function* () {
         sentSizes.set(threadId, {
           ...(!input.sent.plan.placed && { drawingTarget: manifest.source }),
           carried: input.sent.plan.draftRevision !== latest.revision,
-          before: latest.revision,
+          // The row readback can carry a picture, never a stale edit or discard.
+          before: checked ? latest.revision : null,
           after: revision,
           base: input.sent.plan.source,
-          originals: originalsOf(latest.variableStudios, input.sent.plan.variableChanges),
+          originals: checked
+            ? originalsOf(latest.variableStudios, input.sent.plan.variableChanges)
+            : [],
         });
       } else sentSizes.delete(threadId);
       if (input.sent?.onRebased && latest && typeof versions !== "string") {
@@ -1831,7 +1837,8 @@ const make = Effect.gen(function* () {
         manifest.accountId,
         // A verified size-only merge rewrites the table, not the sketch references.
         unchanged ||
-          (sentSizes.get(threadId)?.drawingTarget &&
+          (checked &&
+            sentSizes.get(threadId)?.drawingTarget &&
             latest &&
             sameJson(latest.baseFeatures, baseFeatures))
           ? source
