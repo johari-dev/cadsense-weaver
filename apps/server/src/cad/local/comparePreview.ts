@@ -1,9 +1,24 @@
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { sameTessellation } from "./sameTessellation.ts";
-import { compareParts, measureModel } from "./shapeDifference.ts";
+import { compareParts, measureModel, treeOf, type Part } from "./shapeDifference.ts";
 import type { CompareRequest, Comparison } from "./workerMessages.ts";
 
 const unavailable = { result: "not-compared" } as const;
+
+// Both sides of an untouched part can have coarse chords. Only a point
+// outside the other mesh's surface and its possible curved edges proves
+// disagreement. This check can veto a mismatch, never establish a match.
+function outside(one: Part, other: Part) {
+  const { surface, chords } = other.drawn();
+  const pieces = surface.pieces.slice();
+  for (const { from, to, maxHeight } of chords) pieces.push(...from, ...to, ...to, maxHeight);
+  const tree = treeOf(pieces);
+  const { places } = one.drawn().surface;
+  for (let i = 0; i < places.length; i += 4) {
+    if (!tree.holds([places[i]!, places[i + 1]!, places[i + 2]!], places[i + 3]!)) return true;
+  }
+  return false;
+}
 
 /** The saved local file mixes our new solids with untouched Onshape meshes.
  * Each must match its own counterpart, even if two bodies have traded places. */
@@ -35,6 +50,7 @@ export function comparePreview(
     return { result: "differs", how: "the number of parts changed", places: null };
   if ([...expected].some((id) => !exact.has(id))) return unavailable;
   // Compare one pair at a time to avoid holding a second studio's worth of triangles.
+  let uncertain = false;
   for (const part of here.header.parts) {
     const id = replacements.get(part.partId);
     const other = exact.get(id ?? part.partId)!;
@@ -43,7 +59,19 @@ export function comparePreview(
     const theirs = measureModel(joinParts([{ from: there, part: other }])!, false);
     if (!ours[0]?.faces.length || !theirs[0]?.faces.length) return unavailable;
     const difference = compareParts(ours, theirs);
-    if (difference) return { result: "differs", how: difference.first.text, places: null };
+    if (!difference) continue;
+    const one = ours[0],
+      two = theirs[0];
+    if (
+      id === undefined &&
+      one.isSolid === two.isSolid &&
+      !outside(one, two) &&
+      !outside(two, one)
+    ) {
+      uncertain = true;
+      continue;
+    }
+    return { result: "differs", how: difference.first.text, places: null };
   }
-  return { result: "same" };
+  return uncertain ? unavailable : { result: "same" };
 }

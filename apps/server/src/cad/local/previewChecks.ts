@@ -15,6 +15,7 @@ type Original = Pick<BuildRequest, "features" | "variables" | "mayFail" | "sketc
 type PartialModel = NonNullable<CadLocalResult["partly"]>;
 const records = Schema.fromJsonString(
   Schema.Struct({
+    version: Schema.Literal(1),
     same: Schema.Array(Schema.String),
     differs: Schema.Array(Schema.String),
   }),
@@ -99,7 +100,7 @@ export const previewChecks = Effect.fnUntraced(function* (filePath: string) {
     yield* writing
       .withPermit(
         Effect.suspend(() =>
-          Schema.encodeEffect(records)({ same: [...same], differs: [...differs] }).pipe(
+          Schema.encodeEffect(records)({ version: 1, same: [...same], differs: [...differs] }).pipe(
             Effect.flatMap((contents) => writeFileStringAtomically({ filePath, contents })),
           ),
         ),

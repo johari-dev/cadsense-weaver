@@ -4,8 +4,10 @@ import { FeatureScriptRuntime } from "@t3tools/featurescript";
 import * as Schema from "effect/Schema";
 
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
+import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { writeModelFile } from "../models/writeModelFile.ts";
 import { makeBuilder } from "./buildDraft.ts";
+import { comparePreview } from "./comparePreview.ts";
 import { shapeDifference } from "./shapeDifference.ts";
 
 // Failures these guard against: another size, place, turn or bend of any face passes, also on a long
@@ -992,3 +994,32 @@ const fileOf = (
   faces: Body["faces"],
   { edges = [], ...kind }: { readonly isSolid?: boolean; readonly edges?: Body["edges"] } = {},
 ) => filesOf([{ faces, edges }], kind);
+
+// Two Onshape meshes can place their edge chords differently on the same
+// untouched cylinder. A mismatch here would disable the preview on later edits.
+it("does not learn a mismatch from coarser chords but detects a moved cylinder", () => {
+  const cylinder = { height: 0.02, outer: oval(0.05, 0.05) };
+  const changed = readShapeFile(solidOf({ ...cylinder, outer: oval(0.01, 0.01) }, 96));
+  const file = (sides: number, move: number) => {
+    const from = readShapeFile(solidOf(cylinder, sides));
+    const kept = from.header.parts[0]!;
+    return joinParts([
+      {
+        from,
+        part: {
+          ...kept,
+          partId: "kept",
+          transform: kept.transform.map((v, i) => (i === 14 ? v + move : v)),
+        },
+      },
+      { from: changed, part: { ...changed.header.parts[0]!, partId: "changed" } },
+    ])!;
+  };
+  const local = file(24, 0);
+  const compare = (by: number) =>
+    comparePreview(local, file(42, by), [
+      { partId: "changed", syncedPartId: "changed", name: "changed" },
+    ]).result;
+  assert.notStrictEqual(compare(0), "differs");
+  assert.strictEqual(compare(0.002), "differs");
+});

@@ -1072,13 +1072,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           made,
         },
       });
-      if (
-        answer.type === "ended" ||
-        answer.comparison.result === "not-compared" ||
-        !(yield* current())
-      )
-        return null;
-      const verdict = positionsDiffer ? "differs" : answer.comparison.result;
+      if (!(yield* current())) return null;
+      const geometry =
+        answer.type === "ended" || answer.comparison.result === "not-compared"
+          ? null
+          : answer.comparison.result;
+      const verdict = positionsDiffer ? "differs" : geometry;
+      if (!verdict) return null;
       yield* checks.remember(partly, verdict);
       if (verdict === "differs") {
         // A new listener can receive a completed preview without rebuilding.
@@ -1091,7 +1091,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           );
         }
       }
-      return answer.comparison.result;
+      return geometry;
     },
     Effect.timeoutOrElse({ duration: COMPARE_TIMEOUT, orElse: () => Effect.succeed(null) }),
     Effect.orElseSucceed(() => null),
