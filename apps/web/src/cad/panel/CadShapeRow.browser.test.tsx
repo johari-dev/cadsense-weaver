@@ -599,8 +599,10 @@ it("keeps a measurement and labels the local drawing until the exact download fi
   await expect.element(label).toHaveTextContent("Local only3 features not shown");
   await button("Measure").click();
   await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("batch");
-  expect(app.model()).toBe("local");
+  // Let the blue measurement highlight clear before sampling the local face.
+  await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(exact).toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByText(/exact shape (is coming|in about)/i)).not.toBeInTheDocument();
   download.resolve();
   await expect.poll(app.model, SLOW).toBe("batch");
   await expect.element(exact).toHaveAttribute("aria-pressed", "true");

@@ -177,7 +177,6 @@ export function CadShapeRow(props: {
   const now = shapes.find((shape) => shape._tag === "local");
   const isExact = !!now?.preview;
   const waitingForExact =
-    !showsLocalDraft(props.seen, copy) &&
     isExact &&
     shown === "local" &&
     (props.seen?.source._tag !== "local" ||
@@ -254,7 +253,7 @@ export function CadShapeRow(props: {
   const shownNews =
     !isDraftShown || isOnshapesTurn || (isOpen && !folded)
       ? null
-      : waitingForExact && !props.seen?.isCurrent
+      : waitingForExact && !props.seen?.isCurrent && !showsLocalDraft(props.seen, copy)
         ? { title: <CadPreviewNote />, isProblem: false, text: null }
         : news;
   // Warnings, forms and comparisons need their own space below the model.
