@@ -5754,6 +5754,149 @@ scenario("Preview: an agent sees a branch refusal hidden by a complete local dra
   }),
 );
 
+const withRefusedPost = (world: World, depth = "4 mm") => {
+  world.change(
+    all(
+      addLast(extrude("base", "Base", "Sketch", depth)),
+      addLast(extrude("post", "Post", "Sketch", "8 mm")),
+      addLast(extrude("cap", "Cap", "post", "1 mm")),
+    ),
+  );
+  refuseAdd(world, "Post");
+};
+
+for (const slow of ["features", "geometry", "named body"] as const)
+  scenario(`Preview: checked partial drawing keeps the refusal (${slow})`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      withRefusedPost(world);
+      const release = yield* Deferred.make<void>();
+      if (slow === "named body") world.look(lookOf("base", { name: "Mount" }));
+      else if (slow === "geometry")
+        onshape.interfere({ on: isFaces, before: Deferred.await(release) });
+      else {
+        onshape.interfere({ on: isFaces, after: Deferred.succeed(release, undefined) });
+        onshape.interfere({ on: isListRead, after: Deferred.await(release) });
+      }
+      yield* world.built();
+      const drawing = yield* world.watch().pipe(
+        Stream.map(({ preview }) => preview),
+        Stream.tap((preview) =>
+          Effect.gen(function* () {
+            assert.notStrictEqual(preview?._tag, "ready");
+            if (preview?._tag !== "failed") return;
+            assert.include(preview.problems[0], { name: "Post", reason: "No such option" });
+            assert.strictEqual((yield* world.previewStatus())?._tag, "failed");
+            yield* Deferred.succeed(release, undefined);
+          }),
+        ),
+        Stream.filter((preview) => preview?._tag === "failed" && !!preview.partial),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+        Effect.timeout("5 seconds"),
+      );
+      if (drawing?._tag !== "failed" || !drawing.partial) return assert.fail("missing drawing");
+      assert.strictEqual(drawing.partial.modelId, "what Onshape rebuilt");
+      assert.strictEqual(drawing.partial.omitted, 2);
+      assert.deepEqual(onshape.calls.filter(isAdd).map(addedName), ["Base", "Post"]);
+      assert.strictEqual(onshape.branches()[0]!.studio.features.at(-1)?.name, "Base");
+      assert.isTrue(onshape.calls.some(isListRead));
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(world.tryMerge(drawing.partial.batchId))));
+      assert.isNull(yield* world.read);
+      refuseAdd(world, "Post");
+      const sent = yield* applyAndSettle(world);
+      assert.notStrictEqual(sent.batchId, drawing.partial.batchId);
+      assert.strictEqual(sent.state._tag, "failed");
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+      yield* neverMerges(world);
+    }),
+  );
+
+scenario("Preview: Back to draft keeps a checked partial drawing for the same refusal", (world) =>
+  Effect.gen(function* () {
+    withRefusedPost(world);
+    yield* world.built();
+    let sent = false;
+    const shown = yield* world.watch().pipe(
+      Stream.map(({ preview }) => preview),
+      Stream.filter((preview) => preview?._tag === "failed"),
+      Stream.filter((preview) => sent || !!preview.partial),
+      Stream.tap(() =>
+        Effect.gen(function* () {
+          if (sent) return;
+          sent = true;
+          refuseAdd(world, "Post");
+          assert.strictEqual((yield* applyAndSettle(world)).state._tag, "failed");
+          yield* world.discard;
+        }),
+      ),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.timeout("6 seconds"),
+    );
+    assert.isDefined(shown[0]?.partial);
+    assert.deepEqual(shown[1]?.partial, shown[0]?.partial);
+    assert.isFalse(world.onshape.calls.some(isMerge));
+  }),
+);
+
+for (const action of ["Send", "edit"] as const)
+  scenario(`Preview: ${action} can leave a refused preview behind while geometry loads`, (world) =>
+    Effect.gen(function* () {
+      withRefusedPost(world);
+      const refused = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      world.onshape.interfere({
+        on: isFaces,
+        before: Effect.never.pipe(Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined))),
+      });
+      yield* world.built();
+      const watching = yield* world.watch().pipe(
+        Stream.tap(({ preview }) =>
+          preview?._tag === "failed" ? Deferred.succeed(refused, undefined) : Effect.void,
+        ),
+        Stream.filter(({ preview }) => preview?._tag === "ready"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(refused).pipe(Effect.timeout("6 seconds"));
+      if (action === "Send") {
+        refuseAdd(world, "Post");
+        const sent = yield* applyAndSettle(world).pipe(Effect.timeout("6 seconds"));
+        assert.strictEqual(sent.state._tag, "failed");
+        yield* Deferred.await(cancelled).pipe(Effect.timeout("3 seconds"));
+        assert.strictEqual((yield* world.previewStatus())?._tag, "failed");
+        yield* Fiber.interrupt(watching);
+        yield* neverMerges(world);
+      } else {
+        world.change(setValue("Boss", "depth", "7 mm"));
+        yield* world.built();
+        const next = Option.getOrThrow(
+          yield* Fiber.join(watching).pipe(Effect.timeout("6 seconds")),
+        );
+        assert.strictEqual(next.preview?.draftRevision, world.draft().revision);
+        yield* Deferred.await(cancelled).pipe(Effect.timeout("3 seconds"));
+      }
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 2);
+    }),
+  );
+
+scenario(
+  "Preview: a refused preview with a broken earlier feature has no partial drawing",
+  (world) =>
+    Effect.gen(function* () {
+      withRefusedPost(world, "999 mm");
+      yield* world.built();
+      const shown = yield* previewed(world);
+      if (shown._tag !== "failed") return assert.fail(shown._tag);
+      assert.notProperty(shown, "partial");
+      assert.includeMembers(
+        shown.problems.map(({ name }) => name),
+        ["Post", "Base"],
+      );
+    }),
+);
+
 scenario("Preview: an agent follows a refusal without starting a second branch", (world) =>
   Effect.gen(function* () {
     world.change(addLast(extrude("post", "Post", "Sketch", "8 mm")));
@@ -5762,6 +5905,7 @@ scenario("Preview: an agent follows a refusal without starting a second branch",
     const answer = yield* previewed(world);
     if (answer._tag !== "failed") return assert.fail(answer._tag);
     assert.include(answer.problems[0], { name: "Post", reason: "No such option" });
+    assert.notProperty(answer, "partial");
     const calls = world.onshape.calls.length;
     assert.deepEqual(yield* world.previewStatus(), answer);
     world.change(setValue("Boss", "depth", "6 mm"));

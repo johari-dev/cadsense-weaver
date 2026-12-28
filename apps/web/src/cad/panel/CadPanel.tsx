@@ -18,6 +18,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, FileDiffIcon, PlusIcon } from "lucide-react";
 import {
@@ -385,16 +386,22 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       made != null && (firstRevision === null || made.draftRevision >= firstRevision);
     const answer = rebuildQuery.data;
     const drawing = studioDrawing(copy, answer?.partPicture);
+    const verdict = answer?.preview;
+    const previewDrawing = verdict?._tag === "failed" ? verdict.partial : verdict;
     const expired =
-      answer?.preview?._tag === "ready" && answer.preview.batchId === missingPreview?.id;
+      (previewDrawing?._tag === "ready" || previewDrawing?._tag === "partial") &&
+      previewDrawing.batchId === missingPreview?.id;
     const rebuild: CadLocalRebuild | null = answer && {
       ...answer,
       ...((expired || (needsLocal && answer.result?.stop)) && {
-        preview: {
-          _tag: "unavailable",
-          reason: "unknown",
-          draftRevision: answer.result?.draftRevision ?? copy.draftRevision,
-        },
+        preview:
+          verdict?._tag === "failed"
+            ? Struct.omit(verdict, ["partial"])
+            : {
+                _tag: "unavailable",
+                reason: "unknown",
+                draftRevision: answer.result?.draftRevision ?? copy.draftRevision,
+              },
       }),
       result: drawing ?? (isOfDraft(answer.result) ? answer.result : null),
     };
@@ -490,7 +497,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       batch &&
       visibleSend?._tag === "local" &&
       visibleSend.draftRevision <= batch.plan.draftRevision &&
-      visibleSend.preview?.batchId === batch.batchId &&
+      visibleSend.preview?._tag === "ready" &&
+      visibleSend.preview.batchId === batch.batchId &&
       (!batch.checkedModelId || visibleSend.modelId === batch.checkedModelId);
     const newer =
       newest?._tag === "local" && batch && newest.draftRevision > batch.plan.draftRevision;
