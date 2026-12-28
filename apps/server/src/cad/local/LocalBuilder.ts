@@ -269,9 +269,6 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     ),
   );
 
-  const prepare = (request: Request) =>
-    oneAtATime.withPermitsIfAvailable(1)(warm(request, true)).pipe(Effect.asVoid);
-
   // Rejoin behind queued foreground builds after losing the worker. The caller
   // interrupts this wait too when a different tab or assembly takes priority.
   const prepareAssembly = Effect.fn("LocalBuilder.prepareAssembly")(function* (request: Request) {
@@ -293,15 +290,18 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
 
   // The synchronous worker cannot read stdin mid-build. Remove its private
   // marker to stop optional work between features without losing the studio.
-  const replace = Effect.fn("LocalBuilder.replace")(
-    function* (request: Request, closed: Deferred.Deferred<void>) {
-      if (current || foreground || (yield* Deferred.isDone(closed))) return;
-      const whileExists = yield* fs.makeTempFileScoped({ prefix: "cad-replacement-" });
-      yield* Effect.raceFirst(warm(request, { whileExists }), Deferred.await(closed));
+  const prepare = Effect.fn("LocalBuilder.prepare")(
+    function* (request: Request, closed?: Deferred.Deferred<void>) {
+      // Only a replacement has to start in a fresh process.
+      if (foreground || (closed && (current || (yield* Deferred.isDone(closed))))) return;
+      const whileExists = yield* fs.makeTempFileScoped({ prefix: "cad-prepare-" });
+      const work = warm(request, { whileExists });
+      yield* closed ? Effect.raceFirst(work, Deferred.await(closed)) : work;
     },
     Effect.scoped,
     Effect.ignore(),
     oneAtATime.withPermitsIfAvailable(1),
+    Effect.asVoid,
   );
 
   const build = Effect.fn("LocalBuilder.build")(function* (
@@ -334,7 +334,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
       result.type === "built" &&
       result.memoryBytes >= options.replaceAtBytes
     )
-      yield* Effect.forkIn(replace(request, closed), scope);
+      yield* Effect.forkIn(prepare(request, closed), scope);
     return result;
   });
 

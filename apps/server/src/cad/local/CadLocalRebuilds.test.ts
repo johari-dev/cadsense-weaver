@@ -2553,7 +2553,7 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
               fallback = true;
               world.retireWorker();
             }
-            if (released && options.name === "LocalBuilder.replace") replaced = true;
+            if (released && options.name === "LocalBuilder.prepare") replaced = true;
             return new Tracer.NativeSpan(options);
           },
         });

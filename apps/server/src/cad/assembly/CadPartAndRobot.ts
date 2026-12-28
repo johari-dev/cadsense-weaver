@@ -637,12 +637,25 @@ const make = Effect.gen(function* () {
       }
       const choose = priority?.threadId === input.threadId ? priority.choose : undefined;
       if (choose && Option.isSome(tab)) yield* choose(tab.value);
-      yield* Effect.asVoid(
-        mirror.importPartStudio(
+      // The mesh can arrive partway through a feature. Let the first
+      // foreground build take over the worker with its finished prefix.
+      let preparing: Fiber.Fiber<void> | undefined;
+      yield* mirror
+        .importPartStudio(
           input,
           onlyOver && { revision: onlyOver.draft, during, expectedMicroversionId, picked: true },
-        ),
-      );
+          (inputs) =>
+            Effect.gen(function* () {
+              preparing = yield* Effect.forkIn(
+                rebuilds.preparePart({ ...inputs, threadId: input.threadId, prime: true }),
+                scope,
+              );
+            }),
+        )
+        .pipe(
+          Effect.onError(() => (preparing ? Fiber.interrupt(preparing) : Effect.void)),
+          Effect.asVoid,
+        );
     });
     yield* unlessTaken(andThenRefresh(read))(input);
   });
