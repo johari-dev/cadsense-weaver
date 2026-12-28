@@ -130,6 +130,29 @@ describe("parts named by their edges", () => {
   ];
   const gone = /fits nothing in the local model/;
 
+  // One circle contributes several separate arcs. Counting distinct curves before
+  // shortening loses its name. A partial selection, an extra solid or the wrong
+  // last curves must not turn that short name into permission to cut.
+  it("counts separate arcs of a circle before shortening a whole sketch body's name", () => {
+    const flower = [
+      circle("hub", [0, 0], 20),
+      circle("east", [18, 0], 5),
+      circle("north", [0, 18], 5),
+      circle("west", [-18, 0], 5),
+      circle("south", [0, -18], 5),
+    ];
+    const drawn = sketch("Stairs", ...flower);
+    const up = extrude("Up", "Stairs", "1 mm");
+    const short = bodyOf("hub", "north", "west", "south");
+    const [whole] = volumes(drawn, up);
+    expect(volumes(drawn, up, ...drill(short))).toEqual(near(whole! - 8 * Math.PI));
+    const wrong = bodyOf("hub", "east", "west", "south");
+    expect(rebuilt(drawn, up, ...drill(wrong)).why).toMatch(gone);
+    expect(rebuilt(drawn, raised(region(0, 0)), ...drill(short)).why).toMatch(gone);
+    const two = sketch("Stairs", ...flower, circle("other", [40, 0], 3));
+    expect(rebuilt(two, up, ...drill(short)).why).toMatch(gone);
+  });
+
   it("doesn't take a whole name of six for a shortened one once its part is gone", () => {
     const drawn = sketch("Stairs", circle("disc", [0, 0], 20), ...chainWith(holeAbove));
     const [whole] = volumes(drawn, raised(below));
