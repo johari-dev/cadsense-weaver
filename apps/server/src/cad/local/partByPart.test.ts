@@ -1186,10 +1186,10 @@ it("checks the tool as a boolean found it after an intervening move", () => {
 
 // The pattern changes angle while its seed stays put. The repeated cuts
 // must all stay on matched solids, including targets they miss locally.
-it.each(["plate", "extra target", "default scope"])(
+it.each(["plate", "extra target", "default scope", "changed count"])(
   "checks every reapplication of two circular cuts with %s",
   (scope) => {
-    const list = (angle: string, other: number) => {
+    const list = (angle: string, other: number, count = "3") => {
       const drill = (id: string, x: number) => {
         const [sketch, cut] = disc(id, x, "5 mm", {
           cuts: scope === "default scope" && id === "Outer" ? "all" : "A",
@@ -1231,7 +1231,7 @@ it.each(["plate", "extra target", "default scope"])(
             {
               btType: "BTMParameterQuantity-147",
               parameterId: "instanceCount",
-              expression: "3",
+              expression: count,
               isInteger: true,
             },
             flag("equalSpace", false),
@@ -1241,7 +1241,8 @@ it.each(["plate", "extra target", "default scope"])(
       ];
     };
     const synced = asOnshape(list("100 deg", 8));
-    const result = resized([opaque, ...list("#depth / millimeter * 10 deg", 5)], synced);
+    const count = scope === "changed count" ? "#depth / (2 mm) - 2" : "3";
+    const result = resized([opaque, ...list("#depth / millimeter * 10 deg", 5, count)], synced);
     expect(result?.features.at(-1)?.status).toBe("OK");
     expect(result?.made).toMatchObject([{ syncedPartId: "JA" }]);
     expect(result?.level).toBe(scope === "plate" ? "probable" : undefined);
