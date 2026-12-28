@@ -784,7 +784,9 @@ const make = Effect.gen(function* () {
       expected,
       asksForUsers = true,
       picked,
+      namesAtCurrent,
     }: {
+      readonly namesAtCurrent?: Picked["names"] | undefined;
       readonly neededTables: Parameters<PartStudioReads.Reads["variables"]>[1];
       readonly expected?: OnshapeMicroversionId | undefined;
       readonly asksForUsers?: boolean;
@@ -809,6 +811,7 @@ const make = Effect.gen(function* () {
       tabVersion,
       nameOf,
     } = early?.names ??
+    (microversionId === current ? namesAtCurrent : undefined) ??
     (yield* reads.names(microversionId, [
       ...studioTables.map(({ elementId }) => elementId),
       ...fixedStudios,
@@ -918,13 +921,13 @@ const make = Effect.gen(function* () {
 
   // A document change alone is not a reason to rebuild an independent studio.
   // Custom and derived features can change without the tab itself changing.
-  const unchangedTab = Effect.fnUntraced(function* (
+  const checkTab = Effect.fnUntraced(function* (
     copy: LocalCopies.OpenCopy,
     current: OnshapeMicroversionId,
   ) {
     const { manifest } = copy;
     if (
-      !manifest?.tabVersion ||
+      !manifest ||
       manifest.source.microversionId === current ||
       manifest.idsMissing ||
       !copy.tablesRead ||
@@ -934,25 +937,37 @@ const make = Effect.gen(function* () {
       return null;
     const reads = PartStudioReads.make(bridge, manifest.source, manifest.accountId);
     const names = yield* reads.names(current, "all");
-    if (names.tabVersion !== manifest.tabVersion) return null;
+    if (!names.tabVersion) return { names, unchanged: null };
+    // A merge receipt identifies the document, not the tab. Look back at
+    // that exact document only when Main has since moved and can be compared.
+    const before =
+      manifest.tabVersion ??
+      (yield* reads.names(manifest.source.microversionId, []).pipe(
+        Effect.map((old) => old.tabVersion),
+        Effect.timeout("5 seconds"),
+        Effect.orElseSucceed(() => null),
+      ));
+    if (names.tabVersion !== before) return { names, unchanged: null };
     // Only nextDraft knows whether we are retaining or discarding the draft.
     const { unseenReferences: _seen, ...base } = manifest;
     const variableStudios = copy.variableStudios.map((studio) => ({
       ...studio,
       name: names.nameOf(studio.elementId) ?? studio.name,
     }));
-    return {
+    const unchanged = {
       features: copy.baseFeatures,
       variableStudios,
       variableTables: copy.variableTables,
       tablesRead: copy.tablesRead,
       manifest: {
         ...base,
+        tabVersion: names.tabVersion,
         name: names.partStudio,
         source: { ...manifest.source, microversionId: current },
         mainAt: DateTime.formatIso(yield* DateTime.now),
       },
     };
+    return { names, unchanged };
   });
 
   // Keep only Onshape answers, never a draft, its recovered ids or its edit history.
@@ -1101,14 +1116,16 @@ const make = Effect.gen(function* () {
       input.sent && input.opened && isOf(input.opened, studio)
         ? fromMerge(input.opened, input.sent, current)
         : null;
-    const unchanged =
+    const tab =
       !input.sent && !input.only && input.opened && input.shapeKnownAt && isOf(input.opened, studio)
-        ? yield* unchangedTab(input.opened, current)
+        ? yield* checkTab(input.opened, current)
         : null;
+    const unchanged = tab?.unchanged;
     const { features, variableTables, variableStudios, tablesRead, manifest } =
       checked ??
       unchanged ??
       (yield* readMain(studio, input.accountId, current, {
+        namesAtCurrent: tab?.names,
         // A draft with values must not look as if its table was gone.
         neededTables:
           (discardRevision === undefined || input.sent !== undefined) &&
