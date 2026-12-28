@@ -78,6 +78,7 @@ export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
 /** Dismissing a clean merge must never hide a later warning. */
 export const dismissalOf = (batch: CadBatch) => {
   const { batchId, state } = batch;
+  if (batch.brokenSizes) return `${batchId}:size-warning:${batch.brokenSizes.batchId}`;
   if (
     state._tag === "merged" &&
     (state.unchecked || state.lacksLooks || state.lacksHolds || state.overwritten?.length)
@@ -108,6 +109,7 @@ export function shownBatch(
   dismissed: string | null,
 ): CadBatch | null {
   if (batch === null) return null;
+  if (batch.brokenSizes && dismissed !== dismissalOf(batch)) return batch;
   switch (batch.state._tag) {
     case "draft":
     case "applying":

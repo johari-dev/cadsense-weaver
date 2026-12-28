@@ -2502,6 +2502,7 @@
   "cd5ecc149906cb2e": "Listo para fusionar",
   "f76849bae0544ee1": "Fusionando en tu espacio de trabajo principal",
   "dfad555b47820975": "Fusionado, aún sin comprobar",
+  "cd28f559e3f3e931": "Algunas operaciones fallaron tras el envío",
   "42e288b32907b1e9": "En Onshape",
   "d60b6b409d88cae5": "Fusionado",
   "51a09c6115f261a1": ["Fusionado, pero ", ["name"], " dejó de funcionar"],
@@ -3007,6 +3008,11 @@
         "other": [["count"], " operaciones tienen los mismos problemas que antes."]
       }
     ]
+  ],
+  "240e37388e421ad3": [
+    "Después del cambio de tamaño, Onshape no pudo reconstruir ",
+    ["names"],
+    "."
   ],
   "e7bc4bcbd3a22324": "Detener la generación",
   "5274e0fdc6fa45c5": "Deteniendo…",
@@ -4291,6 +4297,8 @@
   "0be6b2546df12f66": "Detener",
   "2006b2e85991d03b": "Abrir en Onshape",
   "29ca254c71153479": "Onshape lo ha reconstruido todo sin errores nuevos. Weaver no pudo comparar las formas.",
+  "f092e436bd913f2d": "Deshacer este envío",
+  "65518192aa178982": "Termina tus cambios actuales antes de restablecer las medidas.",
   "ebdad1f4c4b54fc9": "Puedes descartar estos cambios cuando esto termine.",
   "9f22ff07f313d901": "Lo mismo cambió en Onshape desde tu última sincronización.",
   "f6ec3e9a3cf1a591": "Vuelve a tu borrador, quita estos cambios y envíalo de nuevo.",

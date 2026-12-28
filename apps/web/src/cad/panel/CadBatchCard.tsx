@@ -208,11 +208,15 @@ function useFailureTitle() {
 }
 
 /** What happened, in one line. Also what a screen reader hears when the state changes. */
+const showsSizeFailure = (batch: CadBatch) =>
+  (batch.state._tag === "merged" && isAllInMain(batch)) ||
+  (batch.state._tag === "discarded" && !batch.state.mayBeInMain);
 function useBatchTitle() {
   const gt = useGT();
   const failureTitle = useFailureTitle();
   return (batch: CadBatch): string => {
     const { state } = batch;
+    if (batch.brokenSizes && showsSizeFailure(batch)) return gt`Some features broke after Send`;
     switch (state._tag) {
       case "draft":
       case "applying":
@@ -2122,7 +2126,7 @@ export const isSendProgress = (batch: CadBatch) =>
   (batch.state._tag === "merged-unverified" && !!batch.finishing);
 
 export const isSendResult = (batch: CadBatch) =>
-  !!batch.agreed && batch.state._tag === "merged" && isAllInMain(batch);
+  !batch.brokenSizes && !!batch.agreed && batch.state._tag === "merged" && isAllInMain(batch);
 
 /** Where the applied changes stand and what the user can do about them. */
 export function CadBatchCard(props: BatchCardProps) {
@@ -2132,6 +2136,47 @@ export function CadBatchCard(props: BatchCardProps) {
   const moreBroke = useMoreBroke();
   if (props.isOfOtherPart && leadsToDraft(batch)) return <OtherPartCard {...props} />;
   if (isSendProgress(batch)) return <GoingOn {...props} />;
+  const issue = batch.brokenSizes;
+  if (issue && showsSizeFailure(batch))
+    return (
+      <Card
+        batch={batch}
+        tone="error"
+        buttons={
+          <Button
+            size="xs"
+            disabled={
+              !draft ||
+              props.isOfOtherPart ||
+              props.unreadableEdits ||
+              !!batch.finishing ||
+              actions.pending !== null ||
+              props.openEdits?.isSettling ||
+              !!changeCount(draft)
+            }
+            onClick={async () => {
+              if (!draft) return;
+              if (!props.openEdits)
+                return void actions.takeBackSizes(issue.batchId, draft.revision);
+              await props.openEdits.settle(draft.revision, async (revision) => {
+                if (revision === draft.revision)
+                  await actions.takeBackSizes(issue.batchId, revision);
+              });
+            }}
+          >
+            <T>Take back this Send</T>
+          </Button>
+        }
+      >
+        <p>{gt`Onshape could not rebuild ${{ names: issue.features.join(", ") }} after the size change.`}</p>
+        {draft && changeCount(draft) > 0 ? (
+          <p>
+            <T>Finish your current edits before taking back the sizes.</T>
+          </p>
+        ) : null}
+        {notices}
+      </Card>
+    );
   if (isSendResult(batch)) return <InMain {...props} />;
   switch (state._tag) {
     case "draft":

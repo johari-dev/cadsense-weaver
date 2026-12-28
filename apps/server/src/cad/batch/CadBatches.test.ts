@@ -118,6 +118,21 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  S15: "The pinned tab directory lacks per-tab versions, so the check never reaches dependent studios.",
+  S14: "A fast receipt omits checked shared tabs, names unrelated ones, or adds late details to a newer Send.",
+  S9: "The desktop serializes a preview feature read on the write queue, so a ready merge still waits.",
+  S10: "An unavailable or unknown sibling hides a confirmed failure, or a transient lost read drops the check.",
+  S11: "An interrupted Take back cannot resume, or a discard hides the outstanding warning.",
+  S13: "A repair arrives before a delayed verdict, loses an unread sibling, or leaves a deleted feature broken.",
+  S12: "A verified fix leaves a stale warning, or checking one studio clears another studio's failure.",
+  S1: "A size Send asks for features or shapes before confirmation, or waits on a preview rebuild.",
+  S2: "An old table, stale tip, unowned branch or wrong merge parent passes as the verified edit.",
+  S3: "An invalid, mixed, locally doubtful or already broken edit bypasses the ordinary check.",
+  S4: "Stop, a lost answer or restart repeats a merge, or loses the outstanding rebuild check.",
+  S5: "A later Send hides a new failure, or an existing failure gets blamed on this Send.",
+  S6: "Take back runs alone, reverts another row, overwrites a later edit or skips the normal check.",
+  S7: "A delayed preview failure is ignored even though it arrived before merge.",
+  S8: "A different draft, account, tab or workspace authorizes Send or Take back.",
   P1: "A preview of another version, account, tab or incomplete feature list supplies the verdict for Send.",
   P2: "Reusing the preview misses changed Main rows, foreign branch work, a lost pick or a broken dependent part.",
   P3: "Parallel reads outlive Stop, a failed handoff or a restart and make a newer Send ready.",
@@ -1077,6 +1092,28 @@ const startWorld = Effect.fn("startWorld")(function* (
     settled,
     landed,
     rested,
+    sizeProblem: Effect.suspend(() =>
+      batches()
+        .latest({ threadId })
+        .pipe(
+          Stream.map((batch) => batch?.brokenSizes),
+          Stream.filter((value) => value !== undefined),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("3 seconds"),
+        ),
+    ),
+    takeBackSizes: (undoSizeSend: CadBatchId) =>
+      Effect.suspend(() => {
+        click("Take back");
+        clicks.merge += 1;
+        return batches().apply({
+          threadId,
+          revision: draft.revision,
+          mergesWhenClean: true,
+          undoSizeSend,
+        });
+      }),
     previewDeletes,
     accounts,
     onRestart: (changes: Stream.Stream<OnshapeSession>) => {
@@ -1130,6 +1167,12 @@ const startWorld = Effect.fn("startWorld")(function* (
       }),
     draft: () => draft,
     lastSent: () => lastSent,
+    sharedWith: (name: string) => {
+      draft = {
+        ...draft,
+        variableStudios: draft.variableStudios.map((table) => ({ ...table, usedBy: [name] })),
+      };
+    },
     withLocalVariable: () => {
       draft = { ...draft, variableTables: [{ variables: [{ ...sizes[0]!, value: "40 mm" }] }] };
     },
@@ -15594,10 +15637,9 @@ for (const delay of [
         }
         const first = yield* world.landed.pipe(Effect.timeout("3 seconds"));
         assert.strictEqual(first.state._tag, "merged");
-        assert.strictEqual(
-          first.checkedModelId,
-          delay === "mesh" ? undefined : placing.branchModel,
-        );
+        // The size receipt identifies the verified branch before the model check.
+        assert.isDefined(first.checkedBranch);
+        assert.isUndefined(first.checkedModelId);
         const atReceipt = Option.getOrThrow(yield* Stream.runHead(status))!.robot;
         yield* world.refreshed;
         world.changeVariable("width", "42 mm");
@@ -18934,6 +18976,404 @@ const onBranch =
   (call: OnshapeCall): boolean =>
     is(call) && !call.path.includes(world.onshape.mainId);
 
+const rebuildRead = (call: OnshapeCall) =>
+  isListRead(call) || isFaces(call) || call.path.endsWith("/parts");
+for (const late of ["branch rows", "Main rows", "Main tip"] as const)
+  tableScenario(`Size Send: S1 S2 confirm ${late} before reporting success`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.includeListVersions();
+      world.changeVariable();
+      yield* world.built(true);
+      const read = (call: OnshapeCall) =>
+        late === "branch rows"
+          ? onBranch(world, isTableRead)(call)
+          : call.path.includes(onshape.mainId) &&
+            (late === "Main tip" ? isVersionRead(call) : isTableRead(call));
+      onshape.answerLate(read, 1);
+      yield* world.sendAll;
+      const batch = yield* world.rested;
+      assert.strictEqual(batch.state._tag, "merged", describeState(batch.state));
+      const calls = onshape.calls;
+      const merge = calls.findIndex(isMerge);
+      assert.isAbove(merge, calls.findIndex(isTableWrite));
+      const end = calls.findIndex(rebuildRead);
+      assert.isTrue(end < 0 || end > merge, JSON.stringify(onshape.events));
+      const checked = calls.slice(
+        late === "branch rows" ? calls.findIndex(isTableWrite) + 1 : merge + 1,
+        late === "branch rows" ? merge : end < 0 ? undefined : end,
+      );
+      assert.isAtLeast(checked.filter(read).length, 2);
+      assert.isOk(batch.checkedBranch);
+      assert.isNotOk(batch.checkedModelId);
+      assert.deepEqual(sizesIn(world), newSizes);
+      assert.lengthOf(calls.filter(isMerge), 1);
+    }),
+  );
+tableScenario("Size Send: S2 never merge a write the table still lacks", (world) =>
+  Effect.gen(function* () {
+    const read = onBranch(world, isTableRead);
+    world.changeVariable();
+    yield* world.built(true);
+    world.onshape.answerLate(read, Infinity);
+    runOutOfTime(world, (call) => read(call) && world.onshape.calls.some(isTableWrite));
+    yield* world.sendAll;
+    yield* world.rested;
+    assert.isFalse(world.onshape.calls.some(isMerge));
+  }),
+);
+for (const reason of ["unknown", "units", "features", "stale picture"] as const)
+  tableScenario(`Size Send: S3 S8 still check first for ${reason}`, (world) =>
+    Effect.gen(function* () {
+      if (reason === "stale picture") yield* world.built(true);
+      world.changeVariable("width", reason === "units" ? "50 deg" : "50 mm");
+      if (reason === "features") world.change(setValue("Boss", "depth", "9 mm"));
+      if (reason !== "stale picture") yield* world.built(reason !== "unknown");
+      yield* world.sendAll;
+      yield* world.rested;
+      const { calls } = world.onshape;
+      assert.isTrue(
+        calls.some(isListRead) &&
+          (!calls.some(isMerge) || calls.findIndex(isListRead) < calls.findIndex(isMerge)),
+      );
+    }),
+  );
+bigScenario(
+  "Size Send: S1 join a preview without waiting for features or starting another check",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.includeListVersions();
+      world.changeVariable();
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isListRead,
+        after: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      yield* world.built();
+      yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+      // OnshapeExplorer holds a single permit for the whole apply call.
+      // A read on that route blocks the next write even after server handoff.
+      const list = onshape.calls.find(isListRead);
+      assert.strictEqual(list?.route, "read");
+      assert.include(list!.path, "/m/" + onshape.branches()[0]!.microversion + "/");
+      yield* world.built(true);
+      yield* world.sendAll;
+      const result = yield* world.rested.pipe(Effect.timeoutOption("2 seconds"));
+      yield* Deferred.succeed(release, undefined);
+      assert.strictEqual(
+        Option.getOrNull(result)?.state._tag,
+        "merged",
+        JSON.stringify(onshape.events),
+      );
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+      assert.lengthOf(
+        onshape.calls.slice(0, onshape.calls.findIndex(isMerge)).filter(isListRead),
+        1,
+      );
+    }),
+);
+tableScenario("Size Send: S7 an already rejected preview cannot bypass the check", (world) =>
+  Effect.gen(function* () {
+    world.includeListVersions();
+    world.changeVariable();
+    world.onshape.forceState("Boss", "ERROR");
+    yield* world.built();
+    yield* previewed(world);
+    yield* world.built(true);
+    yield* world.sendAll;
+    yield* world.rested;
+    assert.isFalse(world.onshape.calls.some(isMerge));
+  }),
+);
+for (const same of [true, false])
+  tableScenario(
+    `Size Send: S4 S5 S6 resume and take back after another edit, same row ${same}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.includeListVersions();
+        world.changeVariable();
+        yield* world.built(true);
+        const checking = yield* Deferred.make<void>();
+        onshape.interfere({
+          on: isMerge,
+          after: Effect.sync(() => onshape.forceState("Boss", "ERROR")),
+        });
+        onshape.interfere({
+          on: (call) => onshape.calls.some(isMerge) && isListRead(call),
+          before: Deferred.succeed(checking, undefined).pipe(Effect.andThen(Effect.never)),
+        });
+        yield* world.sendAll;
+        const sent = yield* world.rested;
+        assert.strictEqual(sent.state._tag, "merged", describeState(sent.state));
+        yield* Deferred.await(checking).pipe(Effect.timeout("3 seconds"));
+        world.onRestart(Stream.make(owner));
+        yield* world.restart;
+        const issue = yield* world.sizeProblem;
+        assert.strictEqual(issue.batchId, sent.batchId);
+        assert.deepEqual(issue.features, ["Boss"]);
+        assert.lengthOf(onshape.calls.filter(isMerge), 1);
+        onshape.editTable(onshape.mainId, SIZES, (rows) =>
+          rows.map((row) =>
+            row.name === (same ? "width" : "height") ? { ...row, expression: "33 mm" } : row,
+          ),
+        );
+        onshape.forceState("Boss", "OK");
+        const before = onshape.calls.length;
+        const result = yield* Effect.exit(world.takeBackSizes(issue.batchId));
+        if (same) {
+          if (Exit.isSuccess(result)) yield* world.rested;
+          assert.lengthOf(onshape.calls.filter(isMerge), 1);
+          assert.strictEqual(sizesIn(world)?.[0], "width 33 mm");
+        } else {
+          assert.isTrue(Exit.isSuccess(result), JSON.stringify(result));
+          assert.strictEqual((yield* world.rested).state._tag, "merged");
+          const inverse = onshape.calls.slice(before);
+          assert.isTrue(inverse.slice(0, inverse.findIndex(isMerge)).some(isListRead));
+          assert.deepEqual(sizesIn(world)?.slice(0, 2), ["width 40 mm", "height 33 mm"]);
+          assert.isUndefined((yield* world.read)?.brokenSizes);
+        }
+      }),
+  );
+
+tableScenario(
+  "Size Send: S5 a pending check cannot hold up a second Send or lose the first failure",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.includeListVersions();
+      world.changeVariable();
+      yield* world.built(false, {
+        level: "probable",
+        modelId: "built",
+        made: [{ partId: "one", name: "Plate", syncedPartId: "original" }],
+        doubtful: [],
+        features: [],
+        leftOut: [],
+      });
+      const release = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isMerge,
+        after: Effect.sync(() => onshape.forceState("Boss", "ERROR")),
+      });
+      onshape.interfere({
+        on: (call) => onshape.calls.some(isMerge) && isListRead(call),
+        after: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      yield* world.sendAll;
+      const first = yield* world.rested;
+      assert.strictEqual(first.state._tag, "merged");
+      yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+      yield* world.refreshed;
+      onshape.forceState("Boss", "OK");
+      world.changeVariable("height", "30 mm");
+      yield* world.built(true);
+      yield* world.sendAll;
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      yield* Deferred.succeed(release, undefined);
+      assert.strictEqual((yield* world.sizeProblem).batchId, first.batchId);
+      assert.lengthOf(onshape.calls.filter(isMerge), 2);
+    }),
+);
+tableScenario("Size Send: S4 stop during readback still prevents merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.changeVariable();
+    yield* world.built(true);
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    onshape.interfere({
+      on: (call) => onshape.calls.some(isTableWrite) && isTableRead(call),
+      before: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    yield* world.sendAll;
+    yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+    yield* world.stopSend;
+    yield* Deferred.succeed(release, undefined);
+    yield* world.rested;
+    assert.isFalse(onshape.calls.some(isMerge));
+  }),
+);
+for (const obstacle of [
+  "lost read",
+  "unknown elsewhere",
+  "interrupted inverse",
+  "discarded inverse",
+  "later fix",
+] as const)
+  tableScenario(`Size Send: S10 S11 S12 keep a named failure through ${obstacle}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      if (obstacle === "unknown elsewhere")
+        onshape.addStudio({ ...breaksSide, status: () => "UNKNOWN" });
+      world.changeVariable();
+      yield* world.built(true);
+      onshape.interfere({
+        on: isMerge,
+        after: Effect.sync(() => onshape.forceState("Boss", "ERROR")),
+      });
+      if (obstacle === "lost read") onshape.interfere({ on: isListRead, lose: "request" });
+      yield* world.sendAll;
+      yield* world.refreshed;
+      const issue = yield* world.sizeProblem;
+      assert.deepEqual(issue.features, ["Boss"]);
+      onshape.forceState("Boss", "OK");
+      if (obstacle === "interrupted inverse") {
+        onshape.interfere({ on: isTableWrite, lose: "request" });
+        yield* world.takeBackSizes(issue.batchId);
+        const failed = yield* world.rested;
+        assert.strictEqual(failed.state._tag, "interrupted");
+        yield* world.continueSend(failed.batchId);
+        assert.strictEqual((yield* world.rested).state._tag, "merged");
+        assert.strictEqual(sizesIn(world)?.[0], "width 40 mm");
+      } else if (obstacle === "discarded inverse") {
+        onshape.editTable(onshape.mainId, SIZES, (rows) =>
+          rows.map((row) => (row.name === "width" ? { ...row, expression: "33 mm" } : row)),
+        );
+        yield* world.takeBackSizes(issue.batchId);
+        assert.strictEqual((yield* world.rested).state._tag, "conflicted");
+        yield* world.discard;
+        assert.deepEqual((yield* world.read)?.brokenSizes, issue);
+        assert.lengthOf(onshape.calls.filter(isMerge), 1);
+      } else if (obstacle === "later fix") {
+        world.changeVariable("width", "45 mm");
+        yield* world.built(true);
+        const before = onshape.calls.length;
+        yield* world.sendAll;
+        yield* world.refreshed;
+        const calls = onshape.calls.slice(before);
+        assert.isTrue(calls.slice(0, calls.findIndex(isMerge)).some(isListRead));
+        assert.isUndefined((yield* world.read)?.brokenSizes);
+      }
+    }),
+  );
+for (const order of ["deleted", "repair first", "sibling last", "restart"] as const)
+  tableScenario(
+    `Size Send: S13 reconcile a checked repair with the original verdict, ${order}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        const sibling = order === "sibling last" || order === "restart";
+        if (sibling) onshape.addStudio(breaksSide);
+        world.includeListVersions();
+        world.changeVariable();
+        yield* world.built(true);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        onshape.interfere({
+          on: isMerge,
+          after: Effect.sync(() => onshape.forceState("Boss", "ERROR")),
+        });
+        if (order !== "deleted")
+          onshape.interfere({
+            on: sibling ? isListOf(SIDE) : isListRead,
+            after: Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+            ),
+          });
+        yield* world.sendAll;
+        yield* world.refreshed;
+        const sent = (yield* world.read)!;
+        if (order !== "deleted") yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+        if (order !== "repair first")
+          assert.deepEqual((yield* world.sizeProblem).features, ["Boss"]);
+        onshape.forceState("Boss", "OK");
+        world.change(order === "deleted" ? remove("Boss") : setValue("Boss", "depth", "9 mm"));
+        yield* world.sendAll;
+        const repair = yield* world.rested;
+        assert.strictEqual(repair.state._tag, "merged", describeState(repair.state));
+        yield* world.refreshed;
+        if (order === "restart") {
+          world.onRestart(Stream.make(owner));
+          yield* world.restart;
+        }
+        yield* Deferred.succeed(release, undefined);
+        if (sibling) {
+          assert.deepEqual((yield* world.sizeProblem).features, [
+            "Side plate / Side plate extrude",
+          ]);
+        } else {
+          const receipt = NodePath.resolve(
+            world.file,
+            "../../cad-size-checks",
+            encodeURIComponent(sent.batchId) + ".json",
+          );
+          yield* Effect.sleep("10 millis").pipe(
+            Effect.repeat({ while: () => NodeFS.existsSync(receipt), times: 100 }),
+          );
+          assert.isUndefined((yield* world.read)?.brokenSizes);
+          assert.isFalse(NodeFS.existsSync(receipt));
+        }
+        assert.lengthOf(onshape.calls.filter(isMerge), 2);
+      }),
+  );
+for (const newer of [false, true])
+  tableScenario(
+    `Size Send: S14 S15 verified shared tabs belong to their Send, newer Send ${newer}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
+        onshape.addStudio({ tab: "8".repeat(24), name: "Unrelated", uses: [] });
+        onshape.addAssembly({ name: "Gearbox", copies: [] });
+        // The desktop fixture returns the document version in the path,
+        // but only the selected studio has its own per-tab version.
+        if (!newer)
+          for (let i = 0; i < 3; i++)
+            onshape.interfere({
+              on: isTabsRead,
+              answer: {
+                status: 200,
+                body: [
+                  { id: SIDE, name: "Side plate", elementType: "PARTSTUDIO" },
+                  { id: "8".repeat(24), name: "Unrelated", elementType: "PARTSTUDIO" },
+                  { id: "7".repeat(24), name: "Gearbox", elementType: "ASSEMBLY" },
+                ],
+              },
+            });
+        world.sharedWith("Side plate");
+        world.changeVariable();
+        yield* world.built(true);
+        const release = yield* Deferred.make<void>();
+        const started = yield* Deferred.make<void>();
+        onshape.interfere({
+          on: isListOf(SIDE),
+          after: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        });
+        yield* world.sendAll;
+        const sent = yield* world.rested;
+        assert.strictEqual(sent.state._tag, "merged");
+        yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+        yield* world.refreshed;
+        assert.isUndefined((yield* world.read)?.agreed?.alsoChanges);
+        if (newer) {
+          world.change(setValue("Boss", "depth", "9 mm"));
+          yield* world.sendAll;
+          assert.strictEqual((yield* world.rested).state._tag, "merged");
+          yield* world.refreshed;
+        }
+        yield* Deferred.succeed(release, undefined);
+        const receipt = NodePath.resolve(
+          world.file,
+          "../../cad-size-checks",
+          encodeURIComponent(sent.batchId) + ".json",
+        );
+        yield* Effect.sleep("10 millis").pipe(
+          Effect.repeat({ while: () => NodeFS.existsSync(receipt), times: 200 }),
+        );
+        assert.isFalse(NodeFS.existsSync(receipt));
+        const expected = newer
+          ? undefined
+          : { partStudios: ["Side plate"], notChecked: [], assemblies: ["Gearbox"] };
+        assert.deepEqual((yield* world.read)?.agreed?.alsoChanges, expected);
+        yield* world.restart;
+        assert.deepEqual((yield* world.read)?.agreed?.alsoChanges, expected);
+      }),
+  );
 const lateReads = [
   ["nothing", () => false, 0],
   ["the history", isHistoryRead, 1],

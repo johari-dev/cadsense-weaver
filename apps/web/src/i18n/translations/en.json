@@ -2487,6 +2487,7 @@
   "cd5ecc149906cb2e": "Ready to merge",
   "f76849bae0544ee1": "Merging into your main workspace",
   "dfad555b47820975": "Merged, not checked yet",
+  "cd28f559e3f3e931": "Some features broke after Send",
   "42e288b32907b1e9": "In Onshape",
   "d60b6b409d88cae5": "Merged",
   "51a09c6115f261a1": ["Merged, but ", ["name"], " broke"],
@@ -2989,6 +2990,7 @@
       }
     ]
   ],
+  "240e37388e421ad3": ["Onshape could not rebuild ", ["names"], " after the size change."],
   "e7bc4bcbd3a22324": "Stop generation",
   "5274e0fdc6fa45c5": "Stopping…",
   "54ecd49e45235577": "Interrupt",
@@ -4241,6 +4243,8 @@
   "0be6b2546df12f66": "Stop",
   "2006b2e85991d03b": "Open in Onshape",
   "29ca254c71153479": "Onshape rebuilt everything without new errors. Weaver could not compare the shapes.",
+  "f092e436bd913f2d": "Take back this Send",
+  "65518192aa178982": "Finish your current edits before taking back the sizes.",
   "ebdad1f4c4b54fc9": "You can discard these changes when this finishes.",
   "9f22ff07f313d901": "The same things changed in Onshape since you last synced.",
   "f6ec3e9a3cf1a591": "Go back to your draft, take these changes out, then send again.",

@@ -19,7 +19,8 @@ const Tab = Schema.Struct({
   elementType: Schema.String,
 });
 type Tab = typeof Tab.Type;
-const decodeTabs = Schema.decodeUnknownEffect(Schema.Array(Tab));
+export const TabDirectory = Schema.Array(Tab);
+const decodeTabs = Schema.decodeUnknownEffect(TabDirectory);
 /** One table for each Variable Studio the tab uses, and one for its own variables. */
 const decodeTables = Schema.decodeUnknownOption(
   Schema.Array(

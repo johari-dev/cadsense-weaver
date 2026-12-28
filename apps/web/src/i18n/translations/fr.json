@@ -2505,6 +2505,7 @@
   "cd5ecc149906cb2e": "Prêt à fusionner",
   "f76849bae0544ee1": "Fusion dans votre espace de travail principal",
   "dfad555b47820975": "Fusionné, pas encore vérifié",
+  "cd28f559e3f3e931": "Des fonctions ont échoué après l’envoi",
   "42e288b32907b1e9": "Dans Onshape",
   "d60b6b409d88cae5": "Fusionné",
   "51a09c6115f261a1": ["Fusionné, mais ", ["name"], " est passé en erreur"],
@@ -3009,6 +3010,11 @@
         "other": [["count"], " fonctions ont les mêmes problèmes qu'avant."]
       }
     ]
+  ],
+  "240e37388e421ad3": [
+    "Après le changement de dimensions, Onshape n’a pas pu reconstruire ",
+    ["names"],
+    "."
   ],
   "e7bc4bcbd3a22324": "Arrêter la génération",
   "5274e0fdc6fa45c5": "Arrêt…",
@@ -4311,6 +4317,8 @@
   "0be6b2546df12f66": "Arrêter",
   "2006b2e85991d03b": "Ouvrir dans Onshape",
   "29ca254c71153479": "Onshape a tout reconstruit sans nouvelle erreur. Weaver n’a pas pu comparer les formes.",
+  "f092e436bd913f2d": "Annuler cet envoi",
+  "65518192aa178982": "Terminez vos modifications en cours avant de rétablir les dimensions.",
   "ebdad1f4c4b54fc9": "Vous pourrez abandonner ces modifications une fois l'opération terminée.",
   "9f22ff07f313d901": "Les mêmes éléments ont changé dans Onshape depuis votre dernière synchronisation.",
   "f6ec3e9a3cf1a591": "Revenez à votre brouillon, retirez ces modifications, puis envoyez à nouveau.",
