@@ -397,7 +397,10 @@ const staysAsItIs = (saved: Saved) =>
   // With something likely for all that is missing, it lacks nothing.
   !hasSomethingForAll(saved) &&
   (saved.stoppedBy === null ||
-    (saved.robot !== null && (saved.robot.isWhole || saved.robot.revision !== saved.revision)));
+    (saved.robot !== null &&
+      (saved.robot.isWhole ||
+        saved.robot.isUnconfirmed ||
+        saved.robot.revision !== saved.revision)));
 
 const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
@@ -438,6 +441,16 @@ const make = Effect.gen(function* () {
       Effect.andThen(Effect.fail(refuse("storage-failed"))),
     );
 
+  // During a merge refresh the visible robot can still be in the draft slot.
+  // The ordinary assembly replaces it as soon as the final drawing is saved.
+  const readRobot = (threadId: ThreadId, robot: NonNullable<Saved["robot"]>) =>
+    models.readAssembly({ threadId }).pipe(
+      Effect.filterOrElse(
+        (file) => !robot.isUnconfirmed || file.modelId === robot.modelId,
+        () => models.readAssembly({ threadId, draftModelId: robot.modelId }),
+      ),
+    );
+
   /** What was open when the server last ran. It can always be read again, so a damaged file is none. */
   const restore = Effect.fnUntraced(function* (threadId: ThreadId) {
     const filePath = yield* fileOf("threads", threadId);
@@ -453,9 +466,9 @@ const make = Effect.gen(function* () {
     );
     if (!saved?.robot) return saved;
     // The server may have ended after putting together the next one, and before it was noted here.
-    const { modelId } = yield* models
-      .readAssembly({ threadId })
-      .pipe(Effect.orElseSucceed(() => ({ modelId: null })));
+    const { modelId } = yield* readRobot(threadId, saved.robot).pipe(
+      Effect.orElseSucceed(() => ({ modelId: null })),
+    );
     return modelId === saved.robot.modelId ? saved : { ...saved, robot: null };
   });
   /** What the thread has open now. Its file is read once, and is only as new as the last robot. */
@@ -1283,6 +1296,7 @@ const make = Effect.gen(function* () {
         : new Map<string, OnshapeMicroversionId>();
       return {
         pending,
+        draft,
         read: {
           assembly: {
             ...saved.assembly,
@@ -1400,6 +1414,7 @@ const make = Effect.gen(function* () {
           read,
           known?.pending,
           known ? merged : undefined,
+          known?.draft,
         ),
       ),
     );
@@ -1424,6 +1439,7 @@ const make = Effect.gen(function* () {
     }: Effect.Success<ReturnType<typeof readAssembly>>,
     pending?: PendingShape,
     merged?: CheckedMerge,
+    checkedDraft?: Opened["draft"],
   ) {
     const opened = yield* find(threadId);
     const tab = placeOf(assembly);
@@ -1466,13 +1482,31 @@ const make = Effect.gen(function* () {
     // Only after a whole robot. One that has shown nothing yet is cancelled by its revision, and one that
     // lacks shapes must be told from the next reading, which can lack others.
     const isUnchanged = before?.robot?.isWhole === true && sameJson(before.assembly, assembly);
-    const robot = sameTab ? (before?.robot ?? null) : null;
     const now = yield* Clock.currentTimeMillis;
+    const revision = isUnchanged ? before.revision : Math.max(now, (before?.revision ?? 0) + 1);
+    const previous = sameTab ? (before?.robot ?? null) : null;
+    // A quit can interrupt the other studios' checks. Keep the exact picture
+    // that supplied these positions, never as evidence for measurements.
+    const robot =
+      previous &&
+      checkedDraft &&
+      checkedDraft === opened.draft &&
+      checkedDraft.robot === previous &&
+      !previous.placed.length &&
+      !opened.extra.pieces.length
+        ? {
+            ...previous,
+            modelId: checkedDraft.drawing.modelId,
+            revision,
+            isUnconfirmed: true,
+            isWhole: false,
+          }
+        : previous;
     const saved: Saved = {
       formatVersion: 1,
       threadId,
       url,
-      revision: isUnchanged ? before.revision : Math.max(now, (before?.revision ?? 0) + 1),
+      revision,
       syncedAt: DateTime.formatIso(yield* DateTime.now),
       askedAt: DateTime.formatIso(askedAt),
       assembly,
@@ -1767,7 +1801,11 @@ const make = Effect.gen(function* () {
       // The store can still have the file of the assembly before this one.
       if (!opened.saved?.robot) return yield* refuse("no-model");
       if (draftModelId !== undefined) return yield* models.readAssembly({ threadId, draftModelId });
-      return yield* models.readAssembly({ threadId }).pipe(
+      return yield* Effect.suspend(() =>
+        opened.saved?.robot
+          ? readRobot(threadId, opened.saved.robot)
+          : Effect.fail(refuse("no-model")),
+      ).pipe(
         Effect.filterOrFail(
           ({ modelId }) => modelId === opened.saved?.robot?.modelId,
           () => refuse("no-model"),
