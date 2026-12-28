@@ -3968,9 +3968,12 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await expect.poll(app.model, SLOW).toBe("local");
   const sending = batchOf(
     { _tag: "applying", appliedOperations: 0 },
-    // A fixed date eventually puts thousands of hours on the timer and wraps the step label.
-    { agreed: {}, branchWorkspaceId: null, createdAt: new Date().toISOString() },
+    { agreed: {}, branchWorkspaceId: null },
   );
+  // Cross a minute during the click without letting the fixture age into thousands of hours.
+  const started = Date.parse(sending.createdAt);
+  vi.setSystemTime(started + 59_000);
+  onTestFinished(() => void vi.useRealTimers());
   await act(() => app.cad.set({ batch: sending }));
   const stop = button("Stop");
   const next = button("Send to Onshape and merge");
@@ -3992,6 +3995,7 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4, "bolts")) }));
   await expect.element(next).toBeEnabled();
   await expect.element(close).toBeEnabled();
+  await expect.element(page.getByText("59s", { exact: true })).toBeVisible();
   let previousY: number | undefined;
   await expect
     .poll(() => {
@@ -4008,10 +4012,12 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await shot("newer");
   // Reject the next Send while the warning about the current drawing is still open.
   app.cad.refuse(new CadRequestError({ reason: "storage-failed" }));
+  vi.setSystemTime(started + 60_000);
   await next.click();
   const failure = page.getByRole("alert").filter({ hasText: "Could not send." });
   await expect.element(failure).toBeVisible();
   await expect.element(next).toBeEnabled();
+  await expect.element(page.getByText("1m 0s", { exact: true })).toBeVisible();
   await shot("refused");
   const error = bounds(failure);
   expect(error.y + error.height).toBeLessThan(dismiss.y);
@@ -4029,7 +4035,7 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   expect(bounds(next)).toEqual(queued);
   const sent = batchOf(
     { _tag: "merged", ...merge },
-    { agreed: {}, finishing: "updating", canQueue: true, createdAt: sending.createdAt },
+    { agreed: {}, finishing: "updating", canQueue: true },
   );
   await act(() => app.cad.set({ batch: sent }));
   await expect.element(receipt).toBeEnabled();
