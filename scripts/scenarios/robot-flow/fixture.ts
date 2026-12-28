@@ -1,8 +1,51 @@
 /** A tall lift driven by one shared dimension. All dimensions here are millimetres. */
 import { OnshapeFeatureId, type OnshapeFeature } from "@t3tools/contracts";
 import { withParameter } from "../../../apps/server/src/cad/batch/FakeOnshape.testkit.ts";
+import {
+  syntheticGlb,
+  syntheticTessellation,
+} from "../../../apps/server/src/cad/models/syntheticTessellation.ts";
 
 export const lift = { part: "Lift plate", size: "liftHeight", before: 900, after: 1500 } as const;
+export type PreviewCase = "same" | "different" | "nested";
+
+// The recorded base sketch is a rectangle centered on the origin. Stand it on
+// its end by extruding upwards. Only Onshape knows whether the custom feature
+// reads the shared size, so this plate needs a check even when it builds here.
+export function plateFeatures(template: ReadonlyArray<OnshapeFeature>): OnshapeFeature[] {
+  const [width, thickness, sketch, pad] = template;
+  return [
+    {
+      ...pad!,
+      name: "Prepare stock",
+      namespace: "d0123::e4567",
+      featureId: OnshapeFeatureId.make("Fstock_0"),
+      featureType: "prepareStock",
+      parameters: [],
+    },
+    withParameter(width!, "lengthValue", { expression: "12 mm" }),
+    withParameter(thickness!, "lengthValue", { expression: `#${lift.size}` }),
+    sketch!,
+    pad!,
+  ];
+}
+
+/** The stand-in's independent answer. In one case the shop cuts the new stock short. */
+export function plateShape(id: string, mm: number, preview: PreviewCase) {
+  const height = (preview === "different" && mm === lift.after ? mm - 200 : mm) / 1000;
+  const { faces, edges } = syntheticTessellation([
+    {
+      id,
+      name: lift.part,
+      size: [0.012, 0.05, height],
+      position: [0, 0, height / 2],
+      holes: 0,
+      segments: 0,
+      color: null,
+    },
+  ]);
+  return { edges, glb: () => syntheticGlb(faces) };
+}
 const length = (name: string, mm: number) =>
   ({ name, type: "LENGTH", expression: `${mm} mm`, description: "" }) as const;
 

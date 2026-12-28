@@ -19,6 +19,7 @@ import { lift } from "./fixture.ts";
 import { checkFrames } from "./frames.ts";
 import { playRobot } from "./flow.ts";
 import { record } from "./record.ts";
+import { previewCheck } from "./preview.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -26,11 +27,19 @@ const { values } = NodeUtil.parseArgs({
     "restart-draft": { type: "boolean", default: false },
     out: { type: "string" },
     "quick-return": { type: "string" },
+    preview: { type: "string" },
   },
 });
 // Run each delay independently so the cases can record in parallel in CI.
 const quick = values["quick-return"];
 const restart = values["restart-send"] ? "send" : values["restart-draft"] ? "missing" : undefined;
+const kind = values.preview;
+if (
+  kind !== undefined &&
+  (restart || quick !== undefined || (kind !== "same" && kind !== "different" && kind !== "nested"))
+)
+  throw new Error("Choose --preview=same, --preview=different or --preview=nested alone");
+const preview = kind === undefined ? undefined : previewCheck(kind);
 if ((restart && quick !== undefined) || (values["restart-send"] && values["restart-draft"]))
   throw new Error("Choose one restart or quick return case");
 if (quick !== undefined && quick !== "2" && quick !== "15" && quick !== "40")
@@ -52,6 +61,15 @@ function liftTogether(modelId: string) {
     if (!part) throw new Error("Missing lift occurrence " + id);
     return boxAt(part.transform, meshes[part.mesh]!.bounds);
   };
+  if (preview) {
+    const brace = box(preview.kind === "nested" ? "G2 P4" : "G2P4");
+    const plates = preview.plates.map(box);
+    return plates.every(
+      (p) =>
+        Math.abs(p.min[2]! - brace.max[2]!) < 0.001 &&
+        Math.abs(p.max[2]! - plates[0]!.max[2]!) < 0.001,
+    );
+  }
   const tube = box("G2 P4");
   return ["G2 P5", "G2 P6"].every((id) => Math.abs(box(id).max[2]! - tube.min[2]!) < 0.001);
 }
@@ -76,7 +94,8 @@ const trace = (event: object) =>
 const site = await start({
   folder,
   port: 0,
-  bolts: 373,
+  bolts: preview ? 5 : 373,
+  ...(preview && { preview: preview.kind }),
   robotFlow: ({ method, path, version, main, isLift, level, done }) => {
     const id = ++requests;
     // A second workspace for the same edit must not restart the drawing deadline.
@@ -96,7 +115,7 @@ const site = await start({
     if (first) seen.add(version);
     const operation = method + " " + path.replace(/[0-9a-f]{24}/g, ":id");
     counts.set(operation, (counts.get(operation) ?? 0) + 1);
-    const delay = first
+    const normalDelay = first
       ? version === initial
         ? 5000
         : restart
@@ -115,14 +134,20 @@ const site = await start({
             : path.endsWith("/gltf")
               ? 1_500
               : 100 + ((id * 127) % 650);
-    trace({ id, method, path, delay, version, main, level });
+    const held = preview && shape && version !== initial && level === null;
+    const delay = preview ? 80 : normalDelay;
+    trace({ id, method, path, delay: held ? "held" : delay, version, main, level });
     done((status) => {
       if (first && version !== initial && status === 200) lists++;
-      if (shape && version !== initial && status === 200) shapes++;
+      if (shape && version !== initial && status === 200) {
+        shapes++;
+        preview?.delivered();
+      }
       if (path.endsWith("/merge") && status < 300) merges++;
       if (confirmation && status === 200) refreshes++;
       trace({ id, status, refreshes });
     });
+    if (held) return preview.hold();
     return delay;
   },
 });
@@ -156,6 +181,7 @@ try {
     try {
       problems = await playRobot({
         page,
+        ...(preview && { preview: { ...preview, editHeight: robot.editHeight } }),
         restartDraft: restart,
         recordedFrame: video.recordedFrame,
         restart: async (options) => {
@@ -198,7 +224,7 @@ try {
         before: lift.before,
         after: lift.after,
         // The plates start at 100 mm. A separate 30 mm tube rides on their ends.
-        topAt: (height) => (100 + height + 30) / 1000,
+        topAt: (height) => (100 + height + (preview ? 0 : 30)) / 1000,
         liftTogether,
         out,
         startedAt,
@@ -213,6 +239,7 @@ try {
         }),
       });
     } finally {
+      preview?.release();
       await video.stop();
       trace({ requests, lists, shapes, counts: Object.fromEntries(counts) });
       const edit = NodePath.join(home.project, "edit.jsonl");
@@ -232,11 +259,12 @@ try {
 } finally {
   await site.site.close();
 }
-const expected = restart ? 1 : 2;
+const expected = restart || preview ? 1 : 2;
 if (lists < expected || shapes < expected)
   throw new Error("The run did not exercise the delayed feature and geometry reads");
 try {
-  if (restart !== "missing") await checkFrames(out, quick !== undefined, restart === "send");
+  if (!preview && restart !== "missing")
+    await checkFrames(out, quick !== undefined, restart === "send");
 } catch (error) {
   problems.add(String(error));
 }

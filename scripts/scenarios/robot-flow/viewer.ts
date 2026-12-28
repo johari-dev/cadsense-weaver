@@ -7,7 +7,7 @@ import type {
 } from "../../../apps/web/src/cad/viewer/cadViewerProtocol.ts";
 import type { CadCamera } from "../../../apps/web/src/cad/viewer/cadViewerTypes.ts";
 
-type Frame =
+export type Frame =
   | {
       event: "drawn";
       camera: CadCamera;
@@ -18,6 +18,7 @@ type Frame =
       height: number;
     }
   | { event: "show"; modelId: string }
+  | { event: "focus"; marked: readonly string[] }
   | { event: "blank" | "settled" | "lost" }
   | {
       event: "screen";
@@ -76,6 +77,8 @@ export async function watchViewer(page: Page, receive: (frame: Frame & { at: num
         report({ event: "show", modelId: message.input.modelId });
       }
       if (message?.type === "select" && workers.has(this)) selected = message.ids;
+      if (message?.type === "focus" && workers.has(this))
+        report({ event: "focus", marked: message.focus?.marked ?? [] });
       Reflect.apply(original, this, [message, ...rest]);
     };
     let previous = "";

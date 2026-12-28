@@ -24,7 +24,14 @@ import * as Fake from "../../../apps/server/src/cad/batch/FakeOnshape.testkit.ts
 import { syntheticGlb } from "../../../apps/server/src/cad/models/syntheticTessellation.ts";
 import recordedFeatures from "../../../apps/web/src/cad/edit/fixtures/bracket-features.json" with { type: "json" };
 import bracket from "./bracket.json" with { type: "json" };
-import { lift, liftFeatures, sizes } from "../robot-flow/fixture.ts";
+import {
+  lift,
+  liftFeatures,
+  plateFeatures,
+  plateShape,
+  sizes,
+  type PreviewCase,
+} from "../robot-flow/fixture.ts";
 import { makeRobot, ROBOT_TAB } from "./robot.ts";
 
 const { DID, EID, WID } = Site;
@@ -358,12 +365,13 @@ const length = (name: string, expression: string) =>
   ({ name, type: "LENGTH", expression, description: "" }) as const;
 
 /** The robot's document. The corners of its bracket are as round as a table inside another one says. */
-const robotDocument = (fullSize: boolean) => {
+const robotDocument = (fullSize: boolean, preview?: PreviewCase) => {
   if (fullSize) {
-    const fake = Fake.makeFakeOnshape(liftFeatures(decodeFeatures(recordedFeatures)), () => [
+    const features = preview ? plateFeatures : liftFeatures;
+    const fake = Fake.makeFakeOnshape(features(decodeFeatures(recordedFeatures)), () => [
       bracket.body,
     ]);
-    fake.editTable(fake.mainId, SIZES.tab, () => sizes);
+    fake.editTable(fake.mainId, SIZES.tab, () => (preview ? sizes.slice(0, 1) : sizes));
     return fake;
   }
   const fake = Fake.makeFakeOnshape(
@@ -407,7 +415,8 @@ export const start = async (options: {
   readonly port: number;
   /** How many bolts the robot has beside its larger parts. */
   readonly bolts?: number;
-  /** Installs the full-size fixture and gives its local service control over response times. */
+  readonly preview?: PreviewCase;
+  /** Installs the lift fixture and gives its local service control over response times. */
   readonly robotFlow?: (request: {
     method: string;
     path: string;
@@ -416,7 +425,7 @@ export const start = async (options: {
     isLift: boolean;
     level: string | null;
     done: (finish: (status: number) => void) => void;
-  }) => number;
+  }) => number | Promise<number>;
 }) => {
   const documents = {
     [DID]: { name: "Bracket", fake: Fake.makeFakeOnshape(decodeFeatures(recordedFeatures)) },
@@ -426,19 +435,20 @@ export const start = async (options: {
     [SHARED]: { name: "Shared bracket", fake: sharedDocument() },
     [ROBOT]: {
       name: options.robotFlow ? lift.part : "Bracket",
-      fake: robotDocument(!!options.robotFlow),
+      fake: robotDocument(!!options.robotFlow, options.preview),
     },
     [NEW_ROBOT]: {
       name: "Gusset",
       fake: Fake.makeFakeOnshape([], ({ length }) => (length === 0 ? [] : [bracket.body])),
     },
   };
+  const layout = !options.preview ? "full" : options.preview === "nested" ? "nested" : "flat";
   const robotIn = (documentId: string, hasBracket: boolean) =>
     makeRobot(
       { documentId, tab: EID, partId: bracket.body },
       options.bolts,
       hasBracket,
-      !!options.robotFlow && documentId === ROBOT,
+      options.robotFlow && documentId === ROBOT ? layout : undefined,
     );
   const robot = robotIn(ROBOT, true);
   const robots: Readonly<Record<string, typeof robot>> = {
@@ -520,7 +530,7 @@ export const start = async (options: {
         const version = workspace
           ? fake.workspace(OnshapeWorkspaceId.make(workspace))?.microversion
           : /\/m\/([0-9a-f]{24})(?:\/|$)/.exec(path)?.[1];
-        const delay = options.robotFlow({
+        const delay = await options.robotFlow({
           method: request.method ?? "GET",
           path,
           version,
@@ -637,8 +647,11 @@ export const start = async (options: {
         }
         const partName =
           look?.name ?? (options.robotFlow && documentId === ROBOT ? lift.part : bracket.name);
-        if (path.endsWith("/tessellatededges"))
-          return answer(shapeOf(features, { sealsHoles, addsHole }, partName).edges);
+        const shape = () =>
+          isLift && options.preview
+            ? plateShape(bracket.body, sizeOf(features, "thickness"), options.preview)
+            : shapeOf(features, { sealsHoles, addsHole }, partName);
+        if (path.endsWith("/tessellatededges")) return answer(shape().edges);
         if (path.endsWith("/gltf") && withholdsShape) {
           const message = "An illegal argument was provided, check your request.";
           return site.json(response, 400, { message, status: 400 }, headers);
@@ -649,7 +662,7 @@ export const start = async (options: {
             "x-api-version": "v17",
             ...headers,
           });
-          return void response.end(shapeOf(features, { sealsHoles, addsHole }, partName).glb());
+          return void response.end(shape().glb());
         }
         if (path.endsWith("/featurescript")) {
           if (!refusesScripts) return answer(faceMakers(features));
@@ -790,6 +803,13 @@ export const start = async (options: {
       },
       /** Shared lift height in Main, in millimeters. */
       height: () => sharedSize(documents[ROBOT]!.fake.main().tables, lift.size),
+      editHeight: (mm: number) => {
+        const { fake } = documents[ROBOT]!;
+        fake.editTable(fake.mainId, SIZES.tab, (rows) =>
+          rows.map((row) => (row.name === lift.size ? { ...row, expression: `${mm} mm` } : row)),
+        );
+        remember();
+      },
       width: () => sizeOf(documents[ROBOT]!.fake.main().studio.features, "width"),
       placed: () => placedIn(ROBOT),
       /** The version that each of them is from, none for the robot's own document. */

@@ -236,7 +236,11 @@ interface Piece {
   readonly onLift?: boolean;
 }
 /** Of the robot, by the group it is in. `bolts` is how many small parts it has beside those. */
-const piecesOf = (bolts: number, lift: boolean): Readonly<Record<string, ReadonlyArray<Piece>>> => {
+const piecesOf = (
+  bolts: number,
+  lift: boolean,
+  small: boolean,
+): Readonly<Record<string, ReadonlyArray<Piece>>> => {
   const sides = [-1, 1] as const;
   const lean = (0.42 * Math.PI) / 2;
   const [cos, sin] = [Math.cos(lean), Math.sin(lean)];
@@ -268,13 +272,17 @@ const piecesOf = (bolts: number, lift: boolean): Readonly<Record<string, Readonl
         place: placed([side * 0.15, -0.15, 0.36], ...UPRIGHT),
       })),
       ...[0.13, 0.33].map((z) => ({ name: "Cross tube", place: placed([0, -0.15, z]) })),
-      // The top tube sits on the lift plates, 100 mm above the floor plus their height.
-      lift
-        ? { name: "Cross tube", place: placed([0, -0.05, 0.115]), onLift: true }
-        : { name: "Cross tube", place: placed([0, -0.15, 0.56]) },
+      // In the small assembly the same tube braces the plates at their fixed lower ends.
+      small
+        ? { name: "Cross tube", place: placed([0, -0.05, 0.085]) }
+        : lift
+          ? { name: "Cross tube", place: placed([0, -0.05, 0.115]), onLift: true }
+          : { name: "Cross tube", place: placed([0, -0.15, 0.56]) },
       ...sides.map((side) => ({
         name: "Bracket",
-        place: placed([side * 0.21, -0.05, lift ? 0.14 : 0.2], ...UPRIGHT),
+        place: small
+          ? placed([side * 0.21, -0.05, 0.1])
+          : placed([side * 0.21, -0.05, lift ? 0.14 : 0.2], ...UPRIGHT),
       })),
     ],
     Arm: sides.map((side) => ({
@@ -304,7 +312,14 @@ export interface RobotBracket {
   readonly partId: string;
 }
 
-export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true, lift = false) => {
+export const makeRobot = (
+  bracket: RobotBracket,
+  bolts = 24,
+  hasBracket = true,
+  lift?: "full" | "nested" | "flat",
+) => {
+  const flat = lift === "flat";
+  const small = flat || lift === "nested";
   const shapes = lift
     ? {
         ...SHAPES,
@@ -315,7 +330,7 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true, 
   let isBatteryMoved = false;
   let withheld: string | null = null;
   let isSlow = false;
-  const groups = Object.entries(piecesOf(bolts, lift))
+  const groups = Object.entries(piecesOf(bolts, !!lift, small))
     .map(([group, pieces]) => {
       const on = pieces.filter(({ name }) => hasBracket || name !== "Bracket");
       return [group, on] as const;
@@ -338,19 +353,24 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true, 
     const occurrences: Array<object> = [];
     const parts = groups.map(([group, pieces], at) => {
       const groupId = `G${at}`;
-      occurrences.push({ path: [groupId], transform: placed([0, 0, 0]), hidden: false });
+      if (!flat) occurrences.push({ path: [groupId], transform: placed([0, 0, 0]), hidden: false });
       const instances = pieces.map(({ name, place, onLift }, index) => {
         const count = (counts.get(name) ?? 0) + 1;
         counts.set(name, count);
-        const instance = `P${index}`;
+        const instance = flat ? `${groupId}P${index}` : `P${index}`;
+        const isBracket = name === "Bracket";
         const isMoved = name === "Battery" && isBatteryMoved;
         const transform = onLift
           ? place.with(11, place[11]! + liftHeight / 1000)
           : isMoved
             ? place.with(7, place[7]! - 0.09)
             : place;
-        occurrences.push({ path: [groupId, instance], transform, hidden: false });
-        const isBracket = name === "Bracket";
+        occurrences.push({
+          path: flat ? [instance] : [groupId, instance],
+          transform,
+          hidden: false,
+          ...(small && { fixed: true }),
+        });
         const tab = isBracket ? bracket.tab : tabOf(name);
         const from =
           tab in BOUGHT
@@ -375,14 +395,17 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true, 
     return {
       rootAssembly: {
         ...own(ROBOT_TAB.id),
+        ...(small && { features: [], patterns: [] }),
         instances: [
-          ...parts.map(({ group, tab }, at) => ({
-            ...own(tab),
-            id: `G${at}`,
-            name: `${group} <1>`,
-            type: "Assembly",
-            suppressed: false,
-          })),
+          ...(flat
+            ? parts.flatMap(({ instances }) => instances)
+            : parts.map(({ group, tab }, at) => ({
+                ...own(tab),
+                id: `G${at}`,
+                name: `${group} <1>`,
+                type: "Assembly",
+                suppressed: false,
+              }))),
           // What the app put on it.
           ...more.map(({ id: instance, partId, source }, at) => ({
             ...own(source?.elementId ?? bracket.tab),
@@ -407,7 +430,13 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true, 
           })),
         ],
       },
-      subAssemblies: parts.map(({ tab, instances }) => ({ ...own(tab), instances })),
+      subAssemblies: flat
+        ? []
+        : parts.map(({ tab, instances }) => ({
+            ...own(tab),
+            instances,
+            ...(small && { features: [], patterns: [] }),
+          })),
     };
   };
 
