@@ -102,19 +102,19 @@ export const make = Effect.fnUntraced(function* (
     Effect.forkScoped,
   );
 
-  const prepare = Effect.fnUntraced(function* (
-    job: Ahead,
-    previous: CadAssembly["ref"] | undefined,
-    prepared: Read | null,
-  ) {
+  const prepare = Effect.fnUntraced(function* (job: Ahead, prepared: Read | null) {
     const { tab, accountId } = job;
     const canContinue = () => ahead === job && bridge.canReadAhead?.() !== false;
-    if (previous) {
+    const remembered =
+      last?.accountId === accountId && sameJson(placeOf(last), tab) ? last.ref : null;
+    if (remembered || prepared) {
       const version = yield* PartStudioReads.make(bridge, tab, accountId).microversion;
-      if (version === previous.microversionId) {
-        if (prepared) yield* Deferred.succeed(job.ready, prepared);
+      if (prepared?.assembly.ref.microversionId === version) {
+        yield* Deferred.succeed(job.ready, prepared);
         return;
       }
+      // A Sync can have advanced past a still-unused preload.
+      if (remembered?.microversionId === version) return;
     }
     if (!canContinue()) return;
     const scope = yield* Effect.scope;
@@ -162,10 +162,7 @@ export const make = Effect.fnUntraced(function* (
     if (ahead !== current) return;
     ahead = job;
     if (current) yield* Deferred.succeed(current.stop, undefined);
-    const previous =
-      prepared?.assembly.ref ??
-      (last?.accountId === accountId && sameJson(placeOf(last), tab) ? last.ref : undefined);
-    yield* prepare(job, previous, prepared).pipe(
+    yield* prepare(job, prepared).pipe(
       Effect.raceFirst(Deferred.await(job.stop)),
       Effect.ensuring(
         Effect.gen(function* () {

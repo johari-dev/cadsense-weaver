@@ -459,9 +459,15 @@ robotTest("preload remembers the last robot's successful Sync across a restart",
     const service = yield* world.start;
     yield* service.open({ threadId, url: linkTo(ROBOT) });
     yield* settled(service);
+    onshape.now = id("6");
+    yield* service.preload({});
     onshape.now = id("7");
     yield* service.sync({ threadId });
     yield* settled(service);
+    onshape.calls.length = 0;
+    yield* TestClock.adjust("31 minutes");
+    yield* service.preload({});
+    assert.lengthOf(onshape.calls, 1);
     onshape.calls.length = 0;
     const restarted = yield* world.start;
     yield* restarted.preload({});
@@ -621,6 +627,11 @@ robotTest(
     Effect.gen(function* () {
       const { onshape, shapeReads } = world;
       const assemblies = yield* world.start;
+      onshape.assemblies[SECOND] = [{ name: "Other", tab: SPARE }];
+      const other = ThreadId.make("other");
+      yield* assemblies.open({ threadId: other, url: linkTo(SECOND) });
+      yield* settled(assemblies, other);
+      onshape.calls.length = 0;
       const limited = new OnshapeBlockedError({ reason: "limited", retryAfterSeconds: 60 });
       onshape.fails = (path) => (path.includes(PLATE) || shapeReads().length < 2 ? null : limited);
       onshape.before = (path) =>
@@ -652,6 +663,10 @@ robotTest(
         shapeReads().filter(({ path }) => path.includes(PLATE)),
         1,
       );
+      onshape.calls.length = 0;
+      onshape.now = id("9");
+      yield* restarted.preload({});
+      assert.isTrue(onshape.calls.some(({ path }) => path.endsWith(`/e/${ROBOT}`)));
     }),
 );
 

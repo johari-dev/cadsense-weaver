@@ -1361,9 +1361,9 @@ const make = Effect.gen(function* () {
       [
         load(threadId, accountId, next, { tabVersions, among }, reads).pipe(
           Effect.tap(() =>
-            opened.saved?.assembly === assembly &&
-            opened.saved.robot?.isWhole &&
-            opened.saved.robot.revision === saved.revision
+            // A limited opening with a drawing is also the user's robot.
+            // "Load the rest" continues it through Sync, even after a restart.
+            opened.saved?.assembly === assembly && opened.saved.robot?.revision === saved.revision
               ? ahead.remember(order, accountId, assembly.ref, request !== undefined)
               : Effect.void,
           ),
