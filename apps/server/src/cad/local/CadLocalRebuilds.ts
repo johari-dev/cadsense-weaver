@@ -596,10 +596,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     };
   });
 
-  const closePreview = Effect.fnUntraced(function* (entry: Rebuilding) {
+  // Only a new panel or tab can start preparation after a release.
+  // A late drawing fallback can renew a live preview but cannot reopen it.
+  const closePreview = Effect.fnUntraced(function* (entry: Rebuilding, renew = false) {
     const closed = entry.previewClosed;
-    delete entry.previewClosed;
-    if (closed) yield* Deferred.succeed(closed, undefined);
+    if (!closed) return;
+    if (renew && entry.listeners) entry.previewClosed = yield* Deferred.make<void>();
+    else delete entry.previewClosed;
+    yield* Deferred.succeed(closed, undefined);
   });
 
   /** Null when this computer has none of the solids as Onshape does. */
@@ -875,7 +879,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const isWithdrawn = (picture: SizePicture) => !!picture.partly && checks.blocked(picture.partly);
 
   const forgetPicture = Effect.fnUntraced(function* (entry: Rebuilding) {
-    yield* closePreview(entry);
+    yield* closePreview(entry, true);
     const original = entry.original;
     if (!original) return;
     delete entry.original;
@@ -1147,15 +1151,17 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       !draft.partLooks?.length &&
       sameJson(draft.baseFeatures, draft.workingFeatures);
     const previous = entry.selection;
-    // A sync can publish the version, model and sketch text separately. Skip speculative
-    // work for that clean version following an edit, until a new selection or another sync.
-    const justSynced = !!(
-      clean &&
+    const sameTab =
       selected &&
       previous &&
       previous.source.documentId === selected.documentId &&
       previous.source.workspaceId === selected.workspaceId &&
-      previous.source.elementId === selected.elementId &&
+      previous.source.elementId === selected.elementId;
+    // A sync can publish the version, model and sketch text separately. Skip speculative
+    // work for that clean version following an edit, until a new selection or another sync.
+    const justSynced = !!(
+      clean &&
+      sameTab &&
       (previous.source.microversionId === selected.microversionId
         ? previous.justSynced
         : !previous.clean)
@@ -1163,7 +1169,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     entry.selection = selected ? { source: selected, clean, justSynced } : null;
     // Only a live preview may prepare a replacement. A picture retained across
     // Send still uses its original list while the new base is being checked.
-    if (!isSameBase && !picture) yield* closePreview(entry);
+    if (!isSameBase && !picture) yield* closePreview(entry, true);
+    if (entry.listeners && selected && !sameTab)
+      entry.previewClosed ??= yield* Deferred.make<void>();
     if (!isSameBase && entry.warming) {
       yield* Fiber.interrupt(entry.warming);
       entry.warming = null;
@@ -1179,7 +1187,6 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const result = isSameBase && isKept ? last : null;
     if (result?.draftRevision === revision) return;
 
-    if (entry.listeners) entry.previewClosed ??= yield* Deferred.make<void>();
     entry.base = base;
     if (picture && isWithdrawn(picture)) picture = undefined;
     const mayNeedPreview =
@@ -1403,7 +1410,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     Stream.unwrap(
       Effect.gen(function* () {
         const entry = yield* entryOf(threadId);
-        entry.listeners++;
+        if (entry.listeners++ === 0) entry.previewClosed = yield* Deferred.make<void>();
         yield* Effect.addFinalizer(() =>
           starting.withLock(
             threadId,

@@ -258,7 +258,10 @@ const startWorld = Effect.fn("startWorld")(function* (
                     stoppedBy: null,
                   }
                 : null,
-            ).pipe(Stream.tap(() => beforeNeighbours), Stream.concat(Stream.never)),
+            ).pipe(
+              Stream.tap(() => beforeNeighbours),
+              Stream.concat(Stream.never),
+            ),
           read: () =>
             Effect.sync(() => {
               if (!original) throw new Error("Missing assembly");
