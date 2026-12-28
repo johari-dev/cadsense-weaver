@@ -202,6 +202,15 @@ export const CadLocalResult = Schema.Struct({
 );
 export type CadLocalResult = typeof CadLocalResult.Type;
 
+/** The branch passed the checks for its applied edits only. It cannot be sent. */
+export const CadPartialPreview = Schema.TaggedStruct("partial", {
+  draftRevision: NonNegativeInt,
+  batchId: CadBatchId,
+  modelId: TrimmedNonEmptyString,
+  omitted: NonNegativeInt,
+  featureIds: CadBatch.fields.featureIds,
+});
+
 export const CadReadyPreview = Schema.TaggedStruct("ready", {
   /** The mesh is available before the feature verdict. It never authorizes a merge. */
   checking: Schema.optionalKey(Schema.Literal(true)),
@@ -227,6 +236,7 @@ export const CadDraftPreview = Schema.Union([
     draftRevision: NonNegativeInt,
     problems: Schema.Array(CadFeatureProblem),
     studio: Schema.optionalKey(Schema.String),
+    partial: Schema.optionalKey(CadPartialPreview),
   }),
   Schema.TaggedStruct("unavailable", {
     draftRevision: NonNegativeInt,

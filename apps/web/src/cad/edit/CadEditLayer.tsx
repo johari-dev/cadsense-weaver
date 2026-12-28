@@ -5,7 +5,7 @@ import type {
   CadDraft,
   CadDraftVersionSummary,
   CadLocalResult,
-  CadReadyPreview,
+  CadPreviewModel,
   OnshapeFeature,
   OnshapeFeatureId,
   ScopedThreadRef,
@@ -115,7 +115,7 @@ export interface CadEditLayerProps {
   /** The thread's latest batch. */
   readonly batch: CadBatch | null;
   /** The model on screen: as last synced, or as that batch rebuilt it, or as this computer did. */
-  readonly shows: "synced" | "batch" | CadReadyPreview | CadLocalResult;
+  readonly shows: "synced" | "batch" | CadPreviewModel | CadLocalResult;
   /** False while there is no model to use it on. */
   readonly toolbar: boolean;
   /** For the assembly, which has its own toolbar. Undo and redo are in the card then. */
