@@ -1080,7 +1080,7 @@ function OpenedPartStudio(props: {
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
     reportFailure: false,
   });
-  const { openEdits } = props;
+  const { openEdits, setStatusLine } = props;
   const [dismissed, setDismissed] = useLocalStorage(
     `t3code:cad-dismissed-batch:${scopedThreadKey(threadRef)}`,
     null,
@@ -1547,7 +1547,7 @@ function OpenedPartStudio(props: {
           <div data-cad-status className={cn(CAD_STATUS_CLASS, "max-h-(--cad-notes)")}>
             {floatingSend ? card : null}
             <div
-              ref={props.setStatusLine}
+              ref={setStatusLine}
               className="flex flex-col gap-1.5 not-has-[>:not(:empty)]:sr-only"
             />
             {notes}
