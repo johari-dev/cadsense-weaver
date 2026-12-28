@@ -159,10 +159,10 @@ function requestFrame(redraw = true) {
   if (frame === 0 && !suspended) frame = requestAnimationFrame(onFrame);
 }
 
-function acknowledgePicture() {
+function acknowledgePicture(readyAt: number | null) {
   if (!showing?.drawn) return;
   showing.fence?.dispose();
-  post({ type: "answer", call: showing.call, output: null });
+  post({ type: "answer", call: showing.call, output: readyAt });
   showing = null;
 }
 
@@ -206,7 +206,7 @@ function onFrame(now: number) {
       return abandonShow(cause);
     }
   }
-  acknowledgePicture();
+  acknowledgePicture(showing?.fence ? performance.timeOrigin + performance.now() : null);
   if (focusing?.fence) {
     try {
       if (focusing.fence.ready()) {
@@ -790,7 +790,7 @@ function receive(message: CadViewerMessage) {
       }
       if (shown?.modelId !== message.modelId) return;
       // Eviction between drawing and the next frame still leaves that picture on screen.
-      if (message.keepPicture) acknowledgePicture();
+      if (message.keepPicture) acknowledgePicture(null);
       clearHover();
       return abandonShow(new CadViewerError({ reason: "superseded" }));
     }

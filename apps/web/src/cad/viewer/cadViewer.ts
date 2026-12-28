@@ -61,6 +61,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
 
   let ended: CadViewerFailure | null = null;
   let calls = 0;
+  let picture = 0;
   let focusReceipt = 0;
   let onPaint: (() => void) | undefined;
   const pending = new Map<
@@ -297,12 +298,32 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       flushSize();
       const margin = fitMargin?.(canvas) ?? null;
       if (!keepSelection) selectedParts = [];
-      await call("show", {
+      const sample = ++picture;
+      const owner = canvas.ownerDocument;
+      const view = owner.defaultView;
+      const report = owner.hidden ? undefined : window.desktopBridge?.reportCadFrame;
+      const start = performance.timeOrigin + performance.now();
+      const readyAt = await call("show", {
         modelId,
         camera,
         wasInView,
         margin,
         selectedParts,
+      });
+      const current = () =>
+        !ended && sample === picture && canvas.ownerDocument === owner && !owner.hidden;
+      if (!view || !report || readyAt === null || !current()) return;
+      // A frame can be presented between two animation callbacks. WebGL does not
+      // expose actual presentation time. Never delay showing the canvas for this.
+      view.requestAnimationFrame(() => {
+        if (!current()) return;
+        view.requestAnimationFrame(() => {
+          if (!current() || !canvas.checkVisibility({ visibilityProperty: true })) return;
+          void report({
+            fenceMs: Math.max(0, Math.round(readyAt - start)),
+            frameEstimateMs: Math.round(performance.timeOrigin + performance.now() - start),
+          }).catch(() => {});
+        });
       });
     },
     camera: () => drawn && drawn.camera,
@@ -314,7 +335,10 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     crossings: (partId, rays) =>
       call("crossings", { partId, rays: rays.map(({ from, toward }) => ({ from, toward })) }),
     capture: () => (captureAfterResize ? Promise.resolve(null) : call("capture", null)),
-    suspend: () => send({ type: "suspend" }),
+    suspend: () => {
+      picture++;
+      send({ type: "suspend" });
+    },
     resume: () => send({ type: "resume" }),
     release: (modelId, how) =>
       send({ type: "release", modelId, keepPicture: how === "keep-picture" }),

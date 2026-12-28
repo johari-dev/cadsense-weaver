@@ -1,4 +1,5 @@
 import {
+  CadFrameTiming,
   ContextMenuItemSchema,
   ContextMenuSource,
   DesktopAppBrandingSchema,
@@ -51,6 +52,15 @@ function toWebSocketBaseUrl(httpBaseUrl: URL): string {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.href;
 }
+
+export const reportCadFrame = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.REPORT_CAD_FRAME_CHANNEL,
+  payload: CadFrameTiming,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.cad.frame")(function* ({ fenceMs, frameEstimateMs }) {
+    yield* Effect.annotateCurrentSpan({ fenceMs, frameEstimateMs });
+  }),
+});
 
 export const getDatabaseMigrationProgress = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL,

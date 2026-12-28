@@ -33,7 +33,8 @@ export interface CadViewerCalls {
       selectedParts: readonly string[];
       margin: FitMargin;
     };
-    output: null;
+    /** First observation of a completed GPU fence in the worker's absolute performance clock. */
+    output: number | null;
   };
   /** Outlines use CSS pixels relative to the center, like point picks. */
   pickInside: {
