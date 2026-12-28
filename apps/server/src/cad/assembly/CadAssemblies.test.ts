@@ -2941,7 +2941,8 @@ robotTest("P1.17 starts missing shapes while mates are pending and joins those r
     assert.isNull(yield* statusOf(assemblies));
     yield* held.release;
     yield* Fiber.join(opened);
-    assert.isTrue((yield* settled(assemblies)).robot?.isWhole);
+    assert.deepEqual((yield* settled(assemblies)).shapes, ["ready", "ready", "ready"]);
+    assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
     assert.lengthOf(shapeReads(), 3);
     assert.lengthOf((yield* assemblies.read({ threadId })).assembly.mates!.features, 1);
 
@@ -2949,7 +2950,7 @@ robotTest("P1.17 starts missing shapes while mates are pending and joins those r
     onshape.now = id("7");
     const other = ThreadId.make("another");
     yield* assemblies.open({ threadId: other, url: linkTo(ROBOT) });
-    assert.isTrue((yield* settled(assemblies, other)).robot?.isWhole);
+    assert.deepEqual((yield* settled(assemblies, other)).shapes, ["ready", "ready", "ready"]);
     assert.lengthOf(shapeReads(), 3);
   }),
 );
@@ -2972,7 +2973,8 @@ robotTest("P1.18 remembers a missing FINE level across versions and recovers", (
     const restarted = yield* world.start;
     onshape.now = id("6");
     yield* restarted.sync({ threadId });
-    assert.isTrue((yield* settled(restarted)).robot?.isWhole);
+    assert.deepEqual((yield* settled(restarted)).shapes, ["ready", "ready", "ready"]);
+    assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
     assert.deepEqual(levels(ARM), ["FINE", "tolerance", "tolerance"]);
     assert.deepEqual(levels(PLATE), ["FINE", "FINE"]);
     assert.lengthOf(
@@ -2986,7 +2988,8 @@ robotTest("P1.18 remembers a missing FINE level across versions and recovers", (
         ? new OnshapeTooLargeError({ limitBytes: 1 })
         : null;
     yield* restarted.sync({ threadId });
-    assert.isTrue((yield* settled(restarted)).robot?.isWhole);
+    assert.deepEqual((yield* settled(restarted)).shapes, ["ready", "ready", "ready"]);
+    assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
     assert.deepEqual(levels(ARM).slice(-2), ["tolerance", "FINE"]);
     onshape.now = id("8");
     yield* restarted.sync({ threadId });
