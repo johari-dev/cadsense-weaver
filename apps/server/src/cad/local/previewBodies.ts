@@ -25,8 +25,9 @@ export function bodyEdits(draft: CadDraft) {
   )
     return null;
   const tail = workingFeatures.slice(baseFeatures.length);
-  return tail.every((f) => f.featureType === "mirror" || f.featureType === "deleteBodies") &&
-    sameJson(baseFeatures, workingFeatures.slice(0, baseFeatures.length))
+  return tail.every((f) =>
+    ["mirror", "deleteBodies", "transform", "linearPattern"].includes(f.featureType),
+  ) && sameJson(baseFeatures, workingFeatures.slice(0, baseFeatures.length))
     ? tail
     : null;
 }
@@ -36,7 +37,9 @@ const Parameter = Schema.Struct({
   parameterId: Schema.String,
   namespace: Schema.optionalKey(Schema.Literal("")),
   enumName: Schema.optionalKey(Schema.String),
-  value: Schema.optionalKey(Schema.String),
+  value: Schema.optionalKey(Schema.Union([Schema.String, Schema.Boolean, Schema.Number])),
+  expression: Schema.optionalKey(Schema.String),
+  isInteger: Schema.optionalKey(Schema.Boolean),
   queries: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -130,23 +133,121 @@ function select(
   return left && right ? left.difference(right) : null;
 }
 
-const planeOf = (parameters: ReadonlyMap<string, typeof Parameter.Type>) => {
-  const choice = (name: string, type: string, value: string) => {
-    const param = parameters.get(name);
-    return (
-      param?.btType === "BTMParameterEnum-145" && param.enumName === type && param.value === value
-    );
-  };
-  if (
-    parameters.size !== 4 ||
-    !choice("patternType", "MirrorType", "PART") ||
-    !choice("operationType", "NewBodyOperationType", "NEW")
-  )
-    return null;
-  const plane = pick(parameters.get("mirrorPlane"));
+type ParametersById = ReadonlyMap<string, typeof Parameter.Type>;
+type Offset = readonly [number, number, number];
+const zero: Offset = [0, 0, 0];
+
+function planeOf(param: typeof Parameter.Type | undefined) {
+  const plane = pick(param);
   const id = plane && creator(plane, "FACE");
   return id === "Right" ? 0 : id === "Front" ? 1 : id === "Top" ? 2 : null;
-};
+}
+
+// No expression evaluation here. In particular, a resolved value alongside
+// a variable expression may belong to an older version of the studio.
+const meters = new Map([
+  ["mm", 0.001],
+  ["cm", 0.01],
+  ["m", 1],
+  ["in", 0.0254],
+  ["ft", 0.3048],
+]);
+function lengthOf(param: typeof Parameter.Type | undefined) {
+  if (param?.btType !== "BTMParameterQuantity-147" || param.isInteger) return null;
+  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(mm|cm|m|in|ft)$/.exec(
+    param.expression?.trim() ?? "",
+  );
+  if (!match) return null;
+  const value = Number(match[1]) * meters.get(match[2]!)!;
+  return Math.abs(value) <= 500 ? value : null;
+}
+
+function placements(type: string, params: ParametersById) {
+  // A new parameter can change the meaning of the operation. Only accept
+  // the options read on this branch, even if the others look harmless.
+  const used = new Set(["entities"]);
+  const read = (key: string) => {
+    if (params.has(key)) used.add(key);
+    return params.get(key);
+  };
+  const choice = (key: string, name: string) => {
+    const p = read(key);
+    return p?.btType === "BTMParameterEnum-145" && p.enumName === name ? p.value : null;
+  };
+  const flag = (key: string, fallback: boolean | null = false) => {
+    const p = read(key);
+    if (!p) return fallback;
+    return p.btType === "BTMParameterBoolean-144" && typeof p.value === "boolean" ? p.value : null;
+  };
+  const direction = (key: string, suffix: string): Offset | null => {
+    const axis = planeOf(read(key));
+    const distance = lengthOf(read("distance" + suffix));
+    const reverse = flag("oppositeDirection" + suffix);
+    if (axis === null || distance === null || distance < 1e-5 || reverse === null) return null;
+    // The Front plane's normal is -Y.
+    const delta: [number, number, number] = [0, 0, 0];
+    delta[axis] = reverse !== (axis === 1) ? -distance : distance;
+    return delta;
+  };
+  const done = (offsets: readonly Offset[], copy = true, mirror: number | null = null) =>
+    used.size === params.size && offsets.length ? { offsets, copy, mirror } : null;
+
+  if (type === "transform") {
+    const method = choice("transformType", "TransformType");
+    if (method === "COPY") return done([zero]);
+    const copy = flag("makeCopy", null);
+    if (copy === null) return null;
+    if (method === "TRANSLATION_DISTANCE") {
+      const delta = direction("transformDirection", "");
+      return delta && done([delta], copy);
+    }
+    if (method !== "TRANSLATION_3D") return null;
+    const x = lengthOf(read("dx")),
+      y = lengthOf(read("dy")),
+      z = lengthOf(read("dz"));
+    return x === null || y === null || z === null || (!x && !y && !z)
+      ? null
+      : done([[x, y, z]], copy);
+  }
+
+  if (choice("operationType", "NewBodyOperationType") !== "NEW") return null;
+  if (type === "mirror") {
+    const axis = planeOf(read("mirrorPlane"));
+    return axis !== null && choice("patternType", "MirrorType") === "PART"
+      ? done([zero], true, axis)
+      : null;
+  }
+  if (
+    type !== "linearPattern" ||
+    choice("patternType", "PatternType") !== "PART" ||
+    flag("skipInstances") !== false
+  )
+    return null;
+  const row = (suffix: string) => {
+    const offset = direction("direction" + (suffix || "One"), suffix);
+    const n = read("instanceCount" + suffix);
+    const count =
+      n?.btType === "BTMParameterQuantity-147" && /^\d+$/.test(n.expression?.trim() ?? "")
+        ? Number(n.expression)
+        : 0;
+    const centered = flag("isCentered" + suffix);
+    if (!offset || count < 1 || count > 2500 || centered === null) return null;
+    return { offset, count, start: centered ? 1 - count : 0 };
+  };
+  const second = flag("hasSecondDir");
+  if (second === null) return null;
+  const x = row(""),
+    y = second ? row("Two") : { offset: zero, count: 1, start: 0 };
+  if (!x || !y || x.count * y.count > 2500) return null;
+  const offsets: Offset[] = [];
+  for (let j = y.start; j < y.count; j++)
+    for (let i = x.start; i < x.count; i++) {
+      if (i === 0 && j === 0) continue;
+      const delta = (k: 0 | 1 | 2) => x.offset[k] * i + y.offset[k] * j;
+      offsets.push([delta(0), delta(1), delta(2)]);
+    }
+  return done(offsets);
+}
 
 // CADM stores only proper rotations. Reflect the local mesh on X, then reflect
 // the placement on both sides so its determinant stays +1. Two mirrors cancel
@@ -180,18 +281,26 @@ function mirrored(source: ShapeFile): ShapeFile {
   };
 }
 
-function copyOf(part: CadPart, id: string, featureId: OnshapeFeatureId, axis: number): CadPart {
+function placed(
+  part: CadPart,
+  id: string,
+  featureId: OnshapeFeatureId,
+  axis: number | null,
+  offset: Offset,
+  copy: boolean,
+): CadPart {
   return {
     ...part,
     partId: id,
     transform: part.transform.map((value, i) => {
+      if (axis === null) return value + (offset[i - 12] ?? 0);
       const localX = i < 4;
       const worldNormal = i % 4 === axis;
       return localX !== worldNormal ? -value : value;
     }),
     faceIds: part.faceIds.map((_, i) => id + "/f" + i),
     edgeIds: part.edgeIds.map((edge, i) => edge && id + "/e" + i),
-    faceFeatureIds: part.faceIds.map(() => [featureId]),
+    faceFeatureIds: copy ? part.faceIds.map(() => [featureId]) : part.faceFeatureIds,
   };
 }
 
@@ -251,28 +360,37 @@ export function previewBodies(file: Uint8Array, edits: readonly OnshapeFeature[]
       byFeature.set(featureId, []);
       continue;
     }
-    const axis = featureType === "mirror" ? planeOf(params) : null;
-    if (axis === null) return null;
+    const operation = placements(featureType, params);
+    if (!operation) return null;
+    const { copy, mirror, offsets } = operation;
     const copies: string[] = [];
-    for (const id of picked) {
-      const { part, from } = live.get(id)!;
-      const partId = "local:" + featureId + ":" + copies.length;
-      if (!fits(part) || live.has(partId) || deleted.has(partId)) return null;
-      copies.push(partId);
-      made.add(partId);
-      solids.add(partId);
-      live.set(partId, {
-        from: from === source ? reflected : source,
-        part: copyOf(part, partId, featureId, axis),
-      });
-    }
-    byFeature.set(featureId, copies);
+    for (const offset of offsets)
+      for (const id of picked) {
+        const { part, from } = live.get(id)!;
+        const partId = "local:" + featureId + ":" + copies.length;
+        if (!fits(part) || live.has(partId) || deleted.has(partId)) return null;
+        copies.push(partId);
+        // An in-place move retains the original creator and logical body id.
+        // Only the new drawing's public id changes.
+        const key = copy ? partId : id;
+        made.add(key);
+        solids.add(key);
+        live.set(key, {
+          from: mirror === null ? from : from === source ? reflected : source,
+          part: placed(part, partId, featureId, mirror, offset, copy),
+        });
+      }
+    if (copy) byFeature.set(featureId, copies);
   }
+  const synced = new Set(parts.map((p) => p.partId));
   const joined = joinParts([...live.values()]);
   return (
     joined && {
       file: joined,
-      made: [...made].map((partId) => ({ partId, name: live.get(partId)!.part.name })),
+      made: [...made].map((key) => {
+        const { partId, name } = live.get(key)!.part;
+        return { partId, name, ...(synced.has(key) && { syncedPartId: key }) };
+      }),
     }
   );
 }
