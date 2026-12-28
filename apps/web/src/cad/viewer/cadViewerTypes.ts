@@ -330,7 +330,7 @@ export interface CadViewer {
    * camera, before the first picture, and after the model on screen is released.
    */
   project(point: Vec3, partId?: string): { readonly x: number; readonly y: number } | null;
-  /** The answers of `project` may have changed. At most once per picture, and when the model on screen is released. */
+  /** The answers of `project` may have changed after a picture, a resize or a model release. */
   onViewChange(listener: () => void): Unsubscribe;
   /** The camera came to rest, clay changed, or a deferred resize capture can be retried. */
   onCameraSettled(listener: () => void): Unsubscribe;

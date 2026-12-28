@@ -81,7 +81,13 @@ const models = new Map<string, CadGpuModel>();
 const loading = new Map<string, { steps: Generator<void, CadGpuModel>; calls: Array<number> }>();
 let canvas: OffscreenCanvas;
 /** What the canvas should measure. It is resized just before drawing, so it never shows blank. */
-let size = { width: 0, height: 0, ratio: 1 };
+let size: Extract<CadViewerMessage, { type: "resize" }> = {
+  type: "resize",
+  width: 0,
+  height: 0,
+  ratio: 1,
+  margin: null,
+};
 let suspended = false;
 let pickMode: CadPickMode = "geometry";
 let clay = false;
@@ -215,6 +221,7 @@ function onFrame(now: number) {
   }
   if (!renderer || !shown || !hasSize()) return;
 
+  fitSize();
   let settled = false;
   if (fitFrom) {
     const { margin, camera } = fitFrom;
@@ -348,10 +355,10 @@ function abandonShow(cause: unknown) {
   requestFrame();
 }
 
-function pick([x, y]: readonly [number, number]): CadHit | null {
+function pick([x, y]: readonly [number, number], frame = size): CadHit | null {
   if (!shown || !hasSize()) return null;
-  const [width, height] = [size.width / size.ratio, size.height / size.ratio];
-  const ray = cameraRay(shown.camera, (x / width) * 2, (-y / height) * 2, aspect());
+  const [width, height] = [frame.width / frame.ratio, frame.height / frame.ratio];
+  const ray = cameraRay(shown.camera, (x / width) * 2, (-y / height) * 2, width / height);
   return pickModel(shown.model.geometry, ray, {
     mode: pickMode,
     explode: shown.explode,
@@ -394,9 +401,15 @@ const isInView = (
   });
 
 /** Use the new aspect before drawing. Never accumulate zoom across a drag or enlarge past the original fit. */
-function resize(message: Extract<CadViewerMessage, { type: "resize" }>) {
-  size = message;
-  if (!shown || !hasSize() || !onCanvas || dragging || nextView || (showing && !showing.drawn))
+function fitSize() {
+  if (
+    !shown ||
+    !onCanvas ||
+    size === onCanvas.size ||
+    dragging ||
+    nextView ||
+    (showing && !showing.drawn)
+  )
     return;
   if (size.width === onCanvas.size.width && size.height === onCanvas.size.height && !shown.original)
     return;
@@ -405,7 +418,7 @@ function resize(message: Extract<CadViewerMessage, { type: "resize" }>) {
   const original = shown.original ?? camera;
   const corners = cornersOf(shown);
   if (!isInView(corners, goal ?? onCanvas.camera, onCanvas.size)) return;
-  const fit = fitted(shown.model, original, shown.explode, message.margin, corners);
+  const fit = fitted(shown.model, original, shown.explode, size.margin, corners);
   const narrow = fit.distance > original.distance || !isInView(corners, original);
   const next = narrow ? fit : original;
   if (goal) goal = next;
@@ -678,6 +691,7 @@ function answer(message: CadViewerCall) {
       const waiting = (showing && !showing.drawn) || nextView || moving() || dragging;
       if (!shown || !hasSize() || waiting || shown.explode > 0)
         return post({ type: "answer", call, output: null });
+      fitSize();
       const { modelId, camera, highlights, section, places } = shown;
       const { hovered, selected, hint, looks } = highlights;
       const plain = { ...shown, section: null, highlights: NO_HIGHLIGHTS };
@@ -738,7 +752,7 @@ function receive(message: CadViewerMessage) {
     case "sizeChanged":
       return readSize();
     case "resize":
-      resize(message);
+      size = message;
       return requestFrame();
     case "suspend":
       clearFocusReceipt();
@@ -874,7 +888,7 @@ function receive(message: CadViewerMessage) {
   switch (message.type) {
     case "click": {
       if (showing && !showing.drawn) return;
-      const hit = pick(message.at);
+      const hit = pick(message.at, onCanvas?.size);
       if (shown.measuring) {
         const first = shown.measured.length === 1 ? shown.measured : [];
         return setMeasured(true, hit ? [...first, hit] : []);
@@ -900,7 +914,7 @@ function receive(message: CadViewerMessage) {
       let from = goal ?? shown.camera;
       if (now - lastWheel > WHEEL_PAUSE) {
         // Zoom toward the surface under the pointer, by bringing the target to its depth.
-        const hit = pick(message.at);
+        const hit = pick(message.at, onCanvas?.size);
         if (hit) {
           const { eye, back } = cameraFrame(shown.camera);
           const point = add(

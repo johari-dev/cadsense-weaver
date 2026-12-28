@@ -2963,8 +2963,7 @@ it.each([1, 1.25, 1.5])(
       ) {
         waiting.push(() => Reflect.apply(post, this, args));
       });
-      const frames: number[] = [];
-      viewer.onViewChange(() => frames.push(viewer.project(FRONT_CAMERA.target)!.x * 2));
+
       const check = async (name: string) => {
         const cube = await redCube(host, `${scale}-${name}`);
         expect.soft(Math.abs(cube.width - cube.height), name).toBeLessThanOrEqual(2);
@@ -2997,10 +2996,16 @@ it.each([1, 1.25, 1.5])(
         await until(() => expect(opened.picks.select).toHaveBeenCalled());
         expect.soft(opened.picks.select.mock.lastCall![0]?.partId).toBe("near");
       };
+      const area = boxAround(130, 140, 20, 20);
+      expect.soft(viewer.project(FRONT_CAMERA.target)?.x).toBeCloseTo(140);
+      expect.soft((await viewer.pickInside(area))[0]?.partId).toBe("near");
+      expect.soft((await viewer.spotsInside(area))[0]?.partId).toBe("near");
       await pickCenter();
       viewer.select([]);
       await userEvent.unhover(viewer.canvas);
       expect.soft(waiting.length).toBe(1);
+      const frames: number[] = [];
+      viewer.onViewChange(() => frames.push(viewer.project(FRONT_CAMERA.target)!.x * 2));
       for (const deliver of waiting) deliver();
       await until(() => expect(frames.at(-1)).toBeCloseTo(280));
       expect(frames).toHaveLength(1);
@@ -3021,7 +3026,10 @@ const narrow = async (opened: ReturnType<typeof open>, width: number) => {
   const drawn = vi.fn<() => void>();
   opened.viewer.onViewChange(drawn);
   opened.host.style.width = `${width}px`;
-  await until(() => expect(drawn).toHaveBeenCalled());
+  await until(() => {
+    expect(drawn).toHaveBeenCalled();
+    expect(opened.viewer.canvas.width).toBe(Math.round(width * devicePixelRatio));
+  });
 };
 /** Whether the middles of the cubes are in a picture this wide. */
 const isWithin = (viewer: CadViewer, width: number, parts: ReadonlyArray<TestPart>) =>
@@ -3053,6 +3061,28 @@ async function resizeWhileSuspended({ viewer, host }: ReturnType<typeof open>, w
     ),
   );
 }
+
+it("keeps the drawn camera if a panel goes wider and back before redraw", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  await narrow(opened, 80);
+  const narrowCamera = viewer.camera();
+  await resizeWhileSuspended(opened, 400);
+  await resizeWhileSuspended(opened, 80);
+  viewer.resume();
+  expect(await restingCamera(viewer)).toEqual(narrowCamera);
+});
+
+it("picks an off-center cube on the last picture before the new fit draws", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer, picks } = opened;
+  await narrow(opened, 120);
+  const left = viewer.project([-0.025, 0, 0])!.x;
+  await resizeWhileSuspended(opened, 400);
+  await click(viewer, left + 140, 150);
+  await until(() => expect(picks.select).toHaveBeenCalled());
+  expect(picks.select.mock.lastCall![0]?.partId).toBe("one");
+});
 
 it("fits a larger revision when the panel widens before its next frame", async () => {
   using opened = await openPair();

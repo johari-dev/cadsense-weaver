@@ -193,6 +193,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
         resizePending = true;
         return flushSize();
       }
+      // The last bitmap has a new position even before the worker draws.
+      if (drawn) viewChange.emit();
       // Leave the dimensions here until the worker gets through its current draw.
       if (resizePending) return;
       resizePending = true;
@@ -216,6 +218,20 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       event.clientX - rect.left - rect.width / 2,
       event.clientY - rect.top - rect.height / 2,
     ] as const;
+  };
+  // Translate between panel coordinates and the last complete, centered picture.
+  const bitmapOffset = () => {
+    const size = sizes?.told;
+    return size && drawn
+      ? {
+          x: (size.width / size.ratio - drawn.width) / 2,
+          y: (size.height / size.ratio - drawn.height) / 2,
+        }
+      : { x: 0, y: 0 };
+  };
+  const inBitmap = (outline: CadViewerCalls["pickInside"]["input"]["outline"]) => {
+    const offset = bitmapOffset();
+    return outline.map(({ x, y }) => ({ x: x - offset.x, y: y - offset.y }));
   };
   const tellMoved = () => canvas.dispatchEvent(new Event(CAMERA_MOVED_BY_USER, { bubbles: true }));
   let press: { id: number; x: number; y: number; dragging: boolean } | null = null;
@@ -291,9 +307,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     },
     camera: () => drawn && drawn.camera,
     model: () => drawn && model,
-    pickInside: (outline) => call("pickInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
-    spotsInside: (outline) =>
-      call("spotsInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
+    pickInside: (outline) => call("pickInside", { outline: inBitmap(outline) }),
+    spotsInside: (outline) => call("spotsInside", { outline: inBitmap(outline) }),
     cornersOfPart: (partId) => call("cornersOfPart", { partId }),
     boundsOf: (featureId) => call("boundsOf", { featureId }),
     crossings: (partId, rays) =>
@@ -346,10 +361,12 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     project: (point, partId) => {
       if (!drawn) return null;
       const { camera, explode, width, height } = drawn;
-      if (partId === undefined)
-        return explode > 0 ? null : projectPoint(camera, point, width, height);
-      const offset = model?.partOffsets.get(partId);
-      return offset ? projectPoint(camera, add(point, offset, explode), width, height) : null;
+      const offset = partId === undefined ? null : model?.partOffsets.get(partId);
+      if (offset === undefined || (!offset && explode > 0)) return null;
+      const at = projectPoint(camera, offset ? add(point, offset, explode) : point, width, height);
+      if (!at) return null;
+      const shift = bitmapOffset();
+      return { x: at.x + shift.x, y: at.y + shift.y };
     },
     onViewChange: viewChange.subscribe,
     onCameraSettled: settled.subscribe,
