@@ -585,16 +585,14 @@ export function CadRobot(props: {
     changed &&
     !onMain &&
     (!keeping || copy.draftRevision > (batch?.plan.draftRevision ?? keeping.draftRevision));
-  // The refreshed assembly can replace the old file before Undo. Until the
-  // restored size draws, the sent file is only a backdrop, even across rebase.
-  const sentSizeFallback =
-    !heldId &&
-    !!batch?.plan.variableChanges?.length &&
-    exactMerge(batch) === ref.microversionId &&
-    (props.restored
-      ? !(restoringBase && sameBase)
-      : !!pendingEdit && (props.draft?.revision !== copy.draftRevision || !!sizesOf(props.draft)));
-  const restored = sentSizeFallback ? null : props.restored;
+  // A second Send can replace the receipt before the new size draws. Only
+  // trust the original base for Undo or a drawing of the current size edit.
+  const sizeFallback = props.restored
+    ? !sameBase
+    : !!pendingEdit &&
+      !current &&
+      (props.draft?.revision !== copy.draftRevision || !!props.draft.variableChanges.length);
+  const restored = sizeFallback ? null : props.restored;
   const pending = pendingEdit
     ? {
         revision: copy.draftRevision,
@@ -669,7 +667,7 @@ export function CadRobot(props: {
             hasNewShape={!!current || !!marking?.drawing}
             selectWhileLoading={selectWhileLoading}
             framingRobot={retained ?? robot}
-            confirming={!!keeping || !!early || sentSizeFallback}
+            confirming={!!keeping || !!early || sizeFallback}
             liveSizes={
               restored?.length &&
               sameBase &&

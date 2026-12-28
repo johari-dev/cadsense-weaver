@@ -5968,6 +5968,16 @@ it.each(["Undo", "typed", "Undo while loading", "Undo after robot", "different v
       checkedAgainst: source.microversionId,
       agreed: {},
     };
+    if (replaced) {
+      // The second Send replaces the receipt before checking. Its applying
+      // state must not unlock the still-visible 60 mm file for a 36 mm draft.
+      await act(() =>
+        app.cad.set({ batch: batchOf({ _tag: "applying", appliedOperations: 0 }, again) }),
+      );
+      expect(app.asked.models.at(-1)).toBe(next.status.robot!.modelId);
+      expect.soft(button("Measure").element()).toBeDisabled();
+      expect.soft(button("Section").element()).toBeDisabled();
+    }
     await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, again) }));
     expect.soft(robotSource.elements()).toHaveLength(0);
     if (replaced) expect.soft(button("Measure").element()).toBeDisabled();
