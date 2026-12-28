@@ -820,15 +820,18 @@ const make = Effect.gen(function* () {
           last = { ...state, drawing: answer };
           return last;
         };
-        return Stream.make(first).pipe(
+        const placingDraft = !last && !exact && !!local.result?.partly?.level;
+        const initial: DraftStatus = placingDraft ? { ...first, placingDraft: true } : first;
+        return Stream.make(initial).pipe(
           Stream.concat(
             Stream.fromEffect(draw(local)).pipe(
               Stream.flatMap((answer): Stream.Stream<DraftStatus> => {
                 if (exact && (!answer || answer === "unmatched"))
                   return Stream.make(unavailable(first));
-                if (!answer) return Stream.empty;
-                if (answer !== "unmatched") return Stream.make(show(local, answer));
-                if (!previewFor || local.preview || revision === undefined) return Stream.empty;
+                if (answer && answer !== "unmatched") return Stream.make(show(local, answer));
+                // If placement failed, the old robot can show the marks while a preview is requested.
+                if (!answer || !previewFor || local.preview || revision === undefined)
+                  return placingDraft ? Stream.make(first) : Stream.empty;
                 return previewFor(threadId, revision).pipe(
                   Stream.flatMap((preview) => {
                     if (!preview) return Stream.make(first);

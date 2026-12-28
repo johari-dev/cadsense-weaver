@@ -509,9 +509,21 @@ live("a local edit moves a wheel only with both matching connector picks", (worl
           Stream.make({ _tag: "building" as const, draftRevision }),
         )
         .pipe(Stream.take(2), Stream.runCollect, Effect.timeout("5 seconds"));
+      expect(seen[0]).toMatchObject({ result: unsafe, placingDraft: true });
+      expect(seen.at(-1)?.placingDraft).toBeUndefined();
       expect(seen.at(-1)?.drawing).toBeUndefined();
       expect(seen.at(-1)?.preview?._tag).toBe("building");
     }
+    // Even if the preview is already under way, release the marks when placement fails.
+    const building = {
+      rebuilding: null,
+      preview: { _tag: "building" as const, draftRevision },
+      result: { ...result, partly: { ...result.partly, level: "probable" as const, centers: [] } },
+    };
+    const held = yield* drawing
+      .withDraft({ threadId }, Stream.make(building))
+      .pipe(Stream.take(2), Stream.runCollect, Effect.timeout("5 seconds"));
+    expect(held).toEqual([{ ...building, placingDraft: true }, building]);
     // A cutter can miss the local solids but still change a part on Onshape.
     // Even matching centers and an empty doubtful list cannot authorize motion.
     const withoutLevel = () =>

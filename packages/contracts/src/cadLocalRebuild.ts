@@ -261,6 +261,8 @@ export const CadLocalRebuild = Schema.Struct({
    */
   result: Schema.NullOr(CadLocalResult),
   preview: Schema.optionalKey(CadDraftPreview),
+  /** The local size result is ready, but the assembly is still trying to place its bodies. */
+  placingDraft: Schema.optionalKey(Schema.Literal(true)),
   /** The assembly drawing with the draft's solids substituted, for this assembly and edit only. */
   drawing: Schema.optionalKey(CadDraftDrawing),
 });
