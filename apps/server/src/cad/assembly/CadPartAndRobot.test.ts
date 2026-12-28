@@ -1573,6 +1573,45 @@ scenario("a fresh assembly pick reuses only the exact synced part across chats",
   }),
 );
 
+scenario("a direct link after restart takes only the exact synced base into a new chat", (world) =>
+  Effect.gen(function* () {
+    const { onshape, models } = world;
+    yield* world.open(PLATE);
+    yield* world.edit(220);
+    const original = yield* world.draft;
+    const synced = yield* models.shapesOf(threadId, original.manifest!.source);
+    assert.isString(synced.shapeModelId);
+    const mirror = yield* world.restartMirror;
+    const open = (name: string) =>
+      Effect.gen(function* () {
+        const next = ThreadId.make(name);
+        onshape.calls.length = 0;
+        yield* mirror.importPartStudio({ threadId: next, url: linkTo(PLATE), onlyIfEmpty: true });
+        const draft = yield* mirror.readDraft({ threadId: next });
+        const shape = yield* models.shapesOf(next, draft.manifest!.source);
+        const reads = onshape.calls
+          .filter(({ method }) => method === "GET")
+          .map(({ path }) => path.split("/").at(-1));
+        return { draft, shape, reads };
+      });
+    const same = yield* open("same");
+    assert.deepEqual(same.reads, ["currentmicroversion"]);
+    assert.strictEqual(same.shape.shapeModelId, synced.shapeModelId);
+    assert.deepEqual(same.draft.workingFeatures, original.baseFeatures);
+    assert.deepEqual(same.draft.operations, []);
+    assert.deepEqual(yield* world.draft, original);
+    onshape.account = OnshapeUserId.make(id("b"));
+    assert.include((yield* open("different account")).reads, "gltf");
+    onshape.account = accountId;
+    onshape.heels[PLATE] = 88;
+    onshape.save(PLATE);
+    const moved = yield* open("moved");
+    assert.include(moved.reads, "gltf");
+    assert.notStrictEqual(moved.shape.shapeModelId, synced.shapeModelId);
+    assert.deepEqual(moved.draft.workingFeatures, [decodeFeature(extrude(88))]);
+  }),
+);
+
 // A startup with the exact editable table can identify its user before
 // the engine finishes. The guarded pick must still check Main.
 scenario("an early shared size edit uses only the saved tab and a version check", (world) =>
