@@ -98,6 +98,13 @@ export interface CheckedMerge {
   };
 }
 
+/** Automatic recovery may only follow this user's own merge, never a later Main. */
+interface ResumeMerge {
+  readonly base: CadPartStudioRef;
+  readonly microversionId: OnshapeMicroversionId;
+  readonly accountId: OnshapeUserId;
+}
+
 interface MergedFrom {
   readonly revision: number;
   readonly draftRevision: number;
@@ -132,7 +139,11 @@ export class CadAssemblies extends Context.Service<
      * A load for this same state and account continues unless something has already failed.
      */
     readonly sync: (
-      input: CadThreadInput & { readonly seen?: number; readonly merged?: CheckedMerge },
+      input: CadThreadInput & {
+        readonly seen?: number;
+        readonly merged?: CheckedMerge;
+        readonly resume?: ResumeMerge;
+      },
     ) => Effect.Effect<void, CadError>;
     /**
      * Closes the assembly that has this revision or opening id, as if it had never been opened, if it has nothing to show
@@ -1384,11 +1395,13 @@ const make = Effect.gen(function* () {
     input: CadOpenAssemblyInput,
     request?: Opening,
     merged?: CheckedMerge,
+    resume?: ResumeMerge,
   ) {
     const tab = Option.getOrNull(PartStudioReads.parseTabUrl(input.url));
     if (tab === null) return yield* refuse("not-an-assembly");
     const order = ++readNumber;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
+    if (resume && accountId !== resume.accountId) return;
     const known = merged && (yield* afterMerge(input.threadId, accountId, merged));
     const prepared = request && (yield* ahead.join(accountId, tab));
     if (request && prepared) {
@@ -1402,6 +1415,7 @@ const make = Effect.gen(function* () {
         { bridge, tab, accountId },
         request && warmShapes(input.threadId, accountId, request),
       ));
+    if (resume && read.assembly.ref.microversionId !== resume.microversionId) return;
     // Save and tell the caller together even if cancellation crosses the reply.
     yield* threadLock.withLock(
       input.threadId,
@@ -1619,12 +1633,26 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const sync: CadAssemblies["Service"]["sync"] = ({ threadId, seen, merged }) =>
+  const sync: CadAssemblies["Service"]["sync"] = ({ threadId, seen, merged, resume }) =>
     find(threadId).pipe(
       Effect.flatMap(({ saved }) => {
-        if (saved === null) return Effect.fail(refuse("no-assembly"));
+        if (!saved) return resume ? Effect.void : Effect.fail(refuse("no-assembly"));
+        if (resume) {
+          const { base, microversionId } = resume;
+          const { ref, sources } = saved.assembly;
+          const waiting =
+            ref.microversionId === microversionId &&
+            (isMissingShapes(saved) || saved.robot?.isUnconfirmed || saved.isDrawingBroken);
+          if (
+            ref.documentId !== base.documentId ||
+            ref.workspaceId !== base.workspaceId ||
+            (ref.microversionId !== base.microversionId && !waiting) ||
+            !sources.some((from) => follows(from, ref) && from.elementId === base.elementId)
+          )
+            return Effect.void;
+        }
         if (seen !== undefined && seen !== saved.revision) return Effect.void;
-        return start({ threadId, url: saved.url }, undefined, merged);
+        return start({ threadId, url: saved.url }, undefined, merged, resume);
       }),
       (effect) => syncing.withLock(threadId, effect),
     );

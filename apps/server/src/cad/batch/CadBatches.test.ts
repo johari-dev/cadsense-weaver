@@ -9,6 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type CadApplyInput,
+  type CadAssemblyStatus,
   type CadAskReason,
   type CadManifest,
   type CadLocalResult,
@@ -30,6 +31,7 @@ import {
   OnshapeFeature,
   OnshapeFeatureId,
   OnshapeMicroversionId,
+  type OnshapeSession,
   OnshapeSignedOutError,
   OnshapeUnavailableError,
   OnshapeUserId,
@@ -344,6 +346,9 @@ const startWorld = Effect.fn("startWorld")(function* (
   let shape: { readonly batchId: string; readonly microversionId: OnshapeMicroversionId } | null =
     null;
   let beforeSyncReads = () => {};
+  let beforeImport = Effect.void;
+  let robotStatus: Stream.Stream<CadAssemblyStatus | null> = Stream.make(null);
+  let resumed = 0;
   let failKeeping = false;
   let modelsFail: "fail" | "die" | false = false;
   const shapesSaved: Array<string> = [];
@@ -448,7 +453,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     result: null,
   });
   let signedIn = accountId;
-  let signedOut = false;
+  let sessions: Stream.Stream<OnshapeSession> = Stream.empty;
   let listVersions = false;
   const accounts = new Set([accountId]);
   const bridge: OnshapeBridge.OnshapeBridge["Service"] = {
@@ -471,9 +476,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           })),
         );
       }),
-    session: Stream.suspend(() =>
-      signedOut ? Stream.make({ _tag: "signed-out" } as const) : Stream.empty,
-    ),
+    session: Stream.suspend(() => sessions),
   };
   const on = {
     documentId: OnshapeDocumentId.make(places.here.documentId),
@@ -550,6 +553,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         return;
       }
       if (discardRevision === undefined) return yield* syncKeepingEdits;
+      yield* beforeImport;
       lastSent = sent;
       yield* Queue.offer(syncs, discardRevision);
       if (draft.manifest === null) {
@@ -608,11 +612,16 @@ const startWorld = Effect.fn("startWorld")(function* (
           }),
         openPart: () => Effect.die("A batch opens nothing."),
         openRobot: () => Effect.die("A batch opens nothing."),
-        syncRobot: () => Effect.die("unused"),
+        syncRobot: (input) =>
+          input.resume
+            ? Effect.sync(() => {
+                resumed++;
+              })
+            : Effect.die("unused"),
         partLag: () => Effect.die("unused"),
         lags: () => Effect.die("unused"),
         partStatus: () => Stream.die("unused"),
-        robotStatus: () => Stream.die("unused"),
+        robotStatus: () => robotStatus,
       }),
     ),
     Layer.provide(
@@ -825,7 +834,8 @@ const startWorld = Effect.fn("startWorld")(function* (
               : Effect.fail(new CadRequestError({ reason: "no-local-copy" })),
           ),
         noteMerge: ({ draftRevision }) => Effect.sync(() => void merges.add(draftRevision)),
-        sync: () => Effect.die("The robot would stay behind. CadPartAndRobot does it."),
+        sync: (input) =>
+          input.sent ? syncPart(input) : Effect.die("The robot would stay behind."),
       }),
     ),
     Layer.provide(
@@ -1017,6 +1027,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     rested,
     previewDeletes,
     accounts,
+    onRestart: (changes: Stream.Stream<OnshapeSession>) => {
+      sessions = changes;
+    },
     switchAccount: () => {
       signedIn = OnshapeUserId.make("7".repeat(24));
       accounts.add(signedIn);
@@ -1024,7 +1037,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     watch: () => batches().watchDraft({ threadId }),
     previewSignedOut: () => {
-      signedOut = true;
+      sessions = Stream.make({ _tag: "signed-out" });
       return batches()
         .previewFor(threadId, draft.revision)
         .pipe(Stream.runLast, Effect.map(Option.getOrThrow));
@@ -1389,6 +1402,13 @@ const startWorld = Effect.fn("startWorld")(function* (
     shapesSaved,
     looksShown,
     /** What someone else does before a sync reads main, such as the one after a merge was checked. */
+    resumed: () => resumed,
+    robotStatus: (next: Stream.Stream<CadAssemblyStatus | null>) => {
+      robotStatus = next;
+    },
+    pauseImport: (until: Effect.Effect<void>) => {
+      beforeImport = until;
+    },
     beforeSync: (act: () => void) => {
       beforeSyncReads = act;
     },
@@ -8375,6 +8395,11 @@ scenario("L4 main is restored right after its check, and the draft and its branc
     assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
     assert.deepEqual(world.draft(), draft);
     assert.strictEqual(onshape.branches().length, 1, "the only copy of the changes in Onshape");
+    world.onRestart(Stream.make(owner));
+    yield* world.restart;
+    yield* turnsForWeaver(world);
+    assert.lengthOf(onshape.branches(), 1);
+    assert.isFalse(onshape.calls.some(isDeleteBranch));
     yield* world.discard;
     assert.strictEqual(onshape.branches().length, 0);
   }),
@@ -10811,14 +10836,299 @@ scenario("R13 two clicks start one batch and one merge", (world) =>
   }),
 );
 
+// Quit after the merge is durable, before the workspace deletion reaches Onshape.
+const quitDuringCleanup = Effect.fnUntraced(function* (world: World) {
+  const waiting = yield* Deferred.make<void>();
+  world.onshape.interfere({
+    on: isDeleteBranch,
+    before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+  });
+  world.change(setValue("Fillet", "radius", "4 mm"));
+  yield* world.apply;
+  yield* world.settled;
+  yield* world.merge;
+  yield* Deferred.await(waiting).pipe(Effect.timeout("3 seconds"));
+  assert.strictEqual((yield* world.read)?.state._tag, "merged");
+  return world.onshape.branches()[0]!;
+});
+
+const owner = { _tag: "signed-in", name: "Owner", accountId } as const;
+scenario("restart adoption: the assembly list failed after a live merge", (world) =>
+  Effect.gen(function* () {
+    const seen = yield* Deferred.make<void>();
+    const robot: CadAssemblyStatus = {
+      name: "Robot",
+      url: "",
+      ref: { ...world.draft().manifest!.source, elementId: OnshapeElementId.make("b".repeat(24)) },
+      syncedAt: "2026-12-23T00:00:00.000Z",
+      revision: 1,
+      robot: null,
+      isLoading: false,
+      isDrawingBroken: false,
+      shapes: ["ready"],
+      stoppedBy: null,
+      isOlderThanPart: true,
+    };
+    world.robotStatus(Stream.make(robot).pipe(Stream.tap(() => Deferred.succeed(seen, undefined))));
+    world.change(withRadius);
+    yield* applyAndMerge(world);
+    yield* Deferred.await(seen).pipe(Effect.timeout("3 seconds"));
+    yield* turnsForWeaver(world);
+    assert.lengthOf(world.onshape.branches(), 0);
+    assert.notStrictEqual(world.draft().manifest?.source.microversionId, robot.ref.microversionId);
+    world.robotStatus(Stream.make(null));
+    world.onRestart(Stream.make(owner));
+    yield* world.restart;
+    yield* turnsForWeaver(world);
+    assert.strictEqual(world.resumed(), 1);
+    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+  }),
+);
+
+for (const slow of [false, true]) {
+  scenario(
+    `restart adoption: ${slow ? "another send during the download" : "rate limit then restart"}`,
+    (world) =>
+      Effect.gen(function* () {
+        yield* quitDuringCleanup(world);
+        const seen = yield* Deferred.make<void>();
+        const status: CadAssemblyStatus = {
+          name: "Robot",
+          url: "",
+          ref: {
+            ...world.draft().manifest!.source,
+            elementId: OnshapeElementId.make("b".repeat(24)),
+          },
+          syncedAt: "2026-12-23T00:00:00.000Z",
+          revision: 1,
+          robot: null,
+          isLoading: slow,
+          isDrawingBroken: false,
+          shapes: ["waiting"],
+          stoppedBy: slow ? null : new OnshapeBlockedError({ reason: "limited" }),
+        };
+        world.robotStatus(
+          Stream.make(status).pipe(
+            Stream.tap(() => Deferred.succeed(seen, undefined)),
+            Stream.concat(Stream.never),
+          ),
+        );
+        world.onRestart(Stream.make(owner));
+        yield* world.restart;
+        yield* Deferred.await(seen).pipe(Effect.timeout("3 seconds"));
+        if (slow) {
+          world.change(setValue("Fillet", "radius", "7 mm"));
+          yield* world.apply.pipe(Effect.timeout("3 seconds"));
+          assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+          assert.isUndefined((yield* world.read)?.finishing);
+        } else {
+          yield* world.latest.pipe(
+            Stream.filter((batch) => batch?.branchWorkspaceId === null && !batch.finishing),
+            Stream.runHead,
+            Effect.timeout("3 seconds"),
+          );
+          assert.strictEqual(world.resumed(), 1);
+          world.robotStatus(Stream.make(null));
+          yield* world.restart;
+          yield* turnsForWeaver(world);
+          assert.strictEqual(world.resumed(), 2);
+        }
+        assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+      }),
+  );
+}
+
+for (const interruption of ["before import", "new edit", "unreadable", "new main"] as const) {
+  scenario(`restart adoption: ${interruption}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const waiting = yield* Deferred.make<void>();
+      world.pauseImport(Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)));
+      world.change(withRadius);
+      yield* applyAndSettle(world);
+      yield* world.merge;
+      yield* Deferred.await(waiting).pipe(Effect.timeout("3 seconds"));
+      if (interruption === "new edit") world.change(setValue("Fillet", "radius", "9 mm"));
+      if (interruption === "unreadable") world.breakWorkingFile();
+      if (interruption === "new main") onshape.edit(onshape.mainId, "new change", everyKind);
+      const before = world.draft();
+      world.pauseImport(Effect.void);
+      world.onRestart(Stream.make(owner));
+      yield* world.restart;
+      if (interruption !== "new main") {
+        yield* world.latest.pipe(
+          Stream.filter((batch) => batch?.branchWorkspaceId === null && !batch.finishing),
+          Stream.runHead,
+          Effect.timeout("3 seconds"),
+        );
+      }
+      yield* turnsForWeaver(world);
+      if (interruption === "before import") {
+        assert.strictEqual(
+          world.draft().manifest?.source.microversionId,
+          onshape.main().microversion,
+        );
+        assert.deepEqual(world.draft().baseFeatures, onshape.readMain());
+      } else assert.deepEqual(world.draft(), before);
+      assert.lengthOf(onshape.calls.filter(isMerge), 1);
+      assert.lengthOf(onshape.branches(), interruption === "new main" ? 1 : 0);
+    }),
+  );
+}
+
+scenario(
+  "restart cleanup: only the owner can finish deleting a merged branch, without opening the chat",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const own = yield* quitDuringCleanup(world);
+      const other = onshape.addWorkspace(own.name);
+      const session = yield* SubscriptionRef.make<OnshapeSession>({ _tag: "signed-out" });
+      world.onRestart(SubscriptionRef.changes(session));
+      const before = onshape.calls.length;
+      yield* world.restart;
+      yield* SubscriptionRef.set(session, {
+        ...owner,
+        accountId: OnshapeUserId.make("7".repeat(24)),
+      });
+      yield* turnsForWeaver(world);
+      assert.lengthOf(onshape.calls, before);
+      const deleted = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isDeleteBranch,
+        after: Effect.asVoid(Deferred.succeed(deleted, undefined)),
+      });
+      yield* SubscriptionRef.set(session, owner);
+      yield* Deferred.await(deleted).pipe(Effect.timeout("3 seconds"));
+      yield* world.latest.pipe(
+        Stream.filter((batch) => batch?.branchWorkspaceId === null && !batch.finishing),
+        Stream.runHead,
+        Effect.timeout("3 seconds"),
+      );
+      assert.isUndefined(onshape.workspace(own.id));
+      assert.isDefined(onshape.workspace(other.id));
+      assert.deepEqual(
+        onshape.calls.slice(before).map(({ method }) => method),
+        ["GET", "GET", "DELETE"],
+      );
+      assert.include(onshape.calls[before]!.path, onshape.mainId);
+      assert.include(onshape.calls[before + 1]!.path, own.id);
+      yield* world.restart;
+      assert.isNull((yield* world.read)?.branchWorkspaceId);
+      yield* turnsForWeaver(world);
+      assert.lengthOf(onshape.calls, before + 3);
+    }),
+);
+
+scenario("restart cleanup: a later edit on the merged branch stays for the user", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const own = yield* quitDuringCleanup(world);
+    onshape.edit(own.id, "changes the fillet", setValue("Fillet", "radius", "5 mm"));
+    const before = onshape.calls.length;
+    world.onRestart(Stream.make(owner));
+    const checked = yield* Deferred.make<void>();
+    onshape.interfere({
+      on: isVersionRead,
+      after: Effect.asVoid(Deferred.succeed(checked, undefined)),
+    });
+    yield* world.restart;
+    yield* Deferred.await(checked).pipe(Effect.timeout("3 seconds"));
+    yield* turnsForWeaver(world);
+    assert.deepEqual(
+      onshape.calls.slice(before).map(({ method }) => method),
+      ["GET", "GET"],
+    );
+    assert.strictEqual((yield* world.read)?.branchWorkspaceId, own.id);
+    assert.isDefined(onshape.workspace(own.id));
+  }),
+);
+
+scenario("restart cleanup: Main was restored while Weaver was closed", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const original = onshape.readMain();
+    const own = yield* quitDuringCleanup(world);
+    const before = onshape.calls.length;
+    world.onRestart(Stream.make(owner));
+    yield* world.rewriteSaved((text) => {
+      onshape.edit(onshape.mainId, "restores the old part", () => original);
+      return text;
+    });
+    yield* turnsForWeaver(world);
+    assert.lengthOf(onshape.calls, before + 1);
+    assert.include(onshape.calls[before]!.path, onshape.mainId);
+    assert.isDefined(onshape.workspace(own.id));
+  }),
+);
+
+scenario("restart cleanup: the checked merge did not show the whole draft in Main", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const features = onshape.readMain();
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* applyAndSettle(world);
+    onshape.interfere({
+      on: (call) => isListRead(call) && call.path.includes(onshape.mainId),
+      answer: () => ({
+        status: 200,
+        body: {
+          features,
+          featureStates: Object.fromEntries(
+            features.map(({ featureId }) => [featureId, { featureStatus: "OK" }]),
+          ),
+          rollbackIndex: features.length,
+          isComplete: true,
+          sourceMicroversion: onshape.main().microversion,
+        },
+      }),
+    });
+    yield* world.merge;
+    const { state } = yield* world.landed;
+    assert.isTrue(state._tag === "merged" && !state.unchecked);
+    yield* turnsForWeaver(world);
+    assert.lengthOf(onshape.branches(), 1);
+    const before = onshape.calls.length;
+    world.onRestart(Stream.make(owner));
+    yield* world.restart;
+    yield* turnsForWeaver(world);
+    assert.lengthOf(onshape.calls, before);
+    assert.lengthOf(onshape.branches(), 1);
+  }),
+);
+
+for (const reason of ["unchecked", "merged-unverified", "other API", "missing receipt"] as const) {
+  scenario(`restart cleanup: skip a merge with insufficient proof (${reason})`, (world) =>
+    Effect.gen(function* () {
+      const own = yield* quitDuringCleanup(world);
+      const before = world.onshape.calls.length;
+      world.onRestart(Stream.make(owner));
+      if (reason === "other API") yield* world.updateApp;
+      else
+        yield* world.rewriteSaved((text) =>
+          reason === "unchecked"
+            ? text.replace('"unchecked":false', '"unchecked":true')
+            : reason === "missing receipt"
+              ? text.replace(/"mergedAs":"[^"]+",?/, "").replace(/,}$/, "}")
+              : text.replace('"_tag":"merged"', '"_tag":"merged-unverified"'),
+        );
+      assert.strictEqual((yield* world.read)?.branchWorkspaceId, own.id);
+      yield* turnsForWeaver(world);
+      assert.lengthOf(world.onshape.calls, before);
+    }),
+  );
+}
+
 scenario("M7 a restart with a checked batch calls nothing by itself", (world) =>
   Effect.gen(function* () {
     world.change(setValue("Fillet", "radius", "4 mm"));
     yield* world.apply;
     yield* world.settled;
     const calls = world.onshape.calls.length;
+    world.onRestart(Stream.make(owner));
     yield* world.restart;
     assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    yield* turnsForWeaver(world);
     assert.strictEqual(world.onshape.calls.length, calls);
   }),
 );

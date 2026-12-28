@@ -2582,6 +2582,30 @@ robotTest(
     }),
 );
 
+robotTest("restart adoption keeps a later Main and a different account out of this chat", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const before = yield* settled(assemblies);
+    const base = { ...before.ref, elementId: OnshapeElementId.make(PLATE) };
+    const resume = { accountId, base, microversionId: OnshapeMicroversionId.make(id("7")) };
+    onshape.now = OnshapeMicroversionId.make(id("8"));
+    yield* assemblies.sync({ threadId, resume });
+    assert.deepEqual((yield* settled(assemblies)).ref, before.ref);
+    onshape.now = resume.microversionId;
+    onshape.signedIn = OnshapeUserId.make(id("5"));
+    yield* assemblies.sync({ threadId, resume });
+    assert.deepEqual((yield* settled(assemblies)).ref, before.ref);
+    onshape.signedIn = accountId;
+    yield* assemblies.sync({ threadId, resume });
+    assert.strictEqual((yield* settled(assemblies)).ref.microversionId, resume.microversionId);
+    const count = onshape.calls.length;
+    yield* assemblies.sync({ threadId, resume });
+    assert.lengthOf(onshape.calls, count);
+  }),
+);
+
 for (const reason of ["quit", "different draft", "limited"]) {
   robotTest(
     `a restart during a merge refresh keeps only a matching checked picture (${reason})`,
@@ -2652,7 +2676,14 @@ for (const reason of ["quit", "different draft", "limited"]) {
           assert.isFalse(during.robot?.isWhole);
         }
         assert.strictEqual(onshape.calls.length, calls);
-        yield* restarted.sync({ threadId });
+        yield* restarted.sync({
+          threadId,
+          resume: {
+            base: { ...source, microversionId: before.ref.microversionId },
+            accountId,
+            microversionId: source.microversionId,
+          },
+        });
         const finished = yield* settled(restarted);
         assert.isTrue(finished.robot?.isWhole);
         assert.isUndefined(finished.robot?.isUnconfirmed);
