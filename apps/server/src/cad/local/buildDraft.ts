@@ -439,17 +439,29 @@ export const makeBuilder = (
     };
   };
 
+  // Feature edits need the untouched picks. Keep their comparison for as
+  // long as the worker keeps the checked original, even across size edits.
+  const strictOriginals = new WeakMap<JudgedOriginal, JudgedOriginal>();
+
   /** Null when nothing of the change can be shown for certain: then there is only the original. */
   const buildPartly = (
     input: DraftToBuild,
     original: Original,
-    { base, comparison, known, baseCenters, arcNames, moves } = prepare(input.draft, original),
+    judged = prepare(input.draft, original),
   ): BuiltPartly | null => {
-    if (known.size === 0) return null;
     const sameSelections =
       JSON.stringify(input.features) === JSON.stringify(original.features) &&
       JSON.stringify(input.references) === JSON.stringify(original.references);
-    if (moves && !sameSelections) return buildPartly(input, { ...original, okMoves: [] });
+    if (judged.moves && !sameSelections) {
+      let strict = strictOriginals.get(judged);
+      if (!strict) {
+        strict = prepare(input.draft, { ...original, okMoves: [] });
+        strictOriginals.set(judged, strict);
+      }
+      judged = strict;
+    }
+    const { base, comparison, known, baseCenters, arcNames, moves } = judged;
+    if (known.size === 0) return null;
     const draft = rebuiltPast(
       input.draft,
       inputsOf(input),
