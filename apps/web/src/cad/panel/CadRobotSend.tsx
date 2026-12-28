@@ -238,8 +238,18 @@ export function RobotSend(props: {
   /** Both can have the same revision of parts. */
   const isOfThisRobot =
     card === null || card.plan.placed === undefined || isOfRobot(card, props.robotNow);
+  // Sign-in is what starts recovery. Don't ask the user to do that work by hand.
+  const needsSignIn =
+    isSignedOut &&
+    card &&
+    card.state._tag === "merged" &&
+    isSendResult(card) &&
+    !card.agreed?.missingLooks?.length &&
+    (hasBranches(card) || isCopyBehind(card, draft));
   const result =
-    card === null ? null : awaitingCopy && cleared ? (
+    card === null ? null : needsSignIn ? (
+      <div className={CAD_NOTE_CLASS}>{notices}</div>
+    ) : awaitingCopy && cleared ? (
       notices
     ) : (
       <>

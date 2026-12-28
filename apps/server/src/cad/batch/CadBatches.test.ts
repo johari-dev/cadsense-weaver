@@ -10853,6 +10853,38 @@ const quitDuringCleanup = Effect.fnUntraced(function* (world: World) {
 });
 
 const owner = { _tag: "signed-in", name: "Owner", accountId } as const;
+scenario("restart adoption: the assembly list failed after a live merge", (world) =>
+  Effect.gen(function* () {
+    const seen = yield* Deferred.make<void>();
+    const robot: CadAssemblyStatus = {
+      name: "Robot",
+      url: "",
+      ref: { ...world.draft().manifest!.source, elementId: OnshapeElementId.make("b".repeat(24)) },
+      syncedAt: "2026-12-23T00:00:00.000Z",
+      revision: 1,
+      robot: null,
+      isLoading: false,
+      isDrawingBroken: false,
+      shapes: ["ready"],
+      stoppedBy: null,
+      isOlderThanPart: true,
+    };
+    world.robotStatus(Stream.make(robot).pipe(Stream.tap(() => Deferred.succeed(seen, undefined))));
+    world.change(withRadius);
+    yield* applyAndMerge(world);
+    yield* Deferred.await(seen).pipe(Effect.timeout("3 seconds"));
+    yield* turnsForWeaver(world);
+    assert.lengthOf(world.onshape.branches(), 0);
+    assert.notStrictEqual(world.draft().manifest?.source.microversionId, robot.ref.microversionId);
+    world.robotStatus(Stream.make(null));
+    world.onRestart(Stream.make(owner));
+    yield* world.restart;
+    yield* turnsForWeaver(world);
+    assert.strictEqual(world.resumed(), 1);
+    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+  }),
+);
+
 for (const slow of [false, true]) {
   scenario(
     `restart adoption: ${slow ? "another send during the download" : "rate limit then restart"}`,

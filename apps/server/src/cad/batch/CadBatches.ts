@@ -4408,8 +4408,14 @@ const make = Effect.gen(function* () {
     if (
       status &&
       isSameWorkspace(status.ref, saved.batch.plan.source) &&
-      status.ref.microversionId === saved.finishingAt &&
-      (status.shapes.includes("waiting") || status.robot?.isUnconfirmed || status.isDrawingBroken)
+      // A failed list read leaves the robot on the old base. A failed
+      // shape read can leave it on the new version with missing parts.
+      ((status.isOlderThanPart &&
+        status.ref.microversionId === saved.batch.plan.source.microversionId) ||
+        (status.ref.microversionId === saved.finishingAt &&
+          (status.shapes.includes("waiting") ||
+            status.robot?.isUnconfirmed ||
+            status.isDrawingBroken)))
     )
       return;
     yield* actions.withLock(
