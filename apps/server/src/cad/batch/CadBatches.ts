@@ -545,7 +545,11 @@ const partOf = (saved: SavedBatch): Tab => ({
 
 /** The selected plan only names the other tabs and counts their changes. A restored copy
  * can have the same revision and counts but different edits on one of those tabs. */
-const samePreviewInputs = (saved: SavedBatch, next: SavedBatch) => {
+const samePreviewInputs = (
+  saved: SavedBatch,
+  next: SavedBatch,
+  purpose: "reuse" | "refusal" = "reuse",
+) => {
   const sameTab = (a: Tab, b: Tab) =>
     a.historySince === b.historySince &&
     a.isRolledToEnd === b.isRolledToEnd &&
@@ -553,7 +557,8 @@ const samePreviewInputs = (saved: SavedBatch, next: SavedBatch) => {
     sameJson(a.baseFeatures, b.baseFeatures) &&
     sameJson(a.workingFeatures, b.workingFeatures) &&
     sameJson(a.unseenReferences, b.unseenReferences) &&
-    sameJson(a.earlierFeatureIds ?? [], b.earlierFeatureIds ?? []);
+    // Reusing a workspace requires the earlier Send IDs. A raw draft lacks those IDs.
+    (purpose === "refusal" || sameJson(a.earlierFeatureIds ?? [], b.earlierFeatureIds ?? []));
   const before = saved.siblings ?? [];
   const after = next.siblings ?? [];
   const previous = partOf(saved);
@@ -5576,7 +5581,7 @@ const make = Effect.gen(function* () {
     !saved.batch.state.mayBeInMain &&
     saved.batch.checkedAgainst === part.batch.plan.source.microversionId &&
     saved.batch.plan.draftRevision === part.batch.plan.draftRevision &&
-    samePreviewInputs(saved, part)
+    samePreviewInputs(saved, part, "refusal")
       ? saved.refusal
       : null;
 

@@ -5832,6 +5832,22 @@ scenario("Preview: Back to draft keeps the failed check without another branch",
   }),
 );
 
+scenario("Preview: Back to draft after a previous Send added a feature", (world) =>
+  Effect.gen(function* () {
+    world.change(addLast(variable("new-rib", "rib", "5 mm")));
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    world.sync();
+    world.change(setValue("Fillet", "radius", "999 mm"));
+    assert.strictEqual((yield* applyAndSettle(world)).state._tag, "failed");
+    yield* world.discard;
+    const calls = world.onshape.calls.length;
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "failed");
+    assert.lengthOf(world.onshape.calls, calls);
+    assert.lengthOf(world.onshape.branches(), 0);
+  }),
+);
+
 scenario("Preview: Back to draft also retires an earlier failed preview", (world) =>
   Effect.gen(function* () {
     world.change(setValue("Fillet", "radius", "999 mm"));
