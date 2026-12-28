@@ -592,6 +592,34 @@ const make = Effect.gen(function* () {
     readingShape.set(threadId, reading);
   }, Effect.uninterruptible);
 
+  /** The checked mesh can use tolerance detail and lines drawn from faces. Keep
+   * it intact and ask only for the ownership that a quick preview skips. */
+  const readMakersLater = Effect.fn("CadMirror.readMakersLater")(function* (
+    threadId: ThreadId,
+    reads: PartStudioReads.Reads,
+    source: CadManifest["source"],
+    features: LocalCopies.OpenCopy["baseFeatures"],
+  ) {
+    const reading = yield* Effect.gen(function* () {
+      const faceFeatureIds = yield* reads.faceMakers(source.microversionId, features);
+      if (faceFeatureIds === null) return;
+      yield* Effect.gen(function* () {
+        if (!sameJson((yield* open(threadId))?.manifest?.source, source)) return;
+        if (yield* models.noteFaceMakers({ threadId, base: source, faceFeatureIds })) {
+          yield* copies.touch(threadId, { faceMakersKnown: true });
+          yield* announce(threadId);
+        }
+      }).pipe((save) => copyLock.withLock(threadId, save));
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not save the makers of the faces.", { cause }),
+      ),
+      Effect.interruptible,
+      Effect.forkIn(scope),
+    );
+    readingShape.set(threadId, reading);
+  }, Effect.uninterruptible);
+
   /**
    * Reads the text for a copy that was just saved, if its sketches need it. Afterwards and apart from
    * the import, because a refusal can stop every read that follows, and the import is complete without.
@@ -602,6 +630,7 @@ const make = Effect.gen(function* () {
     source: CadManifest["source"],
     features: LocalCopies.OpenCopy["baseFeatures"],
     accountId: OnshapeUserId,
+    unchangedFrom?: CadManifest["source"],
   ) {
     const older = readingText.get(threadId);
     if (older !== undefined) yield* Fiber.interrupt(older);
@@ -610,13 +639,21 @@ const make = Effect.gen(function* () {
     // The same version can be synced again, and its text is the same.
     const known = yield* Effect.orElseSucceed(copies.sketchTextPath(threadId, source), () => null);
     if (known !== null) return;
-    const reading = yield* Cache.getOption(textAhead, new Pick({ ...source, accountId })).pipe(
+    const saved =
+      unchangedFrom &&
+      (yield* copies
+        .sketchTextPath(threadId, unchangedFrom)
+        .pipe(Effect.orElseSucceed(() => null)));
+    const fetch = Cache.getOption(textAhead, new Pick({ ...source, accountId })).pipe(
       Effect.orElseSucceed(Option.none),
       Effect.flatMap((cached) =>
         Option.isSome(cached)
           ? Effect.succeed(cached.value)
           : reads.sketchText(source.microversionId),
       ),
+    );
+    const text = saved ? fs.readFile(saved).pipe(Effect.catch(() => fetch)) : fetch;
+    const reading = yield* text.pipe(
       Effect.timeout(TEXT_TIMEOUT),
       Effect.flatMap((bytes) =>
         bytes === null ? Effect.void : copies.saveSketchText(threadId, source, bytes),
@@ -882,6 +919,8 @@ const make = Effect.gen(function* () {
     const reads = PartStudioReads.make(bridge, manifest.source, manifest.accountId);
     const names = yield* reads.names(current, "all");
     if (names.tabVersion !== manifest.tabVersion) return null;
+    // Only nextDraft knows whether we are retaining or discarding the draft.
+    const { unseenReferences: _seen, ...base } = manifest;
     const variableStudios = copy.variableStudios.map((studio) => ({
       ...studio,
       name: names.nameOf(studio.elementId) ?? studio.name,
@@ -892,7 +931,7 @@ const make = Effect.gen(function* () {
       variableTables: copy.variableTables,
       tablesRead: copy.tablesRead,
       manifest: {
-        ...manifest,
+        ...base,
         name: names.partStudio,
         source: { ...manifest.source, microversionId: current },
         mainAt: DateTime.formatIso(yield* DateTime.now),
@@ -1382,8 +1421,16 @@ const make = Effect.gen(function* () {
           return versions.versions[newer]!.revision;
         });
       }
-      if (!checked && !unchanged)
-        yield* readSketchText(threadId, reads, manifest.source, baseFeatures, manifest.accountId);
+      if (adopted && (checked || !latest?.faceMakersKnown))
+        yield* readMakersLater(threadId, reads, manifest.source, baseFeatures);
+      yield* readSketchText(
+        threadId,
+        reads,
+        manifest.source,
+        baseFeatures,
+        manifest.accountId,
+        unchanged ? source : undefined,
+      );
       return revision;
     }).pipe(
       (replace) => input.only?.during(replace) ?? replace,
@@ -1630,10 +1677,9 @@ const make = Effect.gen(function* () {
       );
       sent.onRebased?.(revisionAt);
       yield* leaveShape(threadId);
-      if (!adopted) {
-        yield* readShapeLater(threadId, reads, manifest.source, baseFeatures);
-        yield* readSketchText(threadId, reads, manifest.source, baseFeatures, manifest.accountId);
-      }
+      if (adopted) yield* readMakersLater(threadId, reads, manifest.source, baseFeatures);
+      else yield* readShapeLater(threadId, reads, manifest.source, baseFeatures);
+      yield* readSketchText(threadId, reads, manifest.source, baseFeatures, manifest.accountId);
     }).pipe(Effect.uninterruptible, (work) => copyLock.withLock(threadId, work));
   });
 

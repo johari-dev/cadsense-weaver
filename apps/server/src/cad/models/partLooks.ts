@@ -104,23 +104,16 @@ export const ownPartsIn = (
   });
 };
 
-/** The model file with other names and colors, where `lookOf` gives a part one. */
-export const withPartLooks = (
+/** Change only the header. Mesh data and the offsets within it stay byte for byte the same. */
+export const withPartDetails = (
   file: Uint8Array,
-  lookOf: (part: CadPart, header: CadModelHeader) => Look | undefined,
+  change: (part: CadPart, header: CadModelHeader) => CadPart,
 ): Uint8Array => {
   const length = new DataView(file.buffer, file.byteOffset).getUint32(4, true);
   const header = JSON.parse(
     new TextDecoder().decode(file.subarray(8, 8 + length)),
   ) as CadModelHeader;
-  const parts = header.parts.map((part) => {
-    const { name, color } = lookOf(part, header) ?? {};
-    return {
-      ...part,
-      ...(name !== undefined && { name }),
-      ...(color && { color: [...color, part.color[3]] as const }),
-    };
-  });
+  const parts = header.parts.map((part) => change(part, header));
   const json = Buffer.from(JSON.stringify({ ...header, parts }));
   const start = 8 + Math.ceil(json.length / 4) * 4;
   const sections = file.subarray(8 + length);
@@ -132,6 +125,20 @@ export const withPartLooks = (
   next.set(sections, start);
   return next;
 };
+
+/** The model file with other names and colors, where `lookOf` gives a part one. */
+export const withPartLooks = (
+  file: Uint8Array,
+  lookOf: (part: CadPart, header: CadModelHeader) => Look | undefined,
+): Uint8Array =>
+  withPartDetails(file, (part, header) => {
+    const { name, color } = lookOf(part, header) ?? {};
+    return {
+      ...part,
+      ...(name !== undefined && { name }),
+      ...(color && { color: [...color, part.color[3]] as const }),
+    };
+  });
 
 /** The same for a draft's looks. The last one at a body counts for what it says. */
 export const withLooks = (

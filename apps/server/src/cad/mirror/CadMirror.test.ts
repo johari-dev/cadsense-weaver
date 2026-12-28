@@ -319,6 +319,7 @@ const makeModels = Effect.gen(function* () {
   /** What the synced model is of, as `CadModels` keeps it. */
   const stored: {
     base: CadModelBase | null;
+    makers?: ReadonlyMap<string, readonly OnshapeFeatureId[]>;
     partsWithoutShape: number | null;
     /** The milestones and states whose shapes are there. */
     milestones: ReadonlyArray<CadMilestoneId>;
@@ -356,6 +357,12 @@ const makeModels = Effect.gen(function* () {
             Object.assign(stored, { base: input.source.base, partsWithoutShape: 0 });
           }
           return file(input.microversionId);
+        }),
+      noteFaceMakers: ({ base, faceFeatureIds }) =>
+        Effect.sync(() => {
+          if (stored.base?.microversionId !== base.microversionId) return false;
+          stored.makers = faceFeatureIds;
+          return true;
         }),
       adoptSynced: ({ base, from }) =>
         Effect.sync(() => {
@@ -2056,6 +2063,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const { source, featureStatuses } = click.manifest!;
         const microversionId = world.onshape.microversion;
         world.onshape.calls.length = 0;
+        const resume = yield* Deferred.make<void>();
+        world.onshape.faces = { [extrude.featureId]: ["flat"] };
+        world.onshape.before = (path) =>
+          path.endsWith("/featurescript") ? Deferred.await(resume) : Effect.void;
         yield* refresh(world, click, {}, [], {
           batchId: CadBatchId.make("sent"),
           mainAt: click.manifest!.syncedAt,
@@ -2072,7 +2083,17 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
             },
           ],
         });
-        expect(world.onshape.calls.map(({ path }) => path.split("/").at(-1))).toEqual([]);
+        // A slow ownership query must not hold the copy or download geometry.
+        expect(world.models.stored.makers).toBeUndefined();
+        yield* Deferred.succeed(resume, undefined);
+        yield* world.mirror.status({ threadId }).pipe(
+          Stream.filter(({ copy }) => copy?.faceMakersKnown === true),
+          Stream.runHead,
+        );
+        expect(world.models.stored.makers).toEqual(new Map([["flat", [extrude.featureId]]]));
+        expect(world.onshape.calls.map(({ path }) => path.split("/").at(-1))).toEqual([
+          "featurescript",
+        ]);
         const next = yield* world.draft;
         expect(next.manifest?.source.microversionId).toBe(microversionId);
         expect(next.manifest?.libraryVersion).toBe(3200);
@@ -2087,6 +2108,45 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(fresh.workingFeatures[3]).toEqual(later);
         expect(fresh.baseFeatures[1]?.name).toBe("Outside");
         expect(fresh.manifest?.source.microversionId).toBe(world.onshape.microversion);
+      }),
+    );
+
+    it.effect("keeps the text of an unchanged sketch but reads it again after a Send", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror, fs } = world;
+        onshape.tabVersion = version(10);
+        onshape.edit([wordless("Pin")]);
+        yield* world.import();
+        const text = () =>
+          mirror.sketchText({ threadId }).pipe(Effect.flatMap((path) => fs.readFileString(path!)));
+        const first = yield* text();
+        onshape.edit([wordless("Pin")]);
+        yield* world.sync();
+        expect(yield* text()).toBe(first);
+        expect(onshape.calls.filter(isTextRead)).toHaveLength(1);
+        const next = wordless("Pin", "JFC");
+        yield* world.update((yield* world.draft).revision, update(next));
+        const click = yield* world.draft;
+        onshape.edit([next]);
+        yield* refresh(world, click, {}, [], {
+          batchId: CadBatchId.make("sent"),
+          mainAt: click.manifest!.syncedAt,
+          microversionId: onshape.microversion,
+          modelId: "checked",
+          variableStudios: [],
+          tabs: [
+            {
+              elementId: click.manifest!.source.elementId,
+              features: [next],
+              featureStatuses: click.manifest!.featureStatuses,
+              serializationVersion: "1.2.27",
+              libraryVersion: 3200,
+            },
+          ],
+        });
+        expect(yield* text()).toContain(onshape.microversion);
+        expect(onshape.calls.filter(isTextRead)).toHaveLength(2);
       }),
     );
 
@@ -3413,6 +3473,23 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const unsureIn = (world: Effect.Success<typeof makeWorld>) =>
         Effect.map(world.draft, ({ manifest }) => manifest?.unseenReferences);
       const pick = ["parameters", "entities", "queries", "0"];
+
+      it.effect("discard clears the warning when only another tab has changed", () =>
+        Effect.gen(function* () {
+          const world = yield* draftWithoutIds;
+          world.onshape.tabVersion = version(10);
+          world.onshape.edit(picked("theirs now"));
+          yield* world.sync();
+          world.onshape.losesIds = false;
+          yield* world.sync();
+          expect(yield* unsureIn(world)).toBeDefined();
+          world.onshape.edit(picked("theirs now"));
+          world.onshape.calls.length = 0;
+          yield* world.sync((yield* world.draft).revision);
+          expect(yield* unsureIn(world)).toBeUndefined();
+          expect(world.onshape.calls.some(({ path }) => path.endsWith("/features"))).toBe(false);
+        }),
+      );
 
       it.effect("which is said after any number of syncs and a restart, until it starts over", () =>
         Effect.gen(function* () {

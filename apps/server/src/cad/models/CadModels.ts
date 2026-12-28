@@ -48,7 +48,7 @@ import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerConfig from "../../config.ts";
 import { forkParked } from "../../serverActivation.ts";
 import { RobotAnswer, type RobotRequest } from "../assembly/writeRobotFile.ts";
-import { withPartLooks } from "./partLooks.ts";
+import { withPartDetails, withPartLooks } from "./partLooks.ts";
 import { cadModelPath } from "./modelPath.ts";
 import type { ModelDetails } from "./writeModelFile.ts";
 
@@ -94,6 +94,13 @@ export class CadModels extends Context.Service<
         readonly from:
           | { readonly batchId: CadBatchId; readonly modelId: string }
           | { readonly before: CadModelBase };
+      },
+    ) => Effect.Effect<boolean>;
+    /** Add ownership to the synced mesh only while it still represents this tab and version. */
+    readonly noteFaceMakers: (
+      input: CadThreadInput & {
+        readonly base: CadModelBase;
+        readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
       },
     ) => Effect.Effect<boolean>;
     readonly read: (input: CadReadModelInput) => Effect.Effect<CadModelFile, CadLocalError>;
@@ -809,6 +816,44 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
+  const publishDetails = Effect.fnUntraced(function* (folder: string, file: Uint8Array) {
+    const output = path.join(folder, "model.cadm");
+    yield* fs.writeFile(output, file);
+    yield* fs.open(output, { flag: "r+" }).pipe(
+      Effect.flatMap((written) => written.sync),
+      Effect.scoped,
+    );
+    const next = NodeCrypto.createHash("sha256").update(file).digest("hex");
+    yield* publish(output, modelPath(next));
+    return next;
+  });
+
+  const noteFaceMakers: CadModels["Service"]["noteFaceMakers"] = Effect.fn(
+    "CadModels.noteFaceMakers",
+  )(
+    function* ({ threadId, base, faceFeatureIds }) {
+      const record = yield* readThreadModels(yield* threadPath(threadId));
+      if (!record.synced || !isOfBase(record, base)) return false;
+      const original = yield* fs.readFile(modelPath(record.synced.modelId));
+      const file = withPartDetails(original, (part) => ({
+        ...part,
+        faceFeatureIds: part.faceIds.map((id) => faceFeatureIds.get(id) ?? []),
+      }));
+      const modelId = yield* publishDetails(yield* makeBuildFolder, file);
+      if (modelId === record.synced.modelId) return true;
+      const syncedStoredAt = DateTime.formatIso(yield* DateTime.now);
+      yield* update(threadId, (models) => ({
+        ...models,
+        synced: { modelId, microversionId: base.microversionId },
+        syncedStoredAt,
+      }));
+      return true;
+    },
+    files.withPermit,
+    Effect.scoped,
+    Effect.orElseSucceed(() => false),
+  );
+
   const lookBatch: CadModels["Service"]["lookBatch"] = Effect.fn("CadModels.lookBatch")(
     function* ({ threadId, batchId, looks }) {
       const recordPath = yield* threadPath(threadId);
@@ -819,14 +864,7 @@ const make = Effect.gen(function* () {
         const file = withPartLooks(yield* fs.readFile(modelPath(batch.modelId)), ({ partId }) =>
           looks.get(partId),
         );
-        const output = path.join(folder, "model.cadm");
-        yield* fs.writeFile(output, file);
-        yield* fs.open(output, { flag: "r+" }).pipe(
-          Effect.flatMap((written) => written.sync),
-          Effect.scoped,
-        );
-        const next = NodeCrypto.createHash("sha256").update(file).digest("hex");
-        yield* publish(output, modelPath(next));
+        const next = yield* publishDetails(folder, file);
         yield* update(threadId, (models) =>
           models.batch?.batchId === batchId
             ? { ...models, batch: { ...models.batch, modelId: next } }
@@ -1238,6 +1276,7 @@ const make = Effect.gen(function* () {
       save,
       keepPreview,
       adoptSynced,
+      noteFaceMakers,
       lookBatch,
       saveLocal,
       dropLocal,

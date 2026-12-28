@@ -722,6 +722,33 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("adds face makers to the adopted file only at its current base", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const threadId = thread("makers");
+      const source = batch("makers");
+      const branch = yield* saveRecorded("makers", { source });
+      const from = { batchId: source.batchId, modelId: branch.modelId };
+      expect(yield* models.adoptSynced({ threadId, base, from })).toBe(true);
+      const faceFeatureIds = new Map(
+        readRecorded(yield* recordedGlb).bodies.flatMap((body) =>
+          body.faces.map(({ id }) => [id, [OnshapeFeatureId.make("maker")]] as const),
+        ),
+      );
+      const later = { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) };
+      expect(yield* models.noteFaceMakers({ threadId, base: later, faceFeatureIds })).toBe(false);
+      expect((yield* read("makers")).modelId).toBe(branch.modelId);
+      expect(yield* models.noteFaceMakers({ threadId, base, faceFeatureIds })).toBe(true);
+      const synced = yield* read("makers");
+      expect(synced.modelId).not.toBe(branch.modelId);
+      expect((yield* read("makers", source)).modelId).toBe(branch.modelId);
+      const { bytes } = yield* download(synced.relativeUrl);
+      for (const { part } of drawn(bytes)) {
+        expect(part.faceFeatureIds).toEqual(part.faceIds.map((id) => faceFeatureIds.get(id)));
+      }
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("takes files without parts for no model, not for damaged ones", () =>
     Effect.gen(function* () {
       const models = yield* CadModels.CadModels;

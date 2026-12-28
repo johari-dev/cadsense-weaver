@@ -200,6 +200,7 @@ const connect = Effect.fn("connect")(function* (
               save: () => Effect.die("unused"),
               keepPreview: () => Effect.die("unused"),
               adoptSynced: () => Effect.die("unused"),
+              noteFaceMakers: () => Effect.die("unused"),
               lookBatch: () => Effect.die("unused"),
               dropBatch: () => Effect.void,
               dropSynced: () => Effect.void,

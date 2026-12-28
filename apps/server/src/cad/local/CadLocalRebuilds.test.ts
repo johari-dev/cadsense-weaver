@@ -203,6 +203,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           save: () => Effect.die("A local rebuild is never saved as Onshape's."),
           keepPreview: () => Effect.die("unused"),
           adoptSynced: () => Effect.die("unused"),
+          noteFaceMakers: () => Effect.die("unused"),
           lookBatch: () => Effect.die("unused"),
           dropBatch: () => Effect.void,
           dropSynced: () => Effect.void,
