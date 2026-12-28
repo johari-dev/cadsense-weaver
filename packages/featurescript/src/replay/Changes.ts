@@ -138,6 +138,30 @@ const makePrints = (oc: Oc): Print => {
   };
 };
 
+// A cut may keep the body's id and replace only some of its faces.
+// Check all immutable members in order, without keeping their shapes alive.
+function bodyPrint(describe: (own: readonly Entity[], print: Print) => string) {
+  const saved = new WeakMap<
+    Entity,
+    { order: WeakMap<Entity, number>; size: number; text: string }
+  >();
+  return (own: readonly Entity[], print: Print) => {
+    const known = saved.get(own[0]!);
+    if (known?.size === own.length && own.every((e, i) => known.order.get(e) === i))
+      return known.text;
+    const text = describe(own, print);
+    const order = new WeakMap<Entity, number>();
+    own.forEach((e, i) => order.set(e, i));
+    saved.set(own[0]!, { order, size: own.length, text });
+    return text;
+  };
+}
+
+const wholeBody = bodyPrint((own, print) => lines(own.map(print)));
+const booleanInput = bodyPrint((own, print) =>
+  JSON.stringify(own.map((e) => [e.createdBy, e.alsoCreatedBy, print(e)])),
+);
+
 /** Whether it's a solid or a surface, and no sketch or plane. */
 export const isPart = ({ type, bodyType, construction, sketch }: Entity) =>
   type === "BODY" &&
@@ -452,8 +476,7 @@ function booleansOf(model: Model, id: string, print: Print, nameOf: (text: strin
   return [...model.operations.values()].flatMap((op) => {
     if (op.id[0] !== id || !op.booleanInputs) return [];
     const groups = Map.groupBy(op.before.entities.values(), (entity) => entity.body);
-    const body = (key: string) =>
-      nameOf(JSON.stringify(groups.get(key)!.map((e) => [e.createdBy, e.alsoCreatedBy, print(e)])));
+    const body = (key: string) => nameOf(booleanInput(groups.get(key)!, print));
     return [
       {
         id: op.id,
@@ -694,6 +717,18 @@ function read(
   const leftOut = new Set(rebuild.leftOut);
   const finishedPart = finishedParts(rebuild, byId, nameOf);
   const cuts = new Map<string, Read>();
+  // Native edges can have several wrappers. Identify each once, but let
+  // each model decide which entity (if any) currently represents it.
+  const native = new ShapeSet<Shape>(rebuild.oc!);
+  const known = new Map<Shape, Shape>();
+  const edgeKey = (shape: Shape) => {
+    const key = known.get(shape);
+    if (key) return key;
+    const same = native.get(shape);
+    if (!same) native.set(shape, shape);
+    known.set(shape, same ?? shape);
+    return same ?? shape;
+  };
   const before: { one: Read; parts: ReadonlySet<string>; isSketch: boolean }[] = [];
   /** By name, the last feature that was left out and may have set it. */
   const unset = new Map<string, Read>();
@@ -752,32 +787,44 @@ function read(
       for (const earlier of [...(continued.get(body) ?? []), ...(lineage.get(body) ?? [])])
         cameFrom(earlier);
     };
-    const of = Map.groupBy(entities.values(), ({ body }) => body);
-    let edges: ShapeSet<Entity> | undefined;
+    let groups: Map<string, Entity[]> | undefined;
+    const whole = (id: string) => {
+      groups ??= Map.groupBy(entities.values(), ({ body }) => body);
+      return nameOf(wholeBody(groups.get(id)!, print));
+    };
+    let edges: Map<Shape, Entity> | undefined;
     const outline = (face: Entity) => {
       if (!edges) {
-        edges = new ShapeSet<Entity>(rebuild.oc!);
-        for (const one of entities.values()) if (one.type === "EDGE") edges.set(one.shape, one);
+        edges = new Map();
+        for (const one of entities.values())
+          if (one.type === "EDGE") edges.set(edgeKey(one.shape), one);
       }
-      return subShapes(rebuild.oc!, face.shape, "EDGE").flatMap((edge) => edges!.get(edge) ?? []);
+      return subShapes(rebuild.oc!, face.shape, "EDGE").flatMap((edge) => {
+        const key = native.get(edge);
+        return key ? (edges!.get(key) ?? []) : [];
+      });
     };
     /** Just what one input finds: a face with its outline, a body with all of it, a connector's axes. */
     const exactly = (entity: Entity) => {
       const body = entities.get(entity.body);
       const more =
-        entity.type === "BODY" ? of.get(entity.id)! : entity.type === "FACE" ? outline(entity) : [];
-      return [print(entity), body?.frame ? print(body) : "", lines(more.map(print))];
+        entity.type === "BODY"
+          ? whole(entity.id)
+          : entity.type === "FACE"
+            ? lines(outline(entity).map(print))
+            : "";
+      return [print(entity), body?.frame ? print(body) : "", more];
     };
     /** That, and the whole of each part it's on. */
     const seenFrom = (found: readonly Entity[]) => {
-      const whole = new Set(
+      const partsSeen = new Set(
         found.flatMap((entity) => {
           const body = entities.get(entity.body);
           return body && isPart(body) ? [body.id] : [];
         }),
       );
       if (isOut)
-        for (const id of whole) {
+        for (const id of partsSeen) {
           cameFrom(id);
           const { createdBy, alsoCreatedBy = [] } = entities.get(id)!;
           // One that says nothing can look at all of them, and isn't on any.
@@ -785,7 +832,7 @@ function read(
             for (const [maker] of [createdBy, ...alsoCreatedBy])
               if (maker !== undefined) on.add(maker);
         }
-      return [found.map(exactly), [...whole].map((body) => lines(of.get(body)!.map(print)))];
+      return [found.map(exactly), [...partsSeen].map(whole)];
     };
     const madeBy = (makers: ReadonlySet<string>) =>
       [...entities.values()].filter(({ createdBy, alsoCreatedBy = [] }) =>
@@ -958,11 +1005,12 @@ const did = (before: Model, after: Model, print: Print) => {
     );
   const [old, now] = [before.geometry.entities, after.geometry.entities];
   const said = (one: Entity) => `${one.createdBy.join(".")} ${print(one)}`;
-  return lines([
-    ...set,
-    ...[...now.values()].flatMap((one) => (old.get(one.id) === one ? [] : [`+${said(one)}`])),
-    ...[...old.values()].flatMap((one) => (now.has(one.id) ? [] : [`-${said(one)}`])),
-  ]);
+  const changes = [...set];
+  if (old !== now) {
+    for (const one of now.values()) if (old.get(one.id) !== one) changes.push(`+${said(one)}`);
+    for (const one of old.values()) if (!now.has(one.id)) changes.push(`-${said(one)}`);
+  }
+  return lines(changes);
 };
 
 interface Body {

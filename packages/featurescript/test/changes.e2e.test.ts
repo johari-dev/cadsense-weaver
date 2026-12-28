@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { ShapeSet } from "../src/geometry/occt.ts";
 import { changesBetween, changesSince, prepareComparison } from "../src/replay/Changes.ts";
 import type { FeatureJson, ParameterJson } from "../src/replay/FeatureList.ts";
 import type { Rebuild } from "../src/replay/PartStudio.ts";
@@ -96,6 +97,79 @@ const compared = (then: readonly FeatureJson[], now: readonly FeatureJson[]) => 
 const nothing = { features: [], gone: [], made: [] };
 
 describe("what a change made different", () => {
+  it("indexes an untouched edge once across several picked faces", () => {
+    const cap = written("face", 'qCapEntity(makeId("Rod_1"), CapType.END, EntityType.FACE)');
+    const list = {
+      features: [...sizes("10 mm"), ...rods, custom("X", cap), custom("Y", cap), custom("Z", cap)],
+    };
+    const rebuild = runtime.partStudio().rebuild(list, { leaveOut: true });
+    const edge = [...rebuild.geometry!.entities.values()].find(
+      (one) => one.type === "EDGE" && one.createdBy[0] === "Rod_2",
+    )!;
+    const index = vi.spyOn(ShapeSet.prototype, "set");
+    try {
+      const { was } = prepareComparison({ list, rebuild });
+      expect(was.features.at(-1)?.on).toEqual(new Set(["Rod_1"]));
+      expect(index.mock.calls.filter(([shape]) => shape === edge.shape)).toHaveLength(1);
+    } finally {
+      index.mockRestore();
+    }
+  });
+
+  it("reads the same pick once but resolves it against each edit", () => {
+    const studio = runtime.partStudio();
+    const run = (features: readonly FeatureJson[]) => studio.rebuild({ features });
+    const pick = bodyOf("Rod_2");
+    const load = vi.spyOn(runtime, "load");
+    try {
+      const before = run([...sizes("10 mm"), ...rods]);
+      const first = before.find(before.features.length, pick);
+      expect(first).toHaveLength(1);
+      const after = run([...sizes("10 mm"), ...rods.slice(2)]);
+      const next = after.find(after.features.length, pick);
+      expect(next).toHaveLength(1);
+      expect(next).not.toEqual(first);
+      expect(before.find(before.features.length, pick)).toEqual(first);
+      expect(load.mock.calls.filter(([path]) => path.startsWith("studio/pick"))).toHaveLength(1);
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  // Each pick can repeat the same large body twice. An edit can reuse the
+  // last run, but the comparison must still be against the original.
+  it("keeps one description of a picked body across omissions and later edits", () => {
+    const studio = runtime.partStudio();
+    const run = (a: string, b: string, pick = "Rod_1") => {
+      const list = {
+        features: [
+          ...sizes(a, b),
+          ...rods,
+          custom("X", written("part", bodyOf("Rod_1"))),
+          custom("Y", written("part", bodyOf(pick))),
+        ],
+      };
+      return { list, rebuild: studio.rebuild(list, { leaveOut: true }) };
+    };
+    const original = run("10 mm", "20 mm");
+    const prepared = prepareComparison(original);
+    const saved = structuredClone(prepared);
+    for (const [a, b, pick] of [
+      ["12 mm", "20 mm", "Rod_1"],
+      ["12 mm", "24 mm", "Rod_1"],
+      ["10 mm", "24 mm", "Rod_2"],
+    ] as const) {
+      const after = run(a, b, pick);
+      const changes = changesSince(prepared, after)!;
+      expect(changes).toEqual(changesSince(saved, after));
+      expect(changes.features.has("X")).toBe(a !== "10 mm");
+      expect(changes.features.has("Y")).toBe(true);
+    }
+    expect(prepared).toEqual(saved);
+    const descriptions = [...prepared.names.keys()].join("\n");
+    expect(descriptions.match(/FACE Cylinder/g)).toHaveLength(1);
+  });
+
   // A new solid can have the same transient IDs as before. Measure its
   // faces afresh, but don't ask the kernel again about the unchanged rod.
   it("measures only new faces when comparing a warm edit", () => {

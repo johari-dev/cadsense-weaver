@@ -474,9 +474,15 @@ export class FeatureScriptRuntime {
   /** A Part Studio to rebuild again and again as its feature list changes (see `PartStudio`). */
   partStudio(): PartStudio {
     const start = this.newContext(true);
+    // A saved pick takes only the empty root id. Keep its query value
+    // for the next rebuild, but always resolve it in the requested model.
+    let previous = new Map<string, FsValue>();
+    let picks = new Map<string, FsValue>();
     return new PartStudio({
       start,
       load: (list, references) => {
+        previous = picks;
+        picks = new Map();
         // The last rebuild's own, and nothing a caller loaded.
         this.loader.unload((path) => path.startsWith("studio/"));
         const { source, features } = this.readFeatureList(list, references);
@@ -488,16 +494,18 @@ export class FeatureScriptRuntime {
         return this.runStep(context, step, index);
       },
       find: (context, query) => {
-        const module = this.load(
-          `studio/pick${this.nextPick++}.fs`,
-          `${SCOPE}export const pick = function(id is Id) { return ${pickText(query)}; };\n`,
-        );
-        const pick = this.interpreter.topLevelValue(module, "pick");
-        const root = this.callStd("context.fs", "newId");
-        const found = this.callStd("query.fs", "evaluateQuery", [
-          context,
-          this.interpreter.callFunction(pick, [root]),
-        ]);
+        let input = picks.get(query) ?? previous.get(query);
+        if (input === undefined) {
+          const module = this.load(
+            `studio/pick${this.nextPick++}.fs`,
+            `${SCOPE}export const pick = function(id is Id) { return ${pickText(query)}; };\n`,
+          );
+          const pick = this.interpreter.topLevelValue(module, "pick");
+          const root = this.callStd("context.fs", "newId");
+          input = this.interpreter.callFunction(pick, [root]);
+        }
+        picks.set(query, input);
+        const found = this.callStd("query.fs", "evaluateQuery", [context, input]);
         return (untag(found) as readonly FsValue[]).map((one) =>
           String(untag((untag(one) as FsMap).getField("transientId"))),
         );
