@@ -4,7 +4,20 @@ import { fillAndCut } from "../src/builtins/faceEdit.ts";
 import { imagesOf } from "../src/geometry/Model.ts";
 import { ShapeSet, subShapes } from "../src/geometry/occt.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
-import { amount, choice, feature, flag, line, regionsOf, written } from "./featureJson.ts";
+import {
+  amount,
+  choice,
+  circle,
+  curve,
+  feature,
+  flag,
+  from,
+  line,
+  made,
+  packed,
+  regionsOf,
+  written,
+} from "./featureJson.ts";
 
 /**
  * Who made the faces of a plate with rounded corners, once its top is pushed up.
@@ -13,13 +26,19 @@ import { amount, choice, feature, flag, line, regionsOf, written } from "./featu
  * is asked too late, so every face counts as made by the push and a pick of it finds the whole part.
  */
 const runtime = await FeatureScriptRuntime.withGeometry();
-const extrude = (id: string, operation: string, depth: string, pick = regionsOf(`${id}_sketch`)) =>
+const extrude = (
+  id: string,
+  operation: string,
+  depth: string,
+  pick = regionsOf(`${id}_sketch`),
+  reverse = false,
+) =>
   feature(id, "extrude", [
     choice("bodyType", "ExtendedToolBodyType", "SOLID"),
     choice("operationType", "NewBodyOperationType", operation),
     pick,
     choice("endBound", "BoundingType", "BLIND"),
-    flag("oppositeDirection", false),
+    flag("oppositeDirection", reverse),
     amount("depth", depth),
     flag("defaultScope", true),
   ]);
@@ -105,4 +124,45 @@ it("knows what became of both parts, as moved faces and face patterns ask", () =
       expect(became.flat().every((face) => there.has(face))).toBe(true);
     }
   }
+});
+
+it("finds each joined bore when a pair of plates grows both ways from one sketch", () => {
+  const plates = [-20, 20].map((x, i) => {
+    const points = corners.map(([u, v]) => [x + u / 2 - 10, v - 10] as [number, number]);
+    return [
+      ...points.map((p, j) => line(`side${i}_${j}`, p, points[(j + 1) % 4]!)),
+      circle(`bore${i}`, [x, 0], 4),
+    ];
+  });
+  const sketch = feature(
+    "Pair",
+    "newSketch",
+    [written("sketchPlane", 'qCreatedBy(makeId("Top"), EntityType.FACE)')],
+    {
+      btType: "BTMSketch-151",
+      entities: plates.flat(),
+      constraints: [],
+    },
+  );
+  const run = runtime.partStudio().rebuild({
+    features: [
+      sketch,
+      extrude("Up", "NEW", "6 mm", regionsOf("Pair", true)),
+      extrude("Down", "ADD", "2 mm", regionsOf("Pair", true), true),
+    ],
+  });
+  expect(run.features.map(({ status }) => status)).toEqual(["OK", "OK", "OK"]);
+  const bore = (i: number) =>
+    packed(
+      made("MERGE", "FACE", "Down/boolean/opBoolean", {
+        derivedFrom: ["Up", "Down"].map((id) =>
+          made("SWEPT_FACE", "FACE", `${id}/opExtrude`, from(curve("Pair", `bore${i}`))),
+        ),
+      }),
+    );
+  const left = run.find(3, bore(0));
+  const right = run.find(3, bore(1));
+  expect(left).toHaveLength(1);
+  expect(right).toHaveLength(1);
+  expect(left).not.toEqual(right);
 });
