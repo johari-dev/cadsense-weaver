@@ -1,4 +1,4 @@
-import type { CadNamedFace, OnshapeFeatureId } from "@t3tools/contracts";
+import type { CadLocalResult, CadNamedFace, OnshapeFeatureId } from "@t3tools/contracts";
 
 import type { BuiltDraft, BuiltPartly, DraftToBuild } from "./buildDraft.ts";
 import type { Differs } from "./differingPlaces.ts";
@@ -22,7 +22,7 @@ export interface BuildRequest extends Omit<DraftToBuild, "references"> {
     /** Every place where they differ is wanted, and not only that they do. */
     readonly asksWhere?: true;
     /** The complete preview of this very draft. Rebuild if the file has gone or changed. */
-    readonly preview?: { readonly path: string; readonly modelId: string };
+    readonly preview?: SavedModel;
   } | null;
   /**
    * For a part that this computer does not rebuild as Onshape has it: the features before the draft, and
@@ -33,6 +33,22 @@ export interface BuildRequest extends Omit<DraftToBuild, "references"> {
     "features" | "variables" | "mayFail" | "sketchText" | "mateQueries"
   > & {
     readonly onshapePath: string;
+  };
+}
+
+interface SavedModel {
+  readonly path: string;
+  readonly modelId: string;
+}
+
+/** Compare two saved Part Studios without running features or writing a shape. */
+export interface CompareRequest {
+  readonly id: number;
+  readonly draft: string;
+  readonly comparePreview: {
+    readonly local: SavedModel;
+    readonly onshape: SavedModel;
+    readonly made: NonNullable<CadLocalResult["partly"]>["made"];
   };
 }
 

@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import type { BuildAnswer, BuildRequest } from "./workerMessages.ts";
+import type { BuildAnswer, BuildRequest, CompareRequest } from "./workerMessages.ts";
 
 export type Built = Extract<BuildAnswer, { readonly type: "built" }>;
 
@@ -61,7 +61,7 @@ const MAX_HEAP_MEGABYTES = 2048;
 export type WorkerState = { readonly buildingId: OnshapeFeatureId | null } | null;
 
 /** Escaped, because Node ends a line at these two as well, and a name can have one. */
-const toLine = (request: BuildRequest) =>
+const toLine = (request: BuildRequest | CompareRequest) =>
   `${JSON.stringify(request).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")}\n`;
 const parseAnswer = (line: string) => JSON.parse(line) as BuildAnswer;
 const isOutOfMemory = (text: string) => /out of memory|Cannot enlarge memory/i.test(text);
@@ -126,7 +126,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
         Effect.forkScoped,
       );
       return {
-        send: (request: BuildRequest) => Queue.offer(lines, toLine(request)),
+        send: (request: BuildRequest | CompareRequest) => Queue.offer(lines, toLine(request)),
         next: Queue.take(answers),
         errors: () => errors,
         close: Scope.close(running, Exit.void),
@@ -150,7 +150,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     return Effect.andThen(ending.close, SubscriptionRef.set(state, null));
   });
 
-  const run = Effect.fnUntraced(function* (request: Omit<BuildRequest, "id">) {
+  const run = Effect.fnUntraced(function* (request: Work) {
     const id = ++lastId;
     let featureId: OnshapeFeatureId | null = null;
     /** A worker from an earlier build may have died since. That says nothing about this draft. */
@@ -206,7 +206,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
   });
 
   const execute = Effect.fn("LocalBuilder.execute")(
-    function* (request: Omit<BuildRequest, "id">) {
+    function* (request: Work) {
       if (idle !== null) yield* Fiber.interrupt(idle);
       const result = yield* run(request).pipe(
         // There is no worker at all, or no longer one. The log says why.
@@ -233,6 +233,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
   // Only a partial preview can use a pending assembly comparison. Strict checks
   // run in another studio and must be able to interrupt it, even in the same chat.
   type Request = Omit<BuildRequest, "id">;
+  type Work = Request | Omit<CompareRequest, "id">;
   let warming: { neededBy: (next: Request) => boolean; cancel: Deferred.Deferred<void> } | null =
     null;
   let foreground = 0;
@@ -273,10 +274,11 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     }
   });
 
-  const build = Effect.fn("LocalBuilder.build")(function* (request: Request) {
+  const build = Effect.fn("LocalBuilder.build")(function* (request: Work) {
     foreground++;
     return yield* Effect.gen(function* () {
-      if (warming && !warming.neededBy(request)) yield* Deferred.succeed(warming.cancel, undefined);
+      if (warming && !("comparePreview" in request) && !warming.neededBy(request))
+        yield* Deferred.succeed(warming.cancel, undefined);
       return yield* oneAtATime.withPermit(execute(request));
     }).pipe(
       Effect.ensuring(

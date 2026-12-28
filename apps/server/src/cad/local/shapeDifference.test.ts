@@ -4,8 +4,10 @@ import { FeatureScriptRuntime } from "@t3tools/featurescript";
 import * as Schema from "effect/Schema";
 
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
+import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { writeModelFile } from "../models/writeModelFile.ts";
 import { makeBuilder } from "./buildDraft.ts";
+import { comparePreview } from "./comparePreview.ts";
 import { shapeDifference } from "./shapeDifference.ts";
 
 // Failures these guard against: another size, place, turn or bend of any face passes, also on a long
@@ -992,3 +994,73 @@ const fileOf = (
   faces: Body["faces"],
   { edges = [], ...kind }: { readonly isSolid?: boolean; readonly edges?: Body["edges"] } = {},
 ) => filesOf([{ faces, edges }], kind);
+
+// Two Onshape meshes can place their edge chords differently on the same
+// untouched cylinder. A mismatch here would disable the preview on later edits.
+it("does not learn a mismatch from coarser chords but detects a moved cylinder", () => {
+  const cylinder = { height: 0.02, outer: oval(0.05, 0.05) };
+  const changed = readShapeFile(solidOf({ ...cylinder, outer: oval(0.01, 0.01) }, 96));
+  const file = (sides: number, move: number) => {
+    const from = readShapeFile(solidOf(cylinder, sides));
+    const kept = from.header.parts[0]!;
+    return joinParts([
+      {
+        from,
+        part: {
+          ...kept,
+          partId: "kept",
+          transform: kept.transform.map((v, i) => (i === 14 ? v + move : v)),
+        },
+      },
+      { from: changed, part: { ...changed.header.parts[0]!, partId: "changed" } },
+    ])!;
+  };
+  const local = file(24, 0);
+  const compare = (by: number) =>
+    comparePreview(local, file(42, by), [
+      { partId: "changed", syncedPartId: "changed", name: "changed" },
+    ]).result;
+  assert.notStrictEqual(compare(0), "differs");
+  assert.strictEqual(compare(0.002), "differs");
+});
+
+// A straight edge on a long narrow bar can be longer than the whole width
+// many times over. It must not absorb a small shift or growth as arc error.
+it("keeps length and position differences on a bar with long straight edges", () => {
+  const file = (length: number, offset: number) => {
+    const faces: Quad[][] = [],
+      edges: Quad[] = [];
+    const size = [length, 0.025, 0.025];
+    for (const axis of [0, 1, 2]) {
+      const next = (axis + 1) % 3;
+      for (const side of [0, 1]) {
+        const quad = [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+        ].map(([a, b]) => [
+          ...size.map(
+            (s, i) => s * (i === axis ? side : i === next ? a! : b!) + (i === 1 ? offset : 0),
+          ),
+          ...size.map((_, i) => (i === axis ? 2 * side - 1 : 0)),
+        ]);
+        faces.push([quad]);
+        edges.push(
+          [quad[0]!.slice(0, 3), quad[1]!.slice(0, 3)],
+          [quad[2]!.slice(0, 3), quad[3]!.slice(0, 3)],
+        );
+      }
+    }
+    const from = readShapeFile(fileOf(faces, { edges, isSolid: true }));
+    const changed = readShapeFile(solidOf({ height: 0.01, outer: oval(0.01, 0.01) }, 96));
+    return joinParts([
+      { from, part: from.header.parts[0]! },
+      { from: changed, part: { ...changed.header.parts[0]!, partId: "changed" } },
+    ])!;
+  };
+  const made = [{ partId: "changed", syncedPartId: "changed", name: "changed" }];
+  const before = file(0.5, 0);
+  assert.strictEqual(comparePreview(before, file(0.5, 0.005), made).result, "differs");
+  assert.strictEqual(comparePreview(before, file(0.505, 0), made).result, "differs");
+});
