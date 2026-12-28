@@ -1294,6 +1294,31 @@ it.layer(layerTest)("CadModels", (it) => {
       const second = yield* saveRecorded("preview", { source: batch("two"), preview: true });
       expect((yield* read("preview", batch("one"))).modelId).toBe(first.modelId);
       expect((yield* read("preview", batch("two"))).modelId).toBe(second.modelId);
+      const merged = { ...base, microversionId: OnshapeMicroversionId.make("a".repeat(24)) };
+      expect(
+        yield* models.adoptSynced({
+          threadId,
+          base: merged,
+          from: { ...take, modelId: second.modelId },
+        }),
+      ).toBe(false);
+      expect(
+        yield* models.adoptSynced({
+          threadId,
+          base: merged,
+          from: { ...take, batchId: CadBatchId.make("two") },
+        }),
+      ).toBe(false);
+      expect(yield* models.adoptSynced({ threadId, base: merged, from: take })).toBe(true);
+      yield* models.dropBatch(take);
+      expect(yield* read("preview", syncedOf(merged))).toMatchObject({
+        modelId: first.modelId,
+        microversionId: merged.microversionId,
+      });
+      expect(yield* models.adoptSynced({ threadId, base, from: { before: base } })).toBe(false);
+      expect(yield* models.adoptSynced({ threadId, base, from: { before: merged } })).toBe(true);
+      expect((yield* read("preview")).modelId).toBe(first.modelId);
+      expect((yield* read("preview", batch("two"))).modelId).toBe(second.modelId);
     }),
   );
 

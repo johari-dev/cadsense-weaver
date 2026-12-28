@@ -202,6 +202,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           read: () => Effect.fail(new CadRequestError({ reason: "no-model" })),
           save: () => Effect.die("A local rebuild is never saved as Onshape's."),
           keepPreview: () => Effect.die("unused"),
+          adoptSynced: () => Effect.die("unused"),
           lookBatch: () => Effect.die("unused"),
           dropBatch: () => Effect.void,
           dropSynced: () => Effect.void,
