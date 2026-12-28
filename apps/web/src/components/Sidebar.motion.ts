@@ -2,6 +2,8 @@ const motionTiming = { duration: 150, easing: "ease-out" };
 const rowTravel = (height: number) => Math.min(height, 40);
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
 const MAX_FADED_ROWS_PER_UPDATE = 40;
+// Animating an offscreen row defeats its content-visibility: auto.
+const VIEWPORT_ANIMATION_OVERSCAN_PX = 100;
 
 type RowPosition = {
   top: number;
@@ -47,17 +49,13 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     entering.clear();
     exiting.clear();
   };
-  /**
-   * Clones a removed row where it was and animates it away. A `fold` gives the travel of the rows
-   * above and below it: its top edge moves with the one and its bottom edge with the other, so it
-   * closes between them and never paints over either.
-   */
+  /** Clones a removed row where it was and animates it away between its neighbors. */
   const fadeOut = (
     node: HTMLElement,
     position: RowPosition,
+    startTop: number,
     travel: number,
-    shift: number,
-    fold?: { readonly above: number; readonly below: number },
+    foldedHeight?: number,
   ) => {
     if (position.height === 0) return;
     const clone = node.cloneNode(true) as HTMLElement;
@@ -77,7 +75,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     clone.inert = true;
     Object.assign(clone.style, {
       position: "absolute",
-      top: `${position.top + remainingOffset(node) + shift}px`,
+      top: `${startTop}px`,
       left: `${position.left}px`,
       width: `${position.width}px`,
       height: `${position.height}px`,
@@ -93,12 +91,12 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     const entry = entering.get(node);
     const entryProgress = entry ? progress(entry.animation) : 1;
     const animation = clone.animate(
-      fold
+      foldedHeight !== undefined
         ? [
             { opacity: entryProgress, transform: "translateY(0px) scaleY(1)" },
             {
               opacity: 0,
-              transform: `translateY(${fold.above}px) scaleY(${Math.max(0, (position.height + fold.below - fold.above) / position.height)})`,
+              transform: `translateY(${travel}px) scaleY(${foldedHeight / position.height})`,
             },
           ]
         : [
@@ -191,6 +189,15 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         if (scrollTop > max && scroller.scrollTop >= max - 1)
           shift = scroller.scrollTop - scrollTop;
       }
+      const visibleTop =
+        scroller === null
+          ? -Infinity
+          : scroller.getBoundingClientRect().top - parent.getBoundingClientRect().top;
+      const visibleBottom = scroller === null ? Infinity : visibleTop + scroller.clientHeight;
+      // Check both edges along the whole path, including folds that change the row's height.
+      const passesViewport = (top: number, offset: number, height: number, endHeight = height) =>
+        top + Math.max(height, offset + endHeight) >= visibleTop - VIEWPORT_ANIMATION_OVERSCAN_PX &&
+        top + Math.min(offset, 0) <= visibleBottom + VIEWPORT_ANIMATION_OVERSCAN_PX;
       const movedDelta = new Map<HTMLElement, number>();
       const nextOrder = [...next.keys()];
       const oldOrder = positions === null ? [] : [...positions.keys()];
@@ -232,15 +239,16 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           // collapsed shelf, closes between them; fading in place or riding with the row above
           // painted it over the rows rising from below.
           const below = followingDelta(oldOrder, index);
-          fadeOut(
-            node,
-            position,
-            delta === undefined ? rowTravel(position.height) : -delta,
-            shift,
+          const travel = delta === undefined ? rowTravel(position.height) : -delta;
+          const startTop = position.top + remainingOffset(node) + shift;
+          // The top travels with the row above and the bottom with the row below.
+          const foldedHeight =
             delta !== undefined && below !== undefined
-              ? { above: -delta, below: -below }
-              : undefined,
-          );
+              ? Math.max(0, position.height + delta - below)
+              : undefined;
+          if (passesViewport(startTop, travel, position.height, foldedHeight)) {
+            fadeOut(node, position, startTop, travel, foldedHeight);
+          }
         }
       }
       for (const [node, entry] of entering) {
@@ -260,6 +268,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
             if (position.height > 0) {
               const delta = ridingDelta(nextOrder, index, (n) => positions!.has(n));
               const travel = delta === undefined ? -rowTravel(position.height) : delta;
+              if (!passesViewport(position.top, travel, position.height)) continue;
               const animation = node.animate(
                 [
                   { opacity: 0, transform: `translateY(${travel}px)` },
@@ -279,7 +288,15 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
             continue;
           }
           const delta = movedDelta.get(node);
-          if (delta !== undefined) move(node, delta);
+          if (delta === undefined) continue;
+          if (passesViewport(position.top, delta, position.height)) {
+            move(node, delta);
+          } else {
+            cancel(node);
+            // Without a new move to override it, the old entry transform would still apply.
+            entering.get(node)?.animation.cancel();
+            entering.delete(node);
+          }
         }
       }
       positions = next;
