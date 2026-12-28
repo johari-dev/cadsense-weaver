@@ -1,5 +1,5 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- model files are addressed by their bytes
-import { createHash } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -154,7 +154,7 @@ it.live("checks saved replacements and untouched parts at their own positions", 
         const data = joinParts(parts.map((part) => ({ from, part })))!;
         const path = modelPath + suffix;
         yield* fs.writeFile(path, data);
-        return { path, modelId: createHash("sha256").update(data).digest("hex") };
+        return { path, modelId: NodeCrypto.createHash("sha256").update(data).digest("hex") };
       });
       const kept = { ...two, partId: "kept" };
       const local = yield* save(".local", [one, kept]);

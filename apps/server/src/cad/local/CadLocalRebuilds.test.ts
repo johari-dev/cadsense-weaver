@@ -1,5 +1,5 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- model files are addressed by their bytes
-import { createHash } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -1973,7 +1973,7 @@ it.live("compares each saved preview part by id and remembers only the checked e
       const folder = path.join(world.stateDir, "userdata", "cad-models");
       yield* fs.makeDirectory(folder, { recursive: true });
       const save = Effect.fnUntraced(function* (bytes: Uint8Array) {
-        const hash = createHash("sha256").update(bytes).digest("hex");
+        const hash = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
         yield* fs.writeFile(path.join(folder, hash + ".cadm"), bytes);
         return hash;
       });

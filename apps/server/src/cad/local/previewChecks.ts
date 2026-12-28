@@ -1,5 +1,5 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- content keys, as for the original model
-import { createHash } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 
 import type { CadDraft, CadLocalResult } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -19,7 +19,8 @@ const records = Schema.fromJsonString(
     differs: Schema.Array(Schema.String),
   }),
 );
-const digest = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
+const digest = (input: unknown) =>
+  NodeCrypto.createHash("sha256").update(JSON.stringify(input)).digest("hex");
 
 /** Agreement concerns only this exact input and output. A disagreement bars any
  * of the unseen custom features from being assumed independent of the edited sizes. */
@@ -98,10 +99,9 @@ export const previewChecks = Effect.fnUntraced(function* (filePath: string) {
     yield* writing
       .withPermit(
         Effect.suspend(() =>
-          writeFileStringAtomically({
-            filePath,
-            contents: Schema.encodeSync(records)({ same: [...same], differs: [...differs] }),
-          }),
+          Schema.encodeEffect(records)({ same: [...same], differs: [...differs] }).pipe(
+            Effect.flatMap((contents) => writeFileStringAtomically({ filePath, contents })),
+          ),
         ),
       )
       .pipe(

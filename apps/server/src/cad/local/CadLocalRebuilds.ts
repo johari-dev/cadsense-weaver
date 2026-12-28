@@ -1094,7 +1094,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       return answer.comparison.result;
     },
     Effect.timeoutOrElse({ duration: COMPARE_TIMEOUT, orElse: () => Effect.succeed(null) }),
-    Effect.catch(() => Effect.succeed(null)),
+    Effect.orElseSucceed(() => null),
   );
 
   const compareSent: CadLocalRebuilds["Service"]["compareSent"] = Effect.fn(
