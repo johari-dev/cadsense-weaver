@@ -74,6 +74,7 @@ export class CadPartAndRobot extends Context.Service<
       input: CadThreadInput & {
         readonly source: CadPartStudioRef;
         readonly isPartNext?: boolean;
+        readonly checked?: CadAssemblies.CheckedMerge["checked"];
       },
     ) => Effect.Effect<void>;
     /** Returns once what `followMerge` or a sync has set off is through, also if it failed. */
@@ -497,7 +498,7 @@ const make = Effect.gen(function* () {
   const following = new Map<ThreadId, Fiber.Fiber<void>>();
   const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
     "CadPartAndRobot.followMerge",
-  )(function* ({ threadId, source, isPartNext = false }) {
+  )(function* ({ threadId, source, isPartNext = false, checked }) {
     const mergedBy = DateTime.formatIso(yield* DateTime.now);
     const follow = Effect.gen(function* () {
       for (let round = 0; round < MAX_ROUNDS; round += 1) {
@@ -507,7 +508,11 @@ const make = Effect.gen(function* () {
           robot.ref.microversionId === source.microversionId || robot.askedAt > mergedBy;
         if (hasIt) break;
         // Somebody else can have read it since, from before the merge or after it.
-        yield* assemblies.sync({ threadId, seen: robot.revision });
+        yield* assemblies.sync({
+          threadId,
+          seen: robot.revision,
+          ...(checked && { merged: { source, checked } }),
+        });
       }
       if (!isPartNext) yield* compareBoth({ threadId });
     });

@@ -277,10 +277,12 @@ export const previewPositions = Effect.fn("previewPositions")(function* (
   preview: OnshapeMicroversionId,
 ) {
   const { documentId, elementId, microversionId } = assembly.ref;
-  const definition = yield* get(
-    input,
-    `/assemblies/d/${documentId}/m/${preview}/e/${elementId}`,
-  ).pipe(Effect.flatMap(decodeDefinition), Effect.catchTags({ SchemaError: notUnderstood }));
+  const path = `/assemblies/d/${documentId}/m/${preview}/e/${elementId}`;
+  const definition = yield* get(input, path, { includeMateFeatures: "true" }).pipe(
+    Effect.catchTags({ OnshapeTooLargeError: () => get(input, path) }),
+    Effect.flatMap(decodeDefinition),
+    Effect.catchTags({ SchemaError: notUnderstood }),
+  );
   const root = definition.rootAssembly;
   if (
     root.documentId !== documentId ||
@@ -288,7 +290,7 @@ export const previewPositions = Effect.fn("previewPositions")(function* (
     root.documentMicroversion !== preview
   )
     return null;
-  const next = piecesOf(definition, false);
+  const next = piecesOf(definition, true);
   const visible = (piece: CadAssemblyPiece) => piece.kind === "part" && piece.state === "shown";
   const before = assembly.pieces.filter(visible);
   const after = next.pieces.filter(visible);
@@ -316,7 +318,7 @@ export const previewPositions = Effect.fn("previewPositions")(function* (
     if (other.transform.some((n, i) => Math.abs(n - piece.transform![i]!) > TOLERANCE))
       moved.push({ id, place: other.transform });
   }
-  return moved;
+  return { moved, next };
 });
 
 /** The pieces in an answer about an assembly that somebody has already. */

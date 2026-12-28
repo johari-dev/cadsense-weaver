@@ -79,6 +79,20 @@ const REPEATS = { times: 2, schedule: Schedule.spaced("2 seconds") };
 /** Far longer than the store takes to write a thread's record. */
 const MOMENT = { times: 20, schedule: Schedule.spaced("50 millis") };
 
+/** Only available for a merge of the checked branch onto its original base. */
+export interface CheckedMerge {
+  readonly source: CadPartStudioRef;
+  readonly checked: {
+    readonly base: CadPartStudioRef;
+    readonly microversionId: OnshapeMicroversionId;
+    readonly modelId?: string;
+    readonly draftRevision: number;
+    readonly variableStudios: readonly CadVariableStudio[];
+    readonly affected: readonly OnshapeElementId[];
+    readonly onlyVariables: boolean;
+  };
+}
+
 /**
  * The assembly each thread has open, for looking at. It never changes Onshape, and leaves the thread's open
  * part alone. Reads Onshape only when asked to open or sync, then goes on until every shape is here.
@@ -101,7 +115,7 @@ export class CadAssemblies extends Context.Service<
      * A load for this same state and account continues unless something has already failed.
      */
     readonly sync: (
-      input: CadThreadInput & { readonly seen?: number },
+      input: CadThreadInput & { readonly seen?: number; readonly merged?: CheckedMerge },
     ) => Effect.Effect<void, CadError>;
     /**
      * Closes the assembly that has this revision or opening id, as if it had never been opened, if it has nothing to show
@@ -311,6 +325,7 @@ interface Opened {
     readonly assembly: CadAssembly;
     readonly tab: CadPartStudioRef;
     readonly drawing: CadDraftDrawing;
+    readonly solved?: NonNullable<Effect.Success<ReturnType<typeof previewPositions>>>["next"];
     readonly robot: Saved["robot"];
   };
   /** Remember even a cancelled list, so an older reopen of the same tab cannot bring it back. */
@@ -727,9 +742,9 @@ const make = Effect.gen(function* () {
       if (draft?.assembly === assembly && draft.drawing.exact && draft.drawing.preview === preview)
         return yield* saveDraft({
           ...input,
-          solved: { assembly, moved: draft.drawing.moved ?? [] },
+          solved: { assembly, moved: draft.drawing.moved ?? [], next: draft.solved },
         });
-      const moved = yield* OnshapeBridge.signedInAccount(bridge).pipe(
+      const solved = yield* OnshapeBridge.signedInAccount(bridge).pipe(
         Effect.flatMap((accountId) =>
           previewPositions({ bridge, accountId, tab: assembly.ref }, assembly, preview),
         ),
@@ -737,8 +752,8 @@ const make = Effect.gen(function* () {
         Effect.timeout("12 seconds"),
         Effect.orElseSucceed(() => null),
       );
-      if (!moved) return null;
-      return yield* saveDraft({ ...input, solved: { assembly, moved } });
+      if (!solved) return null;
+      return yield* saveDraft({ ...input, solved: { assembly, ...solved } });
     },
   );
 
@@ -755,7 +770,11 @@ const make = Effect.gen(function* () {
       preview,
       solved,
     }: Draft & {
-      solved?: { assembly: CadAssembly; moved: NonNullable<CadDraftDrawing["moved"]> };
+      solved?: {
+        assembly: CadAssembly;
+        moved: NonNullable<CadDraftDrawing["moved"]>;
+        next: NonNullable<Opened["draft"]>["solved"];
+      };
     }) {
       const opened = yield* find(threadId);
       const { saved, extra } = opened;
@@ -829,6 +848,7 @@ const make = Effect.gen(function* () {
             assembly: saved.assembly,
             tab,
             robot: saved.robot,
+            ...(solved?.next && { solved: solved.next }),
             drawing: {
               draftRevision,
               baseModelId,
@@ -1075,15 +1095,96 @@ const make = Effect.gen(function* () {
     return opened.thumbnail === thumbnail && opened.saved?.robot === null ? picture : null;
   });
 
+  /** A merged document has a new id. Only its own live references follow it. */
+  const afterMerge = Effect.fn("CadAssemblies.afterMerge")(
+    function* (threadId: ThreadId, { source, checked }: CheckedMerge) {
+      const { saved, draft } = yield* find(threadId);
+      const { base, modelId, onlyVariables, affected, variableStudios } = checked;
+      const { documentId, workspaceId, elementId, microversionId } = source;
+      if (
+        !saved ||
+        !sameJson({ ...base, microversionId }, source) ||
+        saved.assembly.ref.documentId !== documentId ||
+        saved.assembly.ref.workspaceId !== workspaceId ||
+        saved.assembly.ref.microversionId !== base.microversionId
+      )
+        return null;
+
+      // Index the proven meshes by the immutable merge version. A later Sync at
+      // any other version still goes through the ordinary dependency checks.
+      for (const [index, from] of saved.assembly.sources.entries()) {
+        if (
+          from.documentId !== documentId ||
+          from.versionId !== null ||
+          from.microversionId !== base.microversionId
+        )
+          continue;
+        const shape =
+          from.elementId === elementId
+            ? from.configuration === "default" && modelId
+            : onlyVariables &&
+              !affected.includes(from.elementId) &&
+              saved.shapes[index]?.state === "ready" &&
+              saved.shapes[index]?.modelId;
+        if (!shape || !(yield* models.keepShape({ threadId, modelId: shape }))) continue;
+        const path = yield* fileOf("shapes", keyOf({ ...from, microversionId }));
+        yield* write(path, yield* encodeKnown({ modelId: shape })).pipe(
+          Effect.ignore({ log: true }),
+        );
+      }
+      // Without an exact solution (e.g. Send beat the first drawing), read
+      // positions normally. The checked mesh above is still reusable.
+      if (
+        !draft?.solved ||
+        draft.assembly !== saved.assembly ||
+        !sameJson(draft.tab, base) ||
+        draft.drawing.preview !== checked.microversionId ||
+        draft.drawing.draftRevision !== checked.draftRevision ||
+        draft.drawing.partModelId !== modelId ||
+        !saved.studios ||
+        saved.missingSizes
+      )
+        return null;
+      const { solved } = draft;
+      const sources = solved.sources.map((from) =>
+        from.documentId === documentId &&
+        from.versionId === null &&
+        from.microversionId === checked.microversionId
+          ? { ...from, microversionId }
+          : from,
+      );
+      const studios = new Map(saved.studios.map((studio) => [studio.elementId, studio]));
+      for (const studio of variableStudios) studios.set(studio.elementId, studio);
+      return {
+        assembly: {
+          ...saved.assembly,
+          ...solved,
+          sources,
+          ref: { ...saved.assembly.ref, microversionId },
+        },
+        askedAt: yield* DateTime.now,
+        // Document versions are not element versions. Learn them on demand.
+        tabVersions: new Map<string, OnshapeMicroversionId>(),
+        surroundings: null,
+        readStudios: Effect.succeed({ studios: [...studios.values()], incomplete: false }),
+      };
+    },
+    Effect.catch((error) =>
+      Effect.logWarning("Could not keep the merged CAD drawing.", { error }).pipe(Effect.as(null)),
+    ),
+  );
+
   const start = Effect.fn("CadAssemblies.start")(function* (
     input: CadOpenAssemblyInput,
     request?: Opening,
+    merged?: CheckedMerge,
   ) {
     const tab = Option.getOrNull(PartStudioReads.parseTabUrl(input.url));
     if (tab === null) return yield* refuse("not-an-assembly");
     const order = ++readNumber;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
-    const read = yield* readAssembly({ bridge, tab, accountId });
+    const known = merged && (yield* afterMerge(input.threadId, merged));
+    const read = known ?? (yield* readAssembly({ bridge, tab, accountId }));
     // Save and tell the caller together even if cancellation crosses the reply.
     yield* threadLock.withLock(
       input.threadId,
@@ -1234,12 +1335,12 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const sync: CadAssemblies["Service"]["sync"] = ({ threadId, seen }) =>
+  const sync: CadAssemblies["Service"]["sync"] = ({ threadId, seen, merged }) =>
     find(threadId).pipe(
       Effect.flatMap(({ saved }) => {
         if (saved === null) return Effect.fail(refuse("no-assembly"));
         if (seen !== undefined && seen !== saved.revision) return Effect.void;
-        return start({ threadId, url: saved.url });
+        return start({ threadId, url: saved.url }, undefined, merged);
       }),
       (effect) => syncing.withLock(threadId, effect),
     );

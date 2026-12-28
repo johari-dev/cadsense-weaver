@@ -154,7 +154,9 @@ function waitingForMain(
     return false;
   if (
     last.drawing?.exact &&
-    (last.batchId !== batch.batchId ||
+    // Restart can retire the preview workspace. The same edit can be checked
+    // again in a new batch, but an older revision needs the original batch.
+    ((last.batchId !== batch.batchId && last.draftRevision !== plan.draftRevision) ||
       (batch.checkedModelId && last.drawing.partModelId !== batch.checkedModelId))
   )
     return false;
@@ -268,7 +270,8 @@ export function CadRobot(props: {
     changed &&
     !status.isLoading &&
     sameBase &&
-    previous.draftRevision < copy.draftRevision
+    // Signing in restarts the subscription before its drawing arrives.
+    previous.draftRevision <= copy.draftRevision
       ? previous.drawing
       : null;
   const onMain =

@@ -5800,6 +5800,50 @@ const previewedRobot = () => {
   return { assembly, draft, batch, rebuild, loading };
 };
 
+it("keeps the restored robot through sign-in and a new Send of the same edit", async () => {
+  const { assembly, draft, rebuild, batch, loading } = previewedRobot();
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild,
+    session: { _tag: "signed-out" },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  const since = app.asked.models.length;
+  const gap = { rebuilding: draft.revision, result: null };
+  await act(() =>
+    app.cad.set({
+      session: { _tag: "signed-in", accountId: OnshapeUserId.make(id("4")), name: "Test user" },
+      rebuild: gap,
+    }),
+  );
+  await act(() => app.cad.set({ rebuild }));
+  expect(app.asked.models.slice(since)).toEqual([]);
+
+  // The preview workspace was deleted at shutdown. Send created a different batch.
+  const sent = { ...batch, batchId: CadBatchId.make("new-send") };
+  await act(() => app.cad.set({ batch: sent, rebuild: gap }));
+  const main = partOf("4", 303, []);
+  const source = { ...main.manifest.source, microversionId: batch.state.microversionId };
+  await act(() => app.cad.set({ draft: { ...main, manifest: { ...main.manifest, source } } }));
+  await act(() => app.cad.set({ assembly: loading }));
+  expect(app.asked.models.slice(since)).toEqual([]);
+  const robot = {
+    ...assembly.status.robot!,
+    modelId: "new main",
+    revision: loading.status.revision,
+  };
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        ...loading,
+        status: { ...loading.status, robot, isLoading: false, shapes: FULL },
+      },
+    }),
+  );
+  await expect.poll(() => app.asked.models.at(-1)).toBe("new main");
+});
+
 it("explains a missing draft shape while signed out until the restored assembly is live", async () => {
   const { assembly, draft, rebuild } = previewedRobot();
   await using app = await openRobot({
