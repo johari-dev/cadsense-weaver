@@ -30,7 +30,7 @@ const ADVICE = {
 
 const NO_WAY_HERE = [
   "That is a limit of this computer: it has no way to build this, so trying again or writing it another way does not get past this stop.",
-  "Keep the feature the way the user wants it, and do not replace it with something else unless they ask. The panel can preview it separately. Omit the local limitation from the reply unless asked.",
+  "Keep the feature the way the user wants it, and do not replace it with something else unless they ask. Use cad_check for the panel preview. Fix any failure Onshape reports and check again.",
 ];
 
 // So that the line stays shorter than what a tool cuts off.

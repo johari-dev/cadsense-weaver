@@ -7,6 +7,7 @@ import {
   type CadLocalError,
   CadLocalResult,
   type CadDraft,
+  type CadDraftPreview,
   type CadMilestone,
   type CadOperation,
   type CadPictureRequest,
@@ -110,6 +111,7 @@ const connect = Effect.fn("connect")(function* (
     synced,
     partsWithoutShape: 0,
     batch: null as CadBatch | null,
+    preview: null as CadDraftPreview | null,
     /** Runs before a draft is read, as another holder of its lock would. */
     beforeRead: Effect.void as Effect.Effect<void>,
     /** What a rebuild on this computer answers. Unless a test says so, it cannot be done. */
@@ -243,6 +245,7 @@ const connect = Effect.fn("connect")(function* (
           Layer.succeed(CadBatches.CadBatches)({
             sync: () => Effect.die("unused"),
             watchDraft: () => Stream.never,
+            previewStatus: () => Stream.make(world.preview),
             previewFor: () => Stream.die("No assembly preview in a tool call."),
             betweenActions: (_, work) => work,
             latest: () => Stream.make(world.batch),
@@ -416,6 +419,34 @@ live("shows the synced shape of its own thread, and says it has everything", () 
       "text",
       "image/jpeg",
     ]);
+  }),
+);
+
+live("a failed preview reaches the agent with the picture in text and structured content", () =>
+  Effect.gen(function* () {
+    const { world, call } = yield* connect();
+    world.preview = {
+      _tag: "failed",
+      draftRevision: 1,
+      problems: [
+        {
+          featureId: OnshapeFeatureId.make("cap"),
+          name: "Cap",
+          featureType: "extrude",
+          status: "ERROR",
+          parameterId: null,
+          operationIndex: 0,
+          reason: "Missing face",
+          brokenBefore: false,
+        },
+      ],
+    };
+    const result = yield* call();
+    expect(result.content.map(({ type }) => type)).toEqual(["text", "image"]);
+    expect(result.content[0]?.text).toContain("Missing face");
+    expect(result.structuredContent).toMatchObject({
+      preview: expect.arrayContaining([expect.stringContaining("Missing face")]),
+    });
   }),
 );
 

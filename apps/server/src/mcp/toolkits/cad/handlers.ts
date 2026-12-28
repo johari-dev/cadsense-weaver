@@ -15,6 +15,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { Toolkit } from "effect/ai";
 
+import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
@@ -46,6 +47,7 @@ import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { withObviousConstraints, withoutOutdated } from "./obviousConstraints.ts";
 import { incompleteInputs, newProblems, unknownName } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
+import { checkPreview, previewNotice } from "./preview.ts";
 import { rebuildDraft } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
 import { settled } from "./settled.ts";
@@ -521,6 +523,10 @@ const handlersWith = (
             "Reading the draft, its shape or the assembly takes very long now. Nothing was saved. Try again.",
           );
         const { operations, held, variableChanges, meant, refused, late, looks, bodies } = ready;
+        // This edit may be the first tool call since Onshape rejected the preceding draft.
+        const prior = operations.length
+          ? yield* previewNotice(yield* CadBatches.CadBatches, thread, revision)
+          : [];
         const drawn = yield* inTime(
           mirror
             .updateDraft(
@@ -622,6 +628,7 @@ const handlersWith = (
           const stillNotNamed = allRefused.filter((one) => !isSetAlready(after, seen, one));
           return {
             revision: named.revision,
+            ...(prior.length > 0 && { preview: prior }),
             changes,
             problems: boundedProblems(checkDraft(after).problems),
             rebuilt: bounded([
@@ -707,6 +714,11 @@ const handlersWith = (
             ]),
       ];
       const changes = bounded([...lookLines(draft, bodies), ...changeLines(draft)]);
+      const preview = yield* checkPreview(
+        yield* threadId,
+        draft.revision,
+        55_000 - ((yield* Clock.currentTimeMillis) - startedAt),
+      );
       const asked = yield* session;
       const isTold =
         changes.length > 0 &&
@@ -719,6 +731,7 @@ const handlersWith = (
       return {
         ...(yield* lastSend(yield* threadId, draft)),
         revision: draft.revision,
+        ...(preview.length > 0 && { preview }),
         changes: isTold ? ["As cad_edit just listed them."] : changes,
         problems: boundedProblems(problems),
         rebuilt: bounded(rebuilt),

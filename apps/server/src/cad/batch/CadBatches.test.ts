@@ -1076,6 +1076,8 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
     watch: () => batches().watchDraft({ threadId }),
+    previewStatus: () =>
+      batches().previewStatus({ threadId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow)),
     preview: () => batches().previewFor(threadId, draft.revision).pipe(Stream.runLast),
     previewSignedOut: () => {
       sessions = Stream.make({ _tag: "signed-out" });
@@ -5618,6 +5620,23 @@ const previewed = (world: World) =>
     Effect.map(Option.getOrThrow),
     Effect.timeout("6 seconds"),
   );
+
+scenario("Preview: an agent follows a refusal without starting a second branch", (world) =>
+  Effect.gen(function* () {
+    world.change(addLast(extrude("post", "Post", "Sketch", "8 mm")));
+    refuseAdd(world, "Post");
+    yield* world.built();
+    const answer = yield* previewed(world);
+    if (answer._tag !== "failed") return assert.fail(answer._tag);
+    assert.include(answer.problems[0], { name: "Post", reason: "No such option" });
+    const calls = world.onshape.calls.length;
+    assert.deepEqual(yield* world.previewStatus(), answer);
+    world.change(setValue("Boss", "depth", "6 mm"));
+    assert.isNull(yield* world.previewStatus());
+    assert.strictEqual(world.onshape.calls.length, calls);
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+  }),
+);
 
 scenario(
   "Preview: an incomplete rebuild of a shared value has a shape but no Send or Merge",
