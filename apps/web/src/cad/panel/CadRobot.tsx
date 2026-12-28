@@ -65,7 +65,6 @@ import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
 import {
   exactMerge,
-  hasMergeReceipt,
   hasBranches,
   isFromSameBase,
   isOfOtherPart,
@@ -379,7 +378,7 @@ export function CadRobot(props: {
       : (keeping || confirmed) &&
           !(keeping ?? confirmed)?.drawing &&
           batch &&
-          (hasMergeReceipt(batch) || exactMerge(batch)) &&
+          exactMerge(batch) &&
           !status.shapes.includes("failed")
         ? { revision: batch.plan.draftRevision, preview: undefined }
         : null;

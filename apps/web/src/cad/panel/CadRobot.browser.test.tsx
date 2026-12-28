@@ -6318,6 +6318,9 @@ it("keeps explaining the old height after a quick Send until the new robot arriv
       },
     }),
   );
+  expect(button("In Onshape").query()).toBeNull();
+  await expect.element(page.getByText(/^Sending to Onshape, /)).toBeVisible();
+  await act(() => app.cad.set({ batch: sent }));
   await expect.element(button("In Onshape")).toBeVisible();
   await expect.element(wait).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTime(4100));
@@ -6558,7 +6561,7 @@ it("waits for a recoverable receipt before confirming a Send with the shape pend
   await expect.element(button("In Onshape")).toBeVisible();
 });
 
-it("acknowledges clean merge parents once and shows a later problem after dismissal", async () => {
+it("confirms only after checking Main and shows a later problem after dismissal", async () => {
   const { assembly, draft, batch } = previewedRobot();
   const state = { ...batch.state, _tag: "merged-unverified" } as const;
   const sent = {
@@ -6582,6 +6585,10 @@ it("acknowledges clean merge parents once and shows a later problem after dismis
   }
   using _timers = fakeTimers();
   await act(() => app.cad.set({ batch: sent }));
+  expect(result.query()).toBeNull();
+  await act(() => vi.advanceTimersByTime(4100));
+  await expect.element(page.getByText(/^Sending to Onshape, /)).toBeVisible();
+  await act(() => app.cad.set({ batch: { ...batch, batchId: sent.batchId } }));
   await expect.element(result).toBeVisible();
   await act(() => vi.advanceTimersByTime(4000));
   await expect.element(result).not.toBeInTheDocument();

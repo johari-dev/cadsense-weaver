@@ -230,6 +230,7 @@ export class CadAssemblies extends Context.Service<
       input: Omit<DraftInput, "baseModelId"> & {
         readonly preview: OnshapeMicroversionId;
         readonly localModelId: string | null;
+        readonly checkedModelId?: string;
       },
     ) => Effect.Effect<void, CadLocalError>;
     /** A drawing already made for this tab, edit and assembly, while its file is still here. */
@@ -815,7 +816,7 @@ const make = Effect.gen(function* () {
   const keepSentDrawing: CadAssemblies["Service"]["keepSentDrawing"] = Effect.fn(
     "CadAssemblies.keepSentDrawing",
   )(
-    function* ({ threadId, tab, draftRevision, preview, localModelId }) {
+    function* ({ threadId, tab, draftRevision, preview, localModelId, checkedModelId }) {
       const opened = yield* find(threadId);
       const { saved, draft } = opened;
       if (
@@ -829,7 +830,8 @@ const make = Effect.gen(function* () {
         !sameJson(draft.tab, tab) ||
         draft.drawing.draftRevision !== draftRevision ||
         (draft.drawing.exact
-          ? draft.drawing.preview !== preview
+          ? draft.drawing.preview !== preview ||
+            (checkedModelId !== undefined && draft.drawing.partModelId !== checkedModelId)
           : draft.drawing.partModelId !== localModelId)
       )
         return;

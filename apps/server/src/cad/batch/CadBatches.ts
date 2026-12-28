@@ -1671,12 +1671,16 @@ const make = Effect.gen(function* () {
   const keepSentDrawing = Effect.fnUntraced(function* (threadId: ThreadId, saved: SavedBatch) {
     const { source, draftRevision, otherParts, operations, variableChanges } = saved.batch.plan;
     if (
-      saved.checked?.isUnseen &&
+      saved.checked &&
+      (saved.checked.isUnseen || saved.checked.modelId) &&
+      !saved.batch.plan.placed &&
       !otherParts?.length &&
       needsFinishing(saved) &&
       saved.batch.checkedAgainst === source.microversionId
     ) {
-      const current = Option.getOrNull(yield* Stream.runHead(rebuilds.watch({ threadId })));
+      const current = saved.checked.isUnseen
+        ? Option.getOrNull(yield* Stream.runHead(rebuilds.watch({ threadId })))
+        : null;
       const local = current?.result;
       const sizeOnly = !!variableChanges?.length && !operations.length;
       const localModelId =
@@ -1692,6 +1696,7 @@ const make = Effect.gen(function* () {
         draftRevision,
         localModelId,
         preview: saved.checked.microversionId,
+        ...(saved.checked.modelId && { checkedModelId: saved.checked.modelId }),
       });
     }
   });

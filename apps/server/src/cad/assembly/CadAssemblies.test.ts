@@ -2646,11 +2646,13 @@ for (const reason of [
   "placed",
   "exact",
   "other branch",
+  "other checked file",
 ] as const) {
   robotTest(`restart with a sent local picture: ${reason}`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
-      const exact = reason === "exact" || reason === "other branch";
+      const exact =
+        reason === "exact" || reason === "other branch" || reason === "other checked file";
       const preview = OnshapeMicroversionId.make(id("6"));
       const merged = OnshapeMicroversionId.make(id("7"));
       const { base, before, drawn } = yield* Effect.scoped(
@@ -2686,6 +2688,7 @@ for (const reason of [
             draftRevision: reason === "revision" ? 5 : 4,
             preview: reason === "other branch" ? OnshapeMicroversionId.make(id("8")) : preview,
             localModelId: exact ? null : reason === "rebuild" ? "another" : modelId,
+            ...(reason === "other checked file" && { checkedModelId: "different" }),
           });
           if (reason === "loading") {
             const pause = yield* hold(onshape, `/e/${PLATE}/gltf`);
