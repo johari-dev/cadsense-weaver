@@ -66,7 +66,7 @@ import { rigidPlace } from "../assembly/rigidPlace.ts";
 import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
-import { afterSend, sentForTab } from "../mirror/afterSend.ts";
+import { afterSend, type CheckedMerge, sentForTab } from "../mirror/afterSend.ts";
 import { rebaseExternal } from "../mirror/rebaseExternal.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
@@ -17510,12 +17510,17 @@ for (const slow of ["features", "shape"] as const) {
 }
 
 // The next edit can be a return to the old base. It needs the checked sizes
-// immediately, even if the branch drawing is still in flight.
+// immediately. A late first drawing must not replace the next batch's.
 bigScenario("Send publishes checked sizes before the panel mesh arrives", (world) =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const watching = yield* Deferred.make<void>();
+    const claimed = yield* Deferred.make<ReturnType<NonNullable<CheckedMerge["takeModel"]>>>();
+    world.beforeSync(() => {
+      const pending = world.lastSent()?.merged?.takeModel?.();
+      if (pending) Deferred.doneUnsafe(claimed, Effect.succeed(pending));
+    });
     world.includeListVersions();
     world.changeVariable();
     world.comparing.before = NOT_HERE;
@@ -17530,15 +17535,22 @@ bigScenario("Send publishes checked sizes before the panel mesh arrives", (world
     });
     yield* world.sendAll;
     yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
-    yield* world.refreshed.pipe(
-      Effect.timeout("4 seconds"),
-      Effect.ensuring(Deferred.succeed(release, undefined)),
-    );
+    yield* world.refreshed.pipe(Effect.timeout("4 seconds"));
+    const first = yield* Deferred.await(claimed).pipe(Effect.timeout("1 second"));
     const checked = world.lastSent()?.merged;
     assert.strictEqual(checked?.microversionId, world.onshape.main().microversion);
     assert.strictEqual(checked?.variableStudios[0]?.variables[0]?.value, "50 mm, worked out");
     assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
     assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+    world.changeVariable("width", "42 mm");
+    yield* world.apply;
+    const next = yield* world.settled;
+    assert.strictEqual(next.state._tag, "ready-to-merge");
+    assert.strictEqual(world.shape()?.batchId, next.batchId);
+    yield* Deferred.succeed(release, undefined);
+    yield* first.ready;
+    yield* first.release;
+    assert.strictEqual(world.shape()?.batchId, next.batchId);
   }),
 );
 
