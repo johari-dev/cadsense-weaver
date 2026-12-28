@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { fillAndCut } from "../src/builtins/faceEdit.ts";
+import { fillAndCut, volumeOf } from "../src/builtins/faceEdit.ts";
 import { imagesOf } from "../src/geometry/Model.ts";
 import { ShapeSet, subShapes } from "../src/geometry/occt.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
@@ -144,13 +144,13 @@ it("finds each joined bore when a pair of plates grows both ways from one sketch
       constraints: [],
     },
   );
-  const run = runtime.partStudio().rebuild({
-    features: [
-      sketch,
-      extrude("Up", "NEW", "6 mm", regionsOf("Pair", true)),
-      extrude("Down", "ADD", "2 mm", regionsOf("Pair", true), true),
-    ],
-  });
+  const pair = [
+    sketch,
+    extrude("Up", "NEW", "6 mm", regionsOf("Pair", true)),
+    extrude("Down", "ADD", "2 mm", regionsOf("Pair", true), true),
+  ];
+  const studio = runtime.partStudio();
+  const run = studio.rebuild({ features: pair });
   expect(run.features.map(({ status }) => status)).toEqual(["OK", "OK", "OK"]);
   const bore = (i: number) =>
     packed(
@@ -168,5 +168,36 @@ it("finds each joined bore when a pair of plates grows both ways from one sketch
       const onWall = `qContainsPoint(qEverything(EntityType.FACE), vector(${x}, 4, ${z}) * millimeter)`;
       expect(run.find(3, onWall)).toEqual(picked);
     }
+  }
+
+  // The centre of the original hole lies on its axis. It must stay empty
+  // when the bore grows, without a plug or a second solid inside the plate.
+  const wider = studio.rebuild({
+    features: [
+      ...pair,
+      feature("Clearance", "moveFace", [
+        choice("moveFaceType", "MoveFaceType", "OFFSET"),
+        written("moveFaces", bore(0), bore(1)),
+        amount("offsetDistance", "1 mm"),
+        flag("oppositeDirection", true),
+      ]),
+    ],
+  });
+  expect(wider.features.at(-1)?.status, wider.features.at(-1)?.fault?.message).toBe("OK");
+  const solids = [...wider.geometry!.entities.values()].filter(
+    (e) => e.type === "BODY" && e.bodyType === "SOLID",
+  );
+  expect(solids).toHaveLength(2);
+  for (const solid of solids)
+    expect(volumeOf(wider.oc!, solid.shape) * 1e9).toBeCloseTo((400 - Math.PI * 25) * 8, 5);
+  for (const [i, x] of [-20, 20].entries()) {
+    const wall = wider.find(4, bore(i));
+    expect(wall).toHaveLength(1);
+    expect(
+      wider.find(
+        4,
+        `qContainsPoint(qEverything(EntityType.FACE), vector(${x}, 5, 3) * millimeter)`,
+      ),
+    ).toEqual(wall);
   }
 });
