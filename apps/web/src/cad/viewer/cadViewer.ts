@@ -236,6 +236,9 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       const margin = fitMargin?.(canvas) ?? null;
       if (!keepSelection) selectedParts = [];
       const sample = ++picture;
+      const owner = canvas.ownerDocument;
+      const view = owner.defaultView;
+      const report = owner.hidden ? undefined : window.desktopBridge?.reportCadFrame;
       const start = performance.timeOrigin + performance.now();
       const readyAt = await call("show", {
         modelId,
@@ -245,20 +248,15 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
         margin,
         selectedParts,
       });
-      const report = window.desktopBridge?.reportCadFrame;
-      if (!report || readyAt === null || document.hidden) return;
+      const current = () =>
+        !ended && sample === picture && canvas.ownerDocument === owner && !owner.hidden;
+      if (!view || !report || readyAt === null || !current()) return;
       // A frame can be presented between two animation callbacks. WebGL does not
       // expose actual presentation time. Never delay showing the canvas for this.
-      requestAnimationFrame(() => {
-        if (ended || sample !== picture || document.hidden) return;
-        requestAnimationFrame(() => {
-          if (
-            ended ||
-            sample !== picture ||
-            document.hidden ||
-            !canvas.checkVisibility({ visibilityProperty: true })
-          )
-            return;
+      view.requestAnimationFrame(() => {
+        if (!current()) return;
+        view.requestAnimationFrame(() => {
+          if (!current() || !canvas.checkVisibility({ visibilityProperty: true })) return;
           void report({
             fenceMs: Math.max(0, Math.round(readyAt - start)),
             frameEstimateMs: Math.round(performance.timeOrigin + performance.now() - start),
