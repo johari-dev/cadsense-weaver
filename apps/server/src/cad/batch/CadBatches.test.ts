@@ -17531,7 +17531,7 @@ bigScenario("Send publishes checked sizes before the panel mesh arrives", (world
     yield* Deferred.await(watching);
     world.onshape.interfere({
       on: isFaces,
-      before: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      after: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
     });
     yield* world.sendAll;
     yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
