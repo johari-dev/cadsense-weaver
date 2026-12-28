@@ -437,6 +437,46 @@ describe("independent solids after an edit", () => {
     }
   });
 
+  // The plate can keep all patterned hole walls after the pin moves. Reusing a
+  // stale transform or seed would move the holes or break a pick on a copied edge.
+  it("keeps a face pattern with its history until the seed or spacing changes", () => {
+    const studio = runtime.partStudio();
+    const build = (height: string, radius = 2, spacing = "20 mm") => {
+      const features = [
+        ...studioParts(height, radius).slice(0, -2),
+        feature("Bores", "linearPattern", [
+          choice("patternType", "PatternType", "FACE"),
+          written(
+            "faces",
+            'qGeometry(qOwnedByBody(qCreatedBy(makeId("Plate_2"), EntityType.BODY), EntityType.FACE), GeometryType.CYLINDER)',
+          ),
+          written("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+          amount("distance", spacing),
+          { ...amount("instanceCount", "3"), isInteger: true },
+          flag("oppositeDirection", false),
+          flag("isCentered", false),
+          flag("hasSecondDir", false),
+        ]),
+      ];
+      const result = rebuild(studio, features);
+      expect(result.complete, JSON.stringify(outcomes(result).at(-1))).toBe(true);
+      const fresh = runtime.partStudio().rebuild({ features });
+      const state = result.geometry!;
+      expect([...state.origins]).toEqual([...fresh.geometry!.origins]);
+      expect([...state.lineage]).toEqual([...fresh.geometry!.lineage]);
+      expect([...state.continued]).toEqual([...fresh.geometry!.continued]);
+      expect(tessellate(oc!, state)).toEqual(tessellate(oc!, fresh.geometry!));
+      const walls = result.find(features.length, 'qCreatedBy(makeId("Bores"), EntityType.FACE)');
+      expect(walls).toHaveLength(2);
+      return state.entities.get(walls![0]!)!;
+    };
+    const wall = build("5 mm");
+    expect(build("8 mm") === wall).toBe(true);
+    const moved = build("9 mm", 2, "15 mm");
+    expect(moved === wall).toBe(false);
+    expect(build("9 mm", 3, "15 mm") === moved).toBe(false);
+  });
+
   it("keeps only operations with the same resolved inputs, including after meshing", () => {
     const studio = runtime.partStudio();
     const build = (...args: Parameters<typeof studioParts>) => {
