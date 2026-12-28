@@ -5800,6 +5800,18 @@ const previewedRobot = () => {
   return { assembly, draft, batch, rebuild, loading };
 };
 
+it("keeps the exact robot when the panel reopens after Send took its preview", async () => {
+  const { assembly, draft, rebuild, batch, loading } = previewedRobot();
+  // The assembly still has the drawing, but Send removed the preview record.
+  const { preview: _preview, ...reopened } = rebuild;
+  await using app = await openRobot({ assembly, draft, rebuild: reopened });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("exact robot");
+  const since = app.asked.models.length;
+  await act(() => app.cad.set({ batch }));
+  await act(() => app.cad.set({ assembly: loading }));
+  expect(app.asked.models.slice(since)).toEqual([]);
+});
+
 it("keeps the restored robot through sign-in and a new Send of the same edit", async () => {
   const { assembly, draft, rebuild, batch, loading } = previewedRobot();
   await using app = await openRobot({

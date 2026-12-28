@@ -153,18 +153,13 @@ function waitingForMain(
   )
     return false;
   if (last.drawing?.exact) {
-    // A new Send after restart can tessellate the same edit differently.
-    // Keep the restored picture provisional until that Send has a drawing.
-    const resubmitted =
-      last.batchId !== null &&
-      last.batchId !== batch.batchId &&
-      last.draftRevision === plan.draftRevision;
-    if (
-      !resubmitted &&
-      (last.batchId !== batch.batchId ||
-        (batch.checkedModelId && last.drawing.partModelId !== batch.checkedModelId))
-    )
+    // Send can take the preview before the panel reopens, or tessellate it
+    // again after restart. Only compare files within the same batch.
+    if (last.batchId !== batch.batchId) {
+      if (last.draftRevision !== plan.draftRevision) return false;
+    } else if (batch.checkedModelId && last.drawing.partModelId !== batch.checkedModelId) {
       return false;
+    }
   }
 
   if (state._tag === "checking" || (state._tag === "ready-to-merge" && batch.agreed)) {
