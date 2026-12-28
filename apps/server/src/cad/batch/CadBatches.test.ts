@@ -870,6 +870,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               details: { _tag: "none" },
             } as never);
           }),
+        syncedCopies: () => Effect.succeed([]),
         adoptSynced: () => Effect.die("Only the mirror adopts a model"),
         noteFaceMakers: () => Effect.die("Only the mirror adopts a model"),
         dropSynced: () => Effect.void,

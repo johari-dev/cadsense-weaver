@@ -492,9 +492,18 @@ export const partByPart = ({
       const id = one.featureId;
       if (leftOut.has(id)) continue;
       if (!changes.features.has(id) && !changes.changedInputs.has(id)) continue;
-      // Repeated features run at other positions. The original cutter's scope
-      // comparison cannot establish what each copy could reach there.
-      if (changes.repeats.has(id) && (unknown.length || known.size !== then.length)) return;
+      // A seed alone cannot establish what each copy could reach. Check
+      // every repeated target, including misses and unmatched siblings.
+      if (changes.repeats.has(id) && (unknown.length || known.size !== then.length)) {
+        const cuts = changes.repeatedCuts.get(id);
+        if (
+          !cuts?.parts.size ||
+          [...cuts.parts].some((part) => !known.has(part)) ||
+          meet(cuts.makers, leftOut) ||
+          unknown.some(({ makers }) => meet(makers, cuts.makers))
+        )
+          return;
+      }
       const uses = changes.uses.get(id);
       if (!uses || meet(uses, leftOut) || meet(madeWith(id), leftOut) || infected.has(id)) return;
       if (!isShaping(one)) continue;

@@ -366,6 +366,7 @@ const makeModels = Effect.gen(function* () {
           stored.makers = faceFeatureIds;
           return true;
         }),
+      syncedCopies: () => Effect.succeed([]),
       adoptSynced: ({ base, from }) =>
         Effect.sync(() => {
           if ("modelId" in from && from.modelId !== "checked") return false;

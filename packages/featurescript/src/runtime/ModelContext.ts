@@ -315,6 +315,10 @@ export class ModelContext {
     this.instancesRun.push(instance.id);
     this.state = { ...this.state, patternInstances: [...this.patternInstances, instance] };
   }
+  /** Includes instances whose operations were rolled back by the pattern. */
+  instancesOf(featureId: string): readonly (readonly string[])[] {
+    return this.instancesRun.filter(([id]) => id === featureId);
+  }
   /** Whether operation `id` ran inside a feature pattern's instance, which may move what it made. */
   isPatternInstance(id: readonly string[]): boolean {
     return this.instancesRun.some((instance) => under(id, instance));
