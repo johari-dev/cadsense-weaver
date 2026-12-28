@@ -133,6 +133,27 @@ describe("parts named by their edges", () => {
   // One circle contributes several separate arcs. Counting distinct curves before
   // shortening loses its name. A partial selection, an extra solid or the wrong
   // last curves must not turn that short name into permission to cut.
+  it("doesn't transfer an exact four-curve pick to a different selection of regions", () => {
+    const drawn = sketch(
+      "Stairs",
+      circle("hub", [0, 0], 20),
+      circle("east", [18, 0], 5),
+      circle("north", [0, 18], 5),
+      circle("west", [-18, 0], 5),
+      circle("south", [0, -18], 5),
+    );
+    const short = bodyOf("hub", "north", "west", "south");
+    const holes = [
+      sketch("Holes", circle("a", [0, 0], 1), circle("b", [0, 21.5], 1)),
+      extrude("Cut", "Holes", "1 mm", picks("booleanScope", short)),
+    ];
+    const separate = raised(region(0, 0), region(18, 0), region(0, 22));
+    const [small, large] = volumes(drawn, separate);
+    expect(volumes(drawn, separate, ...holes)).toEqual(near(small!, large! - Math.PI));
+    const whole = extrude("Up", "Stairs", "1 mm");
+    expect(rebuilt(drawn, whole, ...holes).why).toMatch(gone);
+  });
+
   it("counts separate arcs of a circle before shortening a whole sketch body's name", () => {
     const flower = [
       circle("hub", [0, 0], 20),
