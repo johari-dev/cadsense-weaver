@@ -47,6 +47,7 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { CadToolkit } from "./toolkits/cad/tools.ts";
 import * as CadView from "./toolkits/cad/view.ts";
 import * as CadHandlers from "./toolkits/cad/handlers.ts";
+import { previewNotice } from "./toolkits/cad/preview.ts";
 import * as CadLoaded from "./toolkits/cad/loaded.ts";
 import * as CadPlace from "./toolkits/cad/place.ts";
 import * as CadDrive from "./toolkits/cad/drive.ts";
@@ -145,6 +146,7 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
+const isPreviewLines = Schema.is(Schema.Array(Schema.String));
 const isInputRequired = Schema.is(McpSchema.InputRequired);
 
 /** Which tools an agent of a thread has loaded from the start, where Claude Code would have it look them up. */
@@ -967,11 +969,48 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, capturingServer));
 });
 
+/** CAD tools share these two result formats, including tools that return a picture. */
+const withPreviewNotice = Effect.fnUntraced(function* (
+  batches: CadBatches.CadBatches["Service"],
+  result: McpSchema.CallToolResult | McpSchema.InputRequired,
+) {
+  if (isInputRequired(result)) return result;
+  const caller = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+  if (Option.isNone(caller)) return result;
+  const preview = yield* previewNotice(batches, caller.value.thread.threadId).pipe(
+    Effect.catchDefect(() => Effect.succeed([])),
+  );
+  if (!preview.length) return result;
+  if (result.isError || !Predicate.isObject(result.structuredContent))
+    return new McpSchema.CallToolResult({
+      ...result,
+      content: [...result.content, { type: "text", text: preview.join("\n") }],
+    });
+  const previous =
+    Predicate.hasProperty(result.structuredContent, "preview") &&
+    isPreviewLines(result.structuredContent.preview)
+      ? result.structuredContent.preview
+      : [];
+  const structuredContent = {
+    ...result.structuredContent,
+    preview: [...previous, ...preview],
+  };
+  return new McpSchema.CallToolResult({
+    ...result,
+    structuredContent,
+    content: [
+      { type: "text", text: encodeJsonText(structuredContent) },
+      ...result.content.filter((block) => block.type !== "text"),
+    ],
+  });
+});
+
 /** Each tool call gets a span named for its tool; arguments stay out, as they carry prompts and IDs. */
 const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, R>(
   registration: Effect.Effect<A, E, R>,
 ) {
   const server = yield* McpServer.McpServer;
+  const batches = yield* Effect.serviceOption(CadBatches.CadBatches);
   const tracingServer = McpServer.McpServer.of({
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
@@ -989,7 +1028,12 @@ const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, 
                 "mcp.tool.name": name,
               },
             },
-            () => options.handle(payload),
+            () => {
+              const call = options.handle(payload);
+              return name.startsWith("cad_") && name !== "cad_check" && Option.isSome(batches)
+                ? Effect.flatMap(call, (result) => withPreviewNotice(batches.value, result))
+                : call;
+            },
           ),
       });
     }),
