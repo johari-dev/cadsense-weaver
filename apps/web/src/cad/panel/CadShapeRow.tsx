@@ -84,6 +84,7 @@ export function CadShapeRow(props: {
   readonly copy: LocalCopy;
   readonly batch: CadBatch | null;
   readonly rebuild: CadLocalRebuild;
+  readonly repeatedResult: CadLocalResult | null;
   /** Of this Part Studio, oldest first. */
   readonly milestones: ReadonlyArray<CadMilestone>;
   readonly lookingAt: LookedAtMilestone | null;
@@ -108,7 +109,10 @@ export function CadShapeRow(props: {
   const tile = (shape: CadShape) =>
     props.restoredRevision && shape === "synced" ? "local" : shape;
   const gt = useGT();
-  const result = finishedLocalResult(rebuild, copy.draftRevision);
+  const result =
+    props.repeatedResult?.draftRevision === copy.draftRevision
+      ? props.repeatedResult
+      : finishedLocalResult(rebuild, copy.draftRevision);
   const preview =
     rebuild.preview?.draftRevision === copy.draftRevision ? rebuild.preview : undefined;
   const news = useLocalNews(copy, batch, result, preview, shapes, shown, props.seen);

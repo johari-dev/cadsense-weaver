@@ -267,6 +267,7 @@ export function CadRobot(props: {
   readonly restored: CadDraft["variableChanges"] | null;
   readonly draft: CadDraft | null;
   readonly rebuild: CadLocalRebuild | null;
+  readonly repeatingRevision: number | undefined;
   readonly batch: CadBatch | null;
   /** The part that is open beside it, null when there is none. */
   readonly copy: CadLocalCopyStatus["copy"];
@@ -613,6 +614,7 @@ export function CadRobot(props: {
     // A merged Send waiting for Main has its own progress, independent of the worker.
     if (
       pendingEdit &&
+      props.repeatingRevision !== pending.revision &&
       (!finishedLocalResult(props.rebuild, pending.revision) || props.rebuild?.placingDraft)
     )
       return null;

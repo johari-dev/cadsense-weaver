@@ -142,10 +142,15 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const localRebuild = useEnvironmentQuery(needsLocal ? cadEnvironment.localRebuild(target) : null);
   const active = needsLocal ? localRebuild : panelRebuild;
   // The panel slides away with the drawing it had when it was closed.
-  const [last, setLast] = useState({ threadId, environmentId, data: active.data });
+  const finished = active.data?.rebuilding === null ? active.data.result : null;
+  const [last, setLast] = useState({ threadId, environmentId, data: active.data, finished });
   const sameThread = last.threadId === threadId && last.environmentId === environmentId;
+  // The original mesh can restart the worker during an Onshape preview. Keep
+  // the last verdict for notices only, never as a source of geometry or picks.
+  const repeat =
+    sameThread && last.finished?.draftRevision === active.data?.rebuilding ? last.finished : null;
   if (!sameThread || (visible && active.data !== last.data))
-    setLast({ threadId, environmentId, data: active.data });
+    setLast({ threadId, environmentId, data: active.data, finished: repeat ?? finished });
   const rebuildQuery = !visible && sameThread ? { ...active, data: last.data } : active;
   // They are only in the row of shapes, and each edit makes the server read them again.
   const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
@@ -356,6 +361,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           draft={draft}
           batch={batch}
           rebuild={rebuildQuery.data}
+          repeatingRevision={repeat?.draftRevision}
           copy={copy}
           syncing={syncing}
           link={link}
@@ -665,6 +671,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           statusLine={statusLine}
           restoredRevision={original?.revision ?? (restored ? revision : null)}
           closedWarning={closedWarning}
+          repeatedResult={repeat}
           onCloseWarning={setClosedWarning}
           threadRef={threadRef}
           copy={copy}
@@ -812,7 +819,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             nowPreviewId={now?._tag === "local" ? now.preview?.batchId : undefined}
             localResult={result}
             updating={
-              (rebuild?.rebuilding != null && rebuild.rebuilding >= copy.draftRevision) ||
+              (!repeat &&
+                rebuild?.rebuilding != null &&
+                rebuild.rebuilding >= copy.draftRevision) ||
               (batch !== null && isSendProgress(batch))
             }
             previewing={

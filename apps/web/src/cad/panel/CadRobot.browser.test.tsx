@@ -5742,6 +5742,22 @@ it("clears the selection on Escape even while the replacement downloads", async 
   expect(app.asked.lit).toEqual([]);
 });
 
+it("keeps the assembly wait through a second local run of the same edit", async () => {
+  const draft = partOf("4", 302);
+  const result = rebuiltHere(302, "outline", { modelId: null });
+  const finished = { rebuilding: null, result };
+  const preview = { _tag: "building", draftRevision: 302 } as const;
+  await using app = await openRobot({ assembly: robot(), draft, rebuild: finished });
+  await act(() => app.cad.set({ rebuild: { ...finished, preview } }));
+  const waiting = page.getByText(/exact shape is coming/i);
+  await expect.element(waiting).toBeVisible();
+  const line = waiting.element();
+  await act(() => app.cad.set({ rebuild: { rebuilding: 302, result: null, preview } }));
+  expect.soft(waiting.query()).toBe(line);
+  await act(() => app.cad.set({ rebuild: { ...finished, preview } }));
+  expect(waiting.query()).toBe(line);
+});
+
 it("starts the countdown when the exact shape estimate arrives after a local rebuild", async () => {
   await using app = await openRobot({
     assembly: robot(),

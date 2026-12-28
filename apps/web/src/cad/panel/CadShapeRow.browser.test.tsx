@@ -526,6 +526,20 @@ it("keeps Main quiet from the size edit through the first local frame", async ()
   await expect.element(page.getByText("Onshape could not rebuild this change.")).toBeVisible();
 });
 
+it("keeps the part wait through a second local run of the same edit", async () => {
+  const finished = { rebuilding: null, result: withoutPreview(3) };
+  const preview = { _tag: "building", draftRevision: 3 } as const;
+  await using app = await openPanel({ draft, rebuild: finished });
+  await act(() => app.cad.set({ rebuild: { ...finished, preview } }));
+  const waiting = page.getByText(/exact shape is coming/i);
+  await expect.element(waiting).toBeVisible();
+  const line = waiting.element();
+  await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: null, preview } }));
+  expect.soft(waiting.query()).toBe(line);
+  await act(() => app.cad.set({ rebuild: { ...finished, preview } }));
+  expect(waiting.query()).toBe(line);
+});
+
 it("keeps the first drawing until the exact draft is ready, without offering a send result", async () => {
   const result = withoutPreview(3);
   const build = { rebuilding: null, result };
@@ -825,6 +839,13 @@ it("shows a part of which only some solids are built here, and names those that 
   // Over the model as well, and that it is not Onshape's.
   await expect.element(label, SLOW).toHaveTextContent("Local only2 parts may be out of date");
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-in-parts.png" });
+  // A repeat check of the same drawing does not retract a confirmed warning.
+  await act(() => app.cad.set(rebuilt(inParts(["Belt", "Gear"]), 3)));
+  expect
+    .soft(app.panel.element().textContent)
+    .toContain("Shown as before your changes: Belt, Gear");
+  expect.soft(now.element().querySelector(".bg-warning")).not.toBeNull();
+  expect.soft(label.element().textContent).toBe("Local only2 parts may be out of date");
   // All that changed is there. Then nothing more is to say than that Onshape has not checked it.
   await act(() => app.cad.set(rebuilt(inParts([]))));
   await expect.element(app.panel).not.toMatchTextContent(/may be out of date/);
