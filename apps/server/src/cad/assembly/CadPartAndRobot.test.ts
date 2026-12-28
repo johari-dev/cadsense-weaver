@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CadBatchId,
   type CadOperation,
   CadRequestError,
   OnshapeBlockedError,
@@ -1612,6 +1613,82 @@ scenario("a direct link after restart takes only the exact synced base into a ne
   }),
 );
 
+scenario(
+  "a direct link after a checked Send reopens the sent size without the next edit",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, models } = world;
+      yield* world.open(PLATE);
+      yield* world.edit(220);
+      const click = yield* world.draft;
+      const { source, apiVersion, featureStatuses, syncedAt } = click.manifest!;
+      onshape.heels[PLATE] = 220;
+      onshape.save(PLATE);
+      const microversionId = OnshapeMicroversionId.make(onshape.now);
+      const variableTables = click.variableTables.map((table) => ({
+        ...table,
+        variables: table.variables.map((row) => ({
+          ...row,
+          expression: "220 mm",
+          value: "0.22 meter",
+        })),
+      }));
+      onshape.calls.length = 0;
+      yield* world.mirror.sync({
+        threadId,
+        discardRevision: click.revision,
+        expectedMicroversionId: microversionId,
+        sent: {
+          accountId,
+          apiVersion,
+          plan: { source, draftRevision: click.revision, operations: click.operations },
+          workingFeatures: click.workingFeatures,
+          historySince: click.placementSince ?? click.historySince,
+          featureIds: {},
+          merged: {
+            batchId: CadBatchId.make("sent"),
+            mainAt: syncedAt,
+            microversionId,
+            variableStudios: [],
+            tabs: [
+              {
+                elementId: source.elementId,
+                features: click.workingFeatures,
+                featureStatuses,
+                serializationVersion: "1.2.26",
+                libraryVersion: 3149,
+                variableTables,
+              },
+            ],
+          },
+        },
+      });
+      yield* world.status.pipe(passTime);
+      assert.notInclude(world.askedOf(PLATE), "features");
+      yield* world.edit(230);
+      const original = yield* world.draft;
+      const synced = yield* models.shapesOf(threadId, original.manifest!.source);
+      assert.isString(synced.shapeModelId);
+      const mirror = yield* world.restartMirror;
+      const next = ThreadId.make("after send");
+      onshape.calls.length = 0;
+      yield* mirror.importPartStudio({ threadId: next, url: linkTo(PLATE), onlyIfEmpty: true });
+      const draft = yield* mirror.readDraft({ threadId: next });
+      assert.deepEqual(draft.workingFeatures, click.workingFeatures);
+      assert.deepEqual(draft.operations, []);
+      assert.deepEqual(draft.variableTables, variableTables);
+      const shape = yield* models.shapesOf(next, draft.manifest!.source);
+      assert.strictEqual(shape.shapeModelId, synced.shapeModelId);
+      assert.deepEqual(yield* world.draft, original);
+      assert.deepEqual(
+        onshape.calls
+          .filter(({ method }) => method === "GET")
+          .map(({ path }) => path.split("/").at(-1)),
+        ["currentmicroversion"],
+      );
+    }),
+);
+
 // A startup with the exact editable table can identify its user before
 // the engine finishes. The guarded pick must still check Main.
 scenario("an early shared size edit uses only the saved tab and a version check", (world) =>
@@ -1779,6 +1856,51 @@ scenario("a fresh pick cannot inherit ids recovered during Sync", (world) =>
     assert.deepEqual(fresh.workingFeatures[0]!.queries, picks([]).queries);
   }),
 );
+
+for (const moved of [false, true]) {
+  scenario(
+    `a direct link after recovered ids rechecks the list and keeps only the current shape (moved=${moved})`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape, models } = world;
+        const picks = (ids: string[]) => ({
+          queries: [{ deterministicIds: ids }, { deterministicIds: ["present"] }],
+        });
+        onshape.more = picks(["old"]);
+        yield* world.open(PLATE);
+        onshape.more = picks([]);
+        onshape.save(PLATE);
+        yield* world.mirror.sync({ threadId });
+        const original = yield* world.draft;
+        assert.deepEqual(original.baseFeatures[0]!.queries, picks(["old"]).queries);
+        const synced = yield* models.shapesOf(threadId, original.manifest!.source);
+        assert.isString(synced.shapeModelId);
+        if (moved)
+          onshape.after = (path) =>
+            Effect.sync(() => {
+              if (!path.endsWith("/variables")) return;
+              onshape.after = () => Effect.void;
+              onshape.heels[PLATE] = 88;
+              onshape.save(PLATE);
+            });
+        const mirror = yield* world.restartMirror;
+        const next = ThreadId.make("new link");
+        onshape.calls.length = 0;
+        yield* mirror.importPartStudio({ threadId: next, url: linkTo(PLATE), onlyIfEmpty: true });
+        const draft = yield* mirror.readDraft({ threadId: next });
+        assert.strictEqual(draft.manifest!.source.microversionId, onshape.now);
+        assert.deepEqual(draft.workingFeatures, [
+          decodeFeature(extrude(moved ? 88 : 110, picks([]))),
+        ]);
+        const shape = yield* models.shapesOf(next, draft.manifest!.source);
+        assert.isString(shape.shapeModelId);
+        assert.strictEqual(shape.shapeModelId === synced.shapeModelId, !moved);
+        const reads = world.askedOf(PLATE);
+        assert.include(reads, "features");
+        assert.strictEqual(reads.filter((name) => name === "gltf").length, moved ? 1 : 0);
+      }),
+  );
+}
 
 scenario("a pick skips a truncated sketch file for another complete copy", (world) =>
   Effect.gen(function* () {
