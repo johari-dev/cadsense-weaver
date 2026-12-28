@@ -6,6 +6,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
@@ -72,6 +73,7 @@ const isOutOfMemory = (text: string) => /out of memory|Cannot enlarge memory/i.t
  */
 export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuilderOptions) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
   const node = yield* HostProcess.ExecutablePath;
@@ -236,24 +238,27 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
   type Work = Request | Omit<CompareRequest, "id">;
   let warming: {
     comparing: string | undefined;
+    whileExists: string | undefined;
     neededBy: (next: Request) => boolean;
     cancel: Deferred.Deferred<void>;
   } | null = null;
   let foreground = 0;
   let quietAt = 0;
   const warm = Effect.fnUntraced(
-    function* (request: Request, assembly: boolean) {
+    function* (request: Request, prepareOnly: NonNullable<Request["prepareOnly"]>) {
+      const assembly = prepareOnly === "assembly";
       const cancel = yield* Deferred.make<void>();
       if (foreground || (assembly && (yield* Clock.currentTimeMillis) < quietAt)) return false;
       warming = {
         cancel,
+        whileExists: typeof prepareOnly === "object" ? prepareOnly.whileExists : undefined,
         comparing: assembly ? request.original?.onshapePath : undefined,
         neededBy: (next) =>
           request.draft === next.draft &&
           (!assembly || (next.original !== undefined && next.cache?.path === request.cache?.path)),
       };
       return yield* Effect.raceFirst(
-        execute({ ...request, prepareOnly: assembly ? "assembly" : true }).pipe(Effect.as(true)),
+        execute({ ...request, prepareOnly }).pipe(Effect.as(true)),
         Deferred.await(cancel).pipe(Effect.as(false)),
       );
     },
@@ -265,12 +270,12 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
   );
 
   const prepare = (request: Request) =>
-    oneAtATime.withPermitsIfAvailable(1)(warm(request, false)).pipe(Effect.asVoid);
+    oneAtATime.withPermitsIfAvailable(1)(warm(request, true)).pipe(Effect.asVoid);
 
   // Rejoin behind queued foreground builds after losing the worker. The caller
   // interrupts this wait too when a different tab or assembly takes priority.
   const prepareAssembly = Effect.fn("LocalBuilder.prepareAssembly")(function* (request: Request) {
-    while (!(yield* oneAtATime.withPermit(warm(request, true)))) {
+    while (!(yield* oneAtATime.withPermit(warm(request, "assembly")))) {
       // An interruption ends the process. Avoid another cold start on every edit in a burst.
       const wait = quietAt - (yield* Clock.currentTimeMillis);
       if (wait > 0) yield* Effect.sleep(wait);
@@ -286,11 +291,33 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     yield* oneAtATime.withPermit(Effect.void).pipe(Effect.timeoutOption("2 seconds"));
   });
 
-  const build = Effect.fn("LocalBuilder.build")(function* (request: Work) {
+  // The synchronous worker cannot read stdin mid-build. Remove its private
+  // marker to stop optional work between features without losing the studio.
+  const replace = Effect.fn("LocalBuilder.replace")(
+    function* (request: Request, closed: Deferred.Deferred<void>) {
+      if (current || foreground || (yield* Deferred.isDone(closed))) return;
+      const whileExists = yield* fs.makeTempFileScoped({ prefix: "cad-replacement-" });
+      yield* Effect.raceFirst(warm(request, { whileExists }), Deferred.await(closed));
+    },
+    Effect.scoped,
+    Effect.ignore(),
+    oneAtATime.withPermitsIfAvailable(1),
+  );
+
+  const build = Effect.fn("LocalBuilder.build")(function* (
+    request: Work,
+    closed?: Deferred.Deferred<void>,
+  ) {
     foreground++;
-    return yield* Effect.gen(function* () {
+    const result = yield* Effect.gen(function* () {
       if (warming && !("comparePreview" in request) && !warming.neededBy(request))
         yield* Deferred.succeed(warming.cancel, undefined);
+      else if (warming?.whileExists) {
+        const { whileExists, cancel } = warming;
+        yield* fs
+          .remove(whileExists, { force: true })
+          .pipe(Effect.catch(() => Deferred.succeed(cancel, undefined)));
+      }
       return yield* oneAtATime.withPermit(execute(request));
     }).pipe(
       Effect.ensuring(
@@ -300,6 +327,15 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
         }),
       ),
     );
+    if (
+      closed &&
+      "original" in request &&
+      request.original &&
+      result.type === "built" &&
+      result.memoryBytes >= options.replaceAtBytes
+    )
+      yield* Effect.forkIn(replace(request, closed), scope);
+    return result;
   });
 
   // Cancelling the queue interrupts an active preparation. An already

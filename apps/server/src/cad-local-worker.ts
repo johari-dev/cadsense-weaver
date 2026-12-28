@@ -144,6 +144,12 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       request.cache,
       request.prepareOnly === "assembly",
     );
+    // A comparison from disk has no incremental studio. Rebuild precisely
+    // its checked list, including any accepted corrections to face moves.
+    if (typeof request.prepareOnly === "object" && usedOriginal) {
+      const { whileExists } = request.prepareOnly;
+      prime(base, judged.moves, () => NodeFS.existsSync(whileExists));
+    }
     const partly = request.prepareOnly
       ? null
       : buildPartly({ ...request, references: referencesFor(request) }, base, judged);

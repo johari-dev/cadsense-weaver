@@ -101,6 +101,33 @@ import * as readline from "node:readline";
 const send = (answer) => fs.writeSync(1, JSON.stringify(answer) + "\\n");
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { id, features, modelPath, onshape, original, prepareOnly } = JSON.parse(line);
+  const file = process.argv[1];
+  if (onshape?.path?.endsWith("/retire.cadm") && fs.existsSync(file + ".pause")) {
+    fs.writeFileSync(file + ".strict", "");
+    while (!fs.existsSync(file + ".resume")) await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  const retiring = original?.onshapePath.endsWith("/retire.cadm") && !prepareOnly;
+  if (retiring && !fs.existsSync(file + ".old")) {
+    fs.writeFileSync(file + ".old", String(process.pid));
+    while (!fs.existsSync(file + ".finish")) await new Promise(resolve => setTimeout(resolve, 5));
+    send({ type: "built", id, features: [], stop: null, modelId: null, memoryBytes: 2 ** 31 });
+    continue;
+  }
+  if (fs.existsSync(file + ".old")) {
+    if (prepareOnly) {
+      const old = Number(fs.readFileSync(file + ".old"));
+      try { process.kill(old, 0); } catch (error) {
+        if (error.code === "ESRCH") fs.writeFileSync(file + ".gone", "");
+      }
+      fs.writeFileSync(file + ".priming", String(process.pid));
+      // No time left for optional features. Only foreground demand can release this gate.
+      while (!prepareOnly.whileExists || fs.existsSync(prepareOnly.whileExists))
+        await new Promise(resolve => setTimeout(resolve, 5));
+      send({ type: "built", id, features: [], stop: null, modelId: null, memoryBytes: 1 });
+      continue;
+    }
+    fs.appendFileSync(file + ".next", process.pid + " ");
+  }
   if (prepareOnly === "assembly" && original?.onshapePath.endsWith("/pending.cadm")) {
     fs.writeFileSync(process.argv[1] + ".stuck", "");
     while (true);
@@ -197,6 +224,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let pictures = 0;
   const unused = () => Effect.die("Only assembly reads and drawing are expected");
   let beforePicture: Effect.Effect<void> = Effect.void;
+  let beforeNeighbours: Effect.Effect<void> = Effect.void;
   const robotLayer = robot
     ? Layer.merge(
         Layer.succeed(CadAssemblies.CadAssemblies)({
@@ -232,7 +260,10 @@ const startWorld = Effect.fn("startWorld")(function* (
                     stoppedBy: null,
                   }
                 : null,
-            ).pipe(Stream.concat(Stream.never)),
+            ).pipe(
+              Stream.tap(() => beforeNeighbours),
+              Stream.concat(Stream.never),
+            ),
           read: () =>
             Effect.sync(() => {
               if (!original) throw new Error("Missing assembly");
@@ -276,11 +307,12 @@ const startWorld = Effect.fn("startWorld")(function* (
     yield* fs.makeDirectory(path.join(stateDir, "userdata"), { recursive: true });
     yield* fs.writeFileString(path.join(stateDir, "userdata", "cad"), "in the way");
   }
+  const options = {
+    ...LocalBuilder.DEFAULT_OPTIONS,
+    ...(puppet ? { worker, stepTimeout: "1 second" as const } : {}),
+  };
   const context = yield* Layer.build(
-    CadLocalRebuilds.layerWith({
-      ...LocalBuilder.DEFAULT_OPTIONS,
-      ...(puppet ? { worker, stepTimeout: "1 second" } : {}),
-    }).pipe(
+    CadLocalRebuilds.layerWith(options).pipe(
       Layer.provide(robotLayer),
       Layer.provide(
         Layer.succeed(CadMirror.CadMirror)({
@@ -443,6 +475,13 @@ const startWorld = Effect.fn("startWorld")(function* (
     beforePicture: (effect: Effect.Effect<void>) => {
       beforePicture = effect;
     },
+    beforeNeighbours: (effect: Effect.Effect<void>) => {
+      beforeNeighbours = effect;
+    },
+    retireWorker: () => {
+      options.replaceAtBytes = 1;
+    },
+    worker,
     rebuilds,
     edit,
     saved,
@@ -706,6 +745,56 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       assert.notProperty(failed, "originalStop");
     }),
   ),
+);
+
+// The same edit must finish with and without preparation. Hold remaining
+// preparation indefinitely and require the same process for both steps.
+it.live.each(["stay", "close", "switch"])(
+  "an edited preview at the worker memory limit, then %s",
+  (leave) =>
+    run(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const world = yield* startWorld([[mine, bracket]], { puppet: true });
+        const file = world.worker;
+        yield* world.onshapeHasText("", "retire");
+        yield* world.edit(mine, [thickness("20 mm")]);
+        const old = yield* world.watchForFile(".old");
+        const first = leave === "switch" ? yield* world.watchForFile(".strict") : old;
+        if (leave === "switch") yield* fs.writeFileString(file + ".pause", "");
+        const view = yield* world.rebuilds
+          .watch({ threadId: mine })
+          .pipe(Stream.runDrain, Effect.forkScoped);
+        // Switch during the strict check. Joining that revision must not
+        // give the old drawing permission to prepare for the next robot.
+        yield* first;
+        const switching =
+          leave === "switch"
+            ? yield* Effect.forkScoped(world.rebuilds.releaseAssembly, { startImmediately: true })
+            : null;
+        const joined = yield* Effect.forkScoped(world.rebuild(), { startImmediately: true });
+        if (switching) yield* fs.writeFileString(file + ".resume", "");
+        if (switching) yield* old;
+        if (leave === "close") yield* Fiber.interrupt(view);
+        const priming = yield* world.watchForFile(".priming");
+        yield* fs.writeFileString(file + ".finish", "");
+        assert.strictEqual((yield* Fiber.join(joined)).draftRevision, 2);
+        if (switching) yield* Fiber.join(switching);
+        if (leave === "stay") {
+          yield* priming.pipe(Effect.timeout("3 seconds"));
+          assert.isTrue(yield* fs.exists(file + ".gone"));
+        }
+        yield* world.edit(mine, [thickness("25 mm")]);
+        assert.strictEqual((yield* world.rebuild()).draftRevision, 3);
+        if (leave === "stay") {
+          const pid = yield* fs.readFileString(file + ".priming");
+          assert.strictEqual(yield* fs.readFileString(file + ".next"), `${pid} ${pid} `);
+        } else {
+          assert.isFalse(yield* fs.exists(file + ".priming"));
+        }
+        assert.strictEqual(world.onshapeCalls(), 0);
+      }),
+    ),
 );
 
 // Freeze both the worker timeout and the preview grace period. Only Send
@@ -2192,7 +2281,20 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
         yield* setValues(world, { thk: "20 mm" });
         const first = yield* draft;
         const watch = world.rebuilds.watch({ threadId: mine });
-        yield* watch.pipe(Stream.runDrain, Effect.forkScoped);
+        let released = false;
+        let fallback = false;
+        let replaced = false;
+        const tracer = Tracer.make({
+          span: (options) => {
+            if (released && options.name === "CadLocalRebuilds.buildInParts") {
+              fallback = true;
+              world.retireWorker();
+            }
+            if (released && options.name === "LocalBuilder.replace") replaced = true;
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        yield* watch.pipe(Stream.runDrain, Effect.withTracer(tracer), Effect.forkScoped);
         yield* world.until(mine, ({ result }) => result?.draftRevision === first.revision);
         world.onshapeHasNone();
         world.waitForReference(true);
@@ -2221,6 +2323,17 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
         }
         const drawing = yield* Deferred.make<void>();
         const finish = yield* Deferred.make<void>();
+        // A switch while checking a sibling must not let the rejected
+        // picture's fallback prepare another worker for the old robot.
+        if (mode === "shared")
+          world.beforeNeighbours(
+            Effect.gen(function* () {
+              yield* world.rebuilds.releaseAssembly;
+              yield* world.onshapeHas(other).pipe(Effect.orDie);
+              world.waitForReference(false);
+              released = true;
+            }),
+          );
         if (mode === "independent")
           world.beforePicture(
             Effect.andThen(Deferred.succeed(drawing, undefined), Deferred.await(finish)),
@@ -2246,11 +2359,17 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
           ),
           Stream.runHead,
           Effect.map(Option.getOrThrow),
+          Effect.withTracer(tracer),
           Effect.timeout("12 seconds"),
         );
         if (mode !== "independent") {
           assert.strictEqual(world.pictures(), 0);
           assert.isUndefined(observed.picture);
+          if (mode === "shared") {
+            assert.strictEqual((yield* world.rebuild()).draftRevision, revision);
+            assert.isTrue(fallback);
+            assert.isFalse(replaced);
+          }
           return;
         }
         assert.strictEqual(observed.picture?.modelId, "picture 1");

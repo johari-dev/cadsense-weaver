@@ -172,6 +172,21 @@ it("warms the first partial edit before the shape arrives, even with a saved com
   }
 });
 
+it("yields a replacement to an edit after A and keeps exactly the finished prefix", () => {
+  const base = { ...given(here), onshape };
+  const saved = builder().prepare("test", base);
+  const ran: string[] = [];
+  const worker = makeBuilder(runtime, { onFeature: (id) => ran.push(id), onDrawing: () => {} });
+  worker.prime(base, saved.moves, () => !ran.includes("A"));
+  expect(ran).toEqual(["ASketch", "A"]);
+  ran.length = 0;
+  const edit = given(changed("B", "14 mm"));
+  const warm = worker.buildPartly(edit, base, saved);
+  expect(ran[0]).toBe("BSketch");
+  expect(warm?.made).toHaveLength(1);
+  expect(warm?.file).toEqual(builder().buildPartly(edit, base, saved)?.file);
+});
+
 // Preparing a different tab in the same thread must not evict the edited studio.
 it("keeps the open part's incremental state while preparing another assembly tab", () => {
   const ran: string[] = [];
@@ -1595,7 +1610,28 @@ it.each([
     okMoves: [features.at(-1)!.featureId],
   };
   // The same pick succeeds when A can be built.
-  expect(builder().prepare("test", { ...before, features: input.features }).moves?.size).toBe(1);
+  const valid = { ...before, features: input.features };
+  const saved = builder().prepare("test", valid);
+  expect(saved.moves?.size).toBe(1);
+  // A disk comparison includes the accepted move. Rebuild its exact list
+  // in the new process. A changed variable replays every feature, so check
+  // reuse on the unchanged list and compare the resize with a cold build.
+  for (const moves of [undefined, saved.moves]) {
+    const executed: string[] = [];
+    const restored = makeBuilder(runtime, {
+      onFeature: (id) => executed.push(id),
+      onDrawing: () => {},
+    });
+    restored.prime(valid, moves);
+    expect(executed).toContain("ASketch");
+    executed.length = 0;
+    restored.buildPartly({ ...valid, draft }, valid, saved);
+    expect(executed.includes("ASketch")).toBe(!moves);
+    const resized = { ...input, draft, variables: [{ name: "depth", value: "0.012 meter" }] };
+    const warm = restored.buildPartly(resized, valid, saved);
+    expect(warm?.made).toMatchObject([{ syncedPartId: "JA" }]);
+    expect(warm?.file).toEqual(builder().buildPartly(resized, valid, saved)?.file);
+  }
   const first = builder();
   first.prime(before);
   first.prepare("test", before, true);
