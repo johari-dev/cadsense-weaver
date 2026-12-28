@@ -323,11 +323,7 @@ function VariableRow(props: {
         <span className="truncate leading-snug">{props.description}</span>
       ) : null}
       <span
-        className={cn(
-          "font-mono text-2xs",
-          props.description !== undefined ? "truncate" : "wrap-anywhere",
-          props.description && "text-muted-foreground",
-        )}
+        className={cn("truncate font-mono text-2xs", props.description && "text-muted-foreground")}
       >
         #{props.name}
       </span>
@@ -339,23 +335,20 @@ function VariableRow(props: {
       {props.description ? null : (
         <VariableIcon className="size-3.5 shrink-0 text-muted-foreground" />
       )}
-      {props.description === undefined ? (
-        name
-      ) : (
-        <PartDetail
-          label={`${props.description} #${props.name}`.trim()}
-          className="min-w-0 flex-1 font-normal"
-        >
-          {name}
-        </PartDetail>
-      )}
-      {props.description === undefined ? (
-        props.children
-      ) : (
-        <div className="flex min-w-0 max-w-[min(7rem,50%)] justify-end wrap-anywhere [&_s]:max-w-12 [&_s]:shrink-0 [&_s]:truncate [&>div]:min-w-0">
-          {props.children}
-        </div>
-      )}
+      <PartDetail
+        label={`${props.description ?? ""} #${props.name}`.trim()}
+        className="min-w-0 flex-1 font-normal"
+      >
+        {name}
+      </PartDetail>
+      <div
+        className={cn(
+          "flex min-w-0 justify-end wrap-anywhere [&_s]:max-w-12 [&_s]:shrink-0 [&_s]:truncate [&>div]:min-w-0",
+          props.description === undefined ? "max-w-3/5" : "max-w-[min(7rem,50%)]",
+        )}
+      >
+        {props.children}
+      </div>
     </li>
   );
 }
