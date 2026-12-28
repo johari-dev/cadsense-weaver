@@ -7103,6 +7103,7 @@ it.each([
   "lost viewer",
   "switch robot",
   "withdrawn",
+  "preview failed",
   "other assembly version",
 ])("typing through the receipt: %s", async (order) => {
   const { assembly, draft, batch, rebuild, loading } = previewedRobot();
@@ -7210,16 +7211,34 @@ it.each([
     expect(app.asked.models.slice(since)).toEqual(["local 36"]);
     return;
   }
-  if (order === "withdrawn")
+  const stopped = rebuiltHere(305, "outline", { modelId: null });
+  const unsupported = { ...stopped, originalStop: stopped.stop! };
+  const waiting = { ...unsupported, referencePending: true as const };
+  const checking = page.getByText("Onshape is checking this preview.");
+  const building = { _tag: "building", draftRevision: 305 } as const;
+  if (order === "48") {
+    // The receipt clears before the first rebuild. The synced part file
+    // arrives after the assembly, so the same draft is then rebuilt again.
+    await act(() => vi.advanceTimersByTime(4100));
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: waiting } }));
+    expect(app.asked.models.slice(since)).toEqual([]);
+    await expect.element(checking).not.toBeInTheDocument();
+    await act(() =>
+      app.cad.set({ rebuild: { rebuilding: null, result: waiting, preview: building } }),
+    );
+    await expect.element(checking).toBeVisible();
+  }
+  if (order === "withdrawn" || order === "preview failed")
     await act(() =>
       app.cad.set({
-        rebuild: {
-          rebuilding: null,
-          result: rebuiltHere(305, "outline", {
-            modelId: null,
-            stop: { reason: "not-supported", featureId: null, message: "Custom feature" },
-          }),
-        },
+        rebuild:
+          order === "withdrawn"
+            ? { rebuilding: null, result: unsupported, preview: building }
+            : {
+                rebuilding: null,
+                result: waiting,
+                preview: { _tag: "failed", draftRevision: 305, problems: [] },
+              },
       }),
     );
   if (order !== "48" && order !== "48 then 50") {
@@ -7245,25 +7264,35 @@ it.each([
   await expect.element(button("Measure")).toBeDisabled();
   await expect.element(button("Section")).toBeDisabled();
   if (order === "48") {
-    await act(() => vi.advanceTimersByTime(4100));
-    const checking = page.getByText("Onshape is checking this preview.");
-    await expect.element(checking).not.toBeInTheDocument();
-    await act(() =>
-      app.cad.set({
-        rebuild: {
-          rebuilding: 305,
-          result: null,
-          preview: { _tag: "building", draftRevision: 305 },
-        },
-      }),
-    );
+    await expect.element(checking).toBeVisible();
+    await act(() => app.cad.set({ rebuild: { rebuilding: 305, result: null, preview: building } }));
     await expect.element(checking).toBeVisible();
   }
   const fresh = picture(305, later === next ? 48 : 50);
+  const rebuilt = {
+    ...unsupported,
+    partly: {
+      level: "probable" as const,
+      modelId: fresh.drawing.partModelId,
+      features: fresh.result.features,
+      made: [],
+      doubtful: [],
+      leftOut: [],
+    },
+  };
+  if (order === "48") {
+    await act(() =>
+      app.cad.set({
+        rebuild: { rebuilding: null, result: rebuilt, preview: building, placingDraft: true },
+      }),
+    );
+    expect(app.asked.models.slice(since)).toEqual([]);
+  }
   await act(() =>
     app.cad.set({
       rebuild: {
         ...fresh,
+        ...(order === "48" && { result: rebuilt, preview: building }),
         drawing: { ...fresh.drawing, baseModelId: complete.modelId, modelId: "rebuilt size" },
       },
     }),

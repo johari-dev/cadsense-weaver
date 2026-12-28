@@ -596,6 +596,7 @@ it.layer(layerTest)("CadModels", (it) => {
         ...missing,
         partsWithoutShape: 35,
       });
+      expect(yield* models.shapesOf(threadId, base)).not.toHaveProperty("referencePending");
       // The count is of that version alone.
       const later = { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) };
       expect((yield* models.shapesOf(threadId, later)).partsWithoutShape).toBe(0);
@@ -603,8 +604,11 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(yield* models.shapesOf(threadId, base)).toMatchObject({
         ...missing,
         partsWithoutShape: 0,
+        referencePending: true,
       });
+      expect(yield* models.shapesOf(threadId, later)).not.toHaveProperty("referencePending");
       yield* drop(0);
+      expect(yield* models.shapesOf(threadId, base)).not.toHaveProperty("referencePending");
       expect((yield* models.shapesOf(threadId, base)).synced).toBe("same");
       const folder = path.join(stateDir, "cad-models", "threads");
       const [record] = yield* fs.readDirectory(folder);

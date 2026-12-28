@@ -177,6 +177,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   /** Unless told otherwise, Onshape builds each part as this computer does. The puppet has no engine. */
   let onshape: string | null | undefined = puppet ? null : undefined;
   let synced: CadModels.SyncedMatch = "same";
+  let referencePending = false;
   let text: { readonly path: string; readonly content: string } | null = null;
   const stateDir = path.join(folder, "state");
   if (brokenState) {
@@ -226,6 +227,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               Effect.map((onshapePath) => ({
                 onshapePath,
                 synced,
+                ...(referencePending && { referencePending: true as const }),
                 storedAt: null,
                 partsWithoutShape: 0,
                 localRevision: saved.get(threadId)?.revision ?? null,
@@ -357,6 +359,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** Whether the stored shape is of another Part Studio than the copy. */
     onshapeIsOfAnother: (isOther: boolean) => {
       synced = isOther ? "other" : "same";
+    },
+    waitForReference: (waiting: boolean) => {
+      synced = waiting ? "other" : "same";
+      referencePending = waiting;
     },
     afterShapesRead: (effect: Effect.Effect<void>) => {
       afterRead = effect;
@@ -2014,12 +2020,26 @@ it.live("compares each saved preview part by id and remembers only the checked e
         { variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()] },
       );
       yield* world.rebuild(other);
-      yield* world.onshapeHas(other);
       const resize = Effect.fnUntraced(function* (thk: string) {
         yield* setValues(world, { thk });
         return yield* world.rebuild();
       });
-      const first = yield* resize("20 mm");
+      // A deferred shape read can finish without another change to the draft.
+      world.onshapeHasNone();
+      const unsupported = yield* resize("20 mm");
+      assert.strictEqual(unsupported.stop?.reason, "not-supported");
+      assert.notProperty(unsupported, "referencePending");
+      world.waitForReference(true);
+      const waiting = yield* world.rebuild();
+      assert.strictEqual(waiting.stop?.reason, "not-supported");
+      assert.strictEqual(waiting.originalStop?.reason, "not-supported");
+      assert.isUndefined(waiting.partly);
+      assert.propertyVal(waiting, "referencePending", true);
+      world.waitForReference(false);
+      yield* world.onshapeHas(other);
+      const first = yield* world.rebuild();
+      assert.strictEqual(first.draftRevision, waiting.draftRevision);
+      assert.notProperty(first, "referencePending");
       assert.strictEqual(first.partly?.level, "probable", JSON.stringify(first));
       const { modelId: localModelId, made } = first.partly!;
       const fs = yield* FileSystem.FileSystem;
@@ -2063,8 +2083,13 @@ it.live("compares each saved preview part by id and remembers only the checked e
         yield* compare({ ...args, draftRevision: repeat.draftRevision, onshapeModelId: different }),
         "differs",
       );
-      assert.isUndefined((yield* world.rebuild()).partly);
-      assert.isUndefined((yield* resize("22 mm")).partly);
+      // A live mismatch strips the picture. The next rebuild is also blocked.
+      for (const stopped of [yield* world.rebuild(), yield* resize("22 mm")]) {
+        assert.isUndefined(stopped.partly);
+        assert.strictEqual(stopped.stop?.reason, "not-supported");
+        assert.strictEqual(stopped.originalStop?.reason, "not-supported");
+        assert.notProperty(stopped, "referencePending");
+      }
       assert.isUndefined((yield* resize("20 mm")).partly);
     }),
   ),
