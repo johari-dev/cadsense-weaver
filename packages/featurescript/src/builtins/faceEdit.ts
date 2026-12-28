@@ -803,11 +803,45 @@ function settled(oc: Oc, history: History, shapes: readonly Shape[]): History {
 }
 
 /**
+ * SimplifyResult can splice curved intersection edges and damage the cylinder they
+ * lie on, even in the inputs of a non-destructive cut. Try that merge on a copy
+ * before risking the original. Require a valid cut without redundant faces or
+ * split lines or circles. A spline rim can still consist of several edges.
+ */
+function keepRawCut(oc: Oc, raw: Shape): boolean {
+  const splines = subShapes(oc, raw, "EDGE").filter(
+    (edge) => curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))) === "BSplineCurve",
+  );
+  if (splines.length < 2) return false;
+  const seen = new ShapeSet<true>(oc);
+  const meet = splines.some((edge) =>
+    subShapes(oc, edge, "VERTEX").some((vertex) => {
+      if (seen.has(vertex)) return true;
+      seen.set(vertex, true);
+      return false;
+    }),
+  );
+  if (!meet || redundancies(oc, raw).length > 0) return false;
+  const trial = new oc.ShapeUpgrade_UnifySameDomain(copyOf(oc, raw).shape, true, true, true);
+  try {
+    trial.SetAngularTolerance(1e-9);
+    trial.Build();
+    return (
+      !new oc.BRepCheck_Analyzer(trial.Shape(), true, false).IsValid() &&
+      new oc.BRepCheck_Analyzer(raw, true, false).IsValid()
+    );
+  } finally {
+    trial.delete();
+  }
+}
+
+/**
  * What a built boolean made, tidied the way Parasolid tidies: faces left split on one surface and
  * edges split on one curve are merged, except where the operation's `inputs` were already split
  * (a face split on purpose stays split) and any edges or vertices `keep` names. Without anything to
  * keep, OpenCascade's own simplification runs with its exact history; otherwise UnifySameDomain
  * keeps those shapes and its history is found by geometry (it copies every shape it touches).
+ * A cut that would be damaged by joining spline edges can keep the raw history instead.
  * Cylinder seams that split a rim arc then move to a vertex the rim has (see {@link seatSeams}).
  */
 export function tidied(
@@ -839,7 +873,8 @@ export function tidied(
   ];
   const before = kept.length ? rawHistory : settled(oc, rawHistory, operands);
   if (kept.length === 0) {
-    algorithm.SimplifyResult(true, true, 1e-9);
+    if (!(algorithm instanceof oc.BRepAlgoAPI_Cut && keepRawCut(oc, raw)))
+      algorithm.SimplifyResult(true, true, 1e-9);
     done = { shape: algorithm.Shape(), history: historyOf(oc, algorithm) };
   } else {
     const unified = unifyKeeping(oc, raw, kept);

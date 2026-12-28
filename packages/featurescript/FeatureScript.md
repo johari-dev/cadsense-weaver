@@ -408,6 +408,10 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   that a cut takes nothing from stays as it was, and isn't in doubt if the tool only stands against it
   along one plane (`cutEach`). A merged entity carries every source's attributes. Faces take `APPEARANCE` and `NAME` properties,
   which follow them through operations and patterns.
+- A subtraction can leave a curved rim in several spline segments. When joining them would
+  invalidate the solid, the engine keeps the valid cut and its original face history. The rim
+  can then have more edges and vertices than Onshape's. A matching face count and volume
+  alone do not establish that a later pick of a rim segment has the same meaning.
 - A replayed feature stops where an input needs one thing and a pick finds several, or several picks do.
   The message names the feature, the input, the pick and how many. Which inputs take one comes from
   std's dialogs (`singlePicksOf`), plus those std reads one by one (`ONE_BY_ONE`), and builtins that

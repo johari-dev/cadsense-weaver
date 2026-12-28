@@ -74,6 +74,8 @@ export interface QueryEnv {
   readonly pick?: string | undefined;
   /** Whether what's found goes through a filter next, which may leave out what isn't certain. */
   readonly narrowed?: boolean;
+  /** The parent tests the curve itself and can discard pieces before the rim check. */
+  readonly filtersRim?: boolean;
 }
 
 /** The operations of a feature that an id in a pick names. */
@@ -326,7 +328,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   const pick = map.getField("replayedPick");
   if (typeof pick === "string") {
     const query = unlabelled(map);
-    const found = evaluateQuery({ ...env, pick, narrowed: false }, query);
+    const found = evaluateQuery({ ...env, pick, narrowed: false, filtersRim: false }, query);
     const as = untag(map.getField("replayedAs"));
     if (as !== undefined) {
       const each = untag(map.getField("replayedEach")) === true;
@@ -358,12 +360,19 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     return found;
   }
   // Saved picks stop by themselves unless each thing they name is there.
-  if (map.getField("savedPick") === true)
-    return certain(env, evaluatePick({ ...env, pick: undefined }, map));
+  if (map.getField("savedPick") === true) {
+    const strict = { ...env, pick: undefined, filtersRim: false };
+    return certain(strict, evaluatePick(strict, map));
+  }
   const type = text(map.getField("queryType"));
   // What a filter leaves out doesn't matter; for anything else it could change what's found.
   const narrows = type !== null && NARROWING.has(type);
-  const found = matches({ ...env, narrowed: narrows }, map);
+  const filtersRim =
+    type === "PARALLEL_EDGES" ||
+    type === "CONTAINS_POINT" ||
+    type === "CLOSEST_TO" ||
+    type === "FARTHEST_ALONG";
+  const found = matches({ ...env, narrowed: narrows, filtersRim }, map);
   if (env.pick !== undefined && !env.narrowed) certain(env, found);
   if (env.pick !== undefined && type !== null && BY_ID.has(type)) {
     // `makeId("Cut.boolean")` would be `makeId("Cut") + "boolean"`, unseen by the checks here, and an
@@ -407,6 +416,16 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
 
 /** `found`, unless it isn't known whether Onshape has all of it (see `Origin.unsure`). */
 function certain(env: QueryEnv, found: Entity[]): Entity[] {
+  if (!env.filtersRim)
+    for (const entity of found) {
+      if (entity.bodyType !== "SOLID" || (entity.type !== "EDGE" && entity.type !== "VERTEX"))
+        continue;
+      const body = env.state.entities.get(entity.body);
+      if (body && splitRims(env.oc, body.shape).has(entity.shape))
+        return env.unsupported(
+          "This curved rim may be in two pieces here with an extra vertex. Wait for Onshape's shape before picking it.",
+        );
+    }
   const [why] = found.flatMap(({ id }) => env.state.origins.get(id)?.[0]?.unsure ?? []);
   return why === undefined
     ? found
@@ -422,6 +441,7 @@ function certain(env: QueryEnv, found: Entity[]): Entity[] {
 export const asPick = (env: QueryEnv, label: string): QueryEnv => ({
   ...env,
   pick: label,
+  filtersRim: false,
   picked: undefined,
 });
 
@@ -519,6 +539,46 @@ export function tooMany(pick: string, things: readonly Entity[]): string {
   return `${nameOf(pick.slice(0, at))}: pick ${pick.slice(at + 1)} finds ${counted(things)} where one is needed, and which one Onshape would take isn't known. Pick a single one, by direction or shape.`;
 }
 
+function incidentEdges(oc: Oc, shape: Shape) {
+  const ends = new ShapeSet<{ real: Shape[]; seam: boolean }>(oc);
+  const real = new ShapeSet<true>(oc);
+  for (const edge of topology(oc, shape).edges) real.set(edge, true);
+  for (const edge of subShapes(oc, shape, "EDGE")) {
+    if (oc.BRep_Tool.Degenerated(oc.TopoDS.Edge(edge))) continue;
+    for (const vertex of subShapes(oc, edge, "VERTEX")) {
+      const at = ends.get(vertex) ?? { real: [], seam: false };
+      ends.set(
+        vertex,
+        real.has(edge) ? { ...at, real: [...at.real, edge] } : { ...at, seam: true },
+      );
+    }
+  }
+  return ends;
+}
+
+// Keeping a valid cut can leave a spline in pieces. Neither a piece nor the point
+// where two meet necessarily exists in Onshape. Check the current topology so
+// this holds for later cuts and copies too.
+const rejoins = (oc: Oc, edge: Shape) =>
+  ["Line", "Circle"].includes(curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))));
+
+const rims = new WeakMap<Shape, ShapeSet<true>>();
+function splitRims(oc: Oc, shape: Shape): ShapeSet<true> {
+  const cached = rims.get(shape);
+  if (cached) return cached;
+  const result = new ShapeSet<true>(oc);
+  const ends = incidentEdges(oc, shape);
+  for (const vertex of subShapes(oc, shape, "VERTEX")) {
+    const edges = ends.get(vertex)?.real;
+    if (edges?.length === 2 && !edges.some((edge) => rejoins(oc, edge))) {
+      result.set(vertex, true);
+      for (const edge of edges) result.set(edge, true);
+    }
+  }
+  rims.set(shape, result);
+  return result;
+}
+
 /**
  * Vertices of `body` where only OpenCascade ends an edge: on a round face's seam, or (on a curve its
  * merging can't rejoin) where one was, with just the edge's other piece going on from there. That's
@@ -529,26 +589,15 @@ export function seamCuts(
   body: Pick<Entity, "shape" | "bodyType">,
   surfaces = false,
 ): ShapeSet<true> {
-  const ends = new ShapeSet<{ real: Shape[]; seam: boolean }>(oc);
-  const real = new ShapeSet<true>(oc);
-  for (const edge of topology(oc, body.shape).edges) real.set(edge, true);
-  for (const edge of subShapes(oc, body.shape, "EDGE")) {
-    if (oc.BRep_Tool.Degenerated(oc.TopoDS.Edge(edge))) continue;
-    for (const vertex of subShapes(oc, edge, "VERTEX")) {
-      const at = ends.get(vertex) ?? { real: [], seam: false };
-      ends.set(
-        vertex,
-        real.has(edge) ? { ...at, real: [...at.real, edge] } : { ...at, seam: true },
-      );
-    }
-  }
-  const rejoins = (edge: Shape) =>
-    ["Line", "Circle"].includes(curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))));
+  const ends = incidentEdges(oc, body.shape);
   const cuts = new ShapeSet<true>(oc);
   for (const vertex of subShapes(oc, body.shape, "VERTEX")) {
     const at = ends.get(vertex);
     if (at?.real.length !== 2) continue;
-    if (at.seam || ((surfaces || body.bodyType === "SOLID") && !at.real.some(rejoins)))
+    if (
+      at.seam ||
+      ((surfaces || body.bodyType === "SOLID") && !at.real.some((edge) => rejoins(oc, edge)))
+    )
       cuts.set(vertex, true);
   }
   return cuts;
