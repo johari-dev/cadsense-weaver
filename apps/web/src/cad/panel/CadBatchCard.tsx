@@ -1934,17 +1934,14 @@ function GoingOn(props: BatchCardProps) {
   return (
     <section
       aria-label={gt`Send to Onshape and merge`}
-      className={cn(
-        CAD_SURFACE_CLASS,
-        "flex flex-col gap-1.5 py-1 pr-1 pl-3",
-        props.robot ? "w-fit max-w-full" : "w-full @2xl:w-75",
-      )}
+      className={cn(CAD_SURFACE_CLASS, "flex w-full max-w-75 flex-col gap-1.5 py-1 pr-1 pl-3")}
     >
       <div className="flex min-h-7 items-center gap-2">
         <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info" />
         {props.robot && !isStopping ? (
           <p
-            className="pr-2 font-medium tabular-nums"
+            // Reserve the second line before a longer time wraps and moves Stop.
+            className="flex min-h-[2lh] min-w-0 flex-1 items-center font-medium tabular-nums"
             ref={tickTextContent(
               (now) =>
                 gt`Sending to Onshape, ${{ seconds: Math.max(0, Math.floor((now - started) / 1000)) }} s`,
@@ -1955,7 +1952,7 @@ function GoingOn(props: BatchCardProps) {
           <>
             <p className="min-w-0 flex-1 font-medium">{where}</p>
             <time
-              className="shrink-0 tabular-nums text-muted-foreground"
+              className="min-w-10 shrink-0 text-right tabular-nums text-muted-foreground"
               ref={tickLiveDuration(started, messages)}
             />
           </>
@@ -2043,9 +2040,7 @@ function InMain(props: BatchCardProps) {
       aria-label={title}
       className={cn(
         CAD_SURFACE_CLASS,
-        "flex max-h-[min(26rem,100%)] max-w-full flex-col gap-1.5 px-3 py-2",
-        !props.robot && "ml-auto",
-        showDetails ? "w-full @2xl:w-75" : "w-fit @2xl:max-w-75",
+        "flex max-h-[min(26rem,100%)] w-full max-w-75 flex-col gap-1.5 px-3 py-2",
       )}
     >
       <h3 className="flex items-center gap-1.5 text-sm font-medium text-success-foreground">

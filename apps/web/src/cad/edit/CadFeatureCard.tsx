@@ -174,7 +174,7 @@ export function CadFeatureCard(props: CardProps) {
         "pointer-events-auto flex w-74 flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl",
         props.isInColumn
           ? "min-h-24 w-full shrink rounded-none border-0 bg-transparent shadow-none"
-          : "absolute top-2.5 left-2.5 ml-(--cad-rail) max-h-[calc(100%-7rem-var(--cad-row,0px))] max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] @max-2xl:z-10",
+          : "absolute top-2.5 left-2.5 ml-(--cad-rail) max-h-[calc(100%-1.75rem-var(--cad-notes,5.25rem)-var(--cad-row,0px))] max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] @max-2xl:z-10",
       )}
     >
       <div className="flex items-center gap-1 border-b px-2 py-1.5 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11">

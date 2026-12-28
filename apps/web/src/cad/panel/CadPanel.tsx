@@ -48,7 +48,13 @@ import { NO_MODEL } from "../edit/useBatchChecks";
 import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
 import { PanelKeysContext, usePanelKeys, usePanelKeysIn } from "../panelKeys";
 import type { CadViewer } from "../viewer/cadViewerTypes";
-import { BatchAnnouncement, CadBatchCard, UnreadableEdits } from "./CadBatchCard";
+import {
+  BatchAnnouncement,
+  CadBatchCard,
+  isSendProgress,
+  isSendResult,
+  UnreadableEdits,
+} from "./CadBatchCard";
 import { CadChangeList, type RenamePart } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText } from "./cadErrorText";
@@ -97,7 +103,7 @@ import {
   cadPanelSlots,
   type CadShapeFacts,
 } from "./slots";
-import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
+import { CAD_NOTE_CLASS, CAD_STATUS_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type OpenEdits, OpenEditNote, useOpenEdits } from "./openEdits";
 import {
   type CadActions,
@@ -175,6 +181,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly known: CadBatchId | null;
   } | null>(null);
   const root = useRef<HTMLElement>(null);
+  const [closedWarning, setClosedWarning] = useState<string | null>(null);
+  const [statusLine, setStatusLine] = useState<HTMLDivElement | null>(null);
   const holdsFocus = useRef(false);
   const { keys, noteFocus, notePress } = usePanelKeysIn(root);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the form for the link goes away with what it did, which drops the browser's focus to the page
@@ -512,6 +520,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       lookAt(asked.milestoneId);
     }
     const showShape = (shape: CadShape) => {
+      if (shape === "local") setClosedWarning(null);
       setPicked({ threadKey, shape, branch });
       setLookingAt((now) => now && { ...now, isWanted: false });
       const next = find(shape);
@@ -532,6 +541,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         <CadShapeRow
           // Not the same as that of its sibling, or React leaves copies of both behind.
           key={`shapes ${threadKey}`}
+          statusLine={statusLine}
+          closedWarning={closedWarning}
+          onCloseWarning={setClosedWarning}
           threadRef={threadRef}
           copy={copy}
           batch={batch}
@@ -644,6 +656,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             isFlipped={isFlipped}
             isMilestoneChosen={isMilestoneChosen}
             hasRow={row !== null}
+            setStatusLine={setStatusLine}
+            onRevealWarning={closedWarning && row ? () => setClosedWarning(null) : null}
             nowPreviewId={now?._tag === "local" ? now.preview?.batchId : undefined}
             localResult={result}
             previewing={
@@ -712,6 +726,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         {row}
         {copy.onshape !== null && !link.isAsking && !(leavesCopies && !isSent) ? null : (
           <CadFirstSend
+            statusLine={statusLine}
             key={`first send ${threadKey}`}
             threadRef={threadRef}
             copy={copy}
@@ -992,6 +1007,8 @@ interface SeenShape {
 
 /** Everything that floats over the model. */
 function OpenedPartStudio(props: {
+  readonly onRevealWarning: (() => void) | null;
+  readonly setStatusLine: (host: HTMLDivElement | null) => void;
   readonly threadRef: ScopedThreadRef;
   readonly syncing: boolean;
   /** Null for a part that is not in Onshape. */
@@ -1063,7 +1080,7 @@ function OpenedPartStudio(props: {
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
     reportFailure: false,
   });
-  const { openEdits } = props;
+  const { openEdits, setStatusLine } = props;
   const [dismissed, setDismissed] = useLocalStorage(
     `t3code:cad-dismissed-batch:${scopedThreadKey(threadRef)}`,
     null,
@@ -1217,9 +1234,11 @@ function OpenedPartStudio(props: {
   // A milestone has no editing layer to ask it.
   usePanelKeys({ escape: () => !hasEditLayer && closeTool() });
   const [wordsPlace, setWordsPlace] = useState<HTMLDivElement | null>(null);
+  const floatingSend = batch && !isOther && (isSendProgress(batch) || isSendResult(batch));
   const notes = (
     <>
-      {isPreview && (isGone || phase === "loading") ? null : (
+      {(isPreview && (isGone || phase === "loading")) ||
+      (floatingSend && isLoading(phase)) ? null : (
         <ModelNote
           threadRef={threadRef}
           phase={phase}
@@ -1358,7 +1377,7 @@ function OpenedPartStudio(props: {
       ref={root}
       tabIndex={-1}
       data-cad-in-use={(cutting || measuring ? "tool" : undefined) satisfies InUse}
-      className="pointer-events-none absolute inset-0 outline-none"
+      className="pointer-events-none absolute inset-0 outline-none [container-type:size] [--cad-notes:min(10rem,30cqh)]"
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
     >
@@ -1420,6 +1439,7 @@ function OpenedPartStudio(props: {
       <InModelHeader at="source">
         {copy && labelled !== null ? (
           <CadShapeLabel
+            onRevealWarning={props.onRevealWarning}
             shown={labelled.source}
             merged={showsMerge !== null}
             isBehind={
@@ -1503,7 +1523,7 @@ function OpenedPartStudio(props: {
             />
           </div>
         )}
-        {card === null || isOther ? lost : null}
+        {card === null || isOther || floatingSend ? lost : null}
         {batch === null && hasNotices ? (
           <div
             className={cn(
@@ -1523,8 +1543,15 @@ function OpenedPartStudio(props: {
       ) : null}
       {/* One column, so that the words and the card never cover each other. With room, the card goes to its top. */}
       <div className="absolute inset-x-2.5 bottom-2.5 mb-(--cad-row) ml-(--cad-rail) flex max-h-[calc(100%-4rem-var(--cad-row))] flex-col items-center gap-2 @2xl:top-2.5 @2xl:max-h-none @2xl:flex-col-reverse @2xl:justify-between">
-        <div className="z-20 flex max-w-full shrink-0 flex-col items-center gap-1.5">
-          {notes}
+        <div className="z-20 flex w-full shrink-0 flex-col items-center gap-1.5">
+          <div data-cad-status className={cn(CAD_STATUS_CLASS, "max-h-(--cad-notes)")}>
+            {floatingSend ? card : null}
+            <div
+              ref={setStatusLine}
+              className="flex flex-col gap-1.5 not-has-[>:not(:empty)]:sr-only"
+            />
+            {notes}
+          </div>
           <div
             ref={setWordsPlace}
             className="flex max-w-full flex-col items-center gap-1.5 empty:hidden"
@@ -1533,7 +1560,7 @@ function OpenedPartStudio(props: {
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
         </div>
-        {card === null || isOther ? null : (
+        {card === null || isOther || floatingSend ? null : (
           <div className="pointer-events-auto z-20 flex min-h-0 w-full flex-col items-end gap-1.5 @2xl:w-auto @2xl:self-end">
             {lost}
             <div ref={review} className="flex min-h-0 w-full">

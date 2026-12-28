@@ -797,8 +797,10 @@ it("C10 the line goes with the link, stays hidden, and is of one chat only", asy
   await expect.element(beside).not.toBeInTheDocument();
   await app.write(LINK);
   await expect.element(beside).toBeVisible();
+  const before = box.element().getBoundingClientRect().toJSON();
   await hide.click();
   await expect.element(beside).not.toBeInTheDocument();
+  expect(box.element().getBoundingClientRect().toJSON()).toEqual(before);
   await app.goTo(app.other);
   await expect.element(beside).not.toBeInTheDocument();
   await app.goTo(app.here);
