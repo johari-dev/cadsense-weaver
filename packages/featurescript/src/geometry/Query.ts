@@ -328,7 +328,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
   const pick = map.getField("replayedPick");
   if (typeof pick === "string") {
     const query = unlabelled(map);
-    const found = evaluateQuery({ ...env, pick, narrowed: false }, query);
+    const found = evaluateQuery({ ...env, pick, narrowed: false, filtersRim: false }, query);
     const as = untag(map.getField("replayedAs"));
     if (as !== undefined) {
       const each = untag(map.getField("replayedEach")) === true;
@@ -360,8 +360,10 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     return found;
   }
   // Saved picks stop by themselves unless each thing they name is there.
-  if (map.getField("savedPick") === true)
-    return certain(env, evaluatePick({ ...env, pick: undefined }, map));
+  if (map.getField("savedPick") === true) {
+    const strict = { ...env, pick: undefined, filtersRim: false };
+    return certain(strict, evaluatePick(strict, map));
+  }
   const type = text(map.getField("queryType"));
   // What a filter leaves out doesn't matter; for anything else it could change what's found.
   const narrows = type !== null && NARROWING.has(type);
@@ -439,6 +441,7 @@ function certain(env: QueryEnv, found: Entity[]): Entity[] {
 export const asPick = (env: QueryEnv, label: string): QueryEnv => ({
   ...env,
   pick: label,
+  filtersRim: false,
   picked: undefined,
 });
 

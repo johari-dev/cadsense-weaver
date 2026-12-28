@@ -99,7 +99,7 @@ it("keeps a valid cut through a curved channel when joining the rim edges would 
   expect(last.console.map((text) => text.trim())).toEqual(["1", "7", "7", "11"]);
   expect(solidVolumes(result)).toHaveLength(1);
   // A recorded pick cannot assume these extra segments or their vertices exist in Onshape.
-  const pick = (query: string) =>
+  const pick = (query: string, use = "selected") =>
     studio
       .run([
         ...channel,
@@ -107,11 +107,15 @@ it("keeps a valid cut through a curved channel when joining the rim edges would 
           body: `
     const wall = evaluateQuery(context, qCreatedBy(makeId("Feature1") + "bottom", EntityType.FACE))[0];
     const selected = mergeMaps(${query}, { "replayedPick" : "test/input 1" }) as Query;
-    println(size(evaluateQuery(context, selected)));
+    println(size(evaluateQuery(context, ${use})));
   `,
         },
       ])
       .features.at(-1)!;
+  const rim = "qAdjacent(wall, AdjacencyType.EDGE, EntityType.EDGE)";
+  const near = (edges: string) => `qClosestTo(${edges}, vector(0,-60,15) * millimeter)`;
+  expect(pick(near(rim)).fault?.message).toMatch(/curved rim/i);
+  expect(pick(rim, near("selected")).fault?.message).toMatch(/curved rim/i);
   const straight = pick(
     "qParallelEdges(qOwnedByBody(qOwnerBody(wall), EntityType.EDGE), vector(0,0,1))",
   );
@@ -124,9 +128,7 @@ it("keeps a valid cut through a curved channel when joining the rim edges would 
     wallPick.console.map((s) => s.trim()),
     wallPick.fault?.message ?? wallPick.statusEnum ?? "",
   ).toEqual(["1"]);
-  expect(pick("qAdjacent(wall, AdjacencyType.EDGE, EntityType.EDGE)").fault?.message).toMatch(
-    /curved rim/i,
-  );
+  expect(pick(rim).fault?.message).toMatch(/curved rim/i);
   expect(pick("qAdjacent(wall, AdjacencyType.VERTEX, EntityType.VERTEX)").fault?.message).toMatch(
     /curved rim/i,
   );
