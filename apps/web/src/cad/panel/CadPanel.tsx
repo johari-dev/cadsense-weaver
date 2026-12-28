@@ -838,8 +838,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                 (syncing ||
                   !!batch?.finishing ||
                   sizePending ||
-                  phase === "loading" ||
-                  phase === "switching"))
+                  (source._tag === "local" &&
+                    source.draftRevision === copy.draftRevision &&
+                    (phase === "loading" || phase === "switching"))))
             }
             previewing={
               rebuild?.preview?._tag === "building" &&

@@ -3297,13 +3297,13 @@ it.each(["48 mm", "36 mm"])("checks late size rows against %s after Send", async
   }
 });
 
-const partialSize = (revision: number) =>
+const partialSize = (revision: number, doubtful = ["Belt", "Gear"]) =>
   withoutPreview(revision, {
     partly: {
       modelId: "partial-" + revision,
       features: [],
       made: [{ partId: "plate", name: "Plate" }],
-      doubtful: ["Belt", "Gear"].map((name) => ({ partId: name, name })),
+      doubtful: doubtful.map((name) => ({ partId: name, name })),
       leftOut: [],
     },
   });
@@ -3356,6 +3356,20 @@ it.each([false, true])("keeps the header quiet during a new size, sending %s", a
   expect(isSeen(label)).toBe(true);
 });
 
+it("keeps the warning on a settled size while switching to Main", async () => {
+  await using app = await openPanel({ draft: sizeDraft(3, "60 mm"), ...rebuilt(partialSize(3)) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.waiting.for = read.promise;
+  await main.click();
+  await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("synced");
+  expect(app.model()).toBe("local");
+  expect(label.element().textContent).toBe("Local only2 parts may be out of date");
+  read.resolve();
+  await expect.poll(app.model, SLOW).toBe("synced");
+});
+
 it("keeps the header quiet from the receipt through a new size and its rebase", async () => {
   const sent = sizeDraft(3, "60 mm");
   const fields = {
@@ -3398,8 +3412,8 @@ it("keeps the header quiet from the receipt through a new size and its rebase", 
   // The old file is still the only drawing. Its doubts remain, but it shows 42.
   await act(() => app.cad.set(rebuilt(withoutPreview(5))));
   expect.soft(label.element().textContent).toBe("Local only2 parts may be out of date");
-  await act(() => app.cad.set(rebuilt(partialSize(5))));
-  await expect.element(label, SLOW).toHaveTextContent("Local only2 parts may be out of date");
+  await act(() => app.cad.set(rebuilt(partialSize(5, ["Belt"]))));
+  await expect.element(label, SLOW).toHaveTextContent("Local only1 part may be out of date");
 });
 
 it.each([
