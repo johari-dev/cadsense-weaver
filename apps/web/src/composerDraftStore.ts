@@ -80,6 +80,7 @@ import {
   type ComposerContextReference,
   ensureInlineContextReferences,
   formatInlineContextReference,
+  inlineContextReferenceReplacement,
   removeInlineContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { fileContextReference, threadContextReference } from "./lib/composerContextRecords";
@@ -90,6 +91,7 @@ import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
 import {
+  collectComposerContextReferences,
   replaceComposerContextReferences,
   toComposerContextId,
   toKindScopedComposerContextId,
@@ -307,6 +309,12 @@ export interface ComposerFileAttachment extends Omit<ChatFileAttachment, "previe
   file: File | null;
   uploadedAttachmentId?: string;
   uploadEnvironmentId?: EnvironmentId;
+}
+
+/** A late file follows the current position of the next chip, even if the prompt changed. */
+export function fileChipStart(prompt: string, fileId: string): number | undefined {
+  const id = toKindScopedComposerContextId("file", fileId);
+  return collectComposerContextReferences(prompt).find(({ contextId }) => contextId === id)?.start;
 }
 
 export function composerFileNeedsReattach(file: ComposerFileAttachment): boolean {
@@ -662,13 +670,14 @@ interface ComposerDraftStoreState {
   removeImage: (threadRef: ComposerThreadTarget, imageId: string) => void;
   /** Swaps an image's bytes in place, keeping its id so references and position hold. */
   replaceImageFile: (threadRef: ComposerThreadTarget, imageId: string, file: File) => boolean;
-  /** `addedIds` lists appended files; `committedIds` also lists re-picks that replaced a marker. */
+  /** `addedIds` lists new files; `committedIds` also lists re-picks that replaced a marker. */
   addFiles: (
     threadRef: ComposerThreadTarget,
     files: ComposerFileAttachment[],
     options?: {
       allowDuplicates?: boolean;
       appendReference?: boolean;
+      beforeFileId?: string;
       onCapacityExceeded?: (file: ComposerFileAttachment) => void;
     },
   ) => { addedIds: string[]; committedIds: string[] };
@@ -3393,7 +3402,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const committed = new Set([...accepted, ...replacements.values()]);
             committedIds = files.filter((file) => committed.has(file)).map((file) => file.id);
             const retained = existing.files.map((file) => replacements.get(file.id) ?? file);
-            const prompt =
+            let prompt =
               replacements.size === 0
                 ? existing.prompt
                 : replaceComposerContextReferences(existing.prompt, (occurrence) => {
@@ -3405,18 +3414,31 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                       ? formatInlineContextReference(fileContextReference(replacement))
                       : occurrence.source;
                   });
+            const before = options?.beforeFileId;
+            const index = before ? retained.findIndex(({ id }) => id === before) : -1;
+            if (options?.appendReference) {
+              const start = before && index >= 0 ? fileChipStart(prompt, before) : undefined;
+              if (start !== undefined && accepted.length > 0) {
+                const edit = inlineContextReferenceReplacement(
+                  prompt,
+                  { start, end: start },
+                  accepted.map(fileContextReference),
+                );
+                prompt = prompt.slice(0, edit.start) + edit.text + prompt.slice(edit.end);
+              }
+              prompt = ensureInlineContextReferences(
+                prompt,
+                [...accepted, ...replacements.values()].map(fileContextReference),
+              );
+            }
+            retained.splice(index < 0 ? retained.length : index, 0, ...accepted);
             return {
               draftsByThreadKey: {
                 ...state.draftsByThreadKey,
                 [threadKey]: {
                   ...existing,
-                  prompt: options?.appendReference
-                    ? ensureInlineContextReferences(
-                        prompt,
-                        [...accepted, ...replacements.values()].map(fileContextReference),
-                      )
-                    : prompt,
-                  files: [...retained, ...accepted],
+                  prompt,
+                  files: retained,
                 },
               },
             };
@@ -3708,7 +3730,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           for (const record of ownedRecords) {
             if (!persistedById.has(record.id)) persistedById.set(record.id, record);
           }
-          return get().syncPersistedAttachments(threadRef, [...persistedById.values()]);
+          // Reload restores images in record order, even when their saves finished out of order.
+          return get().syncPersistedAttachments(
+            threadRef,
+            current.images.flatMap(({ id }) => persistedById.get(id) ?? []),
+          );
         },
         clearComposerContent: (threadRef, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";

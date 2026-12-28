@@ -537,6 +537,24 @@ describe("composerDraftStore context persistence", () => {
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
 
+    it("saves images in draft order when an earlier one is saved last", async () => {
+      Object.assign(window, { localStorage: sharedStorage });
+      const store = (await openStore()).getState();
+      const second = {
+        ...image,
+        id: "second",
+        name: "second.png",
+        dataUrl: "data:image/png;base64,AQ==",
+      };
+      const images = hydrateImagesFromPersisted([image, second]);
+      store.addImages(threadRef, images);
+      await store.appendPersistedAttachments(threadRef, [images[1]!], [second]);
+      await store.appendPersistedAttachments(threadRef, [images[0]!], [image]);
+
+      const reopened = (await openStore()).getState().getComposerDraft(threadRef);
+      expect(reopened?.images.map(({ id }) => id)).toEqual(["first", "second"]);
+    });
+
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");
