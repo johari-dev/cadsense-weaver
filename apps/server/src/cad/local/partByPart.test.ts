@@ -760,6 +760,84 @@ it("does not pair two solids from one extrude by their order", () => {
   }
 });
 
+// A solid can move past its sibling. Its original occurrence and appearance must follow
+// the sketch curves, never file order or location. A new outline has no such evidence.
+it("pairs siblings by their original sketch profiles when the discs trade places", () => {
+  const pair = (swap: boolean, other = "other") => {
+    const [sketch, extrude] = disc("Pair", 0, swap ? "15 mm" : "10 mm");
+    const round = sketch!.entities![0]!;
+    const circle = (entityId: string, xCenter: number) => ({
+      ...round,
+      entityId,
+      geometry: { ...round.geometry, xCenter },
+    });
+    return [
+      { ...sketch, entities: [circle("round", swap ? 0.03 : 0), circle(other, swap ? 0 : 0.03)] },
+      extrude!,
+    ];
+  };
+  const before = pair(false);
+  const from = readShapeFile(asOnshape(before));
+  const side = (part: CadModelHeader["parts"][number]) =>
+    part.transform[12]! < 0.015 ? "left" : "right";
+  const synced = joinParts(
+    from.header.parts.toReversed().map((part) => {
+      const name = side(part);
+      return { from, part: { ...part, name, partId: "J" + name } };
+    }),
+  )!;
+  expect(
+    readShapeFile(synced)
+      .header.parts.map(({ partId }) => partId)
+      .sort(),
+  ).toEqual(["Jleft", "Jright"]);
+  const base = { ...given(before), onshape: synced };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const edit = worker.buildPartly(given(pair(true)), base, prepared)!;
+  const { header } = readShapeFile(edit.file!);
+  expect(edit.made).toHaveLength(2);
+  for (const part of header.parts) {
+    const was = side(part) === "left" ? "right" : "left";
+    expect(part.name).toBe(was);
+    expect(edit.made.find((one) => one.partId === part.partId)?.syncedPartId).toBe("J" + was);
+  }
+  const redrawn = worker.buildPartly(given(pair(true, "new")), base, prepared)!;
+  expect(redrawn.made).toHaveLength(2);
+  for (const part of redrawn.made) expect(part).not.toHaveProperty("syncedPartId");
+});
+
+// Switching an extrude to a different region keeps both the sketch ids and the body count.
+// A different source curve contradicts the apparent one-to-one match.
+it("does not transfer a single occurrence when the selected sketch region changes", () => {
+  const from = (index: number) => {
+    const [sketch, extrude] = disc("One", 0, "10 mm");
+    const circle = sketch!.entities![0]!;
+    const other = { ...circle, entityId: "other", geometry: { ...circle.geometry, xCenter: 0.03 } };
+    return [
+      { ...sketch, entities: [circle, other] },
+      {
+        ...extrude,
+        parameters: extrude!.parameters.map((parameter) =>
+          parameter.parameterId === "entities"
+            ? query(
+                "entities",
+                `qContainsPoint(qSketchRegion(makeId("OneSketch"), false), vector(${index * 30}, 0, 0) * millimeter)`,
+              )
+            : parameter,
+        ),
+      },
+    ];
+  };
+  const before = from(0);
+  const partly = builder().buildPartly(given(from(1)), {
+    ...given(before),
+    onshape: asOnshape(before),
+  });
+  expect(partly?.made).toHaveLength(1);
+  expect(partly!.made[0]).not.toHaveProperty("syncedPartId");
+});
+
 it("does not place a new sketch outline in the old solid's occurrence", () => {
   const single = disc("Solo", 0, "10 mm");
   const [sketch, extrude] = disc("Solo", 30, "12 mm");
