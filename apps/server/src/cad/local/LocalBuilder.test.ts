@@ -201,6 +201,8 @@ it.live("uses the prepared original after the worker exits, only for the same in
       for (const changed of [
         { cache: { ...cache, engineId: "two" } },
         { original: { ...original, variables: request.variables } },
+        // A center requested by another assembly must never come from the old query list.
+        { original: { ...original, mateQueries: ['qCreatedBy(makeId("Base"), EntityType.EDGE)'] } },
         { original: { ...original, onshapePath: request.modelPath } },
       ]) {
         yield* fs.writeFile(cache.path, kept);
