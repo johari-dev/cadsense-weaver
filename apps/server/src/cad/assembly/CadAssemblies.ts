@@ -634,11 +634,23 @@ const make = Effect.gen(function* () {
     const turns = yield* Semaphore.make(SOURCES_AT_ONCE);
     const stop = yield* Deferred.make<never, LoadStopped>();
     const ask = <A, E, R>(read: Effect.Effect<A, E, R>) =>
-      read.pipe(turns.withPermit, Effect.raceFirst(Deferred.await(stop)));
+      Effect.gen(function* () {
+        if (yield* Deferred.isDone(stop)) return yield* Deferred.await(stop);
+        return yield* read;
+      }).pipe(turns.withPermit, Effect.raceFirst(Deferred.await(stop)));
     const begin = Effect.fnUntraced(function* (accountId: OnshapeUserId, source: CadShapeSource) {
       const one = yield* Scope.make();
+      const lease = yield* Scope.fork(one);
       const answer = yield* ask(geometryOf(accountId, source)).pipe(
-        Effect.provideService(Scope.Scope, one),
+        Effect.provideService(Scope.Scope, lease),
+        // Access can be refused before the tab list arrives. A timeout still
+        // needs the normal load's decision about one or two silent sources.
+        Effect.tapError((failure) =>
+          failure._tag === "LoadStopped" && failure.error._tag !== "OnshapeUnavailableError"
+            ? Deferred.fail(stop, failure)
+            : Effect.void,
+        ),
+        Effect.onError(() => Scope.close(lease, Exit.void)),
         Effect.forkIn(one, { startImmediately: true }),
       );
       return { answer, close: Scope.close(one, Exit.void) };
@@ -1025,10 +1037,9 @@ const make = Effect.gen(function* () {
       const source = assembly.sources[index]!;
       // A completed answer survives a later stop, even during the disk checks.
       const started = early.get(index);
+      if (started) yield* Effect.addFinalizer(() => started.close);
       const read = started
-        ? askForShape(threadId, accountId, source, tabOf(source), Fiber.join(started.answer)).pipe(
-            Effect.ensuring(started.close),
-          )
+        ? askForShape(threadId, accountId, source, tabOf(source), Fiber.join(started.answer))
         : ask(askForShape(threadId, accountId, source, tabOf(source)));
       const made = yield* read.pipe(
         Effect.catchIf(
