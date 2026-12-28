@@ -87,13 +87,18 @@ export class CadModels extends Context.Service<
     readonly keepPreview: (
       input: CadBatchInput & { readonly modelId: string },
     ) => Effect.Effect<boolean>;
-    /** Under the copy lock, reuse a checked Send or the synced file of a proven unchanged tab. */
+    /** Candidates only. The mirror checks the account and full source of the saved list. */
+    readonly syncedCopies: (
+      base: CadModelBase,
+    ) => Effect.Effect<ReadonlyArray<{ threadId: ThreadId; modelId: string }>>;
+    /** Under the copy lock, reuse a checked Send or a synced file of the same part. */
     readonly adoptSynced: (
       input: CadThreadInput & {
         readonly base: CadModelBase;
         readonly from:
           | { readonly batchId: CadBatchId; readonly modelId: string }
-          | { readonly before: CadModelBase };
+          | { readonly before: CadModelBase }
+          | { readonly threadId: ThreadId; readonly modelId: string };
       },
     ) => Effect.Effect<boolean>;
     /** Add ownership to the synced mesh only while it still represents this tab and version. */
@@ -789,17 +794,40 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
+  const syncedCopies = Effect.fn("CadModels.syncedCopies")(
+    function* (base: CadModelBase) {
+      const found = [];
+      for (const name of yield* fs.readDirectory(threadsDir)) {
+        if (!name.endsWith(".json")) continue;
+        const record = yield* readThreadModels(path.join(threadsDir, name)).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (record?.synced?.microversionId !== base.microversionId || !isOfBase(record, base))
+          continue;
+        const { modelId } = record.synced;
+        if (yield* fs.exists(modelPath(modelId)))
+          found.push({ threadId: record.threadId, modelId });
+      }
+      return found;
+    },
+    Effect.orElseSucceed(() => []),
+  );
+
   const adoptSynced: CadModels["Service"]["adoptSynced"] = Effect.fn("CadModels.adoptSynced")(
     function* ({ threadId, base, from }) {
-      const record = yield* readThreadModels(yield* threadPath(threadId));
+      const record = yield* readThreadModels(
+        yield* threadPath("threadId" in from ? from.threadId : threadId),
+      );
       const modelId =
-        "before" in from
-          ? from.before.elementId === base.elementId &&
-            isOfBase(record, from.before) &&
-            record.synced?.modelId
-          : record.batch?.batchId === from.batchId &&
-            record.batch.modelId === from.modelId &&
-            from.modelId;
+        "threadId" in from
+          ? isOfBase(record, base) && record.synced?.modelId === from.modelId && from.modelId
+          : "before" in from
+            ? from.before.elementId === base.elementId &&
+              isOfBase(record, from.before) &&
+              record.synced?.modelId
+            : record.batch?.batchId === from.batchId &&
+              record.batch.modelId === from.modelId &&
+              from.modelId;
       if (!modelId || !(yield* fs.exists(modelPath(modelId)))) return false;
       const syncedStoredAt = DateTime.formatIso(yield* DateTime.now);
       yield* update(threadId, (models) => ({
@@ -1275,6 +1303,7 @@ const make = Effect.gen(function* () {
       read,
       save,
       keepPreview,
+      syncedCopies,
       adoptSynced,
       noteFaceMakers,
       lookBatch,

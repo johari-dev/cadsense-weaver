@@ -1471,6 +1471,8 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         Effect.map(({ size }) => Number(size)),
         Effect.orElseSucceed(() => null),
       ),
+    /** Never reconcile another chat's working files while looking for a synced base. */
+    stored: (threadId: ThreadId) => read(pathsOf(threadId)),
     open,
     readVersion,
     rebaseHistory,

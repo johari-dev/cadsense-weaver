@@ -647,6 +647,7 @@ const make = Effect.gen(function* () {
     features: LocalCopies.OpenCopy["baseFeatures"],
     accountId: OnshapeUserId,
     unchangedFrom?: CadManifest["source"],
+    savedText?: Uint8Array | null,
   ) {
     const older = readingText.get(threadId);
     if (older !== undefined) yield* Fiber.interrupt(older);
@@ -668,7 +669,11 @@ const make = Effect.gen(function* () {
           : reads.sketchText(source.microversionId),
       ),
     );
-    const text = saved ? fs.readFile(saved).pipe(Effect.catch(() => fetch)) : fetch;
+    const text = savedText
+      ? Effect.succeed(savedText)
+      : saved
+        ? fs.readFile(saved).pipe(Effect.catch(() => fetch))
+        : fetch;
     const reading = yield* text.pipe(
       Effect.timeout(TEXT_TIMEOUT),
       Effect.flatMap((bytes) =>
@@ -752,10 +757,58 @@ const make = Effect.gen(function* () {
         Exit.isSuccess(exit) && exit.value !== null ? Duration.infinity : Duration.zero,
     },
   );
+  // Synced Part Studios are always the default configuration. A model record
+  // alone knows neither the account nor the workspace that read the list.
+  const savedPick = Effect.fn("CadMirror.savedPick")(function* (
+    source: CadPartStudioRef,
+    accountId: OnshapeUserId,
+  ) {
+    for (const from of yield* models.syncedCopies(source)) {
+      const copy = yield* copies.stored(from.threadId).pipe(Effect.orElseSucceed(() => null));
+      if (!copy?.manifest || !copy.tablesRead) continue;
+      const { unseenReferences: _, ...manifest } = copy.manifest;
+      if (
+        manifest.accountId !== accountId ||
+        manifest.apiVersion !== OnshapeApiVersion.literal ||
+        manifest.idsMissing ||
+        !sameJson(manifest.source, source) ||
+        lacksIds(copy.baseFeatures)
+      )
+        continue;
+      const features = copy.baseFeatures;
+      const file = wordlessReferences(features).size
+        ? yield* copies.sketchTextPath(from.threadId, source).pipe(Effect.orElseSucceed(() => null))
+        : null;
+      const text = file ? yield* fs.readFile(file).pipe(Effect.orElseSucceed(() => null)) : null;
+      return {
+        from,
+        manifest,
+        features,
+        variableTables: copy.variableTables,
+        variableStudios: copy.variableStudios,
+        tablesRead: copy.tablesRead,
+        faceMakersKnown: copy.faceMakersKnown,
+        text,
+      };
+    }
+    return null;
+  });
+
   const preparePicks = Effect.fn("CadMirror.preparePicks")(function* () {
     const accountId = yield* signedInAccount;
     return Effect.fnUntraced(function* (source: CadPartStudioRef) {
       if (bridge.canReadAhead?.() === false) return null;
+      const saved = yield* savedPick(source, accountId);
+      if (saved && (saved.text || !wordlessReferences(saved.features).size)) {
+        const { features, variableTables, text, manifest } = saved;
+        return {
+          source,
+          features,
+          featureStatuses: manifest.featureStatuses,
+          variableTables,
+          text,
+        };
+      }
       const key = new Pick({ ...source, accountId });
       const [{ features, featureStatuses }, { tables: variableTables }] = yield* Effect.all(
         [Cache.get(listsAhead, key), Cache.get(ahead, key)],
@@ -1043,6 +1096,7 @@ const make = Effect.gen(function* () {
     readonly studio: PartStudioReads.PartStudio;
     readonly accountId: OnshapeUserId;
     readonly current?: OnshapeMicroversionId;
+    readonly pickedAt?: string;
     /** Null when the thread has no copy, or has one that is damaged and may be replaced. */
     readonly opened: LocalCopies.OpenCopy | null;
     readonly discardRevision: number | undefined;
@@ -1122,7 +1176,14 @@ const make = Effect.gen(function* () {
         ? yield* checkTab(input.opened, current)
         : null;
     const unchanged = tab?.unchanged;
+    // A pick into an empty chat has no edits or history to reconcile. Main
+    // has already been checked, even when a named edit supplied the version.
+    const saved =
+      input.only?.picked && !input.opened
+        ? yield* savedPick({ ...studio, microversionId: current }, input.accountId)
+        : null;
     const { features, variableTables, variableStudios, tablesRead, manifest } =
+      saved ??
       checked ??
       unchanged ??
       (yield* readMain(studio, input.accountId, current, {
@@ -1364,11 +1425,12 @@ const make = Effect.gen(function* () {
     const keepsShape = input.shapeKnownAt === microversionId;
     const merged = checked ? input.sent?.merged : undefined;
     const from =
-      merged?.modelId && input.sent?.plan.source.elementId === studio.elementId
+      saved?.from ??
+      (merged?.modelId && input.sent?.plan.source.elementId === studio.elementId
         ? { batchId: merged.batchId, modelId: merged.modelId }
         : unchanged && source
           ? { before: source }
-          : null;
+          : null);
     const isShapeLater =
       (input.only !== undefined || !!merged || !!unchanged) && features.length > 0;
     // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
@@ -1414,7 +1476,12 @@ const make = Effect.gen(function* () {
           threadId,
           latest,
           {
-            manifest: { ...manifest, ...noted(unseen), syncedAt },
+            manifest: {
+              ...manifest,
+              ...noted(unseen),
+              syncedAt,
+              ...(saved && input.pickedAt && { mainAt: input.pickedAt }),
+            },
             baseFeatures,
             workingFeatures,
             variableTables,
@@ -1423,9 +1490,11 @@ const make = Effect.gen(function* () {
             partLooks,
             tablesRead,
             faceMakersKnown:
-              keepsShape || (adopted && unchanged)
-                ? (latest?.faceMakersKnown ?? false)
-                : faceFeatureIds !== null && !isShapeLater,
+              adopted && saved
+                ? saved.faceMakersKnown
+                : keepsShape || (adopted && unchanged)
+                  ? (latest?.faceMakersKnown ?? false)
+                  : faceFeatureIds !== null && !isShapeLater,
           },
           {
             author: "user",
@@ -1473,7 +1542,7 @@ const make = Effect.gen(function* () {
           return versions.versions[newer]!.revision;
         });
       }
-      if (adopted && (checked || !latest?.faceMakersKnown))
+      if (adopted && (checked || !(saved ?? latest)?.faceMakersKnown))
         yield* readMakersLater(threadId, reads, manifest.source, baseFeatures);
       yield* readSketchText(
         threadId,
@@ -1482,6 +1551,7 @@ const make = Effect.gen(function* () {
         baseFeatures,
         manifest.accountId,
         unchanged ? source : undefined,
+        saved?.text,
       );
       return revision;
     }).pipe(
@@ -1502,6 +1572,7 @@ const make = Effect.gen(function* () {
       const accountId = yield* signedInAccount;
       // Ordinary clicks can reopen a retained draft offline. A named edit must also
       // match live main, even when replaceCopy can use the retained tab as-is.
+      const pickedAt = DateTime.formatIso(yield* DateTime.now);
       const expectedMicroversionId = only?.expectedMicroversionId;
       if (expectedMicroversionId !== undefined) {
         const current = yield* PartStudioReads.make(bridge, studio.value, accountId).microversion;
@@ -1512,6 +1583,7 @@ const make = Effect.gen(function* () {
         only,
         onlyIfEmpty: input.onlyIfEmpty,
         studio: studio.value,
+        pickedAt,
         accountId,
         ...(expectedMicroversionId !== undefined && {
           expectedMicroversionId,

@@ -205,6 +205,7 @@ const connect = Effect.fn("connect")(function* (
               read: () => Effect.die("unused"),
               save: () => Effect.die("unused"),
               keepPreview: () => Effect.die("unused"),
+              syncedCopies: () => Effect.succeed([]),
               adoptSynced: () => Effect.die("unused"),
               noteFaceMakers: () => Effect.die("unused"),
               lookBatch: () => Effect.die("unused"),
