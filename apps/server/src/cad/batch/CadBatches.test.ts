@@ -5690,6 +5690,30 @@ scenario(
     }),
 );
 
+// An inconclusive comparison can retry on a later event, but a stream of updates must not loop.
+scenario("Preview: retry an inconclusive body comparison only once", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    const update = world.built(false, {
+      bodyPreview: true,
+      modelId: "interim",
+      made: [],
+      doubtful: [],
+      features: [],
+      leftOut: [],
+    });
+    yield* update;
+    yield* world.watch().pipe(
+      Stream.filter(({ preview }) => preview?._tag === "ready" && !preview.checking),
+      Stream.take(3),
+      Stream.runForEach(() => Effect.yieldNow.pipe(Effect.andThen(update))),
+      Effect.timeout("6 seconds"),
+    );
+    assert.lengthOf(world.comparing.pictures, 2);
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+  }),
+);
+
 scenario("Preview: a probable drawing still needs an Onshape check", (world) =>
   Effect.gen(function* () {
     world.change(setValue("Boss", "depth", "6 mm"));

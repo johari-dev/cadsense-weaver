@@ -724,8 +724,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // Leave rebuilding set. The viewer can draw immediately while agents,
     // milestones and Send wait for the worker's own result.
     if (live && drawing)
-      yield* SubscriptionRef.update(live.state, ({ original: _, ...state }) => ({
+      yield* SubscriptionRef.update(live.state, ({ original, ...state }) => ({
         ...state,
+        ...(original === "incomplete" && { original }),
         result: drawing,
       }));
     if (of._tag === "local" && base.comparison === null && onshape?.path)
