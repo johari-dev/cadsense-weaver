@@ -1076,8 +1076,10 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
     watch: () => batches().watchDraft({ threadId }),
-    previewStatus: () =>
-      batches().previewStatus({ threadId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow)),
+    previewStatus: (result?: CadLocalResult) =>
+      batches()
+        .previewStatus({ threadId }, result)
+        .pipe(Stream.runHead, Effect.map(Option.getOrThrow)),
     preview: () => batches().previewFor(threadId, draft.revision).pipe(Stream.runLast),
     previewSignedOut: () => {
       sessions = Stream.make({ _tag: "signed-out" });
@@ -5620,6 +5622,79 @@ const previewed = (world: World) =>
     Effect.map(Option.getOrThrow),
     Effect.timeout("6 seconds"),
   );
+
+scenario("Preview: an agent follows the panel even when its local answer arrives first", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "#missing"));
+    yield* world.rebuilding();
+    const open = yield* Deferred.make<void>();
+    const panel = yield* world.watch().pipe(
+      Stream.tap(() => Deferred.succeed(open, undefined)),
+      Stream.filter(({ preview }) => preview?._tag === "failed"),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(open);
+    const local: CadLocalResult = {
+      draftRevision: world.draft().revision,
+      features: [],
+      leftOut: [],
+      modelId: null,
+      stop: { featureId: null, reason: "not-supported", message: "No local picture" },
+    };
+    assert.strictEqual((yield* world.previewStatus(local))?._tag, "building");
+    yield* world.built();
+    yield* Fiber.join(panel).pipe(Effect.timeout("6 seconds"));
+    assert.strictEqual((yield* world.previewStatus(local))?._tag, "failed");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+  }),
+);
+
+scenario("Preview: an agent sees the assembly fallback failure with the editable id", (world) =>
+  Effect.gen(function* () {
+    world.change(addLast(extrude("post", "Post", "Sketch", "999 mm")));
+    yield* world.built(true);
+    const listening = yield* Deferred.make<void>();
+    yield* world.watch().pipe(
+      Stream.tap(() => Deferred.succeed(listening, undefined)),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(listening);
+    const result = Option.getOrThrow(yield* world.preview());
+    assert.strictEqual(result?._tag, "failed");
+    const seen = yield* world.previewStatus();
+    if (seen?._tag !== "failed") return assert.fail("Missing fallback refusal");
+    assert.include(seen.problems[0], { featureId: OnshapeFeatureId.make("post"), name: "Post" });
+  }),
+);
+
+scenario("Preview: an agent sees a branch refusal hidden by a complete local drawing", (world) =>
+  Effect.gen(function* () {
+    const release = yield* Deferred.make<void>();
+    const complete = yield* Deferred.make<void>();
+    world.change(setValue("Boss", "depth", "6 mm"));
+    world.onshape.interfere({
+      on: isCreateBranch,
+      before: Deferred.await(release),
+      answer: { status: 403, body: {} },
+    });
+    yield* world.rebuilding("incomplete");
+    yield* world.watch().pipe(
+      Stream.tap(({ preview, rebuilding }) => {
+        if (rebuilding !== null && preview?._tag === "building") return world.built(true);
+        if (rebuilding === null && preview?._tag === "building")
+          return Deferred.succeed(release, undefined);
+        if (rebuilding === null && !preview) return Deferred.succeed(complete, undefined);
+        return Effect.void;
+      }),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(complete).pipe(Effect.timeout("5 seconds"));
+    assert.strictEqual((yield* world.previewStatus())?._tag, "unavailable");
+  }),
+);
 
 scenario("Preview: an agent follows a refusal without starting a second branch", (world) =>
   Effect.gen(function* () {
@@ -18134,6 +18209,7 @@ for (const slow of ["features", "shape"] as const) {
           assert.strictEqual(shown.batchId, sent.batchId);
           assert.strictEqual(shown.draftRevision, sent.plan.draftRevision);
           assert.strictEqual(shown.microversionId, world.shape()?.microversionId);
+          assert.notStrictEqual((yield* world.previewStatus())?._tag, "ready");
           assert.isFalse(world.onshape.calls.some(isMerge));
         } else {
           yield* world.refreshed;

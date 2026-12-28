@@ -1,4 +1,4 @@
-import type { CadDraftPreview, ThreadId } from "@t3tools/contracts";
+import type { CadDraftPreview, CadLocalResult, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -35,11 +35,17 @@ const failed = (state: Extract<CadDraftPreview, { _tag: "failed" }>, earlier = f
 export const checkPreview = Effect.fn("CadToolkit.checkPreview")(function* (
   threadId: ThreadId,
   revision: number,
+  local: CadLocalResult | null,
   waitMs: number,
 ) {
   const batches = yield* CadBatches.CadBatches;
-  const answer = yield* batches.previewStatus({ threadId }).pipe(
-    Stream.filter((state) => !state || state.draftRevision !== revision || !waiting(state)),
+  let started = false;
+  const answer = yield* batches.previewStatus({ threadId }, local).pipe(
+    Stream.filter((state) => {
+      if (!state || state.draftRevision !== revision || !waiting(state)) return true;
+      started = true;
+      return false;
+    }),
     Stream.runHead,
     Effect.map(Option.getOrNull),
     Effect.timeoutOrElse({
@@ -48,7 +54,10 @@ export const checkPreview = Effect.fn("CadToolkit.checkPreview")(function* (
     }),
   );
   if (answer === "timeout" || answer?._tag === "building") return [again];
-  if (!answer || answer.draftRevision !== revision) return [];
+  if (!answer || answer.draftRevision !== revision)
+    return started
+      ? ["The preview stopped before verification. Check the current draft again."]
+      : [];
   if (answer._tag === "failed") return failed(answer);
   if (answer._tag === "ready")
     return [
@@ -77,5 +86,5 @@ export const previewNotice = Effect.fn("CadToolkit.previewNotice")(function* (
       ? failed(state, true)
       : [];
   if (state?._tag === "failed") return failed(state);
-  return state && waiting(state) ? [again] : [];
+  return [];
 });

@@ -146,6 +146,7 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
+const isPreviewLines = Schema.is(Schema.Array(Schema.String));
 const isInputRequired = Schema.is(McpSchema.InputRequired);
 
 /** Which tools an agent of a thread has loaded from the start, where Claude Code would have it look them up. */
@@ -985,7 +986,15 @@ const withPreviewNotice = Effect.fnUntraced(function* (
       ...result,
       content: [...result.content, { type: "text", text: preview.join("\n") }],
     });
-  const structuredContent = { ...result.structuredContent, preview };
+  const previous =
+    Predicate.hasProperty(result.structuredContent, "preview") &&
+    isPreviewLines(result.structuredContent.preview)
+      ? result.structuredContent.preview
+      : [];
+  const structuredContent = {
+    ...result.structuredContent,
+    preview: [...previous, ...preview],
+  };
   return new McpSchema.CallToolResult({
     ...result,
     structuredContent,

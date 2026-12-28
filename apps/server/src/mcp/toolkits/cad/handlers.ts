@@ -524,9 +524,7 @@ const handlersWith = (
           );
         const { operations, held, variableChanges, meant, refused, late, looks, bodies } = ready;
         // This edit may be the first tool call since Onshape rejected the preceding draft.
-        const prior = operations.length
-          ? yield* previewNotice(yield* CadBatches.CadBatches, thread, revision)
-          : [];
+        const prior = yield* previewNotice(yield* CadBatches.CadBatches, thread, revision);
         const drawn = yield* inTime(
           mirror
             .updateDraft(
@@ -593,7 +591,7 @@ const handlersWith = (
               problems,
               rebuilt: [
                 "Saved in the draft. The panel previews separately.",
-                ...(!warning && problems.length === 0
+                ...(!warning && problems.length === 0 && prior.length === 0
                   ? [
                       "Answer now without further reads or views. Give the old and new values without variable names.",
                     ]
@@ -628,7 +626,6 @@ const handlersWith = (
           const stillNotNamed = allRefused.filter((one) => !isSetAlready(after, seen, one));
           return {
             revision: named.revision,
-            ...(prior.length > 0 && { preview: prior }),
             changes,
             problems: boundedProblems(checkDraft(after).problems),
             rebuilt: bounded([
@@ -662,6 +659,7 @@ const handlersWith = (
               }),
             ),
           ),
+          Effect.map((answer) => (prior.length ? { ...answer, preview: prior } : answer)),
         );
       }).pipe(withUserWords),
     // From the first moment, because agents ask for the result in the same one.
@@ -717,6 +715,7 @@ const handlersWith = (
       const preview = yield* checkPreview(
         yield* threadId,
         draft.revision,
+        result,
         55_000 - ((yield* Clock.currentTimeMillis) - startedAt),
       );
       const asked = yield* session;

@@ -156,6 +156,7 @@ const connect = Effect.fn("connect")(function* (
   let batch: CadBatch | null = null;
   const preview = yield* SubscriptionRef.make<CadDraftPreview | null>(null);
   const observed = yield* Deferred.make<void>();
+  let afterSave: Effect.Effect<void> = Effect.void;
   let clicked: CadDraft | undefined;
   /** Of the last shape that this computer made. */
   let shape: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
@@ -314,6 +315,7 @@ const connect = Effect.fn("connect")(function* (
       Layer.provide(
         Layer.succeed(CadMirror.CadMirror)({
           ...mirror,
+          updateDraft: (...args) => mirror.updateDraft(...args).pipe(Effect.tap(() => afterSave)),
           settled: (input) =>
             Effect.andThen(Queue.offer(looksForEdits, undefined), mirror.settled(input)),
         }),
@@ -404,8 +406,9 @@ const connect = Effect.fn("connect")(function* (
       authorization = yield* newAgent;
       session = yield* open;
     }),
-    show: (state: CadDraftPreview) => SubscriptionRef.set(preview, state),
+    show: (state: CadDraftPreview | null) => SubscriptionRef.set(preview, state),
     observed: Deferred.await(observed),
+    afterSave: (next: Effect.Effect<void>) => void (afterSave = next),
     looksForEdits,
     stands: (next: typeof lag) => void (lag = next),
     holdRebuild: () => void (beforeRebuilt = Effect.never),
@@ -635,6 +638,30 @@ live("the next CAD call reports a failed preview separately from the last sync",
     expect(edited.preview?.join(" ")).toMatch(/revision 1 before this edit.*Radius too large/i);
     expect((yield* agent.call("cad_read")).preview).toBeUndefined();
     expect((yield* agent.call("cad_check")).preview).toBeUndefined();
+  }),
+);
+
+live("a cancelled preview does not count as a successful check", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    yield* agent.show({ _tag: "building", draftRevision: 1 });
+    const checking = yield* Effect.forkChild(agent.call("cad_check"));
+    yield* agent.observed;
+    yield* agent.show(null);
+    expect((yield* Fiber.join(checking)).preview?.join(" ")).toMatch(/stopped|unavailable/i);
+  }),
+);
+
+live("the previous preview refusal survives a new check during cad_edit", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    yield* agent.show(refusedPreview);
+    agent.afterSave(agent.show({ ...refusedPreview, draftRevision: 2 }));
+    const edited = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update(plateIds.plate, quantity("depth", "4 mm"))],
+    });
+    expect(edited.preview?.join(" ")).toMatch(/revision 1 before this edit.*revision 2/);
   }),
 );
 
@@ -2477,6 +2504,16 @@ for (const order of ["numeric", "robot first", "draft first", "both", "next send
       expect(yield* agent.refusal("cad_edit", returning)).toMatch(/draft changed/i);
     }),
   );
+
+live("a shared size edit reports the previous preview refusal", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features, [sizes]);
+    yield* agent.show(refusedPreview);
+    const edited = yield* agent.call("cad_edit", { revision: 1, edits: [setSpan("90 mm")] });
+    expect(edited.preview?.join(" ")).toMatch(/revision 1 before this edit.*Radius too large/);
+    expect(edited.rebuilt.join(" ")).not.toContain("Answer now");
+  }),
+);
 
 live("G2 G3 G4 G8 sets a shared size and names who else it changes", () =>
   Effect.gen(function* () {
