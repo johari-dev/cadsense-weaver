@@ -152,14 +152,20 @@ function waitingForMain(
         : batch.checkedAgainst)
   )
     return false;
-  if (
-    last.drawing?.exact &&
-    // Restart can retire the preview workspace. The same edit can be checked
-    // again in a new batch, but an older revision needs the original batch.
-    ((last.batchId !== batch.batchId && last.draftRevision !== plan.draftRevision) ||
-      (batch.checkedModelId && last.drawing.partModelId !== batch.checkedModelId))
-  )
-    return false;
+  if (last.drawing?.exact) {
+    // A new Send after restart can tessellate the same edit differently.
+    // Keep the restored picture provisional until that Send has a drawing.
+    const resubmitted =
+      last.batchId !== null &&
+      last.batchId !== batch.batchId &&
+      last.draftRevision === plan.draftRevision;
+    if (
+      !resubmitted &&
+      (last.batchId !== batch.batchId ||
+        (batch.checkedModelId && last.drawing.partModelId !== batch.checkedModelId))
+    )
+      return false;
+  }
 
   if (state._tag === "checking" || (state._tag === "ready-to-merge" && batch.agreed)) {
     return (
@@ -260,7 +266,8 @@ export function CadRobot(props: {
     part &&
     (!current ||
       (current.draftRevision === previous.draftRevision &&
-        (previous.drawing?.exact ||
+        ((previous.drawing?.exact &&
+          (!current.exact || current.modelId === previous.drawing.modelId)) ||
           (!current.exact && previous.drawing?.modelId === current.modelId)))) &&
     waitingForMain(previous, batch, part, status)
       ? previous

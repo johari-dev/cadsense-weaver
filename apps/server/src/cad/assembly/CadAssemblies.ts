@@ -324,7 +324,7 @@ interface Opened {
     readonly assembly: CadAssembly;
     readonly tab: CadPartStudioRef;
     readonly drawing: CadDraftDrawing;
-    readonly solved?: NonNullable<Effect.Success<ReturnType<typeof previewPositions>>>["next"];
+    readonly solved?: Fiber.Fiber<Pick<CadAssembly, "pieces" | "sources" | "mates">>;
     readonly robot: Saved["robot"];
   };
   /** Remember even a cancelled list, so an older reopen of the same tab cannot bring it back. */
@@ -752,7 +752,8 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => null),
       );
       if (!solved) return null;
-      return yield* saveDraft({ ...input, solved: { assembly, ...solved } });
+      const next = yield* Effect.forkIn(solved.nextWithStates, scope);
+      return yield* saveDraft({ ...input, solved: { assembly, moved: solved.moved, next } });
     },
   );
 
@@ -1144,7 +1145,7 @@ const make = Effect.gen(function* () {
         saved.missingSizes
       )
         return null;
-      const { solved } = draft;
+      const solved = yield* Fiber.join(draft.solved);
       const sources = solved.sources.map((from) =>
         from.documentId === documentId &&
         from.versionId === null &&

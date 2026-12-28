@@ -109,6 +109,7 @@ const makeOnshape = () => {
     studios: [] as ReadonlyArray<string>,
     /** What holds the pieces of every assembly. Onshape says nothing of it unless a test does. */
     mates: undefined as ReadonlyArray<object> | undefined,
+    mateStates: {} as Record<string, { featureStatus: string; inactive: boolean }>,
     /** What a tab is made of. */
     features: {} as Record<string, ReadonlyArray<object>>,
     /** Tabs that lack this level of detail, or every one, as a large imported one does. */
@@ -149,6 +150,16 @@ const makeOnshape = () => {
   const answer = (path: string) => {
     const tab = /\/e\/([0-9a-f]{24})/.exec(path)?.[1] ?? "";
     if (path.startsWith("/thumbnails/")) return { bytes: onshape.thumbnail };
+    if (path.startsWith("/assemblies/") && path.endsWith("/features"))
+      return {
+        body: {
+          isComplete: true,
+          microversionSkew: false,
+          sourceMicroversion: onshape.now,
+          features: Object.keys(onshape.mateStates).map((featureId) => ({ featureId })),
+          featureStates: onshape.mateStates,
+        },
+      };
     if (path.startsWith("/assemblies/")) return { body: definition(tab) };
     if (path.endsWith("/elements"))
       return {
@@ -2256,6 +2267,18 @@ robotTest(
     Effect.gen(function* () {
       const { onshape } = world;
       const assemblies = yield* world.start;
+      onshape.mates = [
+        {
+          id: "M",
+          featureType: "mate",
+          suppressed: false,
+          featureData: {
+            name: "Fastened 1",
+            mateType: "FASTENED",
+            matedEntities: ["Left", "Right"].map((path) => ({ matedOccurrence: [path] })),
+          },
+        },
+      ];
       onshape.withSizes = true;
       onshape.assemblies[ROBOT] = robot.map((p) => (p.tab === PLATE ? { ...p, partId: "NEW" } : p));
       onshape.partIds[PLATE] = "NEW";
@@ -2263,6 +2286,7 @@ robotTest(
       const before = yield* settled(assemblies);
       const base = { ...before.ref, elementId: OnshapeElementId.make(PLATE) };
       const preview = OnshapeMicroversionId.make(id("6"));
+      onshape.mateStates["M"] = { featureStatus: "ERROR", inactive: true };
       onshape.now = preview;
       onshape.places.set("Arm", UNMOVED.with(11, 0.42));
       const modelId = (yield* extraOf(world, [], 0.55)).shapes[0]!;
@@ -2299,6 +2323,8 @@ robotTest(
       assert.isTrue(after.robot?.isWhole);
       const restarted = yield* world.start;
       const { assembly, studios } = yield* restarted.read({ threadId });
+      assert.strictEqual(assembly.mates?.features[0]?.state, "broken");
+      assert.isTrue(assembly.mates?.features[0]?.isOff);
       assert.deepEqual(studios, variableStudios);
       assert.strictEqual(assembly.sources[0]!.microversionId, id("2"));
       assert.strictEqual(assembly.sources[1]!.microversionId, source.microversionId);

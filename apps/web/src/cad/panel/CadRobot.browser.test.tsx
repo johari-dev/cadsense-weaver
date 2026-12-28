@@ -5821,7 +5821,11 @@ it("keeps the restored robot through sign-in and a new Send of the same edit", a
   expect(app.asked.models.slice(since)).toEqual([]);
 
   // The preview workspace was deleted at shutdown. Send created a different batch.
-  const sent = { ...batch, batchId: CadBatchId.make("new-send") };
+  const sent = {
+    ...batch,
+    batchId: CadBatchId.make("new-send"),
+    checkedModelId: "different tessellation",
+  };
   await act(() => app.cad.set({ batch: sent, rebuild: gap }));
   const main = partOf("4", 303, []);
   const source = { ...main.manifest.source, microversionId: batch.state.microversionId };

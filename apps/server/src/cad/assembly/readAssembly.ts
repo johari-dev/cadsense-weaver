@@ -318,7 +318,12 @@ export const previewPositions = Effect.fn("previewPositions")(function* (
     if (other.transform.some((n, i) => Math.abs(n - piece.transform![i]!) > TOLERANCE))
       moved.push({ id, place: other.transform });
   }
-  return { moved, next };
+  // The definition supplies positions but omits inactive and broken mate
+  // states. Read those once, without holding up the preview drawing.
+  const nextWithStates = readStates(input, preview, next.mates).pipe(
+    Effect.map((mates) => ({ ...next, ...(mates && { mates }) })),
+  );
+  return { moved, nextWithStates };
 });
 
 /** The pieces in an answer about an assembly that somebody has already. */
