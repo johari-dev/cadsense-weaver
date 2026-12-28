@@ -763,3 +763,68 @@ it("compares a split plane by orientation and offset only for an untrimmed split
   expect(compared(split(10, "true"), split(50, "true")).features).toContain("Split");
   expect(compared(split(10, true), split(50, true)).features).toContain("Split");
 });
+
+// A cut can name a body that a later addition absorbs. Comparing the temporary
+// id to finished parts loses it. A split, a deleted target or two different
+// paths to the same numbered body must not certify the cut.
+describe("the finished part of a cut", () => {
+  const scoped = (id: string, operation: "ADD" | "REMOVE", target: string, x: number) => [
+    sketch(id + "Profile", circle("round", [x, 0], operation === "REMOVE" ? 1 : 5)),
+    feature(id, "extrude", [
+      choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+      choice("operationType", "NewBodyOperationType", operation),
+      regionsOf(id + "Profile"),
+      choice("endBound", "BoundingType", "BLIND"),
+      amount("depth", operation === "REMOVE" ? "#depth" : "10 mm"),
+      flag("defaultScope", false),
+      written("booleanScope", bodyOf(target)),
+    ]),
+  ];
+  const run = (depth: string, ...later: FeatureJson[]) => {
+    const features = [
+      size("depth", depth),
+      sketch("Base", circle("round", [0, 0], 5)),
+      extrude("Plate", "Base", "10 mm"),
+      ...scoped("Drill", "REMOVE", "Plate", 0),
+      ...later,
+    ];
+    const rebuild = runtime.partStudio().rebuild({ features }, { leaveOut: true });
+    expect(rebuild.leftOut).toEqual([]);
+    return { list: { features }, rebuild };
+  };
+  const targets = (before: ReturnType<typeof run>, after: ReturnType<typeof run>) => {
+    const changes = changesBetween(before, after);
+    expect(changesSince(structuredClone(prepareComparison(before)), after)).toEqual(changes);
+    expect(changes.changedInputs.has("Drill")).toBe(true);
+    expect(changes.sameCuts.has("Drill")).toBe(false);
+    return changes.cutTargets.get("Drill");
+  };
+
+  it("follows a drilled plate through two additions in both rebuilds", () => {
+    const additions = (id: string) => [
+      ...scoped(id, "ADD", "Plate", 8),
+      ...scoped("Tip", "ADD", id, 16),
+    ];
+    const before = run("2 mm", ...additions("Tab"));
+    const after = run("3 mm", ...additions("Tab"));
+    const final = before.rebuild.find(before.list.features.length, bodyOf("Tip"));
+    expect(final).toHaveLength(1);
+    expect(final).not.toEqual(before.rebuild.find(3, bodyOf("Plate")));
+    expect(targets(before, after)).toEqual(new Set(final));
+    expect(targets(before, run("3 mm", ...additions("Other")))).toBeUndefined();
+  });
+
+  it("requires one surviving solid on both sides, even when a split keeps the old id", () => {
+    const split = feature("Split", "splitPart", [
+      choice("splitType", "SplitType", "PART"),
+      written("targets", bodyOf("Plate")),
+      written("tool", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+      flag("useTrimmed", false),
+    ]);
+    const drop = feature("Drop", "deleteBodies", [written("entities", bodyOf("Plate"))]);
+    for (const end of [split, drop]) {
+      expect(targets(run("2 mm", end), run("3 mm", end))).toBeUndefined();
+      expect(targets(run("2 mm"), run("3 mm", end))).toBeUndefined();
+    }
+  });
+});
