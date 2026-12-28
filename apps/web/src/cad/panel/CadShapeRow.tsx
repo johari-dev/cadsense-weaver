@@ -39,7 +39,8 @@ import { TooltipScrollDismissArea } from "../../components/ui/tooltip";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
-import { isSendProgress } from "./CadBatchCard";
+import { IconButton } from "../edit/CadFeatureCard";
+import { isSendProgress, isSendResult } from "./CadBatchCard";
 import { CAD_NOTE_CLASS } from "./surface";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
@@ -72,6 +73,8 @@ const NO_IDS: ReadonlyArray<string> = [];
 export function CadShapeRow(props: {
   readonly threadRef: ScopedThreadRef;
   readonly statusLine: HTMLDivElement | null;
+  readonly closedWarning: string | null;
+  readonly onCloseWarning: (key: string) => void;
   readonly copy: LocalCopy;
   readonly batch: CadBatch | null;
   readonly rebuild: CadLocalRebuild;
@@ -255,8 +258,22 @@ export function CadShapeRow(props: {
   const isDraftShown = shown === "synced" || shown === "local";
   // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
   const isOnshapesTurn = (isWithoutPreview || !!rebuild.preview) && props.isSent;
+  const warningKey =
+    news && (news.text || news.isProblem || rebuild.preview?._tag === "unavailable")
+      ? JSON.stringify([
+          scopedThreadKey(props.threadRef),
+          copy.draftRevision,
+          news.text,
+          rebuild.preview,
+        ])
+      : null;
+  const showingSend = batch && (isSendProgress(batch) || (props.isSent && isSendResult(batch)));
   const shownNews =
-    !isDraftShown || isOnshapesTurn || (isOpen && !folded)
+    !isDraftShown ||
+    isOnshapesTurn ||
+    (isOpen && !folded) ||
+    showingSend ||
+    (warningKey && warningKey === props.closedWarning)
       ? null
       : waitingForExact && !props.seen?.isCurrent
         ? { title: <CadPreviewNote />, isProblem: false, text: null }
@@ -390,14 +407,30 @@ export function CadShapeRow(props: {
             <>
               <div
                 role="status"
-                className={cn(CAD_NOTE_CLASS, "flex flex-col gap-0.5 wrap-anywhere empty:hidden")}
+                className={cn(
+                  shownNews && CAD_NOTE_CLASS,
+                  "relative flex flex-col gap-0.5 wrap-anywhere empty:sr-only",
+                )}
               >
                 {shownNews && (
                   <p
-                    className={cn("font-medium", shownNews.isProblem && "text-warning-foreground")}
+                    className={cn(
+                      "font-medium",
+                      warningKey && "px-4",
+                      shownNews.isProblem && "text-warning-foreground",
+                    )}
                   >
                     {shownNews.title}
                   </p>
+                )}
+                {shownNews === news && warningKey && (
+                  <div className="absolute top-1 right-1">
+                    <IconButton
+                      label={gt`Close`}
+                      icon={XIcon}
+                      onClick={() => props.onCloseWarning(warningKey)}
+                    />
+                  </div>
                 )}
                 {folded || !shownNews?.text ? null : (
                   <p className="text-muted-foreground">{shownNews.text}</p>
@@ -765,6 +798,7 @@ function useLocalNews(
 
 /** Says above the model where the shape on screen comes from and what it leaves out. */
 export function CadShapeLabel(props: {
+  readonly onRevealWarning: (() => void) | null;
   readonly shown: CadModelSource;
   readonly merged: boolean;
   readonly isBehind: boolean;
@@ -872,11 +906,22 @@ export function CadShapeLabel(props: {
           </span>
         }
       />
-      {leavesOut.map((each) => (
-        <span key={each} className="text-warning-foreground">
-          {each}
-        </span>
-      ))}
+      {leavesOut.map((each) =>
+        props.onRevealWarning && !milestone ? (
+          <button
+            key={each}
+            type="button"
+            className="cursor-pointer text-warning-foreground hover:underline"
+            onClick={props.onRevealWarning}
+          >
+            {each}
+          </button>
+        ) : (
+          <span key={each} className="text-warning-foreground">
+            {each}
+          </span>
+        ),
+      )}
     </p>
   );
 }

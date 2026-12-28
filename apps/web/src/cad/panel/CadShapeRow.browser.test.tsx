@@ -896,6 +896,21 @@ it("has no place for main while Onshape has never seen the part", async () => {
   await expect.element(row.getByText("Not sent", { exact: true })).toBeVisible();
   await expect.element(button(/^Send to Onshape/)).toBeVisible();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-new-part.png" });
+
+  // On a short display, opening the link form still leaves room to edit the part.
+  await page.viewport(1500, 520);
+  await button(/^Send to Onshape/).click();
+  await expect
+    .element(page.getByRole("textbox", { name: "Onshape Part Studio link" }))
+    .toBeVisible();
+  await button("5 features").click();
+  const plate = button(/^Plate (?!outline)/);
+  await plate.click();
+  const depth = page.getByRole("textbox", { name: /^Plate Depth/ }).first();
+  await depth.click();
+  await expect.element(depth).toHaveFocus();
+  await expect.element(depth).toBeInViewport({ ratio: 1 });
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/steady-short-link.png" });
 });
 
 it("stays on the shape the user chose until Onshape has a new one", async () => {
@@ -3122,11 +3137,30 @@ it.each([380, 760])("keeps the part still under bottom notices at %i px", async 
   const shot = (state: string) =>
     app.panel.screenshot({ path: `__screenshots__/cad-panel/steady-part-${width}-${state}.png` });
   await shot("idle");
+  const live = app.panel.element().querySelector("[data-cad-status] [role=status]")!;
+  expect(live.checkVisibility()).toBe(true);
   await act(() => app.cad.set(rebuilt(rebuiltHere(3, "bolts"))));
   await expect.element(page.getByText("3 features cannot be shown here")).toBeVisible();
   await expect.element(button("Measure"), SLOW).toBeVisible();
+  expect(live.textContent).toContain("3 features cannot be shown here");
   await shot("warning");
   check();
+  const warning = page.getByText("3 features cannot be shown here");
+  const close = page
+    .getByRole("status")
+    .filter({ hasText: "3 features cannot be shown here" })
+    .getByRole("button", { name: "Close" });
+  await close.click();
+  await expect.element(warning).not.toBeInTheDocument();
+  expect(measure()).toEqual(before);
+  await button("3 features not shown").click();
+  await expect.element(warning).toBeVisible();
+  check();
+  await close.click();
+  await now.click();
+  await expect.element(warning).toBeVisible();
+  check();
+  await close.click();
   const build = { result: withoutPreview(3), rebuilding: null };
   await act(() =>
     app.cad.set({

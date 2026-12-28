@@ -181,6 +181,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly known: CadBatchId | null;
   } | null>(null);
   const root = useRef<HTMLElement>(null);
+  const [closedWarning, setClosedWarning] = useState<string | null>(null);
   const [statusLine, setStatusLine] = useState<HTMLDivElement | null>(null);
   const holdsFocus = useRef(false);
   const { keys, noteFocus, notePress } = usePanelKeysIn(root);
@@ -519,6 +520,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       lookAt(asked.milestoneId);
     }
     const showShape = (shape: CadShape) => {
+      if (shape === "local") setClosedWarning(null);
       setPicked({ threadKey, shape, branch });
       setLookingAt((now) => now && { ...now, isWanted: false });
       const next = find(shape);
@@ -540,6 +542,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           // Not the same as that of its sibling, or React leaves copies of both behind.
           key={`shapes ${threadKey}`}
           statusLine={statusLine}
+          closedWarning={closedWarning}
+          onCloseWarning={setClosedWarning}
           threadRef={threadRef}
           copy={copy}
           batch={batch}
@@ -653,6 +657,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             isMilestoneChosen={isMilestoneChosen}
             hasRow={row !== null}
             setStatusLine={setStatusLine}
+            onRevealWarning={closedWarning && row ? () => setClosedWarning(null) : null}
             nowPreviewId={now?._tag === "local" ? now.preview?.batchId : undefined}
             localResult={result}
             previewing={
@@ -1002,6 +1007,7 @@ interface SeenShape {
 
 /** Everything that floats over the model. */
 function OpenedPartStudio(props: {
+  readonly onRevealWarning: (() => void) | null;
   readonly setStatusLine: (host: HTMLDivElement | null) => void;
   readonly threadRef: ScopedThreadRef;
   readonly syncing: boolean;
@@ -1228,9 +1234,11 @@ function OpenedPartStudio(props: {
   // A milestone has no editing layer to ask it.
   usePanelKeys({ escape: () => !hasEditLayer && closeTool() });
   const [wordsPlace, setWordsPlace] = useState<HTMLDivElement | null>(null);
+  const floatingSend = batch && !isOther && (isSendProgress(batch) || isSendResult(batch));
   const notes = (
     <>
-      {isPreview && (isGone || phase === "loading") ? null : (
+      {(isPreview && (isGone || phase === "loading")) ||
+      (floatingSend && isLoading(phase)) ? null : (
         <ModelNote
           threadRef={threadRef}
           phase={phase}
@@ -1314,7 +1322,6 @@ function OpenedPartStudio(props: {
     }
   }, [comparing]);
 
-  const floatingSend = batch && !isOther && (isSendProgress(batch) || isSendResult(batch));
   const card =
     batch === null ? null : (
       <CadBatchCard
@@ -1370,7 +1377,7 @@ function OpenedPartStudio(props: {
       ref={root}
       tabIndex={-1}
       data-cad-in-use={(cutting || measuring ? "tool" : undefined) satisfies InUse}
-      className="pointer-events-none absolute inset-0 outline-none [--cad-notes:10rem]"
+      className="pointer-events-none absolute inset-0 outline-none [container-type:size] [--cad-notes:min(10rem,30cqh)]"
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
     >
@@ -1432,6 +1439,7 @@ function OpenedPartStudio(props: {
       <InModelHeader at="source">
         {copy && labelled !== null ? (
           <CadShapeLabel
+            onRevealWarning={props.onRevealWarning}
             shown={labelled.source}
             merged={showsMerge !== null}
             isBehind={
@@ -1540,7 +1548,7 @@ function OpenedPartStudio(props: {
             {floatingSend ? card : null}
             <div
               ref={props.setStatusLine}
-              className="flex flex-col gap-1.5 not-has-[>:not(:empty)]:hidden"
+              className="flex flex-col gap-1.5 not-has-[>:not(:empty)]:sr-only"
             />
             {notes}
           </div>
