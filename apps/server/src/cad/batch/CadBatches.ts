@@ -4392,31 +4392,41 @@ const make = Effect.gen(function* () {
     step: NonNullable<CadBatch["finishing"]>,
     work: Effect.Effect<A, E, R>,
   ) => Effect.flatMap(beginFinishing(threadId, step), ({ end }) => work.pipe(Effect.ensuring(end)));
-  const waitForDrawing = (threadId: ThreadId) =>
-    together.robotStatus({ threadId }).pipe(
-      Stream.filter((status) => !status?.isLoading),
-      Stream.runHead,
+  // Wait outside the action lock. A stopped download still needs this
+  // receipt on the next start, even after the branch is gone.
+  const finishDrawing = Effect.fnUntraced(function* (input: CadBatchInput) {
+    const { threadId, batchId } = input;
+    const ref = yield* open(threadId);
+    const saved = yield* SubscriptionRef.get(ref);
+    if (!saved?.finishingAt || saved.batch.batchId !== batchId || branchesOf(saved).length) return;
+    const status = Option.getOrNull(
+      yield* together.robotStatus({ threadId }).pipe(
+        Stream.filter((now) => !now?.isLoading || now.ref.microversionId !== saved.finishingAt),
+        Stream.runHead,
+      ),
     );
-
-  // Cleanup can finish before the assembly has all its shapes. Keep the receipt
-  // eligible through that gap, without delaying a second Send on the download.
-  const finished = Effect.fnUntraced(function* (job: Job) {
-    if (!job.saved.finishingAt || branchesOf(job.saved).length) return;
-    const { finishingAt: _, ...done } = job.saved;
-    yield* job.set(done);
+    if (
+      status &&
+      isSameWorkspace(status.ref, saved.batch.plan.source) &&
+      status.ref.microversionId === saved.finishingAt &&
+      (status.shapes.includes("waiting") || status.robot?.isUnconfirmed || status.isDrawingBroken)
+    )
+      return;
+    yield* actions.withLock(
+      threadId,
+      Effect.gen(function* () {
+        if ((yield* SubscriptionRef.get(ref)) !== saved) return;
+        const { finishingAt: _, ...done } = saved;
+        yield* jobFor(threadId, ref, saved).set(done);
+      }),
+    );
   });
+
   const updateAfterMerge = (input: CadBatchInput, merged?: CheckedMerge) =>
     afterMerge(merged ? { ...input, receipt: merged } : input).pipe(
       Effect.andThen(together.settled({ threadId: input.threadId })),
       Effect.tap(() =>
-        inBackground(
-          waitForDrawing(input.threadId).pipe(
-            Effect.andThen(
-              actions.withLock(input.threadId, jobOf(input).pipe(Effect.flatMap(finished))),
-            ),
-            logOnly("Could not mark a CAD refresh complete"),
-          ),
-        ),
+        inBackground(finishDrawing(input).pipe(logOnly("Could not mark a CAD refresh complete"))),
       ),
     );
 
@@ -5123,8 +5133,8 @@ const make = Effect.gen(function* () {
       threadId,
       resume: { base: plan.source, accountId: saved.accountId, microversionId },
     });
-    const robot = Option.getOrNull(yield* waitForDrawing(threadId));
-    // The download can take minutes. Check for a restore before deleting anything.
+    const robot = Option.getOrNull(yield* Stream.runHead(together.robotStatus({ threadId })));
+    // The copy or the assembly list may have taken time. Check Main again before deletion.
     if (
       (robot || manifest.source.microversionId !== microversionId) &&
       branchesOf(saved).length &&
@@ -5145,29 +5155,33 @@ const make = Effect.gen(function* () {
         const ref = refs.get(threadId);
         const saved = ref ? yield* SubscriptionRef.get(ref) : yield* load(fileOf(threadId));
         if (!saved || saved.accountId !== accountId || !needsFinishing(saved)) return;
-        const { batchId } = saved.batch;
-        yield* actions.withLock(
+        const input = { threadId, batchId: saved.batch.batchId };
+        const job = yield* jobOf(input);
+        const version = job.saved.finishingAt;
+        // A live Send owns its own cleanup, even when sign-in changes mid-refresh.
+        if (!version || !restoredMerges.has(job.saved) || job.saved.accountId !== accountId) return;
+        const restore = actions.withLock(
           threadId,
           Effect.gen(function* () {
-            const job = yield* jobOf({ threadId, batchId });
-            // A live Send owns its own cleanup, even when sign-in changes mid-refresh.
-            if (!restoredMerges.has(job.saved) || job.saved.accountId !== accountId) return;
-            const version = job.saved.finishingAt;
-            if (!version) return;
-            yield* whileFinishing(
-              threadId,
-              "restoring",
-              Effect.gen(function* () {
-                // A restore since the merge can leave the branch as the only copy.
-                if ((yield* job.onshape.microversion(job.mainId)) !== version) return;
-                yield* restoreCopy(job, version);
-                yield* removeBranches(job, { onlyUnchanged: true });
-                yield* finished(job);
-              }),
-            );
+            if ((yield* SubscriptionRef.get(job.ref)) !== job.saved) return false;
+            // A restore since the merge can leave the branch as the only copy.
+            if ((yield* job.onshape.microversion(job.mainId)) !== version) return false;
+            yield* restoreCopy(job, version);
+            yield* removeBranches(job, { onlyUnchanged: true });
+            return true;
           }),
         );
-      }).pipe(logOnly("Could not finish a CAD merge after restart"));
+        // One slow robot must not block work in this chat or recovery in another.
+        yield* inBackground(
+          whileFinishing(
+            threadId,
+            "restoring",
+            restore.pipe(
+              Effect.flatMap((started) => (started ? finishDrawing(input) : Effect.void)),
+            ),
+          ).pipe(logOnly("Could not finish a CAD merge after restart")),
+        );
+      }).pipe(logOnly("Could not read a saved CAD merge"));
     }
   });
   yield* bridge.session.pipe(

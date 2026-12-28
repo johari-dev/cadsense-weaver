@@ -1642,7 +1642,7 @@ const make = Effect.gen(function* () {
           const { ref, sources } = saved.assembly;
           const waiting =
             ref.microversionId === microversionId &&
-            (isMissingShapes(saved) || saved.robot?.isUnconfirmed);
+            (isMissingShapes(saved) || saved.robot?.isUnconfirmed || saved.isDrawingBroken);
           if (
             ref.documentId !== base.documentId ||
             ref.workspaceId !== base.workspaceId ||

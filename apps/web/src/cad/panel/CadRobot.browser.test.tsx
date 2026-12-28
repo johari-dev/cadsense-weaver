@@ -6222,6 +6222,25 @@ it("keeps the exact preview quiet after dismissal until Main reaches the canvas"
   await expect.element(bar).not.toBeInTheDocument();
 });
 
+it("lets a new edit send while finishing the robot after restart", async () => {
+  const { assembly, draft, batch, loading } = previewedRobot();
+  const { checkedModelId: _, hasBranchShape: _shape, ...result } = batch;
+  const restored = { ...result, finishing: "restoring" as const };
+  await using app = await openRobot({ assembly, draft, batch: restored });
+  await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  await expect.element(send).not.toBeInTheDocument();
+  const edited = partOf("4", 304);
+  const source = { ...edited.manifest.source, microversionId: batch.state.microversionId };
+  await act(() =>
+    app.cad.set({
+      assembly: loading,
+      batch: { ...restored, branchWorkspaceId: null },
+      draft: { ...edited, manifest: { ...edited.manifest, source } },
+    }),
+  );
+  await expect.element(send).toBeEnabled();
+});
+
 it("keeps both loading indicators out of the confirmation during the handoff to main", async () => {
   const { assembly, batch, loading } = previewedRobot();
   const main = partOf("4", 303, []);

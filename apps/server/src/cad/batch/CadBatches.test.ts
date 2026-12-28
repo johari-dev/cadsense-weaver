@@ -9,6 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type CadApplyInput,
+  type CadAssemblyStatus,
   type CadAskReason,
   type CadManifest,
   type CadLocalResult,
@@ -346,6 +347,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     null;
   let beforeSyncReads = () => {};
   let beforeImport = Effect.void;
+  let robotStatus: Stream.Stream<CadAssemblyStatus | null> = Stream.make(null);
+  let resumed = 0;
   let failKeeping = false;
   let modelsFail: "fail" | "die" | false = false;
   const shapesSaved: Array<string> = [];
@@ -609,11 +612,16 @@ const startWorld = Effect.fn("startWorld")(function* (
           }),
         openPart: () => Effect.die("A batch opens nothing."),
         openRobot: () => Effect.die("A batch opens nothing."),
-        syncRobot: (input) => (input.resume ? Effect.void : Effect.die("unused")),
+        syncRobot: (input) =>
+          input.resume
+            ? Effect.sync(() => {
+                resumed++;
+              })
+            : Effect.die("unused"),
         partLag: () => Effect.die("unused"),
         lags: () => Effect.die("unused"),
         partStatus: () => Stream.die("unused"),
-        robotStatus: () => Stream.make(null),
+        robotStatus: () => robotStatus,
       }),
     ),
     Layer.provide(
@@ -1393,6 +1401,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     shapesSaved,
     looksShown,
     /** What someone else does before a sync reads main, such as the one after a merge was checked. */
+    resumed: () => resumed,
+    robotStatus: (next: Stream.Stream<CadAssemblyStatus | null>) => {
+      robotStatus = next;
+    },
     pauseImport: (until: Effect.Effect<void>) => {
       beforeImport = until;
     },
@@ -10840,6 +10852,59 @@ const quitDuringCleanup = Effect.fnUntraced(function* (world: World) {
 });
 
 const owner = { _tag: "signed-in", name: "Owner", accountId } as const;
+for (const slow of [false, true]) {
+  scenario(
+    `restart adoption: ${slow ? "another send during the download" : "rate limit then restart"}`,
+    (world) =>
+      Effect.gen(function* () {
+        yield* quitDuringCleanup(world);
+        const seen = yield* Deferred.make<void>();
+        const status: CadAssemblyStatus = {
+          name: "Robot",
+          url: "",
+          ref: {
+            ...world.draft().manifest!.source,
+            elementId: OnshapeElementId.make("b".repeat(24)),
+          },
+          syncedAt: "2026-12-23T00:00:00.000Z",
+          revision: 1,
+          robot: null,
+          isLoading: slow,
+          isDrawingBroken: false,
+          shapes: ["waiting"],
+          stoppedBy: slow ? null : new OnshapeBlockedError({ reason: "limited" }),
+        };
+        world.robotStatus(
+          Stream.make(status).pipe(
+            Stream.tap(() => Deferred.succeed(seen, undefined)),
+            Stream.concat(Stream.never),
+          ),
+        );
+        world.onRestart(Stream.make(owner));
+        yield* world.restart;
+        yield* Deferred.await(seen).pipe(Effect.timeout("3 seconds"));
+        if (slow) {
+          world.change(setValue("Fillet", "radius", "7 mm"));
+          yield* world.apply.pipe(Effect.timeout("3 seconds"));
+          assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+          assert.isUndefined((yield* world.read)?.finishing);
+        } else {
+          yield* world.latest.pipe(
+            Stream.filter((batch) => batch?.branchWorkspaceId === null && !batch.finishing),
+            Stream.runHead,
+            Effect.timeout("3 seconds"),
+          );
+          assert.strictEqual(world.resumed(), 1);
+          world.robotStatus(Stream.make(null));
+          yield* world.restart;
+          yield* turnsForWeaver(world);
+          assert.strictEqual(world.resumed(), 2);
+        }
+        assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+      }),
+  );
+}
+
 for (const interruption of ["before import", "new edit", "unreadable", "new main"] as const) {
   scenario(`restart adoption: ${interruption}`, (world) =>
     Effect.gen(function* () {
