@@ -41,6 +41,7 @@ import agentHole from "../batch/fixtures/agent-hole.json" with { type: "json" };
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 import { importParts, type TestTable } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import { writeModelFile } from "../models/writeModelFile.ts";
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as CadLocalRebuilds from "./CadLocalRebuilds.ts";
@@ -604,6 +605,143 @@ const run = <A, E>(test: Effect.Effect<A, E, NodeServices.NodeServices | Scope.S
   test.pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 const changesOf = ({ leftOut }: CadLocalResult) =>
   leftOut.map(({ name, change }) => `${change} ${name}`);
+
+// A custom feature makes a body and paints a face of its neighbour. Only the body query
+// distinguishes them. A missing answer or a later unsupported operation must replay everything.
+const bodySources = ["tool", "spent"].map((id) => ({ ...custom(id), name: id }));
+const bodyPick = (parameterId: string, text: string) => ({
+  btType: "BTMParameterQueryList-148",
+  parameterId,
+  queries: [{ btType: "BTMIndividualQuery-138", queryString: `query=${text};` }],
+});
+const madeBy = (id: string) => `qCreatedBy(makeId("${id}"), EntityType.BODY)`;
+const solids = `qBodyType(qUnion([${madeBy("tool")}, ${madeBy("tool")}, ${madeBy("spent")}]), BodyType.SOLID)`;
+const reflect = decodeFeature({
+  btType: "BTMFeature-134",
+  featureId: "copy",
+  featureType: "mirror",
+  name: "Mirror",
+  parameters: [
+    {
+      btType: "BTMParameterEnum-145",
+      parameterId: "patternType",
+      enumName: "MirrorType",
+      value: "PART",
+    },
+    {
+      btType: "BTMParameterEnum-145",
+      parameterId: "operationType",
+      enumName: "NewBodyOperationType",
+      value: "NEW",
+    },
+    bodyPick("entities", solids),
+    bodyPick("mirrorPlane", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+  ],
+});
+const removeBodies = (text: string) =>
+  decodeFeature({
+    btType: "BTMFeature-134",
+    featureId: "remove",
+    featureType: "deleteBodies",
+    name: "Delete",
+    parameters: [bodyPick("entities", text)],
+  });
+const exampleBodies = (createdBy?: Readonly<Record<string, readonly string[]>>) =>
+  writeModelFile(
+    ["one", "two"].map((id, i) => ({
+      id,
+      name: "Plate " + id,
+      faces: [{ id: id + "F", color: [24, 48, 72, 255] as const }],
+      positions: [1 + i, 0, 0, 1 + i, 1, 0, 1 + i, 0, 2],
+      normals: [1, 0, 0, 1, 0, 0, 1, 0, 0],
+      indices: [0, 1, 2],
+      faceVertexEnds: [3],
+      faceEnds: [3],
+    })),
+    new Map(),
+    {
+      partColors: {},
+      solidParts: { one: true, two: true },
+      faceFeatureIds: { twoF: [OnshapeFeatureId.make("tool")] },
+      ...(createdBy && { bodyQueries: { solids: ["one", "two"], createdBy } }),
+    },
+  );
+
+it.live("mirrors and deletes whole bodies from the synced shape without replay or Send proof", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, [...bodySources]]], { puppet: true });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* world.onshapeHasText("");
+      yield* fs.writeFile(path, exampleBodies({ tool: ["one", "wire"], spent: [] }));
+      yield* world.edit(mine, [addLast(reflect, OnshapeFeatureId.make("spent"))]);
+      const first = yield* world.rebuild();
+      assert.isFalse(yield* fs.exists(path + ".asked"));
+      assert.strictEqual(first.partly?.made.length, 1);
+      const saved = () => readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+      assert.strictEqual(saved().header.parts.length, 3);
+      yield* world.edit(mine, [
+        addLast(removeBodies(`qSubtraction(${solids}, ${madeBy("copy")})`), reflect.featureId),
+      ]);
+      const result = yield* world.rebuild();
+      assert.isNull(result.modelId);
+      assert.isUndefined(world.saidOfDraft.get(mine));
+      assert.deepInclude(result.partly, { leftOut: [], doubtful: [], bodyPreview: true });
+      assert.deepEqual(
+        result.partly?.features.slice(-2).map((f) => f.status),
+        ["OK", "OK"],
+      );
+      const { header, bytesOf } = saved();
+      assert.deepEqual(
+        header.parts.map((p) => p.name),
+        ["Plate two", "Plate one"],
+      );
+      assert.isUndefined(header.bodyQueries);
+      assert.strictEqual(header.meshes.length, 2);
+      assert.deepEqual(header.bounds, { min: [-1, 0, 0], max: [2, 1, 2] });
+      const copy = header.parts[1]!;
+      assert.deepEqual(copy.color, [24, 48, 72, 255]);
+      assert.deepEqual(result.partly?.made, [{ partId: copy.partId, name: copy.name }]);
+      assert.notInclude(copy.faceIds, "oneF");
+      const mesh = header.meshes[copy.mesh]!;
+      assert.deepEqual(
+        [...new Uint32Array(new Uint8Array(bytesOf("indices", mesh)).buffer)],
+        [0, 2, 1],
+      );
+      assert.strictEqual(
+        new Int16Array(new Uint8Array(bytesOf("normals", mesh)).buffer)[0],
+        -32767,
+      );
+      assert.strictEqual(world.onshapeCalls(), 0);
+      assert.isFalse(yield* fs.exists(path + ".asked"));
+      assert.isFalse(yield* fs.exists(path + ".parts"));
+    }),
+  ),
+);
+
+it.live("replays the whole draft without exact body picks or with an unsupported suffix", () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      for (const [makers, later] of [
+        [undefined, undefined],
+        [{ tool: ["one"] }, undefined],
+        [{ tool: ["one"], spent: [] }, removeBodies("qEverything(EntityType.BODY)")],
+      ] as const) {
+        const world = yield* startWorld([[mine, [...bodySources]]], { puppet: true });
+        const path = yield* world.onshapeHasText("");
+        yield* fs.writeFile(path, exampleBodies(makers));
+        yield* world.edit(mine, [
+          addLast(reflect, OnshapeFeatureId.make("spent")),
+          ...(later ? [addLast(later, reflect.featureId)] : []),
+        ]);
+        const result = yield* world.rebuild();
+        assert.isTrue(yield* fs.exists(path + ".asked"));
+        assert.isUndefined(result.partly?.bodyPreview);
+      }
+    }),
+  ),
+);
 
 it.live("D1 D5 S4 rebuilds an edited draft without touching the draft or Onshape", () =>
   run(

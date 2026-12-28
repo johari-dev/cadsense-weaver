@@ -60,6 +60,7 @@ import {
 } from "./afterSendPicture.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
+import { bodyEdits, previewBodies } from "./previewBodies.ts";
 import { previewChecks } from "./previewChecks.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
 
@@ -630,6 +631,69 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     return sameJson(now.variableTables, draft.variableTables);
   });
 
+  // This drawing uses Onshape's synced bodies directly. It neither needs a comparison
+  // of the original nor supplies one to Send or to a later rebuild.
+  const drawBodies = Effect.fn("CadLocalRebuilds.drawBodies")(
+    function* (
+      threadId: ThreadId,
+      draft: CadDraft,
+      modelPath: string,
+      comparedWith: string,
+    ): Effect.fn.Return<CadLocalResult | null, PlatformError.PlatformError | CadLocalError> {
+      const edits = bodyEdits(draft);
+      if (!edits) return null;
+      if ((yield* fs.stat(comparedWith)).size > 64 * 1024 ** 2) return null;
+      const file = yield* fs.readFile(comparedWith);
+      const preview = yield* Effect.try({
+        try: () => previewBodies(file, edits),
+        catch: () => ({ _tag: "UnreadableBodyPreview" as const }),
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (!preview) return null;
+      const modelId = NodeCrypto.createHash("sha256").update(preview.file).digest("hex");
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.writeFile(modelPath, preview.file);
+      const source = { _tag: "local", draftRevision: draft.revision, modelId } as const;
+      if (
+        !(yield* models.saveLocal({
+          threadId,
+          source,
+          modelPath,
+          comparedWith,
+          base: draft.manifest?.source ?? null,
+        }))
+      )
+        return null;
+      if (!(yield* isCurrent(threadId, draft))) {
+        yield* models.dropLocal(threadId, source);
+        return null;
+      }
+      const features = draft.workingFeatures.map((f) => notBuilt(f.featureId));
+      return {
+        draftRevision: draft.revision,
+        features,
+        modelId: null,
+        stop: {
+          featureId: null,
+          reason: "not-compared",
+          message:
+            "This drawing uses the synced parts. The feature list has not been rebuilt here.",
+        },
+        leftOut: leftOutOf(draft, new Set(), false),
+        partly: {
+          bodyPreview: true,
+          modelId,
+          made: preview.made,
+          doubtful: [],
+          leftOut: [],
+          features: features.map((f, i) =>
+            i < draft.baseFeatures.length ? f : { ...f, status: "OK" },
+          ),
+        },
+      };
+    },
+    Effect.orElseSucceed(() => null),
+  );
+
   /**
    * Rebuilds what `draft` holds, and keeps its shape, as the one of `of`, if it may be shown. The
    * unedited part is checked against Onshape's shape first.
@@ -649,6 +713,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     previewClosed?: Deferred.Deferred<void>,
   ) {
     const { onshape, features: baseFeatures } = base.request;
+    if (of._tag === "local" && onshape?.path && !base.referencePending && !prepareFor) {
+      const drawing = yield* drawBodies(threadId, draft, modelPath, onshape.path);
+      if (drawing) return drawing;
+    }
     if (of._tag === "local" && base.comparison === null && onshape?.path)
       yield* builder.finishComparison(onshape.path);
     const original = yield* judgeBase(threadId, modelPath, base);

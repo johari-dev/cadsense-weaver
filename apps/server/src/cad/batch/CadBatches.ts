@@ -2395,7 +2395,7 @@ const make = Effect.gen(function* () {
           ...(comparisonOnly && { comparisonOnly: true as const }),
           microversionId,
           ...shape,
-          faceFeatureIds: faceMakers ?? new Map(),
+          faceFeatureIds: faceMakers?.faceFeatureIds ?? new Map(),
         })
         .pipe(Effect.timeout(Duration.subtract(SHAPE_TIMEOUT, spent)));
       return model && { modelId: model.modelId, partIds: [...shape.solidParts.keys()], identities };
@@ -5964,6 +5964,7 @@ const make = Effect.gen(function* () {
   const coversEdit = ({ stop, partly }: CadLocalResult) =>
     !stop ||
     (partly &&
+      !partly.bodyPreview &&
       partly.level !== "probable" &&
       !partly.doubtful.length &&
       !partly.leftOut.length &&

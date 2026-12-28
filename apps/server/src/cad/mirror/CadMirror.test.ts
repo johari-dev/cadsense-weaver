@@ -1631,6 +1631,9 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         // Onshape sorts its answer by id, which is not build order.
         world.onshape.faces = {
           [fillet.featureId]: ["shared", "round"],
+          ":solids": ["body"],
+          [":body:" + extrude.featureId]: ["body"],
+          [":body:" + fillet.featureId]: [],
           [extrude.featureId]: ["shared", "flat"],
         };
         yield* world.import();
@@ -1644,6 +1647,15 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const last = world.onshape.calls.at(-1);
         const script = JSON.stringify(last !== undefined && "body" in last && last.body);
         expect(last?.path).toContain(`/m/${version(2)}/`);
+        expect(script).toContain("EntityType.BODY");
+        expect(script).toContain("qAllSolidBodies()");
+        expect(
+          world.onshape.calls.filter((call) => call.path.endsWith("/featurescript")),
+        ).toHaveLength(1);
+        expect(world.models.saves[0]?.bodyQueries).toEqual({
+          solids: ["body"],
+          createdBy: { [extrude.featureId]: ["body"], [fillet.featureId]: [] },
+        });
         expect(script).toContain(extrude.featureId);
         expect(script).not.toContain(sketch.featureId);
         expect(script).not.toContain("evil");

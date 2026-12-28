@@ -45,7 +45,10 @@ export const keepOriginal = (
     // The assembly has the same geometry without face makers. knownParts only pairs
     // geometry and part ids. partByPart always uses the newly synced makers for trust.
     const { features, variables, mayFail, references, onshape } = original;
-    const { header, data } = readShapeFile(onshape);
+    const {
+      header: { bodyQueries: _queries, ...header },
+      data,
+    } = readShapeFile(onshape);
     const parts = header.parts.map(({ faceFeatureIds: _, ...part }) => part);
     const key = NodeCrypto.createHash("sha256")
       .update(

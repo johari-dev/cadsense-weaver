@@ -8,7 +8,7 @@ export {
   type LocatedDiagnostic,
 } from "./syntax/Diagnostic.ts";
 export { tokenize, type Token } from "./syntax/Lexer.ts";
-export { parseModule } from "./syntax/Parser.ts";
+export { parseExpression, parseModule } from "./syntax/Parser.ts";
 export {
   positionAt,
   sourceFile,

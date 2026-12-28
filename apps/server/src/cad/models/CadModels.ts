@@ -106,6 +106,7 @@ export class CadModels extends Context.Service<
       input: CadThreadInput & {
         readonly base: CadModelBase;
         readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
+        readonly bodyQueries?: ModelDetails["bodyQueries"];
       },
     ) => Effect.Effect<boolean>;
     readonly read: (input: CadReadModelInput) => Effect.Effect<CadModelFile, CadLocalError>;
@@ -125,6 +126,7 @@ export class CadModels extends Context.Service<
         readonly microversionId: OnshapeMicroversionId;
         /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
         readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
+        readonly bodyQueries?: ModelDetails["bodyQueries"];
         /** For a synced model of the part that was open already: the shapes of milestones stay to look at. */
         readonly isSamePart?: boolean;
       },
@@ -712,7 +714,7 @@ const make = Effect.gen(function* () {
    * or null when there are no parts and so no file.
    */
   const build = Effect.fn("CadModels.build")(function* (
-    input: OnshapeShape & Partial<Pick<SaveInput, "faceFeatureIds">>,
+    input: OnshapeShape & Partial<Pick<SaveInput, "faceFeatureIds" | "bodyQueries">>,
     folder: string,
   ) {
     const inFolder = (name: string) => path.join(folder, name);
@@ -721,6 +723,7 @@ const make = Effect.gen(function* () {
       partColors: Object.fromEntries(input.partColors),
       solidParts: Object.fromEntries(input.solidParts),
       faceFeatureIds: Object.fromEntries(input.faceFeatureIds ?? []),
+      bodyQueries: input.bodyQueries,
     };
     yield* fs.writeFile(inFolder("faces.glb"), input.facesGlb);
     if (input.edgesJson !== null) yield* fs.writeFile(inFolder("edges.json"), input.edgesJson);
@@ -888,14 +891,18 @@ const make = Effect.gen(function* () {
   const noteFaceMakers: CadModels["Service"]["noteFaceMakers"] = Effect.fn(
     "CadModels.noteFaceMakers",
   )(
-    function* ({ threadId, base, faceFeatureIds }) {
+    function* ({ threadId, base, faceFeatureIds, bodyQueries }) {
       const record = yield* readThreadModels(yield* threadPath(threadId));
       if (!record.synced || !isOfBase(record, base)) return false;
       const original = yield* fs.readFile(modelPath(record.synced.modelId));
-      const file = withPartDetails(original, (part) => ({
-        ...part,
-        faceFeatureIds: part.faceIds.map((id) => faceFeatureIds.get(id) ?? []),
-      }));
+      const file = withPartDetails(
+        original,
+        (part) => ({
+          ...part,
+          faceFeatureIds: part.faceIds.map((id) => faceFeatureIds.get(id) ?? []),
+        }),
+        bodyQueries,
+      );
       const modelId = yield* publishDetails(yield* makeBuildFolder, file);
       if (modelId === record.synced.modelId) return true;
       const syncedStoredAt = DateTime.formatIso(yield* DateTime.now);
