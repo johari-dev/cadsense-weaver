@@ -191,6 +191,11 @@ export class CadBatches extends Context.Service<
     readonly discard: (input: CadDiscardInput) => Effect.Effect<CadBatch, CadError>;
     /** Follows the local rebuild and fills gaps on a private temporary branch. */
     readonly watchDraft: (input: CadThreadInput) => Stream.Stream<DraftStatus>;
+    /** Observe the panel's answer without requesting a rebuild or opening a branch. */
+    readonly previewStatus: (
+      input: CadThreadInput,
+      local?: CadLocalResult | null,
+    ) => Stream.Stream<CadDraftPreview | null>;
     /** A completed part can still be missing a match to its occurrence in the assembly. */
     readonly previewFor: (
       threadId: ThreadId,
@@ -5684,7 +5689,7 @@ const make = Effect.gen(function* () {
     return id && id === update(part) ? next : null;
   };
 
-  const previewResult = ({ batch, checked, picture }: SavedBatch): BranchPreview => {
+  const previewResult = ({ batch, checked, picture, madeFor }: SavedBatch): BranchPreview => {
     const {
       batchId,
       state,
@@ -5714,8 +5719,19 @@ const make = Effect.gen(function* () {
       return { _tag: "unavailable", draftRevision, reason: "offline" };
     if (state._tag === "failed") {
       const { failure } = state;
-      if (failure._tag === "rebuild-failed")
-        return { _tag: "failed", draftRevision, problems: failure.problems };
+      if (failure._tag === "rebuild-failed") {
+        // Onshape assigns new ids to additions. Only the draft ids can be edited here.
+        const editable = (id: OnshapeFeatureId) => {
+          const local = madeFor?.[id];
+          return local && batch.featureIds[local] === id ? local : id;
+        };
+        const problems = failure.problems.map((problem) => ({
+          ...problem,
+          featureId: editable(problem.featureId),
+          ...(problem.causedBy && { causedBy: editable(problem.causedBy) }),
+        }));
+        return { _tag: "failed", draftRevision, problems };
+      }
       if (failure._tag === "other-part-studio" && failure.problems.length)
         return { _tag: "failed", draftRevision, problems: failure.problems, studio: failure.name };
       if (failure._tag === "rejected" && [401, 403].includes(failure.status))
@@ -5900,6 +5916,17 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // Observe the actual check for both a local rebuild gap and an assembly placement gap.
+  // A mesh displayed by Send isn't a verdict, and the panel may hide an unavailable result.
+  const observed = new Map<ThreadId, SubscriptionRef.SubscriptionRef<CadDraftPreview | null>>();
+  const remember = (threadId: ThreadId, answer: CadDraftPreview) => {
+    const ref = observed.get(threadId);
+    if (!ref) return Effect.void;
+    return SubscriptionRef.update(ref, (old) =>
+      old && old.draftRevision > answer.draftRevision ? old : answer,
+    );
+  };
+
   const previewFor = (
     threadId: ThreadId,
     draftRevision: number,
@@ -5978,7 +6005,17 @@ const make = Effect.gen(function* () {
         ...(estimateSeconds && { estimateSeconds }),
       }).pipe(Stream.concat(Stream.fromEffect(work)));
     });
-    return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable))));
+    return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable)))).pipe(
+      Stream.tap((answer) => {
+        if (answer) return remember(threadId, answer);
+        const ref = observed.get(threadId);
+        if (!ref) return Effect.void;
+        // A saved refusal is delivered separately. Only end an outstanding request.
+        return SubscriptionRef.update(ref, (old) =>
+          old?._tag === "building" && old.draftRevision === draftRevision ? unavailable : old,
+        );
+      }),
+    );
   };
 
   const coversEdit = ({ stop, partly }: CadLocalResult) =>
@@ -6059,18 +6096,59 @@ const make = Effect.gen(function* () {
     return kept;
   });
 
+  const previewStatus: CadBatches["Service"]["previewStatus"] = ({ threadId }, local) => {
+    const ref = observed.get(threadId);
+    if (!ref) return Stream.make(null);
+    return SubscriptionRef.changes(ref).pipe(
+      Stream.mapEffect((answer) => {
+        // The same local result wakes both the agent and the panel. The panel may still be
+        // gathering the document's edits before it announces the preview.
+        const expecting = local && !coversEdit(local) && panels.has(threadId);
+        if (!answer && !expecting) return Effect.succeed(null);
+        return mirror.readDraft({ threadId }).pipe(
+          Effect.map((draft) => {
+            if (draft.workingFilesProblem) return null;
+            if (draft.revision === answer?.draftRevision) return answer;
+            if (
+              expecting &&
+              local.draftRevision === draft.revision &&
+              (!sameJson(draft.baseFeatures, draft.workingFeatures) ||
+                draft.variableChanges.length ||
+                draft.otherParts?.length) &&
+              misleadingProblem(draft.baseFeatures, draft.workingFeatures) === null
+            )
+              return { _tag: "building", draftRevision: draft.revision } satisfies CadDraftPreview;
+            return null;
+          }),
+          Effect.orElseSucceed(() => null),
+        );
+      }),
+    );
+  };
+
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const kept = yield* reopenPreview(threadId).pipe(Effect.orElseSucceed(() => null));
         const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
+        const status =
+          observed.get(threadId) ?? (yield* SubscriptionRef.make<CadDraftPreview | null>(null));
+        observed.set(threadId, status);
         const watching = panels.get(threadId) ?? new Set<Panel>();
         panels.set(threadId, watching);
         watching.add(panel);
+        if (kept) yield* remember(threadId, kept);
         yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             watching.delete(panel);
-            if (watching.size === 0) panels.delete(threadId);
+            if (watching.size !== 0) return;
+            panels.delete(threadId);
+            // Retain the failure for the next tool even if the user closes the panel.
+            yield* SubscriptionRef.update(status, (answer) =>
+              answer?._tag === "building" ? null : answer,
+            );
+            if (!(yield* SubscriptionRef.get(status)) && !panels.has(threadId))
+              observed.delete(threadId);
           }),
         );
         const [updates, triggers] = yield* rebuilds
@@ -6081,6 +6159,9 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const revision = rebuilding ?? result?.draftRevision;
               if (revision === undefined) return;
+              yield* SubscriptionRef.update(status, (answer) =>
+                answer && answer.draftRevision < revision ? null : answer,
+              );
               // Stop before the next write. Only reads can wait for Undo.
               for (const drawing of drawingNow.values()) {
                 const { job, release } = drawing;
@@ -6155,6 +6236,7 @@ const make = Effect.gen(function* () {
               );
             }).pipe(Effect.orElseSucceed(() => null)),
           ),
+          Stream.tap((refused) => (refused ? remember(threadId, refused) : Effect.void)),
         );
         return Stream.zipLatestAll(
           updates,
@@ -7188,6 +7270,7 @@ const make = Effect.gen(function* () {
   return CadBatches.of({
     sync,
     watchDraft,
+    previewStatus,
     previewFor,
     setTarget,
     apply,
