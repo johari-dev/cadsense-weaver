@@ -380,16 +380,21 @@ describe("independent solids after an edit", () => {
         sketchOn("Pin_1", TOP, [circle("pin", [10, 10], 5)]),
         extrude("Pin_2", "Pin_1", "NEW", "#height"),
         ...studioParts(height, radius).slice(3, 7),
-        feature("Cut", "booleanBodies", [
-          choice("operationType", "BooleanOperationType", "SUBTRACTION"),
-          written("tools", 'qCreatedBy(makeId("Tool_2"), EntityType.BODY)'),
-          written(
-            "targets",
-            'qCreatedBy(makeId("Pin_2"), EntityType.BODY)',
-            'qCreatedBy(makeId("Plate_2"), EntityType.BODY)',
-          ),
-          flag("keepTools", false),
-        ]),
+        // The second cut needs the first one's unchanged plate as an input.
+        sketchOn("Bore_1", TOP, [circle("bore", [14, 10], 0.5)]),
+        extrude("Bore_2", "Bore_1", "NEW", "20 mm"),
+        ...["Tool_2", "Bore_2"].map((tool) =>
+          feature("Cut_" + tool, "booleanBodies", [
+            choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+            written("tools", `qCreatedBy(makeId("${tool}"), EntityType.BODY)`),
+            written(
+              "targets",
+              'qCreatedBy(makeId("Pin_2"), EntityType.BODY)',
+              'qCreatedBy(makeId("Plate_2"), EntityType.BODY)',
+            ),
+            flag("keepTools", false),
+          ]),
+        ),
       ];
       const result = rebuild(studio, features);
       expect(result.complete).toBe(true);
@@ -404,12 +409,27 @@ describe("independent solids after an edit", () => {
       );
       expect(solids).toHaveLength(2);
       const body = (maker: string) => solids.find((e) => e.createdBy[0] === maker)!.shape;
-      return { pin: body("Pin_2"), plate: body("Plate_2") };
+      const creators = (geometry: typeof state) =>
+        [...geometry.entities.values()].map(({ id, createdBy, alsoCreatedBy, maybeCreatedBy }) => [
+          id,
+          createdBy,
+          alsoCreatedBy,
+          maybeCreatedBy,
+        ]);
+      expect(creators(state)).toEqual(creators(fresh.geometry!));
+      const plateId = solids.find((e) => e.createdBy[0] === "Plate_2")!.id;
+      const faces = [...state.entities.values()].filter(
+        (e) => e.body === plateId && e.type === "FACE",
+      );
+      return { pin: body("Pin_2"), plate: body("Plate_2"), faces };
     };
     const first = build("5 mm");
     const taller = build("8 mm");
     expect(taller.pin.IsSame(first.pin)).toBe(false);
     expect(taller.plate.IsSame(first.plate)).toBe(true);
+    // Retain the same oriented shapes for measurements, even with fresh entity metadata.
+    expect(taller.faces.length).toBeGreaterThan(0);
+    taller.faces.forEach((face, i) => expect(face.shape).toBe(first.faces[i]!.shape));
     const wider = build("8 mm", 3);
     expect(wider.pin.IsSame(taller.pin)).toBe(false);
     expect(wider.plate.IsSame(taller.plate)).toBe(false);
