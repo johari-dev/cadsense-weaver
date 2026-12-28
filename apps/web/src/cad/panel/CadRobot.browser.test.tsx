@@ -6142,6 +6142,52 @@ it("marks a changed exact occurrence even when the engine could not identify it"
   expect(app.asked.focus).toBeNull();
 });
 
+// The server may keep the sent picture for restart before the new assembly list arrives.
+it("keeps the local highlight when the receipt saves the drawing before Main loads", async () => {
+  const { assembly, draft, batch: checked, rebuild, loading } = previewedRobot();
+  const { checkedModelId: _, hasBranchShape: _shape, ...sent } = checked;
+  const batch = { ...sent, isUnseen: true as const };
+  const drawing = {
+    ...rebuild.drawing,
+    exact: false,
+    modelId: "local robot",
+    partModelId: "local part",
+    replacements: [{ id: "arm p1", partId: "JHD", changed: true as const }],
+  };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { rebuilding: 302, result: null },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  using _timers = fakeTimers();
+  await act(() => app.cad.set({ rebuild: { result: rebuild.result, rebuilding: null, drawing } }));
+  await act(() => vi.advanceTimersByTime(500));
+  await expect.poll(() => app.asked.focus?.marked).toContain("arm p1");
+  const robot = {
+    ...assembly.status.robot!,
+    modelId: drawing.modelId,
+    isWhole: false,
+    isUnconfirmed: true as const,
+  };
+  await act(() =>
+    app.cad.set({
+      batch: {
+        ...batch,
+        state: { ...batch.state, _tag: "merged-unverified" },
+        finishing: "checking",
+      },
+    }),
+  );
+  await act(() =>
+    app.cad.set({ assembly: { ...assembly, status: { ...assembly.status, robot } } }),
+  );
+  await act(() => app.cad.set({ batch, rebuild: { result: null, rebuilding: null } }));
+  await act(() => app.cad.set({ assembly: { ...loading, status: { ...loading.status, robot } } }));
+  expect(app.asked.focus?.marked).toContain("arm p1");
+  await expect.element(page.getByText("Not confirmed by Onshape yet")).not.toBeInTheDocument();
+});
+
 it("finishes a single highlight when Main confirms the same robot during the three seconds", async () => {
   const { assembly, draft, batch, rebuild, loading } = previewedRobot();
   const drawing = {
@@ -6272,6 +6318,9 @@ it("keeps explaining the old height after a quick Send until the new robot arriv
       },
     }),
   );
+  expect(button("In Onshape").query()).toBeNull();
+  await expect.element(page.getByText(/^Sending to Onshape, /)).toBeVisible();
+  await act(() => app.cad.set({ batch: sent }));
   await expect.element(button("In Onshape")).toBeVisible();
   await expect.element(wait).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTime(4100));
@@ -6491,7 +6540,28 @@ it("keeps details open when a newer draft survives cleanup, then shows its shape
   await expect.element(page.getByText(/Exact shape is coming/)).toBeVisible();
 });
 
-it("acknowledges clean merge parents once and shows a later problem after dismissal", async () => {
+it("waits for a recoverable receipt before confirming a Send with the shape pending", async () => {
+  const { assembly, draft, batch } = previewedRobot();
+  const { checkedModelId: _, hasBranchShape: _shape, ...sent } = batch;
+  const pending = { ...sent, isUnseen: true as const };
+  await using app = await openRobot({ assembly, draft });
+  using _timers = fakeTimers();
+  await act(() =>
+    app.cad.set({
+      batch: {
+        ...pending,
+        state: { ...pending.state, _tag: "merged-unverified" },
+        finishing: "checking",
+      },
+    }),
+  );
+  await expect.element(button("In Onshape")).not.toBeInTheDocument();
+  await expect.element(page.getByText(/^Sending to Onshape, /)).toBeVisible();
+  await act(() => app.cad.set({ batch: pending }));
+  await expect.element(button("In Onshape")).toBeVisible();
+});
+
+it("confirms only after checking Main and shows a later problem after dismissal", async () => {
   const { assembly, draft, batch } = previewedRobot();
   const state = { ...batch.state, _tag: "merged-unverified" } as const;
   const sent = {
@@ -6515,6 +6585,10 @@ it("acknowledges clean merge parents once and shows a later problem after dismis
   }
   using _timers = fakeTimers();
   await act(() => app.cad.set({ batch: sent }));
+  expect(result.query()).toBeNull();
+  await act(() => vi.advanceTimersByTime(4100));
+  await expect.element(page.getByText(/^Sending to Onshape, /)).toBeVisible();
+  await act(() => app.cad.set({ batch: { ...batch, batchId: sent.batchId } }));
   await expect.element(result).toBeVisible();
   await act(() => vi.advanceTimersByTime(4000));
   await expect.element(result).not.toBeInTheDocument();

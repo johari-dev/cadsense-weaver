@@ -2610,13 +2610,11 @@ it("F1 to F7 F12 F15 leaves everybody in peace while a merge is being finished, 
   await expect.element(page.getByText("Merging into your main workspace").last()).toBeVisible();
   const unread = { _tag: "merged-unverified", ...merge } as const;
   await act(() => cad.set(during(unread, { ...agreed, finishing: "checking" })));
-  await expect.element(button("In Onshape")).toBeVisible();
-  await button("In Onshape").click();
-  await expect.element(page.getByText("Checking your main workspace")).toBeVisible();
+  expect(button("In Onshape").query()).toBeNull();
+  await expect.element(page.getByText("Checking your main workspace").last()).toBeVisible();
   await expect
     .element(page.getByText(/rebuilt everything without new errors/))
     .not.toBeInTheDocument();
-  await button("In Onshape").click();
   await isQuiet();
   await page.screenshot({ path: "__screenshots__/cad-panel/finishing-checking.png" });
   // F20: what somebody else saved during the merge is known already.

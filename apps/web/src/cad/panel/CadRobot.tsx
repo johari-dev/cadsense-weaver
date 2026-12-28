@@ -65,7 +65,6 @@ import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
 import {
   exactMerge,
-  hasMergeReceipt,
   hasBranches,
   isFromSameBase,
   isOfOtherPart,
@@ -178,7 +177,9 @@ function waitingForMain(
       return false;
     return ref.microversionId === mergedAt
       ? unfinished
-      : ref.microversionId === last.ref.microversionId && robot?.modelId === last.base.modelId;
+      : ref.microversionId === last.ref.microversionId &&
+          (robot?.modelId === last.base.modelId ||
+            (!!robot?.isUnconfirmed && robot.modelId === last.drawing?.modelId));
   }
   if (state._tag === "merged-unverified") {
     if (
@@ -377,7 +378,7 @@ export function CadRobot(props: {
       : (keeping || confirmed) &&
           !(keeping ?? confirmed)?.drawing &&
           batch &&
-          (hasMergeReceipt(batch) || exactMerge(batch)) &&
+          exactMerge(batch) &&
           !status.shapes.includes("failed")
         ? { revision: batch.plan.draftRevision, preview: undefined }
         : null;

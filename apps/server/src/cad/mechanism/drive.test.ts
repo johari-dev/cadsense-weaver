@@ -178,6 +178,7 @@ const setup = Effect.gen(function* () {
     loadShape: unused,
     readDraftDrawing: unused,
     drawDraft: unused,
+    keepSentDrawing: unused,
     expectShape: unused,
     read: () =>
       Effect.sync(() => {
