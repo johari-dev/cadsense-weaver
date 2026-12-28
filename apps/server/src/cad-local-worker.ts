@@ -10,12 +10,18 @@ import * as NodeURL from "node:url";
 import { FeatureScriptRuntime, sketchReferences } from "@t3tools/featurescript";
 
 import { type BuiltDraft, makeBuilder } from "./cad/local/buildDraft.ts";
+import { comparePreview } from "./cad/local/comparePreview.ts";
 import { keepOriginal } from "./cad/local/keepOriginal.ts";
 import { differingPlaces } from "./cad/local/differingPlaces.ts";
 import { endWithParent } from "./cad/local/endWithParent.ts";
 import { namesInOnshape } from "./cad/local/namesInOnshape.ts";
 import { shapeDifference } from "./cad/local/shapeDifference.ts";
-import type { BuildAnswer, BuildRequest, Comparison } from "./cad/local/workerMessages.ts";
+import type {
+  BuildAnswer,
+  BuildRequest,
+  CompareRequest,
+  Comparison,
+} from "./cad/local/workerMessages.ts";
 
 // Written at once, or the last line before a feature that never ends would not get out.
 const send = (answer: BuildAnswer) => NodeFS.writeSync(1, `${JSON.stringify(answer)}\n`);
@@ -77,23 +83,49 @@ const compare = (
 const modelIdOf = (model: Uint8Array) =>
   NodeCrypto.createHash("sha256").update(model).digest("hex");
 
-const savedPreview = ({ onshape }: BuildRequest) => {
-  if (!onshape?.asksWhere || !onshape.preview) return null;
+const savedModel = ({ path, modelId }: CompareRequest["comparePreview"]["local"]) => {
   try {
-    const model = NodeFS.readFileSync(onshape.preview.path);
-    return modelIdOf(model) === onshape.preview.modelId ? model : null;
+    const model = NodeFS.readFileSync(path);
+    return modelIdOf(model) === modelId ? model : null;
   } catch {
     // A newer preview or a sync can retire the file while this request is in the queue.
     return null;
   }
 };
 
+const compareSaved = (request: CompareRequest["comparePreview"]): Comparison => {
+  const local = savedModel(request.local);
+  const exact = savedModel(request.onshape);
+  if (local && exact) {
+    try {
+      return comparePreview(local, exact, request.made);
+    } catch {
+      // An unreadable mesh cannot establish agreement or a mismatch.
+    }
+  }
+  return { result: "not-compared" };
+};
+
 send({ type: "ready" });
 
 // Ends with stdin, so it never outlives the server.
 for await (const line of NodeReadline.createInterface({ input: process.stdin })) {
-  const request = JSON.parse(line) as BuildRequest;
+  const request = JSON.parse(line) as BuildRequest | CompareRequest;
   id = request.id;
+  if ("comparePreview" in request) {
+    send({
+      type: "built",
+      id,
+      features: [],
+      stop: null,
+      namedFaces: [],
+      reused: 0,
+      modelId: null,
+      comparison: compareSaved(request.comparePreview),
+      memoryBytes: runtime.memoryBytes(),
+    });
+    continue;
+  }
   const save = (model: Uint8Array | null) => {
     if (model === null) return null;
     NodeFS.writeFileSync(request.modelPath, model, { flush: true });
@@ -131,7 +163,10 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
     });
     continue;
   }
-  const preview = savedPreview(request);
+  const preview =
+    request.onshape?.asksWhere && request.onshape.preview
+      ? savedModel(request.onshape.preview)
+      : null;
   if (preview !== null) {
     send({
       type: "built",

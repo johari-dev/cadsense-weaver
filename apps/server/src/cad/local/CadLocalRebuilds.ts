@@ -50,6 +50,7 @@ import { looksIn, ownPartsIn } from "../models/partLooks.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
+import { previewChecks } from "./previewChecks.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
 
 /** Only the preview scheduler needs to know what was learned about the unedited part. */
@@ -84,6 +85,16 @@ export class CadLocalRebuilds extends Context.Service<
     readonly rebuildMilestone: (
       input: CadReadMilestoneInput,
     ) => Effect.Effect<CadLocalResult, CadLocalError>;
+    /** Check the two saved Part Studios for this preview. Assembly positions are checked separately. */
+    readonly comparePreview: (input: {
+      readonly threadId: ThreadId;
+      readonly draftRevision: number;
+      readonly localModelId: string;
+      readonly onshapeModelId: string;
+      /** The independently solved assembly has already disagreed with Onshape. */
+      readonly positionsDiffer?: boolean;
+      readonly made: NonNullable<CadLocalResult["partly"]>["made"];
+    }) => Effect.Effect<"same" | "differs" | null>;
     /**
      * Holds what Onshape built of a draft that was sent against what this computer builds of the very
      * same one, whatever the draft is by now. Never fails, and ends within `COMPARE_TIMEOUT`.
@@ -289,6 +300,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   // What a server that was killed left behind. Without it, nothing is lost but some space.
   yield* fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore({ log: true }));
 
+  const checks = yield* previewChecks(path.join(stateDir, "cad", "preview-checks.json"));
   const built = yield* LocalBuilder.builtEngine();
   /** From source any edit can change the engine, so no shape from before this start counts. */
   const thisStart = NodeCrypto.randomUUID();
@@ -693,7 +705,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         isThere = false;
       }
     }
-    return resultOf(isThere);
+    const result = resultOf(isThere);
+    if (result.partly?.level !== "probable") return result;
+    return checks.assess(draft, base.request, yield* engineId, result);
   });
 
   // Switching parts releases the synced model. Keep only proof of the exact bases
@@ -1021,6 +1035,68 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     reason: Extract<CadShapeCheck, { readonly _tag: "not-compared" }>["reason"],
   ): CadShapeCheck => ({ _tag: "not-compared", reason });
 
+  const comparePreview: CadLocalRebuilds["Service"]["comparePreview"] = Effect.fn(
+    "CadLocalRebuilds.comparePreview",
+  )(
+    function* ({ threadId, draftRevision, localModelId, onshapeModelId, made, positionsDiffer }) {
+      const entry = threads.get(threadId);
+      if (!entry || ![localModelId, onshapeModelId].every((id) => /^[0-9a-f]{64}$/.test(id)))
+        return null;
+      const { result, rebuilding } = yield* SubscriptionRef.get(entry.state);
+      const partly = result?.partly;
+      if (
+        rebuilding !== null ||
+        result?.draftRevision !== draftRevision ||
+        !partly?.level ||
+        partly.modelId !== localModelId ||
+        !sameJson(partly.made, made)
+      )
+        return null;
+      const current = Effect.fnUntraced(function* () {
+        const draft = yield* mirror.readDraft({ threadId });
+        const now = yield* SubscriptionRef.get(entry.state);
+        return (
+          now.rebuilding === null &&
+          now.result === result &&
+          draft.revision === draftRevision &&
+          entry.running?.madeOf === previewKey(draft)
+        );
+      });
+      if (!(yield* current())) return null;
+      const saved = (modelId: string) => ({ modelId, path: cadModelPath(path, stateDir, modelId) });
+      const answer = yield* builder.build({
+        draft: threadId,
+        comparePreview: {
+          local: saved(localModelId),
+          onshape: saved(onshapeModelId),
+          made,
+        },
+      });
+      if (
+        answer.type === "ended" ||
+        answer.comparison.result === "not-compared" ||
+        !(yield* current())
+      )
+        return null;
+      const verdict = positionsDiffer ? "differs" : answer.comparison.result;
+      yield* checks.remember(partly, verdict);
+      if (verdict === "differs") {
+        // A new listener can receive a completed preview without rebuilding.
+        for (const { state } of threads.values()) {
+          const previous = yield* SubscriptionRef.get(state);
+          if (!previous.result?.partly || !checks.blocked(previous.result.partly)) continue;
+          const { partly: _, ...result } = previous.result;
+          yield* SubscriptionRef.update(state, (now) =>
+            now === previous ? { ...now, result } : now,
+          );
+        }
+      }
+      return answer.comparison.result;
+    },
+    Effect.timeoutOrElse({ duration: COMPARE_TIMEOUT, orElse: () => Effect.succeed(null) }),
+    Effect.catch(() => Effect.succeed(null)),
+  );
+
   const compareSent: CadLocalRebuilds["Service"]["compareSent"] = Effect.fn(
     "CadLocalRebuilds.compareSent",
   )(
@@ -1142,6 +1218,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     rebuild,
     headerForSend,
     rebuildMilestone,
+    comparePreview,
     compareSent,
     whyNotCompared,
   });

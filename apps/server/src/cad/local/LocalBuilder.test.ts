@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- model files are addressed by their bytes
+import { createHash } from "node:crypto";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { CadModelHeader, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
@@ -133,6 +136,68 @@ it.live("builds the recorded bracket into a model file, and only what changed af
       assert.strictEqual(again.type === "built" && again.reused, bracket.features.length - 1);
       const other = yield* build("another draft", bracket.features);
       assert.strictEqual(other.type === "built" && other.reused, 0);
+    }),
+  ),
+);
+
+// Body order may change, ids can be missing or duplicated and equal aggregate
+// geometry can conceal two swapped ids. Neither file may be rebuilt or overwritten.
+it.live("checks saved replacements and untouched parts at their own positions", () =>
+  run(
+    Effect.gen(function* () {
+      const { builder, build, modelPath, fs } = yield* setUp();
+      yield* build("part", bracket.features);
+      const from = readShapeFile(yield* fs.readFile(modelPath));
+      const one = from.header.parts[0]!;
+      const two = { ...one, transform: one.transform.map((v, i) => (i === 12 ? v + 1 : v)) };
+      const save = Effect.fnUntraced(function* (suffix: string, parts: readonly (typeof one)[]) {
+        const data = joinParts(parts.map((part) => ({ from, part })))!;
+        const path = modelPath + suffix;
+        yield* fs.writeFile(path, data);
+        return { path, modelId: createHash("sha256").update(data).digest("hex") };
+      });
+      const kept = { ...two, partId: "kept" };
+      const local = yield* save(".local", [one, kept]);
+      const made = [{ partId: one.partId, syncedPartId: "replaced", name: one.name }];
+      const compare = Effect.fnUntraced(function* (onshape: typeof local, parts = made) {
+        const answer = yield* builder.build({
+          draft: "part",
+          comparePreview: { local, onshape, made: parts },
+        });
+        if (answer.type !== "built") return assert.fail(answer.reason);
+        assert.isNull(answer.modelId);
+        assert.deepEqual(answer.features, []);
+        return answer.comparison.result;
+      });
+      const replaced = { ...one, partId: "replaced" };
+      const exact = yield* save(".exact", [kept, replaced]);
+      assert.strictEqual(yield* compare(exact), "same");
+      assert.strictEqual(yield* compare(exact, [made[0]!, made[0]!]), "not-compared");
+      assert.strictEqual(
+        yield* compare(exact, [{ ...made[0]!, partId: "missing" }]),
+        "not-compared",
+      );
+      assert.strictEqual(
+        yield* compare(yield* save(".double", [replaced, replaced])),
+        "not-compared",
+      );
+      assert.strictEqual(
+        yield* compare(yield* save(".moved", [{ ...one, partId: "kept" }, replaced])),
+        "differs",
+      );
+      assert.strictEqual(
+        yield* compare(
+          yield* save(".swapped", [
+            { ...two, partId: "replaced" },
+            { ...one, partId: "kept" },
+          ]),
+        ),
+        "differs",
+      );
+      yield* fs.writeFileString(exact.path, "retired");
+      assert.strictEqual(yield* compare(exact), "not-compared");
+      yield* fs.remove(local.path);
+      assert.strictEqual(yield* compare(yield* save(".exact", [kept, replaced])), "not-compared");
     }),
   ),
 );

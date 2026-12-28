@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- model files are addressed by their bytes
+import { createHash } from "node:crypto";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -33,6 +36,7 @@ import agentHole from "../batch/fixtures/agent-hole.json" with { type: "json" };
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 import { importParts, type TestTable } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as CadLocalRebuilds from "./CadLocalRebuilds.ts";
 import { engineIdOf } from "./engineId.ts";
@@ -1936,6 +1940,81 @@ const readIds = (model: string | undefined) => {
   );
   return header.parts.map(({ partId }) => partId);
 };
+
+// Wrong evidence can come from a stale file, revision or mapping, two exchanged
+// parts, or an unchanged id hiding an edit. A check may not certify another size,
+// erase a failed feature, override a mismatch or change the Send gate.
+it.live("compares each saved preview part by id and remembers only the checked edit", () =>
+  run(
+    Effect.gen(function* () {
+      const unknown = decodeFeature({
+        ...custom("opaque"),
+        featureType: "external",
+        parameters: [],
+      });
+      const world = yield* startWorld(
+        [
+          [mine, [unknown, ...withoutSizes.slice(0, 2)]],
+          [other, withoutSizes.slice(0, 2)],
+        ],
+        { variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()] },
+      );
+      yield* world.rebuild(other);
+      yield* world.onshapeHas(other);
+      const resize = Effect.fnUntraced(function* (thk: string) {
+        yield* setValues(world, { thk });
+        return yield* world.rebuild();
+      });
+      const first = yield* resize("20 mm");
+      assert.strictEqual(first.partly?.level, "probable", JSON.stringify(first));
+      const { modelId: localModelId, made } = first.partly!;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const folder = path.join(world.stateDir, "userdata", "cad-models");
+      yield* fs.makeDirectory(folder, { recursive: true });
+      const save = Effect.fnUntraced(function* (bytes: Uint8Array) {
+        const hash = createHash("sha256").update(bytes).digest("hex");
+        yield* fs.writeFile(path.join(folder, hash + ".cadm"), bytes);
+        return hash;
+      });
+      const bytes = Buffer.from(world.saved.get(mine)!.bytes, "base64");
+      const from = readShapeFile(bytes);
+      const part = { ...from.header.parts[0]!, partId: made[0]!.syncedPartId! };
+      const onshapeModelId = yield* save(joinParts([{ from, part }])!);
+      const args = {
+        threadId: mine,
+        draftRevision: first.draftRevision,
+        localModelId,
+        onshapeModelId,
+        made,
+      };
+      const compare = world.rebuilds.comparePreview;
+      assert.isNull(yield* compare({ ...args, made: [] }));
+      assert.isNull(yield* compare({ ...args, draftRevision: 0 }));
+      assert.isNull(yield* compare({ ...args, onshapeModelId: "a".repeat(64) }));
+      assert.strictEqual(yield* save(bytes), localModelId);
+      assert.strictEqual(yield* compare(args), "same");
+      assert.strictEqual((yield* resize("21 mm")).partly?.level, "probable");
+      assert.isNull(yield* compare(args));
+      const repeat = yield* resize("20 mm");
+      assert.strictEqual(repeat.partly?.level, "proven");
+      assert.strictEqual(repeat.partly?.features[0]?.status, "NOT_BUILT");
+      assert.isNull(repeat.modelId);
+      assert.deepEqual(yield* (yield* sendNow(world)).before(), {
+        _tag: "not-compared",
+        reason: "not-built-here",
+      });
+      const different = yield* save(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      assert.strictEqual(
+        yield* compare({ ...args, draftRevision: repeat.draftRevision, onshapeModelId: different }),
+        "differs",
+      );
+      assert.isUndefined((yield* world.rebuild()).partly);
+      assert.isUndefined((yield* resize("22 mm")).partly);
+      assert.isUndefined((yield* resize("20 mm")).partly);
+    }),
+  ),
+);
 
 it.live("S1 reuses a complete preview and still compares the actual branch file", () =>
   run(
