@@ -182,9 +182,7 @@ export const make = Effect.gen(function* () {
           const studio = BatchOnshape.make({ bridge, accountId, source: { ...source, elementId } });
           const now: BatchOnshape.BranchFeatures = yield* read(studio.listAt(repair));
           if (now.microversionId !== repair || !now.isRolledToEnd)
-            return yield* Effect.fail(
-              new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" }),
-            );
+            return yield* new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" });
           // A complete list gives UNKNOWN for a missing status and omits deleted features.
           features = features.filter((f) => {
             if (f.elementId !== elementId) return true;
