@@ -577,27 +577,27 @@ const make = Effect.gen(function* () {
     lookup: Effect.fnUntraced(
       function* (key: Reading) {
         const shared = yield* sharedGeometry;
-        let terminal: OnshapeError | undefined;
+        const terminal = yield* Deferred.make<never, LoadStopped>();
         let missingLevel: OnshapeUnavailableError | undefined;
         const persistent: OnshapeBridge.OnshapeBridge["Service"] = {
           ...bridge,
           call: (call) =>
             shared.call(call).pipe(
               Effect.retry({ ...REPEATS, while: ({ _tag }) => _tag === "OnshapeUnavailableError" }),
-              Effect.tapError((error) =>
-                Effect.sync(() => {
-                  // Without the edges or a shape by tolerance, `readGeometry` has another way.
-                  const isExtra =
-                    error._tag === "OnshapeUnavailableError" &&
-                    (call.path.endsWith("/tessellatededges") ||
-                      call.query?.["angleTolerance"] !== undefined);
-                  if (error._tag === "OnshapeTooLargeError" || isExtra) return;
-                  // A fallback can exhaust its retries while the original faces are still coming.
-                  if (error._tag === "OnshapeUnavailableError" && call.path.endsWith("/gltf"))
-                    missingLevel = error;
-                  else terminal ??= error;
-                }),
-              ),
+              Effect.tapError((error) => {
+                // Without the edges or a shape by tolerance, readGeometry has another way.
+                const isExtra =
+                  error._tag === "OnshapeUnavailableError" &&
+                  (call.path.endsWith("/tessellatededges") ||
+                    call.query?.["angleTolerance"] !== undefined);
+                if (error._tag === "OnshapeTooLargeError" || isExtra) return Effect.void;
+                // A fallback can exhaust its retries while the original faces are still coming.
+                if (error._tag === "OnshapeUnavailableError" && call.path.endsWith("/gltf")) {
+                  missingLevel = error;
+                  return Effect.void;
+                }
+                return Deferred.fail(terminal, new LoadStopped({ error }));
+              }),
             ),
         };
         const { documentId, elementId, configuration } = key.source;
@@ -612,10 +612,14 @@ const make = Effect.gen(function* () {
               Effect.ignore({ log: true }),
             ),
         };
-        const geometry = yield* Effect.result(readGeometry({ bridge: persistent, ...key, fine }));
-        // Also when only the parts list is missing, or its shape would be kept without colors for ever.
-        const error = terminal ?? (Result.isFailure(geometry) ? missingLevel : undefined);
-        if (error !== undefined) return yield* new LoadStopped({ error });
+        // A refusal on the edges stops the request even if the faces never arrive.
+        const geometry = yield* Effect.result(
+          readGeometry({ bridge: persistent, ...key, fine }),
+        ).pipe(Effect.raceFirst(Deferred.await(terminal)));
+        // Even a missing parts list can win the race with a shape without colors.
+        if (yield* Deferred.isDone(terminal)) return yield* Deferred.await(terminal);
+        if (Result.isFailure(geometry) && missingLevel)
+          return yield* new LoadStopped({ error: missingLevel });
         return yield* Effect.fromResult(geometry);
       },
       Effect.timeoutOrElse({
@@ -634,10 +638,9 @@ const make = Effect.gen(function* () {
     const turns = yield* Semaphore.make(SOURCES_AT_ONCE);
     const stop = yield* Deferred.make<never, LoadStopped>();
     const ask = <A, E, R>(read: Effect.Effect<A, E, R>) =>
-      Effect.gen(function* () {
-        if (yield* Deferred.isDone(stop)) return yield* Deferred.await(stop);
-        return yield* read;
-      }).pipe(turns.withPermit, Effect.raceFirst(Deferred.await(stop)));
+      Effect.flatMap(Deferred.isDone(stop), (done): Effect.Effect<A, E | LoadStopped, R> =>
+        done ? Deferred.await(stop) : read,
+      ).pipe(turns.withPermit, Effect.raceFirst(Deferred.await(stop)));
     const begin = Effect.fnUntraced(function* (accountId: OnshapeUserId, source: CadShapeSource) {
       const one = yield* Scope.make();
       const lease = yield* Scope.fork(one);

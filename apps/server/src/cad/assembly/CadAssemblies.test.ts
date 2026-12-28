@@ -561,11 +561,23 @@ robotTest("R2.11 a limit on the edges ends the load, and says so", (world) =>
     const { onshape } = world;
     const assemblies = yield* world.start;
     const limited = new OnshapeBlockedError({ reason: "limited" });
+    // The linked source starts first. Waiting for its faces can hide the
+    // refusal and let the local studios start when the tab list arrives.
+    const stopped = yield* Deferred.make<void>();
+    onshape.before = (path) => {
+      if (path.endsWith("/elements")) return Deferred.await(stopped);
+      if (path.endsWith(`/e/${MOTOR}/gltf`))
+        return Effect.never.pipe(
+          Effect.onInterrupt(() => Effect.asVoid(Deferred.succeed(stopped, undefined))),
+        );
+      return Effect.void;
+    };
     onshape.fails = (path) => (path.endsWith("/tessellatededges") ? limited : null);
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     const { shapes, stoppedBy } = yield* settled(assemblies);
     assert.deepEqual(stoppedBy, limited);
     assert.notInclude(shapes, "failed");
+    assert.lengthOf(world.shapeReads(), 1);
   }),
 );
 
