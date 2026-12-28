@@ -5054,6 +5054,25 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(yield* read, page);
       }
       {
+        // Finding the latest message should skip most of a long tail of commands.
+        yield* sql`
+          WITH RECURSIVE tail(n) AS (VALUES(1001) UNION ALL SELECT n+1 FROM tail WHERE n < 5096)
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+          ) SELECT 'tail:' || n, ${threadId}, n, 'command_execution', 'completed', ${nowIso}, '{}'
+          FROM tail`;
+        const start = pageStatements.length;
+        const latest = yield* recordPageStatements(
+          projectionStore.getTimelinePage(threadId, {
+            view: "messages",
+            beforePosition: Number.POSITIVE_INFINITY,
+            limit: 1,
+          }),
+        );
+        assert.deepEqual(
+          latest.items.map((row) => row.position),
+          [999],
+        );
         const pagePath = "file:/history-page-steps?vfs=memdb";
         using copy = new NodeSqlite.DatabaseSync(pagePath);
         yield* sql`VACUUM INTO ${pagePath}`;
@@ -5072,19 +5091,30 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             `${query}\n${plan.join("\n")}`,
           );
         }
-        const rowReads = pageStatements.filter((statement) => !countsPositions(statement));
-        const rowReadSteps = () =>
-          rowReads.reduce((steps, [query, params]) => {
+        const stepsFor = (reads: typeof pageStatements) =>
+          reads.reduce((steps, [query, params]) => {
             const statement = copy.prepare(query);
             statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
             return steps + statement.stat("vmStep");
           }, 0);
-        const fullSteps = rowReadSteps();
+        const counts = pageStatements.slice(start).filter(countsPositions);
+        const tailSteps = stepsFor(counts);
+        assert.isAbove(tailSteps, 0);
+        const trimTail = copy.prepare(
+          "DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND ordinal > ?",
+        );
+        trimTail.run(threadId, 3048);
+        assert.isAtMost(tailSteps, stepsFor(counts) * 1.1);
+        trimTail.run(threadId, 1000);
+        const rowReads = pageStatements
+          .slice(0, start)
+          .filter((statement) => !countsPositions(statement));
+        const fullSteps = stepsFor(rowReads);
         assert.isAbove(fullSteps, 0);
         copy.exec(
           "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND 400",
         );
-        assert.isAtMost(fullSteps, rowReadSteps() * 1.1);
+        assert.isAtMost(fullSteps, stepsFor(rowReads) * 1.1);
       }
       // Rows that a rolled-back run hides below the page still shift every position above them.
       const setOldRunStatus = (status: "rolled_back" | "completed") => sql`
@@ -5092,6 +5122,29 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         SET status = ${status}, payload_json = json_set(payload_json, '$.status', ${status})
         WHERE thread_id = ${threadId} AND ordinal BETWEEN 100 AND 109`;
       yield* setOldRunStatus("rolled_back");
+      // The next message sorts after a command with the same ordinal, across a long gap.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+        ) SELECT 'tail:message', thread_id, 5096, type, status, updated_at,
+            json_set(payload_json, '$.id', 'tail:message', '$.ordinal', 5096,
+              '$.runId', NULL, '$.messageId', 'message:tail')
+          FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadId} AND ordinal = 1000`;
+      for (const bounds of [{}, { beforePosition: Number.POSITIVE_INFINITY }]) {
+        const page = yield* committed(
+          projectionStore.getTimelinePage(threadId, { view: "messages", limit: 2, ...bounds }),
+        );
+        assert.deepEqual(
+          page.items.map((row) => [row.item.ordinal, row.position]),
+          [
+            [1000, 989],
+            [5096, 5086],
+          ],
+        );
+      }
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} AND turn_item_id LIKE 'tail:%'`;
       const shiftedPage = yield* historyPage(threadId, olderCursor);
       assert.strictEqual(
         decodeThreadHistoryCursor(shiftedPage.nextCursor!).p,
