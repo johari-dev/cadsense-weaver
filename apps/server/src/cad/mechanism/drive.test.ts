@@ -149,6 +149,7 @@ const setup = Effect.gen(function* () {
   };
   const unused = () => Effect.die("Only local reads are allowed");
   const robot = Layer.succeed(CadAssemblies.CadAssemblies)({
+    preload: unused,
     open: unused,
     sync: unused,
     readFrom: () =>
