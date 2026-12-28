@@ -465,6 +465,37 @@ const withoutPreview = (revision: number, fields: Partial<CadLocalResult> = {}) 
   return rebuiltHere(revision, "outline", { modelId: null, stop, originalStop: stop, ...fields });
 };
 
+it("stops waiting on the current local shape while the exact branch is still building", async () => {
+  const preview = { _tag: "building", draftRevision: 3, estimateSeconds: 82 } as const;
+  const result = withoutPreview(3, {
+    partly: {
+      modelId: "rebuilt plate",
+      level: "probable",
+      features: [],
+      made: [{ partId: "plate", name: "Plate" }],
+      doubtful: [],
+      leftOut: [],
+    },
+  });
+  const waiting = page.getByText(/exact shape (is coming|in about)/i);
+  await using app = await openPanel({ draft, rebuild: { rebuilding: 3, result: null, preview } });
+  await expect.element(waiting, SLOW).toBeVisible();
+  await act(() => app.cad.set({ rebuild: { rebuilding: null, result, preview } }));
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(waiting).not.toBeInTheDocument();
+  await expect.element(label).toHaveTextContent("Local only");
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        rebuilding: null,
+        result,
+        preview: { _tag: "failed", draftRevision: 3, problems: [] },
+      },
+    }),
+  );
+  await expect.element(page.getByText("Onshape could not rebuild this change.")).toBeVisible();
+});
+
 it("keeps the first drawing until the exact draft is ready, without offering a send result", async () => {
   const result = withoutPreview(3);
   const build = { rebuilding: null, result };
@@ -569,8 +600,10 @@ it("keeps a measurement and labels the local drawing until the exact download fi
   await expect.element(label).toHaveTextContent("Local only3 features not shown");
   await button("Measure").click();
   await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("batch");
-  expect(app.model()).toBe("local");
+  // Let the blue measurement highlight clear before sampling the local face.
+  await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(exact).toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByText(/exact shape (is coming|in about)/i)).not.toBeInTheDocument();
   download.resolve();
   await expect.poll(app.model, SLOW).toBe("batch");
   await expect.element(exact).toHaveAttribute("aria-pressed", "true");

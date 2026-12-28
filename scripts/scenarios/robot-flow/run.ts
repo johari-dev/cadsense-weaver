@@ -39,7 +39,6 @@ if (
   (restart || quick !== undefined || (kind !== "same" && kind !== "different" && kind !== "nested"))
 )
   throw new Error("Choose --preview=same, --preview=different or --preview=nested alone");
-const preview = kind === undefined ? undefined : previewCheck(kind);
 if ((restart && quick !== undefined) || (values["restart-send"] && values["restart-draft"]))
   throw new Error("Choose one restart or quick return case");
 if (quick !== undefined && quick !== "2" && quick !== "15" && quick !== "40")
@@ -48,6 +47,18 @@ const out = NodePath.resolve(values.out ?? ".cadsense-weaver/robot-flow");
 NodeFS.mkdirSync(out, { recursive: true });
 const folder = makeTemporaryFolder();
 const home = prepareHome(folder);
+// This isolated home records a successful comparison only once the worker has
+// checked the locally rebuilt plate against the released branch geometry.
+const checks = NodePath.join(home.data, "userdata/cad/preview-checks.json");
+const preview =
+  kind === undefined
+    ? undefined
+    : previewCheck(
+        kind,
+        () =>
+          NodeFS.existsSync(checks) &&
+          JSON.parse(NodeFS.readFileSync(checks, "utf8")).same.length > 0,
+      );
 const decodeHeader = Schema.decodeUnknownSync(Schema.fromJsonString(CadModelHeader));
 // The cross tube can move even if the renderer still has the old plate meshes.
 // Read the actual drawn file and check each plate against the underside of the tube.
