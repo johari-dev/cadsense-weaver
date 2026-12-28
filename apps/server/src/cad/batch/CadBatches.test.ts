@@ -6092,7 +6092,7 @@ for (const slow of [false, true]) {
         world.immediateSize();
         yield* world.rebuilding("incomplete");
         const requests = slow
-          ? world.watch().pipe(Stream.map((s) => s.preview))
+          ? world.watch().pipe(Stream.map((s) => s.preview ?? null))
           : world.placementPreview();
         const building = yield* Deferred.make<void>();
         const seen = yield* Deferred.make<void>();
