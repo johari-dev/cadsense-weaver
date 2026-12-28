@@ -89,7 +89,7 @@ import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { OtherAccount } from "./OtherAccount";
 import { SignInButton } from "./SignInButton";
 import { type CadModelFailure, type CadModelPhase, cadPanelSlots } from "./slots";
-import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
+import { CAD_NOTE_CLASS, CAD_STATUS_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type CadActions, useCadActions, useIsMerging } from "./useCadActions";
 
 const SHOWN = { _tag: "assembly" } as const;
@@ -932,12 +932,6 @@ function OpenedRobot(props: {
   }, [isOpening, isReading, phase]);
   const inspector = useRef<HTMLDivElement>(null);
   const [statusLine, setStatusLine] = useState<HTMLDivElement | null>(null);
-  const tellNotes = useStableCallback((notes: HTMLDivElement | null) => {
-    if (!notes) return;
-    return observeResize(notes, () =>
-      root.current?.style.setProperty("--cad-notes", `${notes.offsetHeight}px`),
-    );
-  });
   const pickPlaced = useStableCallback((id: string, of: string) => {
     if (hasPicked || pickedBoughtId !== of) return;
     setPickedBoughtId(null);
@@ -1487,11 +1481,7 @@ function OpenedRobot(props: {
       ) : (
         <RobotLabel status={status} />
       )}
-      <div
-        ref={setStatusLine}
-        data-cad-status
-        className="mr-(--cad-rail) scrollbar-gutter-both flex max-h-[45cqh] max-w-[calc(100%-var(--cad-rail))] flex-col items-center gap-1.5 overflow-y-auto empty:hidden"
-      />
+      <div ref={setStatusLine} data-cad-status className={CAD_STATUS_CLASS} />
       {cutting ? (
         <div ref={setSectionBar} className="flex max-w-full flex-col items-center gap-1.5" />
       ) : null}
@@ -1507,7 +1497,10 @@ function OpenedRobot(props: {
             ? "picked"
             : undefined) satisfies InUse
       }
-      className={cn("pointer-events-none absolute inset-0", cutting && "[--cad-compass:84px]")}
+      className={cn(
+        "pointer-events-none absolute inset-0 [--cad-notes:min(10rem,35%)]",
+        cutting && "[--cad-compass:84px]",
+      )}
     >
       {opening.question}
       <div className="absolute inset-0 [translate:var(--cad-slide,0px)] motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out">
@@ -1543,7 +1536,7 @@ function OpenedRobot(props: {
       <div
         ref={inspector}
         data-assembly-panel
-        className="pointer-events-auto absolute right-2.5 top-2.5 z-20 flex max-h-[calc(100%-1.25rem-var(--cad-notes,0px)-var(--cad-compass,0px))] w-64 max-w-[calc(100%-var(--cad-rail)-1.25rem)] flex-col overflow-y-auto overscroll-contain rounded-xl border bg-card/95 shadow-xl has-[>[data-robot-send]:only-child:empty]:hidden"
+        className="pointer-events-auto absolute right-2.5 top-2.5 z-20 flex max-h-[calc(100%-1.25rem-var(--cad-notes)-var(--cad-compass,0px))] w-64 max-w-[calc(100%-var(--cad-rail)-1.25rem)] flex-col overflow-y-auto overscroll-contain rounded-xl border bg-card/95 shadow-xl has-[>[data-robot-send]:only-child:empty]:hidden"
       >
         {isListOpen || (hasList && picked) ? (
           <CadPartsList
@@ -1722,10 +1715,7 @@ function OpenedRobot(props: {
           />
         </div>
       </div>
-      <div
-        ref={tellNotes}
-        className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto"
-      >
+      <div className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 scrollbar-gutter-both flex max-h-(--cad-notes) flex-col items-center gap-2 overflow-y-auto overscroll-contain *:pointer-events-auto *:shrink-0">
         {notes}
       </div>
       {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (

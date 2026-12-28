@@ -1210,12 +1210,14 @@ it("L1 L2 has its icons level with its words, also as a card", async () => {
   isLevel();
 });
 
-it("L5 has the arrow level beside a folded warning", async () => {
+it("L5 keeps the folded warning above the arrow", async () => {
   await using _app = await openPanel({ draft, ...rebuilt(rebuiltHere(3, "bolts")) });
   await button("Hide shapes").click();
   const warning = page.getByText("3 features cannot be shown here");
   await expect.element(warning).toBeVisible();
-  expect(offLevel("Show shapes", warning.element())).toBeLessThan(1);
+  expect(warning.element().getBoundingClientRect().bottom).toBeLessThan(
+    button("Show shapes").element().getBoundingClientRect().top,
+  );
 });
 
 it("saves the draft on screen as a milestone, once", async () => {
@@ -3091,3 +3093,95 @@ it.each([false, true])(
     await expect.poll(app.model, SLOW).toBe("synced");
   },
 );
+
+it.each([380, 760])("keeps the part still under bottom notices at %i px", async (width) => {
+  await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) }, { width });
+  await expect.poll(app.model, SLOW).toBe("local");
+  await button("5 features").click();
+  await button(/^Plate (?!outline)/).click();
+  const depth = page.getByRole("textbox", { name: /^Plate Depth/ }).first();
+  await expect.element(depth).toBeVisible();
+  await expect.element(button("Measure"), SLOW).toBeVisible();
+  const measure = () =>
+    [
+      app.panel.element().querySelector("[data-cad-frame]")!,
+      app.panel.element().querySelector("canvas:not([aria-hidden])")!,
+      depth.element(),
+      button("Hide shapes").element(),
+      button("Measure").element(),
+      page.getByTestId("composer-editor").element(),
+    ].map((node) => node.getBoundingClientRect().toJSON());
+  await document.fonts.ready;
+  const before = measure();
+  const check = () => {
+    expect(measure()).toEqual(before);
+    const box = app.panel.element().querySelector("[data-cad-status]")!.getBoundingClientRect();
+    expect(box.top).toBeGreaterThan(depth.element().getBoundingClientRect().bottom);
+    expect(box.bottom).toBeLessThan(row.element().getBoundingClientRect().top);
+  };
+  const shot = (state: string) =>
+    app.panel.screenshot({ path: `__screenshots__/cad-panel/steady-part-${width}-${state}.png` });
+  await shot("idle");
+  await act(() => app.cad.set(rebuilt(rebuiltHere(3, "bolts"))));
+  await expect.element(page.getByText("3 features cannot be shown here")).toBeVisible();
+  await expect.element(button("Measure"), SLOW).toBeVisible();
+  await shot("warning");
+  check();
+  const build = { result: withoutPreview(3), rebuilding: null };
+  await act(() =>
+    app.cad.set({
+      rebuild: { ...build, preview: { _tag: "unavailable", draftRevision: 3, reason: "offline" } },
+    }),
+  );
+  await expect.element(page.getByText(/cannot reach Onshape/)).toBeVisible();
+  await expect.element(button("Measure"), SLOW).toBeVisible();
+  await shot("offline");
+  check();
+  await act(() =>
+    app.cad.set({
+      rebuild: { ...build, preview: { _tag: "failed", draftRevision: 3, problems: [problem()] } },
+    }),
+  );
+  await expect.element(app.panel.getByText(/The edge this fillet used/)).toBeVisible();
+  check();
+  await act(() =>
+    app.cad.set({ rebuild: { ...build, preview: { _tag: "building", draftRevision: 3 } } }),
+  );
+  await expect.element(page.getByText(/Exact shape is coming/).first()).toBeVisible();
+  check();
+  const sending = batchOf(
+    { _tag: "applying", appliedOperations: 0 },
+    {
+      agreed: {},
+      isUnseen: true,
+      checkedBranch: null,
+      branchWorkspaceId: null,
+    },
+  );
+  await act(() => app.cad.set({ batch: sending, ...rebuilt(rebuiltHere(3)) }));
+  const progress = page.getByRole("region", { name: "Send to Onshape and merge" });
+  await expect.element(progress).toBeVisible();
+  await expect.element(button("Measure"), SLOW).toBeVisible();
+  await expect.element(progress.getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect.element(row.getByText("Sending", { exact: true })).not.toBeInTheDocument();
+  check();
+  const sent = batchOf({ _tag: "merged", ...merge }, { agreed: {}, finishing: "updating" });
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4) }));
+  await expect.element(progress.getByText(/Your draft has newer changes/)).toBeVisible();
+  await shot("newer");
+  check();
+  for (const step of ["checking", "merging"] as const) {
+    await act(() => app.cad.set({ batch: { ...sending, state: { _tag: step } } }));
+    expect(row.element().textContent).toContain("Sending");
+    await expect.element(row.getByText("Not sent")).not.toBeInTheDocument();
+    check();
+  }
+  await act(() => app.cad.set({ batch: sent }));
+  await button("In Onshape").click();
+  await expect.element(page.getByText("Updating the panel")).toBeVisible();
+  await shot("details");
+  check();
+  await act(() => app.cad.set({ batch: { ...sent, finishing: "restoring" } }));
+  await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  check();
+});

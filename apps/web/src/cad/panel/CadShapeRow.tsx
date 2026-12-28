@@ -31,6 +31,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -38,6 +39,8 @@ import { TooltipScrollDismissArea } from "../../components/ui/tooltip";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
+import { isSendProgress } from "./CadBatchCard";
+import { CAD_NOTE_CLASS } from "./surface";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
 import { CadPreviewNote } from "./CadPreviewNote";
@@ -68,6 +71,7 @@ const NO_IDS: ReadonlyArray<string> = [];
 /** One timeline for main, saved milestones, the local draft and the temporary branch. */
 export function CadShapeRow(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly statusLine: HTMLDivElement | null;
   readonly copy: LocalCopy;
   readonly batch: CadBatch | null;
   readonly rebuild: CadLocalRebuild;
@@ -203,6 +207,7 @@ export function CadShapeRow(props: {
     return (
       <Version
         name={retry ? gt`Try again` : name}
+        shape={shape}
         icon={
           shape === "local"
             ? isExact
@@ -256,8 +261,8 @@ export function CadShapeRow(props: {
       : waitingForExact && !props.seen?.isCurrent
         ? { title: <CadPreviewNote />, isProblem: false, text: null }
         : news;
-  // Warnings, forms and comparisons need their own space below the model.
-  const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
+  // Only an open form or comparison takes space below the model.
+  const floats = !isOpen;
   /** The buttons beside the shapes stand level with their words, which are the first line of the card. */
   const level = floats ? "self-center" : "mt-0.5 sm:mt-1 pointer-coarse:mt-0.5";
 
@@ -379,27 +384,31 @@ export function CadShapeRow(props: {
             </div>
           </TooltipScrollDismissArea>
         )}
-        {/* In the page before it has anything to say, or screen readers miss the first news. */}
-        <div
-          role="status"
-          className={cn("flex shrink-0 flex-col gap-0.5 px-1", !folded && "empty:-mt-2")}
-        >
-          {shownNews === null ? null : (
-            <p
-              className={cn(
-                "font-medium",
-                folded && "truncate leading-8 pointer-coarse:leading-12",
-                shownNews.isProblem && "text-warning-foreground",
+        {/* Keep the live region mounted even when there is nothing to announce. */}
+        {props.statusLine &&
+          createPortal(
+            <>
+              <div
+                role="status"
+                className={cn(CAD_NOTE_CLASS, "flex flex-col gap-0.5 wrap-anywhere empty:hidden")}
+              >
+                {shownNews && (
+                  <p
+                    className={cn("font-medium", shownNews.isProblem && "text-warning-foreground")}
+                  >
+                    {shownNews.title}
+                  </p>
+                )}
+                {folded || !shownNews?.text ? null : (
+                  <p className="text-muted-foreground">{shownNews.text}</p>
+                )}
+              </div>
+              {folded || !props.milestonesProblem ? null : (
+                <div className={CAD_NOTE_CLASS}>{props.milestonesProblem}</div>
               )}
-            >
-              {shownNews.title}
-            </p>
+            </>,
+            props.statusLine,
           )}
-          {folded || shownNews === null || shownNews.text === null ? null : (
-            <p className="wrap-anywhere text-muted-foreground">{shownNews.text}</p>
-          )}
-        </div>
-        {folded ? null : props.milestonesProblem}
         {folded && !isAsked ? null : isSaving && canSave ? (
           <SaveMilestone
             threadRef={props.threadRef}
@@ -465,6 +474,7 @@ export function CadShapeRow(props: {
 /** Only opening a tooltip subscribes to the last picture saved by the model viewer. */
 function Version({
   icon: Icon,
+  shape,
   name,
   picture,
   behind,
@@ -473,6 +483,7 @@ function Version({
   ...button
 }: {
   readonly icon: LucideIcon;
+  readonly shape?: "synced" | "local" | "batch";
   readonly name: string;
   readonly picture: CadPictureSlotProps | undefined;
   readonly behind?: boolean;
@@ -512,7 +523,11 @@ function Version({
           type="button"
           {...button}
           aria-description={detail}
-          className="relative flex h-7 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border first:before:hidden hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60 aria-expanded:bg-accent aria-expanded:text-foreground aria-pressed:bg-info/15 aria-pressed:font-medium aria-pressed:text-info-foreground pointer-coarse:h-11"
+          className={cn(
+            shape === "batch" && "w-35 justify-center",
+            shape === "local" && "w-21 justify-center",
+            "relative flex h-7 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border first:before:hidden hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60 aria-expanded:bg-accent aria-expanded:text-foreground aria-pressed:bg-info/15 font-medium aria-pressed:text-info-foreground pointer-coarse:h-11",
+          )}
         >
           <Icon aria-hidden className={cn("size-3.5 shrink-0", behind && "opacity-40")} />
           <span className="truncate">{name}</span>
@@ -545,6 +560,7 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
     switch (batch?.state._tag) {
       case "draft":
       case "applying":
+      case "merging":
         return gt`Sending`;
       case "checking":
         return gt`Checking`;
@@ -565,9 +581,15 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
     }
   };
   const destination = gt`Onshape`;
-  const status = name();
+  // The active one-click send has its own timer and Stop button above the strip.
+  const progress = batch && isSendProgress(batch);
+  const status = !progress
+    ? name()
+    : batch.state._tag === "draft" || batch.state._tag === "applying"
+      ? destination
+      : gt`Sending`;
   const showDestination =
-    batch !== null && (batch.state._tag !== "discarded" || batch.state.mayBeInMain);
+    batch !== null && !progress && (batch.state._tag !== "discarded" || batch.state.mayBeInMain);
   return (
     <SharedTooltipTrigger
       label={destination}
@@ -575,14 +597,14 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
         <div
           role="group"
           aria-label={destination}
-          className="relative flex shrink-0 items-center gap-1.5 px-2 text-muted-foreground before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border"
+          className="relative flex w-35 shrink-0 items-center justify-center gap-1.5 px-2 text-muted-foreground before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border"
         >
           {showDestination ? (
             <span>{destination} ·</span>
           ) : (
             <GitBranchIcon aria-hidden className="size-3.5" />
           )}
-          <span>{status}</span>
+          <span className="truncate">{status}</span>
           {isFailed ? <TileMark icon={XIcon} className="bg-destructive text-white" /> : null}
         </div>
       }
