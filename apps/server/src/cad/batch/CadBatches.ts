@@ -4789,13 +4789,18 @@ const make = Effect.gen(function* () {
     const saved = yield* SubscriptionRef.get(ref);
     if (!saved?.finishingAt || saved.batch.batchId !== batchId || branchesOf(saved).length) return;
     if (saved.sizeBranch) {
+      const source = { ...saved.batch.plan.source, microversionId: saved.finishingAt };
       const reading = yield* mirror.resumeShape({
         threadId,
-        source: { ...saved.batch.plan.source, microversionId: saved.finishingAt },
+        source,
         accountId: saved.accountId,
         onlyPending: true,
       });
-      if (reading) yield* Fiber.await(reading);
+      if (reading) {
+        yield* Fiber.await(reading);
+        // A failed download also finishes the fiber. Keep this receipt for restart.
+        if ((yield* models.shapesOf(threadId, source)).referencePending) return;
+      }
     }
     yield* waitForBase(threadId);
     const status = Option.getOrNull(

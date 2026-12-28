@@ -819,7 +819,9 @@ const startWorld = Effect.fn("startWorld")(function* (
             if (comparing.failedDrawing) {
               const failed = comparing.failedDrawing;
               comparing.failedDrawing = null;
-              return yield* Effect.forkChild(Deferred.succeed(failed, undefined).pipe(Effect.asVoid));
+              return yield* Effect.forkChild(
+                Deferred.succeed(failed, undefined).pipe(Effect.asVoid),
+              );
             }
             return yield* Effect.forkChild(
               Effect.yieldNow.pipe(
@@ -19386,37 +19388,39 @@ tableScenario(
       assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
     }),
 );
-tableScenario("Size Send: S23 retry a failed drawing once on restart without another merge", (world) =>
-  Effect.gen(function* () {
-    world.includeListVersions();
-    const failed = yield* Deferred.make<void>();
-    world.pauseDrawing(
-      Effect.sync(() => {
-        world.comparing.missingBase = true;
-        world.comparing.failedDrawing = failed;
-      }),
-    );
-    world.changeVariable();
-    yield* world.built(true);
-    yield* world.sendAll;
-    yield* world.refreshed;
-    yield* Deferred.await(failed).pipe(Effect.timeout("3 seconds"));
-    yield* turnsForWeaver(world);
-    assert.isTrue(world.comparing.missingBase);
-    assert.isEmpty(world.onshape.branches());
-    world.changeVariable("width", "42 mm");
-    const edited = world.draft();
-    world.onRestart(Stream.make(owner));
-    yield* world.restart;
-    yield* turnsForWeaver(world);
-    assert.isFalse(world.comparing.missingBase);
-    assert.strictEqual(world.resumedShapes(), 2);
-    yield* world.restart;
-    yield* turnsForWeaver(world);
-    assert.strictEqual(world.resumed(), 1);
-    assert.deepEqual(world.draft(), edited);
-    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
-  }),
+tableScenario(
+  "Size Send: S23 retry a failed drawing once on restart without another merge",
+  (world) =>
+    Effect.gen(function* () {
+      world.includeListVersions();
+      const failed = yield* Deferred.make<void>();
+      world.pauseDrawing(
+        Effect.sync(() => {
+          world.comparing.missingBase = true;
+          world.comparing.failedDrawing = failed;
+        }),
+      );
+      world.changeVariable();
+      yield* world.built(true);
+      yield* world.sendAll;
+      yield* world.refreshed;
+      yield* Deferred.await(failed).pipe(Effect.timeout("3 seconds"));
+      yield* turnsForWeaver(world);
+      assert.isTrue(world.comparing.missingBase);
+      assert.isEmpty(world.onshape.branches());
+      world.changeVariable("width", "42 mm");
+      const edited = world.draft();
+      world.onRestart(Stream.make(owner));
+      yield* world.restart;
+      yield* turnsForWeaver(world);
+      assert.isFalse(world.comparing.missingBase);
+      assert.strictEqual(world.resumedShapes(), 2);
+      yield* world.restart;
+      yield* turnsForWeaver(world);
+      assert.strictEqual(world.resumed(), 1);
+      assert.deepEqual(world.draft(), edited);
+      assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+    }),
 );
 tableScenario("Size Send: S20 restart during the pinned read shares its replacement", (world) =>
   Effect.gen(function* () {
