@@ -3077,12 +3077,12 @@ it.each([380, 760])(
   },
 );
 
-// Last, because the app keeps a failed list until the user tries again, also for the threads before.
 it("says so when the milestones cannot be read, instead of showing none", async () => {
-  // Also without any change, when nothing else would be in the row.
+  // Other threads keep their subscriptions, and a failed list stays failed until retried.
+  const on = threadWithHistory("thread-broken-milestones", 1);
   await using _app = await openPanel(
-    { draft: draftOf([], 30), milestones: null, ...rebuilt(rebuiltHere(30)) },
-    { on: threadWithHistory("thread-broken-milestones", 1) },
+    { onlyIn: on.id, draft: draftOf([], 30), milestones: null, ...rebuilt(rebuiltHere(30)) },
+    { on },
   );
   await expect
     .element(page.getByRole("alert"))

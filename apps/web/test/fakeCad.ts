@@ -747,8 +747,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
           return { revision: next.revision };
         }),
     ),
-    answerRpc(CAD_WS_METHODS.subscribeMilestones, () =>
-      pick(({ milestones }) => milestones).pipe(
+    answerRpc(CAD_WS_METHODS.subscribeMilestones, ({ threadId }: CadThreadInput) =>
+      pick((state) => (isIn(threadId, state) ? state.milestones : EMPTY.milestones)).pipe(
         Stream.mapEffect((milestones) =>
           milestones === null
             ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
