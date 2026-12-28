@@ -487,6 +487,17 @@ interface Read {
   readonly scope?: ReturnType<typeof cutInputs>;
 }
 
+// A boolean step defaults to all modifiable solids unless the feature
+// explicitly selects its scope. This also applies when a pattern runs it again.
+function takesAll(parameters: readonly ParameterJson[]) {
+  const scope = parameters.find((p) => p.parameterId === "defaultScope")?.value;
+  const operation = parameters.find((p) => p.parameterId === "operationType");
+  return (
+    operation?.value !== "NEW" &&
+    (scope === true || (scope !== false && operation?.enumName === "NewBodyOperationType"))
+  );
+}
+
 function read(
   { list, references, rebuild }: Rebuilt,
   ids: ReadonlySet<string>,
@@ -510,10 +521,8 @@ function read(
     const text = JSON.stringify([feature, picks]);
     const valueOf = (key: string) =>
       feature.parameters.find((one) => one.parameterId === key)?.value;
-    // One that makes a part of its own has that input, too, and no use for it.
-    const takesAll = valueOf("defaultScope") === true && valueOf("operationType") !== "NEW";
     const named = picks.map((pick) => (pick === null ? null : namedIn(pick, ids, mentions)));
-    const isKnown = !takesAll && named.every((one) => one !== null);
+    const isKnown = !takesAll(feature.parameters) && named.every((one) => one !== null);
     const uses = isKnown ? new Set([...named.flatMap((one) => one!), ...features]) : null;
     uses?.delete(id);
     const shapedBy = new Set([
@@ -526,8 +535,8 @@ function read(
     const model = rebuild.models[index]!;
     // A pattern evaluates the seed functions again in its own context. Read
     // their inputs even for a copy that failed and left no operations behind.
-    const reapplied =
-      !isOut && valueOf("fullFeaturePattern") === true ? features.map((key) => byId.get(key)) : [];
+    const reapply = valueOf("fullFeaturePattern") ?? feature.featureType === "mirror";
+    const reapplied = !isOut && reapply ? features.map((key) => byId.get(key)) : [];
     const inputsHere = reapplied.length ? JSON.stringify([text, reapplied]) : text;
     const keys = new Set([...inputsHere.matchAll(/#([A-Za-z_]\w*)/g)].map((match) => match[1]!));
     const explicit = [...keys].map((key) => [key, keyOf(model.getVariable(key))]);
@@ -624,11 +633,7 @@ function read(
     ];
     if (!isOut) {
       for (const seed of reapplied) {
-        if (
-          !seed ||
-          seed.namespace ||
-          seed.parameters.some((p) => p.parameterId === "defaultScope" && p.value === true)
-        ) {
+        if (!seed || seed.namespace || takesAll(seed.parameters)) {
           resolved = false;
           break;
         }

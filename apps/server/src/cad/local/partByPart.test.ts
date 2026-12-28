@@ -1018,6 +1018,39 @@ it.each([
   expect(result?.level).toBeUndefined();
 });
 
+// The default scope includes all solids even if the flag is absent. The
+// synced plate starts just past the old cutter, the local one past both.
+it("withholds a cut with omitted scope that can reach an unmatched plate", () => {
+  const list = (start: string, depth: string) => {
+    const [sketch, cut] = disc("Hole", 30, depth, { cuts: "all", radius: 2 });
+    return [
+      ...disc("A", 0, depth),
+      ...disc("B", 30, "8 mm"),
+      {
+        btType: "BTMFeature-134",
+        featureId: "Move",
+        featureType: "transform",
+        name: "Move",
+        suppressed: false,
+        parameters: [
+          query("entities", bodyOf("B")),
+          choice("transformType", "TransformType", "TRANSLATION_DISTANCE"),
+          query("transformDirection", TOP),
+          { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: start },
+          flag("oppositeDirection", false),
+          flag("makeCopy", false),
+        ],
+      },
+      sketch!,
+      { ...cut, parameters: cut!.parameters.filter((p) => p.parameterId !== "defaultScope") },
+    ];
+  };
+  const synced = asOnshape(list("11 mm", "10 mm"));
+  const result = resized([opaque, ...list("13 mm", "#depth")], synced);
+  expect(result?.made).toMatchObject([{ syncedPartId: "JA" }]);
+  expect(result?.level).toBeUndefined();
+});
+
 // A pick by creator still finds the same tool id after another feature moves
 // the cutter. It misses the thin local target on both builds but would reach
 // the thicker synced one only after the edit.
@@ -1118,9 +1151,10 @@ it("withholds a feature pattern that repeats a cut on an unmatched solid", () =>
 
 // A reapplied feature evaluates its definition again, after another assignment.
 // Its own result is unchanged and the copy cuts through the thin local part at both depths.
-it.each(["extrude", "hole", "miss"])(
+it.each(["extrude", "hole", "miss", "mirror"])(
   "checks a reapplied %s after a variable was reassigned",
   (kind) => {
+    const mirror = kind === "mirror";
     const variable = (id: string, expression: string) => ({
       btType: "BTMFeature-134",
       featureId: id,
@@ -1151,7 +1185,7 @@ it.each(["extrude", "hole", "miss"])(
                   btType: "BTMSketchPoint-158",
                   entityId: "spot",
                   isConstruction: true,
-                  x: 0,
+                  x: mirror ? 0.005 : 0,
                   y: 0,
                 },
               ],
@@ -1208,28 +1242,36 @@ it.each(["extrude", "hole", "miss"])(
       {
         btType: "BTMFeature-134",
         featureId: "Row",
-        featureType: "linearPattern",
+        featureType: mirror ? "mirror" : "linearPattern",
         name: "Row",
         suppressed: false,
         parameters: [
-          choice("patternType", "PatternType", "FEATURE"),
+          choice("patternType", mirror ? "MirrorType" : "PatternType", "FEATURE"),
           {
             btType: "BTMParameterFeatureList-1749",
             parameterId: "instanceFunction",
-            featureIds: ["DrillSketch", "Drill"],
+            featureIds: mirror ? ["Drill"] : ["DrillSketch", "Drill"],
           },
-          query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
-          { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "10 mm" },
-          {
-            btType: "BTMParameterQuantity-147",
-            parameterId: "instanceCount",
-            expression: "2",
-            isInteger: true,
-          },
-          flag("oppositeDirection", false),
-          flag("isCentered", false),
-          flag("hasSecondDir", false),
-          flag("fullFeaturePattern", true),
+          ...(mirror
+            ? [query("mirrorPlane", 'qCreatedBy(makeId("Right"), EntityType.FACE)')]
+            : [
+                query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+                {
+                  btType: "BTMParameterQuantity-147",
+                  parameterId: "distance",
+                  expression: "10 mm",
+                },
+                {
+                  btType: "BTMParameterQuantity-147",
+                  parameterId: "instanceCount",
+                  expression: "2",
+                  isInteger: true,
+                },
+                flag("oppositeDirection", false),
+                flag("isCentered", false),
+                flag("hasSecondDir", false),
+                flag("fullFeaturePattern", true),
+              ]),
         ],
       },
     ];
