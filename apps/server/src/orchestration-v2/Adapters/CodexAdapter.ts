@@ -120,6 +120,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -9918,6 +9919,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 });
               });
 
+              const interruptActiveTurn = Effect.fn("CodexAdapter.interruptActiveTurn")(
+                function* (context: ActiveCodexTurnContext) {
+                  // The turn may have ended during the retry delay.
+                  if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) return;
+                  yield* client.request("turn/interrupt", {
+                    threadId: yield* getNativeThreadId(context.providerThread),
+                    turnId: context.nativeTurnId,
+                  });
+                },
+                Effect.retry({
+                  // Codex rejects overloaded requests before handling them. Keep retrying
+                  // past the session timeout so an unconfirmed Stop leaves the turn open.
+                  while: (error) => isCodexAppServerRequestError(error) && error.code === -32001,
+                  schedule: Schedule.spaced("1 second"),
+                  times: 30,
+                }),
+              );
+
               const finalizeRemainingInterruptLineage = Effect.gen(function* () {
                 while (true) {
                   const newlyDiscovered: Array<ActiveCodexTurnContext> = [];
@@ -9943,12 +9962,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     const completed = yield* Effect.forEach(
                       newlyDiscovered,
                       (context) =>
-                        Effect.flatMap(getNativeThreadId(context.providerThread), (threadId) =>
-                          client.request("turn/interrupt", {
-                            threadId,
-                            turnId: context.nativeTurnId,
-                          }),
-                        ).pipe(
+                        interruptActiveTurn(context).pipe(
                           Effect.catch((cause) =>
                             Effect.logWarning(
                               "orchestration-v2.codex-remaining-lineage-interrupt-failed",
@@ -9999,17 +10013,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     return lineage;
                   }),
                 );
-                const completed = yield* Effect.forEach(
-                  activeLineage,
-                  (context) =>
-                    Effect.flatMap(getNativeThreadId(context.providerThread), (threadId) =>
-                      client.request("turn/interrupt", {
-                        threadId,
-                        turnId: context.nativeTurnId,
-                      }),
-                    ),
-                  { concurrency: "unbounded", discard: true },
-                ).pipe(Effect.timeoutOption("10 seconds"));
+                const completed = yield* Effect.forEach(activeLineage, interruptActiveTurn, {
+                  concurrency: "unbounded",
+                  discard: true,
+                }).pipe(Effect.timeoutOption("10 seconds"));
                 if (Option.isNone(completed)) {
                   yield* Effect.logWarning(
                     "orchestration-v2.codex-late-descendant-interrupt-timeout",
@@ -10188,13 +10195,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       if (context.nativeStartReady !== undefined) {
                         yield* Deferred.await(context.nativeStartReady);
                       }
-                      if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) {
-                        return;
-                      }
-                      const request = client.request("turn/interrupt", {
-                        threadId: yield* getNativeThreadId(context.providerThread),
-                        turnId: context.nativeTurnId,
-                      });
+                      const request = interruptActiveTurn(context);
                       // A terminal notification can arrive without an RPC reply. The waiter
                       // below still requires that notification before confirming Stop.
                       if (waitingForStart) {
