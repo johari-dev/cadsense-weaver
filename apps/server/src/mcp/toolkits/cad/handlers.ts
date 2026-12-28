@@ -44,7 +44,7 @@ import { invalid, toFailure } from "./failures.ts";
 import { inTime } from "./inTime.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { withObviousConstraints, withoutOutdated } from "./obviousConstraints.ts";
-import { incompleteInputs, newProblems } from "./requiredInputs.ts";
+import { incompleteInputs, newProblems, unknownName } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
 import { rebuildDraft } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
@@ -181,6 +181,11 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
     if (Object.values(next).some(hasNotShown))
       return yield* invalid(
         `"${shownName(next)}" has a value that cad_read left out for its length (${NOT_SHOWN}), and it cannot be copied. Nothing was saved.`,
+      );
+    const unknown = unknownName(next, draft);
+    if (unknown)
+      return yield* invalid(
+        `Invalid feature "${shownName(next)}", so nothing was saved. ${unknown}`,
       );
     const incomplete = newProblems(
       before ? incompleteInputs(before) : [],

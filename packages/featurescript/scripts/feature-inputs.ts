@@ -24,12 +24,13 @@ type Condition =
   | readonly ["and" | "or", Condition, Condition];
 type Rule =
   | readonly ["input", id: string, kind: string, enumName?: string]
+  /** Declared, but the value is not checked. */
+  | readonly ["unchecked", id: string]
   /** Rules for every item of a list input. */
   | readonly ["each", list: string, readonly Rule[]]
   | readonly ["if", Condition, readonly Rule[], readonly Rule[]];
 type Default = string | boolean | null;
 
-/** `isAnything` is left out: it also accepts a missing input. */
 const QUANTITIES = new Set(["isLength", "isAngle", "isInteger", "isReal"]);
 const KINDS: Readonly<Record<string, string>> = {
   Query: "query",
@@ -48,6 +49,7 @@ const files = NodeFS.readdirSync(STD)
   });
 const declarations = files.flat();
 const enums = new Map<string, readonly string[]>();
+const exportedStrings = new Map<string, string>();
 const strings = new Map<string, string>();
 /** Predicates that take only a definition, under whatever name each gives it. */
 const predicates = new Map<string, { readonly body: Statement; readonly definition: string }>();
@@ -57,8 +59,8 @@ for (const declaration of declarations) {
       declaration.name,
       declaration.members.map((member) => member.name),
     );
-  if (declaration.kind === "Const" && declaration.value.kind === "String")
-    strings.set(declaration.name, declaration.value.value);
+  if (declaration.exported && declaration.kind === "Const" && declaration.value.kind === "String")
+    exportedStrings.set(declaration.name, declaration.value.value);
   if (declaration.kind === "Predicate") {
     const [definition, ...others] = declaration.params;
     if (definition && others.length === 0)
@@ -73,7 +75,7 @@ const fieldOf = (expression: Expression | undefined, definition: string): string
   if (expression.kind === "Member") return expression.property;
   if (expression.index.kind === "String") return expression.index.value;
   return expression.index.kind === "Identifier"
-    ? (strings.get(expression.index.name) ?? null)
+    ? (strings.get(expression.index.name) ?? exportedStrings.get(expression.index.name) ?? null)
     : null;
 };
 
@@ -155,15 +157,13 @@ const rulesOf = (statement: Statement | null, definition: string): readonly Rule
         const { name } = expression.type;
         if (id === null) return [];
         if (enums.has(name)) return [["input", id, "enum", name]];
-        return KINDS[name] === undefined ? [] : [["input", id, KINDS[name]]];
+        return KINDS[name] === undefined ? [["unchecked", id]] : [["input", id, KINDS[name]]];
       }
-      if (
-        expression.kind === "Call" &&
-        expression.callee.kind === "Identifier" &&
-        QUANTITIES.has(expression.callee.name)
-      ) {
+      if (expression.kind === "Call" && expression.callee.kind === "Identifier") {
         const id = fieldOf(expression.args[0], definition);
-        return id === null ? [] : [["input", id, "quantity"]];
+        if (id === null) return [];
+        if (QUANTITIES.has(expression.callee.name)) return [["input", id, "quantity"]];
+        return [["unchecked", id]];
       }
       return [];
     }
@@ -176,7 +176,7 @@ const enumNames = (rules: readonly Rule[]): readonly string[] =>
   rules.flatMap((rule) => {
     if (rule[0] === "if") return [...enumNames(rule[2]), ...enumNames(rule[3])];
     if (rule[0] === "each") return enumNames(rule[2]);
-    return rule[3] === undefined ? [] : [rule[3]];
+    return rule[0] === "unchecked" || rule[3] === undefined ? [] : [rule[3]];
   });
 
 /** Selections a file's code refuses to find empty: the `x` in `verifyNonemptyQuery(_, _, "x", _)`. */
@@ -193,21 +193,44 @@ const verifiedSelections = (node: unknown): readonly string[] => {
     : inner;
 };
 
-const featuresIn = (file: (typeof files)[number]) =>
-  file.flatMap((declaration) => {
-    if (declaration.kind !== "Const" || declaration.value.kind !== "Call") return [];
-    const { callee, args } = declaration.value;
-    const [lambda, defaults] = args;
+const featuresIn = (file: (typeof files)[number]) => {
+  // Private constants such as FILLET_WIDTH mean different fields in different modules.
+  strings.clear();
+  const names = new Map<string, string>();
+  for (const declaration of file) {
+    if (declaration.kind === "Const" && declaration.value.kind === "String")
+      strings.set(declaration.name, declaration.value.value);
     if (
-      callee.kind !== "Identifier" ||
-      !["defineFeature", "defineSheetMetalFeature"].includes(callee.name) ||
-      lambda?.kind !== "Lambda" ||
-      lambda.precondition?.kind !== "Block" ||
       !declaration.annotations.some((annotation) =>
         annotation.entries.some(
           ({ key }) => key.kind === "String" && key.value === "Feature Type Name",
         ),
       )
+    )
+      continue;
+    if (declaration.kind === "Const") names.set(declaration.name, declaration.name);
+    // Some standard features (transform and sphere) wrap a private definition in a public function.
+    if (declaration.kind === "Function" && declaration.body.body.length === 1) {
+      const [call] = declaration.body.body;
+      if (
+        call?.kind === "ExpressionStatement" &&
+        call.expression.kind === "Call" &&
+        call.expression.callee.kind === "Identifier"
+      )
+        names.set(call.expression.callee.name, declaration.name);
+    }
+  }
+  return file.flatMap((declaration) => {
+    if (declaration.kind !== "Const" || declaration.value.kind !== "Call") return [];
+    const { callee, args } = declaration.value;
+    const [lambda, defaults] = args;
+    const name = names.get(declaration.name);
+    if (
+      callee.kind !== "Identifier" ||
+      !["defineFeature", "defineSheetMetalFeature"].includes(callee.name) ||
+      lambda?.kind !== "Lambda" ||
+      lambda.precondition?.kind !== "Block" ||
+      !name
     )
       return [];
     const filledIn: Record<string, Default> = {};
@@ -219,8 +242,9 @@ const featuresIn = (file: (typeof files)[number]) =>
     const selections = [...new Set(verifiedSelections(file))].filter((id) =>
       text.includes(`["input","${id}","query"]`),
     );
-    return [[declaration.name, { defaults: filledIn, rules, selections }] as const];
+    return [[name, { defaults: filledIn, rules, selections }] as const];
   });
+};
 const features = files.flatMap(featuresIn);
 
 const used = new Set(features.flatMap(([, { rules }]) => enumNames(rules)));
