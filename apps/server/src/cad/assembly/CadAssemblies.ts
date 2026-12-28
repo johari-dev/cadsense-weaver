@@ -86,10 +86,16 @@ export interface CheckedMerge {
     readonly base: CadPartStudioRef;
     readonly microversionId: OnshapeMicroversionId;
     readonly modelId?: string;
+    readonly pendingModel?: Effect.Effect<string | null>;
     readonly draftRevision: number;
     readonly variableStudios: readonly CadVariableStudio[];
     readonly unaffected: readonly OnshapeElementId[];
   };
+}
+
+interface PendingShape {
+  readonly key: string;
+  readonly ready: Effect.Effect<void>;
 }
 
 /**
@@ -971,6 +977,7 @@ const make = Effect.gen(function* () {
     accountId: OnshapeUserId,
     opened: Opened & { saved: Saved },
     { tabVersions, among }: { readonly tabVersions: TabVersions; readonly among: string | null },
+    pending?: PendingShape,
   ) {
     const { assembly } = opened.saved;
     /** The versions are of the tabs in this version of this document, and say nothing about any other. */
@@ -1002,6 +1009,9 @@ const make = Effect.gen(function* () {
     const isWaiting = (index: number) => opened.saved.shapes[index]?.state === "waiting";
     const readShape = Effect.fn("CadAssemblies.readShape")(function* (index: number) {
       const source = assembly.sources[index]!;
+      // The display download already running for this exact merge owns just
+      // this source. The other tabs can verify their cached shapes meanwhile.
+      if (pending?.key === keyOf(source)) yield* pending.ready;
       const made = yield* askForShape(threadId, accountId, source, tabOf(source)).pipe(
         turns.withPermit,
         Effect.raceFirst(Deferred.await(stop)),
@@ -1038,6 +1048,7 @@ const make = Effect.gen(function* () {
     if (opened.saved.robot !== null && order.some(isWaiting)) {
       for (const index of order.filter(isWaiting)) {
         const source = assembly.sources[index]!;
+        if (pending?.key === keyOf(source)) continue;
         const tab = tabOf(source);
         if (tab === null) continue;
         const modelId = yield* likelyShape(threadId, opened, source, tab.version);
@@ -1097,7 +1108,7 @@ const make = Effect.gen(function* () {
 
   /** A merged document has a new id. Only its own live references follow it. */
   const afterMerge = Effect.fn("CadAssemblies.afterMerge")(
-    function* (threadId: ThreadId, { source, checked }: CheckedMerge) {
+    function* (threadId: ThreadId, accountId: OnshapeUserId, { source, checked }: CheckedMerge) {
       const { saved, draft } = yield* find(threadId);
       const { base, modelId, unaffected, variableStudios } = checked;
       const { documentId, workspaceId, elementId, microversionId } = source;
@@ -1112,6 +1123,8 @@ const make = Effect.gen(function* () {
 
       // Index the proven meshes by the immutable merge version. A later Sync at
       // any other version still goes through the ordinary dependency checks.
+      let pending: PendingShape | undefined;
+      let needsVersions = false;
       for (const [index, from] of saved.assembly.sources.entries()) {
         if (
           from.documentId !== documentId ||
@@ -1120,17 +1133,26 @@ const make = Effect.gen(function* () {
           from.microversionId !== base.microversionId
         )
           continue;
+        const key = keyOf({ ...from, microversionId });
+        const keep = Effect.fnUntraced(
+          function* (modelId: string | null) {
+            if (!modelId || !(yield* models.keepShape({ threadId, modelId }))) return;
+            yield* write(yield* fileOf("shapes", key), yield* encodeKnown({ modelId }));
+          },
+          Effect.ignore({ log: true }),
+        );
+        if (from.elementId === elementId && checked.pendingModel) {
+          pending = { key, ready: checked.pendingModel.pipe(Effect.flatMap(keep)) };
+          continue;
+        }
         const shape =
           from.elementId === elementId
             ? modelId
             : unaffected.includes(from.elementId) &&
               saved.shapes[index]?.state === "ready" &&
               saved.shapes[index]?.modelId;
-        if (!shape || !(yield* models.keepShape({ threadId, modelId: shape }))) continue;
-        const path = yield* fileOf("shapes", keyOf({ ...from, microversionId }));
-        yield* write(path, yield* encodeKnown({ modelId: shape })).pipe(
-          Effect.ignore({ log: true }),
-        );
+        if (shape) yield* keep(shape);
+        else needsVersions = true;
       }
       // Without an exact solution (e.g. Send beat the first drawing), read
       // positions normally. The checked mesh above is still reusable.
@@ -1144,7 +1166,7 @@ const make = Effect.gen(function* () {
         !saved.studios ||
         saved.missingSizes
       )
-        return null;
+        return { pending, read: null };
       const solved = yield* Fiber.join(draft.solved);
       const sources = solved.sources.map((from) =>
         from.documentId === documentId &&
@@ -1155,18 +1177,29 @@ const make = Effect.gen(function* () {
       );
       const studios = new Map(saved.studios.map((studio) => [studio.elementId, studio]));
       for (const studio of variableStudios) studios.set(studio.elementId, studio);
+      const tab = { ...saved.assembly.ref, microversionId };
+      // The merge version alone cannot identify an independent sibling's
+      // cached shape. Use the normal per-tab proof for unverified neighbours.
+      const tabVersions = needsVersions
+        ? yield* readTabs({ bridge, tab, accountId }, microversionId).pipe(
+            Effect.map(({ versions }) => versions),
+            Effect.orElseSucceed(() => new Map<string, OnshapeMicroversionId>()),
+          )
+        : new Map<string, OnshapeMicroversionId>();
       return {
-        assembly: {
-          ...saved.assembly,
-          ...solved,
-          sources,
-          ref: { ...saved.assembly.ref, microversionId },
+        pending,
+        read: {
+          assembly: {
+            ...saved.assembly,
+            ...solved,
+            sources,
+            ref: tab,
+          },
+          askedAt: yield* DateTime.now,
+          tabVersions,
+          surroundings: null,
+          readStudios: Effect.succeed({ studios: [...studios.values()], incomplete: false }),
         },
-        askedAt: yield* DateTime.now,
-        // Document versions are not element versions. Learn them on demand.
-        tabVersions: new Map<string, OnshapeMicroversionId>(),
-        surroundings: null,
-        readStudios: Effect.succeed({ studios: [...studios.values()], incomplete: false }),
       };
     },
     Effect.catch((error) =>
@@ -1183,12 +1216,12 @@ const make = Effect.gen(function* () {
     if (tab === null) return yield* refuse("not-an-assembly");
     const order = ++readNumber;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
-    const known = merged && (yield* afterMerge(input.threadId, merged));
-    const read = known ?? (yield* readAssembly({ bridge, tab, accountId }));
+    const known = merged && (yield* afterMerge(input.threadId, accountId, merged));
+    const read = known?.read ?? (yield* readAssembly({ bridge, tab, accountId }));
     // Save and tell the caller together even if cancellation crosses the reply.
     yield* threadLock.withLock(
       input.threadId,
-      Effect.uninterruptible(replaceWith(input, request, order, accountId, read)),
+      Effect.uninterruptible(replaceWith(input, request, order, accountId, read, known?.pending)),
     );
   });
   const stopLoading = Effect.fnUntraced(function* (opened: Opened) {
@@ -1209,6 +1242,7 @@ const make = Effect.gen(function* () {
       surroundings,
       askedAt,
     }: Effect.Success<ReturnType<typeof readAssembly>>,
+    pending?: PendingShape,
   ) {
     const opened = yield* find(threadId);
     const tab = placeOf(assembly);
@@ -1301,7 +1335,7 @@ const make = Effect.gen(function* () {
       ),
     );
     opened.loading = yield* Effect.all(
-      [load(threadId, accountId, next, { tabVersions, among }), sizes],
+      [load(threadId, accountId, next, { tabVersions, among }, pending), sizes],
       { concurrency: 2, discard: true },
     ).pipe(
       Effect.ensuring(

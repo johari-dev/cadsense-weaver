@@ -2389,6 +2389,60 @@ robotTest(
     }),
 );
 
+robotTest(
+  "checks a neighbour while the merged shape is pending and learns its independence once",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const assemblies = yield* world.start;
+      onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
+      onshape.features = { [ARM]: [extrude] };
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      const before = yield* settled(assemblies);
+      const base = { ...before.ref, elementId: OnshapeElementId.make(PLATE) };
+      const { assembly } = yield* assemblies.read({ threadId });
+      const modelId = (yield* assemblies.shapeOf({ threadId, source: assembly.sources[1]! }))!;
+      const release = yield* Deferred.make<string | null>();
+      const checked = {
+        base,
+        microversionId: OnshapeMicroversionId.make(id("6")),
+        pendingModel: Deferred.await(release),
+        draftRevision: 4,
+        variableStudios: [],
+        unaffected: [],
+      };
+      const source = { ...base, microversionId: OnshapeMicroversionId.make(id("7")) };
+      onshape.now = source.microversionId;
+      onshape.tabVersions[PLATE] = "a2".repeat(12);
+      onshape.calls.length = 0;
+      const neighbour = yield* hold(onshape, `/e/${ARM}/features`);
+      yield* assemblies.sync({ threadId, merged: { source, checked } });
+      yield* neighbour.reached;
+      yield* neighbour.release;
+      const waiting = yield* assemblies.status({ threadId }).pipe(
+        Stream.filter((s) => s?.shapes[2] === "ready"),
+        Stream.runHead,
+        Effect.map((s) => Option.getOrThrow(s)!),
+      );
+      assert.strictEqual(waiting.shapes[1], "waiting");
+      yield* Deferred.succeed(release, modelId);
+      assert.isTrue((yield* settled(assemblies)).robot?.isWhole);
+      assert.isFalse(onshape.calls.some(({ path }) => path.endsWith("/gltf")));
+
+      // A save after the merge cannot take the delayed model. The independent arm still holds.
+      onshape.now = id("8");
+      onshape.tabVersions[PLATE] = "a3".repeat(12);
+      onshape.lengths[PLATE] = 0.7;
+      yield* assemblies.sync({ threadId, merged: { source, checked } });
+      assert.strictEqual((yield* settled(assemblies)).ref.microversionId, onshape.now);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.endsWith("/features")),
+        1,
+      );
+      assert.isTrue(onshape.calls.some(({ path }) => path.endsWith(`/e/${PLATE}/gltf`)));
+    }),
+);
+
 // A new shape can move its neighbours by their mates. Never mix the new shape
 // with old positions, another branch's answer, or a replacement instance.
 robotTest("uses the solved preview positions for the edited studio and its neighbours", (world) =>

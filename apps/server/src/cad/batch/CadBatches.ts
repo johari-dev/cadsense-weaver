@@ -4187,13 +4187,15 @@ const make = Effect.gen(function* () {
       const source = { ...plan.source, microversionId };
       const { checked, tables } = job.saved;
       let merged = input.receipt;
-      if (merged && checked && !merged.modelId) {
-        const drawing = panelDrawings.get(input.batchId);
-        if (drawing?.microversionId === checked.microversionId) {
-          const model = yield* Fiber.join(drawing.faces);
-          if (model) merged = { ...merged, modelId: model.modelId };
-        }
-      }
+      const drawing = panelDrawings.get(input.batchId);
+      const pendingModel =
+        merged && !merged.modelId && drawing && drawing.microversionId === checked?.microversionId
+          ? Fiber.await(drawing.faces).pipe(
+              Effect.map((read) =>
+                read._tag === "Success" ? (read.value?.modelId ?? null) : null,
+              ),
+            )
+          : null;
       // Placing parts already starts the assembly refresh in finishMerge.
       if (plan.placed === undefined)
         yield* together.followMerge({
@@ -4207,6 +4209,7 @@ const make = Effect.gen(function* () {
                 microversionId: checked.microversionId,
                 draftRevision: plan.draftRevision,
                 ...(merged.modelId && { modelId: merged.modelId }),
+                ...(pendingModel && { pendingModel }),
                 variableStudios: merged.variableStudios,
                 // A studio that doesn't read this table could still derive
                 // a part from one that does. Require a positive feature check.
@@ -4221,6 +4224,11 @@ const make = Effect.gen(function* () {
               },
             }),
         });
+      // The assembly can check its other studios while this mesh is still coming.
+      if (merged && pendingModel) {
+        const modelId = yield* pendingModel;
+        if (modelId) merged = { ...merged, modelId };
+      }
       let revisionAt: ((before: number) => number) | undefined;
       const sent: Sent | undefined =
         job.saved.historySince === undefined
