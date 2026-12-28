@@ -472,7 +472,7 @@ describe("sketch constraints", () => {
   // A point has no axis to align. Taking the alignment as a side could flip the point,
   // or choose a side when the drawing leaves both equally possible.
   it("keeps the drawn side for aligned minimum distances from a point to a line", () => {
-    const apart = (y: number, reverse: boolean) =>
+    const apart = (y: number, reverse: boolean, side = false) =>
       run(
         [
           sketch([
@@ -489,6 +489,7 @@ describe("sketch constraints", () => {
                 '"length" : 5 * millimeter',
                 '"direction" : DimensionDirection.MINIMUM',
                 '"alignment" : DimensionAlignment.ALIGNED',
+                ...(side ? ['"halfSpace1" : "LEFT"'] : []),
               ].join(", "),
             ),
           ]),
@@ -498,6 +499,7 @@ describe("sketch constraints", () => {
           ),
         ].join("\n"),
       );
+    expect(apart(3, false, true).fault).toMatch(/with an alignment is not supported/);
     for (const reverse of [false, true]) {
       for (const side of [-1, 1]) {
         const result = apart(side * 3, reverse);

@@ -489,6 +489,7 @@ function compile(
         // side, and stops when neither side is determined.
         (constraint.direction === "MINIMUM" &&
           constraint.alignment === "ALIGNED" &&
+          !constraint.halves?.some(Boolean) &&
           constraint.length >= 0 &&
           a &&
           b &&
