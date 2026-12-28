@@ -332,6 +332,7 @@ const makeModels = Effect.gen(function* () {
   const hooks = {
     /** Runs once the synced model is gone, before its caller goes on. */
     afterDrop: Effect.void as Effect.Effect<void>,
+    saved: [] as { syncedThreadId: ThreadId; modelId: string }[],
     afterAdopt: Effect.void as Effect.Effect<void>,
     noteDraftShape: ((_input) => Effect.void) as CadModels.CadModels["Service"]["noteDraftShape"],
   };
@@ -366,7 +367,7 @@ const makeModels = Effect.gen(function* () {
           stored.makers = faceFeatureIds;
           return true;
         }),
-      syncedCopies: () => Effect.succeed([]),
+      syncedCopies: () => Effect.succeed(hooks.saved),
       adoptSynced: ({ base, from }) =>
         Effect.sync(() => {
           if ("syncedThreadId" in from) {
@@ -6665,13 +6666,14 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         onshape.edit([...base, wordless("Pin")]);
         const variables = yield* Deferred.make<void>();
         const mesh = yield* Deferred.make<void>();
-        const sketchRead = yield* Deferred.make<void>();
+        const requested = yield* Deferred.make<void>();
         const ready = yield* Deferred.make<CadMirror.PickInputs>();
         onshape.before = (path) => {
           if (path.endsWith(`/e/${ELEMENT}/variables`)) return Deferred.await(variables);
-          if (path.endsWith("/gltf")) return Deferred.await(mesh);
-          if (path.endsWith("/featurescriptrepresentation"))
-            return Deferred.succeed(sketchRead, undefined).pipe(Effect.asVoid);
+          if (path.endsWith("/gltf"))
+            return Deferred.succeed(requested, undefined).pipe(
+              Effect.andThen(Deferred.await(mesh)),
+            );
           return Effect.void;
         };
         const opening = yield* mirror
@@ -6679,10 +6681,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
             Deferred.succeed(ready, inputs).pipe(Effect.asVoid),
           )
           .pipe(Effect.forkChild);
-        yield* Deferred.await(sketchRead).pipe(Effect.timeout("2 seconds"));
-        const paths = onshape.calls.map(({ path }) => path.split("/").at(-1));
-        expect(paths).toContain("gltf");
-        expect(paths.indexOf("gltf")).toBeLessThan(paths.indexOf("featurescriptrepresentation"));
+        yield* Deferred.await(requested).pipe(Effect.timeout("2 seconds"));
+        expect(onshape.calls.some(isTextRead)).toBe(false);
         expect(yield* Deferred.isDone(ready)).toBe(false);
         yield* Deferred.succeed(variables, undefined);
         const inputs = yield* Deferred.await(ready).pipe(Effect.timeout("2 seconds"));
@@ -6713,15 +6713,57 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect((yield* world.draft).variableStudios[0]?.usedBy).toBeUndefined();
         const edit = change("width", "50 mm");
         const edited = yield* world.setValues(revision, edit);
+        world.models.hooks.saved = [{ syncedThreadId: threadId, modelId: "model" }];
+        const next = ThreadId.make("another");
+        yield* world.mirror.importPartStudio({ threadId: next, url: URL });
+        const namesKnown = (id: ThreadId) =>
+          world.mirror.status({ threadId: id }).pipe(
+            Stream.filter(({ copy }) => copy?.tableUsersKnown === true),
+            Stream.runHead,
+            Effect.timeout("2 seconds"),
+          );
+        const announced = yield* Effect.forkChild(namesKnown(threadId));
         yield* Deferred.succeed(others, undefined);
-        const current = yield* world.draft.pipe(
-          Effect.repeat({ until: (draft) => draft.variableStudios[0]?.usedBy !== undefined }),
-          Effect.timeout("2 seconds"),
-        );
+        yield* Fiber.join(announced);
+        yield* namesKnown(next);
+        const second = yield* world.mirror.readDraft({ threadId: next });
+        expect(second.variableStudios[0]?.usedBy).toEqual(["Part Studio 2"]);
+        expect(second.variableChanges).toEqual([]);
+        const current = yield* world.draft;
         expect(current.variableStudios[0]?.usedBy).toEqual(["Part Studio 2"]);
         expect(current.variableChanges).toEqual([edit]);
         expect(current.revision).toBe(edited.revision);
       }),
+  );
+
+  it.effect.each(["/featurescript", "/featurescriptrepresentation"])(
+    "cold link verifies Main before an account-wide refusal on %s",
+    (endpoint) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape } = world;
+        onshape.edit([...base, wordless("Pin")]);
+        let blocked = false;
+        onshape.fails = ({ path }) => {
+          blocked ||= path.endsWith(endpoint);
+          return blocked ? new OnshapeBlockedError({ reason: "limited" }) : null;
+        };
+        const resume = yield* Deferred.make<void>();
+        const asked = yield* Deferred.make<void>();
+        onshape.before = (path) => {
+          if (path.endsWith("/variables")) return Deferred.await(resume);
+          if (path.endsWith("/gltf")) return Deferred.succeed(asked, undefined).pipe(Effect.asVoid);
+          return Effect.void;
+        };
+        const opening = yield* Effect.forkChild(world.import());
+        yield* Deferred.await(asked).pipe(Effect.timeout("2 seconds"));
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(opening);
+        yield* world.mirror.sketchText({ threadId });
+        expect(blocked).toBe(true);
+        expect(world.models.saves).toHaveLength(1);
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("cold link never draws an empty list or a stale mesh when Main moves", () =>

@@ -1192,17 +1192,7 @@ const make = Effect.gen(function* () {
       const mesh = features.length
         ? yield* Effect.forkScoped(geometry(reads, microversionId), { startImmediately: true })
         : null;
-      const text = wordlessReferences(features).size
-        ? yield* sketchFor(reads, key).pipe(
-            Effect.timeout(TEXT_TIMEOUT),
-            Effect.orElseSucceed(() => null),
-            Effect.forkScoped,
-          )
-        : null;
-      const makers = mesh
-        ? yield* Effect.forkScoped(reads.faceMakers(microversionId, features))
-        : null;
-      return { features: list, mesh, text, makers };
+      return { features: list, mesh };
     });
     const first = yield* Scope.fork(yield* Effect.scope);
     const pending = yield* pinned.pipe(Effect.forkIn(first), Scope.provide(first));
@@ -1212,6 +1202,23 @@ const make = Effect.gen(function* () {
       return { link: null, variables };
     }
     const part = yield* Fiber.join(pending);
+    const main = yield* readMain(studio, accountId, current, {
+      linked: { variables, features: part.features },
+      neededTables: [],
+      asksForUsers: false,
+    });
+    // An account-wide refusal can also stop the next required read. Verify
+    // the workspace and tab before asking for any optional information.
+    const text = wordlessReferences(main.features).size
+      ? yield* sketchFor(reads, key).pipe(
+          Effect.timeout(TEXT_TIMEOUT),
+          Effect.orElseSucceed(() => null),
+          Effect.forkScoped,
+        )
+      : null;
+    const makers = part.mesh
+      ? yield* Effect.forkScoped(reads.faceMakers(current, main.features))
+      : null;
     const users = yield* Effect.forkScoped(
       findTableUsers(
         { ...studio, microversionId: current },
@@ -1219,11 +1226,6 @@ const make = Effect.gen(function* () {
         variables.studioTables.map(({ elementId }) => elementId),
       ),
     );
-    const main = yield* readMain(studio, accountId, current, {
-      linked: { variables, features: part.features },
-      neededTables: [],
-      asksForUsers: false,
-    });
     // A second chat can adopt the first model only while its exact file and
     // source still exist. If the first build fails or disappears, try again.
     const building = yield* Semaphore.make(1);
@@ -1241,7 +1243,7 @@ const make = Effect.gen(function* () {
       const file = yield* models.save(input);
       if (file) from = { syncedThreadId: input.threadId, modelId: file.modelId };
     }, building.withPermit);
-    return { link: { ...part, main, users, save }, variables };
+    return { link: { mesh: part.mesh, main, text, makers, users, save }, variables };
   });
 
   // Keep only in-flight reads of this exact version. An open that followed
@@ -1350,15 +1352,18 @@ const make = Effect.gen(function* () {
     const unchanged = tab?.unchanged;
     // A link or assembly pick into an empty chat has no edits or history to
     // reconcile. Main has already been checked for the signed-in account.
+    const linkKey = new Pick({ ...studio, microversionId: current, accountId: input.accountId });
+    const direct = !input.opened && !input.only && input.pickedAt !== undefined;
+    // A saved copy can still be waiting for the sibling scan or sketch text.
+    // Join it first so both chats see the same result when that read finishes.
+    const active = direct
+      ? Option.getOrUndefined(yield* RcMap.getOption(links, linkKey))
+      : undefined;
     const saved =
-      !input.opened && (!input.only || input.only.picked)
+      !active && !input.opened && (!input.only || input.only.picked)
         ? yield* savedPick({ ...studio, microversionId: current }, input.accountId)
         : null;
-    const linkKey = new Pick({ ...studio, microversionId: current, accountId: input.accountId });
-    const opening =
-      !saved && !input.opened && !input.only && input.pickedAt
-        ? yield* RcMap.get(links, linkKey)
-        : undefined;
+    const opening = active ?? (direct && !saved ? yield* RcMap.get(links, linkKey) : undefined);
     const link = opening?.link;
     const { features, variableTables, variableStudios, tablesRead, manifest } =
       saved ??
@@ -2403,6 +2408,9 @@ const make = Effect.gen(function* () {
         ...(byAgent && { agentEditedAt: byAgent.savedAt }),
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,
+        ...(copy.variableStudios.some((table) => table.usedBy !== undefined) && {
+          tableUsersKnown: true as const,
+        }),
         ...(syncing.get(threadId)?.copy === 0 && { readingShapeOnly: true }),
         shapeStoredAt: stored?.storedAt ?? null,
         ...(stored?.shapeModelId && { shapeModelId: stored.shapeModelId }),
