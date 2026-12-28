@@ -8,6 +8,13 @@ interface Result {
   readonly history: History;
 }
 
+// Only the kernel result is independent. Entity IDs and where a tool's faces
+// end up depend on all the targets, so build that history together every time.
+export type SavedCuts = ReadonlyMap<
+  Shape,
+  { readonly by: readonly Shape[]; readonly result: Result }
+>;
+
 /** A box around a shape, a little larger than it. */
 function boxOf(oc: Oc, shape: Shape) {
   const box = new oc.Bnd_Box();
@@ -43,6 +50,7 @@ const PARTS = ["FACE", "EDGE", "VERTEX"] as const;
 
 /** What cutting several parts came to, as `replaceBodies` takes it. */
 export interface CutParts {
+  readonly saved: SavedCuts;
   /** The targets the tools took something from. The others stay as they are. */
   readonly cut: readonly string[];
   /**
@@ -73,7 +81,9 @@ export function cutEach(
   targets: readonly { readonly id: string; readonly shape: Shape }[],
   tools: readonly Shape[],
   finish: (algorithm: Cut, inputs: readonly Shape[]) => Result | null,
+  previous?: SavedCuts,
 ): CutParts | null {
+  const saved = new Map<Shape, { by: readonly Shape[]; result: Result }>();
   const boxes = targets.length > 1 ? tools.map((tool) => boxOf(oc, tool)) : null;
   const results: { shape: Shape; from: string }[] = [];
   const histories = new Map<string, History>();
@@ -91,11 +101,18 @@ export function cutEach(
         histories.set(id, { deleted: () => true, modified: () => [], generated: () => [] });
       continue;
     }
-    const algorithm = kind === "Cut" ? new oc.BRepAlgoAPI_Cut() : new oc.BRepAlgoAPI_Common();
-    algorithm.SetArguments(toList(oc, [target]));
-    algorithm.SetTools(toList(oc, by));
-    let result = finish(algorithm, [target, ...by]);
-    if (!result) return null;
+    const old = kind === "Cut" && boxes ? previous?.get(target) : undefined;
+    let result: Result | null;
+    if (old && old.by.length === by.length && by.every((tool, i) => tool === old.by[i])) {
+      result = old.result;
+    } else {
+      const algorithm = kind === "Cut" ? new oc.BRepAlgoAPI_Cut() : new oc.BRepAlgoAPI_Common();
+      algorithm.SetArguments(toList(oc, [target]));
+      algorithm.SetTools(toList(oc, by));
+      result = finish(algorithm, [target, ...by]);
+      if (!result) return null;
+    }
+    if (kind === "Cut" && boxes) saved.set(target, { by, result });
     if (kind === "Cut" && tookNothing(oc, target, result.shape, by)) {
       const { history } = result;
       const touching = new ShapeSet<Shape[]>(oc);
@@ -149,6 +166,7 @@ export function cutEach(
     return out;
   };
   return {
+    saved,
     cut: [...histories.keys()],
     against,
     onto: (shape) => [...images(shape), ...(beside.get(shape) ?? [])],
