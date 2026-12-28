@@ -2047,6 +2047,116 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       });
     };
 
+    const checkedWidth = (world: Effect.Success<typeof makeWorld>, click: CadDraft) => {
+      const { source, featureStatuses, syncedAt } = click.manifest!;
+      const rows = [row("width", "60 mm"), ...SIZES.slice(1)];
+      world.onshape.editTable(rows);
+      const microversionId = world.onshape.microversion;
+      return refresh(world, click, {}, [], {
+        batchId: CadBatchId.make("sent"),
+        mainAt: syncedAt,
+        microversionId,
+        modelId: "checked",
+        variableStudios: [{ ...click.variableStudios[0]!, variables: rows }],
+        tabs: [
+          {
+            elementId: source.elementId,
+            features: click.baseFeatures,
+            featureStatuses,
+            serializationVersion: "1.2.27",
+            libraryVersion: 3200,
+          },
+        ],
+      });
+    };
+
+    // An edit after the click is carried to the new base. A write waiting for
+    // that save must still apply to what was on screen, but cannot step over a
+    // subsequent edit, even to discard the draft or to restore the sent value.
+    it.effect.each([
+      "undo",
+      "type",
+      "agent",
+      "agent height",
+      "discard",
+      "conflict",
+      "stale discard",
+      "changed main",
+      "old click",
+    ] as const)("writes while a later size is carried to main (%s)", (action) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+        const click = yield* world.draft;
+        const { revision } = yield* world.setValues(click.revision, change("width", "48 mm"));
+        const saving = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        world.models.hooks.afterAdopt = Deferred.succeed(saving, undefined).pipe(
+          Effect.andThen(Deferred.await(resume)),
+        );
+        const merge = yield* Effect.forkChild(checkedWidth(world, click));
+        yield* Deferred.await(saving);
+        const write =
+          action === "discard" || action === "stale discard" || action === "changed main"
+            ? world.sync(revision)
+            : world.mirror
+                .updateDraft(
+                  {
+                    threadId,
+                    revision,
+                    operations: [],
+                    ...(action === "undo" && { partLooks: [] }),
+                    variableChanges:
+                      action === "undo"
+                        ? click.variableChanges
+                        : action === "agent height"
+                          ? [change("height", "25 mm")]
+                          : [change("width", "42 mm")],
+                  },
+                  action.startsWith("agent") ? "agent" : "user",
+                )
+                .pipe(Effect.asVoid);
+        if (action === "old click" || action === "changed main") {
+          yield* Deferred.succeed(resume, undefined);
+          yield* Fiber.join(merge);
+          if (action === "changed main") {
+            world.onshape.editTable(SIZES);
+            expect(yield* Effect.flip(write)).toEqual(requestError("draft-changed"));
+          } else {
+            expect(
+              yield* Effect.flip(world.setValues(click.revision, change("width", "75 mm"))),
+            ).toEqual(requestError("draft-changed"));
+          }
+          expect((yield* world.draft).variableChanges).toEqual([change("width", "48 mm")]);
+          return;
+        }
+        if (action === "conflict" || action === "stale discard") {
+          yield* Deferred.succeed(resume, undefined);
+          yield* Fiber.join(merge);
+          yield* world.setValues((yield* world.draft).revision, change("width", "75 mm"));
+          expect(yield* Effect.flip(write)).toEqual(requestError("draft-changed"));
+          expect((yield* world.draft).variableChanges).toEqual([change("width", "75 mm")]);
+          return;
+        }
+        const waiting = yield* Effect.forkChild(write);
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(merge);
+        yield* Fiber.join(waiting);
+        const next = yield* world.draft;
+        expect(next.variableStudios[0]?.variables[0]?.expression).toBe("60 mm");
+        expect(next.variableChanges).toEqual(
+          action === "discard" || action === "undo"
+            ? []
+            : action === "agent height"
+              ? [change("width", "48 mm"), change("height", "25 mm")]
+              : [change("width", "42 mm")],
+        );
+        expect(yield* Effect.flip(write)).toEqual(requestError("draft-changed"));
+      }),
+    );
+
     // Enter can reach the copy lock before the merge, while it is saving, or
     // after it published the new base but before the panel heard about it.
     it.effect.each([0, 200, 500, 2000, "undo", "conflict", "other size"] as const)(
@@ -2057,26 +2167,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           world.onshape.table = SIZES;
           yield* world.setValues(yield* world.import(), change("width", "60 mm"));
           const click = yield* world.draft;
-          const { source, featureStatuses, syncedAt } = click.manifest!;
-          const rows = [row("width", "60 mm"), ...SIZES.slice(1)];
-          world.onshape.editTable(rows);
-          const microversionId = world.onshape.microversion;
-          const takeover = refresh(world, click, {}, [], {
-            batchId: CadBatchId.make("sent"),
-            mainAt: syncedAt,
-            microversionId,
-            modelId: "checked",
-            variableStudios: [{ ...click.variableStudios[0]!, variables: rows }],
-            tabs: [
-              {
-                elementId: source.elementId,
-                features: click.baseFeatures,
-                featureStatuses,
-                serializationVersion: "1.2.27",
-                libraryVersion: 3200,
-              },
-            ],
-          });
+          const takeover = checkedWidth(world, click);
           const restore = world.setValues(click.revision, change("width", "40 mm"));
           if (delay === 0) {
             yield* restore;
