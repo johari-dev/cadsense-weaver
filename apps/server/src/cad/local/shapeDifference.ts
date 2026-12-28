@@ -420,7 +420,7 @@ export const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<P
  * Gives each one it is called with an item of its own that fits, moving earlier ones to another where
  * that makes room. False when there is none. So neither the order nor rounding decides who gets one.
  */
-const makePairing = <A>(items: ReadonlyArray<A>, fits: (item: A, one: A) => boolean) => {
+export const makePairing = <A>(items: ReadonlyArray<A>, fits: (item: A, one: A) => boolean) => {
   const holders = new Map<A, A>();
   const fitting = new Map<A, ReadonlyArray<A>>();
   const place = (one: A, tried: Set<A>): boolean => {

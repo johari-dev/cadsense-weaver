@@ -687,6 +687,17 @@ it.live("mirrors and deletes whole bodies while the real rebuild stops on a cust
       const first = yield* world.rebuild();
       assert.strictEqual(first.stop?.reason, "not-supported");
       assert.strictEqual(first.partly?.made.length, 1);
+      // The stopped original still needs an early exact preview while the second edit runs.
+      const interim = yield* world
+        .until(
+          mine,
+          (state) =>
+            state.rebuilding !== null &&
+            state.rebuilding > first.draftRevision &&
+            state.result?.draftRevision === state.rebuilding &&
+            !!state.result.partly?.bodyPreview,
+        )
+        .pipe(Effect.forkScoped);
       const saved = () => readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
       assert.strictEqual(saved().header.parts.length, 3);
       yield* world.edit(mine, [
@@ -695,6 +706,7 @@ it.live("mirrors and deletes whole bodies while the real rebuild stops on a cust
       const result = yield* world.rebuild();
       assert.isNull(result.modelId);
       assert.isUndefined(world.saidOfDraft.get(mine));
+      assert.propertyVal(yield* Fiber.join(interim), "original", "incomplete");
       assert.deepInclude(result.partly, { leftOut: [], doubtful: [], bodyPreview: true });
       assert.deepEqual(
         result.partly?.features.slice(-2).map((f) => f.status),

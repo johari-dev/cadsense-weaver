@@ -6044,7 +6044,7 @@ const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const scope = yield* Effect.scope;
-        let comparing: string | undefined;
+        let comparing: { key: string; retry: boolean; pending: boolean } | undefined;
         const kept = yield* reopenPreview(threadId).pipe(Effect.orElseSucceed(() => null));
         const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
         const watching = panels.get(threadId) ?? new Set<Panel>();
@@ -6185,8 +6185,10 @@ const make = Effect.gen(function* () {
             )
               return Effect.void;
             const key = [preview.draftRevision, partly.modelId, preview.modelId].join("/");
-            if (comparing === key) return Effect.void;
-            comparing = key;
+            if (comparing?.key === key && (comparing.pending || !comparing.retry))
+              return Effect.void;
+            const attempt = { key, pending: true, retry: comparing?.key !== key };
+            comparing = attempt;
             return rebuilds
               .comparePreview({
                 threadId,
@@ -6195,7 +6197,16 @@ const make = Effect.gen(function* () {
                 onshapeModelId: preview.modelId,
                 made: partly.made,
               })
-              .pipe(Effect.forkIn(scope));
+              .pipe(
+                // Retry an inconclusive comparison once, on a later update for this picture.
+                Effect.tap((answer) =>
+                  Effect.sync(() => {
+                    attempt.pending = false;
+                    if (answer !== null) attempt.retry = false;
+                  }),
+                ),
+                Effect.forkIn(scope),
+              );
           }),
         );
       }),
