@@ -164,8 +164,9 @@ function requestFrame(redraw = true) {
 
 function acknowledgePicture() {
   if (!showing?.drawn) return;
+  const readyAt = showing.fence ? performance.timeOrigin + performance.now() : null;
   showing.fence?.dispose();
-  post({ type: "answer", call: showing.call, output: null });
+  post({ type: "answer", call: showing.call, output: readyAt });
   showing = null;
 }
 

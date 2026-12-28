@@ -303,7 +303,13 @@ export const DesktopMediaReadSchema = Schema.Struct({
 });
 export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
 
+export const CadFrameTiming = Schema.Struct({
+  fenceMs: Schema.Finite,
+  frameEstimateMs: Schema.Finite,
+});
+
 export interface DesktopBridge {
+  reportCadFrame?: (sample: typeof CadFrameTiming.Type) => Promise<void>;
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   getPathForFile: (file: File) => string;

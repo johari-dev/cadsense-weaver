@@ -61,6 +61,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
 
   let ended: CadViewerFailure | null = null;
   let calls = 0;
+  let picture = 0;
   let focusReceipt = 0;
   let onPaint: (() => void) | undefined;
   const pending = new Map<
@@ -234,13 +235,35 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       watchSize();
       const margin = fitMargin?.(canvas) ?? null;
       if (!keepSelection) selectedParts = [];
-      await call("show", {
+      const sample = ++picture;
+      const start = performance.timeOrigin + performance.now();
+      const readyAt = await call("show", {
         modelId,
         camera,
         wasInView,
         animate: animates(),
         margin,
         selectedParts,
+      });
+      const report = window.desktopBridge?.reportCadFrame;
+      if (!report || readyAt === null || document.hidden) return;
+      // A frame can be presented between two animation callbacks. WebGL does not
+      // expose actual presentation time. Never delay showing the canvas for this.
+      requestAnimationFrame(() => {
+        if (ended || sample !== picture || document.hidden) return;
+        requestAnimationFrame(() => {
+          if (
+            ended ||
+            sample !== picture ||
+            document.hidden ||
+            !canvas.checkVisibility({ visibilityProperty: true })
+          )
+            return;
+          void report({
+            fenceMs: Math.max(0, Math.round(readyAt - start)),
+            frameEstimateMs: Math.round(performance.timeOrigin + performance.now() - start),
+          }).catch(() => {});
+        });
       });
     },
     camera: () => drawn && drawn.camera,
@@ -253,7 +276,10 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     crossings: (partId, rays) =>
       call("crossings", { partId, rays: rays.map(({ from, toward }) => ({ from, toward })) }),
     capture: () => call("capture", null),
-    suspend: () => send({ type: "suspend" }),
+    suspend: () => {
+      picture++;
+      send({ type: "suspend" });
+    },
     resume: () => send({ type: "resume" }),
     release: (modelId, how) =>
       send({ type: "release", modelId, keepPicture: how === "keep-picture" }),
