@@ -118,6 +118,7 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  S14: "A fast receipt omits checked shared tabs, names unrelated ones, or adds late details to a newer Send.",
   S9: "The desktop serializes a preview feature read on the write queue, so a ready merge still waits.",
   S10: "An unavailable or unknown sibling hides a confirmed failure, or a transient lost read drops the check.",
   S11: "An interrupted Take back cannot resume, or a discard hides the outstanding warning.",
@@ -1159,6 +1160,12 @@ const startWorld = Effect.fn("startWorld")(function* (
       }),
     draft: () => draft,
     lastSent: () => lastSent,
+    sharedWith: (name: string) => {
+      draft = {
+        ...draft,
+        variableStudios: draft.variableStudios.map((table) => ({ ...table, usedBy: [name] })),
+      };
+    },
     withLocalVariable: () => {
       draft = { ...draft, variableTables: [{ variables: [{ ...sizes[0]!, value: "40 mm" }] }] };
     },
@@ -19243,6 +19250,54 @@ for (const order of ["deleted", "repair first", "sibling last", "restart"] as co
           assert.isFalse(NodeFS.existsSync(receipt));
         }
         assert.lengthOf(onshape.calls.filter(isMerge), 2);
+      }),
+  );
+for (const newer of [false, true])
+  tableScenario(
+    `Size Send: S14 verified shared tabs belong to their Send, newer Send ${newer}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
+        onshape.addStudio({ tab: "8".repeat(24), name: "Unrelated", uses: [] });
+        onshape.addAssembly({ name: "Gearbox", copies: [] });
+        world.sharedWith("Side plate");
+        world.changeVariable();
+        yield* world.built(true);
+        const release = yield* Deferred.make<void>();
+        const started = yield* Deferred.make<void>();
+        onshape.interfere({
+          on: isListOf(SIDE),
+          after: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        });
+        yield* world.sendAll;
+        const sent = yield* world.rested;
+        assert.strictEqual(sent.state._tag, "merged");
+        yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+        yield* world.refreshed;
+        assert.isUndefined((yield* world.read)?.agreed?.alsoChanges);
+        if (newer) {
+          world.change(setValue("Boss", "depth", "9 mm"));
+          yield* world.sendAll;
+          assert.strictEqual((yield* world.rested).state._tag, "merged");
+          yield* world.refreshed;
+        }
+        yield* Deferred.succeed(release, undefined);
+        const receipt = NodePath.resolve(
+          world.file,
+          "../../cad-size-checks",
+          encodeURIComponent(sent.batchId) + ".json",
+        );
+        yield* Effect.sleep("10 millis").pipe(
+          Effect.repeat({ while: () => NodeFS.existsSync(receipt), times: 200 }),
+        );
+        assert.isFalse(NodeFS.existsSync(receipt));
+        const expected = newer
+          ? undefined
+          : { partStudios: ["Side plate"], notChecked: [], assemblies: ["Gearbox"] };
+        assert.deepEqual((yield* world.read)?.agreed?.alsoChanges, expected);
+        yield* world.restart;
+        assert.deepEqual((yield* world.read)?.agreed?.alsoChanges, expected);
       }),
   );
 const lateReads = [

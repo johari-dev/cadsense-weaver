@@ -1,5 +1,7 @@
 import {
   CadBatchId,
+  type CadOtherTabs,
+  type CadRequestError,
   CadPartStudioRef,
   CadVariableChange,
   CadVariableStudio,
@@ -22,6 +24,7 @@ import * as Schedule from "effect/Schedule";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ServerConfig from "../../config.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { mayUse } from "../variableUsers.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { sameRows } from "./tables.ts";
 
@@ -215,12 +218,15 @@ export const make = Effect.gen(function* () {
       }
     }
   });
-  const verify = Effect.fn("SizeChecks.verify")(function* (check: Check) {
+  type Report = (check: Check, tabs: CadOtherTabs) => Effect.Effect<void, CadRequestError>;
+  const verify = Effect.fn("SizeChecks.verify")(function* (check: Check, report: Report) {
     const { source, accountId, merged, statuses, batchId } = check;
     const main = BatchOnshape.make({ bridge, source, accountId });
     if (check.repair && check.features?.length) yield* reconcile(batchId, [], false);
     if (check.complete) return;
     let complete = true;
+    const partStudios: string[] = [];
+    const names = check.before.variables.map((row) => row.name);
     const inspect = Effect.fnUntraced(function* (elementId: OnshapeElementId, name?: string) {
       const studio =
         elementId === source.elementId
@@ -234,7 +240,18 @@ export const make = Effect.gen(function* () {
       const problems = now.features.filter(({ featureId }) =>
         ["ERROR", "UNKNOWN"].includes(now.statuses[featureId] ?? "UNKNOWN"),
       );
-      if (!problems.length) return;
+      if (!problems.length) {
+        // Size-only edits cannot change which tabs reference the table.
+        // Require both the synced reference and a matching, rebuilt tab.
+        if (
+          name &&
+          now.isRolledToEnd &&
+          check.before.usedBy?.includes(name) &&
+          mayUse(now.features, names)
+        )
+          partStudios.push(name);
+        return;
+      }
       const old =
         elementId === source.elementId ? null : yield* read(studio.listAt(source.microversionId));
       if (old && old.microversionId !== source.microversionId) {
@@ -261,19 +278,32 @@ export const make = Effect.gen(function* () {
     });
     // Publish the selected tab before any dependent read can stall or fail.
     yield* inspect(source.elementId);
-    for (const tab of yield* read(main.tabsAt(merged))) {
+    const tabs = yield* read(main.tabsAt(merged));
+    for (const tab of tabs) {
       if (tab.elementType === "PARTSTUDIO" && tab.id !== source.elementId)
         yield* inspect(tab.id, tab.name);
+    }
+    // A synced reference identifies its tab by name only.
+    const unique = partStudios.filter(
+      (name) => tabs.filter((t) => t.elementType === "PARTSTUDIO" && t.name === name).length === 1,
+    );
+    if (unique.length) {
+      const assemblies = tabs.flatMap((tab) => (tab.elementType === "ASSEMBLY" ? [tab.name] : []));
+      yield* report(check, {
+        partStudios: unique,
+        notChecked: [],
+        ...(assemblies.length && { assemblies }),
+      });
     }
     if (complete) yield* reconcile(batchId, [], true);
   });
 
   const active = new Set<CadBatchId>();
   const scope = yield* Effect.scope;
-  const start = Effect.fnUntraced(function* (check: Check) {
+  const start = Effect.fnUntraced(function* (check: Check, report: Report) {
     if ((check.complete && !check.repair) || active.has(check.batchId)) return;
     active.add(check.batchId);
-    yield* Effect.timed(verify(check)).pipe(
+    yield* Effect.timed(verify(check, report)).pipe(
       Effect.tap(([elapsed]) =>
         Effect.logInfo("CAD size Send", { rebuildMs: Math.round(Duration.toMillis(elapsed)) }),
       ),

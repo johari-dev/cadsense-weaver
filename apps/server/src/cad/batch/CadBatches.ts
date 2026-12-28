@@ -529,6 +529,7 @@ const SavedBatch = Schema.Struct({
   ...Single.fields,
   /** Exact table readback on this branch. No feature list or model is implied. */
   sizeBranch: Schema.optionalKey(OnshapeMicroversionId),
+  sizeTabs: Schema.optionalKey(CadOtherTabs),
   undoSizeSend: Schema.optionalKey(CadBatchId),
   /** Back to draft removes the workspace, but the failed rebuild still describes this edit. */
   refusal: Schema.optionalKey(CadDraftPreview),
@@ -874,6 +875,7 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
     mergedAs: _merged,
     finishingAt: _cleanup,
     sizeBranch: _sizes,
+    sizeTabs: _tabs,
     ...rest
   } = saved;
   return {
@@ -1004,6 +1006,7 @@ const withoutModel = (saved: SavedBatch): SavedBatch => {
 
 const published = ({
   sizeBranch,
+  sizeTabs,
   batch,
   checked,
   retiredBranches,
@@ -1031,7 +1034,7 @@ const published = ({
     ...(checked?.modelId && { checkedModelId: checked.modelId }),
     ...(hasLanded(state) && checked?.modelId !== undefined && { hasBranchShape: true }),
     ...(checked?.isUnseen && { isUnseen: true }),
-    ...(agreed && { agreed: saidOf(checked, siblings) }),
+    ...(agreed && { agreed: sizeTabs ? { alsoChanges: sizeTabs } : saidOf(checked, siblings) }),
     ...(asks && state._tag === "ready-to-merge" && { asks }),
     replacedBranchIds: retiredBranches.map(({ workspaceId }) => workspaceId),
   };
@@ -4778,9 +4781,11 @@ const make = Effect.gen(function* () {
     yield* actions.withLock(
       threadId,
       Effect.gen(function* () {
-        if ((yield* SubscriptionRef.get(ref)) !== saved) return;
-        const { finishingAt: _, ...done } = saved;
-        yield* jobFor(threadId, ref, saved).set(done);
+        // A late size report may have added details to this same receipt.
+        const current = yield* SubscriptionRef.get(ref);
+        if (current?.batch !== saved.batch || current.finishingAt !== saved.finishingAt) return;
+        const { finishingAt: _, ...done } = current;
+        yield* jobFor(threadId, ref, current).set(done);
       }),
     );
   });
@@ -4840,6 +4845,24 @@ const make = Effect.gen(function* () {
     };
   };
 
+  const reportSizeTabs: Parameters<typeof sizes.start>[1] = (check, sizeTabs) =>
+    actions.withLock(
+      check.threadId,
+      Effect.gen(function* () {
+        const ref = yield* open(check.threadId);
+        const current = yield* SubscriptionRef.get(ref);
+        if (
+          !current?.sizeBranch ||
+          current.accountId !== check.accountId ||
+          current.batch.batchId !== check.batchId ||
+          current.batch.state._tag !== "merged" ||
+          current.batch.state.microversionId !== check.merged
+        )
+          return;
+        yield* jobFor(check.threadId, ref, current).set({ ...current, sizeTabs });
+      }),
+    );
+
   // No feature or shape request until the merge parents, Main rows and tip agree.
   const confirmSizes = Effect.fn("CadBatches.confirmSizes")(function* (
     job: Job,
@@ -4865,7 +4888,7 @@ const make = Effect.gen(function* () {
       source,
       merged: version,
       statuses,
-      before,
+      before: { ...before, ...(tables.base[0]?.usedBy && { usedBy: tables.base[0].usedBy }) },
       changes: variableChanges,
     };
     yield* sizes.save(check).pipe(Effect.catch(storageFailed));
@@ -4878,7 +4901,7 @@ const make = Effect.gen(function* () {
       }),
       finishingAt: version,
     });
-    yield* sizes.start(check);
+    yield* sizes.start(check, reportSizeTabs);
     return true;
   });
 
@@ -5594,7 +5617,7 @@ const make = Effect.gen(function* () {
   // opening every chat or keeping its feature lists in memory.
   const finishAfterRestart = Effect.fnUntraced(function* (accountId: OnshapeUserId) {
     for (const check of (yield* readChecks()).values())
-      if (check.accountId === accountId) yield* sizes.start(check);
+      if (check.accountId === accountId) yield* sizes.start(check, reportSizeTabs);
     if (!(yield* fs.exists(batchesDir))) return;
     for (const name of yield* fs.readDirectory(batchesDir)) {
       if (!name.endsWith(".json")) continue;
