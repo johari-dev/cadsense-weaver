@@ -31,12 +31,12 @@ export interface CadViewerCalls {
       camera: CadCamera | CadKeptCamera | null;
       wasInView: boolean;
       selectedParts: readonly string[];
-      animate: boolean;
       margin: FitMargin;
     };
     /** First observation of a completed GPU fence in the worker's absolute performance clock. */
     output: number | null;
   };
+  /** Outlines use CSS pixels relative to the center, like point picks. */
   pickInside: {
     input: { outline: ReadonlyArray<{ x: number; y: number }> };
     output: ReadonlyArray<CadFound>;
@@ -66,13 +66,13 @@ export type CadViewerCall = {
   };
 }[keyof CadViewerCalls];
 
-/** Pointer positions and movements are in CSS pixels from the canvas's top left corner. */
+/** Pointer positions are in CSS pixels from the canvas center, positive down and right. */
 export type CadViewerMessage =
   | CadViewerCall
   | { type: "start"; canvas: OffscreenCanvas }
+  | { type: "sizeChanged" }
   /** In device pixels. `ratio` is how many make a CSS pixel. */
-  | { type: "resize"; width: number; height: number; ratio: number }
-  | { type: "followSize"; animate: boolean; margin: FitMargin }
+  | { type: "resize"; width: number; height: number; ratio: number; margin: FitMargin }
   | { type: "suspend" }
   | { type: "resume" }
   | { type: "release"; modelId: string; keepPicture: boolean }
@@ -95,6 +95,7 @@ export type CadViewerMessage =
   | { type: "wheel"; at: readonly [number, number]; delta: number };
 
 export type CadViewerReply =
+  | { type: "readSize" }
   | { type: "answer"; call: number; output: CadViewerCalls[keyof CadViewerCalls]["output"] }
   | { type: "failure"; call: number; reason: CadViewerFailure; detail: string }
   /** The picture now on the canvas, whose size is in CSS pixels. */

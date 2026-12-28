@@ -39,7 +39,7 @@ type ListenerArguments<Name extends "onHover" | "onSelect" | "onMeasure"> = Para
  */
 export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMargin): CadViewer {
   const canvas = document.createElement("canvas");
-  canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
+  canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none;object-fit:none";
   const worker = new Worker(new URL("./cadViewer.worker.ts", import.meta.url), {
     type: "module",
     name: "cad-viewer",
@@ -93,6 +93,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
   worker.addEventListener("error", lose);
   worker.addEventListener("message", ({ data }: MessageEvent<CadViewerReply>) => {
     switch (data.type) {
+      case "readSize":
+        return flushSize();
       case "answer":
         pending.get(data.call)?.resolve(data.output as never);
         return void pending.delete(data.call);
@@ -104,7 +106,12 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       case "drawn":
         drawn = data;
         model = data.model ?? model;
-        return viewChange.emit();
+        viewChange.emit();
+        if (captureAfterResize && sizeIsDrawn()) {
+          captureAfterResize = false;
+          settled.emit();
+        }
+        return;
       case "blank":
         drawn = null;
         return viewChange.emit();
@@ -128,12 +135,28 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
   });
 
   let isClay = false;
+  let resizePending = false;
+  let captureAfterResize = false;
   let sizes: {
     readonly view: Window;
     readonly observer: ResizeObserver;
     /** The last report, in device pixels. Null while the first is on its way. */
-    told: { readonly width: number; readonly height: number } | null;
+    told: { readonly width: number; readonly height: number; readonly ratio: number } | null;
   } | null = null;
+  const sizeIsDrawn = () => {
+    const size = sizes?.told;
+    return (
+      !resizePending &&
+      size &&
+      drawn?.width === size.width / size.ratio &&
+      drawn.height === size.height / size.ratio
+    );
+  };
+  const flushSize = () => {
+    if (!resizePending || !sizes?.told) return;
+    resizePending = false;
+    send({ type: "resize", ...sizes.told, margin: fitMargin?.(canvas) ?? null });
+  };
   /** Whether the canvas has the size that was reported last. A report comes only in the next frame. */
   const isAsTold = ({ view, told }: NonNullable<typeof sizes>) => {
     if (told === null) return true;
@@ -149,18 +172,34 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     const view = canvas.ownerDocument.defaultView ?? window;
     if (sizes?.view === view && isAsTold(sizes)) return;
     // The size it had there does not count, so nothing is drawn, fitted or judged for it.
-    if (sizes) send({ type: "resize", width: 0, height: 0, ratio: 1 });
+    if (sizes) send({ type: "resize", width: 0, height: 0, ratio: 1, margin: null });
     sizes?.observer.disconnect();
     // The shared observer misses a move to a display with another pixel ratio.
-    const observer = new view.ResizeObserver(([entry]) => {
+    const observer = new view.ResizeObserver(() => {
+      if (watched !== sizes) return;
       const ratio = view.devicePixelRatio;
-      const pixels = entry!.devicePixelContentBoxSize?.[0];
+      // object-fit:none centers the canvas bitmap at its intrinsic size. One bitmap pixel
+      // is one device pixel, even while the panel and the bitmap have different sizes.
+      if (watched.told?.ratio !== ratio) canvas.style.zoom = String(1 / ratio);
+      const rect = canvas.getBoundingClientRect();
       const told = {
-        width: pixels?.inlineSize ?? Math.round(entry!.contentRect.width * ratio),
-        height: pixels?.blockSize ?? Math.round(entry!.contentRect.height * ratio),
+        ratio,
+        width: Math.round(rect.width * ratio),
+        height: Math.round(rect.height * ratio),
       };
+      captureAfterResize = false;
+      const first = watched.told === null;
       watched.told = told;
-      send({ type: "resize", ...told, ratio });
+      if (first) {
+        resizePending = true;
+        return flushSize();
+      }
+      // The last bitmap has a new position even before the worker draws.
+      if (drawn) viewChange.emit();
+      // Leave the dimensions here until the worker gets through its current draw.
+      if (resizePending) return;
+      resizePending = true;
+      send({ type: "sizeChanged" });
     });
     const watched: NonNullable<typeof sizes> = { view, observer, told: null };
     sizes = watched;
@@ -173,15 +212,37 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
   };
   watchSize();
 
+  // The panel and the last complete picture share a center even when their edges differ.
+  const pointer = (event: MouseEvent) => {
+    const rect = canvas.getBoundingClientRect();
+    return [
+      event.clientX - rect.left - rect.width / 2,
+      event.clientY - rect.top - rect.height / 2,
+    ] as const;
+  };
+  // Translate between panel coordinates and the last complete, centered picture.
+  const bitmapOffset = () => {
+    const size = sizes?.told;
+    return size && drawn
+      ? {
+          x: (size.width / size.ratio - drawn.width) / 2,
+          y: (size.height / size.ratio - drawn.height) / 2,
+        }
+      : { x: 0, y: 0 };
+  };
+  const centered = (outline: CadViewerCalls["pickInside"]["input"]["outline"]) => {
+    const { width, height } = canvas.getBoundingClientRect();
+    return outline.map(({ x, y }) => ({ x: x - width / 2, y: y - height / 2 }));
+  };
   const tellMoved = () => canvas.dispatchEvent(new Event(CAMERA_MOVED_BY_USER, { bubbles: true }));
   let press: { id: number; x: number; y: number; dragging: boolean } | null = null;
   const release = (event: PointerEvent) => {
     if (event.pointerId !== press?.id) return;
     if (press.dragging) {
       send({ type: "dragEnd" });
-      send({ type: "hover", at: [event.offsetX, event.offsetY] });
+      send({ type: "hover", at: pointer(event) });
     } else if (event.type === "pointerup" && event.button === 0)
-      send({ type: "click", at: [event.offsetX, event.offsetY] });
+      send({ type: "click", at: pointer(event) });
     press = null;
   };
   // Chromium redirects touches near buttons to them unless the canvas itself is a click
@@ -197,7 +258,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     if (event.button === 1) event.preventDefault();
   });
   canvas.addEventListener("pointermove", (event) => {
-    if (!press) return send({ type: "hover", at: [event.offsetX, event.offsetY] });
+    if (!press) return send({ type: "hover", at: pointer(event) });
     if (event.pointerId !== press.id) return;
     // Released where the canvas could not see it, such as while it moved to another parent.
     if (event.buttons === 0) return release(event);
@@ -219,7 +280,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       // Sideways, on a trackpad.
       if (event.deltaY === 0) return;
       const delta = event.deltaY * WHEEL_UNITS[event.deltaMode]!;
-      send({ type: "wheel", at: [event.offsetX, event.offsetY], delta });
+      send({ type: "wheel", at: pointer(event), delta });
       tellMoved();
     },
     { passive: false },
@@ -232,7 +293,9 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     canvas,
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
     show: async (modelId, camera, wasInView = false, keepSelection = false) => {
+      captureAfterResize = false;
       watchSize();
+      flushSize();
       const margin = fitMargin?.(canvas) ?? null;
       if (!keepSelection) selectedParts = [];
       const sample = ++picture;
@@ -244,7 +307,6 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
         modelId,
         camera,
         wasInView,
-        animate: animates(),
         margin,
         selectedParts,
       });
@@ -266,14 +328,13 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     },
     camera: () => drawn && drawn.camera,
     model: () => drawn && model,
-    pickInside: (outline) => call("pickInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
-    spotsInside: (outline) =>
-      call("spotsInside", { outline: outline.map(({ x, y }) => ({ x, y })) }),
+    pickInside: (outline) => call("pickInside", { outline: centered(outline) }),
+    spotsInside: (outline) => call("spotsInside", { outline: centered(outline) }),
     cornersOfPart: (partId) => call("cornersOfPart", { partId }),
     boundsOf: (featureId) => call("boundsOf", { featureId }),
     crossings: (partId, rays) =>
       call("crossings", { partId, rays: rays.map(({ from, toward }) => ({ from, toward })) }),
-    capture: () => call("capture", null),
+    capture: () => (captureAfterResize ? Promise.resolve(null) : call("capture", null)),
     suspend: () => {
       picture++;
       send({ type: "suspend" });
@@ -289,8 +350,11 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     },
     setView: (view) =>
       send({ type: "view", view, animate: animates(), margin: fitMargin?.(canvas) ?? null }),
-    followSize: () =>
-      send({ type: "followSize", animate: animates(), margin: fitMargin?.(canvas) ?? null }),
+    followSize: () => {
+      // A slow draw can outlast the store's settle timer even in the middle of a drag.
+      // Retry capture on the new picture instead of queuing a draw at an obsolete size.
+      captureAfterResize = !sizeIsDrawn();
+    },
     lookAcross: (normal) => send({ type: "lookAcross", normal, animate: animates() }),
     setPickMode: (mode) => send({ type: "pickMode", mode }),
     setClay: (on) => {
@@ -321,10 +385,12 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     project: (point, partId) => {
       if (!drawn) return null;
       const { camera, explode, width, height } = drawn;
-      if (partId === undefined)
-        return explode > 0 ? null : projectPoint(camera, point, width, height);
-      const offset = model?.partOffsets.get(partId);
-      return offset ? projectPoint(camera, add(point, offset, explode), width, height) : null;
+      const offset = partId === undefined ? null : model?.partOffsets.get(partId);
+      if (offset === undefined || (!offset && explode > 0)) return null;
+      const at = projectPoint(camera, offset ? add(point, offset, explode) : point, width, height);
+      if (!at) return null;
+      const shift = bitmapOffset();
+      return { x: at.x + shift.x, y: at.y + shift.y };
     },
     onViewChange: viewChange.subscribe,
     onCameraSettled: settled.subscribe,
