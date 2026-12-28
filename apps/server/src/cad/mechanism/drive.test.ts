@@ -178,6 +178,7 @@ const setup = Effect.gen(function* () {
     loadShape: unused,
     readDraftDrawing: unused,
     drawDraft: unused,
+    holdDrawing: () => null,
     keepSentDrawing: unused,
     expectShape: unused,
     read: () =>

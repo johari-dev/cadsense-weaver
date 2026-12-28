@@ -59,7 +59,12 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { afterAll } from "vite-plus/test";
 
+import * as AssetSigner from "../../assets/AssetSigner.ts";
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as CadAssemblies from "../assembly/CadAssemblies.ts";
+import { syntheticGlb, syntheticTessellation } from "../models/syntheticTessellation.ts";
 import * as CadPartAndRobot from "../assembly/CadPartAndRobot.ts";
 import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
 import { rigidPlace } from "../assembly/rigidPlace.ts";
@@ -356,6 +361,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let displayedModel: string | null = null;
   /** What the comparison with this computer's shape says, and what it was asked to compare. */
   const comparing = {
+    withdrawn: new Set<NonNullable<CadLocalResult["partly"]>>(),
     missingBase: false,
     bodyReads: 0,
     /** While the shapes are compared, which is late in the check. */
@@ -499,6 +505,11 @@ const startWorld = Effect.fn("startWorld")(function* (
     inOnshape: null as ReadonlyArray<DraftBody> | null,
     syncs: 0,
     /** The shapes that the assembly was told to expect after a merge. */
+    holdDrawing: undefined as CadPlacedSends.CadPlacedSends["Service"]["holdDrawing"] | undefined,
+    keepSentDrawing: undefined as
+      | CadPlacedSends.CadPlacedSends["Service"]["keepSentDrawing"]
+      | undefined,
+    branchModel: "what Onshape rebuilt",
     sentPictures: [] as string[],
     checkedPictures: [] as string[],
     expectedShapes: [] as Array<readonly [version: string, modelId: string]>,
@@ -666,8 +677,11 @@ const startWorld = Effect.fn("startWorld")(function* (
               bodies: here ?? own,
             });
           }),
-        keepSentDrawing: ({ localModelId, checkedModelId }) =>
+        holdDrawing: (input) => placing.holdDrawing?.(input) ?? null,
+        keepSentDrawing: (input) =>
+          placing.keepSentDrawing?.(input) ??
           Effect.sync(() => {
+            const { localModelId, checkedModelId } = input;
             if (localModelId) placing.sentPictures.push(localModelId);
             if (checkedModelId) placing.checkedPictures.push(checkedModelId);
           }),
@@ -878,7 +892,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             if (modelsFail === "die") return Effect.die(new Error("EBUSY: build folder"));
             if (modelsFail) return Effect.fail(new CadRequestError({ reason: "storage-failed" }));
             const { source, microversionId } = input;
-            const modelId = input.solidParts.has("JHD") ? "other tab" : "what Onshape rebuilt";
+            const modelId = input.solidParts.has("JHD") ? "other tab" : placing.branchModel;
             if (source._tag === "batch" && !input.comparisonOnly) {
               shape = { batchId: source.batchId, microversionId };
               displayedModel = modelId;
@@ -941,6 +955,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         rebuildMilestone: () => Effect.die("A batch needs no milestone."),
         releaseAssembly: Effect.void,
         preparePart: () => Effect.die("unused"),
+        isBlocked: (partly) => comparing.withdrawn.has(partly),
         comparePreview: () => Effect.succeed(null),
         compareSent: (input) =>
           Effect.gen(function* () {
@@ -1073,6 +1088,13 @@ const startWorld = Effect.fn("startWorld")(function* (
         result: null,
         ...(original && { original }),
       }),
+    localDrawing: SubscriptionRef.changes(local),
+    withdrawDrawing: SubscriptionRef.update(local, (state) => {
+      if (!state.result?.partly) return state;
+      const { partly, ...result } = state.result;
+      comparing.withdrawn.add(partly);
+      return { ...state, result };
+    }),
     built: (complete = false, partly?: CadLocalResult["partly"]) =>
       SubscriptionRef.set(local, {
         rebuilding: null,
@@ -15122,6 +15144,288 @@ tableScenario("document Send: a known preview mismatch still checks both parts",
     );
   }),
 );
+
+// A second click replaces the first batch. The assembly itself must still serve the sent
+// picture, even if the branch mesh arrived before its positions or the robot worker is busy.
+for (const delay of [
+  "mesh",
+  "positions",
+  "failed positions",
+  "worker",
+  "none",
+  "editing",
+  "twice",
+  "queued local",
+  "queued exact",
+  "withdrawn",
+  "withdraw then edit",
+  "edit then blocked",
+  "exact then withdraw",
+  "withdraw then exact",
+] as const) {
+  scenario(
+    `quick second Send keeps the sent robot, waiting on ${delay}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape, placing } = world;
+        const reached = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const pause = Deferred.succeed(reached, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+        );
+        const shape = (length: number) => {
+          const { faces, edges } = syntheticTessellation([
+            { id: "Boss", size: [length, 0.02, 0.02], holes: 0, segments: 8, position: [0, 0, 0] },
+          ]);
+          return {
+            facesGlb: syntheticGlb(faces),
+            edgesJson: new TextEncoder().encode(JSON.stringify(edges)),
+          };
+        };
+        let initial = shape(0.6);
+        const bridge = OnshapeBridge.OnshapeBridge.of({
+          session: Stream.make(owner),
+          call: (call) => {
+            if (isFaces(call))
+              return Effect.succeed({ status: 200, headers: {}, bytes: initial.facesGlb });
+            if (call.path.endsWith("/tessellatededges"))
+              return Effect.succeed({ status: 200, headers: {}, bytes: initial.edgesJson });
+            return onshape.call(call);
+          },
+        });
+        const store = yield* Layer.build(
+          CadModels.layer.pipe(
+            Layer.provide(AssetSigner.layer),
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(SqlitePersistence.layerMemory),
+            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "sent-drawing-" })),
+            Layer.provideMerge(NodeCrypto.layer),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        );
+        const shapes = Context.get(store, CadModels.CadShapes);
+        let saving = Effect.void;
+        const startAssembly = Layer.build(Layer.fresh(CadAssemblies.layer)).pipe(
+          Effect.provideService(OnshapeBridge.OnshapeBridge, bridge),
+          Effect.provideService(CadModels.CadShapes, {
+            ...shapes,
+            saveAssembly: (input) => saving.pipe(Effect.andThen(shapes.saveAssembly(input))),
+          }),
+          Effect.provide(store),
+        );
+        const assemblies = Context.get(yield* startAssembly, CadAssemblies.CadAssemblies);
+        placing.holdDrawing = assemblies.holdDrawing;
+        placing.keepSentDrawing = (input) => assemblies.keepSentDrawing(input).pipe(Effect.orDie);
+        const tab = world.draft().manifest!.source;
+        yield* assemblies.open({
+          threadId,
+          url: `https://cad.onshape.com/documents/${tab.documentId}/w/${tab.workspaceId}/e/${ROBOT}`,
+        });
+        const status = assemblies.status({ threadId });
+        const before = Option.getOrThrow(
+          yield* status.pipe(
+            Stream.filter((s) => s?.isLoading === false),
+            Stream.runHead,
+          ),
+        )!;
+        const save = (length: number) =>
+          shapes
+            .saveShape({
+              threadId,
+              ...shape(length),
+              partColors: new Map(),
+              solidParts: new Map(),
+            })
+            .pipe(Effect.map((id) => id!));
+        const modelId = yield* save(0.36);
+        placing.branchModel = yield* save(0.361);
+        world.changeVariable();
+        yield* world.built(false, {
+          level: "probable",
+          modelId,
+          made: [{ partId: "Boss", name: "Plate", syncedPartId: "Boss" }],
+          doubtful: [],
+          features: [],
+          leftOut: [],
+        });
+        const input = {
+          threadId,
+          tab,
+          draftRevision: world.draft().revision,
+          baseModelId: before.robot!.modelId,
+          partIds: new Map([["Boss", "Boss"]]),
+        };
+        const local = yield* assemblies.drawDraft({ ...input, modelId });
+        assert.isNotNull(local);
+        let expected = local!.modelId;
+        let finishDrawing = Effect.void;
+        const rejected = delay === "withdraw then edit" || delay === "edit then blocked";
+        const corrected = delay === "exact then withdraw" || delay === "withdraw then exact";
+        const editing =
+          rejected ||
+          corrected ||
+          ["editing", "twice", "queued local", "queued exact"].includes(delay);
+        let correct = Effect.void;
+        if (
+          delay === "mesh" ||
+          delay === "withdrawn" ||
+          (editing && delay !== "queued exact" && !corrected)
+        )
+          world.comparing.before = NOT_HERE;
+        else {
+          const shown = yield* previewed(world);
+          if (shown._tag !== "ready" || !shown.microversionId)
+            return assert.fail("missing branch mesh");
+          if (corrected) {
+            correct = assemblies
+              .drawDraft({
+                ...input,
+                exact: true,
+                preview: shown.microversionId,
+                modelId: shown.modelId,
+              })
+              .pipe(
+                Effect.orDie,
+                Effect.map((drawing) => {
+                  expected = drawing!.modelId;
+                  assert.notStrictEqual(expected, local!.modelId);
+                }),
+              );
+          } else {
+            if (delay === "positions") onshape.interfere({ on: isAssemblyRead, before: pause });
+            if (delay === "failed positions")
+              onshape.interfere({ on: isAssemblyRead, answer: { status: 403 } });
+            if (delay === "worker") saving = pause;
+            const exact = yield* Effect.forkScoped(
+              assemblies.drawDraft({
+                ...input,
+                exact: true,
+                preview: shown.microversionId,
+                modelId: shown.modelId,
+              }),
+            );
+            if (delay === "none" || delay === "queued exact")
+              expected = (yield* Fiber.join(exact))!.modelId;
+            else if (delay === "failed positions") assert.isNull(yield* Fiber.join(exact));
+            else {
+              yield* Deferred.await(reached).pipe(Effect.timeout("2 seconds"));
+              finishDrawing = Fiber.join(exact).pipe(Effect.orDie, Effect.asVoid);
+            }
+          }
+        }
+        const check = Effect.gen(function* () {
+          const robot = Option.getOrThrow(yield* Stream.runHead(status))!.robot!;
+          assert.strictEqual(robot.modelId, expected);
+          assert.isTrue(robot.isUnconfirmed);
+          assert.isFalse(robot.isWhole);
+          assert.strictEqual((yield* assemblies.readModel({ threadId })).modelId, expected);
+        });
+        if (editing || delay === "withdrawn") {
+          world.keepLaterEdits();
+          onshape.interfere({ on: isMerge, before: pause });
+        }
+        const sent = yield* world.sendAll;
+        if (delay === "withdrawn") {
+          yield* Deferred.await(reached).pipe(Effect.timeout("3 seconds"));
+          yield* world.built(false);
+          yield* Deferred.succeed(release, undefined);
+          yield* world.refreshed;
+          assert.strictEqual(
+            (yield* assemblies.readModel({ threadId })).modelId,
+            before.robot!.modelId,
+          );
+          return;
+        }
+        if (editing) {
+          yield* Deferred.await(reached).pipe(Effect.timeout("3 seconds"));
+          const original = Option.getOrThrow(yield* Stream.runHead(world.localDrawing))!.result!
+            .partly!;
+          if (delay === "exact then withdraw") yield* correct;
+          if (delay === "withdraw then edit" || corrected) yield* world.withdrawDrawing;
+          if (delay === "withdraw then exact") yield* correct;
+          for (const size of delay === "twice" ? [48, 50] : [48]) {
+            world.changeVariable("width", size + " mm");
+            const newer = yield* save(size / 100);
+            yield* world.built(false, {
+              level: "probable",
+              modelId: newer,
+              made: [{ partId: "Boss", name: "Plate", syncedPartId: "Boss" }],
+              doubtful: [],
+              features: [],
+              leftOut: [],
+            });
+            const next = yield* assemblies.drawDraft({
+              ...input,
+              modelId: newer,
+              draftRevision: world.draft().revision,
+            });
+            assert.isNotNull(next);
+            assert.notStrictEqual(next!.modelId, expected);
+          }
+          if (delay === "edit then blocked") world.comparing.withdrawn.add(original);
+          if (delay === "queued exact" || delay === "queued local")
+            yield* world.queueAfter(sent.batchId);
+          yield* Deferred.succeed(release, undefined);
+          yield* world.refreshed;
+          if (rejected) {
+            const unchanged = Option.getOrThrow(yield* Stream.runHead(status))!;
+            assert.deepEqual(unchanged.robot, before.robot);
+            assert.deepEqual(unchanged.ref, before.ref);
+            return;
+          }
+          yield* check;
+          const restarted = Context.get(yield* startAssembly, CadAssemblies.CadAssemblies);
+          assert.strictEqual((yield* restarted.readModel({ threadId })).modelId, expected);
+          const resumed = restarted.status({ threadId });
+          assert.isTrue(Option.getOrThrow(yield* Stream.runHead(resumed))!.robot?.isUnconfirmed);
+          initial = shape(0.361);
+          const main = yield* Deferred.make<void>();
+          saving = Deferred.await(main);
+          yield* restarted.sync({ threadId });
+          const loading = Option.getOrThrow(yield* Stream.runHead(resumed))!;
+          yield* Deferred.succeed(main, undefined);
+          assert.isTrue(loading.isLoading);
+          assert.notStrictEqual(loading.ref.microversionId, before.ref.microversionId);
+          assert.strictEqual(loading.robot?.modelId, expected);
+          assert.isFalse(loading.robot?.isWhole);
+          assert.isTrue(loading.robot?.isUnconfirmed);
+          const final = Option.getOrThrow(
+            yield* resumed.pipe(
+              Stream.filter((s) => s?.isLoading === false),
+              Stream.runHead,
+            ),
+          )!.robot!;
+          assert.isTrue(final.isWhole);
+          assert.isUndefined(final.isUnconfirmed);
+          assert.notStrictEqual(final.modelId, before.robot!.modelId);
+          return;
+        }
+        const first = yield* world.landed.pipe(Effect.timeout("3 seconds"));
+        assert.strictEqual(first.state._tag, "merged");
+        assert.strictEqual(
+          first.checkedModelId,
+          delay === "mesh" ? undefined : placing.branchModel,
+        );
+        const atReceipt = Option.getOrThrow(yield* Stream.runHead(status))!.robot;
+        yield* world.refreshed;
+        world.changeVariable("width", "42 mm");
+        const next = yield* world.sendAll;
+        assert.notStrictEqual(next.batchId, first.batchId);
+        assert.strictEqual(atReceipt?.modelId, expected);
+        yield* check;
+        yield* Deferred.succeed(release, undefined);
+        yield* finishDrawing;
+        yield* world.rested;
+        yield* check;
+      }),
+    plate,
+    (onshape) => {
+      withSizes(onshape);
+      onshape.addAssembly({ name: "Robot", copies: [] });
+      onshape.editRobot(onshape.mainId, ROBOT, () => [copyOf("Base", "Boss", 0)]);
+    },
+  );
+}
 
 // A quick Send can publish its receipt while only a local picture exists. A
 // withdrawn result or a later edit must never stand in for the merged drawing.

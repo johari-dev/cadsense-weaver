@@ -258,7 +258,18 @@ const makeWorld = Effect.gen(function* () {
   const shapes = yield* CadModels.CadShapes;
   const fs = yield* FileSystem.FileSystem;
   const { stateDir } = yield* ServerConfig.ServerConfig;
+  let saving: Effect.Effect<void> = Effect.void;
   const context = yield* Effect.context<Layer.Services<typeof CadAssemblies.layer>>().pipe(
+    Effect.provideService(
+      FileSystem.FileSystem,
+      FileSystem.FileSystem.of({
+        ...fs,
+        rename: (from, to) =>
+          (to.includes("cad-assemblies/threads/") ? saving : Effect.void).pipe(
+            Effect.andThen(fs.rename(from, to)),
+          ),
+      }),
+    ),
     Effect.provideService(OnshapeBridge.OnshapeBridge, bridge),
     Effect.provideService(
       CadModels.CadShapes,
@@ -279,6 +290,12 @@ const makeWorld = Effect.gen(function* () {
     fs,
     fileOf,
     digest: yield* Digest.Digest,
+    holdSave: Effect.gen(function* () {
+      const reached = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      saving = Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)));
+      return { reached: Deferred.await(reached), release: Deferred.succeed(released, undefined) };
+    }),
     holdCleanup: Effect.gen(function* () {
       const released = yield* Deferred.make<void>();
       cleanupGate = Deferred.await(released);
@@ -2603,6 +2620,47 @@ robotTest("restart adoption keeps a later Main and a different account out of th
     const count = onshape.calls.length;
     yield* assemblies.sync({ threadId, resume });
     assert.lengthOf(onshape.calls, count);
+  }),
+);
+
+robotTest("a busy sync and the first placement must not stall a Send receipt", (world) =>
+  Effect.gen(function* () {
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const before = yield* settled(assemblies);
+    const tab = { ...before.ref, elementId: OnshapeElementId.make(PLATE) };
+    const localModelId = (yield* extraOf(world, [], 0.55)).shapes[0]!;
+    const draft = yield* assemblies.drawDraft({
+      threadId,
+      tab,
+      baseModelId: before.robot!.modelId,
+      draftRevision: 4,
+      modelId: localModelId,
+      partIds: new Map([["PART", "NEW"]]),
+    });
+    assert.isNotNull(draft);
+    const extra = yield* extraOf(world, ["Added"]);
+    const gate = yield* world.holdSave;
+    const sync = yield* Effect.forkChild(assemblies.sync({ threadId }));
+    yield* gate.reached;
+    const placing = yield* Effect.forkChild(
+      assemblies.drawWith({ threadId, on: onTab(ROBOT), extra }),
+      { startImmediately: true },
+    );
+    yield* assemblies
+      .keepSentDrawing({
+        threadId,
+        tab,
+        localModelId,
+        draftRevision: 4,
+        preview: OnshapeMicroversionId.make(id("6")),
+      })
+      .pipe(Effect.timeout("1 second"), TestClock.withLive, Effect.ensuring(gate.release));
+    yield* Fiber.join(sync);
+    yield* Fiber.join(placing);
+    const after = yield* settled(assemblies);
+    assert.lengthOf(after.robot!.placed, 1);
+    assert.notStrictEqual(after.robot!.modelId, draft!.modelId);
   }),
 );
 
