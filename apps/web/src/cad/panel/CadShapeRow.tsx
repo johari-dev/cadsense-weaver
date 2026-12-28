@@ -90,6 +90,7 @@ export function CadShapeRow(props: {
   readonly isSent: boolean;
   readonly shapes: ReadonlyArray<CadModelSource>;
   readonly shown: CadShape;
+  readonly pickedVersion: boolean;
   readonly seen: Seen;
   readonly onShow: (shape: CadShape) => void;
   readonly retryPreview: (() => void) | null;
@@ -272,7 +273,10 @@ export function CadShapeRow(props: {
     (isOpen && !folded) ||
     (warningKey && warningKey === props.closedWarning)
       ? null
-      : waitingForExact && !props.seen?.isCurrent && !showsLocalDraft(props.seen, copy)
+      : waitingForExact &&
+          !props.seen?.isCurrent &&
+          !props.pickedVersion &&
+          !showsLocalDraft(props.seen, copy)
         ? { title: <CadPreviewNote />, isProblem: false, text: null }
         : news;
   // Only an open form or comparison takes space below the model.

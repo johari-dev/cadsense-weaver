@@ -254,6 +254,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
       matches: props.matches,
       comparing: props.comparing,
       isHeld: props.isHeld ?? false,
+      keepView: props.keepView ?? false,
     }),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- before the effect below, so that they are known when the store tells what is on screen
@@ -278,7 +279,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
         className="absolute inset-0 overflow-hidden [translate:var(--cad-slide,0px)] motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out"
       />
       {props.children(
-        state.phase,
+        state.phase === "loading" && state.resident ? "switching" : state.phase,
         state.phase === "live" ? state.viewer : null,
         isShown ? props.facts : (reported?.onScreen ?? null),
         state.phase === "failed"
