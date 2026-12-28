@@ -369,6 +369,46 @@ describe("independent solids after an edit", () => {
     ]),
   ];
 
+  // A Variable Studio can add rows ahead of a part. Its model file includes transient ids.
+  it("keeps the same geometry ids when unused variables are inserted", () => {
+    const studio = runtime.partStudio();
+    const first = rebuild(studio, [thick, outline, plate]);
+    const next = rebuild(studio, [
+      variable("extra", "2 mm"),
+      thick,
+      outline,
+      variable("other", "3 mm"),
+      plate,
+    ]);
+    expect(first.complete && next.complete).toBe(true);
+    expect(shapeOf(next)).toEqual(shapeOf(first));
+  });
+
+  // Changing an earlier sketch's topology used to renumber all later entities. A stable range
+  // must leave independent solids reusable while still rebuilding the changed sketch and pins.
+  it("keeps the plate and its picks when the first sketch gains a second pin", () => {
+    const studio = runtime.partStudio();
+    const features = studioParts("5 mm");
+    const first = rebuild(studio, features);
+    const pins = sketchOn("Pin_1", TOP, [circle("pin", [-30, 0], 5), circle("other", [-50, 0], 3)]);
+    const next = rebuild(studio, replaced(pins, features));
+    expect(next.complete).toBe(true);
+    expect(next.volumes).toHaveLength(4);
+    const solids = (result: Rebuild, maker: string) =>
+      [...result.geometry!.entities.values()].filter(
+        (entity) =>
+          entity.type === "BODY" && entity.bodyType === "SOLID" && entity.createdBy[0] === maker,
+      );
+    expect(solids(next, "Pin_2")).toHaveLength(2);
+    const [plate] = solids(first, "Plate_2");
+    expect(plate).toBeDefined();
+    expect(solids(next, "Plate_2")[0] === plate).toBe(true);
+    const pick = first.pick(plate!.id);
+    expect(pick).toHaveProperty("query");
+    expect(next.pick(plate!.id)).toEqual(pick);
+    if ("query" in pick) expect(next.find(features.length, pick.query)).toEqual([plate!.id]);
+  });
+
   it("keeps only operations with the same resolved inputs, including after meshing", () => {
     const studio = runtime.partStudio();
     const build = (...args: Parameters<typeof studioParts>) => {
@@ -397,6 +437,53 @@ describe("independent solids after an edit", () => {
     const bored = build("11 mm", 3, "90 mm");
     expect(bored[1] === block).toBe(false);
     expect(bored[2] === moved[2]).toBe(false);
+  });
+
+  // A move of two bodies can lose one edit, keep the old direction or forget the
+  // moved faces. An untouched body should keep its identity through the move and copy.
+  it("keeps each unchanged transformed body with its history and the copies made from it", () => {
+    const studio = runtime.partStudio();
+    const build = (height: string, backwards: boolean) => {
+      const features = studioParts(height);
+      features.splice(
+        -1,
+        0,
+        feature("Move", "transform", [
+          written(
+            "entities",
+            'qUnion([qCreatedBy(makeId("Pin_2"), EntityType.BODY), qCreatedBy(makeId("Plate_2"), EntityType.BODY)])',
+          ),
+          choice("transformType", "TransformType", "TRANSLATION_DISTANCE"),
+          written("transformDirection", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+          amount("distance", "15 mm"),
+          flag("oppositeDirection", backwards),
+          flag("makeCopy", false),
+        ]),
+      );
+      const result = rebuild(studio, features);
+      expect(result.complete).toBe(true);
+      const fresh = runtime.partStudio().rebuild({ features });
+      const state = result.geometry!;
+      expect([...state.origins]).toEqual([...fresh.geometry!.origins]);
+      expect([...state.lineage]).toEqual([...fresh.geometry!.lineage]);
+      expect([...state.continued]).toEqual([...fresh.geometry!.continued]);
+      expect(tessellate(oc!, state)).toEqual(tessellate(oc!, fresh.geometry!));
+      const model = (untag(result.context) as FsBuiltin<ModelContext>).native;
+      const moved = (untag(fresh.context) as FsBuiltin<ModelContext>).native;
+      const entities = [...state.entities.values()];
+      expect(entities.map(({ id }) => model.wasMoved(id))).toEqual(
+        entities.map(({ id }) => moved.wasMoved(id)),
+      );
+      return entities.filter((entity) => entity.type === "BODY" && entity.bodyType === "SOLID");
+    };
+    const before = build("5 mm", false);
+    const taller = build("8 mm", false);
+    expect(taller).toHaveLength(3);
+    expect(taller[0] === before[0]).toBe(false);
+    expect(taller[1] === before[1]).toBe(true);
+    expect(taller[2] === before[2]).toBe(true);
+    const reversed = build("9 mm", true);
+    expect(reversed.every((body, index) => body !== taller[index])).toBe(true);
   });
 });
 
