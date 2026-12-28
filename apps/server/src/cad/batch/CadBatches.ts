@@ -5689,7 +5689,8 @@ const make = Effect.gen(function* () {
     return yield* Effect.gen(function* () {
       yield* job.set(job.saved);
       const start = yield* Clock.currentTimeMillis;
-      yield* settle(job, applyBatch(job, 0));
+      if (!job.obsolete || !(yield* Deferred.isDone(job.obsolete)))
+        yield* settle(job, applyBatch(job, 0));
       const end = yield* Clock.currentTimeMillis;
       drawingNow.delete(documentId);
       // A superseded preview was never claimed by Send. Retire it under the
@@ -5841,12 +5842,20 @@ const make = Effect.gen(function* () {
     return yield* Deferred.isDone(job.obsolete);
   });
 
+  const stopDrawing = Effect.fnUntraced(function* (drawing: Drawing) {
+    const { job } = drawing;
+    const { documentId } = job.saved.batch.plan.source;
+    // A click may have claimed the drawing while we read the draft.
+    if (drawing.release || drawingNow.get(documentId) !== drawing || !job.obsolete) return;
+    drawingNow.delete(documentId);
+    yield* Deferred.succeed(job.obsolete, undefined);
+  });
+
   const supersede = Effect.fn("CadBatches.supersede")(function* (
     drawing: Drawing,
     notifiedRevision?: number,
   ) {
     const { job } = drawing;
-    const { documentId } = job.saved.batch.plan.source;
     const current = yield* mirror.readDraft({ threadId: job.threadId });
     if (current.revision === job.saved.batch.plan.draftRevision) return;
     if (notifiedRevision !== undefined && current.revision !== notifiedRevision) return;
@@ -5861,10 +5870,7 @@ const make = Effect.gen(function* () {
       const sent = yield* SubscriptionRef.get(yield* open(job.threadId));
       if (samePreviewInputs(job.saved, withEarlierTabs(part, sent))) return;
     }
-    // A click may have claimed the drawing while we read the draft.
-    if (drawing.release || drawingNow.get(documentId) !== drawing || !job.obsolete) return;
-    drawingNow.delete(documentId);
-    yield* Deferred.succeed(job.obsolete, undefined);
+    yield* stopDrawing(drawing);
   });
 
   // On reopening, read the kept picture before the local worker's typing delay.
@@ -5920,7 +5926,7 @@ const make = Effect.gen(function* () {
               const revision = rebuilding ?? result?.draftRevision;
               if (revision === undefined) return;
               // Stop before the next write. Only reads can wait for Undo.
-              for (const [id, drawing] of drawingNow) {
+              for (const drawing of drawingNow.values()) {
                 const { job, release } = drawing;
                 if (
                   !job.obsolete ||
@@ -5936,8 +5942,7 @@ const make = Effect.gen(function* () {
                   yield* Effect.forkIn(check, scope);
                   continue;
                 }
-                drawingNow.delete(id);
-                yield* Deferred.succeed(job.obsolete, undefined);
+                yield* stopDrawing(drawing);
               }
             }),
           ),
@@ -6891,6 +6896,26 @@ const make = Effect.gen(function* () {
     if (job.saved.retiredBranches.length > shown) return yield* requestError("batch-changed");
   });
 
+  // A multi-tab Send can run beside a preview. A failed preview can also finish
+  // before Send and leave its own workspace. Never wait behind an active write.
+  const retireRefusedPreview = Effect.fnUntraced(function* (job: Job) {
+    const { documentId } = job.saved.batch.plan.source;
+    const matches = (other: Job) =>
+      other.threadId === job.threadId && refusedCheck(job.saved, other.saved);
+    const drawing = drawingNow.get(documentId);
+    if (drawing && matches(drawing.job)) return yield* stopDrawing(drawing);
+    if (!lastUse.has(documentId)) return;
+    yield* previews
+      .tryWithLock(
+        documentId,
+        Effect.gen(function* () {
+          const old = yield* readPreview(documentId);
+          if (old && matches(old)) yield* retirePreview(old);
+        }),
+      )
+      .pipe(logOnly("Could not retire a refused preview"));
+  });
+
   /** Only while holding `actions`. */
   const discardNow = Effect.fn("CadBatches.discardNow")(function* (input: CadDiscardInput) {
     const job = yield* verifiedJobOf(input);
@@ -6937,6 +6962,7 @@ const make = Effect.gen(function* () {
           mayBeInMain: mayBeInMain || isLost,
         }),
       );
+      if (job.saved.refusal) yield* retireRefusedPreview(job);
       if (!isLost) return yield* dropModel(job);
       // A lost merge may have landed until its branch was gone. Now it cannot any more. Without an answer
       // the user is told that main may hold it.

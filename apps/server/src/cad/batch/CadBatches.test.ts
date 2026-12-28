@@ -1045,6 +1045,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
     watch: () => batches().watchDraft({ threadId }),
+    preview: () => batches().previewFor(threadId, draft.revision).pipe(Stream.runLast),
     previewSignedOut: () => {
       sessions = Stream.make({ _tag: "signed-out" });
       return batches()
@@ -5830,6 +5831,43 @@ scenario("Preview: Back to draft keeps the failed check without another branch",
     assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 3);
   }),
 );
+
+scenario("Preview: Back to draft also retires an earlier failed preview", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "999 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "failed");
+    assert.strictEqual((yield* applyAndSettle(world)).state._tag, "failed");
+    yield* world.discard;
+    assert.lengthOf(world.onshape.branches(), 0);
+  }),
+);
+
+for (const step of ["save", "write"] as const) {
+  scenario(`Preview: Back to draft while a multi-tab preview waits to ${step}`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "999 mm"));
+      world.editOther(SIDE, setValue("Boss", "depth", "7 mm"));
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const hold = Deferred.succeed(waiting, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      );
+      if (step === "save") world.holdSave(true, hold);
+      else world.onshape.interfere({ on: isUpdate, before: hold });
+      const preview = yield* Effect.forkScoped(world.preview());
+      yield* Effect.gen(function* () {
+        yield* Deferred.await(waiting);
+        assert.strictEqual((yield* applyAndSettle(world)).state._tag, "failed");
+        yield* world.discard;
+      }).pipe(Effect.timeout("4 seconds"), Effect.ensuring(Deferred.succeed(release, undefined)));
+      yield* Fiber.join(preview).pipe(Effect.timeout("4 seconds"));
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), step === "save" ? 1 : 2);
+      assert.lengthOf(world.onshape.branches(), 0);
+      assert.isFalse(world.onshape.calls.some(isMerge));
+    }),
+  );
+}
 
 scenario("Preview: Back to draft tells an open panel which feature failed", (world) =>
   Effect.gen(function* () {
