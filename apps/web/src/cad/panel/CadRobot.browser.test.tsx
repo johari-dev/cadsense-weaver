@@ -7285,10 +7285,10 @@ it.each([
         shapeStoredAt: null,
         syncing: false,
         rebuild: { rebuilding: null, result: waiting },
-        batch: finished,
+        batch: { ...finished, branchWorkspaceId: null },
       }),
     );
-    expect(unavailable.query()).not.toBeNull();
+    await expect.element(unavailable).toBeVisible();
     expect(app.asked.models.slice(since)).toEqual([]);
     await expect.element(button(/Sync$/)).toBeEnabled();
     await button(/Sync$/).click();
