@@ -969,7 +969,9 @@ const make = Effect.gen(function* () {
       picked,
       namesAtCurrent,
       linked,
+      sizeFeatures,
     }: {
+      readonly sizeFeatures?: Sent["sizeFeatures"];
       readonly linked?: {
         readonly variables: Picked["variables"];
         readonly features?: Picked["features"];
@@ -1010,7 +1012,9 @@ const make = Effect.gen(function* () {
     const source = { ...studio, microversionId };
     const [{ features, ...list }, usedBy] = yield* Effect.all(
       [
-        early?.features ? Effect.succeed(early.features) : reads.features(microversionId),
+        early?.features
+          ? Effect.succeed(early.features)
+          : (sizeFeatures ?? reads.features(microversionId)),
         findTableUsers(
           source,
           accountId,
@@ -1043,6 +1047,20 @@ const make = Effect.gen(function* () {
     } as const;
     return { features, variableTables, variableStudios, tablesRead, manifest };
   });
+
+  // The size check reads only the original selection. A switch can leave a
+  // different tab selected, even with the same table and document version.
+  const sizeReadback = (
+    before: LocalCopies.StoredTab,
+    sent: Sent,
+    current: OnshapeMicroversionId,
+  ) =>
+    sent.readBackSizesAt === current &&
+    before.manifest?.accountId === sent.accountId &&
+    before.manifest.apiVersion === OnshapeApiVersion.literal &&
+    before.manifest.apiVersion === sent.apiVersion &&
+    sameJson(before.manifest.source, sent.plan.source) &&
+    (before.placementSince ?? historySinceOf(before)) === sent.historySince;
 
   // Reuse the checked tab only for the exact copy the click came from.
   // In particular, another tab can have become selected while Send was running.
@@ -1400,6 +1418,13 @@ const make = Effect.gen(function* () {
       input.sent && input.opened && isOf(input.opened, studio)
         ? fromMerge(input.opened, input.sent, current)
         : null;
+    const sizes =
+      input.sent &&
+      input.opened &&
+      isOf(input.opened, studio) &&
+      sizeReadback(input.opened, input.sent, current)
+        ? input.sent
+        : null;
     const tab =
       !input.sent && !input.only && input.opened && input.shapeKnownAt && isOf(input.opened, studio)
         ? yield* checkTab(input.opened, current)
@@ -1424,6 +1449,7 @@ const make = Effect.gen(function* () {
       unchanged ??
       (yield* readMain(studio, input.accountId, current, {
         namesAtCurrent: tab?.names,
+        sizeFeatures: sizes?.sizeFeatures,
         // A draft with values must not look as if its table was gone.
         neededTables:
           (discardRevision === undefined || input.sent !== undefined) &&
@@ -1690,7 +1716,8 @@ const make = Effect.gen(function* () {
           ? { before: source }
           : null);
     const isShapeLater =
-      (input.only !== undefined || !!reuse || !!checked || !!unchanged) && features.length > 0;
+      (input.only !== undefined || !!reuse || !!checked || !!sizes || !!unchanged) &&
+      features.length > 0;
     // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
     const { shape, partsWithoutShape } =
       keepsShape || features.length === 0 || isShapeLater
@@ -2056,6 +2083,7 @@ const make = Effect.gen(function* () {
         if (checked) return Effect.succeed(checked);
         return readMain(studio, sent.accountId, current, {
           expected,
+          sizeFeatures: sizeReadback(before, sent, current) ? sent.sizeFeatures : undefined,
           neededTables: before.variableStudios.map((table) => table.elementId),
           asksForUsers: false,
         });

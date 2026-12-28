@@ -2093,6 +2093,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       others: CadDraft[] = [],
       merged?: import("./afterSend.ts").Sent["merged"],
       readBackSizesAt?: import("./afterSend.ts").CheckedMerge["microversionId"],
+      sizeFeatures?: import("./afterSend.ts").Sent["sizeFeatures"],
     ) => {
       const { source, accountId, apiVersion } = click.manifest!;
       return world.mirror.sync({
@@ -2102,6 +2103,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         sent: {
           ...(merged && { merged }),
           ...(readBackSizesAt && { readBackSizesAt }),
+          ...(sizeFeatures && { sizeFeatures }),
           plan: {
             source,
             draftRevision: click.revision,
@@ -2128,6 +2130,62 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         },
       });
     };
+
+    it.effect("rebases Undo on the pinned size list before the drawing arrives", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape } = world;
+        onshape.table = SIZES;
+        yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+        const click = yield* world.draft;
+        onshape.editTable([row("width", "60 mm"), ...SIZES.slice(1)]);
+        const merged = onshape.microversion;
+        const drawing = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        onshape.calls.length = 0;
+        onshape.before = (path) =>
+          path.endsWith("/gltf")
+            ? Deferred.succeed(drawing, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+            : Effect.void;
+        const { serializationVersion, featureStatuses } = click.manifest!;
+        const list = Effect.succeed({
+          features: click.baseFeatures,
+          featureStatuses,
+          serializationVersion,
+          libraryVersion: 3201,
+          apiVersion: "v17" as const,
+          isRolledToEnd: true as const,
+        });
+        yield* world.setValues(click.revision, change("width", "40 mm"));
+        const old = yield* world.draft;
+        expect(old.variableChanges).toEqual([]);
+        const sync = yield* Effect.forkChild(
+          refresh(world, click, {}, [], undefined, merged, list),
+        );
+        yield* Deferred.await(drawing).pipe(Effect.timeout("3 seconds"));
+        const next = yield* world.draft;
+        expect(next.manifest?.source.microversionId).toBe(merged);
+        expect(next.manifest?.libraryVersion).toBe(3201);
+        expect(next.variableStudios[0]?.variables[0]?.expression).toBe("60 mm");
+        expect(next.variableChanges).toEqual([change("width", "40 mm")]);
+        expect(onshape.calls.filter(({ path }) => path.endsWith("/features"))).toHaveLength(0);
+        expect(world.mirror.sizesBeforeSend(threadId, next.revision)?.before).toBeNull();
+        expect(yield* Effect.flip(world.setValues(old.revision, change("width", "75 mm")))).toEqual(
+          requestError("draft-changed"),
+        );
+        yield* world.setValues(next.revision, change("width", "48 mm"));
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(sync);
+        const shape = yield* world.mirror.resumeShape({
+          threadId,
+          source: next.manifest!.source,
+          accountId: ACCOUNT,
+        });
+        if (shape) yield* Fiber.join(shape);
+        expect((yield* world.draft).variableChanges).toEqual([change("width", "48 mm")]);
+        expect(onshape.calls.filter(({ path }) => path.endsWith("/gltf"))).toHaveLength(1);
+      }),
+    );
 
     // Going back to the old value leaves no rows until the new base arrives.
     // Losing the old picture flashes the sent size. A readback for another

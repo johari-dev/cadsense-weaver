@@ -4549,9 +4549,11 @@ const make = Effect.gen(function* () {
       });
     });
 
+  type Receipt = Pick<Sent, "merged" | "sizeFeatures">;
   const sentDraft = (
     saved: SavedBatch,
     merged?: CheckedMerge,
+    sizeFeatures?: Sent["sizeFeatures"],
     onRebased?: Sent["onRebased"],
   ): Sent | undefined =>
     saved.historySince === undefined
@@ -4567,6 +4569,7 @@ const make = Effect.gen(function* () {
             saved.mergedAs &&
             needsFinishing(saved) && {
               readBackSizesAt: saved.mergedAs,
+              ...(sizeFeatures && { sizeFeatures }),
             }),
           ...(saved.siblings && {
             siblings: saved.siblings.map(({ plan, workingFeatures, featureIds, historySince }) => ({
@@ -4590,7 +4593,7 @@ const make = Effect.gen(function* () {
    * draft; otherwise both stay for the user to decide.
    */
   const afterMerge = Effect.fn("CadBatches.afterMerge")(
-    function* (input: CadBatchInput & { readonly receipt?: CheckedMerge }) {
+    function* (input: CadBatchInput & Receipt) {
       const job = yield* jobOf(input);
       const { plan, state } = job.saved.batch;
       if (!isMerged(state)) return;
@@ -4610,7 +4613,7 @@ const make = Effect.gen(function* () {
               .pipe(logOnly("Could not check whether a later Send repaired a feature"));
         }
       }
-      let merged = input.receipt;
+      let merged = input.merged;
       const drawing = panelDrawings.get(input.batchId);
       const pendingModel =
         merged && !merged.modelId && drawing && drawing.microversionId === checked?.microversionId
@@ -4665,7 +4668,7 @@ const make = Effect.gen(function* () {
         };
       }
       let revisionAt: ((before: number) => number) | undefined;
-      const sent = sentDraft(job.saved, merged, (map) => {
+      const sent = sentDraft(job.saved, merged, input.sizeFeatures, (map) => {
         revisionAt = map;
       });
       const sync = together
@@ -4785,6 +4788,15 @@ const make = Effect.gen(function* () {
     const ref = yield* open(threadId);
     const saved = yield* SubscriptionRef.get(ref);
     if (!saved?.finishingAt || saved.batch.batchId !== batchId || branchesOf(saved).length) return;
+    if (saved.sizeBranch) {
+      const reading = yield* mirror.resumeShape({
+        threadId,
+        source: { ...saved.batch.plan.source, microversionId: saved.finishingAt },
+        accountId: saved.accountId,
+        onlyPending: true,
+      });
+      if (reading) yield* Fiber.await(reading);
+    }
     yield* waitForBase(threadId);
     const status = Option.getOrNull(
       yield* together.robotStatus({ threadId }).pipe(
@@ -4817,8 +4829,8 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const updateAfterMerge = (input: CadBatchInput, merged?: CheckedMerge) =>
-    afterMerge(merged ? { ...input, receipt: merged } : input).pipe(
+  const updateAfterMerge = (input: CadBatchInput, receipt: true | Receipt) =>
+    afterMerge(receipt === true ? input : { ...input, ...receipt }).pipe(
       Effect.andThen(together.settled({ threadId: input.threadId })),
       Effect.tap(() =>
         inBackground(finishDrawing(input).pipe(logOnly("Could not mark a CAD refresh complete"))),
@@ -4928,8 +4940,8 @@ const make = Effect.gen(function* () {
       }),
       finishingAt: version,
     });
-    yield* sizes.start(check, reportSizeTabs);
-    return true;
+    const sizeFeatures = yield* sizes.start(check, reportSizeTabs);
+    return sizeFeatures ? { sizeFeatures } : true;
   });
 
   const sendMerge = Effect.fn("CadBatches.sendMerge")(function* (
@@ -4951,8 +4963,10 @@ const make = Effect.gen(function* () {
     yield* job.noteInMain;
     const unverified = { _tag: "merged-unverified", ...result, ...inDoubt(job.saved) } as const;
     yield* job.set({ ...withState(job.saved, unverified), mergedAs: microversionId });
-    if (job.saved.sizeBranch && !result.unchecked && (yield* confirmSizes(job, microversionId)))
-      return true;
+    if (job.saved.sizeBranch && !result.unchecked) {
+      const receipt = yield* confirmSizes(job, microversionId);
+      if (receipt) return receipt;
+    }
     const copy = result.unchecked
       ? null
       : checkedMerge(job, microversionId, DateTime.formatIso(yield* DateTime.now));
@@ -4965,7 +4979,7 @@ const make = Effect.gen(function* () {
         ...withState(job.saved, { _tag: "merged", ...result }),
         finishingAt: microversionId,
       });
-      return copy;
+      return { merged: copy };
     }
     const main = yield* askAgain(
       job.onshape.features(job.mainId).pipe(BatchOnshape.refusedMeansBlocked),
@@ -4988,10 +5002,8 @@ const make = Effect.gen(function* () {
     const { batch, checked, mergeSentAt } = job.saved;
     const { state } = batch;
     if (state._tag === "merged-unverified") {
-      if (
-        job.saved.sizeBranch &&
-        !state.unchecked &&
-        (yield* confirmSizes(job, state.microversionId).pipe(
+      if (job.saved.sizeBranch && !state.unchecked) {
+        const receipt = yield* confirmSizes(job, state.microversionId).pipe(
           Effect.catchIf(isStopped, () =>
             job.onshape
               .microversion(job.mainId)
@@ -5003,9 +5015,9 @@ const make = Effect.gen(function* () {
                 ),
               ),
           ),
-        ))
-      )
-        return { mayRefresh: true, isUnknown: false };
+        );
+        if (receipt) return { mayRefresh: receipt, isUnknown: false };
+      }
       const main = yield* job.onshape.features(job.mainId);
       if (holdsCreatedFeature(job.saved, main.features)) yield* job.noteInMain;
       return { mayRefresh: yield* finishMerge(job, main, state), isUnknown: false };
@@ -5233,7 +5245,11 @@ const make = Effect.gen(function* () {
           mayRefresh
             ? beginFinishing(input.threadId, "updating").pipe(
                 Effect.flatMap(({ end }) =>
-                  inBackground(updateAfterMerge(input).pipe(Effect.ensuring(end))),
+                  inBackground(
+                    updateAfterMerge(input, mayRefresh).pipe(
+                      Effect.ensuring(end),
+                    ),
+                  ),
                 ),
                 Effect.uninterruptible,
               )
@@ -7292,7 +7308,7 @@ const make = Effect.gen(function* () {
     const verified = yield* Deferred.make<void>();
     verifying.set(input.threadId, verified);
     takingNext.add(input.batchId);
-    let mayRefresh: boolean | CheckedMerge = false;
+    let mayRefresh: boolean | Receipt = false;
     const verify = settle(
       job,
       sendOnlyMerge(job, branchId, mayBeOvertaken).pipe(
@@ -7336,10 +7352,14 @@ const make = Effect.gen(function* () {
       verify.pipe(
         Effect.andThen(
           Effect.suspend(() =>
-            typeof mayRefresh !== "boolean"
+            typeof mayRefresh !== "boolean" && mayRefresh.merged
               ? updateAfterMerge(input, mayRefresh)
               : mayRefresh
-                ? whileFinishing(input.threadId, "updating", updateAfterMerge(input))
+                ? whileFinishing(
+                    input.threadId,
+                    "updating",
+                    updateAfterMerge(input, mayRefresh),
+                  )
                 : Effect.void,
           ),
         ),

@@ -272,6 +272,13 @@ export const make = (input: {
         ({ status }) =>
           new OnshapeRejected({ status, message: "Weaver cannot read an earlier version." }),
       ),
+      Effect.tap(({ headers }) => {
+        const expected = OnshapeApiVersion.literal;
+        const actual = headers["x-api-version"] ?? expected;
+        return actual === expected
+          ? Effect.void
+          : Effect.fail(new OnshapeVersionMismatchError({ expected, actual }));
+      }),
       Effect.flatMap(({ body }) => Schema.decodeUnknownEffect(schema)(body)),
       Effect.catchTags({
         SchemaError: () =>
