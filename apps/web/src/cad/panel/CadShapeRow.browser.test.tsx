@@ -3968,7 +3968,8 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await expect.poll(app.model, SLOW).toBe("local");
   const sending = batchOf(
     { _tag: "applying", appliedOperations: 0 },
-    { agreed: {}, branchWorkspaceId: null },
+    // A fixed date eventually puts thousands of hours on the timer and wraps the step label.
+    { agreed: {}, branchWorkspaceId: null, createdAt: new Date().toISOString() },
   );
   await act(() => app.cad.set({ batch: sending }));
   const stop = button("Stop");
@@ -3991,6 +3992,15 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4, "bolts")) }));
   await expect.element(next).toBeEnabled();
   await expect.element(close).toBeEnabled();
+  let previousY: number | undefined;
+  await expect
+    .poll(() => {
+      const { y } = bounds(close);
+      const stable = y === previousY;
+      previousY = y;
+      return stable;
+    })
+    .toBe(true);
   const dismiss = bounds(close);
   expect(bounds(stop)).toEqual(initial);
   const queued = bounds(next);
@@ -4019,7 +4029,7 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   expect(bounds(next)).toEqual(queued);
   const sent = batchOf(
     { _tag: "merged", ...merge },
-    { agreed: {}, finishing: "updating", canQueue: true },
+    { agreed: {}, finishing: "updating", canQueue: true, createdAt: sending.createdAt },
   );
   await act(() => app.cad.set({ batch: sent }));
   await expect.element(receipt).toBeEnabled();
