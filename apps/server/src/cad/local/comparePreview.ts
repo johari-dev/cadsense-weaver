@@ -11,7 +11,20 @@ const unavailable = { result: "not-compared" } as const;
 function outside(one: Part, other: Part) {
   const { surface, chords } = other.drawn();
   const pieces = surface.pieces.slice();
-  for (const { from, to, maxHeight } of chords) pieces.push(...from, ...to, ...to, maxHeight);
+  for (const { from, to, maxHeight, faces, normals } of chords) {
+    // The intersection of two nonparallel planes is straight. A long
+    // straight edge has no arc error, however far apart its endpoints are.
+    const a = normals[0]?.[0],
+      b = normals[1]?.[0];
+    if (
+      a &&
+      b &&
+      faces.every((index) => other.faces[index]!.height === 0) &&
+      Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) < 0.9999
+    )
+      continue;
+    pieces.push(...from, ...to, ...to, maxHeight);
+  }
   const tree = treeOf(pieces);
   const { places } = one.drawn().surface;
   for (let i = 0; i < places.length; i += 4) {

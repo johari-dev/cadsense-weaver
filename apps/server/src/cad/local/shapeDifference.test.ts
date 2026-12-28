@@ -1023,3 +1023,44 @@ it("does not learn a mismatch from coarser chords but detects a moved cylinder",
   assert.notStrictEqual(compare(0), "differs");
   assert.strictEqual(compare(0.002), "differs");
 });
+
+// A straight edge on a long narrow bar can be longer than the whole width
+// many times over. It must not absorb a small shift or growth as arc error.
+it("keeps length and position differences on a bar with long straight edges", () => {
+  const file = (length: number, offset: number) => {
+    const faces: Quad[][] = [],
+      edges: Quad[] = [];
+    const size = [length, 0.025, 0.025];
+    for (const axis of [0, 1, 2]) {
+      const next = (axis + 1) % 3;
+      for (const side of [0, 1]) {
+        const quad = [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+        ].map(([a, b]) => [
+          ...size.map(
+            (s, i) => s * (i === axis ? side : i === next ? a! : b!) + (i === 1 ? offset : 0),
+          ),
+          ...size.map((_, i) => (i === axis ? 2 * side - 1 : 0)),
+        ]);
+        faces.push([quad]);
+        edges.push(
+          [quad[0]!.slice(0, 3), quad[1]!.slice(0, 3)],
+          [quad[2]!.slice(0, 3), quad[3]!.slice(0, 3)],
+        );
+      }
+    }
+    const from = readShapeFile(fileOf(faces, { edges, isSolid: true }));
+    const changed = readShapeFile(solidOf({ height: 0.01, outer: oval(0.01, 0.01) }, 96));
+    return joinParts([
+      { from, part: from.header.parts[0]! },
+      { from: changed, part: { ...changed.header.parts[0]!, partId: "changed" } },
+    ])!;
+  };
+  const made = [{ partId: "changed", syncedPartId: "changed", name: "changed" }];
+  const before = file(0.5, 0);
+  assert.strictEqual(comparePreview(before, file(0.5, 0.005), made).result, "differs");
+  assert.strictEqual(comparePreview(before, file(0.505, 0), made).result, "differs");
+});
