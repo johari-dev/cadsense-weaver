@@ -16,6 +16,8 @@ export interface CadCamera {
   readonly elevation: number;
   /** From the target to the eye. */
   readonly distance: number;
+  /** Preserved with the saved view so a resize or a larger revision cannot undo a user move. */
+  readonly manual?: true;
 }
 
 export type CadStandardView = "front" | "back" | "left" | "right" | "top" | "bottom" | "isometric";
@@ -186,8 +188,8 @@ export const CAMERA_MOVED_BY_USER = "cadcameramovedbyuser";
 
 /**
  * How another version takes over from the one on screen. "current" keeps the view, whatever its size.
- * "in-view" goes on to fit a version that is not all in view, if the one before was. Versions that were
- * only looked at with "current" do not count as the one before. "assembly-draft" compares
+ * "in-view" fits a larger version before its first draw if the previous automatic view was whole.
+ * It skips comparisons shown with "current". "assembly-draft" compares
  * directly with the robot on screen and fits before drawing the new one.
  */
 export type CadKeptCamera = "current" | "in-view" | "assembly-draft";
@@ -209,7 +211,7 @@ export interface CadViewer {
    * Resolves once the model is on the canvas, which needs a size; the last picture stays until then. A
    * newer call rejects it. Null fits the model. A `CadKeptCamera`, for another version of the one on
    * screen, keeps the camera and its movement, the section, explode, the focus and the places.
-   * `wasInView` says that all of another version was in view from `camera`: fits this one if it is not.
+   * With `wasInView`, fit a larger version if the saved camera was automatic.
    */
   show(
     modelId: string,
@@ -238,10 +240,7 @@ export interface CadViewer {
 
   /** Moves to a standard view, or with `fit` frames the model from the current direction. */
   setView(view: CadStandardView | "fit"): void;
-  /**
-   * For once the canvas has kept a new size: fits the model if all of it was in view at the size before and
-   * is not any more. A view that `show` was given counts from the size it was first drawn at.
-   */
+  /** Defer a still requested during a resize until the viewer reports a settled picture. */
   followSize(): void;
   /** Looks at the same spot from the other side of a plane with this normal, which has length one. */
   lookAcross(normal: Vec3): void;
@@ -333,7 +332,7 @@ export interface CadViewer {
   project(point: Vec3, partId?: string): { readonly x: number; readonly y: number } | null;
   /** The answers of `project` may have changed. At most once per picture, and when the model on screen is released. */
   onViewChange(listener: () => void): Unsubscribe;
-  /** The camera came to rest after the user, `setView` or a fit moved it, or `setClay` changed a view at rest. */
+  /** The camera came to rest, clay changed, or a deferred resize capture can be retried. */
   onCameraSettled(listener: () => void): Unsubscribe;
   onHover(listener: (pick: CadPick | null) => void): Unsubscribe;
   /** The user clicked. A click on nothing reports null. */

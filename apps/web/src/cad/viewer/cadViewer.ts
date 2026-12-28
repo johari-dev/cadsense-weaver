@@ -39,7 +39,7 @@ type ListenerArguments<Name extends "onHover" | "onSelect" | "onMeasure"> = Para
  */
 export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMargin): CadViewer {
   const canvas = document.createElement("canvas");
-  canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
+  canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none;object-fit:none";
   const worker = new Worker(new URL("./cadViewer.worker.ts", import.meta.url), {
     type: "module",
     name: "cad-viewer",
@@ -92,6 +92,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
   worker.addEventListener("error", lose);
   worker.addEventListener("message", ({ data }: MessageEvent<CadViewerReply>) => {
     switch (data.type) {
+      case "readSize":
+        return flushSize();
       case "answer":
         pending.get(data.call)?.resolve(data.output as never);
         return void pending.delete(data.call);
@@ -103,7 +105,12 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       case "drawn":
         drawn = data;
         model = data.model ?? model;
-        return viewChange.emit();
+        viewChange.emit();
+        if (captureAfterResize && !resizePending) {
+          captureAfterResize = false;
+          settled.emit();
+        }
+        return;
       case "blank":
         drawn = null;
         return viewChange.emit();
@@ -127,12 +134,19 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
   });
 
   let isClay = false;
+  let resizePending = false;
+  let captureAfterResize = false;
   let sizes: {
     readonly view: Window;
     readonly observer: ResizeObserver;
     /** The last report, in device pixels. Null while the first is on its way. */
-    told: { readonly width: number; readonly height: number } | null;
+    told: { readonly width: number; readonly height: number; readonly ratio: number } | null;
   } | null = null;
+  const flushSize = () => {
+    if (!resizePending || !sizes?.told) return;
+    resizePending = false;
+    send({ type: "resize", ...sizes.told, margin: fitMargin?.(canvas) ?? null });
+  };
   /** Whether the canvas has the size that was reported last. A report comes only in the next frame. */
   const isAsTold = ({ view, told }: NonNullable<typeof sizes>) => {
     if (told === null) return true;
@@ -148,18 +162,32 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     const view = canvas.ownerDocument.defaultView ?? window;
     if (sizes?.view === view && isAsTold(sizes)) return;
     // The size it had there does not count, so nothing is drawn, fitted or judged for it.
-    if (sizes) send({ type: "resize", width: 0, height: 0, ratio: 1 });
+    if (sizes) send({ type: "resize", width: 0, height: 0, ratio: 1, margin: null });
     sizes?.observer.disconnect();
     // The shared observer misses a move to a display with another pixel ratio.
-    const observer = new view.ResizeObserver(([entry]) => {
+    const observer = new view.ResizeObserver(() => {
+      if (watched !== sizes) return;
       const ratio = view.devicePixelRatio;
-      const pixels = entry!.devicePixelContentBoxSize?.[0];
+      // object-fit:none centers the canvas bitmap at its intrinsic size. One bitmap pixel
+      // is one device pixel, even while the panel and the bitmap have different sizes.
+      if (watched.told?.ratio !== ratio) canvas.style.zoom = String(1 / ratio);
+      const rect = canvas.getBoundingClientRect();
       const told = {
-        width: pixels?.inlineSize ?? Math.round(entry!.contentRect.width * ratio),
-        height: pixels?.blockSize ?? Math.round(entry!.contentRect.height * ratio),
+        ratio,
+        width: Math.round(rect.width * ratio),
+        height: Math.round(rect.height * ratio),
       };
+      captureAfterResize = false;
+      const first = watched.told === null;
       watched.told = told;
-      send({ type: "resize", ...told, ratio });
+      if (first) {
+        resizePending = true;
+        return flushSize();
+      }
+      // Leave the dimensions here until the worker gets through its current draw.
+      if (resizePending) return;
+      resizePending = true;
+      send({ type: "sizeChanged" });
     });
     const watched: NonNullable<typeof sizes> = { view, observer, told: null };
     sizes = watched;
@@ -231,14 +259,15 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     canvas,
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
     show: async (modelId, camera, wasInView = false, keepSelection = false) => {
+      captureAfterResize = false;
       watchSize();
+      flushSize();
       const margin = fitMargin?.(canvas) ?? null;
       if (!keepSelection) selectedParts = [];
       await call("show", {
         modelId,
         camera,
         wasInView,
-        animate: animates(),
         margin,
         selectedParts,
       });
@@ -252,7 +281,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     boundsOf: (featureId) => call("boundsOf", { featureId }),
     crossings: (partId, rays) =>
       call("crossings", { partId, rays: rays.map(({ from, toward }) => ({ from, toward })) }),
-    capture: () => call("capture", null),
+    capture: () => (captureAfterResize ? Promise.resolve(null) : call("capture", null)),
     suspend: () => send({ type: "suspend" }),
     resume: () => send({ type: "resume" }),
     release: (modelId, how) =>
@@ -265,8 +294,11 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     },
     setView: (view) =>
       send({ type: "view", view, animate: animates(), margin: fitMargin?.(canvas) ?? null }),
-    followSize: () =>
-      send({ type: "followSize", animate: animates(), margin: fitMargin?.(canvas) ?? null }),
+    followSize: () => {
+      // A slow draw can outlast the store's settle timer even in the middle of a drag.
+      // Retry capture on the new picture instead of queuing a draw at an obsolete size.
+      captureAfterResize = resizePending;
+    },
     lookAcross: (normal) => send({ type: "lookAcross", normal, animate: animates() }),
     setPickMode: (mode) => send({ type: "pickMode", mode }),
     setClay: (on) => {

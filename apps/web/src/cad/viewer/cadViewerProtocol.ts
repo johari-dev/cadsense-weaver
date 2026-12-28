@@ -31,7 +31,6 @@ export interface CadViewerCalls {
       camera: CadCamera | CadKeptCamera | null;
       wasInView: boolean;
       selectedParts: readonly string[];
-      animate: boolean;
       margin: FitMargin;
     };
     output: null;
@@ -69,9 +68,9 @@ export type CadViewerCall = {
 export type CadViewerMessage =
   | CadViewerCall
   | { type: "start"; canvas: OffscreenCanvas }
+  | { type: "sizeChanged" }
   /** In device pixels. `ratio` is how many make a CSS pixel. */
-  | { type: "resize"; width: number; height: number; ratio: number }
-  | { type: "followSize"; animate: boolean; margin: FitMargin }
+  | { type: "resize"; width: number; height: number; ratio: number; margin: FitMargin }
   | { type: "suspend" }
   | { type: "resume" }
   | { type: "release"; modelId: string; keepPicture: boolean }
@@ -94,6 +93,7 @@ export type CadViewerMessage =
   | { type: "wheel"; at: readonly [number, number]; delta: number };
 
 export type CadViewerReply =
+  | { type: "readSize" }
   | { type: "answer"; call: number; output: CadViewerCalls[keyof CadViewerCalls]["output"] }
   | { type: "failure"; call: number; reason: CadViewerFailure; detail: string }
   /** The picture now on the canvas, whose size is in CSS pixels. */
