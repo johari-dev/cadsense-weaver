@@ -561,11 +561,23 @@ robotTest("R2.11 a limit on the edges ends the load, and says so", (world) =>
     const { onshape } = world;
     const assemblies = yield* world.start;
     const limited = new OnshapeBlockedError({ reason: "limited" });
+    // The linked source starts first. Waiting for its faces can hide the
+    // refusal and let the local studios start when the tab list arrives.
+    const stopped = yield* Deferred.make<void>();
+    onshape.before = (path) => {
+      if (path.endsWith("/elements")) return Deferred.await(stopped);
+      if (path.endsWith(`/e/${MOTOR}/gltf`))
+        return Effect.never.pipe(
+          Effect.onInterrupt(() => Effect.asVoid(Deferred.succeed(stopped, undefined))),
+        );
+      return Effect.void;
+    };
     onshape.fails = (path) => (path.endsWith("/tessellatededges") ? limited : null);
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     const { shapes, stoppedBy } = yield* settled(assemblies);
     assert.deepEqual(stoppedBy, limited);
     assert.notInclude(shapes, "failed");
+    assert.lengthOf(world.shapeReads(), 1);
   }),
 );
 
@@ -2914,27 +2926,100 @@ robotTest(
     }),
 );
 
+const fastened = {
+  id: "M",
+  featureType: "mate",
+  suppressed: false,
+  status: "OK",
+  featureData: {
+    name: "Fastened 1",
+    mateType: "FASTENED",
+    matedEntities: ["Left", "Right"].map((path) => ({ matedOccurrence: [path] })),
+  },
+};
+
+// Opening can wait on mate states, publish incomplete mates, fetch a kept tab,
+// or ask again for a shape that arrived before the assembly was saved.
+robotTest("P1.17 starts missing shapes while mates are pending and joins those reads", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    onshape.mates = [fastened];
+    onshape.tabVersions = { [PLATE]: id("3"), [ARM]: id("4") };
+    const held = yield* hold(onshape, `/e/${ROBOT}/features`);
+    const opened = yield* Effect.forkScoped(assemblies.open({ threadId, url: linkTo(ROBOT) }));
+    yield* held.reached;
+    yield* untilReads(shapeReads, 3);
+    assert.isNull(yield* statusOf(assemblies));
+    yield* held.release;
+    yield* Fiber.join(opened);
+    assert.deepEqual((yield* settled(assemblies)).shapes, ["ready", "ready", "ready"]);
+    assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
+    assert.lengthOf(shapeReads(), 3);
+    assert.lengthOf((yield* assemblies.read({ threadId })).assembly.mates!.features, 1);
+
+    // Another document version, same tab versions and surroundings.
+    onshape.now = id("7");
+    const other = ThreadId.make("another");
+    yield* assemblies.open({ threadId: other, url: linkTo(ROBOT) });
+    assert.deepEqual((yield* settled(assemblies, other)).shapes, ["ready", "ready", "ready"]);
+    assert.lengthOf(shapeReads(), 3);
+  }),
+);
+
+// A refusal can be remembered for the wrong tab or configuration, forgotten on
+// restart, or prevent us falling back to FINE when tolerance no longer works.
+robotTest("P1.18 remembers a missing FINE level across versions and recovers", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    onshape.unprepared = [ARM];
+    onshape.lacks = "FINE";
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* settled(assemblies);
+    const levels = (tab: string) =>
+      shapeReads()
+        .filter(({ path }) => path.includes(tab))
+        .map(({ query }) => query?.["precomputedLevelOfDetail"] ?? "tolerance");
+    assert.deepEqual(levels(ARM), ["FINE", "tolerance"]);
+    const restarted = yield* world.start;
+    onshape.now = id("6");
+    yield* restarted.sync({ threadId });
+    assert.deepEqual((yield* settled(restarted)).shapes, ["ready", "ready", "ready"]);
+    assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
+    assert.deepEqual(levels(ARM), ["FINE", "tolerance", "tolerance"]);
+    assert.deepEqual(levels(PLATE), ["FINE", "FINE"]);
+    assert.lengthOf(
+      onshape.calls.filter(({ path }) => path.endsWith(`/e/${ARM}/tessellatededges`)),
+      1,
+    );
+    onshape.unprepared = [];
+    onshape.now = id("7");
+    onshape.fails = (path, query) =>
+      path.includes(ARM) && query?.["angleTolerance"]
+        ? new OnshapeTooLargeError({ limitBytes: 1 })
+        : null;
+    yield* restarted.sync({ threadId });
+    assert.deepEqual((yield* settled(restarted)).shapes, ["ready", "ready", "ready"]);
+    assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
+    assert.deepEqual(levels(ARM).slice(-2), ["tolerance", "FINE"]);
+    onshape.now = id("8");
+    yield* restarted.sync({ threadId });
+    yield* settled(restarted);
+    assert.deepEqual(levels(ARM).slice(-2), ["FINE", "FINE"]);
+  }),
+);
+
 robotTest("a mate that moved nothing is a change, and is still there after a restart", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
-    const mate = {
-      id: "M",
-      featureType: "mate",
-      suppressed: false,
-      status: "OK",
-      featureData: {
-        name: "Fastened 1",
-        mateType: "FASTENED",
-        matedEntities: ["Left", "Right"].map((path) => ({ matedOccurrence: [path] })),
-      },
-    };
-    onshape.mates = [mate];
+    onshape.mates = [fastened];
     const assemblies = yield* world.start;
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     const { revision } = yield* settled(assemblies);
     yield* assemblies.sync({ threadId });
     assert.strictEqual((yield* settled(assemblies)).revision, revision);
-    onshape.mates = [{ ...mate, suppressed: true }];
+    onshape.mates = [{ ...fastened, suppressed: true }];
     yield* assemblies.sync({ threadId });
     assert.isAbove((yield* settled(assemblies)).revision, revision);
     const kept = (yield* assemblies.read({ threadId })).assembly;

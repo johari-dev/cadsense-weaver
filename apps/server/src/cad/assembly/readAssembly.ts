@@ -425,6 +425,10 @@ const sharedSizes = Effect.fn("sharedSizes")(function* (
  */
 export const readAssembly = Effect.fn("readAssembly")(function* (
   input: AssemblyRead,
+  startShapes?: (
+    pieces: Pick<CadAssembly, "sources" | "pieces">,
+    versions: Effect.Effect<TabVersions>,
+  ) => Effect.Effect<void>,
 ): Effect.fn.Return<
   {
     readonly assembly: CadAssembly;
@@ -445,19 +449,28 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
     // Such as too large an answer. The robot is worth more than what holds it.
     Effect.catchTags({ OnshapeTooLargeError: () => readPieces(input) }),
   );
-  const [{ tabs, versions }, known] = yield* Effect.all(
-    [
-      readTabs(input, microversionId).pipe(
-        // Only for its name and to read less, which is not worth losing the robot for.
-        Effect.catch((error) =>
-          Effect.logWarning("Onshape did not list the tabs of an assembly.", { error }).pipe(
-            Effect.as({ tabs: [], versions: new Map() }),
-          ),
+  const list = yield* Effect.cached(
+    readTabs(input, microversionId).pipe(
+      // Only for its name and to read less, which is not worth losing the robot for.
+      Effect.catch((error) =>
+        Effect.logWarning("Onshape did not list the tabs of an assembly.", { error }).pipe(
+          Effect.as({ tabs: [], versions: new Map() }),
         ),
       ),
+    ),
+  );
+  const [{ tabs, versions }, known] = yield* Effect.all(
+    [
+      list,
       readStates(input, microversionId, mates),
+      startShapes
+        ? startShapes(
+            found,
+            Effect.map(list, ({ versions }) => versions),
+          )
+        : Effect.void,
     ],
-    { concurrency: 2 },
+    { concurrency: 3 },
   );
   return {
     assembly: {

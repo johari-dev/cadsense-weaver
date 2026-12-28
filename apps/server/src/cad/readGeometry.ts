@@ -222,6 +222,11 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
   readonly source: CadShapeSource;
   /** A temporary picture can draw lines from faces and may lack a precomputed level. */
   readonly preview?: boolean;
+  /** A hint across versions. A failed tolerance read still tries FINE with edges. */
+  readonly fine?: {
+    readonly missing: boolean;
+    readonly note: (missing: boolean) => Effect.Effect<void>;
+  };
   /** Its parts list, from a caller that needs it too. */
   readonly parts?: ReturnType<typeof listParts>;
 }) {
@@ -242,9 +247,15 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
         ...configured,
       },
     });
-    if (status === 404 && lacksLevel(body)) return "no such level" as const;
+    if (status === 404 && lacksLevel(body)) {
+      if (detail === DETAILS[0] && input.fine) yield* input.fine.note(true);
+      return "no such level" as const;
+    }
     if (status === 400 || status === 404 || bytes?.length === 0) return "nothing" as const;
-    if (bytes !== undefined) return bytes;
+    if (bytes !== undefined) {
+      if (detail === DETAILS[0] && input.fine?.missing) yield* input.fine.note(false);
+      return bytes;
+    }
     return yield* unusableAnswer(status);
   });
   const readEdges = (detail: Detail) =>
@@ -282,7 +293,10 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
   const best = Effect.gen(function* () {
     let failure: OnshapeTooLargeError | OnshapeUnavailableError | null = null;
     let pending: ReturnType<typeof readLevel> | undefined;
-    const levels = input.preview ? [BY_TOLERANCE, DETAILS[0], ...DETAILS.slice(2)] : DETAILS;
+    const levels =
+      input.preview || input.fine?.missing
+        ? [BY_TOLERANCE, DETAILS[0], ...DETAILS.slice(2)]
+        : DETAILS;
     for (const detail of levels) {
       let read = readLevel(detail);
       if (detail === BY_TOLERANCE) {
