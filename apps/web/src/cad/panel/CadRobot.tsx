@@ -141,10 +141,11 @@ function stillShowsSizes(
   status: CadAssemblyStatus,
 ) {
   const { plan, state } = batch;
+  const before = last.sizes;
   const part = copy.onshape?.source;
   const { ref, robot } = status;
   if (
-    !last.sizes ||
+    !before ||
     !last.drawing ||
     last.retired ||
     !part ||
@@ -172,7 +173,11 @@ function stillShowsSizes(
   if (
     !merged &&
     state._tag !== "merging" &&
-    !(state._tag === "merged-unverified" && !state.unchecked)
+    !(
+      state._tag === "merged-unverified" &&
+      !state.unchecked &&
+      state.mergedInto === batch.checkedAgainst
+    )
   )
     return false;
   if (ref.microversionId !== last.ref.microversionId && ref.microversionId !== merged) return false;
@@ -182,16 +187,23 @@ function stillShowsSizes(
   // The copy status triggers the read of the rebased draft. Leave its
   // existing frame alone during that read, then check every changed row.
   if (draft.revision === last.draftRevision) return true;
+  // A row the user reverted before Send landed can disappear from the old
+  // list. Matching the remaining rows alone would then miss its new base.
+  if (
+    !plan.variableChanges.every((row) =>
+      before.some((size) => size.elementId === row.elementId && size.name === row.name),
+    )
+  )
+    return false;
   const sizes = sizesOf(draft);
   return (
     draft.revision === copy.draftRevision &&
     draft.manifest?.source.microversionId === merged &&
-    sizes?.length === last.sizes.length &&
+    isSamePart(draft.manifest.source, part) &&
+    sizes?.length === before.length &&
     sizes.every(({ elementId, name, expression }, i) => {
-      const before = last.sizes![i]!;
-      return (
-        before.elementId === elementId && before.name === name && before.expression === expression
-      );
+      const row = before[i]!;
+      return row.elementId === elementId && row.name === name && row.expression === expression;
     })
   );
 }
@@ -350,6 +362,7 @@ export function CadRobot(props: {
     previous &&
     batch &&
     !(result?.draftRevision === copy.draftRevision && result.stop && !result.partly?.level) &&
+    !(preview?.draftRevision === copy.draftRevision && preview._tag === "failed") &&
     stillShowsSizes(previous, batch, copy, props.draft, status);
   const keeping = carryingSize
     ? previous
