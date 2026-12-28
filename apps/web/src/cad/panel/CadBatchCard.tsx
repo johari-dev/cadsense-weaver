@@ -1896,6 +1896,7 @@ function NextSend({
   return (
     <>
       <NewerChanges batch={batch} draft={draft} />
+      {openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
       <Button
         size="xs"
         className="self-start"
@@ -1910,7 +1911,6 @@ function NextSend({
       >
         {gt`Send to Onshape and merge`}
       </Button>
-      {openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
     </>
   );
 }
@@ -1940,7 +1940,14 @@ function GoingOn(props: BatchCardProps) {
       aria-label={gt`Send to Onshape and merge`}
       className={cn(CAD_SURFACE_CLASS, "flex w-full max-w-75 flex-col gap-1.5 py-1 pr-1 pl-3")}
     >
-      <div className="flex min-h-7 items-center gap-2">
+      <div className="flex flex-col gap-1.5 pr-2 text-muted-foreground empty:hidden">
+        {/* Known since the merge, and nothing that the check could still change. */}
+        <MixedMerge batch={batch} />
+        {notices}
+        <NextSend {...props} />
+      </div>
+      {/* Reserve the same bottom line through checking, merging and the receipt. */}
+      <div className="flex min-h-8 items-center gap-2">
         <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info" />
         {props.robot && !isStopping ? (
           <p
@@ -1971,12 +1978,6 @@ function GoingOn(props: BatchCardProps) {
             <T>Stop</T>
           </Button>
         )}
-      </div>
-      <div className="flex flex-col gap-1.5 pr-2 text-muted-foreground empty:hidden">
-        <NextSend {...props} />
-        {/* Known since the merge, and nothing that the check could still change. */}
-        <MixedMerge batch={batch} />
-        {notices}
       </div>
     </section>
   );
@@ -2011,12 +2012,12 @@ function InMain(props: BatchCardProps) {
   const showDetails = skipped || expanded;
   const updates = (
     <>
+      {notices}
       {batch.canQueue || batch.queuedRevision !== undefined ? (
         <NextSend {...props} />
       ) : hasNewerChanges(batch, draft) ? (
         <LeftToDo batch={batch} draft={draft} />
       ) : null}
-      {notices}
     </>
   );
   if (batch.finishing === "restoring" && !skipped)
@@ -2028,7 +2029,10 @@ function InMain(props: BatchCardProps) {
   if (props.dismissed && batch.finishing && !skipped)
     return (
       <div
-        className={cn(CAD_SURFACE_CLASS, "flex max-w-full flex-col gap-1.5 px-3 py-2 empty:hidden")}
+        className={cn(
+          CAD_SURFACE_CLASS,
+          "flex max-w-full flex-col gap-1.5 px-3 pt-1 pb-10.5 empty:hidden",
+        )}
       >
         {updates}
       </div>
@@ -2042,12 +2046,16 @@ function InMain(props: BatchCardProps) {
   return (
     <section
       aria-label={title}
-      className={cn(
-        CAD_SURFACE_CLASS,
-        "flex max-h-[min(26rem,100%)] w-full max-w-75 flex-col gap-1.5 px-3 py-2",
-      )}
+      className={cn(CAD_SURFACE_CLASS, "flex w-full max-w-75 flex-col gap-1.5 px-3 py-1")}
     >
-      <h3 className="flex items-center gap-1.5 text-sm font-medium text-success-foreground">
+      <div className="flex flex-wrap items-center gap-1.5 empty:hidden">
+        <AfterMergeButtons {...props} readingDetails={expanded} />
+      </div>
+      <div className="flex flex-col gap-1.5 text-muted-foreground empty:hidden">
+        {showDetails ? <SendDetails batch={batch} /> : null}
+        {updates}
+      </div>
+      <h3 className="flex min-h-8 items-center gap-1.5 text-sm font-medium text-success-foreground">
         {skipped ? (
           heading
         ) : (
@@ -2068,13 +2076,6 @@ function InMain(props: BatchCardProps) {
           </button>
         )}
       </h3>
-      <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain text-muted-foreground empty:hidden">
-        {updates}
-        {showDetails ? <SendDetails batch={batch} /> : null}
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5 empty:hidden">
-        <AfterMergeButtons {...props} readingDetails={expanded} />
-      </div>
     </section>
   );
 }

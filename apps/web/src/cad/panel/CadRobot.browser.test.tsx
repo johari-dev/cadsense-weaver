@@ -7562,6 +7562,7 @@ it.each([380, 760])("keeps the assembly still under bottom notices at %i px", as
   expect(await at(100)).toEqual(nine);
   await act(() => app.cad.set({ draft: partOf("4", 303) }));
   await expect.element(progress.getByText(/Your draft has newer changes/)).toBeVisible();
+  expect(button("Stop").element().getBoundingClientRect().toJSON()).toEqual(nine[1]);
   await expect
     .element(progress.getByRole("button", { name: "Send to Onshape and merge" }))
     .toBeVisible();

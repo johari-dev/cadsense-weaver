@@ -3736,19 +3736,34 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   const stop = button("Stop");
   const next = button("Send to Onshape and merge");
   const receipt = button("In Onshape");
-  const bounds = (control: typeof stop) => control.element().getBoundingClientRect().toJSON();
+  const warning = page.getByRole("status").filter({ hasText: "3 features cannot be shown here" });
+  const close = warning.getByRole("button", { name: "Close" });
+  const bounds = (control: typeof stop) => {
+    const node = control.element();
+    const { x, y, width, height } = node.getBoundingClientRect();
+    expect(node.contains(document.elementFromPoint(x + width / 2, y + height / 2))).toBe(true);
+    return { x, y, width, height };
+  };
+  const shot = (step: string) =>
+    app.panel.screenshot({ path: `__screenshots__/cad-panel/send-actions-${width}-${step}.png` });
   await expect.element(stop).toBeEnabled();
+  await document.fonts.ready;
   const initial = bounds(stop);
+  await shot("sending");
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4, "bolts")) }));
   await expect.element(next).toBeEnabled();
-  await expect.element(page.getByText("3 features cannot be shown here")).toBeVisible();
+  await expect.element(close).toBeEnabled();
+  const dismiss = bounds(close);
   expect(bounds(stop)).toEqual(initial);
   const queued = bounds(next);
+  expect(dismiss.y + dismiss.height).toBeLessThan(queued.y);
+  await shot("newer");
   await act(() =>
     app.cad.set({ batch: { ...sending, state: { _tag: "checking" } }, ...rebuilt(rebuiltHere(4)) }),
   );
   expect(bounds(stop)).toEqual(initial);
   expect(bounds(next)).toEqual(queued);
+  await shot("checking");
   await act(() => app.cad.set({ batch: { ...sending, state: { _tag: "merging" } } }));
   expect(bounds(next)).toEqual(queued);
   const sent = batchOf(
@@ -3759,8 +3774,15 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await expect.element(receipt).toBeEnabled();
   expect(bounds(next)).toEqual(queued);
   const landed = bounds(receipt);
+  await shot("receipt");
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(rebuiltHere(5, "bolts")) }));
-  await expect.element(page.getByText("3 features cannot be shown here")).toBeVisible();
+  await expect.element(close).toBeEnabled();
+  expect(bounds(close)).toEqual(dismiss);
+  expect(bounds(receipt)).toEqual(landed);
+  expect(bounds(next)).toEqual(queued);
+  await shot("next");
+  await close.click();
+  await expect.element(close).not.toBeInTheDocument();
   expect(bounds(receipt)).toEqual(landed);
   expect(bounds(next)).toEqual(queued);
 });

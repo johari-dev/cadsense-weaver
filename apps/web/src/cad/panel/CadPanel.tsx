@@ -1666,19 +1666,25 @@ function OpenedPartStudio(props: {
         <CadToolRail>{viewTools}</CadToolRail>
       ) : null}
       {/* One column, so that the words and the card never cover each other. With room, the card goes to its top. */}
-      <div className="absolute inset-x-2.5 bottom-2.5 mb-(--cad-row) ml-(--cad-rail) flex max-h-[calc(100%-4rem-var(--cad-row))] flex-col items-center gap-2 @2xl:top-2.5 @2xl:max-h-none @2xl:flex-col-reverse @2xl:justify-between">
+      <div
+        className={cn(
+          "absolute inset-x-2.5 bottom-2.5 mb-(--cad-row) ml-(--cad-rail) flex max-h-[calc(100%-4rem-var(--cad-row))] flex-col items-center gap-2 @2xl:top-2.5 @2xl:max-h-none @2xl:flex-col-reverse @2xl:justify-between",
+          // The last edit can leave Shapes before its receipt clears.
+          floatingSend && "[--cad-row:var(--cad-row-height)]",
+        )}
+      >
         <div className="z-20 flex w-full shrink-0 flex-col items-center gap-1.5">
           <div data-cad-status className={cn(CAD_STATUS_CLASS, "max-h-(--cad-notes)")}>
             {floatingSend ? card : null}
             <div
               ref={setStatusLine}
-              className="flex flex-col gap-1.5 not-has-[>:not(:empty)]:sr-only"
+              className="flex flex-col gap-1.5 overflow-y-auto has-[>:not(:empty)]:min-h-9 has-[>:not(:empty)]:shrink not-has-[>:not(:empty)]:sr-only"
             />
             {notes}
           </div>
           <div
             ref={setWordsPlace}
-            className="flex max-w-full flex-col items-center gap-1.5 empty:hidden"
+            className="order-first flex max-w-full flex-col items-center gap-1.5 empty:hidden"
           />
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />

@@ -1452,7 +1452,6 @@ function OpenedRobot(props: {
       ) : (
         <RobotLabel status={status} />
       )}
-      <div ref={setStatusLine} data-cad-status className={CAD_STATUS_CLASS} />
       {cutting ? (
         <div ref={setSectionBar} className="flex max-w-full flex-col items-center gap-1.5" />
       ) : null}
@@ -1686,7 +1685,8 @@ function OpenedRobot(props: {
           />
         </div>
       </div>
-      <div className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 scrollbar-gutter-both flex max-h-(--cad-notes) flex-col items-center gap-2 overflow-y-auto overscroll-contain *:pointer-events-auto *:shrink-0">
+      <div className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 scrollbar-gutter-both flex max-h-(--cad-notes) flex-col-reverse items-center gap-2 overflow-y-auto overscroll-contain *:pointer-events-auto *:shrink-0">
+        <div ref={setStatusLine} data-cad-status className={CAD_STATUS_CLASS} />
         {notes}
       </div>
       {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (
