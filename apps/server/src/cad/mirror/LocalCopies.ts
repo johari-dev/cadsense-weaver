@@ -14,6 +14,7 @@ import {
   MessageId,
   CadRequestError,
   NonNegativeInt,
+  OnshapeApiVersion,
   OnshapeFeature,
   OnshapeVariableTable,
   type ThreadId,
@@ -1439,6 +1440,25 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         : previous.revision + 1 + events.filter(({ version }) => version.revision <= prior).length;
   }, Effect.uninterruptible);
 
+  // The saved list omits malformed rows. Only a check of the original answer can
+  // qualify it for automatic selection. Keep one result per tab, outside any draft.
+  const tableCheck = (
+    { documentId, workspaceId, elementId, microversionId }: CadPartStudioRef,
+    accountId: CadManifest["accountId"],
+    tables: CadDraft["variableTables"],
+  ) => {
+    const tab = digest(JSON.stringify([accountId, documentId, workspaceId, elementId]));
+    const file = path.join(config.stateDir, "cad", "table-checks", tab);
+    const check = digest(JSON.stringify([OnshapeApiVersion.literal, microversionId, tables]));
+    return {
+      matches: fs.readFileString(file).pipe(
+        Effect.map((saved) => saved === check),
+        Effect.orElseSucceed(() => false),
+      ),
+      save: writeAtomically(file, check).pipe(Effect.ignore),
+    };
+  };
+
   /** Named by all that decides what is in it: a microversion is of the document, with every tab. */
   const sketchTextFile = (threadId: ThreadId, { elementId, microversionId }: SketchTextOf) =>
     path.join(
@@ -1490,6 +1510,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     step,
     saveSketchText,
     sketchTextPath,
+    tableCheck,
     save,
     touch,
     noteLanding,
