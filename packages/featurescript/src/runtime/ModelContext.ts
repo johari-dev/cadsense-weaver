@@ -579,7 +579,7 @@ export class ModelContext {
     const modifiedBy = new Map<string, FsValue>();
     for (const [key, entity] of after.entities) {
       const previous = before.entities.get(key);
-      const changed = !previous || !previous.shape.IsSame(entity.shape);
+      const changed = previous !== entity && (!previous || !previous.shape.IsSame(entity.shape));
       const known = this.state.modifiedBy.get(key);
       if (changed) modifiedBy.set(key, operation);
       else if (known !== undefined) modifiedBy.set(key, known);

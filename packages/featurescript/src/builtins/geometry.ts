@@ -318,7 +318,7 @@ function bound(
   call: BuiltinCall,
   definition: FsMap,
   end: "end" | "start",
-  throughAll: number,
+  throughAll: () => number,
   upTo: (type: "UP_TO_NEXT" | "UP_TO_BODY" | "UP_TO_SURFACE", entity: FsValue) => number,
   /** Whether it's measured the way std gives an offset: `direction` for the end, against it for the start. */
   offsetSign: number,
@@ -329,7 +329,7 @@ function bound(
   if (type === "NONE" || (end === "start" && definition.getField("startBound") === undefined))
     return 0;
   if (type === "BLIND") return magnitude(call, definition.getField(`${end}Depth`), `${end}Depth`);
-  if (type === "THROUGH_ALL") return throughAll;
+  if (type === "THROUGH_ALL") return throughAll();
   if (type === "UP_TO_NEXT" || type === "UP_TO_BODY" || type === "UP_TO_SURFACE") {
     const reached = upTo(type, definition.getField(`${end}BoundEntity`));
     const offset =
@@ -494,10 +494,15 @@ export const GEOMETRY_BUILTINS = {
     const starts = faces.map((face) =>
       new oc.BRepBuilderAPI_Transform(face.shape, moved, true, false).Shape(),
     );
-    const throughAll = modelExtent(oc, [
-      ...ordered(model.geometry, (entity) => entity.type === "BODY").map((entity) => entity.shape),
-      ...starts,
-    ]);
+    // A blind extrude needs no bounding box of the rest of the studio.
+    let extent: number | undefined;
+    const throughAll = () =>
+      (extent ??= modelExtent(oc, [
+        ...ordered(model.geometry, (entity) => entity.type === "BODY").map(
+          (entity) => entity.shape,
+        ),
+        ...starts,
+      ]));
     // startDepth extends opposite `direction`; isStartBoundOpposite (default true) keeps that sense.
     const startSign = untag(definition.getField("isStartBoundOpposite")) === false ? -1 : 1;
     const upTo =
@@ -505,7 +510,7 @@ export const GEOMETRY_BUILTINS = {
       (type, picked) => {
         const way: Vec3 = [direction[0] * sign, direction[1] * sign, direction[2] * sign];
         const next = (bodies: readonly Entity[]) =>
-          distanceToNext(call, oc, bodies, starts, way, throughAll);
+          distanceToNext(call, oc, bodies, starts, way, throughAll());
         if (type === "UP_TO_NEXT")
           return next(
             ordered(
