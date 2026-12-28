@@ -130,18 +130,19 @@ describe("parts named by their edges", () => {
   ];
   const gone = /fits nothing in the local model/;
 
+  const flower = [
+    circle("hub", [0, 0], 20),
+    circle("east", [18, 0], 5),
+    circle("north", [0, 18], 5),
+    circle("west", [-18, 0], 5),
+    circle("south", [0, -18], 5),
+  ];
+
   // One circle contributes several separate arcs. Counting distinct curves before
   // shortening loses its name. A partial selection, an extra solid or the wrong
   // last curves must not turn that short name into permission to cut.
   it("doesn't transfer an exact four-curve pick to a different selection of regions", () => {
-    const drawn = sketch(
-      "Stairs",
-      circle("hub", [0, 0], 20),
-      circle("east", [18, 0], 5),
-      circle("north", [0, 18], 5),
-      circle("west", [-18, 0], 5),
-      circle("south", [0, -18], 5),
-    );
+    const drawn = sketch("Stairs", ...flower);
     const short = bodyOf("hub", "north", "west", "south");
     const holes = [
       sketch("Holes", circle("a", [0, 0], 1), circle("b", [0, 21.5], 1)),
@@ -165,13 +166,6 @@ describe("parts named by their edges", () => {
   });
 
   it("counts separate arcs of a circle before shortening a whole sketch body's name", () => {
-    const flower = [
-      circle("hub", [0, 0], 20),
-      circle("east", [18, 0], 5),
-      circle("north", [0, 18], 5),
-      circle("west", [-18, 0], 5),
-      circle("south", [0, -18], 5),
-    ];
     const drawn = sketch("Stairs", ...flower);
     const up = extrude("Up", "Stairs", "1 mm");
     const short = bodyOf("hub", "north", "west", "south");
@@ -188,6 +182,12 @@ describe("parts named by their edges", () => {
       studio.rebuild({ features: [changed, up, ...drill(short)] }, { arcNames: original.arcNames })
         .complete,
     ).toBe(false);
+    // The east circle moves clear and the remaining outline now has exactly
+    // the four named curves. It is no longer the body recorded at sync.
+    const apart = sketch("Stairs", flower[0]!, circle("east", [40, 0], 5), ...flower.slice(2));
+    const split = { features: [apart, up, ...drill(short)] };
+    expect(studio.rebuild(split, { arcNames: original.arcNames }).complete).toBe(false);
+    expect(studio.rebuild(split).complete).toBe(true);
     const wrong = bodyOf("hub", "east", "west", "south");
     const atSync = (...features: FeatureJson[]) =>
       studio.rebuild({ features }, { arcNames: "sync" }).features.at(-1)?.fault?.message;
