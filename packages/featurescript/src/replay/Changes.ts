@@ -593,6 +593,7 @@ function solidCopiesOf(
   rebuild: Rebuild,
   index: number,
   seed: FeatureJson,
+  finishedPart: ReturnType<typeof finishedParts>,
   nameOf: (text: string) => number,
 ) {
   const step = rebuild.features[index]!;
@@ -622,7 +623,6 @@ function solidCopiesOf(
   if (!source || other || !isPart(source) || source.bodyType !== "SOLID") return;
   for (const [id, entity] of before.entities) if (after.entities.get(id) !== entity) return;
   const parts = new Set([source.id]);
-  const paths = [];
   for (const body of after.entities.values()) {
     if (body.type !== "BODY" || before.entities.has(body.id)) continue;
     const origins = after.origins.get(body.id);
@@ -640,13 +640,18 @@ function solidCopiesOf(
     )
       return;
     parts.add(body.id);
-    paths.push([body.id, body.createdBy]);
   }
   if (pending.size) return;
-  for (const id of parts)
-    if (rebuild.geometry!.entities.get(id)?.shape !== after.entities.get(id)!.shape) return;
+  // A later cut may change a copy. It must still be one solid with the
+  // same identity, not a surviving half of a split.
+  const paths = [];
+  for (const id of parts) {
+    const finished = finishedPart(index + 1, id);
+    if (finished?.id !== id) return;
+    paths.push(finished.path);
+  }
   const makers = new Set([seed.featureId, step.featureId]);
-  return { parts, makers, key: nameOf(JSON.stringify(["copies", source.id, paths])) };
+  return { parts, makers, key: nameOf(JSON.stringify(["copies", paths])) };
 }
 
 /** What the comparison needs of a feature. */
@@ -857,7 +862,7 @@ function read(
           );
         } else if (reapply === false && features.length === 1) {
           const seed = byId.get(features[0]!);
-          if (seed) copies = solidCopiesOf(rebuild, index, seed, nameOf);
+          if (seed) copies = solidCopiesOf(rebuild, index, seed, finishedPart, nameOf);
         }
       }
       const direct = resolved

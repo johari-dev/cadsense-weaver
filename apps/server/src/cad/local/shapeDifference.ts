@@ -441,7 +441,6 @@ const makePairing = <A>(items: ReadonlyArray<A>, fits: (item: A, one: A) => bool
     findTwin: (one: A) => place(one, new Set()),
     /** Whether nothing holds it by now. */
     isFree: (item: A) => !holders.has(item),
-    holders: holders as ReadonlyMap<A, A>,
   };
 };
 
@@ -865,18 +864,28 @@ export const compareParts = (
   return say(found, different.theirs.length);
 };
 
-/** For each of our parts that is the same as one of Onshape's, that one. */
+// A pairing is enough to compare two shapes. Transferring a part id also
+// needs a unique match in both directions, even for coincident copies.
 export const twinsOf = (
   ours: ReadonlyArray<Part>,
   theirs: ReadonlyArray<Part>,
 ): ReadonlyMap<Part, Part> => {
-  const { findTwin, holders } = makePairing(
-    ours,
-    (one, other) =>
-      isSameKind(one, other) && hasSameFaces(one, other) && surfaceDifference(one, other) === null,
-  );
-  for (const part of theirs) findTwin(part);
-  return holders;
+  const twins = new Map<Part, Part>();
+  const seen = new Set<Part>();
+  for (const other of theirs) {
+    const matches = ours.filter(
+      (one) =>
+        isSameKind(one, other) &&
+        hasSameFaces(one, other) &&
+        surfaceDifference(one, other) === null,
+    );
+    for (const one of matches) {
+      if (seen.has(one)) twins.delete(one);
+      else if (matches.length === 1) twins.set(one, other);
+      seen.add(one);
+    }
+  }
+  return twins;
 };
 
 /**
