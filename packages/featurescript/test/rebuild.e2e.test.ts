@@ -477,6 +477,48 @@ describe("independent solids after an edit", () => {
     expect(build("9 mm", 3, "15 mm") === moved).toBe(false);
   });
 
+  // A depth edit asks for the same ring again. A change to the inner circle
+  // keeps the sketch ID and region count, but needs a new boundary check.
+  it("reuses only unchanged sketch boundaries when filtering out inner loops", () => {
+    const studio = runtime.partStudio();
+    const ring = extrude("Ring", "Profile", "NEW", "#height");
+    const fuse = oc!.BRepAlgoAPI_Fuse;
+    let calls = 0;
+    oc!.BRepAlgoAPI_Fuse = new Proxy(fuse, {
+      construct(target, args) {
+        calls++;
+        return Reflect.construct(target, args);
+      },
+    });
+    const run = (height: number, radius: number) => {
+      calls = 0;
+      const result = studio.rebuild({
+        features: [
+          variable("height", height + " mm"),
+          sketchOn("Profile", TOP, [circle("rim", [0, 0], 10), circle("bore", [0, 0], radius)]),
+          {
+            ...ring,
+            parameters: ring.parameters.map((p) =>
+              p.parameterId === "entities" ? regionsOf("Profile", true) : p,
+            ),
+          },
+        ],
+      });
+      expect(result.complete).toBe(true);
+      expect(solidVolumes(result)).toEqual([
+        expect.closeTo(Math.PI * (100 - radius ** 2) * height, 6),
+      ]);
+      return calls;
+    };
+    try {
+      expect(run(5, 2)).toBeGreaterThan(0);
+      expect(run(8, 2)).toBe(0);
+      expect(run(8, 3)).toBeGreaterThan(0);
+    } finally {
+      oc!.BRepAlgoAPI_Fuse = fuse;
+    }
+  });
+
   it("keeps only operations with the same resolved inputs, including after meshing", () => {
     const studio = runtime.partStudio();
     const build = (...args: Parameters<typeof studioParts>) => {
