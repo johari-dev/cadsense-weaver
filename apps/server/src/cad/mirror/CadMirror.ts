@@ -50,8 +50,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
+import * as Scope from "effect/Scope";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import {
@@ -135,6 +138,8 @@ export interface PickInputs {
   readonly text: Uint8Array | null;
 }
 
+type PreparePart = (inputs: PickInputs) => Effect.Effect<void>;
+
 interface SentSizes {
   /** Only size edits without placements can use a previous drawing. */
   readonly drawingTarget?: CadPartStudioRef;
@@ -167,6 +172,7 @@ export class CadMirror extends Context.Service<
     readonly importPartStudio: (
       input: CadImportInput,
       only?: OnlyInPlaceOf,
+      prepare?: PreparePart,
     ) => Effect.Effect<number, CadError>;
     /**
      * Replaces the thread's copy with an empty part that Onshape does not know, on the same terms as
@@ -684,8 +690,8 @@ const make = Effect.gen(function* () {
   }, Effect.uninterruptible);
 
   /**
-   * Reads the text for a copy that was just saved, if its sketches need it. Afterwards and apart from
-   * the import, because a refusal can stop every read that follows, and the import is complete without.
+   * Saves sketch references separately. A fresh link already started reading them alongside
+   * the mesh. Other imports ask last. A missing answer never holds up the copy.
    */
   const readSketchText = Effect.fn("CadMirror.readSketchText")(function* (
     threadId: ThreadId,
@@ -695,6 +701,7 @@ const make = Effect.gen(function* () {
     accountId: OnshapeUserId,
     unchangedFrom?: CadManifest["source"],
     savedText?: Uint8Array | null,
+    started?: Effect.Effect<Uint8Array | null>,
   ) {
     const older = readingText.get(threadId);
     if (older !== undefined) yield* Fiber.interrupt(older);
@@ -708,14 +715,7 @@ const make = Effect.gen(function* () {
       (yield* copies
         .sketchTextPath(threadId, unchangedFrom)
         .pipe(Effect.orElseSucceed(() => null)));
-    const fetch = Cache.getOption(textAhead, new Pick({ ...source, accountId })).pipe(
-      Effect.orElseSucceed(Option.none),
-      Effect.flatMap((cached) =>
-        Option.isSome(cached)
-          ? Effect.succeed(cached.value)
-          : reads.sketchText(source.microversionId),
-      ),
-    );
+    const fetch = started ?? sketchFor(reads, new Pick({ ...source, accountId }));
     const text = savedText
       ? Effect.succeed(savedText)
       : saved
@@ -733,6 +733,16 @@ const make = Effect.gen(function* () {
     );
     readingText.set(threadId, reading);
   });
+
+  const sketchFor = (reads: PartStudioReads.Reads, source: Pick) =>
+    Cache.getOption(textAhead, source).pipe(
+      Effect.orElseSucceed(Option.none),
+      Effect.flatMap((cached) =>
+        Option.isSome(cached)
+          ? Effect.succeed(cached.value)
+          : reads.sketchText(source.microversionId),
+      ),
+    );
 
   /** Nobody can know a damaged copy's revision, so agreeing to lose any revision allows replacing it. */
   const openToReplace = (threadId: ThreadId, discardRevision: number | undefined) =>
@@ -914,7 +924,13 @@ const make = Effect.gen(function* () {
       asksForUsers = true,
       picked,
       namesAtCurrent,
+      linked,
     }: {
+      readonly linked?: {
+        readonly variables: Picked["variables"];
+        readonly features?: Picked["features"];
+        readonly names?: Picked["names"];
+      };
       readonly namesAtCurrent?: Picked["names"] | undefined;
       readonly neededTables: Parameters<PartStudioReads.Reads["variables"]>[1];
       readonly expected?: OnshapeMicroversionId | undefined;
@@ -923,9 +939,9 @@ const make = Effect.gen(function* () {
     },
   ) {
     const reads = PartStudioReads.make(bridge, studio, accountId);
-    const early = picked
-      ? yield* readPicked(reads, studio, accountId, current, neededTables)
-      : null;
+    const early =
+      linked ??
+      (picked ? yield* readPicked(reads, studio, accountId, current, neededTables) : null);
     const { microversionId, mainAt, variableTables, studioTables, tablesRead, unambiguous } =
       early?.variables ?? (yield* reads.variables(current, neededTables));
     // Reading the variables follows main when it changes, so the first check does not cover this.
@@ -950,7 +966,7 @@ const make = Effect.gen(function* () {
     const source = { ...studio, microversionId };
     const [{ features, ...list }, usedBy] = yield* Effect.all(
       [
-        early === null ? reads.features(microversionId) : Effect.succeed(early.features),
+        early?.features ? Effect.succeed(early.features) : reads.features(microversionId),
         findTableUsers(
           source,
           accountId,
@@ -1164,6 +1180,83 @@ const make = Effect.gen(function* () {
     return result;
   });
 
+  // A link into an empty chat can read a pinned shape before the workspace
+  // tables are verified. None of it may land if Main moves in the meantime.
+  const readLink = Effect.fn("CadMirror.readLink")(function* (key: Pick) {
+    const { accountId, microversionId: current, ...studio } = key;
+    const reads = PartStudioReads.make(bridge, studio, accountId);
+    const pinned = Effect.gen(function* () {
+      const microversionId = current;
+      const list = yield* reads.features(microversionId);
+      const { features } = list;
+      const mesh = features.length
+        ? yield* Effect.forkScoped(geometry(reads, microversionId), { startImmediately: true })
+        : null;
+      const text = wordlessReferences(features).size
+        ? yield* sketchFor(reads, key).pipe(
+            Effect.timeout(TEXT_TIMEOUT),
+            Effect.orElseSucceed(() => null),
+            Effect.forkScoped,
+          )
+        : null;
+      const makers = mesh
+        ? yield* Effect.forkScoped(reads.faceMakers(microversionId, features))
+        : null;
+      return { features: list, mesh, text, makers };
+    });
+    const first = yield* Scope.fork(yield* Effect.scope);
+    const pending = yield* pinned.pipe(Effect.forkIn(first), Scope.provide(first));
+    const variables = yield* reads.variables(current, []);
+    if (variables.microversionId !== current) {
+      yield* Scope.close(first, Exit.void);
+      return { link: null, variables };
+    }
+    const part = yield* Fiber.join(pending);
+    const users = yield* Effect.forkScoped(
+      findTableUsers(
+        { ...studio, microversionId: current },
+        accountId,
+        variables.studioTables.map(({ elementId }) => elementId),
+      ),
+    );
+    const main = yield* readMain(studio, accountId, current, {
+      linked: { variables, features: part.features },
+      neededTables: [],
+      asksForUsers: false,
+    });
+    // A second chat can adopt the first model only while its exact file and
+    // source still exist. If the first build fails or disappears, try again.
+    const building = yield* Semaphore.make(1);
+    let from: { syncedThreadId: ThreadId; modelId: string } | undefined;
+    const save = Effect.fnUntraced(function* (input: Parameters<typeof models.save>[0]) {
+      if (
+        from &&
+        (yield* models.adoptSynced({
+          threadId: input.threadId,
+          base: { elementId: studio.elementId, microversionId: current },
+          from,
+        }))
+      )
+        return;
+      const file = yield* models.save(input);
+      if (file) from = { syncedThreadId: input.threadId, modelId: file.modelId };
+    }, building.withPermit);
+    return { link: { ...part, main, users, save }, variables };
+  });
+
+  // Keep only in-flight reads of this exact version. An open that followed
+  // Main must never supply its answer to a later caller at the original key.
+  const links: RcMap.RcMap<
+    Pick,
+    Effect.Success<ReturnType<typeof readLink>>,
+    Effect.Error<ReturnType<typeof readLink>>
+  > = yield* RcMap.make({
+    lookup: (key: Pick) =>
+      readLink(key).pipe(
+        Effect.tap(({ link }) => (link ? Effect.void : RcMap.invalidate(links, key))),
+      ),
+  });
+
   /**
    * Reads all of main at one microversion and makes it the thread's copy. Everything that decides
    * whether the draft may be replaced is checked again under the lock, because Onshape can take
@@ -1175,6 +1268,7 @@ const make = Effect.gen(function* () {
     readonly accountId: OnshapeUserId;
     readonly current?: OnshapeMicroversionId;
     readonly pickedAt?: string;
+    readonly prepare?: PreparePart | undefined;
     /** Null when the thread has no copy, or has one that is damaged and may be replaced. */
     readonly opened: LocalCopies.OpenCopy | null;
     readonly discardRevision: number | undefined;
@@ -1260,8 +1354,15 @@ const make = Effect.gen(function* () {
       !input.opened && (!input.only || input.only.picked)
         ? yield* savedPick({ ...studio, microversionId: current }, input.accountId)
         : null;
+    const linkKey = new Pick({ ...studio, microversionId: current, accountId: input.accountId });
+    const opening =
+      !saved && !input.opened && !input.only && input.pickedAt
+        ? yield* RcMap.get(links, linkKey)
+        : undefined;
+    const link = opening?.link;
     const { features, variableTables, variableStudios, tablesRead, manifest } =
       saved ??
+      link?.main ??
       checked ??
       unchanged ??
       (yield* readMain(studio, input.accountId, current, {
@@ -1274,11 +1375,29 @@ const make = Effect.gen(function* () {
             ? input.opened.variableStudios.map(({ elementId }) => elementId)
             : [],
         expected: input.expectedMicroversionId,
+        ...(opening && { linked: { variables: opening.variables } }),
         asksForUsers: input.only === undefined,
         picked: input.only?.picked,
       }));
     const { microversionId } = manifest.source;
     const reads = PartStudioReads.make(bridge, studio, input.accountId);
+
+    if (link && input.prepare && features.length && tablesRead && !manifest.idsMissing) {
+      const prepare = input.prepare;
+      yield* Effect.forkScoped(
+        Effect.gen(function* () {
+          const text = link.text ? yield* Fiber.join(link.text) : null;
+          if (link.text && !text?.length) return;
+          yield* prepare({
+            source: manifest.source,
+            features,
+            featureStatuses: manifest.featureStatuses,
+            variableTables,
+            text,
+          });
+        }),
+      );
+    }
 
     /** What becomes of the draft and its history, or a refusal when that would drop edits. */
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
@@ -1518,9 +1637,15 @@ const make = Effect.gen(function* () {
     const { shape, partsWithoutShape } =
       keepsShape || features.length === 0 || isShapeLater
         ? { shape: null, partsWithoutShape: isShapeLater ? null : 0 }
-        : yield* geometry(reads, microversionId);
+        : link?.mesh
+          ? yield* Fiber.join(link.mesh)
+          : yield* geometry(reads, microversionId);
     const faceFeatureIds =
-      shape === null ? new Map<string, never>() : yield* reads.faceMakers(microversionId, features);
+      shape === null
+        ? new Map<string, never>()
+        : link?.makers
+          ? yield* Fiber.join(link.makers)
+          : yield* reads.faceMakers(microversionId, features);
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
     return yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
@@ -1536,7 +1661,7 @@ const make = Effect.gen(function* () {
           from,
         }));
       if (shape !== null) {
-        yield* models.save({
+        yield* (link?.save ?? models.save)({
           threadId,
           source: { _tag: "synced", base: { elementId: studio.elementId, microversionId } },
           microversionId,
@@ -1552,6 +1677,7 @@ const make = Effect.gen(function* () {
           isSamePart,
         });
       }
+      const usedBy = link?.users.pollUnsafe() ? yield* Fiber.join(link.users) : null;
       const revision = yield* copies
         .save(
           threadId,
@@ -1566,7 +1692,9 @@ const make = Effect.gen(function* () {
             baseFeatures,
             workingFeatures,
             variableTables,
-            variableStudios,
+            variableStudios: usedBy
+              ? variableStudios.map((table) => ({ ...table, ...usedBy(table.elementId) }))
+              : variableStudios,
             variableChanges,
             partLooks,
             tablesRead,
@@ -1643,17 +1771,51 @@ const make = Effect.gen(function* () {
         manifest.accountId,
         unchanged ? source : undefined,
         saved?.text,
+        link?.text ? Fiber.join(link.text) : undefined,
       );
+      // The sketch and the sibling scan can outlast the mesh. Transfer their
+      // lease before the import returns, without holding the copy lock for I/O.
+      if (link && (!usedBy || (link.text && !link.text.pollUnsafe()))) {
+        yield* Effect.gen(function* () {
+          yield* RcMap.get(links, linkKey);
+          if (!usedBy) {
+            const found = yield* Fiber.join(link.users);
+            if (variableStudios.some(({ elementId }) => "usedBy" in found(elementId))) {
+              yield* copyLock.withLock(
+                threadId,
+                Effect.gen(function* () {
+                  const latest = (yield* open(threadId))?.manifest;
+                  if (
+                    latest?.accountId !== manifest.accountId ||
+                    !sameJson(latest.source, manifest.source)
+                  )
+                    return;
+                  yield* copies.touch(threadId, { usedBy: found });
+                  yield* announce(threadId);
+                }),
+              );
+            }
+          }
+          if (link.text) yield* Fiber.await(link.text);
+        }).pipe(
+          Effect.scoped,
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not save the users of a Variable Studio.", { cause }),
+          ),
+          Effect.forkIn(scope, { startImmediately: true }),
+        );
+      }
       return revision;
     }).pipe(
       (replace) => input.only?.during(replace) ?? replace,
       (replace) => copyLock.withLock(threadId, replace),
     );
-  });
+  }, Effect.scoped);
 
   const importPartStudio = Effect.fn("CadMirror.importPartStudio")(function* (
     input: CadImportInput,
     only?: OnlyInPlaceOf,
+    prepare?: PreparePart,
   ) {
     const { threadId, discardRevision } = input;
     const studio = PartStudioReads.parseTabUrl(input.url);
@@ -1675,6 +1837,7 @@ const make = Effect.gen(function* () {
         onlyIfEmpty: input.onlyIfEmpty,
         studio: studio.value,
         pickedAt,
+        prepare,
         accountId,
         ...(expectedMicroversionId !== undefined && {
           expectedMicroversionId,

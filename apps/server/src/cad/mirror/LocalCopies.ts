@@ -1049,9 +1049,13 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     threadId: ThreadId,
     {
       faceMakersKnown,
+      usedBy,
       ...known
     }: Partial<Pick<CadManifest, "syncedAt" | "mainAt" | "tabVersion">> & {
       readonly faceMakersKnown?: true;
+      readonly usedBy?: (id: CadDraft["variableStudios"][number]["elementId"]) => {
+        readonly usedBy?: readonly string[];
+      };
     },
   ) {
     const paths = pathsOf(threadId);
@@ -1064,6 +1068,12 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       yield* store(paths, {
         ...stored,
         ...(faceMakersKnown && { faceMakersKnown }),
+        ...(usedBy && {
+          variableStudios: stored.variableStudios.map((table) => ({
+            ...table,
+            ...usedBy(table.elementId),
+          })),
+        }),
         manifest: { ...stored.manifest, ...known },
       });
   }, Effect.uninterruptible);

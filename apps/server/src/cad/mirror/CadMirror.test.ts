@@ -369,7 +369,17 @@ const makeModels = Effect.gen(function* () {
       syncedCopies: () => Effect.succeed([]),
       adoptSynced: ({ base, from }) =>
         Effect.sync(() => {
-          if ("modelId" in from && from.modelId !== "checked") return false;
+          if ("syncedThreadId" in from) {
+            if (
+              from.modelId !== "model" ||
+              !saves.some(
+                (save) =>
+                  save.threadId === from.syncedThreadId &&
+                  save.microversionId === base.microversionId,
+              )
+            )
+              return false;
+          } else if ("modelId" in from && from.modelId !== "checked") return false;
           stored.base = base;
           return true;
         }).pipe(Effect.tap(() => hooks.afterAdopt)),
@@ -1641,9 +1651,11 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
             ["round", [fillet.featureId]],
           ]),
         );
-        const last = world.onshape.calls.at(-1);
-        const script = JSON.stringify(last !== undefined && "body" in last && last.body);
-        expect(last?.path).toContain(`/m/${version(2)}/`);
+        const makers = world.onshape.calls.filter(({ path }) => path.endsWith("/featurescript"));
+        expect(makers).toHaveLength(1);
+        const [call] = makers;
+        const script = JSON.stringify(call !== undefined && "body" in call && call.body);
+        expect(call?.path).toContain(`/m/${version(2)}/`);
         expect(script).toContain(extrude.featureId);
         expect(script).not.toContain(sketch.featureId);
         expect(script).not.toContain("evil");
@@ -6585,6 +6597,159 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     ],
   });
   const isTextRead = ({ path }: OnshapeCall) => path.endsWith("/featurescriptrepresentation");
+
+  it.effect("leaving the last cold link cancels the mesh and lets the next open retry", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const started = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      world.onshape.before = (path) =>
+        path.endsWith("/gltf")
+          ? Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Deferred.succeed(stopped, undefined)),
+            )
+          : Effect.void;
+      const first = yield* Effect.forkChild(world.import());
+      yield* Deferred.await(started).pipe(Effect.timeout("2 seconds"));
+      yield* Fiber.interrupt(first);
+      yield* Deferred.await(stopped).pipe(Effect.timeout("2 seconds"));
+      expect(world.models.saves).toHaveLength(0);
+      world.onshape.before = () => Effect.void;
+      yield* world.import();
+      expect(world.models.saves).toHaveLength(1);
+      expect(world.onshape.calls.filter(({ path }) => path.endsWith("/gltf"))).toHaveLength(2);
+    }),
+  );
+
+  it.effect("cold links in two chats share reads and one model but keep separate drafts", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { onshape, mirror } = world;
+      const next = ThreadId.make("another");
+      const first = yield* Deferred.make<void>();
+      const both = yield* Deferred.make<void>();
+      const mesh = yield* Deferred.make<void>();
+      onshape.before = (path) => (path.endsWith("/gltf") ? Deferred.await(mesh) : Effect.void);
+      const start = (threadId: ThreadId, ready: Deferred.Deferred<void>) =>
+        mirror
+          .importPartStudio({ threadId, url: URL }, undefined, () =>
+            Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+          )
+          .pipe(Effect.forkChild);
+      const one = yield* start(threadId, first);
+      yield* Deferred.await(first).pipe(Effect.timeout("2 seconds"));
+      const two = yield* start(next, both);
+      yield* Deferred.await(both).pipe(Effect.timeout("2 seconds"));
+      yield* Deferred.succeed(mesh, undefined);
+      const revision = yield* Fiber.join(one);
+      yield* Fiber.join(two);
+      for (const suffix of ["/gltf", "/features", "/variables", "/featurescript", "/elements"])
+        expect(
+          onshape.calls.filter(({ path }) => path.endsWith(suffix)),
+          suffix,
+        ).toHaveLength(1);
+      expect(world.models.saves).toHaveLength(1);
+      yield* world.update(revision, update(renamed(sketch, "Changed")));
+      expect((yield* mirror.readDraft({ threadId: next })).workingFeatures).toEqual(base);
+    }),
+  );
+
+  it.effect(
+    "cold link starts the mesh first and prepares only verified inputs while it loads",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror } = world;
+        onshape.table = SIZES;
+        onshape.edit([...base, wordless("Pin")]);
+        const variables = yield* Deferred.make<void>();
+        const mesh = yield* Deferred.make<void>();
+        const sketchRead = yield* Deferred.make<void>();
+        const ready = yield* Deferred.make<CadMirror.PickInputs>();
+        onshape.before = (path) => {
+          if (path.endsWith(`/e/${ELEMENT}/variables`)) return Deferred.await(variables);
+          if (path.endsWith("/gltf")) return Deferred.await(mesh);
+          if (path.endsWith("/featurescriptrepresentation"))
+            return Deferred.succeed(sketchRead, undefined).pipe(Effect.asVoid);
+          return Effect.void;
+        };
+        const opening = yield* mirror
+          .importPartStudio({ threadId, url: URL, onlyIfEmpty: true }, undefined, (inputs) =>
+            Deferred.succeed(ready, inputs).pipe(Effect.asVoid),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(sketchRead).pipe(Effect.timeout("2 seconds"));
+        const paths = onshape.calls.map(({ path }) => path.split("/").at(-1));
+        expect(paths).toContain("gltf");
+        expect(paths.indexOf("gltf")).toBeLessThan(paths.indexOf("featurescriptrepresentation"));
+        expect(yield* Deferred.isDone(ready)).toBe(false);
+        yield* Deferred.succeed(variables, undefined);
+        const inputs = yield* Deferred.await(ready).pipe(Effect.timeout("2 seconds"));
+        expect(inputs.source.microversionId).toBe(onshape.microversion);
+        expect(inputs.variableTables[0]?.variables).toEqual(SIZES);
+        expect(inputs.features.at(-1)).toEqual(wordless("Pin"));
+        expect(new TextDecoder().decode(inputs.text!)).toContain(onshape.microversion);
+        expect(onshape.calls.some(({ path }) => path.endsWith("/featurescript"))).toBe(true);
+        expect(world.models.saves).toHaveLength(0);
+        yield* Deferred.succeed(mesh, undefined);
+        yield* Fiber.join(opening);
+        expect(yield* mirror.sketchText({ threadId })).not.toBeNull();
+        expect(onshape.calls.filter(isTextRead)).toHaveLength(1);
+        expect(world.models.saves).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "cold link does not wait for sibling tabs or lose a size typed before they answer",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        const others = yield* Deferred.make<void>();
+        world.onshape.before = (path) =>
+          path.endsWith(`/e/${OTHER_TAB}/variables`) ? Deferred.await(others) : Effect.void;
+        const revision = yield* world.import().pipe(Effect.timeout("2 seconds"));
+        expect((yield* world.draft).variableStudios[0]?.usedBy).toBeUndefined();
+        const edit = change("width", "50 mm");
+        const edited = yield* world.setValues(revision, edit);
+        yield* Deferred.succeed(others, undefined);
+        const current = yield* world.draft.pipe(
+          Effect.repeat({ until: (draft) => draft.variableStudios[0]?.usedBy !== undefined }),
+          Effect.timeout("2 seconds"),
+        );
+        expect(current.variableStudios[0]?.usedBy).toEqual(["Part Studio 2"]);
+        expect(current.variableChanges).toEqual([edit]);
+        expect(current.revision).toBe(edited.revision);
+      }),
+  );
+
+  it.effect("cold link never draws an empty list or a stale mesh when Main moves", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { onshape } = world;
+      const requested = yield* Deferred.make<void>();
+      onshape.before = (path) => {
+        if (path.endsWith("/gltf"))
+          return Deferred.succeed(requested, undefined).pipe(Effect.asVoid);
+        if (path.endsWith("/variables") && onshape.microversion === version(1))
+          return Deferred.await(requested).pipe(
+            Effect.tap(() => Effect.sync(() => onshape.edit([]))),
+          );
+        return Effect.void;
+      };
+      onshape.status = (path) =>
+        path.includes(`/m/${version(1)}/`) && path.endsWith("/gltf") ? 500 : 200;
+      yield* world.import().pipe(Effect.timeout("2 seconds"));
+      expect((yield* world.draft).baseFeatures).toEqual([]);
+      expect(world.models.saves).toHaveLength(0);
+      expect(
+        onshape.calls.some(
+          ({ path }) => path.includes(`/m/${version(2)}/`) && path.endsWith("/gltf"),
+        ),
+      ).toBe(false);
+    }),
+  );
 
   // A hidden comparison must still find the text used in the preview. A missed read
   // must be retried on return, without fetching a sibling's text a second time.
