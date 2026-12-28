@@ -345,6 +345,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let shape: { readonly batchId: string; readonly microversionId: OnshapeMicroversionId } | null =
     null;
   let beforeSyncReads = () => {};
+  let beforeImport = Effect.void;
   let failKeeping = false;
   let modelsFail: "fail" | "die" | false = false;
   const shapesSaved: Array<string> = [];
@@ -549,6 +550,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         return;
       }
       if (discardRevision === undefined) return yield* syncKeepingEdits;
+      yield* beforeImport;
       lastSent = sent;
       yield* Queue.offer(syncs, discardRevision);
       if (draft.manifest === null) {
@@ -607,11 +609,11 @@ const startWorld = Effect.fn("startWorld")(function* (
           }),
         openPart: () => Effect.die("A batch opens nothing."),
         openRobot: () => Effect.die("A batch opens nothing."),
-        syncRobot: () => Effect.die("unused"),
+        syncRobot: (input) => (input.resume ? Effect.void : Effect.die("unused")),
         partLag: () => Effect.die("unused"),
         lags: () => Effect.die("unused"),
         partStatus: () => Stream.die("unused"),
-        robotStatus: () => Stream.die("unused"),
+        robotStatus: () => Stream.make(null),
       }),
     ),
     Layer.provide(
@@ -824,7 +826,8 @@ const startWorld = Effect.fn("startWorld")(function* (
               : Effect.fail(new CadRequestError({ reason: "no-local-copy" })),
           ),
         noteMerge: ({ draftRevision }) => Effect.sync(() => void merges.add(draftRevision)),
-        sync: () => Effect.die("The robot would stay behind. CadPartAndRobot does it."),
+        sync: (input) =>
+          input.sent ? syncPart(input) : Effect.die("The robot would stay behind."),
       }),
     ),
     Layer.provide(
@@ -1390,6 +1393,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     shapesSaved,
     looksShown,
     /** What someone else does before a sync reads main, such as the one after a merge was checked. */
+    pauseImport: (until: Effect.Effect<void>) => {
+      beforeImport = until;
+    },
     beforeSync: (act: () => void) => {
       beforeSyncReads = act;
     },
@@ -10834,6 +10840,44 @@ const quitDuringCleanup = Effect.fnUntraced(function* (world: World) {
 });
 
 const owner = { _tag: "signed-in", name: "Owner", accountId } as const;
+for (const interruption of ["before import", "new edit", "unreadable", "new main"] as const) {
+  scenario(`restart adoption: ${interruption}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const waiting = yield* Deferred.make<void>();
+      world.pauseImport(Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)));
+      world.change(withRadius);
+      yield* applyAndSettle(world);
+      yield* world.merge;
+      yield* Deferred.await(waiting).pipe(Effect.timeout("3 seconds"));
+      if (interruption === "new edit") world.change(setValue("Fillet", "radius", "9 mm"));
+      if (interruption === "unreadable") world.breakWorkingFile();
+      if (interruption === "new main") onshape.edit(onshape.mainId, "new change", everyKind);
+      const before = world.draft();
+      world.pauseImport(Effect.void);
+      world.onRestart(Stream.make(owner));
+      yield* world.restart;
+      if (interruption !== "new main") {
+        yield* world.latest.pipe(
+          Stream.filter((batch) => batch?.branchWorkspaceId === null && !batch.finishing),
+          Stream.runHead,
+          Effect.timeout("3 seconds"),
+        );
+      }
+      yield* turnsForWeaver(world);
+      if (interruption === "before import") {
+        assert.strictEqual(
+          world.draft().manifest?.source.microversionId,
+          onshape.main().microversion,
+        );
+        assert.deepEqual(world.draft().baseFeatures, onshape.readMain());
+      } else assert.deepEqual(world.draft(), before);
+      assert.lengthOf(onshape.calls.filter(isMerge), 1);
+      assert.lengthOf(onshape.branches(), interruption === "new main" ? 1 : 0);
+    }),
+  );
+}
+
 scenario(
   "restart cleanup: only the owner can finish deleting a merged branch, without opening the chat",
   (world) =>
@@ -10859,7 +10903,7 @@ scenario(
       yield* SubscriptionRef.set(session, owner);
       yield* Deferred.await(deleted).pipe(Effect.timeout("3 seconds"));
       yield* world.latest.pipe(
-        Stream.filter((batch) => batch?.branchWorkspaceId === null),
+        Stream.filter((batch) => batch?.branchWorkspaceId === null && !batch.finishing),
         Stream.runHead,
         Effect.timeout("3 seconds"),
       );

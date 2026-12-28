@@ -481,8 +481,8 @@ const Single = Schema.Struct({
   asks: CadBatch.fields.asks,
   /** The version of main that Onshape said the merge made. Whatever others did since, it stays readable. */
   mergedAs: Schema.optionalKey(OnshapeMicroversionId),
-  /** Main held the whole draft at this merge. The merge reply alone does not establish that. */
-  cleanupAt: Schema.optionalKey(OnshapeMicroversionId),
+  /** Main held the whole draft at this version. Cleared after local refresh and cleanup. */
+  finishingAt: Schema.optionalKey(OnshapeMicroversionId),
 });
 // Only these fields belong to one Part Studio. Branch identity, history proof, tables,
 // placement, agreement and merge state have one owner for the entire document.
@@ -847,7 +847,7 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
     firstSeen: _seen,
     lostAt: _time,
     mergedAs: _merged,
-    cleanupAt: _cleanup,
+    finishingAt: _cleanup,
     ...rest
   } = saved;
   return {
@@ -1589,8 +1589,8 @@ const make = Effect.gen(function* () {
           .pipe(logOnly("Could not note the new ids of features for placed parts"));
   };
 
-  // Only a checked, answered merge can leave automatic cleanup for the next process.
-  const needsCleanup = (saved: SavedBatch) => {
+  // Only a checked, answered merge can leave its refresh and cleanup to the next process.
+  const needsFinishing = (saved: SavedBatch) => {
     const { batch, checked, mergedAs } = saved;
     const { state } = batch;
     return (
@@ -1599,10 +1599,9 @@ const make = Effect.gen(function* () {
       state.mergedInto !== null &&
       state.mergedInto === batch.checkedAgainst &&
       state.microversionId === mergedAs &&
-      saved.cleanupAt === mergedAs &&
+      saved.finishingAt === mergedAs &&
       checked !== null &&
-      isOfThisApp(saved) &&
-      branchesOf(saved).some(({ isProven }) => isProven)
+      isOfThisApp(saved)
     );
   };
   const restoredMerges = new WeakSet<SavedBatch>();
@@ -1615,14 +1614,14 @@ const make = Effect.gen(function* () {
         const saved = yield* load(fileOf(threadId));
         if (saved?.previewThread !== undefined) return yield* requestError("storage-failed");
         if (saved !== null) yield* noteNewIds(threadId, saved);
-        // A restart can finish cleanup, never the merge or the sync.
+        // Only a verified merge can resume its local refresh and cleanup.
         // An unchecked merge can still be checked, and its shape is looked at until then.
         const isDone =
           saved !== null &&
           ["merged", "merged-broken", "discarded"].includes(saved.batch.state._tag);
         if (isDone) yield* dropModel({ threadId, saved });
         const initial = isDone ? withoutModel(saved) : saved;
-        if (initial && needsCleanup(initial)) restoredMerges.add(initial);
+        if (initial && needsFinishing(initial)) restoredMerges.add(initial);
         const ref: Ref = yield* SubscriptionRef.make(initial);
         refs.set(threadId, ref);
         return ref;
@@ -4120,7 +4119,7 @@ const make = Effect.gen(function* () {
     } else {
       yield* job.set({
         ...withState(job.saved, { _tag: "merged", ...merged }),
-        ...(mayRefresh && !merged.unchecked && { cleanupAt: merged.microversionId }),
+        ...(mayRefresh && !merged.unchecked && { finishingAt: merged.microversionId }),
       });
     }
     // Else it can be looked at until `afterMerge` has brought main's.
@@ -4186,43 +4185,6 @@ const make = Effect.gen(function* () {
     return jobFor(threadId, ref, saved);
   });
 
-  // The user may open a different chat. Inspect saved batches on sign-in without
-  // opening every chat or keeping its feature lists in memory.
-  const cleanAfterRestart = Effect.fnUntraced(function* (accountId: OnshapeUserId) {
-    if (!(yield* fs.exists(batchesDir))) return;
-    for (const name of yield* fs.readDirectory(batchesDir)) {
-      if (!name.endsWith(".json")) continue;
-      yield* Effect.gen(function* () {
-        const threadId = ThreadId.make(decodeURIComponent(name.slice(0, -5)));
-        if (path.basename(fileOf(threadId)) !== name) return;
-        const ref = refs.get(threadId);
-        const saved = ref ? yield* SubscriptionRef.get(ref) : yield* load(fileOf(threadId));
-        if (!saved || saved.accountId !== accountId || !needsCleanup(saved)) return;
-        const { batchId } = saved.batch;
-        yield* actions.withLock(
-          threadId,
-          Effect.gen(function* () {
-            const job = yield* jobOf({ threadId, batchId });
-            // A live Send owns its own cleanup, even when sign-in changes mid-refresh.
-            if (!restoredMerges.has(job.saved) || job.saved.accountId !== accountId) return;
-            // A restore since the merge can leave the branch as the only copy.
-            if ((yield* job.onshape.microversion(job.mainId)) !== job.saved.cleanupAt) return;
-            yield* removeBranches(job, { onlyUnchanged: true });
-          }),
-        );
-      }).pipe(logOnly("Could not finish cleaning up a merged CAD branch"));
-    }
-  });
-  yield* bridge.session.pipe(
-    Stream.map((session) => (session._tag === "signed-in" ? session.accountId : null)),
-    Stream.changes,
-    Stream.runForEach((id) =>
-      id ? cleanAfterRestart(id).pipe(logOnly("Could not read CAD batches")) : Effect.void,
-    ),
-    Effect.ignore,
-    Effect.forkScoped,
-  );
-
   const clearQueue = ({ threadId, batchId }: CadBatchInput) =>
     Effect.suspend(() => {
       const closed = takingNext.delete(batchId);
@@ -4234,6 +4196,32 @@ const make = Effect.gen(function* () {
         return rest;
       });
     });
+
+  const sentDraft = (
+    saved: SavedBatch,
+    merged?: CheckedMerge,
+    onRebased?: Sent["onRebased"],
+  ): Sent | undefined =>
+    saved.historySince === undefined
+      ? undefined
+      : {
+          plan: saved.batch.plan,
+          ...(merged && { merged }),
+          ...(saved.siblings && {
+            siblings: saved.siblings.map(({ plan, workingFeatures, featureIds, historySince }) => ({
+              plan,
+              workingFeatures,
+              featureIds,
+              historySince: historySince ?? -1,
+            })),
+          }),
+          featureIds: saved.batch.featureIds,
+          workingFeatures: saved.workingFeatures,
+          historySince: saved.historySince,
+          accountId: saved.accountId,
+          apiVersion: saved.apiVersion,
+          ...(onRebased && { onRebased }),
+        };
 
   /**
    * Brings the merged result into the local copy, keeping any newer edits to the same part,
@@ -4293,31 +4281,9 @@ const make = Effect.gen(function* () {
         if (modelId) merged = { ...merged, modelId };
       }
       let revisionAt: ((before: number) => number) | undefined;
-      const sent: Sent | undefined =
-        job.saved.historySince === undefined
-          ? undefined
-          : {
-              plan,
-              ...(merged && { merged }),
-              ...(job.saved.siblings && {
-                siblings: job.saved.siblings.map(
-                  ({ plan, workingFeatures, featureIds, historySince }) => ({
-                    plan,
-                    workingFeatures,
-                    featureIds,
-                    historySince: historySince ?? -1,
-                  }),
-                ),
-              }),
-              featureIds: job.saved.batch.featureIds,
-              workingFeatures: job.saved.workingFeatures,
-              historySince: job.saved.historySince,
-              accountId: job.saved.accountId,
-              apiVersion: job.saved.apiVersion,
-              onRebased: (map) => {
-                revisionAt = map;
-              },
-            };
+      const sent = sentDraft(job.saved, merged, (map) => {
+        revisionAt = map;
+      });
       const sync = together
         .syncPart({
           threadId,
@@ -4426,10 +4392,32 @@ const make = Effect.gen(function* () {
     step: NonNullable<CadBatch["finishing"]>,
     work: Effect.Effect<A, E, R>,
   ) => Effect.flatMap(beginFinishing(threadId, step), ({ end }) => work.pipe(Effect.ensuring(end)));
-  /** Then also the assembly that is read again because of it is through. */
+  const waitForDrawing = (threadId: ThreadId) =>
+    together.robotStatus({ threadId }).pipe(
+      Stream.filter((status) => !status?.isLoading),
+      Stream.runHead,
+    );
+
+  // Cleanup can finish before the assembly has all its shapes. Keep the receipt
+  // eligible through that gap, without delaying a second Send on the download.
+  const finished = Effect.fnUntraced(function* (job: Job) {
+    if (!job.saved.finishingAt || branchesOf(job.saved).length) return;
+    const { finishingAt: _, ...done } = job.saved;
+    yield* job.set(done);
+  });
   const updateAfterMerge = (input: CadBatchInput, merged?: CheckedMerge) =>
     afterMerge(merged ? { ...input, receipt: merged } : input).pipe(
       Effect.andThen(together.settled({ threadId: input.threadId })),
+      Effect.tap(() =>
+        inBackground(
+          waitForDrawing(input.threadId).pipe(
+            Effect.andThen(
+              actions.withLock(input.threadId, jobOf(input).pipe(Effect.flatMap(finished))),
+            ),
+            logOnly("Could not mark a CAD refresh complete"),
+          ),
+        ),
+      ),
     );
 
   // The receipt identifies both parents. If either changed, or a later change
@@ -4505,7 +4493,7 @@ const make = Effect.gen(function* () {
     ) {
       yield* job.set({
         ...withState(job.saved, { _tag: "merged", ...result }),
-        cleanupAt: microversionId,
+        finishingAt: microversionId,
       });
       return copy;
     }
@@ -5091,6 +5079,106 @@ const make = Effect.gen(function* () {
       }),
     } satisfies SavedBatch;
   });
+
+  // Never replay the click or compare with a newer workspace. Only replace
+  // the precise local inputs of this Send, or finish its already imported robot.
+  const restoreCopy = Effect.fn("CadBatches.restoreCopy")(function* (
+    job: Job,
+    microversionId: OnshapeMicroversionId,
+  ) {
+    const { threadId, saved } = job;
+    const { plan } = saved.batch;
+    const draft = yield* mirror.readDraft({ threadId }).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
+        () => Effect.succeed(null),
+      ),
+    );
+    const manifest = draft?.manifest;
+    if (
+      !draft ||
+      !manifest ||
+      manifest.accountId !== saved.accountId ||
+      manifest.apiVersion !== saved.apiVersion ||
+      draft.workingFilesProblem !== null ||
+      !isSamePart(manifest.source, plan.source)
+    )
+      return;
+    if (manifest.source.microversionId !== microversionId) {
+      if (draft.revision !== plan.draftRevision || plan.placed || saved.historySince === undefined)
+        return;
+      const now = yield* documentSnapshot(threadId, { ...draft, manifest });
+      if (!samePreviewInputs(saved, now)) return;
+      const merged = checkedMerge(job, microversionId, DateTime.formatIso(yield* DateTime.now));
+      const sent = sentDraft(saved, merged ?? undefined);
+      if (!sent) return;
+      yield* mirror.sync({
+        threadId,
+        sent,
+        discardRevision: plan.draftRevision,
+        expectedMicroversionId: microversionId,
+      });
+    }
+    yield* together.syncRobot({
+      threadId,
+      resume: { base: plan.source, accountId: saved.accountId, microversionId },
+    });
+    const robot = Option.getOrNull(yield* waitForDrawing(threadId));
+    // The download can take minutes. Check for a restore before deleting anything.
+    if (
+      (robot || manifest.source.microversionId !== microversionId) &&
+      branchesOf(saved).length &&
+      (yield* job.onshape.microversion(job.mainId)) !== microversionId
+    )
+      return yield* requestError("main-keeps-changing");
+  });
+
+  // The user may open a different chat. Inspect saved batches on sign-in without
+  // opening every chat or keeping its feature lists in memory.
+  const finishAfterRestart = Effect.fnUntraced(function* (accountId: OnshapeUserId) {
+    if (!(yield* fs.exists(batchesDir))) return;
+    for (const name of yield* fs.readDirectory(batchesDir)) {
+      if (!name.endsWith(".json")) continue;
+      yield* Effect.gen(function* () {
+        const threadId = ThreadId.make(decodeURIComponent(name.slice(0, -5)));
+        if (path.basename(fileOf(threadId)) !== name) return;
+        const ref = refs.get(threadId);
+        const saved = ref ? yield* SubscriptionRef.get(ref) : yield* load(fileOf(threadId));
+        if (!saved || saved.accountId !== accountId || !needsFinishing(saved)) return;
+        const { batchId } = saved.batch;
+        yield* actions.withLock(
+          threadId,
+          Effect.gen(function* () {
+            const job = yield* jobOf({ threadId, batchId });
+            // A live Send owns its own cleanup, even when sign-in changes mid-refresh.
+            if (!restoredMerges.has(job.saved) || job.saved.accountId !== accountId) return;
+            const version = job.saved.finishingAt;
+            if (!version) return;
+            yield* whileFinishing(
+              threadId,
+              "restoring",
+              Effect.gen(function* () {
+                // A restore since the merge can leave the branch as the only copy.
+                if ((yield* job.onshape.microversion(job.mainId)) !== version) return;
+                yield* restoreCopy(job, version);
+                yield* removeBranches(job, { onlyUnchanged: true });
+                yield* finished(job);
+              }),
+            );
+          }),
+        );
+      }).pipe(logOnly("Could not finish a CAD merge after restart"));
+    }
+  });
+  yield* bridge.session.pipe(
+    Stream.map((session) => (session._tag === "signed-in" ? session.accountId : null)),
+    Stream.changes,
+    Stream.runForEach((id) =>
+      id ? finishAfterRestart(id).pipe(logOnly("Could not read CAD batches")) : Effect.void,
+    ),
+    Effect.ignore,
+    Effect.forkScoped,
+  );
 
   // A document has one preview, even when two chats have it open. A preview never uses the
   // thread's batch ref, whose contents are what Merge, Discard and the Send card can see.

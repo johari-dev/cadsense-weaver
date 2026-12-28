@@ -54,7 +54,7 @@ import { differs, ShapeAgrees, ShapeDifference, useLargestPlace } from "./CadSha
 import { CadSyncButton, type SyncQuestion } from "./CadSyncButton";
 import { OpenOnshapeButton, OpenTabInOnshape } from "./OpenOnshapeButton";
 import { OtherAccount, useWrongAccount } from "./OtherAccount";
-import { CAD_SURFACE_CLASS } from "./surface";
+import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import type { CadActions } from "./useCadActions";
 
 interface BatchCardProps {
@@ -2020,6 +2020,12 @@ function InMain(props: BatchCardProps) {
       {notices}
     </>
   );
+  if (batch.finishing === "restoring" && !skipped)
+    return (
+      <p role="status" className={CAD_NOTE_CLASS}>
+        <T>Loading the newest model</T>
+      </p>
+    );
   if (props.dismissed && batch.finishing && !skipped)
     return (
       <div

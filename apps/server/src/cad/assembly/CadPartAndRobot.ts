@@ -505,7 +505,10 @@ const make = Effect.gen(function* () {
       yield* sync.pipe(Effect.ensuring(Effect.sync(() => finishAdoption(input.threadId, sent))));
     },
   );
-  const syncRobot = andThenRefresh(assemblies.sync);
+  const syncAndCompare = andThenRefresh(assemblies.sync);
+  // A restart is pinned to a receipt. Comparing afterwards could pick up a later Main.
+  const syncRobot: CadPartAndRobot["Service"]["syncRobot"] = (input) =>
+    input.resume ? assemblies.sync(input) : syncAndCompare(input);
   const openPart = Effect.fn("CadPartAndRobot.openPart")(function* (
     input: CadImportInput,
     during: OnlyInPlaceOf["during"] = (replace) => replace,
