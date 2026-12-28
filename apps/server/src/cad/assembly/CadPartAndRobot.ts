@@ -596,24 +596,21 @@ const make = Effect.gen(function* () {
     },
   );
   const syncAndCompare = andThenRefresh(assemblies.sync);
-  // A restart is pinned to a receipt. Comparing afterwards could pick up a later Main.
-  const syncRobot: CadPartAndRobot["Service"]["syncRobot"] = (input) =>
-    input.resume
-      ? assemblies.sync(input)
-      : syncAndCompare(input).pipe(
-          Effect.tap(
-            Effect.fnUntraced(function* () {
-              // Equal versions need no new draft, but the deferred read of the
-              // original shape may have failed. Retry it only on an explicit Sync.
-              const { threadId } = input;
-              const pair = yield* openPair(threadId);
-              if (!pair || pair.manifest.source.microversionId !== pair.robot.ref.microversionId)
-                return;
-              const { source, accountId } = pair.manifest;
-              yield* mirror.resumeShape({ threadId, source, accountId, onlyPending: true });
-            }),
-          ),
-        );
+  const syncRobot: CadPartAndRobot["Service"]["syncRobot"] = Effect.fn("CadPartAndRobot.syncRobot")(
+    function* (input) {
+      // A restart is pinned to a receipt. Comparing afterwards could pick up a later Main.
+      if (input.resume) return yield* assemblies.sync(input);
+      yield* syncAndCompare(input);
+      // Equal versions need no new draft, but the deferred read of the
+      // original shape may have failed. Retry it on Sync.
+      if (input.seen !== undefined || input.merged) return;
+      const { threadId } = input;
+      const pair = yield* openPair(threadId);
+      if (!pair || pair.manifest.source.microversionId !== pair.robot.ref.microversionId) return;
+      const { source, accountId } = pair.manifest;
+      yield* mirror.resumeShape({ threadId, source, accountId, onlyPending: true });
+    },
+  );
   const openPart = Effect.fn("CadPartAndRobot.openPart")(function* (
     input: CadImportInput,
     during: OnlyInPlaceOf["during"] = (replace) => replace,

@@ -7290,6 +7290,9 @@ it.each([
     );
     expect(unavailable.query()).not.toBeNull();
     expect(app.asked.models.slice(since)).toEqual([]);
+    await expect.element(button(/Sync$/)).toBeEnabled();
+    await button(/Sync$/).click();
+    expect(app.cad.calls.at(-1)?.method).toBe("syncAssembly");
     await act(() => app.cad.set({ syncing: true, readingShapeOnly: true }));
     await expect.element(unavailable).not.toBeInTheDocument();
     await act(() => app.cad.set({ syncing: false, shapeModelId: "read again" }));
