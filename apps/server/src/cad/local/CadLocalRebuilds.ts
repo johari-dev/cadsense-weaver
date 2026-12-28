@@ -106,7 +106,9 @@ export class CadLocalRebuilds extends Context.Service<
      */
     readonly watch: (input: CadThreadInput) => Stream.Stream<RebuildState>;
     /** Read the click's drawing without starting or stopping a panel subscription. */
-    readonly current: (input: CadThreadInput) => Effect.Effect<RebuildState>;
+    readonly current: (
+      input: CadThreadInput,
+    ) => Effect.Effect<RebuildState & { readonly immediateSize?: number }>;
     /** The result for the draft as it is now, or a newer one if it is edited meanwhile. */
     readonly rebuild: (input: CadThreadInput) => Effect.Effect<CadLocalResult, CadLocalError>;
     /** Bodies to name or color, built from the click even if the live draft has advanced. */
@@ -159,7 +161,7 @@ export class CadLocalRebuilds extends Context.Service<
 >()("t3/cad/local/CadLocalRebuilds") {}
 
 /** Moving the mouse across the sidebar listens to each thread for a moment, and edits come in bursts. */
-const SETTLE_TIME = "400 millis";
+export const SETTLE_TIME = "400 millis";
 
 /** The user waits for it before they can merge. The preview mostly built it all already. */
 const COMPARE_TIMEOUT = "1 minute";
@@ -206,6 +208,8 @@ interface Rebuilding {
   showing?: number;
   /** Survives an empty result after Undo or Send. Only used to discard late notifications. */
   lastStarted?: number;
+  /** The size revision that bypassed the mirror's typing delay. */
+  immediateSize?: number;
   /** Its own, because another thread may be building before this one's is stored. */
   readonly modelPath: string;
   readonly state: SubscriptionRef.SubscriptionRef<RebuildState>;
@@ -1703,6 +1707,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       if (saved && entry.lastStarted !== undefined && entry.lastStarted >= saved.revision)
         return saved.revision;
       const draft = saved ?? (yield* mirror.readDraft({ threadId }));
+      if (saved) entry.immediateSize = saved.revision;
+      else if (entry.lastStarted !== draft.revision) delete entry.immediateSize;
       entry.lastStarted = draft.revision;
       if (
         entry.original &&
@@ -1734,6 +1740,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
               threadId,
               Effect.suspend(() => {
                 delete entry.lastStarted;
+                delete entry.immediateSize;
                 return forgetPicture(entry);
               }),
             )
@@ -2148,7 +2155,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     ).pipe(Effect.andThen(builder.releaseAssembly)),
     current: Effect.fn("CadLocalRebuilds.current")(function* ({ threadId }: CadThreadInput) {
       const entry = threads.get(threadId);
-      return entry ? yield* SubscriptionRef.get(entry.state) : EMPTY;
+      if (!entry) return EMPTY;
+      const state = yield* SubscriptionRef.get(entry.state);
+      return entry.immediateSize === undefined
+        ? state
+        : { ...state, immediateSize: entry.immediateSize };
     }),
     preparePart,
     watch,

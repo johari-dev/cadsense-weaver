@@ -6256,6 +6256,10 @@ const make = Effect.gen(function* () {
         return Stream.make(null);
       const work = Effect.gen(function* () {
         if (!early) yield* Effect.sleep("650 millis");
+        // A saved size starts locally before the mirror settles. Keep that
+        // time for Undo on both worker and assembly requests to Onshape.
+        if ((yield* rebuilds.current({ threadId })).immediateSize === draftRevision)
+          yield* Effect.sleep(CadLocalRebuilds.SETTLE_TIME);
         // Wait for sign-in outside the workspace lock. Local pictures never wait for it.
         const session = Option.getOrNull(yield* Stream.runHead(bridge.session));
         if (session?._tag === "signed-out") {
