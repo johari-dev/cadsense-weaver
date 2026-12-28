@@ -141,6 +141,7 @@ function transformOf(
 
 /** What the geometry does not say, by part id and by face id. */
 export interface ModelDetails {
+  readonly bodyQueries?: CadModelHeader["bodyQueries"];
   readonly partColors: Readonly<Record<string, CadColor>>;
   /** Whether each part is a solid and not a surface. Unknown parts are left out. */
   readonly solidParts: Readonly<Record<string, boolean>>;
@@ -154,7 +155,7 @@ export interface ModelDetails {
 export function writeModelFile(
   bodies: ReadonlyArray<TessellatedBody>,
   edges: ReadonlyMap<string, TessellatedEdges>,
-  { partColors, solidParts, faceFeatureIds }: ModelDetails,
+  { partColors, solidParts, faceFeatureIds, bodyQueries }: ModelDetails,
 ): Uint8Array {
   const parts: Array<CadPart> = [];
   const meshes: Array<SharedMesh> = [];
@@ -209,13 +210,14 @@ export function writeModelFile(
     });
   }
 
-  return layOut(parts, meshes, bounds ?? { min: [0, 0, 0], max: [0, 0, 0] });
+  return layOut(parts, meshes, bounds ?? { min: [0, 0, 0], max: [0, 0, 0] }, bodyQueries);
 }
 
 function layOut(
   parts: ReadonlyArray<CadPart>,
   shared: ReadonlyArray<SharedMesh>,
   bounds: Box,
+  bodyQueries: CadModelHeader["bodyQueries"],
 ): Uint8Array {
   const total = (key: keyof Shape) =>
     shared.reduce((length, { shape }) => length + shape[key].length, 0);
@@ -254,7 +256,14 @@ function layOut(
       },
     };
   });
-  const header: CadModelHeader = { formatVersion: 1, bounds, meshes, parts, sections };
+  const header: CadModelHeader = {
+    formatVersion: 1,
+    bounds,
+    meshes,
+    parts,
+    sections,
+    ...(bodyQueries && { bodyQueries }),
+  };
   const json = Buffer.from(JSON.stringify(header));
   const headerLength = Math.ceil(json.length / 4) * 4;
   const start = 8 + headerLength;

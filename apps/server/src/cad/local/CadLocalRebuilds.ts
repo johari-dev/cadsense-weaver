@@ -60,6 +60,7 @@ import {
 } from "./afterSendPicture.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
+import { bodyEdits, previewBodies } from "./previewBodies.ts";
 import { previewChecks } from "./previewChecks.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
 
@@ -630,6 +631,72 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     return sameJson(now.variableTables, draft.variableTables);
   });
 
+  // This drawing uses Onshape's synced bodies directly. It neither needs a comparison
+  // of the original nor supplies one to Send or to a later rebuild.
+  const drawBodies = Effect.fn("CadLocalRebuilds.drawBodies")(
+    function* (
+      threadId: ThreadId,
+      draft: CadDraft,
+      modelPath: string,
+      comparedWith: string,
+      base: Base,
+    ): Effect.fn.Return<CadLocalResult | null, PlatformError.PlatformError | CadLocalError> {
+      const edits = bodyEdits(draft);
+      if (!edits) return null;
+      if ((yield* fs.stat(comparedWith)).size > 64 * 1024 ** 2) return null;
+      const file = yield* fs.readFile(comparedWith);
+      const preview = yield* Effect.try({
+        try: () => previewBodies(file, edits),
+        catch: () => ({ _tag: "UnreadableBodyPreview" as const }),
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (!preview) return null;
+      const modelId = NodeCrypto.createHash("sha256").update(preview.file).digest("hex");
+      const features = draft.workingFeatures.map((f) => notBuilt(f.featureId));
+      const result = checks.assess(draft, base.request, yield* engineId, {
+        draftRevision: draft.revision,
+        features,
+        modelId: null,
+        stop: {
+          featureId: null,
+          reason: "not-compared",
+          message:
+            "This drawing uses the synced parts. The feature list has not been rebuilt here.",
+        },
+        leftOut: leftOutOf(draft, new Set(), false),
+        partly: {
+          bodyPreview: true,
+          modelId,
+          made: preview.made,
+          doubtful: [],
+          leftOut: [],
+          features: features.map((f, i) =>
+            i < draft.baseFeatures.length ? f : { ...f, status: "OK" },
+          ),
+        },
+      });
+      if (!result.partly) return null;
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.writeFile(modelPath, preview.file);
+      const source = { _tag: "local", draftRevision: draft.revision, modelId } as const;
+      if (
+        !(yield* models.saveLocal({
+          threadId,
+          source,
+          modelPath,
+          comparedWith,
+          base: draft.manifest?.source ?? null,
+        }))
+      )
+        return null;
+      if (!(yield* isCurrent(threadId, draft))) {
+        yield* models.dropLocal(threadId, source);
+        return null;
+      }
+      return result;
+    },
+    Effect.orElseSucceed(() => null),
+  );
+
   /**
    * Rebuilds what `draft` holds, and keeps its shape, as the one of `of`, if it may be shown. The
    * unedited part is checked against Onshape's shape first.
@@ -647,8 +714,21 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     prepareFor?: Rebuilding,
     hasPicture = false,
     previewClosed?: Deferred.Deferred<void>,
+    live?: Rebuilding,
   ) {
     const { onshape, features: baseFeatures } = base.request;
+    const drawing =
+      live && onshape?.path && !base.referencePending && !prepareFor
+        ? yield* drawBodies(threadId, draft, modelPath, onshape.path, base)
+        : null;
+    // Leave rebuilding set. The viewer can draw immediately while agents,
+    // milestones and Send wait for the worker's own result.
+    if (live && drawing)
+      yield* SubscriptionRef.update(live.state, ({ original, ...state }) => ({
+        ...state,
+        ...(original === "incomplete" && { original }),
+        result: drawing,
+      }));
     if (of._tag === "local" && base.comparison === null && onshape?.path)
       yield* builder.finishComparison(onshape.path);
     const original = yield* judgeBase(threadId, modelPath, base);
@@ -775,6 +855,18 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     /** What a milestone has stays to look at once its base is gone, so nothing is changed after that. */
     const inPlace = <A, E>(change: Effect.Effect<A, E>) =>
       of._tag === "local" ? change : mirror.whileRestorable({ threadId, ...of }, change);
+    if (drawing?.partly && !isWhole) {
+      // Keep the complete drawing with the actual stop when the worker
+      // could only draw part of the edit. A comparison may have withdrawn it.
+      const verdict = resultOf(isThere);
+      if (
+        verdict.stop &&
+        (!inParts || isIncompleteDrawing(verdict)) &&
+        (yield* isCurrent(threadId, draft)) &&
+        !checks.blocked(drawing.partly)
+      )
+        return { ...verdict, partly: drawing.partly };
+    }
     if (modelId === null) yield* inPlace(models.dropLocal(threadId, of));
     else {
       const source = { ...of, modelId };
@@ -1212,6 +1304,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       watching && clean ? entry : undefined,
       !!picture,
       entry.previewClosed,
+      entry,
     ).pipe(
       Effect.tap((built) => {
         if (built.modelId && draft.manifest && base.comparison?.result === "same") {
@@ -1445,7 +1538,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const done = yield* changes.pipe(
         Stream.filter(
           ({ rebuilding, result }) =>
-            rebuilding === null || (result !== null && result.draftRevision >= revision),
+            rebuilding === null ||
+            (result !== null && !result.partly?.bodyPreview && result.draftRevision >= revision),
         ),
         Stream.runHead,
       );
@@ -1580,8 +1674,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const picture = state.picture?.draftRevision === draftRevision ? state.picture : undefined;
       const partly = picture ? picture.partly : result?.partly;
       if (
-        (!picture && (rebuilding !== null || result?.draftRevision !== draftRevision)) ||
-        !partly?.level ||
+        (!picture &&
+          ((rebuilding !== null && !partly?.bodyPreview) ||
+            result?.draftRevision !== draftRevision)) ||
+        (!partly?.level && !partly?.bodyPreview) ||
         partly.modelId !== localModelId ||
         !sameJson(partly.made, made)
       )
@@ -1597,24 +1693,41 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             sameJson(draft.manifest?.source, picture.source)
           );
         return (
-          now.rebuilding === null &&
-          now.result === result &&
+          (now.rebuilding === null || partly.bodyPreview === true) &&
+          now.result?.partly === partly &&
           entry.running?.madeOf === previewKey(draft)
         );
       });
       if (!(yield* current())) return null;
       const saved = (modelId: string) => ({ modelId, path: cadModelPath(path, stateDir, modelId) });
-      const answer = yield* builder.build({
+      const compare = builder.build({
         draft: threadId,
         comparePreview: {
           local: picture
             ? { modelId: localModelId, path: entry.modelPath + ".picture" }
             : saved(localModelId),
           onshape: saved(onshapeModelId),
+          ...(partly.bodyPreview && { bodyPreview: true as const }),
           made,
         },
       });
-      if (!(yield* current())) return null;
+      // A full mesh comparison can occupy the worker for seconds. Yield it
+      // as soon as another edit, a sync or a better local model replaces us.
+      const answer = partly.bodyPreview
+        ? yield* Effect.raceFirst(
+            compare,
+            SubscriptionRef.changes(entry.state).pipe(
+              Stream.filter(
+                (next) =>
+                  (next.rebuilding ?? next.result?.draftRevision) !== draftRevision ||
+                  next.result?.partly !== partly,
+              ),
+              Stream.runHead,
+              Effect.as(null),
+            ),
+          )
+        : yield* compare;
+      if (!answer || !(yield* current())) return null;
       const geometry =
         answer.type === "ended" || answer.comparison.result === "not-compared"
           ? null
@@ -1623,6 +1736,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       if (!verdict) return null;
       yield* checks.remember(partly, verdict);
       if (verdict === "differs") {
+        if (partly.bodyPreview)
+          yield* Effect.logWarning("Onshape corrected a drawing made from synced bodies.", {
+            draftRevision,
+          });
         // A new listener can receive a completed preview without rebuilding.
         for (const item of threads.values()) {
           const { picture, result } = yield* SubscriptionRef.get(item.state);

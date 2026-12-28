@@ -1,6 +1,6 @@
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { sameTessellation } from "./sameTessellation.ts";
-import { compareParts, measureModel, treeOf, type Part } from "./shapeDifference.ts";
+import { compareParts, makePairing, measureModel, treeOf, type Part } from "./shapeDifference.ts";
 import type { CompareRequest, Comparison } from "./workerMessages.ts";
 
 const unavailable = { result: "not-compared" } as const;
@@ -33,13 +33,31 @@ function outside(one: Part, other: Part) {
   return false;
 }
 
+const possiblySame = (one: Part, two: Part) =>
+  one.isSolid === two.isSolid && !outside(one, two) && !outside(two, one);
+
 /** The saved local file mixes our new solids with untouched Onshape meshes.
  * Each must match its own counterpart, even if two bodies have traded places. */
 export function comparePreview(
   local: Uint8Array,
   onshape: Uint8Array,
   made: CompareRequest["comparePreview"]["made"],
+  bodyPreview = false,
 ): Comparison {
+  if (bodyPreview) {
+    // Copied parts have no synced id. Pair the two complete sets in world
+    // space, both at Onshape mesh tolerance. This cannot certify a rebuild.
+    const difference = compareParts(measureModel(local, false), measureModel(onshape, false));
+    if (!difference) return { result: "same" };
+    // Coarser chords can explain a difference only if all unmatched
+    // bodies still pair one to one. This never establishes agreement.
+    if (
+      difference.ours.length === difference.theirs.length &&
+      difference.theirs.every(makePairing(difference.ours, possiblySame).findTwin)
+    )
+      return unavailable;
+    return { result: "differs", how: difference.first.text, places: null };
+  }
   const here = readShapeFile(local);
   const there = readShapeFile(onshape);
   const ids = new Set(here.header.parts.map((part) => part.partId));
@@ -75,12 +93,7 @@ export function comparePreview(
     if (!difference) continue;
     const one = ours[0],
       two = theirs[0];
-    if (
-      id === undefined &&
-      one.isSolid === two.isSolid &&
-      !outside(one, two) &&
-      !outside(two, one)
-    ) {
+    if (id === undefined && possiblySame(one, two)) {
       uncertain = true;
       continue;
     }

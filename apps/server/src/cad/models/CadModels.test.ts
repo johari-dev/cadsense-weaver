@@ -412,6 +412,7 @@ const save = Effect.fn("test.save")(function* (
       | "partColors"
       | "solidParts"
       | "faceFeatureIds"
+      | "bodyQueries"
       | "isSamePart"
     >
   >,
@@ -718,8 +719,10 @@ it.layer(layerTest)("CadModels", (it) => {
           body.faces.slice(1).map(({ id }) => [id, [OnshapeFeatureId.make(`made-${id}`)]] as const),
         ),
       );
-      const model = yield* saveRecorded("features", { faceFeatureIds });
+      const bodyQueries = { solids: ["a"], createdBy: { base: ["a"], later: [] } };
+      const model = yield* saveRecorded("features", { faceFeatureIds, bodyQueries });
       const { bytes } = yield* download(model.relativeUrl);
+      expect(open(bytes).header.bodyQueries).toEqual(bodyQueries);
       for (const { part } of drawn(bytes)) {
         expect(part.faceFeatureIds).toEqual(part.faceIds.map((id) => faceFeatureIds.get(id) ?? []));
       }
@@ -742,11 +745,15 @@ it.layer(layerTest)("CadModels", (it) => {
       const later = { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) };
       expect(yield* models.noteFaceMakers({ threadId, base: later, faceFeatureIds })).toBe(false);
       expect((yield* read("makers")).modelId).toBe(branch.modelId);
-      expect(yield* models.noteFaceMakers({ threadId, base, faceFeatureIds })).toBe(true);
+      const bodyQueries = { solids: ["a"], createdBy: { base: ["a"] } };
+      expect(yield* models.noteFaceMakers({ threadId, base, faceFeatureIds, bodyQueries })).toBe(
+        true,
+      );
       const synced = yield* read("makers");
       expect(synced.modelId).not.toBe(branch.modelId);
       expect((yield* read("makers", source)).modelId).toBe(branch.modelId);
       const { bytes } = yield* download(synced.relativeUrl);
+      expect(open(bytes).header.bodyQueries).toEqual(bodyQueries);
       for (const { part } of drawn(bytes)) {
         expect(part.faceFeatureIds).toEqual(part.faceIds.map((id) => faceFeatureIds.get(id)));
       }

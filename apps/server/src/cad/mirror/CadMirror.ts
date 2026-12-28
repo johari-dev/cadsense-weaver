@@ -610,8 +610,7 @@ const make = Effect.gen(function* () {
         if (done) return;
       }
       const { shape, partsWithoutShape } = yield* geometry(reads, microversionId);
-      const faceFeatureIds =
-        shape === null ? null : yield* reads.faceMakers(microversionId, features);
+      const makers = shape === null ? null : yield* reads.faceMakers(microversionId, features);
       yield* Effect.gen(function* () {
         const copy = yield* open(threadId);
         if (!sameJson(copy?.manifest?.source, source)) return;
@@ -623,14 +622,14 @@ const make = Effect.gen(function* () {
             source: { _tag: "synced", base },
             microversionId,
             ...shape,
-            faceFeatureIds: faceFeatureIds ?? new Map(),
+            ...(makers ?? { faceFeatureIds: new Map() }),
             isSamePart: true,
           })) !== null;
         if (shape === null)
           yield* models.dropSynced({ threadId, base, partsWithoutShape, isSamePart: true });
         // Without any parts there are no faces to ask about.
         const isEmpty = shape === null && partsWithoutShape === 0;
-        if (isEmpty || (isDrawn && faceFeatureIds !== null))
+        if (isEmpty || (isDrawn && makers !== null))
           yield* copies.touch(threadId, { faceMakersKnown: true });
       }).pipe((save) => copyLock.withLock(threadId, save));
     }).pipe(
@@ -670,11 +669,11 @@ const make = Effect.gen(function* () {
     features: LocalCopies.OpenCopy["baseFeatures"],
   ) {
     const reading = yield* Effect.gen(function* () {
-      const faceFeatureIds = yield* reads.faceMakers(source.microversionId, features);
-      if (faceFeatureIds === null) return;
+      const makers = yield* reads.faceMakers(source.microversionId, features);
+      if (makers === null) return;
       yield* Effect.gen(function* () {
         if (!sameJson((yield* open(threadId))?.manifest?.source, source)) return;
-        if (yield* models.noteFaceMakers({ threadId, base: source, faceFeatureIds })) {
+        if (yield* models.noteFaceMakers({ threadId, base: source, ...makers })) {
           yield* copies.touch(threadId, { faceMakersKnown: true });
           yield* announce(threadId);
         }
@@ -1645,9 +1644,9 @@ const make = Effect.gen(function* () {
         : link?.mesh
           ? yield* Fiber.join(link.mesh)
           : yield* geometry(reads, microversionId);
-    const faceFeatureIds =
+    const makers =
       shape === null
-        ? new Map<string, never>()
+        ? { faceFeatureIds: new Map<string, never>() }
         : link?.makers
           ? yield* Fiber.join(link.makers)
           : yield* reads.faceMakers(microversionId, features);
@@ -1671,7 +1670,7 @@ const make = Effect.gen(function* () {
           source: { _tag: "synced", base: { elementId: studio.elementId, microversionId } },
           microversionId,
           ...shape,
-          faceFeatureIds: faceFeatureIds ?? new Map(),
+          ...(makers ?? { faceFeatureIds: new Map() }),
           isSamePart,
         });
       } else if (!keepsShape && !adopted) {
@@ -1708,7 +1707,7 @@ const make = Effect.gen(function* () {
                 ? saved.faceMakersKnown
                 : keepsShape || (adopted && unchanged)
                   ? (latest?.faceMakersKnown ?? false)
-                  : faceFeatureIds !== null && !isShapeLater,
+                  : makers !== null && !isShapeLater,
           },
           {
             author: "user",

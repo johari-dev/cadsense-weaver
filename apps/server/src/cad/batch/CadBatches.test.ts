@@ -370,6 +370,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     withdrawn: new Set<NonNullable<CadLocalResult["partly"]>>(),
     missingBase: false,
     bodyReads: 0,
+    pictures: [] as Array<
+      Parameters<CadLocalRebuilds.CadLocalRebuilds["Service"]["comparePreview"]>[0]
+    >,
     /** While the shapes are compared, which is late in the check. */
     meanwhile: Effect.void as Effect.Effect<void>,
     check: { _tag: "same" } as CadShapeCheck,
@@ -963,7 +966,10 @@ const startWorld = Effect.fn("startWorld")(function* (
         releaseAssembly: Effect.void,
         preparePart: () => Effect.die("unused"),
         isBlocked: (partly) => comparing.withdrawn.has(partly),
-        comparePreview: () => Effect.succeed(null),
+        comparePreview: (input) => {
+          comparing.pictures.push(input);
+          return Effect.succeed(null);
+        },
         compareSent: (input) =>
           Effect.gen(function* () {
             comparing.asked.push(input);
@@ -5755,6 +5761,59 @@ scenario("Preview: a complete rebuild and an unchanged draft make no calls", (wo
     const complete = yield* world.watch().pipe(Stream.take(1), Stream.runCollect);
     assert.isUndefined(complete[0]?.preview);
     assert.deepEqual(world.onshape.calls, []);
+  }),
+);
+
+scenario(
+  "Preview: compare a synced-body drawing when the exact shape arrives, without a size verdict",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built(false, {
+        bodyPreview: true,
+        modelId: "interim",
+        made: [],
+        doubtful: [],
+        features: [],
+        leftOut: [],
+      });
+      const preview = yield* previewed(world);
+      if (preview._tag !== "ready") return assert.fail(preview._tag);
+      assert.deepEqual(world.comparing.pictures, [
+        {
+          threadId,
+          draftRevision: preview.draftRevision,
+          localModelId: "interim",
+          onshapeModelId: preview.modelId,
+          made: [],
+        },
+      ]);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.isFalse(world.onshape.calls.some(isMerge));
+    }),
+);
+
+// An inconclusive comparison can retry on a later event, but a stream of updates must not loop.
+scenario("Preview: retry an inconclusive body comparison only once", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    const update = world.built(false, {
+      bodyPreview: true,
+      modelId: "interim",
+      made: [],
+      doubtful: [],
+      features: [],
+      leftOut: [],
+    });
+    yield* update;
+    yield* world.watch().pipe(
+      Stream.filter(({ preview }) => preview?._tag === "ready" && !preview.checking),
+      Stream.take(3),
+      Stream.runForEach(() => Effect.yieldNow.pipe(Effect.andThen(update))),
+      Effect.timeout("6 seconds"),
+    );
+    assert.lengthOf(world.comparing.pictures, 2);
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
   }),
 );
 

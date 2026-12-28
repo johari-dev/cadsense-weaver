@@ -1022,6 +1022,9 @@ it("does not learn a mismatch from coarser chords but detects a moved cylinder",
     ]).result;
   assert.notStrictEqual(compare(0), "differs");
   assert.strictEqual(compare(0.002), "differs");
+  // Copies have no synced ids. Coarser chords cannot prove disagreement here either.
+  assert.notStrictEqual(comparePreview(local, file(42, 0), [], true).result, "differs");
+  assert.strictEqual(comparePreview(local, file(42, 0.002), [], true).result, "differs");
 });
 
 // A straight edge on a long narrow bar can be longer than the whole width

@@ -117,23 +117,52 @@ const decodeAnsweredTables = Schema.decodeUnknownEffect(AnsweredTables);
 const decodeVariableTables = Schema.decodeEffect(Schema.Array(OnshapeVariableTable));
 const decodeFeatureList = Schema.decodeUnknownEffect(FeatureList);
 
-/** The script's map of feature id to face ids, in Onshape's encoding of FeatureScript values. */
+/** The script's face and body queries, in Onshape's encoding of FeatureScript values. */
 const FaceMakers = Schema.Struct({
   result: Schema.Struct({
     value: Schema.Array(
       Schema.Struct({
-        key: Schema.Struct({ value: OnshapeFeatureId }),
-        value: Schema.Struct({ value: Schema.Array(Schema.Struct({ value: Schema.String })) }),
+        key: Schema.Struct({ value: Schema.String }),
+        value: Schema.Unknown,
       }),
     ),
   }),
 });
 const decodeFaceMakers = Schema.decodeUnknownEffect(FaceMakers);
+const decodeIds = Schema.decodeUnknownOption(
+  Schema.Struct({ value: Schema.Array(Schema.Struct({ value: Schema.String })) }),
+);
 
 /** Every character Onshape uses in feature ids, none of which can end a FeatureScript string. */
 const SCRIPT_SAFE_ID = /^[\w+/=.-]+$/;
-const faceMakersScript = (featureIds: ReadonlyArray<string>) =>
-  `function(context is Context, queries) { var out = {}; for (var id in ${JSON.stringify(featureIds)}) { out[id] = transientQueriesToStrings(evaluateQuery(context, qCreatedBy(makeId(id), EntityType.FACE))); } return out; }`;
+// A timeout loses the entire response. On the next ordinary sync of this tab
+// ask only for faces, even if the microversion changed in the meantime.
+const facesOnly = new WeakMap<OnshapeBridge.OnshapeBridge["Service"], Set<string>>();
+const faceMakersScript = (featureIds: ReadonlyArray<string>, bodies: boolean) =>
+  `function(context is Context, queries) {
+    var out = {};
+    const ids = ${JSON.stringify(featureIds)};
+    for (var id in ids) {
+      out[id] = transientQueriesToStrings(evaluateQuery(context, qCreatedBy(makeId(id), EntityType.FACE)));
+    }${
+      bodies
+        ? `
+    try silent {
+      const solids = transientQueriesToStrings(evaluateQuery(context, qAllSolidBodies()));
+      var count = size(solids);
+      for (var id in ids) {
+        const found = transientQueriesToStrings(evaluateQuery(context, qCreatedBy(makeId(id), EntityType.BODY)));
+        count += size(found);
+        if (count > 10000)
+          return out;
+        out[":body:" ~ id] = found;
+      }
+      out[":solids"] = solids;
+    }`
+        : ""
+    }
+    return out;
+  }`;
 
 /** Main may change while variables are read; after this many tries, someone is working in it. */
 const VARIABLE_READ_ATTEMPTS = 3;
@@ -328,21 +357,68 @@ export const make = (
         .filter((feature) => feature.featureType !== "newSketch")
         .map((feature) => feature.featureId)
         .filter((featureId) => SCRIPT_SAFE_ID.test(featureId));
-      if (featureIds.length === 0) return makers;
-      const { body } = yield* answered({
+      if (featureIds.length === 0) return { faceFeatureIds: makers };
+      const tab = [accountId, studio.documentId, studio.elementId].join("/");
+      const limited = facesOnly.get(bridge) ?? new Set<string>();
+      facesOnly.set(bridge, limited);
+      const bodies = featureIds.length <= 256 && !limited.has(tab);
+      const { result } = yield* answered({
         route: "read",
         method: "POST",
         path: `${pinned(microversionId)}/featurescript`,
         accountId,
-        body: { btType: "BTFeatureScriptEvalCall-2377", script: faceMakersScript(featureIds) },
-      });
-      const { result } = yield* decodeFaceMakers(body);
-      const facesOf = new Map(result.value.map(({ key, value }) => [key.value, value.value]));
+        body: {
+          btType: "BTFeatureScriptEvalCall-2377",
+          script: faceMakersScript(featureIds, bodies),
+        },
+      }).pipe(
+        Effect.flatMap(({ body }) => decodeFaceMakers(body)),
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            if (
+              bodies &&
+              (error._tag === "SchemaError" ||
+                (error._tag === "OnshapeUnavailableError" && error.maybeSent))
+            ) {
+              if (limited.size >= 256) limited.delete(limited.values().next().value!);
+              limited.add(tab);
+            }
+          }),
+        ),
+      );
+      const answers = new Map<string, string[]>();
+      let complete = bodies;
+      for (const { key, value } of result.value) {
+        const decoded = Option.getOrNull(decodeIds(value));
+        if (!decoded) {
+          if (!key.value.startsWith(":")) return null;
+          complete = false;
+          continue;
+        }
+        const ids = decoded.value.map((id) => id.value);
+        if (key.value.startsWith(":") && (ids.includes("") || new Set(ids).size !== ids.length))
+          complete = false;
+        answers.set(key.value, ids);
+      }
       // The answer is sorted by id, so build order comes from the feature list.
       for (const featureId of featureIds)
-        for (const { value: faceId } of facesOf.get(featureId) ?? [])
+        for (const faceId of answers.get(featureId) ?? [])
           makers.set(faceId, [...(makers.get(faceId) ?? []), featureId]);
-      return makers;
+      // Colons cannot occur in SCRIPT_SAFE_ID. Keep even an empty body query,
+      // but never manufacture an empty answer for a missing entry.
+      const solids = answers.get(":solids");
+      const createdBy = Object.fromEntries(
+        featureIds.flatMap((id) => {
+          const bodies = answers.get(":body:" + id);
+          return bodies ? [[id, bodies] as const] : [];
+        }),
+      );
+      return {
+        faceFeatureIds: makers,
+        ...(complete &&
+          solids &&
+          answers.size === result.value.length && { bodyQueries: { solids, createdBy } }),
+      };
     },
     Effect.catch((cause) =>
       Effect.logWarning("Onshape did not say which features made the faces.", { cause }).pipe(

@@ -2400,7 +2400,7 @@ const make = Effect.gen(function* () {
           ...(comparisonOnly && { comparisonOnly: true as const }),
           microversionId,
           ...shape,
-          faceFeatureIds: faceMakers ?? new Map(),
+          faceFeatureIds: faceMakers?.faceFeatureIds ?? new Map(),
         })
         .pipe(Effect.timeout(Duration.subtract(SHAPE_TIMEOUT, spent)));
       return model && { modelId: model.modelId, partIds: [...shape.solidParts.keys()], identities };
@@ -6021,6 +6021,7 @@ const make = Effect.gen(function* () {
   const coversEdit = ({ stop, partly }: CadLocalResult) =>
     !stop ||
     (partly &&
+      !partly.bodyPreview &&
       partly.level !== "probable" &&
       !partly.doubtful.length &&
       !partly.leftOut.length &&
@@ -6129,6 +6130,8 @@ const make = Effect.gen(function* () {
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        let comparing: { key: string; retry: boolean; pending: boolean } | undefined;
         const kept = yield* reopenPreview(threadId).pipe(Effect.orElseSucceed(() => null));
         const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
         const status =
@@ -6273,6 +6276,39 @@ const make = Effect.gen(function* () {
             if (shown._tag === "unavailable" && rebuilding === null && result && coversEdit(result))
               return local;
             return { ...local, preview: shown };
+          }),
+          Stream.tap(({ result, preview }) => {
+            const partly = result?.partly;
+            if (
+              !partly?.bodyPreview ||
+              preview?._tag !== "ready" ||
+              preview.checking ||
+              result?.draftRevision !== preview.draftRevision
+            )
+              return Effect.void;
+            const key = [preview.draftRevision, partly.modelId, preview.modelId].join("/");
+            if (comparing?.key === key && (comparing.pending || !comparing.retry))
+              return Effect.void;
+            const attempt = { key, pending: true, retry: comparing?.key !== key };
+            comparing = attempt;
+            return rebuilds
+              .comparePreview({
+                threadId,
+                draftRevision: preview.draftRevision,
+                localModelId: partly.modelId,
+                onshapeModelId: preview.modelId,
+                made: partly.made,
+              })
+              .pipe(
+                // Retry an inconclusive comparison once, on a later update for this picture.
+                Effect.tap((answer) =>
+                  Effect.sync(() => {
+                    attempt.pending = false;
+                    if (answer !== null) attempt.retry = false;
+                  }),
+                ),
+                Effect.forkIn(scope),
+              );
           }),
         );
       }),

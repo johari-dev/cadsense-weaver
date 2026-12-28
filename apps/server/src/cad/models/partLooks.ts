@@ -108,13 +108,16 @@ export const ownPartsIn = (
 export const withPartDetails = (
   file: Uint8Array,
   change: (part: CadPart, header: CadModelHeader) => CadPart,
+  bodyQueries?: CadModelHeader["bodyQueries"],
 ): Uint8Array => {
   const length = new DataView(file.buffer, file.byteOffset).getUint32(4, true);
   const header = JSON.parse(
     new TextDecoder().decode(file.subarray(8, 8 + length)),
   ) as CadModelHeader;
   const parts = header.parts.map((part) => change(part, header));
-  const json = Buffer.from(JSON.stringify({ ...header, parts }));
+  const json = Buffer.from(
+    JSON.stringify({ ...header, parts, ...(bodyQueries && { bodyQueries }) }),
+  );
   const start = 8 + Math.ceil(json.length / 4) * 4;
   const sections = file.subarray(8 + length);
   const next = new Uint8Array(start + sections.length);

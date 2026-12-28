@@ -103,6 +103,8 @@ export const CadLocalResult = Schema.Struct({
    */
   partly: Schema.optionalKey(
     Schema.Struct({
+      /** A drawing of whole bodies on the synced mesh. Still request the exact preview. */
+      bodyPreview: Schema.optionalKey(Schema.Literal(true)),
       /** Size preview only. A probable result still needs a check for implicit custom feature reads. */
       level: Schema.optionalKey(Schema.Literals(["proven", "probable"])),
       /** For `readModel`. */

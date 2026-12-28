@@ -77,6 +77,14 @@ const Section = Schema.Struct({ byteOffset: NonNegativeInt, length: NonNegativeI
  */
 export const CadModelHeader = Schema.Struct({
   formatVersion: Schema.Literal(1),
+  /** Pinned Onshape queries, in the same transient ids as the mesh. A missing feature is unknown,
+   * an empty answer is known. Body creation cannot be inferred from who made individual faces. */
+  bodyQueries: Schema.optionalKey(
+    Schema.Struct({
+      solids: Schema.Array(Schema.String),
+      createdBy: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+    }),
+  ),
   bounds: Bounds,
   meshes: Schema.Array(CadMesh),
   parts: Schema.Array(CadPart),

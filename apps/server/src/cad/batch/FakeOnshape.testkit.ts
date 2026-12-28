@@ -859,7 +859,7 @@ export const makeFakeOnshape = (
       if (isAskWhy(call)) {
         // Which faces each feature made. One face each, named after the feature.
         const { script } = decodeScriptCall("body" in call ? call.body : undefined);
-        const asked = decodeIds(/ in (\[.*?\])\)/.exec(script)?.[1]);
+        const asked = decodeIds(/const ids = (\[.*?\]);/.exec(script)?.[1]);
         const value = asked.map((id) => ({
           key: { value: id },
           value: { value: [{ value: `face of ${id}` }] },
