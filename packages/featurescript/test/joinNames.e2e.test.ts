@@ -160,9 +160,13 @@ it("finds each joined bore when a pair of plates grows both ways from one sketch
         ),
       }),
     );
-  const left = run.find(3, bore(0));
-  const right = run.find(3, bore(1));
-  expect(left).toHaveLength(1);
-  expect(right).toHaveLength(1);
-  expect(left).not.toEqual(right);
+  // Both halves of the right bore must stay on the right, and likewise on the left.
+  for (const [i, x] of [-20, 20].entries()) {
+    const picked = run.find(3, bore(i));
+    expect(picked).toHaveLength(1);
+    for (const z of [-1, 5]) {
+      const onWall = `qContainsPoint(qEverything(EntityType.FACE), vector(${x + 4}, 0, ${z}) * millimeter)`;
+      expect(run.find(3, onWall)).toEqual(picked);
+    }
+  }
 });

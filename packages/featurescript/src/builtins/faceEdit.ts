@@ -1584,15 +1584,32 @@ function onSolids(
     subShapes(oc, shape, "FACE").length
   )
     return null;
-  let history: History | null = null;
-  const results = solids.map((solid) => {
-    const moved = repair(solid);
-    if (!moved) return solid;
-    history = history ? chainHistory(history, moved.history) : moved.history;
-    return moved.shape;
-  });
-  if (!history) return null;
-  return { shape: shapeKind(shape) === "SOLID" ? results[0]! : compoundOf(oc, results), history };
+  const repairs = solids.map(repair);
+  if (!repairs.some(Boolean)) return null;
+  if (shapeKind(shape) === "SOLID") return repairs[0]!;
+  // Chaining independent histories would ask all the preceding solids twice
+  // at each step. Only the solid that owns a shape can answer for it.
+  const owner = new ShapeSet<History | null>(oc);
+  for (const [i, solid] of solids.entries()) {
+    for (const kind of ["FACE", "EDGE", "VERTEX"] as const)
+      for (const part of subShapes(oc, solid, kind)) {
+        const step = repairs[i]?.history ?? null;
+        // A shared edge or vertex can't take two different histories.
+        if (owner.has(part) && owner.get(part) !== step) return null;
+        owner.set(part, step);
+      }
+  }
+  return {
+    shape: compoundOf(
+      oc,
+      solids.map((solid, i) => repairs[i]?.shape ?? solid),
+    ),
+    history: {
+      deleted: (part) => owner.get(part)?.deleted(part) ?? false,
+      modified: (part) => owner.get(part)?.modified(part) ?? [],
+      generated: (part) => owner.get(part)?.generated(part) ?? [],
+    },
+  };
 }
 
 /**
