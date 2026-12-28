@@ -1885,6 +1885,29 @@ scenario("startup never fills missing inputs from Onshape", (world) =>
   }),
 );
 
+scenario("starts a direct link's replay during download without delaying opening", (world) =>
+  Effect.gen(function* () {
+    const mesh = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<string>();
+    const stopped = yield* Deferred.make<void>();
+    world.onshape.before = (path) => (path.endsWith("/gltf") ? Deferred.await(mesh) : Effect.void);
+    world.hooks.prepare = (tab) =>
+      Deferred.succeed(started, tab).pipe(
+        Effect.andThen(Effect.never),
+        Effect.ensuring(Deferred.succeed(stopped, undefined)),
+      );
+    const opening = yield* Effect.forkChild(world.open(PLATE));
+    assert.strictEqual(
+      yield* passTime(Deferred.await(started).pipe(Effect.timeout("10 seconds"))),
+      PLATE,
+    );
+    yield* Deferred.succeed(mesh, undefined);
+    yield* Fiber.join(opening);
+    assert.isFalse(yield* Deferred.isDone(stopped));
+    assert.strictEqual((yield* world.draft).manifest!.source.elementId, PLATE);
+  }),
+);
+
 scenario("prepares the list while the assembly still waits for its first shape", (world) =>
   Effect.gen(function* () {
     const release = yield* Deferred.make<void>();

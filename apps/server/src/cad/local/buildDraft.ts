@@ -431,10 +431,21 @@ export const makeBuilder = (
     return { list, references, rebuild };
   };
 
-  const prime = (inputs: Inputs, moves?: JudgedOriginal["moves"], keepGoing?: () => boolean) => {
-    if (inParts || (keepGoing && !keepGoing())) return;
+  const prime = (
+    inputs: Inputs,
+    checked?: Pick<JudgedOriginal, "moves">,
+    keepGoing?: () => boolean,
+  ) => {
+    if (keepGoing && !keepGoing()) return;
+    const original = inputsOf(inputs);
+    // Before the mesh arrives try exactly what prepare will check. A
+    // restored judgment may already have rejected every trial move.
+    const moves = checked
+      ? checked.moves
+      : movesWithoutDeletedFaces(original.list.features, inputs.okMoves ?? []);
+    if (inParts && inParts.key !== keyOf(inputs, moves)) return;
     try {
-      rebuiltPast(null, inputs, inputsOf(inputs), "sync", true, moves, keepGoing);
+      rebuiltPast(null, inputs, original, "sync", true, moves, keepGoing);
     } catch (error) {
       // PartStudio keeps the completed prefix if onFeature stops the rebuild.
       if (error !== yieldToEdit) throw error;

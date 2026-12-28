@@ -148,7 +148,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
     // its checked list, including any accepted corrections to face moves.
     if (typeof request.prepareOnly === "object" && usedOriginal) {
       const { whileExists } = request.prepareOnly;
-      prime(base, judged.moves, () => NodeFS.existsSync(whileExists));
+      prime(base, judged, () => NodeFS.existsSync(whileExists));
     }
     const partly = request.prepareOnly
       ? null
@@ -169,8 +169,13 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
     });
     continue;
   }
-  if (request.prepareOnly === "assembly") {
-    prime({ ...request, references: referencesFor(request) });
+  if (request.prepareOnly === "assembly" || typeof request.prepareOnly === "object") {
+    const marker = request.prepareOnly;
+    prime(
+      { ...request, references: referencesFor(request) },
+      undefined,
+      marker === "assembly" ? undefined : () => NodeFS.existsSync(marker.whileExists),
+    );
     send({
       type: "built",
       id,

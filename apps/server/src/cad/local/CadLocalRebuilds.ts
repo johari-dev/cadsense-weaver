@@ -90,7 +90,8 @@ export class CadLocalRebuilds extends Context.Service<
     readonly preparePart: (
       input: CadMirror.PickInputs &
         CadThreadInput & {
-          readonly shape: Effect.Effect<string | null, CadLocalError>;
+          /** Absent on a direct link while the mesh is downloading. */
+          readonly shape?: Effect.Effect<string | null, CadLocalError>;
           readonly prime: boolean;
         },
     ) => Effect.Effect<void>;
@@ -558,6 +559,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       };
       // The list is enough to rebuild. Only the comparison needs the mesh,
       // and a comparison restored from disk carries no incremental history.
+      if (!shape) return yield* builder.prepare({ ...request, ...inputs });
       if (prime) yield* builder.prepareAssembly({ ...request, ...inputs });
       // The picked model can have face makers omitted by the assembly.
       // Prefer its exact path so a pick can join the finishing comparison.

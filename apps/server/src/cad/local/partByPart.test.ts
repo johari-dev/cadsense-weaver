@@ -177,7 +177,7 @@ it("yields a replacement to an edit after A and keeps exactly the finished prefi
   const saved = builder().prepare("test", base);
   const ran: string[] = [];
   const worker = makeBuilder(runtime, { onFeature: (id) => ran.push(id), onDrawing: () => {} });
-  worker.prime(base, saved.moves, () => !ran.includes("A"));
+  worker.prime(base, saved, () => !ran.includes("A"));
   expect(ran).toEqual(["ASketch", "A"]);
   ran.length = 0;
   const edit = given(changed("B", "14 mm"));
@@ -1613,20 +1613,23 @@ it.each([
   const valid = { ...before, features: input.features };
   const saved = builder().prepare("test", valid);
   expect(saved.moves?.size).toBe(1);
-  // A disk comparison includes the accepted move. Rebuild its exact list
-  // in the new process. A changed variable replays every feature, so check
-  // reuse on the unchanged list and compare the resize with a cold build.
-  for (const moves of [undefined, saved.moves]) {
+  // Before the mesh arrives, try the moves allowed by the feature statuses.
+  // After matching, only use moves that survived the comparison.
+  for (const [checked, reused] of [
+    [undefined, true],
+    [{}, false],
+    [saved, true],
+  ] as const) {
     const executed: string[] = [];
     const restored = makeBuilder(runtime, {
       onFeature: (id) => executed.push(id),
       onDrawing: () => {},
     });
-    restored.prime(valid, moves);
+    restored.prime(valid, checked);
     expect(executed).toContain("ASketch");
     executed.length = 0;
     restored.buildPartly({ ...valid, draft }, valid, saved);
-    expect(executed.includes("ASketch")).toBe(!moves);
+    expect(executed.includes("ASketch")).toBe(!reused);
     const resized = { ...input, draft, variables: [{ name: "depth", value: "0.012 meter" }] };
     const warm = restored.buildPartly(resized, valid, saved);
     expect(warm?.made).toMatchObject([{ syncedPartId: "JA" }]);

@@ -35,6 +35,12 @@ const send = (answer) => process.stdout.write(JSON.stringify(answer) + "\\n");
 send({ type: "ready" });
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { id, draft, prepareOnly, modelPath } = JSON.parse(line);
+  if (draft === "yield" && prepareOnly) {
+    fs.writeFileSync(modelPath + ".pid", String(process.pid));
+    send({ type: "feature", id, featureId: "warming" });
+    while (!prepareOnly.whileExists || fs.existsSync(prepareOnly.whileExists))
+      await new Promise(resolve => setTimeout(resolve, 5));
+  }
   if (draft === "assembly") {
     const path = modelPath + ".steps";
     fs.appendFileSync(path, prepareOnly ? "w" : "b");
@@ -364,6 +370,34 @@ it.live(
         yield* ended;
       }),
     ),
+);
+
+// A change must stop optional replay even on the same tab. Killing the
+// worker instead loses the geometry it just built.
+it.live("an edit can use the same worker while preparing a link or a saved comparison", () =>
+  run(
+    Effect.gen(function* () {
+      const { builder, build, until, modelPath, fs } = yield* setUp({ puppet: true });
+      const inputs = { features: [], variables: [], mayFail: [], sketchText: null };
+      for (const original of [undefined, { ...inputs, onshapePath: modelPath }]) {
+        const warming = yield* Effect.forkChild(
+          builder.prepare({
+            ...inputs,
+            draft: "yield",
+            looks: [],
+            modelPath,
+            onshape: null,
+            ...(original && { original }),
+          }),
+        );
+        yield* until((state) => state?.buildingId === "warming");
+        const next = yield* build("yield").pipe(Effect.timeout("3 seconds"));
+        if (next.type !== "built") return assert.fail(next.reason);
+        assert.strictEqual(next.reused, Number(yield* fs.readFileString(modelPath + ".pid")));
+        yield* Fiber.join(warming);
+      }
+    }),
+  ),
 );
 
 it.live("a background comparison yields the worker to another draft", () =>
