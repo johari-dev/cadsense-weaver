@@ -2834,10 +2834,10 @@ function onBoundary(oc: Oc, regions: readonly Entity[]): ReadonlySet<Entity> {
   builder.MakeCompound(boundary);
   for (const face of subShapes(oc, unified.Shape(), "FACE"))
     builder.Add(boundary, oc.BRepTools.OuterWire(oc.TopoDS.Face(face)));
-  const outer = new Set(
-    regions.filter((region) => distance(oc, region.shape, boundary) < CONTAINS_TOLERANCE),
-  );
-  if (outer.size && !fuse.HasErrors()) boundaries.set(first, { regions, outer });
+  const distances = regions.map((region) => distance(oc, region.shape, boundary));
+  const outer = new Set(regions.filter((_, i) => distances[i]! < CONTAINS_TOLERANCE));
+  if (outer.size && !fuse.HasErrors() && distances.every(Number.isFinite))
+    boundaries.set(first, { regions, outer });
   return outer;
 }
 
