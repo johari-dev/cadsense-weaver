@@ -650,7 +650,7 @@ it.effect("can hold a part to one that hangs on a module, whose own mates have n
 // A stale feature list, two candidate connectors, a variable offset, or a query on a different
 // occurrence must never authorize movement. A placed subassembly moves once, including its children.
 // A second constraint, a fixed member, missing geometry or a changed axis must stop the whole solve.
-const axle = (kind = "REVOLUTE", offset = "10 mm", extra: Json[] = [], path = "Post") => {
+const axle = (kind = "REVOLUTE", offset = "10 mm", path = "Post") => {
   const connector = (id: string, on: string, transform: Json[] = []) => ({
     featureType: "mateConnector",
     implicit: false,
@@ -714,17 +714,13 @@ const axle = (kind = "REVOLUTE", offset = "10 mm", extra: Json[] = [], path = "P
     ],
     occurrences: [
       at("Post"),
-      at("Wheel"),
+      at("Wheel", [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
       at("Kit"),
       at("Kit Bolt", UNMOVED.with(3, 0.2)),
       at("Other"),
     ],
     inside: { instances: [part("Bolt")] },
-    features: [
-      mate("Axle", kind, ["Post", "Wheel"]),
-      group("Together", ["Wheel", "Kit"]),
-      ...extra,
-    ],
+    features: [mate("Axle", kind, ["Post", "Wheel"]), group("Together", ["Wheel", "Kit"])],
   });
   return readWith(
     () => Effect.succeed(def),
@@ -748,6 +744,8 @@ const circle = {
   x: CS.xAxis,
 };
 
+const originalCircle = { ...circle, partId: "post", at: [0, 0, -0.01] };
+
 it.effect(
   "moves the wheel and its nested bolt once, preserving the angle and the axial offset",
   () =>
@@ -759,16 +757,23 @@ it.effect(
         mateQueries(assembly, { ...source, microversionId: OnshapeMicroversionId.make(id("2")) }),
         [],
       );
-      assert.deepEqual(solvePositions(assembly, 0, made, [circle]), [
-        { id: "Wheel", place: UNMOVED.with(14, 0.05) },
+      assert.deepEqual(solvePositions(assembly, 0, made, [circle], [originalCircle]), [
+        { id: "Wheel", place: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0.05, 1] },
         { id: "Kit", place: UNMOVED.with(14, 0.05) },
         { id: "Kit Bolt", place: UNMOVED.with(12, 0.2).with(14, 0.05) },
       ]);
-      assert.deepEqual(solvePositions(assembly, 0, made, [{ ...circle, at: [0, 0, -0.01] }]), []);
+      assert.deepEqual(
+        solvePositions(assembly, 0, made, [{ ...circle, at: [0, 0, -0.01] }], [originalCircle]),
+        [],
+      );
       assert.strictEqual(
-        solvePositions({ ...assembly, mates: { ...assembly.mates!, fixed: [["Kit"]] } }, 0, made, [
-          circle,
-        ]),
+        solvePositions(
+          { ...assembly, mates: { ...assembly.mates!, fixed: [["Kit"]] } },
+          0,
+          made,
+          [circle],
+          [originalCircle],
+        ),
         null,
       );
     }),
@@ -779,9 +784,9 @@ it.effect("waits for Onshape on a slider or an unproven connector", () =>
     for (const assembly of [
       yield* axle("SLIDER"),
       yield* axle("REVOLUTE", "#length"),
-      yield* axle("REVOLUTE", "0 m", [], "Other"),
+      yield* axle("REVOLUTE", "10 mm", "Other"),
     ])
-      assert.strictEqual(solvePositions(assembly, 0, made, [circle]), null);
+      assert.strictEqual(solvePositions(assembly, 0, made, [circle], [originalCircle]), null);
   }),
 );
 
@@ -794,18 +799,49 @@ it.effect("waits if the edge is missing, ambiguous, on another body or tilted", 
       [{ ...circle, partId: "another" }],
       [{ ...circle, z: [0, 1, 0] }],
     ])
-      assert.strictEqual(solvePositions(assembly, 0, made, centers), null);
+      assert.strictEqual(solvePositions(assembly, 0, made, centers, [originalCircle]), null);
+  }),
+);
+
+it.effect("requires a unique original circle on the synced solid at the saved connector", () =>
+  Effect.gen(function* () {
+    const assembly = yield* axle();
+    for (const before of [
+      [],
+      [originalCircle, originalCircle],
+      [{ ...originalCircle, partId: "wrong" }],
+      [{ ...originalCircle, at: [0, 0, 0.01] }],
+      [{ ...originalCircle, z: [0, 0, -1] }],
+    ])
+      assert.strictEqual(solvePositions(assembly, 0, made, [circle], before), null);
   }),
 );
 
 it.effect("waits when the group is also tied to a second changing part", () =>
   Effect.gen(function* () {
-    const assembly = yield* axle("REVOLUTE", "10 mm", [
-      mate("Second", "REVOLUTE", ["Other", "Kit Bolt"]),
-    ]);
-    assert.strictEqual(
-      solvePositions(assembly, 0, [...made, { partId: "new2", syncedPartId: "other" }], [circle]),
-      null,
-    );
+    const assembly = yield* axle();
+    const mates = assembly.mates!;
+    const [first, group] = mates.features;
+    if (first?._tag !== "mate" || !group) return assert.fail("Expected one mate and a group");
+    const query = 'qCompressed(1.0,"second",id)';
+    const second = {
+      ...first,
+      id: "Second",
+      ends: [
+        { ...first.ends[0], path: ["Other"], center: { query, offset: 0.01 } },
+        first.ends[1],
+      ] as const,
+    };
+    const solve = (features: typeof mates.features) =>
+      solvePositions(
+        { ...assembly, mates: { ...mates, features: [...features, group] } },
+        0,
+        [...made, { partId: "new2", syncedPartId: "other" }],
+        [circle, { ...circle, partId: "new2", query, at: [0, 0, 0.08] }],
+        [originalCircle, { ...originalCircle, partId: "other", query }],
+      );
+    assert.strictEqual(solve([first])?.length, 3);
+    assert.strictEqual(solve([second])?.length, 3);
+    assert.strictEqual(solve([first, second]), null);
   }),
 );

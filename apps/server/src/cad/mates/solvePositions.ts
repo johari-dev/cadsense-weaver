@@ -41,7 +41,12 @@ const parallel = (a: Vector, b: Vector) => same(a, b) || same(a, scale(b, -1));
 
 /** Compare axes as lines. The kernel can parameterize the same circle in the opposite sense.
  * The saved connector supplies the direction, including any flip. Only axial travel is supported. */
-function travel(end: Mate["ends"][number], place: CadPlace, circle: CadMateCenter) {
+function travel(
+  end: Mate["ends"][number],
+  place: CadPlace,
+  before: CadMateCenter,
+  after: CadMateCenter,
+) {
   if (!end.frame || !end.center) return null;
   const turn = (v: readonly number[]): Vector => {
     const [x, y, z] = vector(v);
@@ -49,9 +54,17 @@ function travel(end: Mate["ends"][number], place: CadPlace, circle: CadMateCente
     return [row(0), row(1), row(2)];
   };
   const z = vector(end.frame.z);
-  if (!parallel(turn(circle.z), z) || !parallel(turn(circle.x), vector(end.frame.x))) return null;
-  const center = add(turn(circle.at), vector(place.slice(12)));
-  const delta = add(add(center, z, end.center.offset), vector(end.frame.at), -1);
+  // The original pick must explain the saved seat. A draft pick on its own cannot prove travel.
+  if (
+    !parallel(turn(before.z), z) ||
+    !parallel(turn(before.x), vector(end.frame.x)) ||
+    !same(vector(before.z), vector(after.z)) ||
+    !same(vector(before.x), vector(after.x))
+  )
+    return null;
+  const center = add(turn(before.at), vector(place.slice(12)));
+  if (!same(add(center, z, end.center.offset), vector(end.frame.at))) return null;
+  const delta = turn(add(vector(after.at), vector(before.at), -1));
   return length(cross(delta, z)) < tolerance ? delta : null;
 }
 
@@ -65,6 +78,7 @@ export function solvePositions(
   source: number,
   made: readonly { readonly partId: string; readonly syncedPartId?: string }[],
   centers: readonly CadMateCenter[],
+  baseCenters: readonly CadMateCenter[],
 ): { id: string; place: CadPlace }[] | null {
   const { mates, pieces, sources, ref } = assembly;
   const studio = sources[source];
@@ -105,7 +119,8 @@ export function solvePositions(
     if (edited.length !== 1 || mate.kind !== "revolute") return null;
     const fixed = edited[0]!;
     const free = mate.ends[0] === fixed ? mate.ends[1] : mate.ends[0];
-    const original = byId.get(pieceId(fixed.path))?.transform;
+    const from = byId.get(pieceId(fixed.path));
+    const original = from?.transform;
     const follower = byId.get(pieceId(free.path))?.transform;
     if (
       !original ||
@@ -117,11 +132,19 @@ export function solvePositions(
       !parallel(vector(fixed.frame.z), vector(free.frame.z))
     )
       return null;
-    const matches = centers.filter((c) => c.query === fixed.center?.query);
-    const circle = matches[0];
-    if (!circle || matches.length !== 1 || circle.partId !== changed.get(pieceId(fixed.path)))
+    const query = fixed.center?.query;
+    const [before, ...otherBases] = baseCenters.filter((c) => c.query === query);
+    const [after, ...otherDrafts] = centers.filter((c) => c.query === query);
+    if (
+      !before ||
+      otherBases.length ||
+      before.partId !== from.shape?.partId ||
+      !after ||
+      otherDrafts.length ||
+      after.partId !== changed.get(pieceId(fixed.path))
+    )
       return null;
-    const delta = travel(fixed, original, circle);
+    const delta = travel(fixed, original, before, after);
     if (!delta) return null;
     if (length(delta) < tolerance) continue;
     if (free.path.length !== 1) return null;
