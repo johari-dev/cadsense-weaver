@@ -279,6 +279,68 @@ describe("opOffsetFace", () => {
     }
   });
 
+  it.each([
+    [0, 1],
+    [2, 1],
+    [0, -1],
+    [2, -1],
+  ] as const)("offsets both cylindrical walls above a %i mm floor by %i mm", (floor, by) => {
+    const r = run(
+      [
+        'fCylinder(context, id + "outer", { "bottomCenter" : vector(0, 0, 0) * millimeter, "topCenter" : vector(0, 0, 10) * millimeter, "radius" : 10 * millimeter });',
+        `fCylinder(context, id + "inner", { "bottomCenter" : vector(0, 0, ${floor}) * millimeter, "topCenter" : vector(0, 0, 11) * millimeter, "radius" : 4 * millimeter });`,
+        'opBoolean(context, id + "cut", { "operationType" : BooleanOperationType.SUBTRACTION, "targets" : qCreatedBy(id + "outer", EntityType.BODY), "tools" : qCreatedBy(id + "inner", EntityType.BODY) });',
+        `moveFace(context, id + "grow", { "moveFaces" : qGeometry(qEverything(EntityType.FACE), GeometryType.CYLINDER), "moveFaceType" : MoveFaceType.OFFSET, "offsetDistance" : 1 * millimeter, "oppositeDirection" : ${by < 0} });`,
+      ].join("\n"),
+    );
+    expect(r.status, r.why).toBe("OK");
+    const solids = r.bodies();
+    expect(solids).toHaveLength(1);
+    // Only the outer wall runs the full height when there is a floor.
+    close(solids[0]!.volume, Math.PI * ((10 + by) ** 2 * 10 - (4 - by) ** 2 * (10 - floor)));
+  });
+
+  it("keeps opposite bosses whole when their wider footprints overlap", () => {
+    const r = run(
+      [
+        'fCuboid(context, id + "plate", { "corner1" : vector(-20, -10, 0) * millimeter, "corner2" : vector(20, 10, 4) * millimeter });',
+        'fCylinder(context, id + "upper", { "bottomCenter" : vector(5, 0, 4) * millimeter, "topCenter" : vector(5, 0, 8) * millimeter, "radius" : 4 * millimeter });',
+        'fCylinder(context, id + "lower", { "bottomCenter" : vector(-6, 0, -4) * millimeter, "topCenter" : vector(-6, 0, 0) * millimeter, "radius" : 4 * millimeter });',
+        'opBoolean(context, id + "join", { "tools" : qUnion([qCreatedBy(id + "plate", EntityType.BODY), qCreatedBy(id + "upper", EntityType.BODY), qCreatedBy(id + "lower", EntityType.BODY)]), "operationType" : BooleanOperationType.UNION });',
+        'moveFace(context, id + "grow", { "moveFaces" : qGeometry(qEverything(EntityType.FACE), GeometryType.CYLINDER), "moveFaceType" : MoveFaceType.OFFSET, "offsetDistance" : 2 * millimeter });',
+      ].join("\n"),
+    );
+    expect(r.status, r.why).toBe("OK");
+    const solids = r.bodies();
+    expect(solids).toHaveLength(1);
+    close(solids[0]!.volume, 40 * 20 * 4 + 2 * Math.PI * 36 * 4);
+  });
+
+  it("widens blind holes independently of the floors of perpendicular holes", () => {
+    const holes = [
+      [[0, 0, 30], [0, 0, 41], 4],
+      [[-31, 18, 8], [5, 18, 8], 2],
+      [[6, 18, 8], [31, 18, 8], 2],
+      [[-18, -31, 20], [-18, -1, 20], 2],
+      [[-18, 1, 20], [-18, 31, 20], 2],
+    ] as const;
+    const r = run(
+      [
+        'fCuboid(context, id + "block", { "corner1" : vector(-30, -30, 0) * millimeter, "corner2" : vector(30, 30, 40) * millimeter });',
+        ...holes.map(
+          ([a, b, radius], i) =>
+            `fCylinder(context, id + "b${i}", { "bottomCenter" : vector(${a}) * millimeter, "topCenter" : vector(${b}) * millimeter, "radius" : ${radius} * millimeter });`,
+        ),
+        `opBoolean(context, id + "cut", { "operationType" : BooleanOperationType.SUBTRACTION, "targets" : qCreatedBy(id + "block", EntityType.BODY), "tools" : qUnion([${holes.map((_, i) => `qCreatedBy(id + "b${i}", EntityType.BODY)`).join(", ")}]) });`,
+        'moveFace(context, id + "grow", { "moveFaces" : qGeometry(qEverything(EntityType.FACE), GeometryType.CYLINDER), "moveFaceType" : MoveFaceType.OFFSET, "offsetDistance" : 3 * millimeter, "oppositeDirection" : true });',
+      ].join("\n"),
+    );
+    expect(r.status, r.why).toBe("OK");
+    const solids = r.bodies();
+    expect(solids).toHaveLength(1);
+    close(solids[0]!.volume, 60 * 60 * 40 - Math.PI * (49 * 10 + 25 * (35 + 24 + 29 + 29)));
+  });
+
   it("shrinks a hole when its wall is offset away from the material", () => {
     const r = run(
       `${plateWithHole}\nmoveFace(context, id + "offset", { "moveFaces" : ${holeFace}, "moveFaceType" : MoveFaceType.OFFSET, "offsetDistance" : 1 * millimeter });`,

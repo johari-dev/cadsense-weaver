@@ -440,6 +440,8 @@ export interface FaceChange {
    * of the result, or null to delete it.
    */
   readonly moved: Shape | null;
+  /** Signed distance along the outward normal for a direct face offset. */
+  readonly offset?: number;
   /**
    * Where one of the face's edges ends up when the face moves, or null when that isn't known. A
    * split between two moved faces is kept (`mergeFaces: false`) by walling off their regions
@@ -486,6 +488,17 @@ export interface Region {
   readonly changes: readonly number[];
 }
 
+/** Each rim must meet a fixed end, not another moving wall. */
+function hasCircularRims(oc: Oc, changes: readonly FaceChange[], ends: readonly Shape[]) {
+  const edges = edgeFaces(oc, ends);
+  return changes.every(({ face }) => {
+    const seams = seamEdges(oc, face);
+    return subShapes(oc, face, "EDGE").every(
+      (edge) => seams.has(edge) || (edges.has(edge) && surfaceCurve(oc, edge) === "Circle"),
+    );
+  });
+}
+
 /**
  * The regions that deleting or moving faces of `solid` sweeps through, with the neighbors that
  * bound them; see {@link rebuildSolid}.
@@ -509,6 +522,33 @@ export function sweptRegions(
     solid,
     changes.map((change) => change.face),
   );
+  // A straight wall between fixed flat ends sweeps a ring. Split each one
+  // separately so another bore's floor can't carve pieces out of that ring.
+  const straightOffsets =
+    !walls.length &&
+    changes.every(
+      ({ face, moved, offset }) =>
+        offset &&
+        moved &&
+        surfaceType(oc, face) === "Cylinder" &&
+        surfaceType(oc, moved) === "Cylinder",
+    ) &&
+    neighbors.every((face) => surfaceType(oc, face) === "Plane") &&
+    hasCircularRims(oc, changes, neighbors);
+  if (straightOffsets && changes.length > 1) {
+    const regions: Region[] = [];
+    for (const [index, change] of changes.entries()) {
+      const one = sweptRegions(oc, solid, [change]);
+      if (!one.ok) return one;
+      for (const region of one.regions)
+        regions.push({
+          ...region,
+          changes: [index],
+          targetFaces: region.targetFaces.map(({ face }) => ({ index, face })),
+        });
+    }
+    return { ok: true, regions, neighbors, unextended: [] };
+  }
   const bounds = new oc.Bnd_Box();
   oc.BRepBndLib.Add(solid, bounds, false);
   for (const change of changes) if (change.moved) oc.BRepBndLib.Add(change.moved, bounds, false);
@@ -525,7 +565,7 @@ export function sweptRegions(
     if (!extended) unextended.push(surfaceType(oc, face));
     return extended ?? face;
   };
-  const targets = changes.map((change) => (change.moved ? grown(change.moved) : null));
+  const targets = changes.map(({ moved }) => (moved && !straightOffsets ? grown(moved) : moved));
   const extensions = neighbors.map(grown);
 
   const splitter = new oc.BRepAlgoAPI_Splitter();
@@ -592,6 +632,9 @@ export function sweptRegions(
     const decisions = [...sides].flatMap(([index, side]) => {
       const change = changes[index]!;
       if (!change.moved) return side.old === undefined ? [] : [{ index, add: side.old }];
+      // A ring's centre is in the bore. Only the cell touching both
+      // cylindrical walls is between the original and offset radii.
+      if (straightOffsets && (side.old === undefined || side.new === undefined)) return [];
       const wasEmpty = side.old ?? judged(change.face);
       const isEmpty = side.new ?? judged(change.moved);
       return wasEmpty === isEmpty ? [] : [{ index, add: wasEmpty }];

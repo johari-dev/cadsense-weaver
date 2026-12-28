@@ -335,6 +335,7 @@ export const FACE_BUILTINS = {
       const changes = faces.map((face) => ({
         face,
         moved: offsetFace(oc, face, distance),
+        offset: distance,
         // A flat face's edges move straight along its normal; others' paths aren't known here.
         carry: (edge: Shape) => {
           const plane = planeOfFace(oc, face);
