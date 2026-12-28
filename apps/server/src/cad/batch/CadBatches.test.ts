@@ -56,6 +56,7 @@ import * as Struct from "effect/Struct";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import { afterAll } from "vite-plus/test";
 
@@ -117,6 +118,11 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  P1: "A preview of another version, account, tab or incomplete feature list supplies the verdict for Send.",
+  P2: "Reusing the preview misses changed Main rows, foreign branch work, a lost pick or a broken dependent part.",
+  P3: "Parallel reads outlive Stop, a failed handoff or a restart and make a newer Send ready.",
+  P4: "Slow variable reads serialize independent checks or arrive too late to supply the checked copy.",
+  P5: "Reading variables beside writes labels an older value as the result of the new revision.",
   DR: "A reference nobody can judge is merged without a word, or a good one is refused.",
   GO: "Going on after a lost answer lands a step twice, in the wrong place, or over someone's edit.",
   AP: "Not every problem is named, a cause is mistaken, or a branch with something missing can be merged.",
@@ -1120,6 +1126,9 @@ const startWorld = Effect.fn("startWorld")(function* (
       }),
     draft: () => draft,
     lastSent: () => lastSent,
+    withLocalVariable: () => {
+      draft = { ...draft, variableTables: [{ variables: [{ ...sizes[0]!, value: "40 mm" }] }] };
+    },
     includeListVersions: () => {
       listVersions = true;
     },
@@ -17995,6 +18004,114 @@ for (const outcome of ["sent", "stop", "broken", "unread", "branch moved", "main
       if (outcome !== "main moved")
         assert.lengthOf(onshape.calls.filter(isMerge), outcome === "sent" ? 1 : 0);
     }),
+  );
+
+bigScenario("P1 P2 P4 joined Send reads Main during the preview rebuild", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const spans: string[] = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        if (!onshape.calls.some(isMerge)) spans.push(options.name);
+        return new Tracer.NativeSpan(options);
+      },
+    });
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const main = yield* Deferred.make<void>();
+    onshape.interfere({
+      on: isListRead,
+      after: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    onshape.interfere({
+      on: (call) => isTableRead(call) && call.path.includes(onshape.mainId),
+      before: Deferred.succeed(main, undefined).pipe(Effect.asVoid),
+    });
+    world.withLocalVariable();
+    world.includeListVersions();
+    world.changeVariable();
+    yield* world.built();
+    yield* Effect.forkScoped(previewed(world).pipe(Effect.withTracer(tracer)));
+    yield* Deferred.await(started).pipe(Effect.timeout("4 seconds"));
+    assert.isFalse(yield* Deferred.isDone(main));
+    yield* world.sendAll.pipe(Effect.withTracer(tracer));
+    const early = yield* Deferred.await(main).pipe(Effect.timeoutOption("1 second"));
+    assert.isFalse(onshape.calls.some(isMerge));
+    const history = yield* Deferred.make<void>();
+    const computed = yield* Deferred.make<void>();
+    onshape.interfere({ on: isHistoryRead, before: Deferred.await(history) });
+    onshape.interfere({
+      on: (call) => isTableRead(call) && isRead(world.draft().manifest!.source.elementId)(call),
+      before: Deferred.succeed(computed, undefined).pipe(Effect.asVoid),
+    });
+    yield* Deferred.succeed(release, undefined);
+    const alongside = yield* Deferred.await(computed).pipe(Effect.timeoutOption("2 seconds"));
+    assert.isFalse(onshape.calls.some(isMerge));
+    yield* Deferred.succeed(history, undefined);
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+    for (const name of ["CadBatches.verifyBranch", "CadBatches.findProblems"])
+      assert.lengthOf(
+        spans.filter((span) => span === name),
+        1,
+        name,
+      );
+    assert.isTrue(Option.isSome(alongside), "computed variables waited for history");
+    assert.isTrue(Option.isSome(early), "Main waited for the branch feature list");
+    assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), 1);
+    assert.lengthOf(onshape.calls.filter(isMerge), 1);
+  }),
+);
+
+for (const from of ["preview", "draft"] as const)
+  bigScenario(
+    `P3 P4 P5 Send from ${from} checks the assembly during the computed variable read`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        const reading = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const parts = yield* Deferred.make<void>();
+        world.withLocalVariable();
+        world.includeListVersions();
+        world.changeVariable();
+        world.comparing.before = NOT_HERE;
+        const listed = (call: OnshapeCall) =>
+          isTableRead(call) && isRead(world.draft().manifest!.source.elementId)(call);
+        onshape.interfere({
+          on: listed,
+          before: Deferred.succeed(reading, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          ),
+          answer: {
+            status: 200,
+            body: [
+              { variableStudioReference: null, variables: [{ ...sizes[0]!, value: "50 mm" }] },
+            ],
+          },
+        });
+        if (from === "preview") {
+          yield* world.built();
+          assert.strictEqual((yield* previewed(world))._tag, "ready");
+        }
+        assert.isFalse(onshape.calls.some(listed));
+        onshape.interfere({
+          on: configuration,
+          before: Deferred.succeed(parts, undefined).pipe(Effect.asVoid),
+        });
+        yield* world.sendAll;
+        yield* Deferred.await(reading).pipe(Effect.timeout("3 seconds"));
+        const early = yield* Deferred.await(parts).pipe(Effect.timeoutOption("1 second"));
+        assert.isFalse(onshape.calls.some(isMerge));
+        yield* Deferred.succeed(release, undefined);
+        assert.strictEqual((yield* world.rested).state._tag, "merged");
+        yield* world.refreshed;
+        assert.isTrue(Option.isSome(early), "assembly waited for the studio's variables");
+        assert.lengthOf(onshape.calls.filter(listed), 1);
+        assert.strictEqual(
+          world.lastSent()?.merged?.tabs[0]?.variableTables?.[0]?.variables[0]?.value,
+          "50 mm",
+        );
+      }),
   );
 
 // A preview in progress at the click should draw before a slow feature list.
