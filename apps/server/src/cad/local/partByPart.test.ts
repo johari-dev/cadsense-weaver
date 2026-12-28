@@ -1466,9 +1466,7 @@ it.each(["extrude", "hole", "miss", "mirror"])(
 );
 
 // A saved union of the swept sides of A and Gone (both from circles called "round").
-// The synced disc has already been offset. A second disc keeps a comparison possible
-// even if the first is wrong. Missing evidence must not authorize a partial move.
-it("drops a deleted creator only for an OK move that matches the synced part", () => {
+const moveFaceExample = () => {
   const packed =
     "&1b6$eJxlkN1Og0AQhV9mvCxhKbRwuYW1Ei2tMxjTq2bpbtqNCghLtG9vdmtME+/m5+TMd+ZulcDzpIfLJqIMPl1VX3q9yq5TV1MCL1W5rUjCODVOYvTIozzcJMQiUGaUH405TdKari2klZxtov8bb8XmsMVyXVb86VCInagKUeV7yqAbzMm08n3kzBtrGN+0PZ5Fa429lIoSGLqpVSRB+5GnlCD+GopBFGtBDZzNaLtf9hRyFLx2+A10vR48S6lWEZSKM1oGC+DkT32ZQW97DEkBPYo6fziIqi7rPWb5kWK457nABo+ocsY4IxZkwLtefNthUhpDkkCvYlcfnNBlwLl7BMaY4OKaCpeYYoby1kYGMzaHddfqKwWGyELMkCW3qjiYsdSr3D79AamdjL0=";
   const b = disc("B", 30, "20 mm");
@@ -1495,6 +1493,53 @@ it("drops a deleted creator only for an OK move that matches the synced part", (
       },
     ]);
   };
+  return { example, solid, synced };
+};
+
+// Opening primes the first worker. A strict check can replace it, leaving
+// only the retried comparison to prepare the next worker for the edit.
+it.each([
+  { draft: "test", reruns: 0 },
+  { draft: "another", reruns: 1 },
+])("reuses a dropped trial's history only in the preparing chat ($draft)", ({ draft, reruns }) => {
+  const { example, synced } = moveFaceExample();
+  const input = example();
+  // The extrusion is present, but the worker cannot build its swept side.
+  const features = decodeFeatures(input.features.map((f) => (f.featureId === "A" ? custom(f) : f)));
+  const before = {
+    ...input,
+    features,
+    variables: [{ name: "depth", value: "0.01 meter" }],
+    onshape: synced,
+    okMoves: [features.at(-1)!.featureId],
+  };
+  // The same pick succeeds when A can be built.
+  expect(builder().prepare("test", { ...before, features: input.features }).moves?.size).toBe(1);
+  const first = builder();
+  first.prime(before);
+  first.prepare("test", before, true);
+
+  const ran: string[] = [];
+  const replacement = makeBuilder(runtime, {
+    onFeature: (id) => ran.push(id),
+    onDrawing: () => {},
+  });
+  const base = replacement.prepare("test", before, true);
+  expect(base.moves).toBeUndefined();
+  expect(ran).toContain("ASketch");
+  ran.length = 0;
+  const edit = { ...given(changed("B", "21 mm", features)), draft, variables: before.variables };
+  const result = replacement.buildPartly(edit, before, base);
+  expect(result?.made).toMatchObject([{ syncedPartId: "JB" }]);
+  expect(result?.file).toEqual(builder().buildPartly(edit, before, base)?.file);
+  expect(ran.filter((id) => id === "B")).toHaveLength(1);
+  expect(ran.filter((id) => id === "ASketch")).toHaveLength(reruns);
+});
+
+// The synced disc has already been offset. A second disc keeps a comparison possible
+// even if the first is wrong. Missing evidence must not authorize a partial move.
+it("drops a deleted creator only for an OK move that matches the synced part", () => {
+  const { example, solid, synced } = moveFaceExample();
   const trial = (input: ReturnType<typeof example>, onshape = synced, ok = true) => {
     const before = {
       ...input,

@@ -386,7 +386,7 @@ export const makeBuilder = (
   };
   /** Goes on past what can't be built, and says so of nothing. */
   const rebuiltPast = (
-    draft: string,
+    draft: string | null,
     base: Inputs,
     { list: before, references, rows, mayFail }: ReturnType<typeof inputsOf>,
     arcNames: "sync" | ReadonlyMap<string, string | null>,
@@ -396,15 +396,15 @@ export const makeBuilder = (
     const list = moves?.size
       ? { features: before.features.map((f) => moves.get(f.featureId) ?? f) }
       : before;
-    // Only an unedited studio can follow a pick to another chat. A later
-    // assembly comparison must not displace the part being edited.
-    const warmed = inParts?.draft === null && inParts.key === keyOf(base, moves);
+    // The preparing chat can rebuild from its own history even if a trial
+    // move was dropped. Only an exact, unedited base can cross chats.
+    const warmed = inParts?.key !== undefined && inParts.key === keyOf(base, moves);
     const studio =
       inParts && (warmed || (!assembly && inParts.draft === draft))
         ? inParts.studio
         : runtime.partStudio();
     if (!assembly) inParts = { draft, studio };
-    else if (!inParts) inParts = { draft: null, studio, key: keyOf(base, moves) };
+    else if (!inParts) inParts = { draft, studio, key: keyOf(base, moves) };
     const rebuild = studio.rebuild(list, {
       arcNames,
       references,
@@ -430,7 +430,7 @@ export const makeBuilder = (
 
   const prime = (inputs: Inputs) => {
     if (inParts) return;
-    rebuiltPast("", inputs, inputsOf(inputs), "sync", true);
+    rebuiltPast(null, inputs, inputsOf(inputs), "sync", true);
   };
 
   const prepare = (draft: string, original: Original, assembly = false): JudgedOriginal => {
