@@ -796,6 +796,7 @@ export const GEOMETRY_BUILTINS = {
           targets,
           by,
           built,
+          reuse?.cuts,
         );
         return parts && { ...parts, parts };
       };
@@ -893,7 +894,7 @@ export const GEOMETRY_BUILTINS = {
         ]),
       }));
     // A target merely touched can be marked in place, without being reinserted.
-    if (!parts?.against.length) reuse?.save(model.geometry);
+    if (!parts?.against.length) reuse?.save(model.geometry, parts?.saved);
     return undefined;
   },
 

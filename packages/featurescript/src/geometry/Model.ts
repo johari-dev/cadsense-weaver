@@ -441,6 +441,10 @@ export function removeBodies(state: GeometryState, bodyIds: readonly string[]): 
   };
 }
 
+// A reused cut has the same oriented sub-shapes, even when its neighbours
+// change the IDs and history that replaceBodies must assign to them.
+const cutTopology = new WeakMap<Shape, ReturnType<typeof topology>>();
+
 interface Replacement {
   /** Bodies whose shapes went into the operation; all are replaced. */
   readonly consumed: readonly string[];
@@ -521,7 +525,12 @@ export function replaceBodies(
   const usedIds = new Set<string>();
   for (const result of replacement.results)
     assertValid(oc, result.shape, result.bodyType, replacement.createdBy);
-  const topologies = replacement.results.map((result) => topology(oc, result.shape));
+  const topologies = replacement.results.map(({ shape }) => {
+    if (replacement.boolean !== "cut") return topology(oc, shape);
+    const parts = cutTopology.get(shape) ?? topology(oc, shape);
+    cutTopology.set(shape, parts);
+    return parts;
+  });
   // Sub-shapes across every result: a face split between two result bodies is a 1:n change, so
   // neither piece may continue its id, even though each body holds only one of them.
   const inAnyResult = new ShapeSet<true>(oc);
