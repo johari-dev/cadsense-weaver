@@ -662,8 +662,10 @@ const startWorld = Effect.fn("startWorld")(function* (
               bodies: here ?? own,
             });
           }),
-        keepSentDrawing: ({ modelId }) =>
-          Effect.sync(() => void placing.sentPictures.push(modelId)),
+        keepSentDrawing: ({ localModelId }) =>
+          Effect.sync(() => {
+            if (localModelId) placing.sentPictures.push(localModelId);
+          }),
         expectShape: ({ tab, modelId }) =>
           Effect.sync(() => void placing.expectedShapes.push([tab.microversionId, modelId])),
         rename: ({ newIds }) =>
@@ -14977,20 +14979,26 @@ tableScenario("document Send: a known preview mismatch still checks both parts",
 
 // A quick Send can publish its receipt while only a local picture exists. A
 // withdrawn result or a later edit must never stand in for the merged drawing.
-for (const mode of ["current", "withdrawn", "newer"] as const) {
+for (const mode of ["current", "feature", "withdrawn", "newer", "missing"] as const) {
   scenario(`quick Send stores the local picture before confirmation: ${mode}`, (world) =>
     Effect.gen(function* () {
       world.change(wider);
       world.comparing.before = NOT_HERE;
       const built = () =>
-        world.built(false, {
-          ...(mode !== "withdrawn" && { level: "probable" as const }),
-          modelId: "local",
-          made: [{ partId: "one", name: "Plate", syncedPartId: "original" }],
-          doubtful: [],
-          features: [],
-          leftOut: [],
-        });
+        world.built(
+          false,
+          mode === "withdrawn"
+            ? undefined
+            : {
+                ...(mode === "current" && { level: "probable" as const }),
+                ...(mode === "missing" && { missesParts: true }),
+                modelId: "local",
+                made: [{ partId: "one", name: "Plate", syncedPartId: "original" }],
+                doubtful: [],
+                features: [],
+                leftOut: [],
+              },
+        );
       yield* built();
       if (mode === "newer")
         world.onshape.interfere({
@@ -15002,7 +15010,10 @@ for (const mode of ["current", "withdrawn", "newer"] as const) {
         });
       yield* world.sendAll;
       assert.strictEqual((yield* world.landed).state._tag, "merged");
-      assert.deepEqual(world.placing.sentPictures, mode === "current" ? ["local"] : []);
+      assert.deepEqual(
+        world.placing.sentPictures,
+        mode === "current" || mode === "feature" ? ["local"] : [],
+      );
     }),
   );
 }

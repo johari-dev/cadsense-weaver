@@ -178,7 +178,9 @@ function waitingForMain(
       return false;
     return ref.microversionId === mergedAt
       ? unfinished
-      : ref.microversionId === last.ref.microversionId && robot?.modelId === last.base.modelId;
+      : ref.microversionId === last.ref.microversionId &&
+          (robot?.modelId === last.base.modelId ||
+            (!!robot?.isUnconfirmed && robot.modelId === last.drawing?.modelId));
   }
   if (state._tag === "merged-unverified") {
     if (

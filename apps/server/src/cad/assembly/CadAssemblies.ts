@@ -225,9 +225,12 @@ export class CadAssemblies extends Context.Service<
     readonly expectShape: (
       input: CadThreadInput & { readonly tab: CadPartStudioRef; readonly modelId: string },
     ) => Effect.Effect<void, CadLocalError>;
-    /** Keep the current local drawing for display if a verified Send outlives the app. */
+    /** Keep the matching branch or local drawing for display if a verified Send outlives the app. */
     readonly keepSentDrawing: (
-      input: Omit<DraftInput, "baseModelId"> & { readonly modelId: string },
+      input: Omit<DraftInput, "baseModelId"> & {
+        readonly preview: OnshapeMicroversionId;
+        readonly localModelId: string | null;
+      },
     ) => Effect.Effect<void, CadLocalError>;
     /** A drawing already made for this tab, edit and assembly, while its file is still here. */
     readonly readDraftDrawing: (
@@ -812,7 +815,7 @@ const make = Effect.gen(function* () {
   const keepSentDrawing: CadAssemblies["Service"]["keepSentDrawing"] = Effect.fn(
     "CadAssemblies.keepSentDrawing",
   )(
-    function* ({ threadId, tab, draftRevision, modelId }) {
+    function* ({ threadId, tab, draftRevision, preview, localModelId }) {
       const opened = yield* find(threadId);
       const { saved, draft } = opened;
       if (
@@ -823,10 +826,11 @@ const make = Effect.gen(function* () {
         draft.assembly !== saved.assembly ||
         saved.robot.placed.length ||
         opened.extra.pieces.length ||
-        draft.drawing.exact ||
         !sameJson(draft.tab, tab) ||
         draft.drawing.draftRevision !== draftRevision ||
-        draft.drawing.partModelId !== modelId
+        (draft.drawing.exact
+          ? draft.drawing.preview !== preview
+          : draft.drawing.partModelId !== localModelId)
       )
         return;
       // Only the displayed file changes. Neither the studio shapes nor the positions
@@ -840,7 +844,8 @@ const make = Effect.gen(function* () {
       yield* save({ ...saved, robot });
       yield* changeSaved(threadId, opened, { robot });
     },
-    (effect, { threadId }) => threadLock.withLock(threadId, effect),
+    // Never hold the merge receipt behind a drawing still in the worker queue.
+    (effect, { threadId }) => Effect.asVoid(threadLock.tryWithLock(threadId, effect)),
   );
 
   const readDraftDrawing: CadAssemblies["Service"]["readDraftDrawing"] = Effect.fn(

@@ -79,11 +79,14 @@ export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
 export const hasMergeReceipt = ({
   state,
   agreed,
+  isUnseen,
   finishing,
   checkedAgainst,
   checkedBranch,
 }: CadBatch) =>
   state._tag === "merged-unverified" &&
+  // A quick Send can still lose the local picture on quit until Main is verified.
+  !isUnseen &&
   !!agreed &&
   finishing === "checking" &&
   checkedBranch !== null &&

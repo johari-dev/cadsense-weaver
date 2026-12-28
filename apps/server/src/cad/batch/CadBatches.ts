@@ -1667,9 +1667,9 @@ const make = Effect.gen(function* () {
     });
 
   // A quick Send may finish before the branch mesh. Keep only a still-approved
-  // drawing of this click, before publishing the receipt the user can quit on.
+  // drawing of this click, before publishing the verified merge.
   const keepSentDrawing = Effect.fnUntraced(function* (threadId: ThreadId, saved: SavedBatch) {
-    const { source, draftRevision, otherParts } = saved.batch.plan;
+    const { source, draftRevision, otherParts, operations, variableChanges } = saved.batch.plan;
     if (
       saved.checked?.isUnseen &&
       !otherParts?.length &&
@@ -1678,11 +1678,21 @@ const make = Effect.gen(function* () {
     ) {
       const current = Option.getOrNull(yield* Stream.runHead(rebuilds.watch({ threadId })));
       const local = current?.result;
-      if (current?.rebuilding === null && local?.draftRevision === draftRevision) {
-        const modelId = local.partly?.level ? local.partly.modelId : !local.stop && local.modelId;
-        if (modelId)
-          yield* placedSends.keepSentDrawing({ threadId, tab: source, draftRevision, modelId });
-      }
+      const sizeOnly = !!variableChanges?.length && !operations.length;
+      const localModelId =
+        current?.rebuilding === null &&
+        local?.draftRevision === draftRevision &&
+        !CadLocalRebuilds.isIncompleteDrawing(local) &&
+        !(sizeOnly && local.stop && !local.partly?.level)
+          ? (local.partly?.modelId ?? local.modelId)
+          : null;
+      yield* placedSends.keepSentDrawing({
+        threadId,
+        tab: source,
+        draftRevision,
+        localModelId,
+        preview: saved.checked.microversionId,
+      });
     }
   });
 
