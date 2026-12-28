@@ -1911,7 +1911,14 @@ scenario("S says so when the robot is cancelled, or Onshape ends it", (world) =>
   Effect.gen(function* () {
     const { reached, opening } = yield* openShown(world);
     yield* Deferred.await(reached);
-    const { revision } = yield* world.assemblies.read({ threadId });
+    // Geometry can start before the panel has a revision to cancel.
+    const { revision, isLoading, robot } = yield* world.assemblies.status({ threadId }).pipe(
+      Stream.filter((status) => status !== null),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+    assert.isTrue(isLoading);
+    assert.isNull(robot);
     yield* world.assemblies.cancel({ threadId, revision });
     assert.equal(yield* passTime(Fiber.join(opening)), "no-assembly");
 
