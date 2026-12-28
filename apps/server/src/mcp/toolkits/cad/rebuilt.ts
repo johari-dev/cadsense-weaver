@@ -74,6 +74,11 @@ const describeRebuild = (
       stop.reason === "differs-from-onshape" || stop.reason === "not-compared"
         ? sentence(stop.message)
         : `The rebuild on this computer ${verb}${at}: ${sentence(stop.message)}`;
+    if (partly?.bodyPreview)
+      return [
+        happened,
+        "The drawing uses the synced shapes. The edits shown have not been verified by a local rebuild.",
+      ];
     return [happened, ...(stop.isFinal ? NO_WAY_HERE : ADVICE[stop.reason])];
   };
   const troubled = features.filter(

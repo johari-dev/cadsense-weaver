@@ -27,7 +27,12 @@ const digest = (input: unknown) =>
  * of the unseen custom features from being assumed independent of the edited sizes. */
 function keysFor(draft: CadDraft, original: Original, engine: string, partly: PartialModel) {
   const source = draft.manifest?.source;
-  if (!source || !draft.variableChanges.length) return null;
+  if (!source) return null;
+  if (partly.bodyPreview) {
+    const exact = digest([engine, source, draft.workingFeatures, partly.modelId]);
+    return { exact, risks: [exact] };
+  }
+  if (!draft.variableChanges.length) return null;
   const omitted = new Set(
     partly.features.filter((f) => f.status === "NOT_BUILT").map((f) => f.featureId),
   );
@@ -74,21 +79,22 @@ export const previewChecks = Effect.fnUntraced(function* (filePath: string) {
     result: CadLocalResult,
   ): CadLocalResult => {
     const { partly, ...without } = result;
-    if (partly?.level !== "probable") return result;
+    if (!partly?.bodyPreview && partly?.level !== "probable") return result;
     const keys = keysFor(draft, original, engine, partly);
     if (!keys) return result;
     if (keys.risks.some((key) => differs.has(key))) return without;
     const { missesParts: _, ...rest } = partly;
     // Only the picture is proven. The original stop and feature statuses stay in place.
-    const shown = same.has(keys.exact)
-      ? { ...rest, level: "proven" as const, doubtful: [] }
-      : partly;
+    const shown =
+      !partly.bodyPreview && same.has(keys.exact)
+        ? { ...rest, level: "proven" as const, doubtful: [] }
+        : partly;
     pending.set(shown, keys);
     return { ...result, partly: shown };
   };
   const remember = Effect.fnUntraced(function* (partly: PartialModel, result: "same" | "differs") {
     const check = pending.get(partly);
-    if (!check) return;
+    if (!check || (partly.bodyPreview && result === "same")) return;
     const { exact, risks } = check;
     if (result === "differs") {
       for (const key of risks) differs.add(key);

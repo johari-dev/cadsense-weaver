@@ -41,6 +41,7 @@ import agentHole from "../batch/fixtures/agent-hole.json" with { type: "json" };
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 import { importParts, type TestTable } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import { withPartDetails } from "../models/partLooks.ts";
 import { writeModelFile } from "../models/writeModelFile.ts";
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import * as CadModels from "../models/CadModels.ts";
@@ -163,11 +164,13 @@ const startWorld = Effect.fn("startWorld")(function* (
   parts: ReadonlyArray<readonly [ThreadId, ReadonlyArray<OnshapeFeature>]> = [[mine, bracket]],
   {
     puppet = false,
+    atEnd = false,
     brokenState = false,
     variableTables = [],
     robot = false,
   }: {
     readonly puppet?: boolean;
+    readonly atEnd?: boolean;
     readonly brokenState?: boolean;
     readonly variableTables?: ReadonlyArray<TestTable>;
     readonly robot?: boolean;
@@ -333,7 +336,11 @@ const startWorld = Effect.fn("startWorld")(function* (
             copies.mirror.readDraft(input).pipe(
               Effect.map((draft) => ({
                 ...draft,
-                manifest: draft.manifest && { ...draft.manifest, featureStatuses },
+                manifest: draft.manifest && {
+                  ...draft.manifest,
+                  featureStatuses,
+                  ...(atEnd && { isRolledToEnd: true as const }),
+                },
               })),
             ),
           sketchText: () => Effect.sync(() => text && text.path),
@@ -616,28 +623,30 @@ const bodyPick = (parameterId: string, text: string) => ({
 });
 const madeBy = (id: string) => `qCreatedBy(makeId("${id}"), EntityType.BODY)`;
 const solids = `qBodyType(qUnion([${madeBy("tool")}, ${madeBy("tool")}, ${madeBy("spent")}]), BodyType.SOLID)`;
-const reflect = decodeFeature({
-  btType: "BTMFeature-134",
-  featureId: "copy",
-  featureType: "mirror",
-  name: "Mirror",
-  parameters: [
-    {
-      btType: "BTMParameterEnum-145",
-      parameterId: "patternType",
-      enumName: "MirrorType",
-      value: "PART",
-    },
-    {
-      btType: "BTMParameterEnum-145",
-      parameterId: "operationType",
-      enumName: "NewBodyOperationType",
-      value: "NEW",
-    },
-    bodyPick("entities", solids),
-    bodyPick("mirrorPlane", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
-  ],
-});
+const mirrorOf = (pick: string) =>
+  decodeFeature({
+    btType: "BTMFeature-134",
+    featureId: "copy",
+    featureType: "mirror",
+    name: "Mirror",
+    parameters: [
+      {
+        btType: "BTMParameterEnum-145",
+        parameterId: "patternType",
+        enumName: "MirrorType",
+        value: "PART",
+      },
+      {
+        btType: "BTMParameterEnum-145",
+        parameterId: "operationType",
+        enumName: "NewBodyOperationType",
+        value: "NEW",
+      },
+      bodyPick("entities", pick),
+      bodyPick("mirrorPlane", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+    ],
+  });
+const reflect = mirrorOf(solids);
 const removeBodies = (text: string) =>
   decodeFeature({
     btType: "BTMFeature-134",
@@ -667,16 +676,16 @@ const exampleBodies = (createdBy?: Readonly<Record<string, readonly string[]>>) 
     },
   );
 
-it.live("mirrors and deletes whole bodies from the synced shape without replay or Send proof", () =>
+it.live("mirrors and deletes whole bodies while the real rebuild stops on a custom feature", () =>
   run(
     Effect.gen(function* () {
-      const world = yield* startWorld([[mine, [...bodySources]]], { puppet: true });
+      const world = yield* startWorld([[mine, [...bodySources]]], { atEnd: true });
       const fs = yield* FileSystem.FileSystem;
       const path = yield* world.onshapeHasText("");
       yield* fs.writeFile(path, exampleBodies({ tool: ["one", "wire"], spent: [] }));
       yield* world.edit(mine, [addLast(reflect, OnshapeFeatureId.make("spent"))]);
       const first = yield* world.rebuild();
-      assert.isFalse(yield* fs.exists(path + ".asked"));
+      assert.strictEqual(first.stop?.reason, "not-supported");
       assert.strictEqual(first.partly?.made.length, 1);
       const saved = () => readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
       assert.strictEqual(saved().header.parts.length, 3);
@@ -703,6 +712,33 @@ it.live("mirrors and deletes whole bodies from the synced shape without replay o
       assert.deepEqual(copy.color, [24, 48, 72, 255]);
       assert.deepEqual(result.partly?.made, [{ partId: copy.partId, name: copy.name }]);
       assert.notInclude(copy.faceIds, "oneF");
+      assert.isNotEmpty(copy.edgeIds);
+      assert.isTrue(copy.edgeIds.every((id) => id === ""));
+      assert.isUndefined(result.partly?.level);
+
+      // A checked shape with the two untouched originals contradicts the reflected copy.
+      const folder = (yield* Path.Path).join(world.stateDir, "userdata", "cad-models");
+      yield* fs.makeDirectory(folder, { recursive: true });
+      const exact = exampleBodies();
+      const exactId = NodeCrypto.createHash("sha256").update(exact).digest("hex");
+      const { modelId, made } = result.partly!;
+      yield* fs.writeFile(folder + "/" + exactId + ".cadm", exact);
+      yield* fs.writeFile(
+        folder + "/" + modelId + ".cadm",
+        Buffer.from(world.saved.get(mine)!.bytes, "base64"),
+      );
+      const compare = (draftRevision: number) =>
+        world.rebuilds.comparePreview({
+          threadId: mine,
+          draftRevision,
+          localModelId: modelId,
+          onshapeModelId: exactId,
+          made,
+        });
+      assert.isNull(yield* compare(first.draftRevision));
+      assert.strictEqual(yield* compare(result.draftRevision), "differs");
+      assert.isTrue(world.rebuilds.isBlocked(result.partly!));
+      assert.isUndefined((yield* world.rebuild()).partly?.bodyPreview);
       const mesh = header.meshes[copy.mesh]!;
       assert.deepEqual(
         [...new Uint32Array(new Uint8Array(bytesOf("indices", mesh)).buffer)],
@@ -713,8 +749,6 @@ it.live("mirrors and deletes whole bodies from the synced shape without replay o
         -32767,
       );
       assert.strictEqual(world.onshapeCalls(), 0);
-      assert.isFalse(yield* fs.exists(path + ".asked"));
-      assert.isFalse(yield* fs.exists(path + ".parts"));
     }),
   ),
 );
@@ -723,22 +757,101 @@ it.live("replays the whole draft without exact body picks or with an unsupported
   run(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      for (const [makers, later] of [
+      const known = { tool: ["one"], spent: [] };
+      const remove = removeBodies(madeBy("tool"));
+      for (const [makers, later, atEnd = true] of [
+        [known, undefined, false],
+        [known, decodeFeature({ ...remove, suppressionConfigured: true })],
+        [
+          known,
+          decodeFeature({
+            ...remove,
+            parameters: [
+              {
+                ...bodyPick("entities", madeBy("tool")),
+                queries: [
+                  {
+                    btType: "BTMIndividualQuery-138",
+                    queryString: "query=" + madeBy("tool") + ";",
+                    deterministicIds: ["two"],
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
         [undefined, undefined],
         [{ tool: ["one"] }, undefined],
         [{ tool: ["one"], spent: [] }, removeBodies("qEverything(EntityType.BODY)")],
       ] as const) {
-        const world = yield* startWorld([[mine, [...bodySources]]], { puppet: true });
+        const world = yield* startWorld([[mine, [...bodySources]]], { puppet: true, atEnd });
         const path = yield* world.onshapeHasText("");
         yield* fs.writeFile(path, exampleBodies(makers));
         yield* world.edit(mine, [
           addLast(reflect, OnshapeFeatureId.make("spent")),
           ...(later ? [addLast(later, reflect.featureId)] : []),
         ]);
+        let saved = false;
+        world.afterSave(
+          Effect.sync(() => {
+            saved = true;
+          }),
+        );
         const result = yield* world.rebuild();
+        assert.isFalse(saved);
         assert.isTrue(yield* fs.exists(path + ".asked"));
         assert.isUndefined(result.partly?.bodyPreview);
       }
+    }),
+  ),
+);
+
+it.live("hands an interim mirror to the trusted local rebuild without ending an agent check", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, plate]], { atEnd: true });
+      const fs = yield* FileSystem.FileSystem;
+      yield* world.rebuild();
+      const bytes = Buffer.from(world.saved.get(mine)!.bytes, "base64");
+      const { partId } = readShapeFile(bytes).header.parts[0]!;
+      const id = plate.at(-1)!.featureId;
+      const path = yield* world.onshapeHasText("");
+      yield* fs.writeFile(
+        path,
+        withPartDetails(bytes, (p) => ({ ...p, isSolid: true }), {
+          solids: [partId],
+          createdBy: { [id]: [partId] },
+        }),
+      );
+      const mirror = mirrorOf(madeBy(id));
+      yield* world.edit(mine, [addLast(mirror, id)]);
+      const seen: CadLocalRebuild[] = [];
+      const watching = yield* world.rebuilds.watch({ threadId: mine }).pipe(
+        Stream.tap((state) =>
+          Effect.sync(() => {
+            seen.push(state);
+          }),
+        ),
+        Stream.filter(
+          (state) =>
+            state.rebuilding === null && state.result?.features.length === plate.length + 1,
+        ),
+        Stream.runHead,
+        Effect.timeout("15 seconds"),
+        Effect.forkScoped,
+      );
+      const result = yield* world.rebuild();
+      yield* Fiber.join(watching);
+      assert.isTrue(
+        seen.some((s) => s.rebuilding === result.draftRevision && s.result?.partly?.bodyPreview),
+      );
+      assert.isNull(result.stop, JSON.stringify(result.stop));
+      assert.isString(result.modelId);
+      assert.isDefined(result.namedFaces);
+      assert.isUndefined(result.partly);
+      assert.deepEqual(world.saidOfDraft.get(mine), result);
+      assert.strictEqual(world.saved.get(mine)?.modelId, result.modelId);
+      assert.strictEqual(world.onshapeCalls(), 0);
     }),
   ),
 );

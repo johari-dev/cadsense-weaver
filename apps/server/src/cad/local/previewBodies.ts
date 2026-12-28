@@ -6,6 +6,7 @@ import type {
   OnshapeFeatureId,
 } from "@t3tools/contracts";
 import { type Expression, parseExpression, sourceFile } from "@t3tools/featurescript";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { sameJson } from "../mirror/featureList.ts";
@@ -15,7 +16,7 @@ import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts
 export function bodyEdits(draft: CadDraft) {
   const { baseFeatures, workingFeatures } = draft;
   if (
-    !draft.manifest ||
+    draft.manifest?.isRolledToEnd !== true ||
     draft.workingFilesProblem ||
     draft.variableChanges.length ||
     draft.otherParts?.length ||
@@ -45,14 +46,17 @@ const Parameter = Schema.Struct({
     ),
   ),
 });
-const isStandard = Schema.is(
-  Schema.Struct({
-    btType: Schema.String,
-    namespace: Schema.optionalKey(Schema.Literal("")),
-    subFeatures: Schema.optionalKey(Schema.Array(Schema.Never)),
-    parameters: Schema.Array(Parameter),
-  }),
-);
+const Standard = Schema.Struct({
+  featureId: Schema.String,
+  featureType: Schema.String,
+  name: Schema.String,
+  suppressed: Schema.optionalKey(Schema.Boolean),
+  btType: Schema.String,
+  namespace: Schema.optionalKey(Schema.Literal("")),
+  subFeatures: Schema.optionalKey(Schema.Array(Schema.Never)),
+  parameters: Schema.Array(Parameter),
+});
+const standard = Schema.decodeUnknownOption(Standard, { onExcessProperty: "error" });
 
 function pick(parameter: typeof Parameter.Type | undefined) {
   const [query, ...others] = parameter?.queries ?? [];
@@ -186,7 +190,7 @@ function copyOf(part: CadPart, id: string, featureId: OnshapeFeatureId, axis: nu
       return localX !== worldNormal ? -value : value;
     }),
     faceIds: part.faceIds.map((_, i) => id + "/f" + i),
-    edgeIds: part.edgeIds.map((_, i) => id + "/e" + i),
+    edgeIds: part.edgeIds.map((edge, i) => edge && id + "/e" + i),
     faceFeatureIds: part.faceIds.map(() => [featureId]),
   };
 }
@@ -220,17 +224,19 @@ export function previewBodies(file: Uint8Array, edits: readonly OnshapeFeature[]
   const deleted = new Set<string>();
   const made = new Set<string>();
   for (const feature of edits) {
+    // Configured suppression and a second, deterministic selection can change the result.
+    const decoded = Option.getOrNull(standard(feature));
     const { featureId, featureType } = feature;
     if (
       featureId.length > 128 ||
-      !isStandard(feature) ||
+      !decoded ||
       feature.btType !== "BTMFeature-134" ||
       feature.suppressed ||
       byFeature.has(featureId)
     )
       return null;
-    const params = new Map(feature.parameters.map((p) => [p.parameterId, p]));
-    if (params.size !== feature.parameters.length) return null;
+    const params = new Map(decoded.parameters.map((p) => [p.parameterId, p]));
+    if (params.size !== decoded.parameters.length) return null;
     const expr = pick(params.get("entities"));
     const picked = expr && select(expr, byFeature, solids);
     if (!picked) return null;

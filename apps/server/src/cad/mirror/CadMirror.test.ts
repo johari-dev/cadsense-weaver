@@ -1648,6 +1648,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const script = JSON.stringify(last !== undefined && "body" in last && last.body);
         expect(last?.path).toContain(`/m/${version(2)}/`);
         expect(script).toContain("EntityType.BODY");
+        expect(script.indexOf("EntityType.FACE")).toBeLessThan(script.indexOf("qAllSolidBodies"));
+        expect(script).toContain("try silent");
         expect(script).toContain("qAllSolidBodies()");
         expect(
           world.onshape.calls.filter((call) => call.path.endsWith("/featurescript")),
@@ -1659,6 +1661,22 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(script).toContain(extrude.featureId);
         expect(script).not.toContain(sketch.featureId);
         expect(script).not.toContain("evil");
+      }),
+    );
+
+    it.effect("keeps face makers if the body answer is malformed", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.faces = {
+          [extrude.featureId]: ["flat"],
+          ":solids": ["one"],
+          [":body:" + extrude.featureId]: ["one", "one"],
+        };
+        yield* world.import();
+        expect(world.models.saves[0]?.faceFeatureIds).toEqual(
+          new Map([["flat", [extrude.featureId]]]),
+        );
+        expect(world.models.saves[0]?.bodyQueries).toBeUndefined();
       }),
     );
 
@@ -1690,6 +1708,11 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.edit(base);
         yield* world.sync();
         expect(asked()).toBe(2);
+        if (refusal?._tag === "OnshapeUnavailableError") {
+          const next = world.onshape.calls.filter((call) => isScript(call.path)).at(-1);
+          expect(JSON.stringify(next)).toContain("EntityType.FACE");
+          expect(JSON.stringify(next)).not.toContain("EntityType.BODY");
+        }
         expect(yield* knows).toBe(true);
       }),
     );
