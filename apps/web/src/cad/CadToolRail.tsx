@@ -133,11 +133,11 @@ export function CadModelArea({
   );
 }
 
-/** Shorter panels scroll the tools, including when focus moves by keyboard. */
+/** Reserve the Shapes bar's height even before the first edit so the tools stay put. */
 export function CadToolRail({ children }: { readonly children: ReactNode }) {
   const gt = useGT();
   return (
-    <div className="pointer-events-none absolute top-2.5 bottom-2.5 left-2.5 pointer-coarse:left-1.5 mb-(--cad-row) z-10 flex flex-col justify-center">
+    <div className="pointer-events-none absolute top-2.5 bottom-2.5 left-2.5 pointer-coarse:left-1.5 mb-(--cad-row-height) z-10 flex flex-col justify-center">
       <div
         role="toolbar"
         aria-label={gt`Model tools`}

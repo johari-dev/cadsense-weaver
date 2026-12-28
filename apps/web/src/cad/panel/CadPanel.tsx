@@ -819,7 +819,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       <div
         // The user has chosen another shape than the one it opens with, to compare.
         data-cad-in-use={(wanted._tag === opening._tag ? undefined : "picked") satisfies InUse}
-        className="flex h-full flex-col [--cad-row:0px] has-[>[data-floating-shapes]]:[--cad-row:3.5rem] pointer-coarse:has-[>[data-floating-shapes]]:[--cad-row:4.5rem]"
+        className="flex h-full flex-col [--cad-row-height:3.5rem] pointer-coarse:[--cad-row-height:4.5rem] [--cad-row:0px] has-[>[data-floating-shapes]]:[--cad-row:var(--cad-row-height)]"
       >
         <CadModelArea
           comparing={canFlip}

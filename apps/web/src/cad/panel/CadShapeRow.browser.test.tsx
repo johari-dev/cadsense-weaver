@@ -3654,6 +3654,48 @@ it.each([false, true])(
   },
 );
 
+it.each([380, 760])(
+  "keeps model tools still from first edit through Send at %i px",
+  async (width) => {
+    await using app = await openPanel(
+      { draft: draftOf([], 2), ...rebuilt(rebuiltHere(2)) },
+      { width },
+    );
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(row).not.toBeInTheDocument();
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    const tools = page.getByRole("toolbar", { name: "Model tools" });
+    const positions = () =>
+      [tools, button("Select"), button("Measure")].map((item) =>
+        item.element().getBoundingClientRect().toJSON(),
+      );
+    const before = positions();
+    await act(() => app.cad.set({ draft, ...rebuilt(rebuiltHere(3)) }));
+    await expect.poll(app.model, SLOW).toBe("local");
+    await expect.element(row).toBeVisible();
+    expect(positions()).toEqual(before);
+    await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, { agreed: {} }) }));
+    expect(positions()).toEqual(before);
+    await act(() =>
+      app.cad.set({
+        batch: batchOf({ _tag: "merged", ...merge }, { agreed: {}, finishing: "updating" }),
+      }),
+    );
+    expect(positions()).toEqual(before);
+    await act(() =>
+      app.cad.set({
+        draft: draftOf([], 4, MOVED),
+        batch: null,
+        ...rebuilt(null),
+        shapeModelId: "synced",
+      }),
+    );
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(row).not.toBeInTheDocument();
+    expect(positions()).toEqual(before);
+  },
+);
+
 it.each([380, 760])("keeps the part still under bottom notices at %i px", async (width) => {
   await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) }, { width });
   await expect.poll(app.model, SLOW).toBe("local");
