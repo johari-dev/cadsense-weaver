@@ -514,6 +514,13 @@ live("a local edit moves a wheel only with both matching connector picks", (worl
       expect(seen.at(-1)?.drawing).toBeUndefined();
       expect(seen.at(-1)?.preview?._tag).toBe("building");
     }
+    // A move in place preserves the part id but has no connector evidence.
+    world.gate.rebuilt = Effect.succeed({
+      ...result,
+      partly: { modelId, made: [made], bodyPreview: true, doubtful: [], features: [], leftOut: [] },
+    });
+    expect(yield* drawing.latestDraft({ threadId })).toBeNull();
+    expect(yield* drawing.mateTargets({ threadId, id: "Own", forPicture: "fixed" })).toBeNull();
     // Even if the preview is already under way, release the marks when placement fails.
     const building = {
       rebuilding: null,

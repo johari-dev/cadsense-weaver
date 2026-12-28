@@ -554,6 +554,20 @@ const make = Effect.gen(function* () {
         state === "shown" && shape?.source === index ? [shape.partId] : [],
       );
       if (!visible.length) return null;
+      // Moving a synced body can move its mated neighbours too. The body
+      // drawing has no connector evidence, even if the file was cached.
+      const { mates } = assembly;
+      if (
+        !ready &&
+        partly?.bodyPreview &&
+        partly.made.some(({ syncedPartId }) => syncedPartId) &&
+        (!mates ||
+          mates.features.length ||
+          mates.patterns.length ||
+          mates.notKnown.owners.length ||
+          mates.notKnown.unread)
+      )
+        return "unmatched" as const;
       // A dependent operation can fail without identifying a doubtful solid.
       // Only request a preview for a tab actually shown on this robot.
       if (!ready && result?.stop && !partly?.level && sizeOnly(draft)) return "unmatched" as const;
