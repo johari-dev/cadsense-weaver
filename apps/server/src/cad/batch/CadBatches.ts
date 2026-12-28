@@ -3432,7 +3432,7 @@ const make = Effect.gen(function* () {
     // A second Send can replace the first one's restart record while its
     // mesh is still downloading. Recover that base before deciding to skip comparison.
     const { operations, variableChanges = [], partLooks = [], source } = saved.batch.plan;
-    if (operations.length + variableChanges.length > 0) {
+    if (saved.baseFeatures.length > 0 && operations.length + variableChanges.length > 0) {
       const reading = yield* mirror.resumeShape({
         threadId: job.threadId,
         source,
