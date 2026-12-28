@@ -276,7 +276,12 @@ export class CadShapes extends Context.Service<
       /** With nothing to draw, the last one stays, and nothing is saved. */
       readonly isUnconfirmed?: boolean;
       /** With a draft tab substituted. Never replaces the assembly of the last sync. */
-      readonly draftOf?: { readonly modelId: string; readonly missing: ReadonlyArray<string> };
+      readonly draftOf?: {
+        readonly modelId: string;
+        readonly missing: ReadonlyArray<string>;
+        /** Serialize just publication with Send, after the worker has finished. */
+        readonly whileCurrent: <E>(save: Effect.Effect<void, E>) => Effect.Effect<boolean, E>;
+      };
       /** Runs in the same step as the change, which nothing can cut in two. */
       readonly whenSaved: (answer: RobotAnswer) => Effect.Effect<void>;
     }) => Effect.Effect<RobotAnswer, CadLocalError>;
@@ -1229,7 +1234,7 @@ const make = Effect.gen(function* () {
         return { ...answer, modelId: null };
       const { modelId } = answer;
       if (modelId === null && isUnconfirmed) return answer;
-      yield* Effect.gen(function* () {
+      const commit = Effect.gen(function* () {
         const now = assemblyOf(threadId);
         if (Math.max(now.droppedAt, now.savedAt) > startedAt)
           return yield* new CadRequestError({ reason: "no-model" });
@@ -1257,6 +1262,9 @@ const make = Effect.gen(function* () {
           for (const [shape, at] of now.asked) if (at < startedAt) now.asked.delete(shape);
         yield* whenSaved(answer);
       }).pipe(Effect.uninterruptible, files.withPermit);
+      if (draftOf) {
+        if (!(yield* draftOf.whileCurrent(commit))) return { ...answer, modelId: null };
+      } else yield* commit;
       yield* cleanUp;
       return answer;
     },

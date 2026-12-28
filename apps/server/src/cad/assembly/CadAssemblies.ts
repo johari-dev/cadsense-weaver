@@ -442,6 +442,8 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   /** Serializes publication with local redraws and cancellation, never a read from Onshape. */
   const threadLock = yield* KeyedLock.make<ThreadId>();
+  // Drafts still build in order, but a queued worker must not hold up a receipt.
+  const draftLock = yield* KeyedLock.make<ThreadId>();
   /** Only a second Sync waits for the first, so it can check `seen` again. */
   const syncing = yield* KeyedLock.make<ThreadId>();
   let readNumber = 0;
@@ -849,8 +851,20 @@ const make = Effect.gen(function* () {
       yield* save({ ...saved, robot });
       yield* changeSaved(threadId, opened, { robot });
     },
-    // Never hold the merge receipt behind a drawing still in the worker queue.
-    (effect, { threadId }) => Effect.asVoid(threadLock.tryWithLock(threadId, effect)),
+    // A placement redraw can hold the lock through a worker run. It cannot
+    // supply a sent picture. Recheck the winning drawing under the lock.
+    (effect, { threadId }) =>
+      Effect.suspend(() => {
+        const opened = threads.get(threadId);
+        if (
+          !opened?.draft ||
+          opened.isLoading ||
+          opened.extra.pieces.length ||
+          opened.saved?.robot?.placed.length
+        )
+          return Effect.void;
+        return threadLock.withLock(threadId, effect);
+      }),
   );
 
   const readDraftDrawing: CadAssemblies["Service"]["readDraftDrawing"] = Effect.fn(
@@ -1006,7 +1020,22 @@ const make = Effect.gen(function* () {
       if (!replacements.length) return null;
       const answer = yield* models.saveAssembly({
         threadId,
-        draftOf: saved.robot,
+        draftOf: {
+          modelId: saved.robot.modelId,
+          missing: saved.robot.missing,
+          whileCurrent: (commit) =>
+            threadLock.withLock(
+              threadId,
+              Effect.suspend(() =>
+                opened.saved?.robot === saved.robot &&
+                opened.saved.assembly === saved.assembly &&
+                opened.extra === extra &&
+                !opened.isLoading
+                  ? Effect.as(commit, true)
+                  : Effect.succeed(false),
+              ),
+            ),
+        },
         pieces: withPlaced(shown, extra, sources.length),
         shapes: [...shapes, modelId],
         movable: replacements.map(({ id }) => id),
@@ -1047,7 +1076,7 @@ const make = Effect.gen(function* () {
         ? opened.draft.drawing
         : null;
     },
-    (effect, { threadId }) => threadLock.withLock(threadId, effect),
+    (effect, { threadId }) => draftLock.withLock(threadId, effect),
   );
 
   /** One file of what is here now, unless that is on screen already. */

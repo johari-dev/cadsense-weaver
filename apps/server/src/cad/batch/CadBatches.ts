@@ -1685,9 +1685,9 @@ const make = Effect.gen(function* () {
       needsFinishing(saved) &&
       saved.batch.checkedAgainst === source.microversionId
     ) {
-      const current = saved.checked.isUnseen
-        ? Option.getOrNull(yield* Stream.runHead(rebuilds.watch({ threadId })))
-        : null;
+      // A checked part mesh can arrive before its assembly positions. The local
+      // drawing is still on screen until the exact robot has been put together.
+      const current = Option.getOrNull(yield* Stream.runHead(rebuilds.watch({ threadId })));
       const local = current?.result;
       const sizeOnly = !!variableChanges?.length && !operations.length;
       const localModelId =

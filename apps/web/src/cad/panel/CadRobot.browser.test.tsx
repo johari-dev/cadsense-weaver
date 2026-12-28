@@ -7017,40 +7017,77 @@ it("keeps the exact robot unconfirmed when Main returns no file after a failure"
 });
 
 // The receipt makes the local drawing the unconfirmed robot until Main finishes.
-it.each(["stop", "fail", "discard"])("keeps the sent robot through %s of the next Send", async (end) => {
-  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
-  const local = { ...rebuild.drawing, exact: false, modelId: "local 36", partModelId: "local part" };
-  await using app = await openRobot({
-    assembly, draft, rebuild: { rebuilding: null, result: rebuild.result, drawing: local },
-  });
-  await expect.poll(() => app.asked.models.at(-1)).toBe(local.modelId);
-  const since = app.asked.models.length;
-  const robot = { ...assembly.status.robot!, modelId: local.modelId, isWhole: false, isUnconfirmed: true };
-  await act(() => app.cad.set({ batch, assembly: { ...assembly, status: { ...assembly.status, robot } } }));
-  const source = { ...draft.manifest.source, microversionId: batch.state.microversionId };
-  const next = { ...partOf("4", 304), manifest: { ...draft.manifest, source } };
-  await act(() => app.cad.set({
-    draft: next,
-    assembly: { ...loading, status: { ...loading.status, robot } },
-    rebuild: { rebuilding: next.revision, result: null },
-  }));
-  const checking = batchOf({ _tag: "checking" }, {
-    batchId: CadBatchId.make("next-height"), checkedAgainst: null, checkedBranch: null, agreed: {},
-    plan: { source, draftRevision: next.revision, operations: next.operations },
-  });
-  await act(() => app.cad.set({ batch: checking }));
-  const state: CadBatchState = end === "fail"
-    ? { _tag: "failed", failure: { _tag: "rebuild-failed", problems: [] } }
-    : { _tag: "discarded", mayBeInMain: false };
-  await act(() => app.cad.set({ batch: { ...checking, state } }));
-  if (end === "discard")
-    await act(() => app.cad.set({ batch: null, draft: { ...next, revision: 305, operations: [] } }));
-  await expect.element(button("Measure")).toBeDisabled();
-  expect(app.asked.models.at(-1)).toBe(local.modelId);
-  const complete = { ...assembly.status.robot!, modelId: "exact 36", revision: loading.status.revision };
-  await act(() => app.cad.set({
-    assembly: { ...loading, status: { ...loading.status, robot: complete, isLoading: false, shapes: FULL } },
-  }));
-  await expect.poll(() => app.asked.models.at(-1)).toBe(complete.modelId);
-  expect(app.asked.models.slice(since)).not.toContain(assembly.status.robot!.modelId);
-});
+it.each(["stop", "fail", "discard"])(
+  "keeps the sent robot through %s of the next Send",
+  async (end) => {
+    const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+    const local = {
+      ...rebuild.drawing,
+      exact: false,
+      modelId: "local 36",
+      partModelId: "local part",
+    };
+    await using app = await openRobot({
+      assembly,
+      draft,
+      rebuild: { rebuilding: null, result: rebuild.result, drawing: local },
+    });
+    await expect.poll(() => app.asked.models.at(-1)).toBe(local.modelId);
+    const since = app.asked.models.length;
+    const robot = {
+      ...assembly.status.robot!,
+      modelId: local.modelId,
+      isWhole: false,
+      isUnconfirmed: true,
+    };
+    await act(() =>
+      app.cad.set({ batch, assembly: { ...assembly, status: { ...assembly.status, robot } } }),
+    );
+    const source = { ...draft.manifest.source, microversionId: batch.state.microversionId };
+    const next = { ...partOf("4", 304), manifest: { ...draft.manifest, source } };
+    await act(() =>
+      app.cad.set({
+        draft: next,
+        assembly: { ...loading, status: { ...loading.status, robot } },
+        rebuild: { rebuilding: next.revision, result: null },
+      }),
+    );
+    const checking = batchOf(
+      { _tag: "checking" },
+      {
+        batchId: CadBatchId.make("next-height"),
+        checkedAgainst: null,
+        checkedBranch: null,
+        agreed: {},
+        plan: { source, draftRevision: next.revision, operations: next.operations },
+      },
+    );
+    await act(() => app.cad.set({ batch: checking }));
+    const state: CadBatchState =
+      end === "fail"
+        ? { _tag: "failed", failure: { _tag: "rebuild-failed", problems: [] } }
+        : { _tag: "discarded", mayBeInMain: false };
+    await act(() => app.cad.set({ batch: { ...checking, state } }));
+    if (end === "discard")
+      await act(() =>
+        app.cad.set({ batch: null, draft: { ...next, revision: 305, operations: [] } }),
+      );
+    await expect.element(button("Measure")).toBeDisabled();
+    expect(app.asked.models.at(-1)).toBe(local.modelId);
+    const complete = {
+      ...assembly.status.robot!,
+      modelId: "exact 36",
+      revision: loading.status.revision,
+    };
+    await act(() =>
+      app.cad.set({
+        assembly: {
+          ...loading,
+          status: { ...loading.status, robot: complete, isLoading: false, shapes: FULL },
+        },
+      }),
+    );
+    await expect.poll(() => app.asked.models.at(-1)).toBe(complete.modelId);
+    expect(app.asked.models.slice(since)).not.toContain(assembly.status.robot!.modelId);
+  },
+);

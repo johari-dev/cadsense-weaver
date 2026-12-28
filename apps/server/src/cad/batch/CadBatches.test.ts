@@ -504,7 +504,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     inOnshape: null as ReadonlyArray<DraftBody> | null,
     syncs: 0,
     /** The shapes that the assembly was told to expect after a merge. */
-    keepSentDrawing: undefined as CadPlacedSends.CadPlacedSends["Service"]["keepSentDrawing"] | undefined,
+    keepSentDrawing: undefined as
+      | CadPlacedSends.CadPlacedSends["Service"]["keepSentDrawing"]
+      | undefined,
     branchModel: "what Onshape rebuilt",
     sentPictures: [] as string[],
     checkedPictures: [] as string[],
@@ -673,7 +675,8 @@ const startWorld = Effect.fn("startWorld")(function* (
               bodies: here ?? own,
             });
           }),
-        keepSentDrawing: (input) => placing.keepSentDrawing?.(input) ??
+        keepSentDrawing: (input) =>
+          placing.keepSentDrawing?.(input) ??
           Effect.sync(() => {
             const { localModelId, checkedModelId } = input;
             if (localModelId) placing.sentPictures.push(localModelId);
@@ -15141,30 +15144,39 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none"] 
         const { onshape, placing } = world;
         const reached = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
-        const pause = Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)));
+        const pause = Deferred.succeed(reached, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+        );
         const shape = (length: number) => {
           const { faces, edges } = syntheticTessellation([
             { id: "Boss", size: [length, 0.02, 0.02], holes: 0, segments: 8, position: [0, 0, 0] },
           ]);
-          return { facesGlb: syntheticGlb(faces), edgesJson: new TextEncoder().encode(JSON.stringify(edges)) };
+          return {
+            facesGlb: syntheticGlb(faces),
+            edgesJson: new TextEncoder().encode(JSON.stringify(edges)),
+          };
         };
         const initial = shape(0.6);
         const bridge = OnshapeBridge.OnshapeBridge.of({
           session: Stream.make(owner),
           call: (call) => {
-            if (isFaces(call)) return Effect.succeed({ status: 200, headers: {}, bytes: initial.facesGlb });
-            if (call.path.endsWith("/tessellatededges")) return Effect.succeed({ status: 200, headers: {}, bytes: initial.edgesJson });
+            if (isFaces(call))
+              return Effect.succeed({ status: 200, headers: {}, bytes: initial.facesGlb });
+            if (call.path.endsWith("/tessellatededges"))
+              return Effect.succeed({ status: 200, headers: {}, bytes: initial.edgesJson });
             return onshape.call(call);
           },
         });
-        const store = yield* Layer.build(CadModels.layer.pipe(
-          Layer.provide(AssetSigner.layer),
-          Layer.provide(ServerSecretStore.layer),
-          Layer.provide(SqlitePersistence.layerMemory),
-          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "sent-drawing-" })),
-          Layer.provideMerge(NodeCrypto.layer),
-          Layer.provideMerge(NodeServices.layer),
-        ));
+        const store = yield* Layer.build(
+          CadModels.layer.pipe(
+            Layer.provide(AssetSigner.layer),
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(SqlitePersistence.layerMemory),
+            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "sent-drawing-" })),
+            Layer.provideMerge(NodeCrypto.layer),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        );
         const shapes = Context.get(store, CadModels.CadShapes);
         let saving = Effect.void;
         const services = yield* Layer.build(CadAssemblies.layer).pipe(
@@ -15178,20 +15190,44 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none"] 
         const assemblies = Context.get(services, CadAssemblies.CadAssemblies);
         placing.keepSentDrawing = (input) => assemblies.keepSentDrawing(input).pipe(Effect.orDie);
         const tab = world.draft().manifest!.source;
-        yield* assemblies.open({ threadId, url: `https://cad.onshape.com/documents/${tab.documentId}/w/${tab.workspaceId}/e/${ROBOT}` });
+        yield* assemblies.open({
+          threadId,
+          url: `https://cad.onshape.com/documents/${tab.documentId}/w/${tab.workspaceId}/e/${ROBOT}`,
+        });
         const status = assemblies.status({ threadId });
-        const before = Option.getOrThrow(yield* status.pipe(Stream.filter(s => s?.isLoading === false), Stream.runHead))!;
-        const save = (length: number) => shapes.saveShape({
-          threadId, ...shape(length), partColors: new Map(), solidParts: new Map(),
-        }).pipe(Effect.map(id => id!));
+        const before = Option.getOrThrow(
+          yield* status.pipe(
+            Stream.filter((s) => s?.isLoading === false),
+            Stream.runHead,
+          ),
+        )!;
+        const save = (length: number) =>
+          shapes
+            .saveShape({
+              threadId,
+              ...shape(length),
+              partColors: new Map(),
+              solidParts: new Map(),
+            })
+            .pipe(Effect.map((id) => id!));
         const modelId = yield* save(0.36);
         placing.branchModel = yield* save(0.361);
         world.changeVariable();
         yield* world.built(false, {
-          level: "probable", modelId, made: [{ partId: "Boss", name: "Plate", syncedPartId: "Boss" }],
-          doubtful: [], features: [], leftOut: [],
+          level: "probable",
+          modelId,
+          made: [{ partId: "Boss", name: "Plate", syncedPartId: "Boss" }],
+          doubtful: [],
+          features: [],
+          leftOut: [],
         });
-        const input = { threadId, tab, draftRevision: world.draft().revision, baseModelId: before.robot!.modelId, partIds: new Map([["Boss", "Boss"]]) };
+        const input = {
+          threadId,
+          tab,
+          draftRevision: world.draft().revision,
+          baseModelId: before.robot!.modelId,
+          partIds: new Map([["Boss", "Boss"]]),
+        };
         const local = yield* assemblies.drawDraft({ ...input, modelId });
         assert.isNotNull(local);
         let expected = local!.modelId;
@@ -15199,11 +15235,20 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none"] 
         if (delay === "mesh") world.comparing.before = NOT_HERE;
         else {
           const shown = yield* previewed(world);
-          if (shown._tag !== "ready" || !shown.microversionId) return assert.fail("missing branch mesh");
+          if (shown._tag !== "ready" || !shown.microversionId)
+            return assert.fail("missing branch mesh");
           if (delay === "positions") onshape.interfere({ on: isAssemblyRead, before: pause });
-          if (delay === "failed positions") onshape.interfere({ on: isAssemblyRead, answer: { status: 403 } });
+          if (delay === "failed positions")
+            onshape.interfere({ on: isAssemblyRead, answer: { status: 403 } });
           if (delay === "worker") saving = pause;
-          const exact = yield* Effect.forkScoped(assemblies.drawDraft({ ...input, exact: true, preview: shown.microversionId, modelId: shown.modelId }));
+          const exact = yield* Effect.forkScoped(
+            assemblies.drawDraft({
+              ...input,
+              exact: true,
+              preview: shown.microversionId,
+              modelId: shown.modelId,
+            }),
+          );
           if (delay === "none") expected = (yield* Fiber.join(exact))!.modelId;
           else if (delay === "failed positions") assert.isNull(yield* Fiber.join(exact));
           else {
@@ -15221,7 +15266,10 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none"] 
         yield* world.sendAll;
         const first = yield* world.landed.pipe(Effect.timeout("3 seconds"));
         assert.strictEqual(first.state._tag, "merged");
-        assert.strictEqual(first.checkedModelId, delay === "mesh" ? undefined : placing.branchModel);
+        assert.strictEqual(
+          first.checkedModelId,
+          delay === "mesh" ? undefined : placing.branchModel,
+        );
         const atReceipt = Option.getOrThrow(yield* Stream.runHead(status))!.robot;
         yield* world.refreshed;
         world.changeVariable("width", "42 mm");
