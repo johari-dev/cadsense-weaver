@@ -114,6 +114,7 @@ type RobotPicture = {
   base: NonNullable<CadAssemblyStatus["robot"]>;
   retired?: boolean;
   confirmed?: boolean;
+  needsLevel: boolean;
   draftRevision: number;
   batchId: CadBatch["batchId"] | null;
   drawing: NonNullable<CadLocalRebuild["drawing"]> | null;
@@ -218,7 +219,7 @@ export function CadRobot(props: {
   const [isFirstRead, setFirstRead] = useState(false);
   if (isBeingOpened(status) && !isFirstRead && !status.shapes.includes("failed"))
     setFirstRead(true);
-  const [previous, setPrevious] = useState<RobotPicture | null>(null);
+  const [lastPicture, setPrevious] = useState<RobotPicture | null>(null);
   if (pieces.data === null) {
     return pieces.error === null ? (
       <Centered title={gt`Loading`} />
@@ -234,6 +235,15 @@ export function CadRobot(props: {
   }
   const { assembly, revision } = pieces.data;
   const { drawing, preview, result } = props.rebuild ?? {};
+  // A gap during sign-in can keep the picture. A withdrawn size preview
+  // cannot stay visible while waiting for Onshape or a merge.
+  const previous =
+    lastPicture?.needsLevel &&
+    result?.draftRevision === lastPicture.draftRevision &&
+    result.stop &&
+    !result.partly?.level
+      ? null
+      : lastPicture;
   const changed =
     copy && copy.operationCount > 0 && copy.onshape?.source.documentId === assembly.ref.documentId;
   const current =
@@ -329,6 +339,7 @@ export function CadRobot(props: {
       base: robot,
       draftRevision: copy.draftRevision,
       drawing: current,
+      needsLevel: !!current && !current.exact && !!result?.partly?.level,
       batchId,
     });
   } else if (previous && !keeping && !confirmed && (!changed || status.isLoading || !sameBase))
@@ -340,12 +351,16 @@ export function CadRobot(props: {
   const edit = marking?.draftRevision ?? (changed && !onMain ? copy.draftRevision : undefined);
   const revised = edit === result?.draftRevision ? result?.partly : undefined;
   const heldId = shown?.modelId ?? (robot?.modelId !== baseId ? baseId : null);
-  // As in watchDraft, Onshape is not asked for another shape if every changed solid is here.
+  // A proven drawing can finish the progress line even if a check is already running.
   const partly = result?.partly;
+  const provisional = current && !current.exact && revised?.level === "probable";
+  const comparison = current?.exact ? current.comparison : undefined;
   const complete =
     current &&
+    !provisional &&
     result?.draftRevision === current.draftRevision &&
     (result.stop === null ||
+      partly?.level === "proven" ||
       (partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts));
   const picture: CadDraftPreview | undefined =
     preview?._tag === "ready" && preview.assemblyUnavailable
@@ -366,6 +381,16 @@ export function CadRobot(props: {
           !status.shapes.includes("failed")
         ? { revision: batch.plan.draftRevision, preview: undefined }
         : null;
+  const pendingShape = (phase: CadModelPhase) => {
+    if (phase !== "live" || !pending || pending.preview?._tag === "failed") return pending;
+    if (comparison?.same === false) return { ...pending, note: "corrected" as const };
+    if (comparison?.same === null && revised?.level === "probable")
+      return { ...pending, note: "checking" as const };
+    if (current?.exact || complete || onMain) return null;
+    if (provisional && pending.preview?._tag === "building")
+      return { ...pending, note: "checking" as const };
+    return pending;
+  };
   return (
     <CadModelArea
       another={<CadOpenAnother threadRef={threadRef} />}
@@ -376,6 +401,8 @@ export function CadRobot(props: {
         visible={props.visible}
         source={heldId ? { ...SHOWN, draftModelId: heldId } : SHOWN}
         modelId={visibleId}
+        matches={comparison?.same ? comparison.localModelId : undefined}
+        comparing={comparison?.same === null ? comparison.localModelId : undefined}
         revision={visibleId ?? NO_ROBOT}
         facts={visibleId ?? null}
       >
@@ -387,9 +414,7 @@ export function CadRobot(props: {
             markSource={marking?.part ?? part}
             edit={edit}
             made={revised?.made}
-            exactDrawing={
-              marking?.drawing?.exact ? marking.drawing : shown?.exact && !older ? shown : undefined
-            }
+            editedDrawing={marking?.drawing ?? (!older ? shown : null) ?? undefined}
             hasNewShape={!!current || !!marking?.drawing}
             selectWhileLoading={selectWhileLoading}
             framingRobot={retained ?? robot}
@@ -397,13 +422,7 @@ export function CadRobot(props: {
             onRetired={() => {
               if (keeping && heldId) setPrevious({ ...keeping, retired: true });
             }}
-            pendingShape={
-              phase === "live" &&
-              picture?._tag !== "failed" &&
-              (current?.exact || complete || onMain)
-                ? null
-                : pending
-            }
+            pendingShape={pendingShape(phase)}
             isDraft={!!shown}
             assembly={assembly}
             // The list comes a moment after the status, whose states are for the pieces of its own revision.
@@ -439,7 +458,7 @@ function useChangedPieces({
   markSource: source,
   edit,
   made,
-  exactDrawing,
+  editedDrawing,
   isListCurrent,
   phase,
   hasNewShape,
@@ -449,7 +468,7 @@ function useChangedPieces({
   markSource: CadPartStudioRef | undefined;
   edit: number | undefined;
   made: readonly { readonly syncedPartId?: string }[] | undefined;
-  exactDrawing: CadLocalRebuild["drawing"];
+  editedDrawing: CadLocalRebuild["drawing"];
   isListCurrent: boolean;
   phase: CadModelPhase;
   hasNewShape: boolean;
@@ -488,10 +507,29 @@ function useChangedPieces({
     });
     setKnown({ key, ids });
   }
+  // The two solvers can name the same movement by a group or by its children.
+  // Repainting the marks on confirmation would restart their three seconds.
+  const [local, setLocal] = useState<CadLocalRebuild["drawing"]>();
+  if (local && local.draftRevision !== edit) setLocal(undefined);
+  if (
+    editedDrawing &&
+    editedDrawing.draftRevision === edit &&
+    !editedDrawing.exact &&
+    phase === "live" &&
+    local !== editedDrawing
+  )
+    setLocal(editedDrawing);
+  const marks =
+    local &&
+    editedDrawing?.comparison &&
+    editedDrawing.comparison.same !== false &&
+    editedDrawing.comparison.localModelId === local.modelId
+      ? local
+      : editedDrawing;
   const ids = [
     ...(known?.ids ?? []),
-    ...(exactDrawing?.replacements.flatMap(({ id, changed }) => (changed ? [id] : [])) ?? []),
-    ...(exactDrawing?.moved?.map(({ id }) => id) ?? []),
+    ...(marks?.replacements.flatMap(({ id, changed }) => (changed ? [id] : [])) ?? []),
+    ...(marks?.moved?.map(({ id }) => id) ?? []),
   ];
   const active =
     key && key !== finished && (isListCurrent || carryingMarks) && ids.length ? key : null;
@@ -505,6 +543,7 @@ function useChangedPieces({
 /** Everything that floats over the robot. */
 function OpenedRobot(props: {
   readonly pendingShape: {
+    readonly note?: "checking" | "corrected";
     readonly revision: number;
     readonly preview: CadDraftPreview | undefined;
   } | null;
@@ -513,7 +552,7 @@ function OpenedRobot(props: {
   readonly markSource: CadPartStudioRef | undefined;
   readonly edit: number | undefined;
   readonly made: readonly { readonly syncedPartId?: string }[] | undefined;
-  readonly exactDrawing: CadLocalRebuild["drawing"];
+  readonly editedDrawing: CadLocalRebuild["drawing"];
   readonly hasNewShape: boolean;
   readonly selectWhileLoading: ((ids: readonly string[]) => void) | undefined;
   readonly framingRobot: CadAssemblyStatus["robot"];

@@ -11,7 +11,7 @@ import {
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { FileDiffIcon } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -88,6 +88,7 @@ export function RobotSend(props: {
   readonly statusLine: HTMLDivElement | null;
   readonly loading: ReactNode;
   readonly pendingShape: {
+    readonly note?: "checking" | "corrected";
     readonly revision: number;
     readonly preview: CadDraftPreview | undefined;
   } | null;
@@ -284,8 +285,10 @@ export function RobotSend(props: {
   ) : null;
   // Keep questions and their controls in the inspector. Progress stays over the model even when it is closed.
   const { statusLine, pendingShape } = props;
+  const [corrected, setCorrected] = useState<number | null>(null);
   const showShape =
     pendingShape &&
+    !(pendingShape.note === "corrected" && corrected === pendingShape.revision) &&
     !link.isAsking &&
     !openEdits.isStopped &&
     !broken &&
@@ -296,6 +299,13 @@ export function RobotSend(props: {
         card.queuedRevision === undefined &&
         pendingShape.revision >= card.plan.draftRevision));
   const progress = card && (isSendProgress(card) || isSendResult(card));
+  const correction = showShape && pendingShape?.note === "corrected" ? pendingShape.revision : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismiss the notice once for the edit the viewer just replaced
+  useEffect(() => {
+    if (correction === null || !statusLine) return;
+    const timer = window.setTimeout(() => setCorrected(correction), 4000);
+    return () => window.clearTimeout(timer);
+  }, [correction, statusLine]);
   // The download and the first frame can both arrive after finishing has ended.
   // Give the same line back to loading once the confirmation has cleared.
   const lastSend = (
@@ -308,21 +318,27 @@ export function RobotSend(props: {
             {!progress && !showShape ? props.loading : null}
             {showShape && pendingShape ? (
               <p role="status" className={cn(CAD_NOTE_CLASS, "wrap-anywhere")}>
-                <CadPreviewNote
-                  key={pendingShape.revision}
-                  preview={
-                    isSignedOut && pendingShape.preview?._tag !== "failed"
-                      ? {
-                          _tag: "unavailable",
-                          reason: "unknown",
-                          draftRevision: pendingShape.revision,
-                        }
-                      : pendingShape.preview?._tag === "ready"
-                        ? undefined
-                        : pendingShape.preview
-                  }
-                  draft={draft?.revision === pendingShape.revision ? draft : null}
-                />
+                {pendingShape.note === "corrected" ? (
+                  gt`Onshape returned a different shape. The preview has been updated.`
+                ) : pendingShape.note === "checking" && !isSignedOut ? (
+                  gt`Onshape is checking this preview.`
+                ) : (
+                  <CadPreviewNote
+                    key={pendingShape.revision}
+                    preview={
+                      isSignedOut && pendingShape.preview?._tag !== "failed"
+                        ? {
+                            _tag: "unavailable",
+                            reason: "unknown",
+                            draftRevision: pendingShape.revision,
+                          }
+                        : pendingShape.preview?._tag === "ready"
+                          ? undefined
+                          : pendingShape.preview
+                    }
+                    draft={draft?.revision === pendingShape.revision ? draft : null}
+                  />
+                )}
               </p>
             ) : null}
           </>,

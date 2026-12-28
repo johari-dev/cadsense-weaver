@@ -4522,6 +4522,8 @@
   "e69b47eace7b5e2a": "Open part, to work on its faces",
   "0856e7e2cfcf77fc": ["Go to ", ["name"]],
   "efc2a6d700f1e004": ["Sync ", ["name"]],
+  "2aeb39a3bad83091": "Onshape returned a different shape. The preview has been updated.",
+  "017da4f13b8bc63d": "Onshape is checking this preview.",
   "f4757084a77b0221": "To keep it in the assembly, open it from the assembly's own workspace and place it again.",
   "1e31d91c4cb5ef16": "To keep it in the assembly, paste its link under “Add a bought part”.",
   "546fd5e2ecb98932": "This can go after the send above.",

@@ -225,6 +225,11 @@ export class CadAssemblies extends Context.Service<
         /** Part id as last synced to the id of its replacement in the draft model. */
         readonly partIds: ReadonlyMap<string, string>;
         readonly changed?: ReadonlySet<string>;
+        /** Provisional positions only, for this exact assembly. Never a checked solution. */
+        readonly local?: {
+          readonly assembly: CadAssembly;
+          readonly moved: NonNullable<CadDraftDrawing["moved"]>;
+        };
         /** A missing solid must never be filled in from the sync in an exact drawing. */
         readonly exact?: boolean;
         readonly preview?: OnshapeMicroversionId;
@@ -824,7 +829,7 @@ const make = Effect.gen(function* () {
   const drawDraft: CadAssemblies["Service"]["drawDraft"] = Effect.fn("CadAssemblies.drawDraft")(
     function* (input) {
       const { threadId, preview } = input;
-      if (!input.exact) return yield* saveDraft(input);
+      if (!input.exact) return yield* saveDraft({ ...input, solved: input.local });
       const { saved, draft } = yield* find(threadId);
       if (!preview || !saved || saved.robot?.modelId !== input.baseModelId) return null;
       const assembly = saved.assembly;
@@ -861,11 +866,13 @@ const make = Effect.gen(function* () {
       preview,
       solved,
     }: Draft & {
-      solved?: {
-        assembly: CadAssembly;
-        moved: NonNullable<CadDraftDrawing["moved"]>;
-        next: NonNullable<Opened["draft"]>["solved"];
-      };
+      solved?:
+        | {
+            assembly: CadAssembly;
+            moved: NonNullable<CadDraftDrawing["moved"]>;
+            next?: NonNullable<Opened["draft"]>["solved"];
+          }
+        | undefined;
     }) {
       const opened = yield* find(threadId);
       const { saved, extra } = opened;

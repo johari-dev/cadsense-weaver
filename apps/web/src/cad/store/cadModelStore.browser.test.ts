@@ -365,6 +365,15 @@ async function setUp(options: { readonly limit?: number } = {}) {
       };
     },
     show: (source: CadShownSource, revision = "1") => show(source, revision),
+    confirm: (modelId: string, matches: string, pending = false) => {
+      told.asked = modelId;
+      opened!.show({
+        source: { _tag: "assembly", draftModelId: modelId },
+        revision: modelId,
+        modelId,
+        ...(pending ? { comparing: matches } : { matches }),
+      });
+    },
     /** As long as a button is held. */
     lookAt: (source: CadModelSource) => show(source, "1", true),
     /** The color of the thread's thumbnail. */
@@ -631,6 +640,47 @@ it.each([1, 3])(
     expect(viewer.setPlaces).toHaveBeenCalledExactlyOnceWith(null);
   },
 );
+
+it("keeps only a matching live local drawing when Onshape confirms the robot", async () => {
+  await using app = await setUp();
+  app.models.set("a", "green");
+  app.open("a", { _tag: "assembly", draftModelId: "green" }, "green");
+  await app.until("live");
+  const shown = app.fake.shows.length;
+  app.models.set("a", "blue");
+  app.states.length = 0;
+  app.confirm("blue", "green", true);
+  expect(app.states).toEqual(["live"]);
+  expect(app.seen()).toBe("green");
+  app.states.length = 0;
+  app.confirm("blue", "green");
+  expect(app.states).toEqual(["live"]);
+  expect(app.fake.shows).toHaveLength(shown);
+  expect(app.downloads).toEqual(["green"]);
+  // The retained drawing never replaces the checked file on a fresh open.
+  app.open("a", { _tag: "assembly", draftModelId: "blue" }, "blue");
+  await app.until("live");
+  expect(app.seen()).toBe("blue");
+  app.models.set("a", "black");
+  app.confirm("black", "green");
+  await app.until("live");
+  expect(app.seen()).toBe("black");
+});
+
+it("loads the checked file when the local comparison is inconclusive", async () => {
+  await using app = await setUp();
+  app.models.set("a", "green");
+  app.open("a", { _tag: "assembly", draftModelId: "green" }, "green");
+  await app.until("live");
+  app.models.set("a", "blue");
+  app.confirm("blue", "green", true);
+  expect(app.downloads).toEqual(["green"]);
+  app.states.length = 0;
+  app.confirm("blue", "");
+  await app.until("live");
+  expect(app.seen()).toBe("blue");
+  expect(app.downloads).toEqual(["green", "blue"]);
+});
 
 it("shows no newer assembly before the panel has heard of it", async () => {
   await using app = await setUp();
