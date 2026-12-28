@@ -38,7 +38,9 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
+import * as CadAssemblies from "../assembly/CadAssemblies.ts";
 import { isEdited } from "../batch/sameFeatureJson.ts";
+import { mateQueries } from "../mates/solvePositions.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { sameJson, wordlessReferences } from "../mirror/featureList.ts";
 import { insertedVariables } from "../mirror/variableChanges.ts";
@@ -275,6 +277,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   options: LocalBuilder.LocalBuilderOptions,
 ) {
   const mirror = yield* CadMirror.CadMirror;
+  const assemblies = yield* Effect.serviceOption(CadAssemblies.CadAssemblies);
   const models = yield* CadModels.CadModels;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -438,6 +441,20 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     statuses: CadMirror.PickInputs["featureStatuses"] | undefined,
   ) => features.map(({ featureId }) => featureId).filter((id) => statuses?.[id] === "ERROR");
 
+  const connectors = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    source: CadPartStudioRef | null,
+  ) {
+    const queries =
+      source && Option.isSome(assemblies)
+        ? yield* assemblies.value.read({ threadId }).pipe(
+            Effect.map(({ assembly }) => mateQueries(assembly, source)),
+            Effect.orElseSucceed(() => []),
+          )
+        : [];
+    return queries.length > 0 ? { mateQueries: queries } : {};
+  });
+
   const preparePart: CadLocalRebuilds["Service"]["preparePart"] = Effect.fn(
     "CadLocalRebuilds.preparePart",
   )(
@@ -456,6 +473,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         mayFail: allowedFailures(features, featureStatuses),
         sketchText,
         onshapePath: cadModelPath(path, stateDir, modelId),
+        ...(yield* connectors(threadId, source)),
       };
       yield* builder.prepareAssembly({
         draft: threadId,
@@ -485,7 +503,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       ...request,
       draft: threadId,
       onshape: null,
-      original: { ...original, onshapePath: onshape.path },
+      original: {
+        ...original,
+        onshapePath: onshape.path,
+        ...(yield* connectors(threadId, source)),
+      },
       cache: yield* cacheFor(source),
     };
   });
@@ -594,6 +616,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const syncedFaces = base.comparison?.result === "same" ? base.comparison.names : undefined;
     const originalStop = originalStopOf(base, built.stop);
     const partlyOf = ({
+      baseCenters,
+      centers,
       features,
       made,
       doubtful,
@@ -609,6 +633,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const isUntold = missesParts && leftOut.length === 0;
       return {
         modelId,
+        ...(centers && { centers, baseCenters }),
         features,
         made,
         doubtful,

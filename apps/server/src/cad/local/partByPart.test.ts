@@ -126,6 +126,24 @@ const changed = (id: string, depth: string, features: ReadonlyArray<object> = he
   return features.map((one) => ("featureId" in one && one.featureId === id ? next : one));
 };
 
+// Resolve the circle on the edited solid, never the prepared base or a prior request.
+// An edge on a body withheld from the drawing must not supply a connector.
+it("only supplies requested centers on the bodies drawn from this edit", () => {
+  const worker = builder();
+  const end = (id: string) => `qCapEntity(makeId("${id}"), CapType.END, EntityType.EDGE)`;
+  const base = { ...given(here), onshape, mateQueries: [end("A"), end("C")] };
+  const prepared = worker.prepare("test", base);
+  const edit = given(changed("A", "12 mm", changed("C", "35 mm")));
+  const first = worker.buildPartly(edit, base, prepared);
+  expect(first?.baseCenters).toMatchObject([{ query: end("A"), partId: "JA", at: [0, 0, 0.01] }]);
+  expect(first?.centers).toMatchObject([
+    { query: end("A"), partId: first?.made[0]?.partId, at: [0, 0, 0.012] },
+  ]);
+  const without = worker.buildPartly(edit, { ...given(here), onshape });
+  expect(without?.centers).toBeUndefined();
+  expect(without?.baseCenters).toBeUndefined();
+});
+
 // Preparing a different tab in the same thread must not evict the edited studio.
 it("keeps the open part's incremental state while preparing another assembly tab", () => {
   const ran: string[] = [];
