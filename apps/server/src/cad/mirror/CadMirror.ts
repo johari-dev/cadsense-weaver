@@ -1821,7 +1821,13 @@ const make = Effect.gen(function* () {
         manifest.source,
         baseFeatures,
         manifest.accountId,
-        unchanged ? source : undefined,
+        // A verified size-only merge rewrites the table, not the sketch references.
+        unchanged ||
+          (sentSizes.get(threadId)?.drawingTarget &&
+            latest &&
+            sameJson(latest.baseFeatures, baseFeatures))
+          ? source
+          : undefined,
         saved?.text,
         link?.text
           ? Fiber.join(link.text)

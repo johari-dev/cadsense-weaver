@@ -23,23 +23,30 @@ export type SizePicture = NonNullable<CadLocalRebuild["afterSend"]> &
   };
 
 /** An immutable drawing base, separate from the current draft and from Send. */
-export interface OriginalPicture {
+interface Studio {
   readonly source: CadPartStudioRef;
   readonly account: NonNullable<CadDraft["manifest"]>["accountId"];
-  readonly assembly: CadAssembly;
-  readonly shapes: readonly string[];
-  readonly index: number;
-  readonly robot: string;
   readonly studio: string;
   readonly request: NonNullable<BuildRequest["original"]>;
   readonly tables: CadDraft["variableStudios"];
   readonly visible: { modelId: string | null };
 }
 
+export type OriginalAssembly = Studio & {
+  readonly assembly: CadAssembly;
+  readonly shapes: readonly string[];
+  readonly index: number;
+  readonly robot: string;
+};
+export type OriginalPicture = OriginalAssembly | (Studio & { readonly assembly: null });
+export type StudioPicture = NonNullable<CadLocalRebuild["partPicture"]> &
+  Pick<SizePicture, "modelId" | "draftRevision" | "partly">;
+export type Picture = SizePicture | StudioPicture;
+
 /** Substitute all visible occurrences from the complete worker file. An ambiguous
  * mapping must not silently leave the old body behind. */
 export const placePicture = (
-  { assembly, index, shapes }: OriginalPicture,
+  { assembly, index, shapes }: OriginalAssembly,
   { made, centers, baseCenters }: Omit<BuiltPartly, "file">,
   header: CadModelHeader,
 ) => {

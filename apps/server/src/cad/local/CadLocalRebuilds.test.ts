@@ -269,8 +269,8 @@ const startWorld = Effect.fn("startWorld")(function* (
               Stream.concat(Stream.never),
             ),
           read: () =>
-            Effect.sync(() => {
-              if (!original) throw new Error("Missing assembly");
+            Effect.gen(function* () {
+              if (!original) return yield* new CadRequestError({ reason: "no-assembly" });
               const own = referencePending ? null : saved.get(other)!.modelId;
               return {
                 assembly: original,
@@ -436,6 +436,9 @@ const startWorld = Effect.fn("startWorld")(function* (
   const edit = copies.editAsUser;
   return {
     ...copies,
+    showStudio: (source: CadPartStudioRef) => {
+      base = source;
+    },
     showRobot: (source: CadPartStudioRef, partId: string) => {
       base = source;
       original = {
@@ -468,7 +471,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     checked: (target: CadPartStudioRef, neighbourModel: string | null, stale: boolean) => {
       sent = target;
-      if (!original) throw new Error("Missing assembly");
+      if (!original) return;
       side = neighbourModel;
       original = {
         ...original,
@@ -2512,6 +2515,92 @@ const readIds = (model: string | undefined) => {
   );
   return header.parts.map(({ partId }) => partId);
 };
+
+// A link opens the studio alone. Its first edit after Send must still draw
+// while the checked model is in flight, without becoming a feature verdict.
+it.live(
+  "draws a standalone size after Send before the exact reference, then withdraws it on Undo",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const unknown = decodeFeature({
+          ...custom("opaque"),
+          featureType: "external",
+          parameters: [],
+        });
+        const world = yield* startWorld(
+          [
+            [mine, [unknown, ...withoutSizes.slice(0, 2)]],
+            [other, withoutSizes.slice(0, 2)],
+          ],
+          {
+            robot: true,
+            variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+          },
+        );
+        yield* world.rebuild(other);
+        yield* world.onshapeHas(other);
+        const draft = world.mirror.readDraft({ threadId: mine });
+        world.showStudio((yield* draft).manifest!.source);
+        yield* setValues(world, { thk: "20 mm" });
+        const first = yield* draft;
+        const draws: Tracer.NativeSpan[] = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "CadLocalRebuilds.drawSize") draws.push(span);
+            return span;
+          },
+        });
+        const until = (isSo: (state: CadLocalRebuild) => boolean) =>
+          world.until(mine, isSo).pipe(Effect.withTracer(tracer));
+        yield* world.rebuilds
+          .watch({ threadId: mine })
+          .pipe(Stream.runDrain, Effect.withTracer(tracer), Effect.forkScoped);
+        yield* until(({ result }) => result?.draftRevision === first.revision);
+        world.onshapeHasNone();
+        world.waitForReference(true);
+        yield* world.syncTables(mine, thicker, first.revision);
+        world.checked((yield* draft).manifest!.source, null, false);
+        yield* setValues(world, { thk: "22 mm" });
+        const next = yield* draft;
+        const state = yield* until(({ result }) => result?.draftRevision === next.revision);
+        assert.isTrue(state.result?.referencePending);
+        assert.isNull(state.result?.modelId);
+        assert.isUndefined(state.afterSend);
+        assert.deepInclude(state.partPicture, {
+          source: next.manifest!.source,
+          draftRevision: next.revision,
+        });
+        assert.notStrictEqual(
+          state.partPicture?.result.partly?.modelId,
+          world.saved.get(other)!.modelId,
+        );
+        assert.strictEqual(world.pictures(), 0);
+        assert.isTrue(isResult(state.partPicture!.result));
+        yield* setValues(world, { thk: "24 mm" });
+        const later = yield* draft;
+        const second = yield* until(
+          (state) => state.partPicture?.result.draftRevision === later.revision,
+        );
+        assert.notStrictEqual(
+          second.partPicture?.result.partly?.modelId,
+          state.partPicture?.result.partly?.modelId,
+        );
+        assert.deepEqual(
+          draws.map((span) => span.attributes.get("prepared")),
+          [true, true],
+        );
+        yield* setValues(world, {});
+        const undone = yield* draft;
+        const clean = yield* until(
+          (state) => !state.partPicture && state.result?.draftRevision !== later.revision,
+        );
+        assert.isUndefined(clean.partPicture);
+        assert.deepEqual(undone.variableChanges, []);
+      }),
+    ),
+);
 
 // A Send can change a second studio. Its old mesh cannot follow the next size.
 // With independent neighbours, a missing mesh still needs a verdict. Another

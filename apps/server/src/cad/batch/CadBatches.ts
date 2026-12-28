@@ -43,6 +43,7 @@ import {
   OnshapeWorkspaceId,
   ThreadId,
   CadDraftPreview,
+  type CadLocalRebuild,
   type CadLocalResult,
   OnshapeDocumentId,
   OnshapeApiVersion,
@@ -154,9 +155,10 @@ import { listParts } from "../readGeometry.ts";
 
 /** Server-only evidence for comparing the complete studio, including parts absent from the robot. */
 export type BranchPreview = CadDraftPreview & { readonly partIds?: readonly string[] };
-export type DraftStatus = Omit<CadLocalRebuilds.RebuildState, "original"> & {
-  readonly preview?: BranchPreview;
-};
+export type DraftStatus = CadLocalRebuild &
+  Pick<CadLocalRebuilds.RebuildState, "picture"> & {
+    readonly preview?: BranchPreview;
+  };
 
 /**
  * Sends a thread's draft to a temporary Onshape branch, checks it, then merges or discards it.
@@ -6247,12 +6249,15 @@ const make = Effect.gen(function* () {
           SubscriptionRef.changes(panel),
           refusals,
         ).pipe(
-          Stream.map(([{ rebuilding, result, picture }, preview, sent, refused]) => {
+          Stream.map(([{ rebuilding, result, picture, partPicture }, preview, sent, refused]) => {
             if (kept && !refused && sent === kept && rebuilding === null && !result)
               return { rebuilding: kept.draftRevision, result, preview: kept };
             const local = {
               rebuilding,
               result,
+              ...(partPicture && {
+                partPicture: { source: partPicture.source, result: partPicture.result },
+              }),
               ...(picture && {
                 picture,
                 afterSend: {

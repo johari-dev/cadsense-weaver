@@ -910,6 +910,53 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect(
+    "serves a temporary studio picture only while visible, apart from both synced and compared models",
+    () =>
+      Effect.gen(function* () {
+        const models = yield* CadModels.CadModels;
+        const fs = yield* FileSystem.FileSystem;
+        const name = "studio after Send";
+        const threadId = thread(name);
+        const modelId = "a".repeat(64);
+        const source = { _tag: "local", draftRevision: 4, modelId } as const;
+        const modelPath = yield* fs.makeTempFileScoped();
+        yield* fs.writeFileString(modelPath, "picture");
+        yield* models.dropSynced({ threadId, base, isSamePart: true, partsWithoutShape: null });
+        const picture: { modelId: string | null } = { modelId: null };
+        yield* models.saveLocal({ threadId, source, base, comparedWith: null, modelPath, picture });
+        expect(yield* reasonOf(read(name, source))).toBe("no-model");
+        picture.modelId = modelId;
+        expect((yield* read(name, source)).byteLength).toBe(7);
+        expect(yield* reasonOf(read(name, { ...source, draftRevision: 5 }))).toBe("no-model");
+        expect(yield* reasonOf(read(name))).toBe("no-model");
+        expect((yield* models.shapesOf(threadId, base)).localRevision).toBeNull();
+        const exact = yield* saveRecorded(name);
+        expect((yield* read(name)).modelId).toBe(exact.modelId);
+        expect((yield* read(name, source)).byteLength).toBe(7);
+        // The next worker file arrives before its revision is published. The
+        // old visible model must never be readable under that new revision.
+        const next = { ...source, draftRevision: 5, modelId: "b".repeat(64) };
+        const path = yield* fs.makeTempFileScoped();
+        yield* fs.writeFileString(path, "second");
+        yield* models.saveLocal({
+          threadId,
+          source: next,
+          base,
+          comparedWith: null,
+          modelPath: path,
+          picture,
+        });
+        expect(yield* reasonOf(read(name, { ...next, modelId }))).toBe("no-model");
+        expect(yield* reasonOf(read(name, next))).toBe("no-model");
+        picture.modelId = next.modelId;
+        expect((yield* read(name, next)).byteLength).toBe(6);
+        picture.modelId = null;
+        expect(yield* reasonOf(read(name, next))).toBe("no-model");
+        expect((yield* read(name)).modelId).toBe(exact.modelId);
+      }),
+  );
+
   // Its own disk, with nothing on it yet.
   it.effect("keeps a local model only with the Onshape model it was compared with", () =>
     Effect.gen(function* () {
