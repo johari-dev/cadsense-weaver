@@ -90,7 +90,7 @@ export class CadModels extends Context.Service<
     /** Candidates only. The mirror checks the account and full source of the saved list. */
     readonly syncedCopies: (
       base: CadModelBase,
-    ) => Effect.Effect<ReadonlyArray<{ threadId: ThreadId; modelId: string }>>;
+    ) => Effect.Effect<ReadonlyArray<{ syncedThreadId: ThreadId; modelId: string }>>;
     /** Under the copy lock, reuse a checked Send or a synced file of the same part. */
     readonly adoptSynced: (
       input: CadThreadInput & {
@@ -98,7 +98,7 @@ export class CadModels extends Context.Service<
         readonly from:
           | { readonly batchId: CadBatchId; readonly modelId: string }
           | { readonly before: CadModelBase }
-          | { readonly threadId: ThreadId; readonly modelId: string };
+          | { readonly syncedThreadId: ThreadId; readonly modelId: string };
       },
     ) => Effect.Effect<boolean>;
     /** Add ownership to the synced mesh only while it still represents this tab and version. */
@@ -806,7 +806,7 @@ const make = Effect.gen(function* () {
           continue;
         const { modelId } = record.synced;
         if (yield* fs.exists(modelPath(modelId)))
-          found.push({ threadId: record.threadId, modelId });
+          found.push({ syncedThreadId: record.threadId, modelId });
       }
       return found;
     },
@@ -816,10 +816,10 @@ const make = Effect.gen(function* () {
   const adoptSynced: CadModels["Service"]["adoptSynced"] = Effect.fn("CadModels.adoptSynced")(
     function* ({ threadId, base, from }) {
       const record = yield* readThreadModels(
-        yield* threadPath("threadId" in from ? from.threadId : threadId),
+        yield* threadPath("syncedThreadId" in from ? from.syncedThreadId : threadId),
       );
       const modelId =
-        "threadId" in from
+        "syncedThreadId" in from
           ? isOfBase(record, base) && record.synced?.modelId === from.modelId && from.modelId
           : "before" in from
             ? from.before.elementId === base.elementId &&

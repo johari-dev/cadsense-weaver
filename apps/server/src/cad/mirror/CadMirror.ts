@@ -764,7 +764,7 @@ const make = Effect.gen(function* () {
     accountId: OnshapeUserId,
   ) {
     for (const from of yield* models.syncedCopies(source)) {
-      const copy = yield* copies.stored(from.threadId).pipe(Effect.orElseSucceed(() => null));
+      const copy = yield* copies.stored(from.syncedThreadId).pipe(Effect.orElseSucceed(() => null));
       if (!copy?.manifest || !copy.tablesRead) continue;
       const { unseenReferences: _, ...manifest } = copy.manifest;
       if (
@@ -777,7 +777,9 @@ const make = Effect.gen(function* () {
         continue;
       const features = copy.baseFeatures;
       const file = wordlessReferences(features).size
-        ? yield* copies.sketchTextPath(from.threadId, source).pipe(Effect.orElseSucceed(() => null))
+        ? yield* copies
+            .sketchTextPath(from.syncedThreadId, source)
+            .pipe(Effect.orElseSucceed(() => null))
         : null;
       const text = file ? yield* fs.readFile(file).pipe(Effect.orElseSucceed(() => null)) : null;
       return {
