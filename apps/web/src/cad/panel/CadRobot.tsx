@@ -584,6 +584,16 @@ export function CadRobot(props: {
     changed &&
     !onMain &&
     (!keeping || copy.draftRevision > (batch?.plan.draftRevision ?? keeping.draftRevision));
+  // The refreshed assembly can replace the old file before Undo. Until the
+  // restored size draws, the sent file is only a backdrop, even across rebase.
+  const sentSizeFallback =
+    !heldId &&
+    !!batch?.plan.variableChanges?.length &&
+    exactMerge(batch) === ref.microversionId &&
+    (props.restored
+      ? !(restoringBase && sameBase)
+      : !!pendingEdit && (props.draft?.revision !== copy.draftRevision || !!sizesOf(props.draft)));
+  const restored = sentSizeFallback ? null : props.restored;
   const pending = pendingEdit
     ? {
         revision: copy.draftRevision,
@@ -657,15 +667,15 @@ export function CadRobot(props: {
             hasNewShape={!!current || !!marking?.drawing}
             selectWhileLoading={selectWhileLoading}
             framingRobot={retained ?? robot}
-            confirming={!!keeping || !!early}
+            confirming={!!keeping || !!early || sentSizeFallback}
             liveSizes={
-              props.restored?.length &&
+              restored?.length &&
               sameBase &&
               !previous.sizes &&
               !previous.earlyId &&
               !previous.drawing &&
               !current
-                ? props.restored
+                ? restored
                 : current &&
                     !current.exact &&
                     props.draft?.revision === current.draftRevision &&
@@ -678,14 +688,14 @@ export function CadRobot(props: {
                 setPrevious({
                   ...previous,
                   sizes,
-                  ...(!current && props.restored && batch && { restored: batch }),
+                  ...(!current && restored && batch && { restored: batch }),
                 });
             }}
             onRetired={() => {
               if (keeping && heldId) setPrevious({ ...keeping, retired: true });
             }}
             pendingShape={pendingShape(phase)}
-            isDraft={!!props.restored || !!shown || !!early}
+            isDraft={!!restored || !!shown || !!early}
             assembly={assembly}
             // The list comes a moment after the status, whose states are for the pieces of its own revision.
             isListCurrent={revision === status.revision}

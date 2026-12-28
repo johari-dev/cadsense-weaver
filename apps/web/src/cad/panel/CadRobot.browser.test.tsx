@@ -5867,9 +5867,10 @@ const previewedRobot = () => {
   return { assembly, draft, batch, rebuild, loading };
 };
 
-// A refreshed assembly can arrive before or after the part's new base. The
-// old robot is Now after the restore, and must not give way to the sent one.
-it.each(["Undo", "typed", "Undo while loading", "different value"])(
+// Keep the old robot for Undo if available. If the refreshed file already
+// replaced it, don't relabel or measure the sent size as the restored draft,
+// even through rebase and a second Send. The replacement must unlock the tools.
+it.each(["Undo", "typed", "Undo while loading", "Undo after robot", "different value"])(
   "shows the restored size through fast Send in the robot (%s)",
   async (action) => {
     const { assembly, draft, batch, rebuild, loading } = previewedRobot();
@@ -5899,6 +5900,14 @@ it.each(["Undo", "typed", "Undo while loading", "different value"])(
     await using app = await openRobot({ assembly, draft: start, rebuild });
     await expect.poll(() => app.asked.models.at(-1)).toBe(rebuild.drawing.modelId);
     await act(() => app.cad.set({ batch: sent }));
+    const next = robot({ ref: loading.status.ref });
+    const adopt = () => act(() => app.cad.set({ assembly: next }));
+    const replaced = action === "Undo after robot";
+    if (replaced) {
+      await adopt();
+      await expect.poll(() => app.asked.models.at(-1)).toBe(next.status.robot!.modelId);
+      await button("Measure").click();
+    }
     // The refresh can publish its new ref with the old, complete file before Undo.
     if (action === "Undo while loading") await act(() => app.cad.set({ assembly: loading }));
     await act(() =>
@@ -5907,11 +5916,15 @@ it.each(["Undo", "typed", "Undo while loading", "different value"])(
         rebuild: { rebuilding: null, result: null },
       }),
     );
-    await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+    const fallback = replaced ? next : assembly;
+    await expect.poll(() => app.asked.models.at(-1)).toBe(fallback.status.robot!.modelId);
     expect.soft(robotSource.elements()).toHaveLength(0);
+    if (replaced) {
+      expect.soft(button("Measure").element()).toBeDisabled();
+      expect.soft(button("Measure").element()).toHaveAttribute("aria-pressed", "false");
+      expect.soft(button("Section").element()).toBeDisabled();
+    }
     const since = app.asked.models.length;
-    const next = robot({ ref: loading.status.ref });
-    const adopt = () => act(() => app.cad.set({ assembly: next }));
     if (action === "typed") await adopt();
     const source = { ...draft.manifest.source, microversionId: batch.state.microversionId };
     await act(() =>
@@ -5926,12 +5939,13 @@ it.each(["Undo", "typed", "Undo while loading", "different value"])(
         rebuild: { rebuilding: 305, result: null },
       }),
     );
-    if (action !== "typed") await adopt();
+    if (action !== "typed" && !replaced) await adopt();
     if (action === "different value") {
       await expect.poll(() => app.asked.models.at(-1)).toBe(next.status.robot!.modelId);
       return;
     }
     expect.soft(robotSource.elements()).toHaveLength(0);
+    if (replaced) expect.soft(button("Measure").element()).toBeDisabled();
     const again = {
       batchId: CadBatchId.make("return"),
       plan: { ...sent.plan, source, draftRevision: 305, variableChanges: size("36 mm") },
@@ -5940,6 +5954,7 @@ it.each(["Undo", "typed", "Undo while loading", "different value"])(
     };
     await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, again) }));
     expect.soft(robotSource.elements()).toHaveLength(0);
+    if (replaced) expect.soft(button("Measure").element()).toBeDisabled();
     const drawing = {
       ...rebuild.drawing,
       exact: false,
@@ -5978,6 +5993,8 @@ it.each(["Undo", "typed", "Undo while loading", "different value"])(
     );
     await expect.poll(() => app.asked.models.at(-1)).toBe(confirmed.status.robot!.modelId);
     await expect.element(robotSource).toBeVisible();
+    await expect.element(button("Measure")).toBeEnabled();
+    await expect.element(button("Section")).toBeEnabled();
   },
 );
 
