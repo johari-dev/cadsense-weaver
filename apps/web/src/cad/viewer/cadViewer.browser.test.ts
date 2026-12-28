@@ -2977,7 +2977,7 @@ it.each([1, 1.25, 1.5])(
       using opened = await openCubes(THREE_CUBES.slice(0, 1));
       const { host, viewer } = opened;
       expect(devicePixelRatio).toBe(scale);
-      expect.soft(viewer.canvas.width).toBe(400 * scale);
+      await until(() => expect(viewer.canvas.width).toBe(400 * scale));
       // A busy worker cannot read its next message until the current draw finishes.
       const waiting: Array<() => void> = [];
       const settled = vi.fn<() => void>();
@@ -3034,13 +3034,16 @@ it.each([1, 1.25, 1.5])(
       const frames: number[] = [];
       viewer.onViewChange(() => frames.push(viewer.project(FRONT_CAMERA.target)!.x * 2));
       for (const deliver of waiting) deliver();
-      await until(() => expect(frames.at(-1)).toBeCloseTo(280));
+      // The worker can report its draw before the browser updates the placeholder canvas.
+      await until(() => {
+        expect(frames.at(-1)).toBeCloseTo(280);
+        expect(viewer.canvas.width).toBe(280 * scale);
+      });
       expect(frames).toHaveLength(1);
       expect(settled).toHaveBeenCalledTimes(1);
       expect((await Promise.all(captures)).every((capture) => capture === null)).toBe(true);
       expect(viewer.camera()).toEqual(FRONT_CAMERA);
       await check("final");
-      expect(viewer.canvas.width).toBe(280 * scale);
       await pickCenter();
     } finally {
       await client.send("Emulation.clearDeviceMetricsOverride");
