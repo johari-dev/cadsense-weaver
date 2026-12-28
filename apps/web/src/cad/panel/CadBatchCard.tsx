@@ -208,11 +208,15 @@ function useFailureTitle() {
 }
 
 /** What happened, in one line. Also what a screen reader hears when the state changes. */
+const showsSizeFailure = (batch: CadBatch) =>
+  (batch.state._tag === "merged" && isAllInMain(batch)) ||
+  (batch.state._tag === "discarded" && !batch.state.mayBeInMain);
 function useBatchTitle() {
   const gt = useGT();
   const failureTitle = useFailureTitle();
   return (batch: CadBatch): string => {
     const { state } = batch;
+    if (batch.brokenSizes && showsSizeFailure(batch)) return gt`Some features broke after Send`;
     switch (state._tag) {
       case "draft":
       case "applying":
@@ -236,7 +240,6 @@ function useBatchTitle() {
         // Until it stops, nobody has to do anything.
         return batch.finishing ? gt`Checking your main workspace` : gt`Merged, not checked yet`;
       case "merged":
-        if (batch.brokenSizes) return gt`Some features broke after Send`;
         return batch.agreed && isAllInMain(batch) ? gt`In Onshape` : gt`Merged`;
       case "merged-broken": {
         const [first, ...others] = state.problems.filter(isNewFailure);
@@ -2134,7 +2137,7 @@ export function CadBatchCard(props: BatchCardProps) {
   if (props.isOfOtherPart && leadsToDraft(batch)) return <OtherPartCard {...props} />;
   if (isSendProgress(batch)) return <GoingOn {...props} />;
   const issue = batch.brokenSizes;
-  if (issue && state._tag === "merged" && isAllInMain(batch))
+  if (issue && showsSizeFailure(batch))
     return (
       <Card
         batch={batch}

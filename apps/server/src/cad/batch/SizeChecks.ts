@@ -3,6 +3,7 @@ import {
   CadPartStudioRef,
   CadVariableChange,
   CadVariableStudio,
+  OnshapeElementId,
   OnshapeFeatureId,
   OnshapeFeatureStatus,
   OnshapeMicroversionId,
@@ -16,6 +17,7 @@ import * as Duration from "effect/Duration";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ServerConfig from "../../config.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -31,7 +33,16 @@ const Check = Schema.Struct({
   statuses: Schema.Record(OnshapeFeatureId, OnshapeFeatureStatus),
   before: CadVariableStudio,
   changes: Schema.Array(CadVariableChange),
-  features: Schema.optionalKey(Schema.Array(Schema.String)),
+  features: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        elementId: OnshapeElementId,
+        featureId: OnshapeFeatureId,
+        name: Schema.String,
+      }),
+    ),
+  ),
+  complete: Schema.optionalKey(Schema.Boolean),
 });
 type Check = typeof Check.Type;
 const json = Schema.fromJsonString(Check);
@@ -116,57 +127,123 @@ export const make = Effect.gen(function* () {
       else yield* Effect.logWarning("Could not read a saved CAD size check.");
     }
   const records = yield* SubscriptionRef.make<ReadonlyMap<CadBatchId, Check>>(checks);
-  const save = Effect.fnUntraced(function* (check: Check) {
-    const contents = yield* encode(check);
-    yield* writeFileStringAtomically({ filePath: file(check.batchId), contents }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
+  // A late sibling read cannot bring back a warning already resolved on Main.
+  const update = (id: CadBatchId, next: Check | null, expected?: Check) =>
+    SubscriptionRef.updateEffect(
+      records,
+      Effect.fnUntraced(function* (old) {
+        if (expected && old.get(id) !== expected) return old;
+        const changed = new Map(old);
+        if (!next) {
+          yield* fs.remove(file(id), { force: true });
+          changed.delete(id);
+        } else {
+          const contents = yield* encode(next);
+          yield* writeFileStringAtomically({ filePath: file(id), contents }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+          );
+          changed.set(id, next);
+        }
+        return changed;
+      }),
+    ).pipe(Effect.uninterruptible);
+  const save = (check: Check) => update(check.batchId, check);
+  const remove = (id: CadBatchId) => update(id, null);
+  // Retry disconnected reads only. A block or a rate limit needs user action.
+  const read = <A, E extends { _tag: string }>(call: Effect.Effect<A, E>) =>
+    call.pipe(
+      Effect.retry({
+        times: 2,
+        schedule: Schedule.exponential("300 millis"),
+        while: (e) => e._tag === "OnshapeUnavailableError",
+      }),
     );
-    yield* SubscriptionRef.update(records, (old) => new Map(old).set(check.batchId, check));
-  }, Effect.uninterruptible);
-  const remove = Effect.fnUntraced(function* (id: CadBatchId) {
-    yield* fs.remove(file(id), { force: true });
-    yield* SubscriptionRef.update(records, (old) => {
-      const next = new Map(old);
-      next.delete(id);
-      return next;
-    });
-  }, Effect.uninterruptible);
-
   const verify = Effect.fn("SizeChecks.verify")(function* (check: Check) {
-    const { source, accountId, merged, statuses } = check;
+    const { source, accountId, merged, statuses, batchId } = check;
     const main = BatchOnshape.make({ bridge, source, accountId });
-    const tabs = yield* main.tabsAt(merged);
-    const others = tabs.filter(
-      (tab) => tab.elementType === "PARTSTUDIO" && tab.id !== source.elementId,
-    );
-    const names: string[] = [];
-    for (const tab of [undefined, ...others]) {
-      const studio = tab
-        ? BatchOnshape.make({ bridge, source: { ...source, elementId: tab.id }, accountId })
-        : main;
-      const now = yield* studio.listAt(merged);
-      if (
-        now.microversionId !== merged ||
-        now.features.some(({ featureId }) => (now.statuses[featureId] ?? "UNKNOWN") === "UNKNOWN")
-      )
+    const features = [...(check.features ?? [])];
+    let complete = true;
+    let saved = check;
+    const inspect = Effect.fnUntraced(function* (elementId: OnshapeElementId, name?: string) {
+      const studio =
+        elementId === source.elementId
+          ? main
+          : BatchOnshape.make({ bridge, source: { ...source, elementId }, accountId });
+      const now = yield* read(studio.listAt(merged));
+      if (now.microversionId !== merged) {
+        complete = false;
         return;
-      const errors = now.features.filter(({ featureId }) => now.statuses[featureId] === "ERROR");
-      if (!errors.length) continue;
-      const old = tab ? yield* studio.listAt(source.microversionId) : null;
-      if (old && old.microversionId !== source.microversionId) return;
-      for (const feature of errors) {
-        if ((old?.statuses ?? statuses)[feature.featureId] === "ERROR") continue;
-        names.push((tab ? tab.name + " / " : "") + shownName(feature));
+      }
+      const problems = now.features.filter(({ featureId }) =>
+        ["ERROR", "UNKNOWN"].includes(now.statuses[featureId] ?? "UNKNOWN"),
+      );
+      if (!problems.length) return;
+      const old =
+        elementId === source.elementId ? null : yield* read(studio.listAt(source.microversionId));
+      if (old && old.microversionId !== source.microversionId) {
+        complete = false;
+        return;
+      }
+      const count = features.length;
+      for (const feature of problems) {
+        const { featureId } = feature;
+        const before = (old?.statuses ?? statuses)[featureId] ?? "UNKNOWN";
+        const status = now.statuses[featureId] ?? "UNKNOWN";
+        if (status === before) continue;
+        if (status === "UNKNOWN") {
+          complete = false;
+          continue;
+        }
+        if (features.some((f) => f.elementId === elementId && f.featureId === featureId)) continue;
+        features.push({
+          elementId,
+          featureId,
+          name: (name ? name + " / " : "") + shownName(feature),
+        });
+      }
+      if (features.length > count) {
+        const next = { ...saved, features: [...features] };
+        yield* update(batchId, next, saved);
+        saved = next;
+      }
+    });
+    // Publish the selected tab before any dependent read can stall or fail.
+    yield* inspect(source.elementId);
+    for (const tab of yield* read(main.tabsAt(merged))) {
+      if (tab.elementType === "PARTSTUDIO" && tab.id !== source.elementId)
+        yield* inspect(tab.id, tab.name);
+    }
+    if (complete)
+      yield* update(batchId, features.length ? { ...saved, complete: true } : null, saved);
+  });
+
+  /** A later ordinary Send can repair the part. Only its confirmed version
+   * can clear the warning, and only for features actually known to work. */
+  const repaired = Effect.fn("SizeChecks.repaired")(function* (
+    check: Check,
+    version: OnshapeMicroversionId,
+  ) {
+    const { features, accountId, source } = check;
+    if (!features?.length || version === check.merged) return;
+    const still = [];
+    for (const elementId of new Set(features.map((f) => f.elementId))) {
+      const studio = BatchOnshape.make({ bridge, accountId, source: { ...source, elementId } });
+      const now = yield* read(studio.listAt(version));
+      if (now.microversionId !== version || !now.isRolledToEnd) return;
+      for (const feature of features) {
+        if (feature.elementId !== elementId) continue;
+        if (["ERROR", "UNKNOWN"].includes(now.statuses[feature.featureId] ?? "UNKNOWN"))
+          still.push(feature);
       }
     }
-    if (names.length) yield* save({ ...check, features: names });
-    else yield* remove(check.batchId);
+    if (still.length !== features.length)
+      yield* update(check.batchId, still.length ? { ...check, features: still } : null, check);
   });
   const active = new Set<CadBatchId>();
   const scope = yield* Effect.scope;
   const start = Effect.fnUntraced(function* (check: Check) {
-    if (check.features || active.has(check.batchId)) return;
+    if (check.complete || active.has(check.batchId)) return;
     active.add(check.batchId);
     yield* Effect.timed(verify(check)).pipe(
       Effect.tap(([elapsed]) =>
@@ -184,5 +261,5 @@ export const make = Effect.gen(function* () {
       Effect.forkIn(scope),
     );
   });
-  return { records, save, start, remove };
+  return { records, save, start, remove, repaired };
 });

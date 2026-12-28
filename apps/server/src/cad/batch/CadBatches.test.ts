@@ -118,6 +118,10 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  S9: "The desktop serializes a preview feature read on the write queue, so a ready merge still waits.",
+  S10: "An unavailable or unknown sibling hides a confirmed failure, or a transient lost read drops the check.",
+  S11: "An interrupted Take back cannot resume, or a discard hides the outstanding warning.",
+  S12: "A verified fix leaves a stale warning, or checking one studio clears another studio's failure.",
   S1: "A size Send asks for features or shapes before confirmation, or waits on a preview rebuild.",
   S2: "An old table, stale tip, unowned branch or wrong merge parent passes as the verified edit.",
   S3: "An invalid, mixed, locally doubtful or already broken edit bypasses the ordinary check.",
@@ -18983,6 +18987,11 @@ bigScenario(
       yield* world.built();
       yield* Effect.forkScoped(previewed(world));
       yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+      // OnshapeExplorer holds a single permit for the whole apply call.
+      // A read on that route blocks the next write even after server handoff.
+      const list = onshape.calls.find(isListRead);
+      assert.strictEqual(list?.route, "read");
+      assert.include(list!.path, "/m/" + onshape.branches()[0]!.microversion + "/");
       yield* world.built(true);
       yield* world.sendAll;
       const result = yield* world.rested.pipe(Effect.timeoutOption("2 seconds"));
@@ -19122,6 +19131,59 @@ tableScenario("Size Send: S4 stop during readback still prevents merge", (world)
     assert.isFalse(onshape.calls.some(isMerge));
   }),
 );
+for (const obstacle of [
+  "lost read",
+  "unknown elsewhere",
+  "interrupted inverse",
+  "discarded inverse",
+  "later fix",
+] as const)
+  tableScenario(`Size Send: S10 S11 S12 keep a named failure through ${obstacle}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      if (obstacle === "unknown elsewhere")
+        onshape.addStudio({ ...breaksSide, status: () => "UNKNOWN" });
+      world.changeVariable();
+      yield* world.built(true);
+      onshape.interfere({
+        on: isMerge,
+        after: Effect.sync(() => onshape.forceState("Boss", "ERROR")),
+      });
+      if (obstacle === "lost read") onshape.interfere({ on: isListRead, lose: "request" });
+      yield* world.sendAll;
+      yield* world.refreshed;
+      const issue = yield* world.sizeProblem;
+      assert.deepEqual(issue.features, ["Boss"]);
+      onshape.forceState("Boss", "OK");
+      if (obstacle === "interrupted inverse") {
+        onshape.interfere({ on: isTableWrite, lose: "request" });
+        yield* world.takeBackSizes(issue.batchId);
+        const failed = yield* world.rested;
+        assert.strictEqual(failed.state._tag, "interrupted");
+        yield* world.continueSend(failed.batchId);
+        assert.strictEqual((yield* world.rested).state._tag, "merged");
+        assert.strictEqual(sizesIn(world)?.[0], "width 40 mm");
+      } else if (obstacle === "discarded inverse") {
+        onshape.editTable(onshape.mainId, SIZES, (rows) =>
+          rows.map((row) => (row.name === "width" ? { ...row, expression: "33 mm" } : row)),
+        );
+        yield* world.takeBackSizes(issue.batchId);
+        assert.strictEqual((yield* world.rested).state._tag, "conflicted");
+        yield* world.discard;
+        assert.deepEqual((yield* world.read)?.brokenSizes, issue);
+        assert.lengthOf(onshape.calls.filter(isMerge), 1);
+      } else if (obstacle === "later fix") {
+        world.changeVariable("width", "45 mm");
+        yield* world.built(true);
+        const before = onshape.calls.length;
+        yield* world.sendAll;
+        yield* world.refreshed;
+        const calls = onshape.calls.slice(before);
+        assert.isTrue(calls.slice(0, calls.findIndex(isMerge)).some(isListRead));
+        assert.isUndefined((yield* world.read)?.brokenSizes);
+      }
+    }),
+  );
 const lateReads = [
   ["nothing", () => false, 0],
   ["the history", isHistoryRead, 1],

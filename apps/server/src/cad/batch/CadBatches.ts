@@ -1760,8 +1760,16 @@ const make = Effect.gen(function* () {
     return {
       input: { threadId, tab: source, draftRevision, localModelId, ...(picture && { picture }) },
       isBlocked: () => !!partly && rebuilds.isBlocked(partly),
-      canCheckLater:
+      // Failures already present on the synced part do not describe the
+      // new dimensions. A new local failure always requires the full check.
+      canCheckLater: (statuses: SavedBatch["statuses"]) =>
         !!localModelId &&
+        ![
+          ...(local?.draftRevision === draftRevision ? local.features : []),
+          ...(partly?.features ?? []),
+        ].some(
+          (feature) => feature.status === "ERROR" && statuses[feature.featureId] !== "ERROR",
+        ) &&
         !(local?.draftRevision === draftRevision && local.stop?.reason === "failed") &&
         (partly
           ? !!partly.level && !partly.leftOut.length
@@ -3387,7 +3395,10 @@ const make = Effect.gen(function* () {
       !sibling &&
       active?.job === job &&
       active.release &&
-      sizeClick((yield* Deferred.await(active.joining)).saved)
+      (yield* Effect.raceFirst(
+        Deferred.await(active.joining).pipe(Effect.map((click) => sizeClick(click.saved))),
+        Deferred.await(active.release).pipe(Effect.as(false)),
+      ))
     ) {
       active.early = { microversionId };
       return;
@@ -3471,13 +3482,24 @@ const make = Effect.gen(function* () {
     // Send still checks the live branch, its history and every affected tab. Only the
     // selected tab was drawn and its feature states belong to that exact microversion.
     const list = sibling ? undefined : picture?.list;
-    const readList = readBranchFeatures(job, branchId);
+    // The desktop serializes workspace reads with writes. The preview already
+    // proved the exact version in history, so read it off the merge queue.
+    const before = job.saved.tables?.start?.[0];
+    const canHandOff =
+      drawing &&
+      !sibling &&
+      active?.job === job &&
+      active.reads &&
+      !job.saved.siblings?.length &&
+      !job.saved.batch.plan.operations.length &&
+      before &&
+      SizeChecks.simpleSizes(before, valuesOf(job.saved));
+    const readList = canHandOff
+      ? job.onshape.listAt(microversionId).pipe(rejected("check"))
+      : readBranchFeatures(job, branchId);
     // A click may arrive halfway through Onshape's rebuild. Keep that read alive
     // through the last tip check so a failure that beats the merge still counts.
-    const running =
-      drawing && !sibling && active?.job === job && active.reads
-        ? yield* Effect.forkIn(readList, scope)
-        : null;
+    const running = canHandOff ? yield* Effect.forkIn(readList, scope) : null;
     const featureRead =
       running && active
         ? Effect.raceFirst(
@@ -4175,7 +4197,7 @@ const make = Effect.gen(function* () {
     if (job.saved.undoSizeSend) {
       const check = (yield* readChecks()).get(job.saved.undoSizeSend);
       if (
-        !check?.features ||
+        !check?.features?.length ||
         check.threadId !== job.threadId ||
         check.accountId !== job.saved.accountId ||
         !isSamePart(check.source, job.saved.batch.plan.source) ||
@@ -4546,6 +4568,19 @@ const make = Effect.gen(function* () {
       const { microversionId } = state;
       const source = { ...plan.source, microversionId };
       const { checked, tables } = job.saved;
+      if (state._tag === "merged" && !state.unchecked && checked) {
+        for (const check of (yield* readChecks()).values()) {
+          if (
+            check.threadId === threadId &&
+            check.accountId === job.saved.accountId &&
+            isSameWorkspace(source, check.source) &&
+            check.features?.length
+          )
+            yield* sizes
+              .repaired(check, microversionId)
+              .pipe(logOnly("Could not check whether a later Send repaired a feature"));
+        }
+      }
       let merged = input.receipt;
       const drawing = panelDrawings.get(input.batchId);
       const pendingModel =
@@ -4909,7 +4944,15 @@ const make = Effect.gen(function* () {
         !state.unchecked &&
         (yield* confirmSizes(job, state.microversionId).pipe(
           Effect.catchIf(isStopped, () =>
-            Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
+            job.onshape
+              .microversion(job.mainId)
+              .pipe(
+                Effect.flatMap((tip) =>
+                  tip !== state.microversionId && tip !== state.mergedInto
+                    ? Effect.succeed(false)
+                    : Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
+                ),
+              ),
           ),
         ))
       )
@@ -6829,7 +6872,13 @@ const make = Effect.gen(function* () {
           sameJson(plan.placed?.on ?? null, placing?.on ?? null);
         const isSameDraft = plan.draftRevision === draft.revision;
         if (isCutOff(state) && sameSource && isSameDraft && isSamePlacing) {
-          if (undoSizeSend !== previous.undoSizeSend) return yield* requestError("batch-changed");
+          // Continue or Try again uses the saved inverse. A fresh Send of
+          // the draft must never inherit permission to merge that inverse.
+          if (
+            (undoSizeSend !== undefined || mergesWhenClean) &&
+            undoSizeSend !== previous.undoSizeSend
+          )
+            return yield* requestError("batch-changed");
           const { places } = previous;
           // It goes on with the parts as it has them, which would be of no use if the user has moved them since.
           if (placing !== undefined && places !== undefined) {
@@ -6883,7 +6932,7 @@ const make = Effect.gen(function* () {
       if (
         undoSizeSend &&
         (!undo ||
-          !undo.features ||
+          !undo.features?.length ||
           !mergesWhenClean ||
           placing ||
           closes !== undefined ||
@@ -6987,7 +7036,7 @@ const make = Effect.gen(function* () {
         const picture = yield* drawingAt(threadId, next.batch.plan);
         const old = drawing?.job.saved ?? (yield* load(previewFile(source.documentId)));
         if (
-          picture.canCheckLater &&
+          picture.canCheckLater(next.statuses) &&
           !(
             old &&
             (old.batch.state._tag === "failed" || old.refusal?._tag === "failed") &&
@@ -7231,7 +7280,7 @@ const make = Effect.gen(function* () {
           // Saving can yield to the outstanding preview. Once the merge
           // starts no other answer can affect the already-sent request.
           const late = running?.pollUnsafe();
-          if ((!finished && late) || !sizeClick(job.saved)) {
+          if ((!finished && late) || !sizeClick(job.saved) || isTakenBack(job.saved)) {
             const { sizeBranch: _, ...again } = job.saved;
             yield* job.set({ ...withState(again, { _tag: "checking" }), mergeSentAt: null });
             if (running && late) yield* requirePreview(yield* Fiber.join(running));
@@ -7684,7 +7733,10 @@ const make = Effect.gen(function* () {
           const batch = {
             ...published(saved),
             ...(broken?.features && {
-              brokenSizes: { batchId: broken.batchId, features: broken.features },
+              brokenSizes: {
+                batchId: broken.batchId,
+                features: broken.features.map((f) => f.name),
+              },
             }),
           };
           return step !== undefined && hasLanded(batch.state)
