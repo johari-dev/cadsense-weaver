@@ -4335,10 +4335,17 @@ const make = Effect.gen(function* () {
               },
             }),
         });
-      // The assembly can check its other studios while this mesh is still coming.
+      // The checked lists already give the next edit its base. Only the
+      // matching copy can take over the panel download and its cleanup.
+      let claimed = false;
       if (merged && pendingModel) {
-        const modelId = yield* pendingModel;
-        if (modelId) merged = { ...merged, modelId };
+        merged = {
+          ...merged,
+          takeModel: () => {
+            claimed = true;
+            return { ready: pendingModel, release: dropModel(job) };
+          },
+        };
       }
       let revisionAt: ((before: number) => number) | undefined;
       const sent = sentDraft(job.saved, merged, (map) => {
@@ -4362,7 +4369,7 @@ const make = Effect.gen(function* () {
             (error) => Effect.logWarning("Did not refresh the CAD draft after a merge", { error }),
           ),
         );
-      yield* sync.pipe(Effect.ensuring(dropShape(job)));
+      yield* sync.pipe(Effect.ensuring(Effect.suspend(() => claimed ? Effect.void : dropShape(job))));
       if (state._tag === "merged" && !state.unchecked) {
         yield* removeBranches(job, { onlyUnchanged: true });
         takingNext.delete(input.batchId);

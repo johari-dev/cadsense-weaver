@@ -21,6 +21,11 @@ export interface CheckedMerge {
   readonly mainAt: string;
   readonly microversionId: CadManifest["source"]["microversionId"];
   readonly modelId?: string;
+  /** Claim the panel download for the copy. Release the batch model after adoption or cancellation. */
+  readonly takeModel?: () => {
+    readonly ready: Effect.Effect<string | null>;
+    readonly release: Effect.Effect<void>;
+  };
   readonly variableStudios: CadDraft["variableStudios"];
   readonly tabs: readonly (Pick<
     CadManifest,

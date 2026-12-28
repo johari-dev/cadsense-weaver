@@ -571,11 +571,26 @@ const make = Effect.gen(function* () {
     reads: ReturnType<typeof PartStudioReads.make>,
     source: CadManifest["source"],
     features: LocalCopies.OpenCopy["baseFeatures"],
+    merged?: Sent["merged"],
   ) {
     const { elementId, microversionId } = source;
     const base = { elementId, microversionId };
     yield* countSync(threadId, "shape", 1);
+    const pending = merged?.takeModel?.();
     const reading = yield* Effect.gen(function* () {
+      if (pending && merged) {
+        const modelId = yield* pending.ready;
+        const done = yield* Effect.gen(function* () {
+          if (!sameJson((yield* open(threadId))?.manifest?.source, source)) return true;
+          if ((yield* models.shapesOf(threadId, base)).synced === "same") return true;
+          if (!modelId) return false;
+          const from = { batchId: merged.batchId, modelId };
+          if (!(yield* models.adoptSynced({ threadId, base, from }))) return false;
+          yield* readMakersLater(threadId, reads, source, features);
+          return true;
+        }).pipe((adopt) => copyLock.withLock(threadId, adopt));
+        if (done) return;
+      }
       const { shape, partsWithoutShape } = yield* geometry(reads, microversionId);
       const faceFeatureIds =
         shape === null ? null : yield* reads.faceMakers(microversionId, features);
@@ -605,6 +620,7 @@ const make = Effect.gen(function* () {
         Effect.logWarning("Could not read the shape of a CAD part opened for a send.", { cause }),
       ),
       Effect.interruptible,
+      Effect.ensuring(pending?.release ?? Effect.void),
       Effect.ensuring(countSync(threadId, "shape", -1)),
       Effect.forkIn(scope),
     );
@@ -1445,16 +1461,18 @@ const make = Effect.gen(function* () {
     }
 
     const keepsShape = input.shapeKnownAt === microversionId;
-    const merged = checked ? input.sent?.merged : undefined;
+    const merged = checked && input.sent?.plan.source.elementId === studio.elementId
+      ? input.sent.merged
+      : undefined;
     const from =
       saved?.from ??
-      (merged?.modelId && input.sent?.plan.source.elementId === studio.elementId
+      (merged?.modelId
         ? { batchId: merged.batchId, modelId: merged.modelId }
         : unchanged && source
           ? { before: source }
           : null);
     const isShapeLater =
-      (input.only !== undefined || !!merged || !!unchanged) && features.length > 0;
+      (input.only !== undefined || !!checked || !!unchanged) && features.length > 0;
     // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
     const { shape, partsWithoutShape } =
       keepsShape || features.length === 0 || isShapeLater
@@ -1530,7 +1548,7 @@ const make = Effect.gen(function* () {
           Effect.tap(() => leaveShape(threadId)),
           Effect.tap(() =>
             isShapeLater && !adopted
-              ? readShapeLater(threadId, reads, manifest.source, features)
+              ? readShapeLater(threadId, reads, manifest.source, features, merged)
               : Effect.void,
           ),
           // In one step, or a caller that leaves in between would keep the shape of the copy before this one coming.
@@ -1793,14 +1811,14 @@ const make = Effect.gen(function* () {
       );
       const { manifest, baseFeatures } = tabs[0]!.next;
       const reads = PartStudioReads.make(bridge, manifest.source, sent.accountId);
+      const merged =
+        manifest.source.elementId === sent.plan.source.elementId &&
+        fromMerge(tabs[0]!.before, sent, current)
+          ? sent.merged
+          : undefined;
       let adopted = false;
       const drop = Effect.gen(function* () {
-        const { merged } = sent;
-        if (
-          merged?.modelId &&
-          manifest.source.elementId === sent.plan.source.elementId &&
-          fromMerge(tabs[0]!.before, sent, current)
-        ) {
+        if (merged?.modelId) {
           adopted = yield* models.adoptSynced({
             threadId,
             base: manifest.source,
@@ -1825,7 +1843,7 @@ const make = Effect.gen(function* () {
       sent.onRebased?.(revisionAt);
       yield* leaveShape(threadId);
       if (adopted) yield* readMakersLater(threadId, reads, manifest.source, baseFeatures);
-      else yield* readShapeLater(threadId, reads, manifest.source, baseFeatures);
+      else yield* readShapeLater(threadId, reads, manifest.source, baseFeatures, merged);
       yield* readSketchText(threadId, reads, manifest.source, baseFeatures, manifest.accountId);
     }).pipe(Effect.uninterruptible, (work) => copyLock.withLock(threadId, work));
   });
