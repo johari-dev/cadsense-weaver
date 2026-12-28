@@ -17,6 +17,7 @@ type Resolved =
     }
   | { extrude: Vec3; start: number; end: number; transform: number[] | null }
   | { pattern: string[]; transforms: number[][]; copy: boolean }
+  | { faces: string[]; transforms: number[][]; copy: boolean }
   | { boolean: string; tools: number }
   | { move: number[] }
   | { fillet: number };
@@ -60,7 +61,7 @@ const identical = (a: readonly unknown[], b: readonly unknown[]) =>
 /**
  * One feature, one rebuild. Always run the feature and resolve its picks and bounds afresh.
  * Only the geometric step may be kept. It must read just the supplied parameters and bodies,
- * and write the geometry once. Compare every entity of those bodies by identity, including
+ * and only replace those bodies or append new ones, preserving history. Compare every entity by identity, including
  * its history, in iteration order. Transient ids alone can refer to different shapes on an edit.
  */
 export class GeometryReuse {
