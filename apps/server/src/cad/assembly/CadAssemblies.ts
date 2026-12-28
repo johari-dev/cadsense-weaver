@@ -4,6 +4,7 @@ import {
   type CadAssemblyModelFile,
   type CadCancelAssemblyInput,
   type CadOpenAssemblyInput,
+  type CadPreloadAssemblyInput,
   CadAssemblyStatus,
   CadDraftDrawing,
   type CadError,
@@ -59,6 +60,7 @@ import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import { GeometryCalls, geometryCalls, readGeometry } from "../readGeometry.ts";
 import { standsAlone } from "../variableUsers.ts";
+import * as PreloadAssembly from "./preloadAssembly.ts";
 import {
   keyOf,
   placeOf,
@@ -83,11 +85,12 @@ const MOMENT = { times: 20, schedule: Schedule.spaced("50 millis") };
 
 /**
  * The assembly each thread has open, for looking at. It never changes Onshape, and leaves the thread's open
- * part alone. Reads Onshape only when asked to open or sync, then goes on until every shape is here.
+ * part alone. Opening and syncing read every shape. A preload only fills the cache.
  */
 export class CadAssemblies extends Context.Service<
   CadAssemblies,
   {
+    readonly preload: (input: CadPreloadAssemblyInput) => Effect.Effect<void>;
     /**
      * Replaces the thread's assembly. Ends once the pieces are known. Their shapes follow. `onSaved` hears its
      * revision as soon as it is there, also when the caller is interrupted in that moment.
@@ -343,6 +346,12 @@ export const orderOf = ({ sources, pieces }: Pick<CadAssembly, "sources" | "piec
   return sources.map((_, index) => index).toSorted((a, b) => parts[b]!.size - parts[a]!.size);
 };
 
+/** The document's tab versions only describe live references at that exact revision. */
+const follows = (source: CadShapeSource, ref: CadAssembly["ref"]) =>
+  source.documentId === ref.documentId &&
+  source.microversionId === ref.microversionId &&
+  source.versionId === null;
+
 const hasSomethingForAll = ({ shapes }: Saved) =>
   shapes.every(({ state, modelId }) => state !== "waiting" || modelId !== null);
 const isMissingShapes = ({ shapes }: Saved) => shapes.some(({ state }) => state === "waiting");
@@ -448,11 +457,14 @@ const make = Effect.gen(function* () {
 
   /** The shape from before, for this thread or another one. Null when there is none any more. */
   const knownShape = Effect.fnUntraced(
-    function* (threadId: ThreadId, source: CadShapeSource) {
+    function* (threadId: ThreadId | null, source: CadShapeSource) {
       const filePath = yield* fileOf("shapes", keyOf(source));
       if (!(yield* fs.exists(filePath))) return null;
       const { modelId } = yield* fs.readFileString(filePath).pipe(Effect.flatMap(decodeKnown));
-      const isHere = yield* models.keepShape({ threadId, modelId });
+      const isHere =
+        threadId === null
+          ? yield* fs.exists(cadModelPath(path, stateDir, modelId))
+          : yield* models.keepShape({ threadId, modelId });
       return isHere ? ({ state: "ready", modelId } satisfies Shape) : null;
     },
     Effect.catch((cause) =>
@@ -674,7 +686,7 @@ const make = Effect.gen(function* () {
 
   /** Whatever Onshape has to say about a shape. What it gives makes the shape from that, on this computer. */
   const askForShape = Effect.fnUntraced(function* (
-    threadId: ThreadId,
+    threadId: ThreadId | null,
     accountId: OnshapeUserId,
     source: CadShapeSource,
     /** Null when that is not known. */
@@ -692,7 +704,9 @@ const make = Effect.gen(function* () {
       return { state: "ready", modelId } satisfies Shape;
     });
     const same =
-      early || tab === null ? NOT_KNOWN : yield* shapeOfTab(threadId, accountId, source, tab);
+      early || tab === null || threadId === null
+        ? NOT_KNOWN
+        : yield* shapeOfTab(threadId, accountId, source, tab);
     if (same.modelId !== null) return note(same.modelId);
     const geometry = yield* early ?? geometryOf(accountId, source);
     if (geometry.shape === null) return Effect.succeed<Shape>({ state: "empty", modelId: null });
@@ -1014,12 +1028,7 @@ const make = Effect.gen(function* () {
     const { assembly } = opened.saved;
     /** The versions are of the tabs in this version of this document, and say nothing about any other. */
     const tabOf = (source: CadShapeSource): TabState | null => {
-      const { documentId, microversionId, versionId, elementId } = source;
-      const isOfThis =
-        documentId === assembly.ref.documentId &&
-        microversionId === assembly.ref.microversionId &&
-        versionId === null;
-      const version = isOfThis ? tabVersions.get(elementId) : undefined;
+      const version = follows(source, assembly.ref) ? tabVersions.get(source.elementId) : undefined;
       return version === undefined ? null : { version, among };
     };
     const order = orderOf(assembly);
@@ -1152,7 +1161,7 @@ const make = Effect.gen(function* () {
   // without pinning or saving anything for a thread until its opening wins.
   const warmShapes = (threadId: ThreadId, accountId: OnshapeUserId, request: Opening) =>
     Effect.fnUntraced(function* (
-      found: Pick<CadAssembly, "sources" | "pieces">,
+      found: Pick<CadAssembly, "sources" | "pieces" | "ref">,
       versions: Effect.Effect<TabVersions>,
     ) {
       const missing = yield* Effect.filter(
@@ -1173,7 +1182,7 @@ const make = Effect.gen(function* () {
         (index) =>
           Effect.gen(function* () {
             const source = found.sources[index]!;
-            if (source.versionId === null) {
+            if (follows(source, found.ref)) {
               const version = (yield* versions).get(source.elementId);
               if (version && (yield* fs.exists(yield* tabFile(source, version)))) return;
             }
@@ -1190,6 +1199,28 @@ const make = Effect.gen(function* () {
       );
     });
 
+  const ahead = yield* PreloadAssembly.make((accountId, found, versions, canContinue) =>
+    Effect.forEach(
+      orderOf(found),
+      (index) =>
+        Effect.gen(function* () {
+          if (!canContinue()) return;
+          const source = found.sources[index]!;
+          if (yield* knownShape(null, source)) return;
+          // Leave ambiguous siblings to the normal load. Never pay for extra
+          // feature reads to speculate about a tab whose own version is unchanged.
+          const version = follows(source, found.ref)
+            ? (yield* versions).get(source.elementId)
+            : undefined;
+          if (version && (yield* fs.exists(yield* tabFile(source, version)))) return;
+          if (!canContinue()) return;
+          const tab = version ? { version, among: null } : null;
+          yield* askForShape(null, accountId, source, tab).pipe(Effect.flatten);
+        }).pipe(Effect.scoped),
+      { concurrency: SOURCES_AT_ONCE, discard: true },
+    ).pipe(Effect.ignore),
+  );
+
   const start = Effect.fn("CadAssemblies.start")(function* (
     input: CadOpenAssemblyInput,
     request?: Opening,
@@ -1198,10 +1229,17 @@ const make = Effect.gen(function* () {
     if (tab === null) return yield* refuse("not-an-assembly");
     const order = ++readNumber;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
-    const read = yield* readAssembly(
-      { bridge, tab, accountId },
-      request && warmShapes(input.threadId, accountId, request),
-    );
+    const prepared = request && (yield* ahead.join(accountId, tab));
+    if (request && prepared) {
+      const reads = yield* beginReads;
+      request.reads = { ...reads, close: Effect.andThen(reads.close, prepared.close) };
+    }
+    const read =
+      prepared?.read ??
+      (yield* readAssembly(
+        { bridge, tab, accountId },
+        request && warmShapes(input.threadId, accountId, request),
+      ));
     // Save and tell the caller together even if cancellation crosses the reply.
     yield* threadLock.withLock(
       input.threadId,
@@ -1319,7 +1357,19 @@ const make = Effect.gen(function* () {
     );
     const reads = request?.reads ?? (yield* beginReads);
     opened.loading = yield* Effect.all(
-      [load(threadId, accountId, next, { tabVersions, among }, reads), sizes],
+      [
+        load(threadId, accountId, next, { tabVersions, among }, reads).pipe(
+          Effect.tap(() =>
+            request &&
+            opened.saved?.assembly === assembly &&
+            opened.saved.robot?.isWhole &&
+            opened.saved.robot.revision === saved.revision
+              ? ahead.remember(order, accountId, assembly.ref)
+              : Effect.void,
+          ),
+        ),
+        sizes,
+      ],
       { concurrency: 2, discard: true },
     ).pipe(
       // Install cleanup before handing off the early reads, but still give an
@@ -1584,6 +1634,7 @@ const make = Effect.gen(function* () {
     );
 
   return CadAssemblies.of({
+    preload: ahead.preload,
     open,
     sync,
     cancel,

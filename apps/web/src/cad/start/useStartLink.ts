@@ -65,6 +65,7 @@ export function useStartLink(environmentId: EnvironmentId) {
   };
   const [step, setStep] = useState<StartStep>(IDLE);
   const quiet = { reportFailure: false };
+  const preload = useAtomCommand(cadEnvironment.preloadAssembly, quiet);
   const readLink = useAtomCommand(cadEnvironment.readLink, quiet);
   const openLink = useAtomCommand(cadEnvironment.openLink, quiet);
   const openNewThread = useNewThreadHandler();
@@ -123,6 +124,7 @@ export function useStartLink(environmentId: EnvironmentId) {
 
   const read = async (url: string) => {
     const signal = begin({ _tag: "reading" });
+    void preload({ environmentId, input: { url } });
     const answer = await readLink({ environmentId, input: { url } }, { signal });
     if (signal.aborted) return;
     if (answer._tag === "Failure") return failed(answer);

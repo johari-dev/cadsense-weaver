@@ -89,6 +89,8 @@ const UNMOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const makeOnshape = () => {
   const onshape = {
     signedIn: accountId,
+    signedOut: false,
+    budget: true,
     withSizes: false,
     /** Every save makes a new one. */
     now: id("1"),
@@ -198,8 +200,13 @@ const makeOnshape = () => {
         const status = onshape.status(path);
         return { status, headers: {}, ...(status === 200 ? answer(path) : { body: {} }) };
       }),
+    canReadAhead: () => onshape.budget,
     session: Stream.suspend(() =>
-      Stream.make({ _tag: "signed-in", accountId: onshape.signedIn, name: "Someone" } as never),
+      Stream.make(
+        onshape.signedOut
+          ? { _tag: "signed-out" as const }
+          : { _tag: "signed-in" as const, accountId: onshape.signedIn, name: "Someone" },
+      ),
     ),
   });
   const shapeReads = () => onshape.calls.filter(({ path }) => path.endsWith("/gltf"));
@@ -338,6 +345,152 @@ const hold = Effect.fnUntraced(function* (onshape: World["onshape"], ending: str
       : Effect.void;
   return { reached: Deferred.await(reached), release: Deferred.succeed(released, undefined) };
 });
+
+robotTest(
+  "preload checks only the last opened robot once on startup and after a long pause",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, shapeReads } = world;
+      const first = yield* world.start;
+      yield* first.preload({});
+      assert.isEmpty(onshape.calls);
+      yield* first.open({ threadId, url: linkTo(ROBOT) });
+      yield* settled(first);
+      const other = ThreadId.make("latest");
+      onshape.assemblies[SECOND] = [{ name: "Second", tab: ARM }];
+      yield* first.open({ threadId: other, url: linkTo(SECOND) });
+      const before = yield* settled(first, other);
+      yield* first.sync({ threadId });
+      yield* settled(first);
+      onshape.calls.length = 0;
+      const restarted = yield* world.start;
+      yield* restarted.preload({});
+      yield* TestClock.adjust("5 minutes");
+      yield* restarted.preload({});
+      assert.lengthOf(onshape.calls, 1);
+      assert.isTrue(onshape.calls[0]!.path.endsWith("/currentmicroversion"));
+
+      yield* TestClock.adjust("31 minutes");
+      onshape.now = id("7");
+      onshape.lengths[ARM] = 0.75;
+      yield* restarted.preload({});
+      assert.lengthOf(shapeReads(), 1);
+      assert.include(shapeReads()[0]!.path, `/m/${onshape.now}/e/${ARM}/`);
+      assert.lengthOf(onshape.calls, 7);
+      assert.deepEqual(yield* statusOf(restarted, other), before);
+      yield* TestClock.adjust("31 minutes");
+      yield* restarted.preload({});
+      assert.lengthOf(onshape.calls, 8);
+      yield* TestClock.adjust("31 minutes");
+      yield* restarted.preload({});
+      assert.lengthOf(onshape.calls, 9);
+
+      yield* restarted.open({ threadId: other, url: linkTo(SECOND) });
+      const after = yield* settled(restarted, other);
+      assert.notStrictEqual(after.robot?.modelId, before.robot?.modelId);
+      assert.strictEqual(after.ref.microversionId, onshape.now);
+      assert.lengthOf(shapeReads(), 1);
+    }),
+);
+
+robotTest(
+  "preload joins a pasted link through the definition and slow shape without opening a thread",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, shapeReads } = world;
+      const service = yield* world.start;
+      const url = linkTo(ROBOT);
+      const list = yield* hold(onshape, `/e/${ROBOT}`);
+      const work = yield* Effect.forkChild(service.preload({ url }));
+      yield* list.reached;
+      yield* service.preload({ url });
+      assert.isNull(yield* statusOf(service));
+      const slow = yield* hold(onshape, "/gltf");
+      yield* list.release;
+      yield* slow.reached;
+      yield* TestClock.adjust("40 seconds");
+      yield* service.preload({ url });
+      assert.isNull(yield* statusOf(service));
+      yield* service.open({ threadId, url });
+      assert.isTrue((yield* statusOf(service))?.isLoading);
+      yield* slow.release;
+      yield* Fiber.join(work);
+      assert.isTrue((yield* settled(service)).robot?.isWhole);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        1,
+      );
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.endsWith("/elements")),
+        1,
+      );
+      assert.lengthOf(shapeReads(), 3);
+      assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
+    }),
+);
+
+robotTest(
+  "preload discards old positions and geometry if the workspace moved before Open",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, shapeReads } = world;
+      const service = yield* world.start;
+      const url = linkTo(ROBOT);
+      yield* service.preload({ url });
+      assert.lengthOf(shapeReads(), 3);
+      onshape.now = id("8");
+      onshape.assemblies[ROBOT] = [{ name: "New", tab: ARM }];
+      yield* service.open({ threadId, url });
+      assert.strictEqual((yield* settled(service)).ref.microversionId, onshape.now);
+      assert.deepEqual(yield* world.drawn, ["New"]);
+      assert.lengthOf(shapeReads(), 4);
+      yield* service.sync({ threadId });
+      yield* settled(service);
+      assert.lengthOf(shapeReads(), 4);
+    }),
+);
+
+robotTest(
+  "preload skips other accounts, signed out, low allowance and links without a workspace tab",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const service = yield* world.start;
+      const url = linkTo(ROBOT);
+      yield* service.open({ threadId, url });
+      yield* settled(service);
+      onshape.calls.length = 0;
+      onshape.now = id("8");
+      const restarted = yield* world.start;
+      onshape.signedOut = true;
+      yield* restarted.preload({});
+      yield* restarted.preload({ url });
+      onshape.signedOut = false;
+      onshape.signedIn = OnshapeUserId.make(id("7"));
+      yield* restarted.preload({});
+      onshape.signedIn = accountId;
+      yield* restarted.preload({ url: url.replace("/w/", "/v/") });
+      yield* restarted.preload({ url: url.replace("cad.onshape.com", "elsewhere.example") });
+      onshape.budget = false;
+      yield* restarted.preload({});
+      yield* restarted.preload({ url });
+      assert.isEmpty(onshape.calls);
+    }),
+);
+
+robotTest("preload gives up on a failed definition and Open can read it again", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const service = yield* world.start;
+    const url = linkTo(ROBOT);
+    onshape.status = () => 404;
+    yield* service.preload({ url });
+    assert.lengthOf(onshape.calls, 1);
+    onshape.status = () => 200;
+    yield* service.open({ threadId, url });
+    assert.isTrue((yield* settled(service)).robot?.isWhole);
+  }),
+);
 
 robotTest("R2.1 R2.4 reads every shape once, and a bought one as it is", (world) =>
   Effect.gen(function* () {

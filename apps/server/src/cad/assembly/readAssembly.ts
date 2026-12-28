@@ -426,7 +426,7 @@ const sharedSizes = Effect.fn("sharedSizes")(function* (
 export const readAssembly = Effect.fn("readAssembly")(function* (
   input: AssemblyRead,
   startShapes?: (
-    pieces: Pick<CadAssembly, "sources" | "pieces">,
+    pieces: Pick<CadAssembly, "sources" | "pieces" | "ref">,
     versions: Effect.Effect<TabVersions>,
   ) => Effect.Effect<void>,
 ): Effect.fn.Return<
@@ -449,6 +449,7 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
     // Such as too large an answer. The robot is worth more than what holds it.
     Effect.catchTags({ OnshapeTooLargeError: () => readPieces(input) }),
   );
+  const ref = { ...tab, microversionId };
   const list = yield* Effect.cached(
     readTabs(input, microversionId).pipe(
       // Only for its name and to read less, which is not worth losing the robot for.
@@ -465,7 +466,7 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
       readStates(input, microversionId, mates),
       startShapes
         ? startShapes(
-            found,
+            { ...found, ref },
             Effect.map(list, ({ versions }) => versions),
           )
         : Effect.void,
@@ -476,7 +477,7 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
     assembly: {
       formatVersion: 1,
       name: tabs.find(({ id }) => id === tab.elementId)?.name ?? "Assembly",
-      ref: { ...tab, microversionId },
+      ref,
       ...found,
       ...(known && { mates: known }),
     },

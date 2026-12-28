@@ -254,6 +254,17 @@ const paste = async (text: string) => {
 /** What a paste opens is asked for in the same moment, so an answer to this comes after it. */
 const settle = () => act(async () => void (await fetch("data:,")));
 
+it("checks the last robot at startup and prepares a pasted link before the user chooses where to open it", async () => {
+  await using app = await openChat("started", "preload");
+  await expect.poll(() => app.cad.preloads).toEqual([{}]);
+  await paste(`What about ${LINK}?`);
+  await settle();
+  expect(app.cad.preloads).toEqual([{}]);
+  await paste(` ${LINK}/second `);
+  await expect.poll(() => app.cad.preloads).toEqual([{}, { url: `${LINK}/second` }]);
+  expect(app.server.opened).toHaveLength(0);
+});
+
 it("C1 C14 opens a link that is pasted into an empty chat beside it, and leaves the message alone", async () => {
   await using app = await openChat("empty", "paste");
   const there = Promise.withResolvers<void>();

@@ -1,5 +1,9 @@
 import { useEffect, useEffectEvent } from "react";
 
+import { usePrimaryEnvironmentId } from "../../state/environments";
+import { useOnshapeStatus } from "../../state/onshape";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { cadEnvironment } from "../panel/cadEnvironment";
 import { asOnshapeLink, useOpenStartLink } from "./startLink";
 
 const isLink = (event: DragEvent) => event.dataTransfer?.types.includes("text/uri-list") === true;
@@ -14,6 +18,32 @@ const firstLink = (list: string) =>
 /** An Onshape link that is dropped anywhere on the main window opens as on the first screen. */
 export function StartLinkDrop() {
   const openStartLink = useOpenStartLink();
+  const environmentId = usePrimaryEnvironmentId();
+  const status = useOnshapeStatus();
+  const account = status._tag === "signed-in" ? status.accountId : null;
+  const preload = useAtomCommand(cadEnvironment.preloadAssembly, { reportFailure: false });
+  const checkLast = useEffectEvent(() => {
+    if (environmentId && account) void preload({ environmentId, input: {} });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- check the desktop's last robot on sign-in and return from a long absence
+  useEffect(() => {
+    if (!environmentId || !account) return;
+    checkLast();
+    let away: number | undefined;
+    const leave = () => {
+      away = Date.now();
+    };
+    const back = () => {
+      if (away !== undefined && Date.now() - away >= 30 * 60_000) checkLast();
+      away = undefined;
+    };
+    window.addEventListener("blur", leave);
+    window.addEventListener("focus", back);
+    return () => {
+      window.removeEventListener("blur", leave);
+      window.removeEventListener("focus", back);
+    };
+  }, [environmentId, account]);
   const onDragOver = useEffectEvent((event: DragEvent) => {
     // What the link is can only be read once it is dropped.
     if (isLink(event) && !isTaken(event)) event.preventDefault();
