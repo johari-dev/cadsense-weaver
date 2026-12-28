@@ -127,6 +127,7 @@ export interface OnlyInPlaceOf {
 
 /** Inputs for a speculative rebuild only. Opening still verifies the workspace and reads the shape. */
 export interface PickInputs {
+  readonly savedModelId?: string;
   readonly source: CadPartStudioRef;
   readonly features: CadDraft["baseFeatures"];
   readonly featureStatuses: CadManifest["featureStatuses"];
@@ -152,7 +153,9 @@ export class CadMirror extends Context.Service<
       tables: ReadonlySet<OnshapeElementId>,
     ) => Effect.Effect<ReadonlySet<OnshapeElementId>>;
     /** A reader bound to the opening account. Null when there is no allowance to spare. */
-    readonly preparePicks: () => Effect.Effect<
+    readonly preparePicks: (
+      savedFor?: OnshapeUserId,
+    ) => Effect.Effect<
       (source: CadPartStudioRef) => Effect.Effect<PickInputs | null, CadError>,
       CadError
     >;
@@ -801,31 +804,38 @@ const make = Effect.gen(function* () {
     return null;
   });
 
-  const preparePicks = Effect.fn("CadMirror.preparePicks")(function* () {
+  const preparePicks = Effect.fn("CadMirror.preparePicks")(function* (savedFor?: OnshapeUserId) {
     const accountId = yield* signedInAccount;
     return Effect.fnUntraced(function* (source: CadPartStudioRef) {
       if (bridge.canReadAhead?.() === false) return null;
+      const saved = Effect.map(
+        savedPick(source, accountId),
+        (copy) =>
+          copy && {
+            source,
+            features: copy.features,
+            featureStatuses: copy.manifest.featureStatuses,
+            variableTables: copy.variableTables,
+            text: copy.text,
+            savedModelId: copy.from.modelId,
+          },
+      );
+      // Startup never asks Onshape to fill a missing list, table, sketch or shape.
+      if (savedFor !== undefined) return savedFor === accountId ? yield* saved : null;
       const key = new Pick({ ...source, accountId });
       // The live table answer also establishes which tab can take a shared
       // size edit. A stored list alone cannot establish that.
       const [list, { tables: variableTables }] = yield* Effect.all(
         [
           Effect.gen(function* () {
-            return (yield* savedPick(source, accountId)) ?? (yield* Cache.get(listsAhead, key));
+            return (yield* saved) ?? (yield* Cache.get(listsAhead, key));
           }),
           Cache.get(ahead, key),
         ],
         { concurrency: 2 },
       );
       if (bridge.canReadAhead?.() === false) return null;
-      if ("manifest" in list)
-        return {
-          source,
-          features: list.features,
-          featureStatuses: list.manifest.featureStatuses,
-          variableTables: list.variableTables,
-          text: list.text,
-        };
+      if ("savedModelId" in list) return list;
       const { features, featureStatuses } = list;
       const needsText = wordlessReferences(features).size > 0;
       const text = !needsText

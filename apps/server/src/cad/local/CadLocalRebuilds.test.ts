@@ -30,6 +30,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 
 import * as ServerConfig from "../../config.ts";
 import agentHole from "../batch/fixtures/agent-hole.json" with { type: "json" };
@@ -96,6 +97,10 @@ import * as readline from "node:readline";
 const send = (answer) => fs.writeSync(1, JSON.stringify(answer) + "\\n");
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { id, features, modelPath, onshape, original, prepareOnly } = JSON.parse(line);
+  if (prepareOnly === "assembly" && original?.onshapePath.endsWith("/pending.cadm")) {
+    fs.writeFileSync(process.argv[1] + ".stuck", "");
+    while (true);
+  }
   if (original) fs.appendFileSync(original.onshapePath + ".parts", prepareOnly ? "w" : "d");
   if (prepareOnly) fs.writeFileSync(original.onshapePath + ".prepared", "");
   const onshapePath = onshape && onshape.path;
@@ -316,8 +321,11 @@ const startWorld = Effect.fn("startWorld")(function* (
       yield* fs.writeFile(file, Buffer.from(saved.get(threadId)!.bytes, "base64"));
     }),
     /** Gives Onshape a model file with this in it, and says where it is. */
-    onshapeHasText: Effect.fn("onshapeHasText")(function* (text: string) {
-      const file = path.join(folder, "onshape-text.cadm");
+    onshapeHasText: Effect.fn("onshapeHasText")(function* (text: string, modelId?: string) {
+      const file = modelId
+        ? path.join(stateDir, "userdata", "cad-models", modelId + ".cadm")
+        : path.join(folder, "onshape-text.cadm");
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
       onshape = file;
       yield* fs.writeFileString(file, text);
       return file;
@@ -530,6 +538,49 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       const failed = yield* world.rebuild();
       assert.deepInclude(failed.stop, { featureId: nothing.featureId, reason: "failed" });
       assert.notProperty(failed, "originalStop");
+    }),
+  ),
+);
+
+// Freeze both the worker timeout and the preview grace period. Only Send
+// can preempt preparation and run the strict check of the shared base.
+it.effect("headerForSend cuts short an assembly comparison even when a preview arrived first", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, bracket]], { puppet: true });
+      const draft = yield* world.mirror.readDraft({ threadId: mine });
+      const file = yield* world.onshapeHasText("", "pending");
+      const stuck = yield* world.watchForFile(".stuck");
+      const warm = yield* Effect.forkScoped(
+        world.rebuilds.preparePart({
+          threadId: mine,
+          source: draft.manifest!.source,
+          features: draft.baseFeatures,
+          featureStatuses: draft.manifest!.featureStatuses,
+          variableTables: draft.variableTables,
+          text: null,
+          prime: false,
+          shape: Effect.succeed("pending"),
+        }),
+      );
+      yield* stuck;
+      const waiting = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          if (span.name === "LocalBuilder.finishComparison")
+            Deferred.doneUnsafe(waiting, Effect.void);
+          return span;
+        },
+      });
+      const preview = yield* Effect.forkScoped(world.rebuild().pipe(Effect.withTracer(tracer)));
+      yield* Deferred.await(waiting);
+      // The puppet's empty file has no header. What matters is which
+      // request got through to the worker without advancing the clock.
+      yield* world.rebuilds.headerForSend({ threadId: mine, draft }).pipe(Effect.ignore);
+      assert.strictEqual(yield* world.timesCompared(file), 1);
+      yield* Fiber.interrupt(warm);
+      yield* Fiber.join(preview);
     }),
   ),
 );

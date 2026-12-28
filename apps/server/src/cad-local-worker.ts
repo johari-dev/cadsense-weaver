@@ -57,7 +57,7 @@ const referencesFor = ({ sketchText }: Pick<BuildRequest, "sketchText">) => {
 };
 
 let id = 0;
-const { build, buildPartly, prepare } = makeBuilder(runtime, {
+const { build, buildPartly, prepare, prime } = makeBuilder(runtime, {
   onFeature: (featureId) => send({ type: "feature", id, featureId }),
   onDrawing: () => send({ type: "drawing", id }),
 });
@@ -159,6 +159,21 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       comparison: { result: "not-compared" },
       usedOriginal,
       partly: partly && (rest as Omit<typeof partly, "file">),
+      memoryBytes: runtime.memoryBytes(),
+    });
+    continue;
+  }
+  if (request.prepareOnly === "assembly") {
+    prime({ ...request, references: referencesFor(request) });
+    send({
+      type: "built",
+      id,
+      features: [],
+      stop: null,
+      namedFaces: [],
+      reused: 0,
+      modelId: null,
+      comparison: { result: "not-compared" },
       memoryBytes: runtime.memoryBytes(),
     });
     continue;

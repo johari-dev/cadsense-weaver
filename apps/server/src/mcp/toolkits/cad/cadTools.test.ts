@@ -299,6 +299,7 @@ const connect = Effect.fn("connect")(function* (
       ),
       Layer.provide(
         Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
+          preload: () => Effect.die("unused"),
           openRobot: () => Effect.die("An agent opens nothing."),
           syncRobot: () => Effect.die("An agent syncs nothing."),
           openPart: () => Effect.die("An agent opens nothing."),

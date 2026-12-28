@@ -1512,6 +1512,7 @@ scenario("a fresh assembly pick reuses only the exact synced part across chats",
     assert.isTrue(prepared.has(original.manifest!.source.elementId));
     const same = yield* imported("new chat");
     assert.isString(same.shape.shapeModelId);
+    assert.strictEqual(inputs?.savedModelId, same.shape.shapeModelId);
     assert.deepEqual(same.draft.workingFeatures, original.baseFeatures);
     assert.deepEqual(same.draft.operations, []);
     assert.notInclude(same.asked, "features");
@@ -1575,6 +1576,103 @@ scenario("a pick skips a truncated sketch file for another complete copy", (worl
     const pick = yield* read(source);
     assert.deepEqual(pick?.text, new TextEncoder().encode("[]"));
     assert.deepEqual(world.askedOf(PLATE), ["variables"]);
+  }),
+);
+
+scenario("startup warms only the saved base and a pick on another tab stops it", (world) =>
+  Effect.gen(function* () {
+    yield* world.open(PLATE);
+    yield* world.edit(220);
+    yield* world.assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* world.robotStatus;
+    const started = yield* Deferred.make<string>();
+    const stopped = yield* Deferred.make<void>();
+    world.hooks.prepare = (tab) =>
+      Deferred.succeed(started, tab).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
+      );
+    world.onshape.calls.length = 0;
+    yield* world.together.preload({});
+    assert.strictEqual(yield* Deferred.await(started), PLATE);
+    assert.lengthOf(world.onshape.calls, 1);
+    assert.isTrue(world.onshape.calls[0]!.path.endsWith("/currentmicroversion"));
+    yield* world.together.openPart({ threadId: ThreadId.make("fresh"), url: linkTo(ARM) });
+    yield* Deferred.await(stopped);
+    assert.strictEqual((yield* world.heel).feature, "220");
+  }),
+);
+
+scenario("startup finds the next saved tab when the largest has no saved list", (world) =>
+  Effect.gen(function* () {
+    yield* world.open(ARM);
+    yield* world.assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* world.robotStatus;
+    const started = yield* Deferred.make<string>();
+    world.hooks.prepare = (tab) => Effect.asVoid(Deferred.succeed(started, tab));
+    world.onshape.calls.length = 0;
+    yield* world.together.preload({});
+    assert.strictEqual(yield* Deferred.await(started), ARM);
+    assert.lengthOf(world.onshape.calls, 1);
+  }),
+);
+
+scenario("a slower earlier opening cannot take preparation back from a newer chat", (world) =>
+  Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const preparing = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
+    world.onshape.before = (path) =>
+      path.startsWith("/assemblies/")
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)))
+        : Effect.void;
+    const first = yield* Effect.forkChild(world.openRobot);
+    yield* Deferred.await(reached);
+    world.onshape.before = () => Effect.void;
+    world.hooks.prepare = () =>
+      Deferred.succeed(preparing, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
+      );
+    yield* world.together.openRobot({ threadId: ThreadId.make("later"), url: linkTo(ROBOT) });
+    yield* Deferred.await(preparing);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(first);
+    yield* TestClock.adjust("1 minute");
+    assert.isFalse(yield* Deferred.isDone(stopped));
+  }),
+);
+
+scenario("startup never fills missing inputs from Onshape", (world) =>
+  Effect.gen(function* () {
+    yield* world.assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* world.robotStatus;
+    const started: string[] = [];
+    world.hooks.prepare = (tab) =>
+      Effect.sync(() => {
+        started.push(tab);
+      });
+    world.onshape.calls.length = 0;
+    yield* world.together.preload({});
+    yield* TestClock.adjust("1 minute");
+    assert.deepEqual(started, []);
+    assert.lengthOf(world.onshape.calls, 1);
+  }),
+);
+
+scenario("prepares the list while the assembly still waits for its first shape", (world) =>
+  Effect.gen(function* () {
+    const release = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<string>();
+    world.onshape.before = (path) =>
+      path.endsWith("/gltf") ? Deferred.await(release) : Effect.void;
+    world.hooks.prepare = (tab) => Effect.asVoid(Deferred.succeed(started, tab));
+    const opening = yield* Effect.forkChild(world.openRobot);
+    assert.strictEqual(yield* Deferred.await(started), PLATE);
+    assert.isNull(yield* world.status);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(opening);
   }),
 );
 

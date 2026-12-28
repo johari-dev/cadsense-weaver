@@ -63,11 +63,14 @@ export type RebuildState = CadLocalRebuild & { readonly original?: "incomplete" 
 export class CadLocalRebuilds extends Context.Service<
   CadLocalRebuilds,
   {
+    /** Drop the idle engine when opening a different robot. */
+    readonly releaseAssembly: Effect.Effect<void>;
     /** Prepare a comparison only, without opening a draft or publishing a result. */
     readonly preparePart: (
       input: CadMirror.PickInputs &
         CadThreadInput & {
-          readonly modelId: string;
+          readonly shape: Effect.Effect<string | null, CadLocalError>;
+          readonly prime: boolean;
         },
     ) => Effect.Effect<void>;
     /**
@@ -478,7 +481,17 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const preparePart: CadLocalRebuilds["Service"]["preparePart"] = Effect.fn(
     "CadLocalRebuilds.preparePart",
   )(
-    function* ({ threadId, source, features, featureStatuses, variableTables, text, modelId }) {
+    function* ({
+      threadId,
+      source,
+      features,
+      featureStatuses,
+      variableTables,
+      text,
+      shape,
+      prime,
+      savedModelId,
+    }) {
       if (!features.length) return;
       let sketchText: BuildRequest["sketchText"] = null;
       if (text !== null) {
@@ -487,18 +500,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         yield* fs.writeFile(file, text);
         sketchText = { path: file, keys: [...wordlessReferences(features).keys()] };
       }
-      const original = {
+      const inputs = {
         features,
         variables: insertedVariables({ variableTables, variableStudios: [], variableChanges: [] }),
         mayFail: allowedFailures(features, featureStatuses),
         okMoves: okMoves(features, featureStatuses),
         sketchText,
-        onshapePath: cadModelPath(path, stateDir, modelId),
-        ...(yield* connectors(threadId, source)),
       };
-      yield* builder.prepareAssembly({
+      const request = {
         draft: threadId,
-        original,
         cache: yield* cacheFor(source),
         features: [],
         variables: [],
@@ -507,6 +517,21 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         sketchText: null,
         onshape: null,
         modelPath: "",
+      };
+      // The list is enough to rebuild. Only the comparison needs the mesh,
+      // and a comparison restored from disk carries no incremental history.
+      if (prime) yield* builder.prepareAssembly({ ...request, ...inputs });
+      // The picked model can have face makers omitted by the assembly.
+      // Prefer its exact path so a pick can join the finishing comparison.
+      const modelId = savedModelId ?? (yield* shape);
+      if (modelId === null) return;
+      yield* builder.prepareAssembly({
+        ...request,
+        original: {
+          ...inputs,
+          onshapePath: cadModelPath(path, stateDir, modelId),
+          ...(yield* connectors(threadId, source)),
+        },
       });
     },
     Effect.scoped,
@@ -573,6 +598,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     prepareFor?: Rebuilding,
   ) {
     const { onshape, features: baseFeatures } = base.request;
+    if (of._tag === "local" && base.comparison === null && onshape?.path)
+      yield* builder.finishComparison(onshape.path);
     const original = yield* judgeBase(threadId, modelPath, base);
     // As Onshape had them at the last sync. Only their look would be missing, so nothing fails for it.
     const lastLooks =
@@ -1223,6 +1250,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   );
 
   return CadLocalRebuilds.of({
+    releaseAssembly: builder.releaseAssembly,
     preparePart,
     watch,
     rebuild,
