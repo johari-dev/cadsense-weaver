@@ -29,7 +29,7 @@ const rereadOnNewRevision = {
 };
 
 /**
- * The CAD calls a client makes. Only `readLink`, `openLink`, `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge`,
+ * The CAD calls a client makes. Only `preloadAssembly`, `readLink`, `openLink`, `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge`,
  * `discard`, `openAssembly`, `readAssemblyThumbnail`, `syncAssembly` and the visible panel’s preview subscription reach Onshape.
  */
 export const cadEnvironment = {
@@ -64,6 +64,10 @@ export const cadEnvironment = {
     tag: CAD_WS_METHODS.readAssemblyThumbnail,
     staleTimeMs: Number.POSITIVE_INFINITY,
     idleTtlMs: 0,
+  }),
+  preloadAssembly: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:preload-assembly",
+    tag: CAD_WS_METHODS.preloadAssembly,
   }),
   /** What a pasted link leads to. Changes nothing. */
   readLink: createEnvironmentRpcCommand(connectionAtomRuntime, {

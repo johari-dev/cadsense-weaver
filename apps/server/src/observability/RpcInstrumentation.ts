@@ -111,6 +111,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
   [CAD_WS_METHODS.subscribeSession]: "cad",
+  [CAD_WS_METHODS.preloadAssembly]: "cad",
   [CAD_WS_METHODS.readLink]: "cad",
   [CAD_WS_METHODS.openLink]: "cad",
   [CAD_WS_METHODS.importPartStudio]: "cad",

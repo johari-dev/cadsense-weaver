@@ -10,6 +10,7 @@ export function CadLinkField({
 }: {
   readonly ref?: Ref<HTMLInputElement>;
   readonly url: string;
+  readonly onPaste?: (text: string) => void;
   readonly onChange: (url: string) => void;
   readonly readOnly: boolean;
   /** The id of the text that says what is wrong with it, null while nothing is. */
@@ -28,6 +29,9 @@ export function CadLinkField({
         type="url"
         value={props.url}
         onChange={(event) => props.onChange(event.target.value)}
+        onPaste={(event) => {
+          if (!props.readOnly) props.onPaste?.(event.clipboardData.getData("text/plain"));
+        }}
         readOnly={props.readOnly}
         maxLength={2048}
         aria-label={props.label}

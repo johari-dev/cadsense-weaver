@@ -391,6 +391,7 @@ const world = Effect.runSync(SubscriptionRef.make(EMPTY));
 export function installFakeCad(initial: Partial<CadWorld> = {}) {
   Effect.runSync(SubscriptionRef.set(world, { ...EMPTY, ...initial }));
   const calls: OnshapeWork[] = [];
+  const preloads: Array<{ readonly url?: string }> = [];
   let previewSubscriptions = 0;
   const reviews: Array<EnvironmentRpcInput<typeof CAD_WS_METHODS.reviewDrive>> = [];
   let refusal: CadError | CadLocalError | null = null;
@@ -520,6 +521,11 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
               : Effect.succeed(assembly.pieces);
         }),
       ),
+    ),
+    answerRpc(CAD_WS_METHODS.preloadAssembly, (input: { readonly url?: string }) =>
+      Effect.sync(() => {
+        preloads.push(input);
+      }),
     ),
     answerRpc(CAD_WS_METHODS.readLink, ({ url }: CadReadLinkInput) =>
       Effect.suspend((): Effect.Effect<CadLink, CadRequestError> => {
@@ -888,6 +894,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   return {
     /** Everything the panel asked for beyond edits to the draft, oldest first. */
     calls,
+    preloads,
     previewSubscriptions: () => previewSubscriptions,
     reviews,
     /** Milestones asked to be rebuilt, and those whose rebuild was given up. */
