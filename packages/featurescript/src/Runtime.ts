@@ -296,6 +296,14 @@ export class FeatureScriptRuntime {
     const model = modelOf(context);
     model.startPicks();
     const before = model.snapshot();
+    // Start each replayed feature on a fresh range so an extra sketch region won't renumber
+    // later parts. Round up from the next free id: a large feature can spill into more ranges,
+    // and inserting a variable that creates no geometry doesn't use up a range.
+    if (step.id !== undefined && model.oc) {
+      const range = 1_000_000;
+      const next = Math.ceil(model.geometry.next / range) * range;
+      if (next !== model.geometry.next) model.geometry = { ...model.geometry, next };
+    }
     const consoleStart = this.interpreter.console.length;
     const noticesStart = this.interpreter.notices.length;
     const id = this.callStd("context.fs", "makeId", [step.id ?? `Feature${index + 1}`]);

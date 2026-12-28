@@ -1675,6 +1675,13 @@ export const OPERATION_BUILTINS = {
     ];
     model.noteMoved(bodies);
     for (const body of bodies) {
+      const step = model.rebuilding?.start(model.geometry, idOf(id), [body], {
+        move: matrixOf(trsf),
+      });
+      if (step?.kept) {
+        model.geometry = step.kept;
+        continue;
+      }
       const moved = new oc.BRepBuilderAPI_Transform(body.shape, trsf, true, false);
       model.geometry = replaceBodies(oc, model.geometry, {
         consumed: [body.id],
@@ -1689,6 +1696,7 @@ export const OPERATION_BUILTINS = {
         history: historyOf(oc, moved),
         createdBy: idOf(id),
       }).state;
+      step?.save(model.geometry);
     }
     return undefined;
   },
