@@ -208,9 +208,7 @@ export function prepareComparison(before: Rebuilt, after?: Rebuilt) {
   const was = read(before, ids, print, nameIn(names), mentions);
   const effects = rebuild.features.map(({ status }, index) => ({
     status,
-    did: was.features[index]!.isOut
-      ? ""
-      : did(rebuild.models[index]!, rebuild.models[index + 1]!, print),
+    did: was.features[index]!.isOut ? "" : did(rebuild, index, print),
   }));
   return { was, names, mentions, effects, bodies: bodiesIn(rebuild, print) };
 }
@@ -292,11 +290,10 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
         earlier.length === wasEarlier.length && earlier.every(({ id }) => was.at.get(id)! < at);
       return isInPlace && one.found === old.found ? undefined : features.add(one.id);
     }
-    const { models } = after.rebuild;
     const effect = effects[at]!;
     const isSame =
       after.rebuild.features[index]!.status === effect.status &&
-      did(models[index]!, models[index + 1]!, print) === effect.did;
+      did(after.rebuild, index, print) === effect.did;
     return isSame ? undefined : features.add(one.id);
   });
   for (const id of was.at.keys()) if (!is.at.has(id)) features.add(id);
@@ -991,8 +988,17 @@ const variablesOf = (model: Model) =>
       .map(([name, value]) => [String(name), keyOf(value)] as const),
   );
 
+// A retained execution may be from a later edit. Reuse only its description,
+// then compare it with the original as usual.
+const described = new WeakMap<object, string>();
+
 /** What a feature made or changed, and which feature each of it is by: two can change places. */
-const did = (before: Model, after: Model, print: Print) => {
+const did = ({ features, models }: Rebuild, index: number, print: Print) => {
+  const { execution } = features[index]!;
+  const saved = execution && described.get(execution);
+  if (saved !== undefined) return saved;
+  const before = models[index]!;
+  const after = models[index + 1]!;
   const values = variablesOf(after);
   // One that is set to the value it had is set all the same.
   const set = after
@@ -1010,7 +1016,9 @@ const did = (before: Model, after: Model, print: Print) => {
     for (const one of now.values()) if (old.get(one.id) !== one) changes.push(`+${said(one)}`);
     for (const one of old.values()) if (!now.has(one.id)) changes.push(`-${said(one)}`);
   }
-  return lines(changes);
+  const text = lines(changes);
+  if (execution) described.set(execution, text);
+  return text;
 };
 
 interface Body {
