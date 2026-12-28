@@ -3122,24 +3122,28 @@ const sizeDraft = (revision: number, expression: string, version = SYNCED) => ({
 
 // An Undo and typing the old value both leave no rows on the old base. The
 // old file must not pass for Main, nor may its replacement flash the sent size.
-it.each(["Undo", "typed", "different value"])(
+it.each(["Undo", "typed", "different value", "two studios"])(
   "shows the restored size through fast Send in the part (%s)",
   async (action) => {
-    const sent = sizeDraft(3, "60 mm");
+    // Changes are saved in ID order, but the studios can arrive in either order.
+    const height = { elementId: OnshapeElementId.make("9".repeat(24)), name: "height" };
+    const sizes = (revision: number, expression: string, version = SYNCED) => {
+      const draft = sizeDraft(revision, expression, version);
+      if (action === "two studios") draft.variableChanges.push({ ...height, expression });
+      return draft;
+    };
+    const sent = sizes(3, "60 mm");
     const plan = { ...ready.plan, operations: [], variableChanges: sent.variableChanges };
     const batch = batchOf(
       { _tag: "merged", ...merge },
       { plan, agreed: {}, finishing: "updating" },
     );
-    const tables = (expression: string) => [
-      {
-        elementId: sent.variableChanges[0]!.elementId,
+    const tables = (expression: string) =>
+      sent.variableChanges.toReversed().map(({ elementId, name }) => ({
+        elementId,
         name: "Sizes",
-        variables: [
-          { name: "width", expression, type: "LENGTH", value: expression, description: "" },
-        ],
-      },
-    ];
+        variables: [{ name, expression, type: "LENGTH", value: expression, description: "" }],
+      }));
     await using app = await openPanel(
       { draft: { ...sent, variableStudios: tables("36 mm") }, ...rebuilt(rebuiltHere(3)) },
       { on: threadWithHistory(`thread-restored-${action}`, 1) },
@@ -3160,7 +3164,7 @@ it.each(["Undo", "typed", "different value"])(
     expect.soft(now.elements()[0]?.getAttribute("aria-pressed")).toBe("true");
     expect.soft(main.elements()[0]?.hasAttribute("disabled")).toBe(true);
     const value = action === "different value" ? "52 mm" : "36 mm";
-    const next = { ...sizeDraft(6, value, MOVED), variableStudios: tables("60 mm") };
+    const next = { ...sizes(6, value, MOVED), variableStudios: tables("60 mm") };
     if (action === "typed") await act(() => app.cad.set(rebuilt(null, 6)));
     await act(() => app.cad.set({ draft: next, shapeStoredAt: "2026-03-18T09:00:00.000Z" }));
     if (action === "different value") {
@@ -3172,6 +3176,12 @@ it.each(["Undo", "typed", "different value"])(
     if (action === "Undo") await act(() => app.cad.set(rebuilt(null, 6)));
     await expect.element(row).toBeVisible();
     expect.soft(onMain.elements()).toHaveLength(0);
+    expect
+      .soft(page.getByText(/Without your latest changes|parts? may be out of date/).elements())
+      .toHaveLength(0);
+    // A retained file has the right dimensions but its edge IDs belong to the old base.
+    expect.soft(button("Add fillet").element()).toHaveAttribute("aria-disabled", "true");
+    expect.soft(button("Circle an area to ask about").element()).toBeDisabled();
     // The queued Send can replace the first receipt before the worker returns.
     const again = {
       batchId: CadBatchId.make("return"),
@@ -3204,6 +3214,7 @@ it.each(["Undo", "typed", "different value"])(
     await act(() => app.cad.set({ draft: draftOf([], 7, ready.checkedBranch!), ...rebuilt(null) }));
     await expect.poll(app.model, SLOW).toBe("synced");
     await expect.element(onMain).toBeVisible();
+    await expect.element(button("Add fillet")).not.toHaveAttribute("aria-disabled", "true");
   },
 );
 

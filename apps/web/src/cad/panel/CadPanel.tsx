@@ -1307,7 +1307,8 @@ function OpenedPartStudio(props: {
   const [writer, setWriter] = useState<DraftWriter | null>(null);
   if (draft && !writer) setWriter(new DraftWriter({ draft, history: history ?? [] }));
   const copy = localCopy.data?.copy;
-  /** Onshape's shape from before a sync is not as last synced any more, and has no name of its own. */
+  // A restored shape can still match the draft's sizes after a sync, but
+  // its label and its face and edge IDs belong to the previous base.
   const isOlderSync =
     onScreen?.source._tag === "synced" &&
     (onScreen.source.base?.elementId !== copy?.onshape?.source.elementId ||
@@ -1581,7 +1582,7 @@ function OpenedPartStudio(props: {
       {draft === null || shows === null ? null : (
         <EditLayer
           threadRef={threadRef}
-          viewer={bodyPreview ? null : viewer}
+          viewer={bodyPreview || isOlderSync ? null : viewer}
           writer={writer ?? undefined}
           draft={draft}
           batch={isOther ? null : latest}

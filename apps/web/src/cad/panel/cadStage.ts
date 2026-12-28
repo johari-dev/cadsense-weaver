@@ -156,14 +156,12 @@ export function restoredSizes(
     !isFromSameBase(batch, draft.manifest.source)
   )
     return [];
-  const sent = batch.plan.variableChanges;
-  return draft.variableStudios.flatMap(({ elementId, variables }) =>
-    variables.flatMap(({ name, expression }) =>
-      sent.some((row) => row.elementId === elementId && row.name === name)
-        ? [{ elementId, name, expression: expression.trim() }]
-        : [],
-    ),
-  );
+  // Follow the saved changes' order. Onshape can return the studios in any order.
+  return batch.plan.variableChanges.flatMap(({ elementId, name }) => {
+    const studio = draft.variableStudios.find((table) => table.elementId === elementId);
+    const row = studio?.variables.find((variable) => variable.name === name);
+    return row ? [{ elementId, name, expression: row.expression.trim() }] : [];
+  });
 }
 
 /**
