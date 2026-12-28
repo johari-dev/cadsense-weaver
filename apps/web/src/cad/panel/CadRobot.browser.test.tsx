@@ -7100,6 +7100,8 @@ it.each([
   "discard",
   "undo",
   "not drawn",
+  "lost viewer",
+  "switch robot",
   "withdrawn",
   "other assembly version",
 ])("typing through the receipt: %s", async (order) => {
@@ -7175,11 +7177,22 @@ it.each([
   const status = {
     ...loading.status,
     robot,
+    ...(order === "switch robot" && {
+      ref: { ...loading.status.ref, elementId: OnshapeElementId.make(id("e")) },
+    }),
     ...(order === "other assembly version" && {
       ref: { ...loading.status.ref, microversionId: SYNCED },
     }),
   };
   await act(() => app.cad.set({ assembly: { ...loading, status } }));
+  if (order === "lost viewer") {
+    expect(app.asked.models.slice(since)).toEqual([]);
+    await act(() => useBroken.setState({ error: new CadViewerError({ reason: "lost" }) }));
+    await expect.poll(() => app.asked.models.at(-1)).toBe("local 36");
+    await act(() => useBroken.setState({ error: null }));
+    await expect.element(button("Measure")).toBeDisabled();
+    return;
+  }
   if (order === "undo") {
     expect(app.asked.models.slice(since)).toEqual([]);
     await act(() =>
