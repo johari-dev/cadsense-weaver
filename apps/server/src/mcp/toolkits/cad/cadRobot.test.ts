@@ -391,6 +391,7 @@ const connect = Effect.fn("connect")(function* (
             loadShape: () => Effect.die("An agent loads nothing."),
             readDraftDrawing: () => Effect.die("unused"),
             drawDraft: () => Effect.die("unused"),
+            keepSentDrawing: () => Effect.die("An agent sends nothing."),
             expectShape: () => Effect.die("An agent sends nothing."),
             status: robotStatus,
             read: ({ threadId }) =>

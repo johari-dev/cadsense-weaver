@@ -2606,6 +2606,119 @@ robotTest("restart adoption keeps a later Main and a different account out of th
   }),
 );
 
+// An in-flight drawing holds the thread lock even after its file is visible.
+robotTest("a busy drawing must not stall a Send receipt", (world) =>
+  Effect.gen(function* () {
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const before = yield* settled(assemblies);
+    const extra = yield* extraOf(world, ["Added"]);
+    const gate = yield* world.holdCleanup;
+    const drawing = yield* Effect.forkChild(
+      assemblies.drawWith({ threadId, on: onTab(ROBOT), extra }),
+    );
+    yield* assemblies.status({ threadId }).pipe(
+      Stream.filter((s) => s?.robot?.placed.length === 1),
+      Stream.runHead,
+    );
+    yield* assemblies
+      .keepSentDrawing({
+        threadId,
+        tab: { ...before.ref, elementId: OnshapeElementId.make(PLATE) },
+        localModelId: extra.shapes[0]!,
+        preview: OnshapeMicroversionId.make(id("6")),
+        draftRevision: 4,
+      })
+      .pipe(Effect.timeout("1 second"), TestClock.withLive, Effect.ensuring(gate.release));
+    yield* Fiber.join(drawing);
+  }),
+);
+
+// Closing on the receipt can predate even the assembly list. An older drawing, another
+// tab, a replacement rebuild, or unsent placements must not stand in for the Send.
+// The saved picture is for display only and a real read must still replace it.
+for (const reason of [
+  "receipt",
+  "loading",
+  "revision",
+  "tab",
+  "rebuild",
+  "placed",
+  "exact",
+  "other branch",
+  "other checked file",
+] as const) {
+  robotTest(`restart with a sent local picture: ${reason}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const exact =
+        reason === "exact" || reason === "other branch" || reason === "other checked file";
+      const preview = OnshapeMicroversionId.make(id("6"));
+      const merged = OnshapeMicroversionId.make(id("7"));
+      const { base, before, drawn } = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const assemblies = yield* world.start;
+          yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+          yield* settled(assemblies);
+          if (reason === "placed")
+            yield* assemblies.drawWith({
+              threadId,
+              on: onTab(ROBOT),
+              extra: yield* extraOf(world, ["Added"]),
+            });
+          const before = yield* settled(assemblies);
+          const base = { ...before.ref, elementId: OnshapeElementId.make(PLATE) };
+          const modelId = (yield* extraOf(world, [], 0.55)).shapes[0]!;
+          if (exact) onshape.now = preview;
+          const drawn = yield* assemblies.drawDraft({
+            threadId,
+            baseModelId: before.robot!.modelId,
+            tab: base,
+            draftRevision: 4,
+            ...(exact && { exact: true, preview }),
+            modelId,
+            partIds: new Map([["PART", "NEW"]]),
+          });
+          assert.isNotNull(drawn);
+          onshape.now = merged;
+          onshape.lengths[PLATE] = 0.68;
+          yield* assemblies.keepSentDrawing({
+            threadId,
+            tab: reason === "tab" ? { ...base, elementId: OnshapeElementId.make(ARM) } : base,
+            draftRevision: reason === "revision" ? 5 : 4,
+            preview: reason === "other branch" ? OnshapeMicroversionId.make(id("8")) : preview,
+            localModelId: exact ? null : reason === "rebuild" ? "another" : modelId,
+            ...(reason === "other checked file" && { checkedModelId: "different" }),
+          });
+          if (reason === "loading") {
+            const pause = yield* hold(onshape, `/e/${PLATE}/gltf`);
+            yield* assemblies.sync({ threadId });
+            yield* pause.reached;
+          }
+          return { base, before, drawn };
+        }),
+      );
+      const restarted = yield* world.start;
+      const during = yield* settled(restarted);
+      const keep = reason === "receipt" || reason === "loading" || reason === "exact";
+      assert.strictEqual(
+        (yield* restarted.readModel({ threadId })).modelId,
+        keep ? drawn!.modelId : before.robot!.modelId,
+      );
+      assert.strictEqual(!!during.robot?.isUnconfirmed, keep);
+      assert.strictEqual(during.robot?.isWhole, !keep);
+      if (!keep) return;
+      yield* restarted.sync({ threadId, resume: { base, accountId, microversionId: merged } });
+      const after = yield* settled(restarted);
+      assert.strictEqual(after.ref.microversionId, merged);
+      assert.isTrue(after.robot?.isWhole);
+      assert.isUndefined(after.robot?.isUnconfirmed);
+      assert.notStrictEqual(after.robot?.modelId, drawn!.modelId);
+      assert.notStrictEqual(after.robot?.modelId, before.robot!.modelId);
+    }),
+  );
+}
+
 for (const reason of ["quit", "different draft", "limited"]) {
   robotTest(
     `a restart during a merge refresh keeps only a matching checked picture (${reason})`,

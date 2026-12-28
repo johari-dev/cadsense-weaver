@@ -62,6 +62,9 @@ export class CadPlacedSends extends Context.Service<
     readonly copiesOn: (input: CadThreadInput) => Effect.Effect<CadPlacedOn | null, CadLocalError>;
     /** As in `CadAssemblies`. */
     readonly studioFor: CadAssemblies.CadAssemblies["Service"]["studioFor"];
+    readonly keepSentDrawing: (
+      input: Parameters<CadAssemblies.CadAssemblies["Service"]["keepSentDrawing"]>[0],
+    ) => Effect.Effect<void>;
     /** As in `CadPlacedParts`. */
     readonly whileAsSeen: CadPlacedParts.CadPlacedParts["Service"]["whileAsSeen"];
     /** Whether they are all still placed, where they were, and held to the same. */
@@ -213,6 +216,10 @@ const make = Effect.gen(function* () {
     copiesOn,
     studioFor: assemblies.studioFor,
     expectShape,
+    keepSentDrawing: Effect.fn("CadPlacedSends.keepSentDrawing")(
+      (input) => assemblies.keepSentDrawing(input),
+      Effect.ignore({ log: true }),
+    ),
     whileAsSeen: placed.whileAsSeen,
     areAsTaken,
     whileAsTaken,

@@ -532,13 +532,8 @@ const make = Effect.gen(function* () {
         ...(ready?.microversionId && { preview: ready.microversionId }),
       });
       if (!ready && current?.exact) return yield* stillCurrent(threadId, current);
-      // Only a probable preview can retain missing parts while Onshape checks it.
       // Recheck the evidence even when the local file is already cached.
-      const incomplete = partly
-        ? partly.leftOut.length > 0 ||
-          (partly.missesParts && partly.level !== "probable") ||
-          (partly.doubtful.length > 0 && !partly.level)
-        : result?.stop;
+      const incomplete = result && CadLocalRebuilds.isIncompleteDrawing(result);
       if (!ready && incomplete) return null;
       const { assembly } = yield* assemblies.read({ threadId });
       if (
