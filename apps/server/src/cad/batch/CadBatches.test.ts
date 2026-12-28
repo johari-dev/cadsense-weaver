@@ -497,6 +497,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     inOnshape: null as ReadonlyArray<DraftBody> | null,
     syncs: 0,
     /** The shapes that the assembly was told to expect after a merge. */
+    sentPictures: [] as string[],
     expectedShapes: [] as Array<readonly [version: string, modelId: string]>,
     movedTooLate: [] as ReadonlyArray<CadPlacedPart>,
     /** New ids of features cannot be noted. */
@@ -661,6 +662,8 @@ const startWorld = Effect.fn("startWorld")(function* (
               bodies: here ?? own,
             });
           }),
+        keepSentDrawing: ({ modelId }) =>
+          Effect.sync(() => void placing.sentPictures.push(modelId)),
         expectShape: ({ tab, modelId }) =>
           Effect.sync(() => void placing.expectedShapes.push([tab.microversionId, modelId])),
         rename: ({ newIds }) =>
@@ -14971,6 +14974,38 @@ tableScenario("document Send: a known preview mismatch still checks both parts",
     );
   }),
 );
+
+// A quick Send can publish its receipt while only a local picture exists. A
+// withdrawn result or a later edit must never stand in for the merged drawing.
+for (const mode of ["current", "withdrawn", "newer"] as const) {
+  scenario(`quick Send stores the local picture before confirmation: ${mode}`, (world) =>
+    Effect.gen(function* () {
+      world.change(wider);
+      world.comparing.before = NOT_HERE;
+      const built = () =>
+        world.built(false, {
+          ...(mode !== "withdrawn" && { level: "probable" as const }),
+          modelId: "local",
+          made: [{ partId: "one", name: "Plate", syncedPartId: "original" }],
+          doubtful: [],
+          features: [],
+          leftOut: [],
+        });
+      yield* built();
+      if (mode === "newer")
+        world.onshape.interfere({
+          on: isMerge,
+          after: Effect.suspend(() => {
+            world.change(setValue("Fillet", "radius", "9 mm"));
+            return built();
+          }),
+        });
+      yield* world.sendAll;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.deepEqual(world.placing.sentPictures, mode === "current" ? ["local"] : []);
+    }),
+  );
+}
 
 scenario(
   "one click: Q1 a merge doesn't wait for a shape that nothing can be compared with",

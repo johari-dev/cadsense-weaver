@@ -225,6 +225,10 @@ export class CadAssemblies extends Context.Service<
     readonly expectShape: (
       input: CadThreadInput & { readonly tab: CadPartStudioRef; readonly modelId: string },
     ) => Effect.Effect<void, CadLocalError>;
+    /** Keep the current local drawing for display if a verified Send outlives the app. */
+    readonly keepSentDrawing: (
+      input: Omit<DraftInput, "baseModelId"> & { readonly modelId: string },
+    ) => Effect.Effect<void, CadLocalError>;
     /** A drawing already made for this tab, edit and assembly, while its file is still here. */
     readonly readDraftDrawing: (
       input: DraftInput & { readonly preview?: OnshapeMicroversionId },
@@ -804,6 +808,40 @@ const make = Effect.gen(function* () {
       shape: piece.shape && { ...piece.shape, source: offset + piece.shape.source },
     })),
   ];
+
+  const keepSentDrawing: CadAssemblies["Service"]["keepSentDrawing"] = Effect.fn(
+    "CadAssemblies.keepSentDrawing",
+  )(
+    function* ({ threadId, tab, draftRevision, modelId }) {
+      const opened = yield* find(threadId);
+      const { saved, draft } = opened;
+      if (
+        !saved?.robot ||
+        !draft ||
+        opened.isLoading ||
+        draft.robot !== saved.robot ||
+        draft.assembly !== saved.assembly ||
+        saved.robot.placed.length ||
+        opened.extra.pieces.length ||
+        draft.drawing.exact ||
+        !sameJson(draft.tab, tab) ||
+        draft.drawing.draftRevision !== draftRevision ||
+        draft.drawing.partModelId !== modelId
+      )
+        return;
+      // Only the displayed file changes. Neither the studio shapes nor the positions
+      // are evidence of Main until the normal assembly read has finished.
+      const robot = {
+        ...saved.robot,
+        modelId: draft.drawing.modelId,
+        isWhole: false,
+        isUnconfirmed: true as const,
+      };
+      yield* save({ ...saved, robot });
+      yield* changeSaved(threadId, opened, { robot });
+    },
+    (effect, { threadId }) => threadLock.withLock(threadId, effect),
+  );
 
   const readDraftDrawing: CadAssemblies["Service"]["readDraftDrawing"] = Effect.fn(
     "CadAssemblies.readDraftDrawing",
@@ -1890,6 +1928,7 @@ const make = Effect.gen(function* () {
     studioFor,
     drawWith,
     drawDraft,
+    keepSentDrawing,
     readDraftDrawing,
     shapeOf,
     loadShape,

@@ -2606,6 +2606,74 @@ robotTest("restart adoption keeps a later Main and a different account out of th
   }),
 );
 
+// Closing on the receipt can predate even the assembly list. An older drawing, another
+// tab, a replacement rebuild, or unsent placements must not stand in for the Send.
+// The saved picture is for display only and a real read must still replace it.
+for (const reason of ["receipt", "loading", "revision", "tab", "rebuild", "placed"] as const) {
+  robotTest(`restart with a sent local picture: ${reason}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const merged = OnshapeMicroversionId.make(id("7"));
+      const { base, before, drawn } = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const assemblies = yield* world.start;
+          yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+          yield* settled(assemblies);
+          if (reason === "placed")
+            yield* assemblies.drawWith({
+              threadId,
+              on: onTab(ROBOT),
+              extra: yield* extraOf(world, ["Added"]),
+            });
+          const before = yield* settled(assemblies);
+          const base = { ...before.ref, elementId: OnshapeElementId.make(PLATE) };
+          const modelId = (yield* extraOf(world, [], 0.55)).shapes[0]!;
+          const drawn = yield* assemblies.drawDraft({
+            threadId,
+            baseModelId: before.robot!.modelId,
+            tab: base,
+            draftRevision: 4,
+            modelId,
+            partIds: new Map([["PART", "NEW"]]),
+          });
+          assert.isNotNull(drawn);
+          onshape.now = merged;
+          onshape.lengths[PLATE] = 0.68;
+          yield* assemblies.keepSentDrawing({
+            threadId,
+            tab: reason === "tab" ? { ...base, elementId: OnshapeElementId.make(ARM) } : base,
+            draftRevision: reason === "revision" ? 5 : 4,
+            modelId: reason === "rebuild" ? "another" : modelId,
+          });
+          if (reason === "loading") {
+            const pause = yield* hold(onshape, `/e/${PLATE}/gltf`);
+            yield* assemblies.sync({ threadId });
+            yield* pause.reached;
+          }
+          return { base, before, drawn };
+        }),
+      );
+      const restarted = yield* world.start;
+      const during = yield* settled(restarted);
+      const keep = reason === "receipt" || reason === "loading";
+      assert.strictEqual(
+        (yield* restarted.readModel({ threadId })).modelId,
+        keep ? drawn!.modelId : before.robot!.modelId,
+      );
+      assert.strictEqual(!!during.robot?.isUnconfirmed, keep);
+      assert.strictEqual(during.robot?.isWhole, !keep);
+      if (!keep) return;
+      yield* restarted.sync({ threadId, resume: { base, accountId, microversionId: merged } });
+      const after = yield* settled(restarted);
+      assert.strictEqual(after.ref.microversionId, merged);
+      assert.isTrue(after.robot?.isWhole);
+      assert.isUndefined(after.robot?.isUnconfirmed);
+      assert.notStrictEqual(after.robot?.modelId, drawn!.modelId);
+      assert.notStrictEqual(after.robot?.modelId, before.robot!.modelId);
+    }),
+  );
+}
+
 for (const reason of ["quit", "different draft", "limited"]) {
   robotTest(
     `a restart during a merge refresh keeps only a matching checked picture (${reason})`,

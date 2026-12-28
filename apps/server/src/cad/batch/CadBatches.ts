@@ -1666,8 +1666,28 @@ const make = Effect.gen(function* () {
         : saved;
     });
 
+  // A quick Send may finish before the branch mesh. Keep only a still-approved
+  // drawing of this click, before publishing the receipt the user can quit on.
+  const keepSentDrawing = Effect.fnUntraced(function* (threadId: ThreadId, saved: SavedBatch) {
+    const { source, draftRevision, otherParts } = saved.batch.plan;
+    if (
+      saved.checked?.isUnseen &&
+      !otherParts?.length &&
+      needsFinishing(saved) &&
+      saved.batch.checkedAgainst === source.microversionId
+    ) {
+      const current = Option.getOrNull(yield* Stream.runHead(rebuilds.watch({ threadId })));
+      const local = current?.result;
+      if (current?.rebuilding === null && local?.draftRevision === draftRevision) {
+        const modelId = local.partly?.level ? local.partly.modelId : !local.stop && local.modelId;
+        if (modelId)
+          yield* placedSends.keepSentDrawing({ threadId, tab: source, draftRevision, modelId });
+      }
+    }
+  });
+
   /** Clients never see a state that a crash could undo. */
-  const save = (file: string, ref: Ref, wanted: SavedBatch) => {
+  const save = (file: string, ref: Ref, wanted: SavedBatch, beforePublish: Effect.Effect<void>) => {
     const { queued: _, ...saved } = asAgreed(wanted);
     return encodeSaved(saved).pipe(
       Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
@@ -1676,6 +1696,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.catch(storageFailed),
+      Effect.andThen(beforePublish),
       Effect.andThen(publish(ref, saved)),
       Effect.uninterruptible,
       Effect.as(saved),
@@ -1705,7 +1726,12 @@ const make = Effect.gen(function* () {
       yield* publish(ref, current);
     });
     const set = (next: SavedBatch) =>
-      save(file, ref, next).pipe(Effect.tap(() => Effect.sync(() => (current = next))));
+      save(
+        file,
+        ref,
+        next,
+        next.finishingAt && !current.finishingAt ? keepSentDrawing(threadId, next) : Effect.void,
+      ).pipe(Effect.tap(() => Effect.sync(() => (current = next))));
     /**
      * For whoever has proof that main holds this batch: Onshape's own answer to the merge, or features in main
      * that it made. Said at once, because nothing after that is sure to happen. A state is no proof.
