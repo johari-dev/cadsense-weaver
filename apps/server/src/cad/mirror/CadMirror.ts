@@ -136,6 +136,8 @@ export interface PickInputs {
 }
 
 interface SentSizes {
+  /** A later draft moved intact. Only its immediate successor may use this handoff. */
+  readonly carried: boolean;
   readonly before: number;
   readonly after: number;
   readonly base: CadPartStudioRef;
@@ -1577,19 +1579,27 @@ const make = Effect.gen(function* () {
       if (
         checked &&
         latest &&
-        input.sent?.plan.draftRevision === latest.revision &&
+        input.sent?.plan.variableChanges?.length &&
         !input.sent.plan.operations.length &&
         !input.sent.plan.otherParts?.length &&
         !input.sent.plan.partLooks?.length &&
-        latest.variableChanges.length &&
-        !variableChanges.length &&
-        hasSameTables(variableStudios, withValues(latest.variableStudios, latest.variableChanges))
+        !operationsOf(latest).length &&
+        !looksOf(latest).length &&
+        hasSameTables(
+          variableStudios,
+          withValues(latest.variableStudios, input.sent.plan.variableChanges),
+        ) &&
+        hasSameTables(
+          withValues(variableStudios, variableChanges),
+          withValues(latest.variableStudios, latest.variableChanges),
+        )
       ) {
         sentSizes.set(threadId, {
+          carried: input.sent.plan.draftRevision !== latest.revision,
           before: latest.revision,
           after: revision,
           base: input.sent.plan.source,
-          originals: originalsOf(latest.variableStudios, latest.variableChanges),
+          originals: originalsOf(latest.variableStudios, input.sent.plan.variableChanges),
         });
       } else sentSizes.delete(threadId);
       if (input.sent?.onRebased && latest && typeof versions !== "string") {
@@ -1869,13 +1879,13 @@ const make = Effect.gen(function* () {
   });
 
   const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
-    const { threadId, discardRevision, leavesWork, keep, sent } = input;
+    const { threadId, discardRevision: requested, leavesWork, keep, sent } = input;
     if (
       sent &&
-      (input.expectedMicroversionId === undefined || discardRevision !== sent.plan.draftRevision)
+      (input.expectedMicroversionId === undefined || requested !== sent.plan.draftRevision)
     )
       return yield* refuse("invalid-edit");
-    if (keep && (discardRevision !== undefined || leavesWork)) return yield* refuse("invalid-edit");
+    if (keep && (requested !== undefined || leavesWork)) return yield* refuse("invalid-edit");
     const expectedMicroversionId =
       keep?.resolution?.microversionId ?? keep?.restartHistoryAt ?? input.expectedMicroversionId;
     if (keep?.restartHistoryAt !== undefined)
@@ -1884,6 +1894,16 @@ const make = Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openSynced(threadId));
       if (leavesWork && !isOf(opened, leavesWork)) return;
       if (leavesWork && holdsWork(opened)) return yield* refuse("draft-has-edits");
+      // Drop only the draft the user saw. Pin its translated revision for
+      // the second check under the copy lock after reading Main.
+      const moved = sizesBeforeSend(threadId, opened.revision);
+      const carried =
+        !sent &&
+        moved?.carried &&
+        moved.before === requested &&
+        opened.problem === null &&
+        !opened.hasRefusedEdits;
+      const discardRevision = carried ? opened.revision : requested;
       if (!sent || !canMoveEdits(opened, sent))
         yield* requireRevision(opened, keep?.revision ?? discardRevision);
       const { microversionId, ...studio } = opened.manifest.source;
@@ -1893,6 +1913,7 @@ const make = Effect.gen(function* () {
         sent?.merged?.microversionId ??
         (yield* PartStudioReads.make(bridge, studio, accountId).microversion);
       yield* requireMain(current, expectedMicroversionId);
+      if (carried && current !== microversionId) return yield* refuse("draft-changed");
       // An older version of Weaver read it as its version of the API writes it, which cannot be applied.
       const isOfOlderApp = apiVersion !== OnshapeApiVersion.literal;
       const { synced } = yield* models.shapesOf(threadId, opened.manifest.source);
@@ -2053,10 +2074,11 @@ const make = Effect.gen(function* () {
             return yield* refuse("draft-changed");
           // Undo sends a whole version. A missing row there meant the old
           // base value. An agent names only the rows it is setting.
-          if (author === "user")
+          const implicit = author === "user" ? sent.originals : copy.variableChanges;
+          if (author === "user" || sent.carried)
             values = [
               ...wanted,
-              ...sent.originals.filter(
+              ...implicit.filter(
                 ({ elementId, name }) =>
                   !wanted.some((row) => row.elementId === elementId && row.name === name),
               ),
@@ -2076,7 +2098,7 @@ const make = Effect.gen(function* () {
           values ?? copy.variableChanges,
         );
         if (variableChanges === null) return yield* refuse("invalid-edit");
-        if (copy.revision !== revision) {
+        if (copy.revision !== revision && !sent?.carried) {
           // The old input cannot know about a different size just saved on
           // the new base. Keep it. Never replace a competing edit to this row.
           for (const row of variableChanges)
@@ -2118,7 +2140,14 @@ const make = Effect.gen(function* () {
           request,
           ...about,
         });
-        if (sent && copy.revision === revision && wanted && !operations.length && !partLooks)
+        if (
+          sent &&
+          !sent.carried &&
+          copy.revision === revision &&
+          wanted &&
+          !operations.length &&
+          !partLooks
+        )
           sentSizes.set(threadId, { ...sent, after: now });
         else sentSizes.delete(threadId);
         if (author === "agent" && running.has(threadId))
