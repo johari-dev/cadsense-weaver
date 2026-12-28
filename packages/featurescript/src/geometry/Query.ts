@@ -67,6 +67,8 @@ export interface QueryEnv {
   readonly oriented?: (edge: Entity, inPick: boolean) => Shape;
   /** A mate connector's axes, the way to take them (see `ModelContext.frameOf`). */
   readonly frameOf?: (connector: Entity) => Frame | undefined;
+  /** Is this the same outline that the synced feature picked by its shortened name? */
+  readonly acceptsOutline?: (name: string, outline: string | undefined) => boolean;
   /**
    * The replayed pick being evaluated. Every member of a union in it, and everything it names by a
    * feature's id, must find something too.

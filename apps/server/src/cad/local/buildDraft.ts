@@ -301,6 +301,7 @@ const calledIn = (
 
 /** Plain data only. The worker can keep this after the geometry kernel exits. */
 export interface JudgedOriginal {
+  readonly arcNames: Rebuild["arcNames"];
   readonly base: ReturnType<typeof originalParts>;
   readonly comparison: ReturnType<typeof prepareComparison>;
   readonly known: ReadonlyMap<string, string>;
@@ -338,6 +339,7 @@ export const makeBuilder = (
   const rebuiltPast = (
     draft: string,
     given: Pick<DraftToBuild, "features" | "variables" | "references" | "mayFail">,
+    arcNames: "sync" | ReadonlyMap<string, string | null>,
     assembly = false,
   ): Rebuilt => {
     const { list, references, rows } = inputsOf(given);
@@ -347,6 +349,7 @@ export const makeBuilder = (
       !assembly && inParts?.draft === draft ? inParts : { draft, studio: runtime.partStudio() };
     if (!assembly || !inParts) inParts = next;
     const rebuild = next.studio.rebuild(list, {
+      arcNames,
       references,
       mayFail: new Set<string>(given.mayFail),
       leaveOut: true,
@@ -359,7 +362,7 @@ export const makeBuilder = (
 
   const prepare = (draft: string, original: Original, assembly = false): JudgedOriginal => {
     const { onshape } = original;
-    const base = rebuiltPast(draft, original, assembly);
+    const base = rebuiltPast(draft, original, "sync", assembly);
     const model = modelOf(base.rebuild, nameIn(original.features));
     const known =
       model === null || model === "undrawable"
@@ -373,6 +376,7 @@ export const makeBuilder = (
     );
     return {
       base: originalParts(base.rebuild),
+      arcNames: base.rebuild.arcNames,
       comparison: prepareComparison(base),
       known,
       baseCenters,
@@ -383,13 +387,21 @@ export const makeBuilder = (
   const buildPartly = (
     input: DraftToBuild,
     original: Original,
-    { base, comparison, known, baseCenters } = prepare(input.draft, original),
+    { base, comparison, known, baseCenters, arcNames } = prepare(input.draft, original),
   ): BuiltPartly | null => {
     if (known.size === 0) return null;
-    const draft = rebuiltPast(input.draft, input);
+    const sameSelections =
+      JSON.stringify(input.features) === JSON.stringify(original.features) &&
+      JSON.stringify(input.references) === JSON.stringify(original.references);
+    const draft = rebuiltPast(
+      input.draft,
+      input,
+      sameSelections ? arcNames : new Map([...arcNames.keys()].map((name) => [name, null])),
+    );
     on.onDrawing();
     const changes =
-      changesSince(comparison, draft) ?? changesBetween(rebuiltPast(input.draft, original), draft);
+      changesSince(comparison, draft) ??
+      changesBetween(rebuiltPast(input.draft, original, "sync"), draft);
     // partByPart takes every unchanged mesh straight from the synced file.
     const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made);
     if (drawn === "undrawable") return null;

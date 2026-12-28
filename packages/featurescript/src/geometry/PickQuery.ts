@@ -25,7 +25,9 @@ export function evaluatePick(env: QueryEnv, query: FsMap): Entity[] {
   const ofPick = inState.get(operation) ?? new Map<string, Answer>();
   inState.set(operation, ofPick);
   // Where nothing can be asked of the model, what depends on that isn't checked.
-  const asks = [env.named, env.picked, env.oriented, env.frameOf, env.narrowed].map(Boolean).join();
+  const asks = [env.named, env.picked, env.oriented, env.frameOf, env.narrowed, env.acceptsOutline]
+    .map(Boolean)
+    .join();
   const key = `${asks}\n${contentOf(query)}`;
   const known = ofPick.get(key);
   if (known?.located.every(([id, found]) => env.locate(id).join("\n") === found))
@@ -51,6 +53,7 @@ export function evaluatePick(env: QueryEnv, query: FsMap): Entity[] {
       ...(env.picked && { picked: asked(env.picked) }),
       ...(env.oriented && { oriented: asked(env.oriented) }),
       ...(env.frameOf && { frameOf: asked(env.frameOf) }),
+      ...(env.acceptsOutline && { acceptsOutline: asked(env.acceptsOutline) }),
     },
     query,
   );
@@ -319,6 +322,72 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
   a.size === b.size && [...a].every((id) => b.has(id));
 
 /**
+ * An outline can start with three separate arcs of one circle. Onshape takes
+ * the first and last three edges, then lists that first curve just once.
+ * Only use this name when the whole sketch made one solid. A selection of
+ * individual regions could name a different combination by the same curves.
+ */
+function namedByArcs(
+  env: QueryEnv,
+  query: FsMap,
+  outline: readonly string[],
+  wanted: ReadonlySet<string>,
+) {
+  const operation = creatorOf(env.state, parts(env, query));
+  if (operation?.builtin !== "opExtrude") return false;
+  const definition = untag(operation.definition);
+  if (!(definition instanceof FsMap)) return false;
+  const entities = untag(definition.getField("entities"));
+  if (!(entities instanceof FsMap) || text(entities, "queryType") !== "UNION") return false;
+  const [only, ...others] = list(entities.getField("subqueries"));
+  const regions = untag(only);
+  if (
+    others.length ||
+    !(regions instanceof FsMap) ||
+    text(regions, "queryType") !== "SKETCH_REGION"
+  )
+    return false;
+
+  // Ignore artificial breaks, including the seam of a circle. Only the two
+  // ends of each uninterrupted arc occur an odd number of times.
+  const ends = new Map<Entity, Shape[]>();
+  const { before } = operation;
+  for (const id of outline) {
+    const edge = before.entities.get(id);
+    const [imprint, more] = before.origins.get(id) ?? [];
+    if (!edge || more || imprint?.kind !== "IMPRINT" || imprint.unsure || imprint.from.length !== 1)
+      return false;
+    const curve = before.entities.get(imprint.from[0]!);
+    if (!curve?.sketch?.entityId || curve.type !== "EDGE") return false;
+    const points = ends.get(curve) ?? [];
+    for (const vertex of subShapes(env.oc, edge.shape, "VERTEX")) {
+      const index = points.findIndex((point) => point.IsSame(vertex));
+      if (index < 0) points.push(vertex);
+      else points.splice(index, 1);
+    }
+    ends.set(curve, points);
+  }
+  const ordered = [...ends.keys()].sort((a, b) => a.order - b.order);
+  const first = ordered[0];
+  const matches =
+    ordered.length > 4 &&
+    first !== undefined &&
+    ends.get(first)!.length >= 6 &&
+    curveKind(new env.oc.BRepAdaptor_Curve(env.oc.TopoDS.Edge(first.shape))) === "Circle" &&
+    ordered.every((curve) => keyOf(curve.sketch!.sketchId) === keyOf(first.sketch!.sketchId)) &&
+    wanted.has(first.id) &&
+    ordered.slice(-3).every((curve) => ends.get(curve)!.length === 2 && wanted.has(curve.id));
+  if (!matches) return false;
+  const name = operation.id.join(".");
+  const signature = ordered.map((curve) => [
+    curve.sketch!.sketchId,
+    curve.sketch!.entityId,
+    ends.get(curve)!.length,
+  ]);
+  return env.acceptsOutline?.(name, JSON.stringify(signature)) === true;
+}
+
+/**
  * The six curves that Onshape names a list of six or more curves of one sketch by: its first three and its
  * last three, as the sketch has them. So it shortened names of 7, 8, 9, 10 and 13 curves in a part of 2026;
  * one saved by an earlier version names all 16. Null for a shorter list, or one of several sketches.
@@ -506,6 +575,11 @@ function madeAs(env: QueryEnv, query: FsMap): string[] {
           made.kind === origin && made.operation.join(".") === operation ? made.from : [],
         );
     const exact = made.filter((id) => sameSet(rootsOf(env.state, from(id)), wanted));
+    if (type === "BODY" && origin === "SWEPT" && wanted.size === 4) {
+      // A split can leave an exact four-curve match for a previously shortened name.
+      if (exact.length) return env.acceptsOutline?.(operation, undefined) === false ? [] : exact;
+      return made.length === 1 && namedByArcs(env, query, from(made[0]!), wanted) ? made : [];
+    }
     // A face at an end is bounded as the body is. Others, and edges, aren't named by an outline.
     const isOutlined = type === "BODY" || (type === "FACE" && ["START", "END"].includes(origin));
     if (!isOutlined || wanted.size !== 6) return exact;

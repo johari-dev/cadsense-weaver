@@ -11,6 +11,7 @@ import {
   from,
   line,
   made,
+  packed,
   picks,
   regionsOf,
   type Saved,
@@ -129,6 +130,79 @@ describe("parts named by their edges", () => {
     extrude("Cut", "Holes", "1 mm", picks("booleanScope", scope)),
   ];
   const gone = /fits nothing in the local model/;
+
+  const flower = [
+    circle("hub", [0, 0], 20),
+    circle("east", [18, 0], 5),
+    circle("north", [0, 18], 5),
+    circle("west", [-18, 0], 5),
+    circle("south", [0, -18], 5),
+  ];
+
+  // One circle contributes several separate arcs. Counting distinct curves before
+  // shortening loses its name. A partial selection, an extra solid or the wrong
+  // last curves must not turn that short name into permission to cut.
+  it("doesn't transfer an exact four-curve pick to a different selection of regions", () => {
+    const drawn = sketch("Stairs", ...flower);
+    const short = bodyOf("hub", "north", "west", "south");
+    const holes = [
+      sketch("Holes", circle("a", [0, 0], 1), circle("b", [0, 21.5], 1)),
+      extrude("Cut", "Holes", "1 mm", picks("booleanScope", short)),
+    ];
+    const separate = raised(region(0, 0), region(18, 0), region(0, 22));
+    const [small, large] = volumes(drawn, separate);
+    expect(volumes(drawn, separate, ...holes)).toEqual(near(small!, large! - Math.PI));
+    const whole = extrude("Up", "Stairs", "1 mm");
+    expect(rebuilt(drawn, whole, ...holes).why).toMatch(gone);
+    const studio = runtime.partStudio();
+    const original = studio.rebuild(
+      { features: [drawn, separate, ...holes] },
+      { arcNames: "sync" },
+    );
+    expect(original.complete).toBe(true);
+    expect(
+      studio.rebuild({ features: [drawn, whole, ...holes] }, { arcNames: original.arcNames })
+        .complete,
+    ).toBe(false);
+  });
+
+  it("counts separate arcs of a circle before shortening a whole sketch body's name", () => {
+    const drawn = sketch("Stairs", ...flower);
+    const up = extrude("Up", "Stairs", "1 mm");
+    const short = bodyOf("hub", "north", "west", "south");
+    const [whole] = volumes(drawn, up);
+    const studio = runtime.partStudio();
+    const list = { features: [drawn, up, ...drill(short)] };
+    const original = studio.rebuild(list, { arcNames: "sync" });
+    expect(original.complete).toBe(true);
+    expect(solidVolumes(original)).toEqual(near(whole! - 8 * Math.PI));
+    expect(original.find(3, packed(short))).toHaveLength(1);
+    expect(studio.rebuild(list).complete).toBe(false);
+    expect(studio.rebuild(list, { arcNames: original.arcNames }).complete).toBe(true);
+    const changed = sketch("Stairs", ...flower, circle("extra", [13, 13], 3));
+    expect(
+      studio.rebuild({ features: [changed, up, ...drill(short)] }, { arcNames: original.arcNames })
+        .complete,
+    ).toBe(false);
+    // The east circle moves clear and the remaining outline now has exactly
+    // the four named curves. It is no longer the body recorded at sync.
+    const apart = sketch("Stairs", flower[0]!, circle("east", [40, 0], 5), ...flower.slice(2));
+    const split = { features: [apart, up, ...drill(short)] };
+    const skipped = studio.rebuild(split, { arcNames: original.arcNames, leaveOut: true });
+    expect(skipped.leftOut).toEqual(["Cut"]);
+    // Comparing the skipped cut must reject the same pick that stopped it.
+    expect(skipped.find(3, packed(short))).toBeNull();
+    const exact = studio.rebuild(split);
+    expect(exact.complete).toBe(true);
+    expect(exact.find(3, packed(short))).toHaveLength(1);
+    const wrong = bodyOf("hub", "east", "west", "south");
+    const atSync = (...features: FeatureJson[]) =>
+      studio.rebuild({ features }, { arcNames: "sync" }).features.at(-1)?.fault?.message;
+    expect(atSync(drawn, up, ...drill(wrong))).toMatch(gone);
+    expect(atSync(drawn, raised(region(0, 0)), ...drill(short))).toMatch(gone);
+    const two = sketch("Stairs", ...flower, circle("other", [40, 0], 3));
+    expect(atSync(two, up, ...drill(short))).toMatch(gone);
+  });
 
   it("doesn't take a whole name of six for a shortened one once its part is gone", () => {
     const drawn = sketch("Stairs", circle("disc", [0, 0], 20), ...chainWith(holeAbove));

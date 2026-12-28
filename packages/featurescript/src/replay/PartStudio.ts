@@ -16,6 +16,9 @@ import {
 } from "./FeatureList.ts";
 
 export interface RebuildOptions {
+  /** Only the original synced list can establish ambiguous arc names. For size edits,
+   * pass its recorded outlines. Use null to disable both interpretations after a selection edit. */
+  readonly arcNames?: "sync" | ReadonlyMap<string, string | null>;
   /** What a sketch's references to other geometry mean, where the list only has transient ids. */
   readonly references?: SketchReferences;
   /** Features whose ERROR doesn't end the rebuild, by id: ones known to fail in Onshape too. */
@@ -39,6 +42,7 @@ export type RebuiltFeature = Pick<ReplayFeature, "featureId" | "name" | "feature
   FeatureRun;
 
 export interface Rebuild {
+  readonly arcNames: ReadonlyMap<string, string>;
   /**
    * The features in order, without suppressed ones, up to and including the one that ended the
    * rebuild: the first that faulted, or that ended in an ERROR `mayFail` doesn't allow. With `leaveOut`,
@@ -90,6 +94,7 @@ interface Engine {
 
 /** A feature that ran: what decided how, how it went, and the context after it. */
 interface Kept {
+  readonly outlines: readonly { name: string; outline: string | undefined; accepted: boolean }[];
   readonly featureId: string;
   readonly steps: readonly SavedGeometry[];
   readonly key: string;
@@ -175,7 +180,9 @@ export class PartStudio {
     );
     const fails = (run: FeatureRun, index: number) =>
       run.fault !== null || (run.status === "ERROR" && !allowed(features[index]!.featureId));
-    const unchanged = this.kept.slice(0, this.unchanged(features, keys));
+    const accepts = (name: string, outline: string | undefined) =>
+      options.arcNames === "sync" || options.arcNames?.get(name) === outline;
+    const unchanged = this.kept.slice(0, this.unchanged(features, keys, accepts));
     // One that was left out the last time ends this one, if nothing is to be left out now.
     const end = leaveOut ? -1 : unchanged.findIndex(({ run }, index) => fails(run, index));
     const kept = end < 0 ? unchanged : unchanged.slice(0, end + 1);
@@ -197,15 +204,24 @@ export class PartStudio {
       const model = modelIn(context);
       const rebuilding = new GeometryReuse(previous.get(featureId));
       model.rebuilding = rebuilding;
+      const outlines: Kept["outlines"][number][] = [];
+      model.acceptsOutline = (pick, outline) => {
+        const name = JSON.stringify([featureId, pick]);
+        const accepted = accepts(name, outline);
+        outlines.push({ name, outline, accepted });
+        return accepted;
+      };
       const run =
         missing < 0
           ? this.engine.run(context, step, index)
           : withoutOne(features[missing]!.name || features[missing]!.featureId);
       model.rebuilding = undefined;
+      model.acceptsOutline = undefined;
       const isLeftOut = fails(run, index);
       // What a variable was before isn't what a feature that would have set it left.
       if (isLeftOut) for (const name of setBy(featureId)) model.unset(name);
       kept.push({
+        outlines,
         featureId,
         key: keys[index]!,
         run,
@@ -220,7 +236,13 @@ export class PartStudio {
     const contexts = [this.engine.start, ...kept.map((one) => one.context)];
     const context = forked(contexts.at(-1)!);
     const model = modelIn(context);
+    const arcNames = new Map<string, string>();
+    for (const one of kept)
+      for (const { name, outline, accepted } of one.outlines)
+        if (accepted && outline !== undefined && !one.run.fault && one.run.status !== "ERROR")
+          arcNames.set(name, outline);
     return {
+      arcNames,
       features: kept.map(({ run }, index) => {
         const { featureId, name, featureType, isFinal } = features[index]!;
         return { featureId, name, featureType, isFinal, ...run };
@@ -234,7 +256,13 @@ export class PartStudio {
       models: contexts.map(modelIn),
       find: (index, query) => {
         try {
-          return this.engine.find(forked(contexts[index]!), query);
+          const at = forked(contexts[index]!);
+          modelIn(at).acceptsOutline = (pick, outline) => {
+            const name = JSON.stringify([features[index]?.featureId, pick]);
+            // A skipped feature contributes no new names, but the original still restricts it.
+            return accepts(name, outline) && arcNames.get(name) === outline;
+          };
+          return this.engine.find(at, query);
         } catch (error) {
           if (error instanceof FsFault || error instanceof FsThrow) return null;
           throw error;
@@ -267,8 +295,18 @@ export class PartStudio {
   }
 
   /** How many leading features are as they were in the last rebuild. */
-  private unchanged(features: readonly ReplayFeature[], keys: readonly string[]): number {
-    const differs = keys.findIndex((key, index) => this.kept[index]?.key !== key);
+  private unchanged(
+    features: readonly ReplayFeature[],
+    keys: readonly string[],
+    accepts: (name: string, outline: string | undefined) => boolean,
+  ): number {
+    const differs = keys.findIndex((key, index) => {
+      const previous = this.kept[index];
+      return (
+        previous?.key !== key ||
+        previous.outlines.some(({ name, outline, accepted }) => accepts(name, outline) !== accepted)
+      );
+    });
     let same = differs < 0 ? keys.length : differs;
     // A pattern repeats features by calling their functions, which could be ones further down.
     for (;;) {
