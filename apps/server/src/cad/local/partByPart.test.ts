@@ -1184,6 +1184,64 @@ it("checks the tool as a boolean found it after an intervening move", () => {
   expect(result?.level).toBeUndefined();
 });
 
+// Copying an entire new solid cannot cut an unrelated unmatched part. A
+// reapplication, a different set of instances or an unknown seed is not that proof.
+it.each(["depth", "angle", "unknown seed", "count", "reapply"])(
+  "checks circular copies of a new solid with a change to %s",
+  (kind) => {
+    const list = (base: boolean) => [
+      ...disc("Hub", 0, "10 mm"),
+      ...disc("Unrelated", 80, base ? "7 mm" : "6 mm"),
+      ...disc("Axle", 25, !base && kind === "depth" ? "#depth" : "10 mm"),
+      {
+        btType: "BTMFeature-134",
+        featureId: "Ring",
+        featureType: "circularPattern",
+        name: "Ring",
+        suppressed: false,
+        parameters: [
+          choice("patternType", "PatternType", "FEATURE"),
+          {
+            btType: "BTMParameterFeatureList-1749",
+            parameterId: "instanceFunction",
+            featureIds: ["Axle"],
+          },
+          query("axis", 'sketchEntityQuery(makeId("HubSketch"), EntityType.EDGE, "round")'),
+          {
+            btType: "BTMParameterQuantity-147",
+            parameterId: "angle",
+            expression: base || kind === "depth" ? "80 deg" : "#depth / millimeter * 8 deg",
+          },
+          {
+            btType: "BTMParameterQuantity-147",
+            parameterId: "instanceCount",
+            isInteger: true,
+            expression: !base && kind === "count" ? "#depth / (2 mm) - 2" : "3",
+          },
+          flag("equalSpace", false),
+          ...(kind === "reapply" ? [flag("fullFeaturePattern", true)] : []),
+        ],
+      },
+    ];
+    const from = readShapeFile(asOnshape(list(true)));
+    const synced = joinParts(
+      from.header.parts.flatMap((part, i) =>
+        kind === "unknown seed" && part.partId === "JAxle"
+          ? []
+          : [{ from, part: { ...part, partId: "P" + i } }],
+      ),
+    )!;
+    const result = resized([opaque, ...list(false)], synced);
+    expect(result?.features.at(-1)?.status).toBe("OK");
+    expect(result?.level).toBe(kind === "depth" || kind === "angle" ? "probable" : undefined);
+    if (kind === "depth" || kind === "angle") {
+      const ids = result!.made.map((part) => part.syncedPartId);
+      expect(ids).not.toContain(undefined);
+      expect(new Set(ids).size).toBe(kind === "depth" ? 3 : 2);
+    }
+  },
+);
+
 // The pattern changes angle while its seed stays put. The repeated cuts
 // must all stay on matched solids, including targets they miss locally.
 it.each(["plate", "extra target", "default scope", "changed count"])(
