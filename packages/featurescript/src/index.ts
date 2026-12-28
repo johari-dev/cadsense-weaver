@@ -41,6 +41,7 @@ export {
 export { dialogInputs, type DialogInput } from "./preview/Inputs.ts";
 export { measureSolid } from "./builtins/edges.ts";
 export { toGlb } from "./geometry/Glb.ts";
+export { curveKind, xyz } from "./geometry/occt.ts";
 export { entitiesByBody, type Entity, type GeometryState } from "./geometry/Model.ts";
 export type { PickOptions, WrittenPick } from "./geometry/WritePick.ts";
 export { tessellate, type BodyMesh, type TessellateOptions } from "./geometry/Tessellate.ts";

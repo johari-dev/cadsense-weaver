@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadBatch, CadBatchId, CadFeatureProblem, CadPartLook } from "./cadBatch.ts";
+import { CadMateCenter } from "./cadMates.ts";
 import { CadPlace } from "./cadPlacing.ts";
 import { OnshapeFeatureId, OnshapeMicroversionId } from "./cadDocument.ts";
 
@@ -106,6 +107,10 @@ export const CadLocalResult = Schema.Struct({
           syncedPartId: Schema.optionalKey(Schema.String),
         }),
       ),
+      /** Circular edges resolved on this rebuild, in Part Studio coordinates. */
+      centers: Schema.optionalKey(Schema.Array(CadMateCenter)),
+      /** The same picks on the unedited part, with the synced part ids. */
+      baseCenters: Schema.optionalKey(Schema.Array(CadMateCenter)),
       /** Of those others, the ones that the draft may have made different. */
       doubtful: Schema.Array(CadShownPart),
       /** Of the draft's changes, the ones that nothing in it shows and no doubtful part tells of. */
