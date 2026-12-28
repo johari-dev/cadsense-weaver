@@ -361,6 +361,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let displayedModel: string | null = null;
   /** What the comparison with this computer's shape says, and what it was asked to compare. */
   const comparing = {
+    withdrawn: new Set<NonNullable<CadLocalResult["partly"]>>(),
     missingBase: false,
     bodyReads: 0,
     /** While the shapes are compared, which is late in the check. */
@@ -1086,6 +1087,13 @@ const startWorld = Effect.fn("startWorld")(function* (
         result: null,
         ...(original && { original }),
       }),
+    localDrawing: SubscriptionRef.changes(local),
+    withdrawDrawing: SubscriptionRef.update(local, (state) => {
+      if (!state.result?.partly) return state;
+      const { partly, ...result } = state.result;
+      comparing.withdrawn.add(partly);
+      return { ...state, result };
+    }),
     built: (complete = false, partly?: CadLocalResult["partly"]) =>
       SubscriptionRef.set(local, {
         rebuilding: null,
@@ -15149,6 +15157,10 @@ for (const delay of [
   "queued local",
   "queued exact",
   "withdrawn",
+  "withdraw then edit",
+  "edit then blocked",
+  "exact then withdraw",
+  "withdraw then exact",
 ] as const) {
   scenario(
     `quick second Send keeps the sent robot, waiting on ${delay}`,
@@ -15246,31 +15258,58 @@ for (const delay of [
         assert.isNotNull(local);
         let expected = local!.modelId;
         let finishDrawing = Effect.void;
-        const editing = ["editing", "twice", "queued local", "queued exact"].includes(delay);
-        if (delay === "mesh" || delay === "withdrawn" || (editing && delay !== "queued exact"))
+        const rejected = delay === "withdraw then edit" || delay === "edit then blocked";
+        const corrected = delay === "exact then withdraw" || delay === "withdraw then exact";
+        const editing =
+          rejected ||
+          corrected ||
+          ["editing", "twice", "queued local", "queued exact"].includes(delay);
+        let correct = Effect.void;
+        if (
+          delay === "mesh" ||
+          delay === "withdrawn" ||
+          (editing && delay !== "queued exact" && !corrected)
+        )
           world.comparing.before = NOT_HERE;
         else {
           const shown = yield* previewed(world);
           if (shown._tag !== "ready" || !shown.microversionId)
             return assert.fail("missing branch mesh");
-          if (delay === "positions") onshape.interfere({ on: isAssemblyRead, before: pause });
-          if (delay === "failed positions")
-            onshape.interfere({ on: isAssemblyRead, answer: { status: 403 } });
-          if (delay === "worker") saving = pause;
-          const exact = yield* Effect.forkScoped(
-            assemblies.drawDraft({
-              ...input,
-              exact: true,
-              preview: shown.microversionId,
-              modelId: shown.modelId,
-            }),
-          );
-          if (delay === "none" || delay === "queued exact")
-            expected = (yield* Fiber.join(exact))!.modelId;
-          else if (delay === "failed positions") assert.isNull(yield* Fiber.join(exact));
-          else {
-            yield* Deferred.await(reached).pipe(Effect.timeout("2 seconds"));
-            finishDrawing = Fiber.join(exact).pipe(Effect.orDie, Effect.asVoid);
+          if (corrected) {
+            correct = assemblies
+              .drawDraft({
+                ...input,
+                exact: true,
+                preview: shown.microversionId,
+                modelId: shown.modelId,
+              })
+              .pipe(
+                Effect.orDie,
+                Effect.map((drawing) => {
+                  expected = drawing!.modelId;
+                  assert.notStrictEqual(expected, local!.modelId);
+                }),
+              );
+          } else {
+            if (delay === "positions") onshape.interfere({ on: isAssemblyRead, before: pause });
+            if (delay === "failed positions")
+              onshape.interfere({ on: isAssemblyRead, answer: { status: 403 } });
+            if (delay === "worker") saving = pause;
+            const exact = yield* Effect.forkScoped(
+              assemblies.drawDraft({
+                ...input,
+                exact: true,
+                preview: shown.microversionId,
+                modelId: shown.modelId,
+              }),
+            );
+            if (delay === "none" || delay === "queued exact")
+              expected = (yield* Fiber.join(exact))!.modelId;
+            else if (delay === "failed positions") assert.isNull(yield* Fiber.join(exact));
+            else {
+              yield* Deferred.await(reached).pipe(Effect.timeout("2 seconds"));
+              finishDrawing = Fiber.join(exact).pipe(Effect.orDie, Effect.asVoid);
+            }
           }
         }
         const check = Effect.gen(function* () {
@@ -15298,6 +15337,11 @@ for (const delay of [
         }
         if (editing) {
           yield* Deferred.await(reached).pipe(Effect.timeout("3 seconds"));
+          const original = Option.getOrThrow(yield* Stream.runHead(world.localDrawing))!.result!
+            .partly!;
+          if (delay === "exact then withdraw") yield* correct;
+          if (delay === "withdraw then edit" || corrected) yield* world.withdrawDrawing;
+          if (delay === "withdraw then exact") yield* correct;
           for (const size of delay === "twice" ? [48, 50] : [48]) {
             world.changeVariable("width", size + " mm");
             const newer = yield* save(size / 100);
@@ -15317,10 +15361,17 @@ for (const delay of [
             assert.isNotNull(next);
             assert.notStrictEqual(next!.modelId, expected);
           }
+          if (delay === "edit then blocked") world.comparing.withdrawn.add(original);
           if (delay === "queued exact" || delay === "queued local")
             yield* world.queueAfter(sent.batchId);
           yield* Deferred.succeed(release, undefined);
           yield* world.refreshed;
+          if (rejected) {
+            const unchanged = Option.getOrThrow(yield* Stream.runHead(status))!;
+            assert.deepEqual(unchanged.robot, before.robot);
+            assert.deepEqual(unchanged.ref, before.ref);
+            return;
+          }
           yield* check;
           const restarted = Context.get(yield* startAssembly, CadAssemblies.CadAssemblies);
           assert.strictEqual((yield* restarted.readModel({ threadId })).modelId, expected);
