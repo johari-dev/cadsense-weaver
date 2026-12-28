@@ -825,6 +825,97 @@ it("pairs siblings by their original sketch profiles when the discs trade places
   for (const part of redrawn.made) expect(part).not.toHaveProperty("syncedPartId");
 });
 
+// Copies in one instance share a maker. Each must follow its own seed if the
+// seeds cross, even if the synced file is reversed. Redrawn seeds are unknown.
+it.each(["two regions", "a region and its copy"])(
+  "pairs pattern siblings by seed from %s",
+  (kind) => {
+    const row = (swap: boolean, second = "other") => {
+      const [sketch, extrude] = disc("Pair", 0, swap ? "15 mm" : "10 mm");
+      const circle = sketch!.entities![0]!;
+      const at = (entityId: string, xCenter: number) => ({
+        ...circle,
+        entityId,
+        geometry: { ...circle.geometry, xCenter },
+      });
+      const copied = kind === "a region and its copy";
+      const first = at("round", swap ? 0.03 : 0);
+      const copy = {
+        btType: "BTMFeature-134",
+        featureId: "Copy",
+        featureType: "transform",
+        name: "Copy",
+        suppressed: false,
+        parameters: [
+          query("entities", bodyOf("Pair")),
+          choice("transformType", "TransformType", "TRANSLATION_DISTANCE"),
+          query("transformDirection", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+          { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "30 mm" },
+          flag("oppositeDirection", swap),
+          flag("makeCopy", true),
+        ],
+      };
+      return [
+        {
+          ...sketch,
+          entities: copied
+            ? [{ ...first, entityId: second }]
+            : [first, at(second, swap ? 0 : 0.03)],
+        },
+        extrude!,
+        ...(copied ? [copy] : []),
+        {
+          btType: "BTMFeature-134",
+          featureId: "Row",
+          featureType: "linearPattern",
+          name: "Row",
+          suppressed: false,
+          parameters: [
+            choice("patternType", "PatternType", "PART"),
+            choice("operationType", "NewBodyOperationType", "NEW"),
+            query(
+              "entities",
+              copied ? `qUnion([${bodyOf("Pair")}, ${bodyOf("Copy")}])` : bodyOf("Pair"),
+            ),
+            query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+            { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "100 mm" },
+            {
+              btType: "BTMParameterQuantity-147",
+              parameterId: "instanceCount",
+              expression: "3",
+              isInteger: true,
+            },
+            flag("oppositeDirection", false),
+            flag("isCentered", false),
+            flag("hasSecondDir", false),
+          ],
+        },
+      ];
+    };
+    const before = row(false);
+    const from = readShapeFile(asOnshape(before));
+    const x = (part: CadModelHeader["parts"][number]) => Math.round(part.transform[12]! * 1000);
+    const onshape = joinParts(
+      from.header.parts.toReversed().map((part) => ({
+        from,
+        part: { ...part, partId: "J" + x(part) },
+      })),
+    )!;
+    const base = { ...given(before), onshape };
+    const prepared = structuredClone(builder().prepare("test", base));
+    const edit = builder().buildPartly(given(row(true)), base, prepared)!;
+    expect(edit.made).toHaveLength(6);
+    for (const part of readShapeFile(edit.file!).header.parts) {
+      const start = Math.round(x(part) / 100) * 100;
+      const was = x(part) === start ? start + 30 : start;
+      expect(edit.made.find((one) => one.partId === part.partId)?.syncedPartId).toBe("J" + was);
+    }
+    const redrawn = builder().buildPartly(given(row(true, "new")), base, prepared)!;
+    expect(redrawn.made).toHaveLength(6);
+    for (const part of redrawn.made) expect(part).not.toHaveProperty("syncedPartId");
+  },
+);
+
 // Switching an extrude to a different region keeps both the sketch ids and the body count.
 // A different source curve contradicts the apparent one-to-one match.
 it("does not transfer a single occurrence when the selected sketch region changes", () => {
