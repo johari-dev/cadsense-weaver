@@ -361,7 +361,14 @@ export function CadRobot(props: {
     changed &&
     previous &&
     batch &&
-    !(result?.draftRevision === copy.draftRevision && result.stop && !result.partly?.level) &&
+    // A missing reference prevents comparison. A withdrawn preview has the
+    // same stop but no pending reference and must give up the frame.
+    !(
+      result?.draftRevision === copy.draftRevision &&
+      result.stop &&
+      !result.partly?.level &&
+      !result.referencePending
+    ) &&
     !(preview?.draftRevision === copy.draftRevision && preview._tag === "failed") &&
     stillShowsSizes(previous, batch, copy, props.draft, status);
   const keeping = carryingSize
