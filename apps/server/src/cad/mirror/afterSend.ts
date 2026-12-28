@@ -18,6 +18,7 @@ import { variableChangesOn } from "./variableChanges.ts";
  * for this click authorizes using these lists as the new Main. */
 export interface CheckedMerge {
   readonly batchId: CadBatchId;
+  readonly mainAt: string;
   readonly microversionId: CadManifest["source"]["microversionId"];
   readonly modelId?: string;
   readonly variableStudios: CadDraft["variableStudios"];

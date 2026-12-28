@@ -843,6 +843,7 @@ const make = Effect.gen(function* () {
       tablesRead: before.tablesRead,
       manifest: {
         formatVersion: manifest.formatVersion,
+        mainAt: merged.mainAt,
         name: manifest.name,
         accountId: manifest.accountId,
         apiVersion: manifest.apiVersion,

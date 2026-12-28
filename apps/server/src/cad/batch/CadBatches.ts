@@ -4178,7 +4178,7 @@ const make = Effect.gen(function* () {
    * draft; otherwise both stay for the user to decide.
    */
   const afterMerge = Effect.fn("CadBatches.afterMerge")(
-    function* (input: CadBatchInput, receipt?: CheckedMerge) {
+    function* (input: CadBatchInput & { readonly receipt?: CheckedMerge }) {
       const job = yield* jobOf(input);
       const { plan, state } = job.saved.batch;
       if (!isMerged(state)) return;
@@ -4186,7 +4186,7 @@ const make = Effect.gen(function* () {
       const { microversionId } = state;
       const source = { ...plan.source, microversionId };
       const { checked, tables } = job.saved;
-      let merged = receipt;
+      let merged = input.receipt;
       if (merged && checked && !merged.modelId) {
         const drawing = panelDrawings.get(input.batchId);
         if (drawing?.microversionId === checked.microversionId) {
@@ -4357,11 +4357,17 @@ const make = Effect.gen(function* () {
   ) => Effect.flatMap(beginFinishing(threadId, step), ({ end }) => work.pipe(Effect.ensuring(end)));
   /** Then also the assembly that is read again because of it is through. */
   const updateAfterMerge = (input: CadBatchInput, merged?: CheckedMerge) =>
-    afterMerge(input, merged).pipe(Effect.andThen(together.settled({ threadId: input.threadId })));
+    afterMerge(merged ? { ...input, receipt: merged } : input).pipe(
+      Effect.andThen(together.settled({ threadId: input.threadId })),
+    );
 
   // The receipt identifies both parents. If either changed, or a later change
   // has already reached Main, keep the ordinary verification and conflict path.
-  const checkedMerge = (job: Job, microversionId: OnshapeMicroversionId): CheckedMerge | null => {
+  const checkedMerge = (
+    job: Job,
+    microversionId: OnshapeMicroversionId,
+    mainAt: string,
+  ): CheckedMerge | null => {
     const { batch, checked } = job.saved;
     if (
       !checked?.variableStudios ||
@@ -4395,6 +4401,7 @@ const make = Effect.gen(function* () {
     return {
       batchId: batch.batchId,
       microversionId,
+      mainAt,
       ...(checked.modelId && { modelId: checked.modelId }),
       variableStudios: checked.variableStudios,
       tabs,
@@ -4417,7 +4424,9 @@ const make = Effect.gen(function* () {
     yield* job.noteInMain;
     const unverified = { _tag: "merged-unverified", ...result, ...inDoubt(job.saved) } as const;
     yield* job.set({ ...withState(job.saved, unverified), mergedAs: microversionId });
-    const copy = result.unchecked ? null : checkedMerge(job, microversionId);
+    const copy = result.unchecked
+      ? null
+      : checkedMerge(job, microversionId, DateTime.formatIso(yield* DateTime.now));
     if (
       copy &&
       (yield* job.onshape.microversion(job.mainId).pipe(BatchOnshape.refusedMeansBlocked)) ===

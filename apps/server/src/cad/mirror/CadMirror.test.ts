@@ -2058,6 +2058,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.calls.length = 0;
         yield* refresh(world, click, {}, [], {
           batchId: CadBatchId.make("sent"),
+          mainAt: click.manifest!.syncedAt,
           microversionId,
           modelId: "checked",
           variableStudios: [{ ...click.variableStudios[0]!, variables: rows }],
