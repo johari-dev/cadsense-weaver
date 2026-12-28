@@ -15195,6 +15195,7 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none"] 
         const local = yield* assemblies.drawDraft({ ...input, modelId });
         assert.isNotNull(local);
         let expected = local!.modelId;
+        let finishDrawing = Effect.void;
         if (delay === "mesh") world.comparing.before = NOT_HERE;
         else {
           const shown = yield* previewed(world);
@@ -15205,7 +15206,10 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none"] 
           const exact = yield* Effect.forkScoped(assemblies.drawDraft({ ...input, exact: true, preview: shown.microversionId, modelId: shown.modelId }));
           if (delay === "none") expected = (yield* Fiber.join(exact))!.modelId;
           else if (delay === "failed positions") assert.isNull(yield* Fiber.join(exact));
-          else yield* Deferred.await(reached).pipe(Effect.timeout("2 seconds"));
+          else {
+            yield* Deferred.await(reached).pipe(Effect.timeout("2 seconds"));
+            finishDrawing = Fiber.join(exact).pipe(Effect.orDie, Effect.asVoid);
+          }
         }
         const check = Effect.gen(function* () {
           const robot = Option.getOrThrow(yield* Stream.runHead(status))!.robot!;
@@ -15218,13 +15222,15 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none"] 
         const first = yield* world.landed.pipe(Effect.timeout("3 seconds"));
         assert.strictEqual(first.state._tag, "merged");
         assert.strictEqual(first.checkedModelId, delay === "mesh" ? undefined : placing.branchModel);
-        yield* check;
+        const atReceipt = Option.getOrThrow(yield* Stream.runHead(status))!.robot;
         yield* world.refreshed;
         world.changeVariable("width", "42 mm");
         const next = yield* world.sendAll;
         assert.notStrictEqual(next.batchId, first.batchId);
+        assert.strictEqual(atReceipt?.modelId, expected);
         yield* check;
         yield* Deferred.succeed(release, undefined);
+        yield* finishDrawing;
         yield* world.rested;
         yield* check;
       }),
