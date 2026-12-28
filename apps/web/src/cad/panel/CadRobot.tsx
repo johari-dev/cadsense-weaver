@@ -350,10 +350,9 @@ export function CadRobot(props: {
   // A sync can change both the copy and revision before the drawing changes.
   const edit = marking?.draftRevision ?? (changed && !onMain ? copy.draftRevision : undefined);
   const revised = edit === result?.draftRevision ? result?.partly : undefined;
-  const hasNewShape = !!current || !!marking?.drawing;
   // A size preview reports bodies before their placements. Painting the old robot
   // orange first can block the viewer from loading the new one.
-  const made = revised?.level && !hasNewShape ? undefined : revised?.made;
+  const made = props.rebuild?.placingDraft ? undefined : revised?.made;
   const heldId = shown?.modelId ?? (robot?.modelId !== baseId ? baseId : null);
   // A proven drawing can finish the progress line even if a check is already running.
   const partly = result?.partly;
@@ -419,7 +418,7 @@ export function CadRobot(props: {
             edit={edit}
             made={made}
             editedDrawing={marking?.drawing ?? (!older ? shown : null) ?? undefined}
-            hasNewShape={hasNewShape}
+            hasNewShape={!!current || !!marking?.drawing}
             selectWhileLoading={selectWhileLoading}
             framingRobot={retained ?? robot}
             confirming={!!keeping}

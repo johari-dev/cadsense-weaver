@@ -5879,7 +5879,7 @@ it.each([
     await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
     using _timers = fakeTimers();
     // The worker reports the new bodies before the assembly has their placements.
-    await act(() => app.cad.set({ rebuild: { rebuilding: null, result } }));
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result, placingDraft: true } }));
     expect(app.asked.focus).toBeNull();
     expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
     await act(() =>
@@ -5945,6 +5945,32 @@ it.each([
     await expect.element(correction).not.toBeInTheDocument();
   },
 );
+
+it("marks the old robot when the new bodies could not be placed", async () => {
+  const { assembly, draft } = previewedRobot();
+  const result = rebuiltHere(302, "outline", {
+    modelId: null,
+    partly: {
+      level: "probable",
+      modelId: "local part",
+      features: [],
+      leftOut: [],
+      made: [{ name: "Arm", partId: "rebuilt", syncedPartId: "JHD" }],
+      doubtful: [],
+    },
+  });
+  const rebuild = { rebuilding: null, result };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    rebuild: { ...rebuild, placingDraft: true },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  expect(app.asked.focus).toBeNull();
+  await act(() => app.cad.set({ rebuild }));
+  await expect.poll(() => app.asked.focus?.marked).toContain("arm p1");
+  expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+});
 
 it("drops a withdrawn size preview but keeps it through a gap in rebuild updates", async () => {
   const { assembly, rebuild } = previewedRobot();
