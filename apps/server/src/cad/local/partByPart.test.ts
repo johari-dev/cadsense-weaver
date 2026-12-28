@@ -1184,6 +1184,71 @@ it("checks the tool as a boolean found it after an intervening move", () => {
   expect(result?.level).toBeUndefined();
 });
 
+// The pattern changes angle while its seed stays put. The repeated cuts
+// must all stay on matched solids, including targets they miss locally.
+it.each(["plate", "extra target", "default scope", "changed count"])(
+  "checks every reapplication of two circular cuts with %s",
+  (scope) => {
+    const list = (angle: string, other: number, count = "3") => {
+      const drill = (id: string, x: number) => {
+        const [sketch, cut] = disc(id, x, "5 mm", {
+          cuts: scope === "default scope" && id === "Outer" ? "all" : "A",
+          radius: 1,
+        });
+        if (scope !== "extra target" || id !== "Outer") return [sketch!, cut!];
+        return [
+          sketch!,
+          {
+            ...cut,
+            parameters: cut!.parameters.map((p) =>
+              p.parameterId === "booleanScope"
+                ? query("booleanScope", `qUnion([${bodyOf("A")}, ${bodyOf("B")}])`)
+                : p,
+            ),
+          },
+        ];
+      };
+      return [
+        ...disc("A", 0, "10 mm", { radius: 50 }),
+        ...disc("B", 90, "10 mm", { radius: other }),
+        ...drill("Inner", 10),
+        ...drill("Outer", 20),
+        {
+          btType: "BTMFeature-134",
+          featureId: "Ring",
+          featureType: "circularPattern",
+          name: "Ring",
+          suppressed: false,
+          parameters: [
+            choice("patternType", "PatternType", "FEATURE"),
+            {
+              btType: "BTMParameterFeatureList-1749",
+              parameterId: "instanceFunction",
+              featureIds: ["Inner", "Outer"],
+            },
+            query("axis", 'sketchEntityQuery(makeId("ASketch"), EntityType.EDGE, "round")'),
+            { btType: "BTMParameterQuantity-147", parameterId: "angle", expression: angle },
+            {
+              btType: "BTMParameterQuantity-147",
+              parameterId: "instanceCount",
+              expression: count,
+              isInteger: true,
+            },
+            flag("equalSpace", false),
+            flag("fullFeaturePattern", true),
+          ],
+        },
+      ];
+    };
+    const synced = asOnshape(list("100 deg", 8));
+    const count = scope === "changed count" ? "#depth / (2 mm) - 2" : "3";
+    const result = resized([opaque, ...list("#depth / millimeter * 10 deg", 5, count)], synced);
+    expect(result?.features.at(-1)?.status).toBe("OK");
+    expect(result?.made).toMatchObject([{ syncedPartId: "JA" }]);
+    expect(result?.level).toBe(scope === "plate" ? "probable" : undefined);
+  },
+);
+
 // The pattern itself has no scope. Its moving copy cuts A on both runs, but
 // reaches B only at the synced radius and only after the size change.
 it("withholds a feature pattern that repeats a cut on an unmatched solid", () => {
