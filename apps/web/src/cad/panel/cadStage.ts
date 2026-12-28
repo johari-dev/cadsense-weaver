@@ -282,10 +282,11 @@ export const shapesOf = (
   const local = rebuild?.result;
   // Where this computer cannot rebuild the whole part, what it has of the changes on Onshape's last shape.
   const modelId = local?.modelId ?? local?.partly?.modelId;
-  const preview = rebuild?.preview;
+  const verdict = rebuild?.preview;
+  const preview = verdict?._tag === "failed" ? verdict.partial : verdict;
   if (
     copy.operationCount > 0 &&
-    preview?._tag === "ready" &&
+    (preview?._tag === "ready" || preview?._tag === "partial") &&
     preview.draftRevision === copy.draftRevision &&
     (rebuild?.rebuilding ?? local?.draftRevision) === copy.draftRevision
   ) {
@@ -298,7 +299,7 @@ export const shapesOf = (
   } else if (
     copy.operationCount > 0 &&
     previous?._tag === "local" &&
-    previous.preview &&
+    previous.preview?._tag === "ready" &&
     previous.draftRevision < copy.draftRevision &&
     (!modelId || !local || local.draftRevision <= previous.draftRevision)
   ) {

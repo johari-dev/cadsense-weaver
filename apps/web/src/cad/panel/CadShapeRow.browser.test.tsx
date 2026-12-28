@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type CadBatchState,
+  CadBatchId,
   CAD_WS_METHODS,
   type CadLocalResult,
   CadMilestoneId,
@@ -647,6 +648,57 @@ it.each(["missing", "inaccessible"] as const)(
     }
   },
 );
+
+it("shows a checked partial drawing and names the refusal even if the file goes away", async () => {
+  const build = { rebuilding: null, result: withoutPreview(3) };
+  const failure = {
+    _tag: "failed",
+    draftRevision: 3,
+    problems: [{ ...problem(), name: "Post", reason: "No such option" }],
+  } as const;
+  const partial = {
+    _tag: "partial",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "checked",
+    omitted: 2,
+    featureIds: {},
+  } as const;
+  await using app = await openPanel({ draft, rebuild: { ...build, preview: failure } });
+  const refused = app.panel.getByText(/Post.*No such option/);
+  await expect.element(refused, SLOW).toBeVisible();
+  // A cached picture may have the same color. Only a live model stays during the download.
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  const download = Promise.withResolvers<void>();
+  app.waiting.of = ["batch"];
+  app.waiting.for = download.promise;
+  await act(() => app.cad.set({ rebuild: { ...build, preview: { ...failure, partial } } }));
+  await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("batch");
+  try {
+    await expect.element(refused).toBeVisible();
+    await expect
+      .element(row.getByRole("button", { name: "Now, from Onshape. Incomplete" }))
+      .toBeVisible();
+    await app.panel.screenshot({ path: "__screenshots__/cad-panel/partial-downloading.png" });
+    expect(app.model()).toBe("synced");
+  } finally {
+    download.resolve();
+  }
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await expect.element(refused).toBeVisible();
+  await expect.element(app.panel.getByText("2 features not shown")).toBeVisible();
+  await expect.element(button("Undo")).toBeVisible();
+  await expect.element(branch).not.toBeInTheDocument();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/partial-preview.png" });
+  const missing = { ...partial, batchId: CadBatchId.make("missing"), modelId: "missing" };
+  app.replaced.add(missing.batchId);
+  await act(() =>
+    app.cad.set({ rebuild: { ...build, preview: { ...failure, partial: missing } } }),
+  );
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(refused).toBeVisible();
+});
 
 it("shows the feature refusal and the connection fallback in the same place", async () => {
   const build = { rebuilding: null, result: withoutPreview(3) };
@@ -3499,6 +3551,8 @@ it("keeps a selected exact preview through checking and a slower Main download",
     draft,
     rebuild: { result, rebuilding: null, preview },
   });
+  // A cached picture can have the right color before the viewer is live.
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
   await expect.poll(app.model, SLOW).toBe("batch");
   await row.getByRole("button", { name: "Now, from Onshape" }).click();
   await act(() =>
@@ -3535,10 +3589,12 @@ it.each([false, true])(
         { elementId: OnshapeElementId.make("8".repeat(24)), name: "width", expression },
       ],
     });
+    // Dismissing a receipt persists across visits to this thread.
+    const batchId = CadBatchId.make(`reopened-preview-${partial}`);
     const preview = {
       _tag: "ready",
       draftRevision: 3,
-      batchId: ready.batchId,
+      batchId,
       modelId: "batch",
       featureIds: {},
     } as const;
@@ -3569,14 +3625,14 @@ it.each([false, true])(
     };
     await act(() =>
       app.cad.set({
-        batch: batchOf({ _tag: "checking" }, { plan, agreed: {}, checkedBranch: null }),
+        batch: batchOf({ _tag: "checking" }, { batchId, plan, agreed: {}, checkedBranch: null }),
       }),
     );
     if (partial) {
       await act(() => app.cad.set(rebuilt(rebuiltHere(5, "bolts"))));
       expect(app.model()).toBe("batch");
     }
-    const checked = { plan, agreed: {}, checkedModelId: "batch" };
+    const checked = { batchId, plan, agreed: {}, checkedModelId: "batch" };
     await act(() => app.cad.set({ batch: batchOf({ _tag: "merging" }, checked) }));
     expect(app.model()).toBe("batch");
     const merged = batchOf(

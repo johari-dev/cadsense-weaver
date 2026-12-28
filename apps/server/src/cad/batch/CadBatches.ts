@@ -3270,6 +3270,7 @@ const make = Effect.gen(function* () {
     const sent = yield* SubscriptionRef.get(job.ref);
     if (
       sent?.batch.batchId !== batchId ||
+      sent.notApplied?.length ||
       sent.versionAfter !== microversionId ||
       !isAllProven(sent) ||
       sent.batch.checkedAgainst !== plan.source.microversionId ||
@@ -3315,9 +3316,12 @@ const make = Effect.gen(function* () {
     joined?: Pick<Drawing, "reads" | "verified" | "pending">,
   ) {
     yield* job.setState({ _tag: "checking" });
+    // A refused write stops the check before names or colors can be applied.
+    // The same geometry read can still show the earlier edits in that case.
     const drawing =
       job.saved.previewThread !== undefined &&
-      !job.saved.batch.plan.partLooks?.length &&
+      (!job.saved.batch.plan.partLooks?.length ||
+        (!!job.saved.notApplied?.length && !job.saved.siblings?.length)) &&
       !job.saved.siblings?.some((tab) => tab.plan.partLooks?.length);
     const microversionId =
       alreadyRead?.microversionId ??
@@ -3449,6 +3453,18 @@ const make = Effect.gen(function* () {
 
     const { problems } = verified ?? (yield* findProblems(job, branchId, now, stillLost));
     if (problems.some(blocks)) {
+      // Only the omitted steps failed. The branch and every earlier edit have been
+      // checked above. Keep the mesh separate from the evidence Send can adopt.
+      const omitted = saved.notApplied;
+      if (
+        faces &&
+        active?.job === job &&
+        !saved.siblings?.length &&
+        omitted?.[0] &&
+        omitted[0].index > 0 &&
+        problems.filter(blocks).length === omitted.length
+      )
+        active.partial = { faces, omitted: omitted.length };
       return yield* new BatchStopped({
         failure: { _tag: "rebuild-failed", problems: problemsIn(job, problems) },
       });
@@ -5448,6 +5464,7 @@ const make = Effect.gen(function* () {
       readonly problems: ReadonlyArray<CadFeatureProblem>;
     };
     pending?: PendingDrawing;
+    partial?: { readonly faces: PendingDrawing["faces"]; readonly omitted: number };
     readonly finished: Deferred.Deferred<boolean>;
     release?: Deferred.Deferred<boolean>;
   }
@@ -5865,6 +5882,29 @@ const make = Effect.gen(function* () {
       const start = yield* Clock.currentTimeMillis;
       if (!job.obsolete || !(yield* Deferred.isDone(job.obsolete)))
         yield* settle(job, applyBatch(job, 0));
+      let result = previewResult(job.saved);
+      if (result._tag === "failed" && drawing.partial && !drawing.release) {
+        // The refusal is final even while the picture downloads. A click or a new
+        // revision can leave the download behind without waiting for it.
+        yield* remember(threadId, result);
+        for (const panel of panels.get(threadId) ?? []) yield* SubscriptionRef.set(panel, result);
+        const read = yield* Effect.race(
+          Fiber.await(drawing.partial.faces),
+          Deferred.await(drawing.joining).pipe(Effect.as(null)),
+        );
+        if (read?._tag === "Success" && read.value)
+          result = {
+            ...result,
+            partial: {
+              _tag: "partial",
+              draftRevision: result.draftRevision,
+              batchId: job.saved.batch.batchId,
+              modelId: read.value.modelId,
+              omitted: drawing.partial.omitted,
+              featureIds: job.saved.batch.featureIds,
+            },
+          };
+      }
       const end = yield* Clock.currentTimeMillis;
       drawingNow.delete(documentId);
       // A superseded preview was never claimed by Send. Retire it under the
@@ -5875,19 +5915,21 @@ const make = Effect.gen(function* () {
         return null;
       }
       lastUse.set(documentId, end);
-      const result = previewResult(job.saved);
       if (result._tag === "ready")
         previewSeconds.set(
           partKey(part.batch.plan.source),
           Math.max(1, Math.round((end - start) / 1000)),
         );
       yield* Deferred.succeed(drawing.finished, true);
-      if (drawing.release && !(yield* Deferred.await(drawing.release)))
+      if (drawing.release && !(yield* Deferred.await(drawing.release))) {
+        // Send retired the file, but the verified refusal still belongs to this edit.
+        if (drawing.partial && result._tag === "failed") return Struct.omit(result, ["partial"]);
         return {
           _tag: "unavailable",
           reason: "unknown",
           draftRevision: current.revision,
         } satisfies CadDraftPreview;
+      }
       if (drawing.pending) {
         const { batch } = job.saved;
         const read = yield* Fiber.await(drawing.pending.faces);
@@ -6270,8 +6312,14 @@ const make = Effect.gen(function* () {
               }),
             };
             const revision = rebuilding ?? result?.draftRevision;
-            if (refused && refused.draftRevision === revision)
-              return { ...local, preview: refused };
+            if (refused && refused.draftRevision === revision) {
+              // Back to draft can report the same failure as the drawing still on screen.
+              const matches =
+                preview?._tag === "failed" &&
+                preview.partial &&
+                sameJson(Struct.omit(preview, ["partial"]), refused);
+              return { ...local, preview: matches ? preview : refused };
+            }
             const shown =
               sent && sent.draftRevision === revision && (!preview || preview._tag === "building")
                 ? sent

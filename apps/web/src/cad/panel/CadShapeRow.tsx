@@ -183,9 +183,10 @@ export function CadShapeRow(props: {
   });
 
   const now = shapes.find((shape) => shape._tag === "local");
-  const isExact = !!now?.preview;
-  const waitingForExact =
-    isExact &&
+  const fromOnshape = !!now?.preview;
+  const partialPreview = now?.preview?._tag === "partial";
+  const waitingForPreview =
+    fromOnshape &&
     shown === "local" &&
     (props.seen?.source._tag !== "local" ||
       props.seen.source.preview?.batchId !== now.preview?.batchId);
@@ -214,7 +215,7 @@ export function CadShapeRow(props: {
         shape={shape}
         icon={
           shape === "local"
-            ? isExact
+            ? fromOnshape
               ? CloudIcon
               : LaptopIcon
             : shape === "synced"
@@ -222,7 +223,7 @@ export function CadShapeRow(props: {
               : GitBranchIcon
         }
         aria-label={retry ? gt`Try again` : label}
-        aria-pressed={!retry && shape === shown && !(shape === "local" && waitingForExact)}
+        aria-pressed={!retry && shape === shown && !(shape === "local" && waitingForPreview)}
         // One stop for the Tab key, because there can be a hundred milestones. Arrows do the rest.
         tabIndex={shape === tabStop ? 0 : -1}
         disabled={!retry && source === undefined}
@@ -250,11 +251,12 @@ export function CadShapeRow(props: {
     partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts;
   const isWithoutPreview = rebuild.result?.originalStop !== undefined && partly === undefined;
   const isIncomplete =
-    !rebuild.preview &&
-    rebuild.result !== null &&
-    rebuild.result.stop !== null &&
-    !isWithoutPreview &&
-    !isAllShown;
+    partialPreview ||
+    (!rebuild.preview &&
+      rebuild.result !== null &&
+      rebuild.result.stop !== null &&
+      !isWithoutPreview &&
+      !isAllShown);
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   // Send owns progress, but a partial picture still needs its warning until Main arrives.
@@ -273,7 +275,8 @@ export function CadShapeRow(props: {
     (isOpen && !folded) ||
     (warningKey && warningKey === props.closedWarning)
       ? null
-      : waitingForExact &&
+      : waitingForPreview &&
+          !partialPreview &&
           !props.seen?.isCurrent &&
           !props.pickedVersion &&
           !showsLocalDraft(props.seen, copy)
@@ -358,18 +361,14 @@ export function CadShapeRow(props: {
               {version(
                 "local",
                 gt`Now`,
-                isExact
-                  ? isBehind
-                    ? [gt`Now, from Onshape`, gt`Without your latest changes`].join(". ")
-                    : gt`Now, from Onshape`
-                  : [
-                      gt`Now, from this computer`,
-                      isBehind ? gt`Without your latest changes` : null,
-                      isIncomplete ? gt`Incomplete` : null,
-                      gt`Not checked by Onshape`,
-                    ]
-                      .filter((each) => each !== null)
-                      .join(". "),
+                [
+                  fromOnshape ? gt`Now, from Onshape` : gt`Now, from this computer`,
+                  isBehind ? gt`Without your latest changes` : null,
+                  isIncomplete ? gt`Incomplete` : null,
+                  fromOnshape ? null : gt`Not checked by Onshape`,
+                ]
+                  .filter((each) => each !== null)
+                  .join(". "),
                 isIncomplete ? (
                   <TileMark icon={TriangleAlertIcon} className="bg-warning text-black" />
                 ) : null,
@@ -827,8 +826,8 @@ export function CadShapeLabel(props: {
   const milestoneName = useMilestoneName();
   const gt = useGT();
   const isDraft = shown._tag === "local";
-  const isExact = isDraft && !!shown.preview;
-  const isLocal = (isDraft && !isExact) || shown._tag === "milestone";
+  const isPreview = isDraft && !!shown.preview;
+  const isLocal = (isDraft && !isPreview) || shown._tag === "milestone";
   const Icon =
     milestone !== null
       ? FlagIcon
@@ -839,7 +838,11 @@ export function CadShapeLabel(props: {
           : CloudIcon;
   const doubtful = isLocal ? (result?.partly?.doubtful.length ?? 0) : 0;
   const count =
-    isLocal && result !== null ? (result.partly?.leftOut ?? missingFeatures(result)).length : 0;
+    isDraft && shown.preview?._tag === "partial"
+      ? shown.preview.omitted
+      : isLocal && result !== null
+        ? (result.partly?.leftOut ?? missingFeatures(result)).length
+        : 0;
   const isOlder = props.isBehind || (isDraft && shown.draftRevision !== copy.draftRevision);
   const leavesOut =
     props.isPreviewing && !milestone && !isOlder
@@ -872,7 +875,7 @@ export function CadShapeLabel(props: {
       ? isOld
         ? milestoneName(milestone)
         : gt`${{ name: milestoneName(milestone) }} · Local only`
-      : isExact
+      : isPreview
         ? gt`Onshape preview`
         : isLocal
           ? gt`Local only`
