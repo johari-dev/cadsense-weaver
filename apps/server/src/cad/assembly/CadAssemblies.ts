@@ -890,7 +890,7 @@ const make = Effect.gen(function* () {
           : draft.drawing.partModelId !== localModelId && draft !== held?.draft)
       )
         return;
-      if (draft !== opened.draft && !(yield* held!.restore)) return;
+      if (draft !== opened.draft && (!held || !(yield* held.restore))) return;
       // Only the displayed file changes. Neither the studio shapes nor the positions
       // are evidence of Main until the normal assembly read has finished.
       const robot = {
@@ -905,13 +905,12 @@ const make = Effect.gen(function* () {
     // A sync can have the first placement redraw queued behind it. Never
     // delay a receipt for either. Recheck under the lock when it is free.
     if (Option.isNone(yield* threadLock.tryWithLock(threadId, keep))) {
-      yield* threadLock
-        .withLock(threadId, keep)
-        .pipe(
-          Effect.ignore({ log: true }),
-          Effect.interruptible,
-          Effect.forkIn(scope, { startImmediately: true }),
-        );
+      yield* threadLock.withLock(threadId, keep).pipe(
+        Effect.ignore({ log: true }),
+        Effect.onInterrupt(() => Effect.sync(() => held?.release())),
+        Effect.interruptible,
+        Effect.forkIn(scope, { startImmediately: true }),
+      );
     }
   });
 

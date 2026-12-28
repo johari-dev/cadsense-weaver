@@ -1751,7 +1751,17 @@ const make = Effect.gen(function* () {
     ) {
       const { input, advanced } = yield* drawingAt(threadId, plan);
       if (isTakenBack(saved)) return;
-      const held = advanced && saved.agreed && takeDrawing(saved.agreed.yesId);
+      // A busy assembly may save after publication. Transfer the pin to that
+      // save, unless the rebuild of the same edit withdrew its approval.
+      const clicked = saved.agreed && takeDrawing(saved.agreed.yesId);
+      const held =
+        clicked &&
+        (advanced ||
+          clicked.draft.drawing.exact ||
+          clicked.draft.drawing.partModelId === input.localModelId)
+          ? clicked
+          : undefined;
+      if (!held) clicked?.release();
       yield* placedSends.keepSentDrawing({
         ...input,
         ...(held && { held }),
@@ -4835,6 +4845,7 @@ const make = Effect.gen(function* () {
           const during = merging() ? "merging" : "applying";
           const now = yield* Clock.currentTimeMillis;
           const isMergedAlready = job.saved.batch.state._tag === "merged-unverified";
+          if (job.saved.agreed) takeDrawing(job.saved.agreed.yesId)?.release();
           yield* SubscriptionRef.set(
             job.ref,
             isMergedAlready ? job.saved : cutOff(asAgreed(job.saved), during, now),
@@ -4857,8 +4868,13 @@ const make = Effect.gen(function* () {
 
   /** Saves `next` and starts the work on it, or does neither. */
   const startWork = (job: Job, next: SavedBatch, work: Effect.Effect<void>) =>
-    job.set(next).pipe(
-      Effect.tap(() => holdDrawing(job.threadId, next)),
+    holdDrawing(job.threadId, next).pipe(
+      Effect.andThen(job.set(next)),
+      Effect.onError(() =>
+        Effect.sync(() => {
+          if (next.agreed) takeDrawing(next.agreed.yesId)?.release();
+        }),
+      ),
       Effect.tap(() => inBackground(work)),
       Effect.map(published),
       Effect.uninterruptible,
