@@ -223,7 +223,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
   ) => {
     const file = await input.readModel(thread, source, signal);
     const version = versionOf(source, revision);
-    if (file === null || !isAheadOf({ source, revision }, file))
+    if (!signal?.aborted && (file === null || !isAheadOf({ source, revision }, file)))
       known.set(stillKey(thread, source), { version, modelId: file?.modelId ?? null });
     return file;
   };
@@ -285,6 +285,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
     panels.at(-1)?.pause();
     let attempt = new AbortController();
     let asked: CadModelRequest | null = null;
+    /** Once sent to the viewer, a swap cannot be cancelled. */
+    let swapping: CadModelRequest | null = null;
     let lostDownloads = 0;
     let still: CadStill | null = null;
     /** What the canvas shows, while it is visible. */
@@ -431,7 +433,12 @@ export function createCadModelStore(input: CadModelStoreInput) {
         lookedFrom !== null &&
         looksSame(lookedFrom, last.camera);
       const keepSelection = source._tag === "assembly" && live?.request.source._tag === "assembly";
-      await viewer.show(file.modelId, from, wasInView, keepSelection);
+      swapping = request;
+      try {
+        await viewer.show(file.modelId, from, wasInView, keepSelection);
+      } finally {
+        if (swapping === request) swapping = null;
+      }
       if (signal.aborted) {
         // Another one was asked for meanwhile, but this one is on the canvas by now.
         if (live?.viewer !== viewer) return;
@@ -469,7 +476,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
         stopCapturing: viewer.onCameraSettled(() => void capture()),
       };
       followSize();
-      onState({ phase: "live", viewer, modelId: file.modelId });
+      if (asked === request) onState({ phase: "live", viewer, modelId: file.modelId });
+      else waitForNext();
       // The view may also have come from the thread's other model, and the still can be from before the
       // clay view was turned on or off. It was shown even so, because an empty panel would be worse, but
       // only this once.
@@ -597,15 +605,41 @@ export function createCadModelStore(input: CadModelStoreInput) {
           onState({ phase: "live", viewer: live.viewer, modelId: live.modelId });
           return;
         }
+        // Undo can return to a local file the server already retired while
+        // its replacement is downloading. The visible copy is still usable.
+        const returning =
+          live &&
+          live.request !== asked &&
+          live.request.source._tag === "local" &&
+          !live.request.source.preview &&
+          request.source._tag === "local" &&
+          !request.source.preview &&
+          live.request.source.draftRevision === request.source.draftRevision &&
+          live.request.source.modelId === request.source.modelId;
+        // A receipt can ask to keep the visible size after the next one has
+        // already reached the viewer. Report that frame under its own request
+        // when painted, so the panel can retain it without rereading either file.
+        if (
+          returning &&
+          swapping &&
+          swapping === asked &&
+          swapping.source._tag === "local" &&
+          !swapping.source.preview &&
+          isCurrent()
+        ) {
+          asked = request;
+          return waitForNext();
+        }
         // A preview can become the checked shape, then Main, without changing a byte.
         // Only hand over a settled live file. An in-flight viewer.show can still replace it.
         if (
           live &&
           drawn &&
-          live.request === asked &&
-          live.modelId === request.modelId &&
+          ((returning && live.resident) ||
+            (live.request === asked && live.modelId === request.modelId)) &&
           isCurrent()
         ) {
+          if (returning) attempt.abort();
           asked = request;
           live = { ...live, request };
           const key = stillKey(thread, request.source);

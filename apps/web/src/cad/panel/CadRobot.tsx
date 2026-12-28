@@ -71,6 +71,8 @@ import {
   isOfOtherPart,
   isSamePart,
   mayHaveLanded,
+  showsRebasedSizes,
+  sizesOf,
 } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { isOpenHere, linkOf, PartSizes, useLoadPicked } from "./CadPartInRobot";
@@ -124,16 +126,6 @@ type RobotPicture = {
   batchId: CadBatch["batchId"] | null;
   drawing: NonNullable<CadLocalRebuild["drawing"]> | null;
 };
-
-function sizesOf(draft: CadDraft | null) {
-  return draft?.variableChanges.length &&
-    !draft.operations.length &&
-    !draft.partLooks?.length &&
-    !draft.otherParts?.length &&
-    !draft.workingFilesProblem
-    ? draft.variableChanges
-    : undefined;
-}
 
 /** Keep only the frame already on screen. The sent file remains the fallback
  * if this viewer closes or the next draft no longer describes these sizes. */
@@ -189,28 +181,7 @@ function stillShowsSizes(
   if (part.microversionId === last.part.microversionId)
     return copy.draftRevision === last.draftRevision;
   if (part.microversionId !== merged || copy.draftRevision <= last.draftRevision) return false;
-  // The copy status triggers the read of the rebased draft. Leave its
-  // existing frame alone during that read, then check every changed row.
-  if (draft.revision === last.draftRevision) return true;
-  // A row the user reverted before Send landed can disappear from the old
-  // list. Matching the remaining rows alone would then miss its new base.
-  if (
-    !plan.variableChanges.every((row) =>
-      before.some((size) => size.elementId === row.elementId && size.name === row.name),
-    )
-  )
-    return false;
-  const sizes = sizesOf(draft);
-  return (
-    draft.revision === copy.draftRevision &&
-    draft.manifest?.source.microversionId === merged &&
-    isSamePart(draft.manifest.source, part) &&
-    sizes?.length === before.length &&
-    sizes.every(({ elementId, name, expression }, i) => {
-      const row = before[i]!;
-      return row.elementId === elementId && row.name === name && row.expression === expression;
-    })
-  );
+  return showsRebasedSizes(before, last.draftRevision, plan, copy, draft);
 }
 
 /** The assembly can report loading before the batch reports the merge. A

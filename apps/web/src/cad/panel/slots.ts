@@ -11,6 +11,7 @@ import type {
   CadMilestone,
   CadMilestoneId,
   CadModelSource,
+  CadPartStudioRef,
   CadUpdateDraftInput,
   CadUpdateDraftResult,
   ScopedThreadRef,
@@ -40,6 +41,11 @@ export interface CadModelFailure {
 /** A shape, and what the panel says about it. */
 export interface CadShapeFacts {
   readonly source: CadModelSource;
+  /** The copy that requested this picture can change before the viewer finishes drawing it. */
+  readonly base: string;
+  readonly part: CadPartStudioRef | undefined;
+  readonly sizes: CadDraft["variableChanges"] | undefined;
+  readonly studioPicture: boolean;
   /** A batch can be checked again while its previous file is still on screen. */
   readonly checkedBranch?: CadBatch["checkedBranch"];
   /** The rebuild that made this computer's shape. */

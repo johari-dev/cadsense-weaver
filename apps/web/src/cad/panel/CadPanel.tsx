@@ -74,6 +74,9 @@ import {
   openingSource,
   shapesOf,
   shownBatch,
+  sizesOf,
+  studioDrawing,
+  showsRebasedSizes,
   type CadShape,
 } from "./cadStage";
 import { CadFirstSend } from "./CadFirstSend";
@@ -172,6 +175,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly branch: string | null;
     readonly source: CadModelSource;
     readonly result: CadLocalResult | null;
+    readonly provisional: boolean;
   } | null>(null);
   /** The user wants to say where the part goes, as soon as the batch in the old place is discarded. */
   const [asking, setAsking] = useState<{
@@ -282,9 +286,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   );
   /** What can be seen, as the model says. While a shape loads, that is still the one before it. */
   const base = JSON.stringify([partNow?.onshape?.source, historySince]);
-  const [seen, setSeen] = useState<
-    (SeenShape & { readonly threadKey: string; readonly base: string }) | null
-  >(null);
+  const [seen, setSeen] = useState<(SeenShape & { readonly threadKey: string }) | null>(null);
   const onScreen = seen?.threadKey === threadKey ? seen : null;
   const shownId = (visible && onScreen?.facts.milestone?.milestoneId) || null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat says beside the message which one is on screen
@@ -360,10 +362,27 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     if (copy === null) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
     }
-    /** Not of changes that a sync has discarded, whose result can stay until the next one is done. */
+    // The copy can move before the draft history and rebuild subscriptions.
+    // A result from before this receipt still belongs to the previous Main.
+    const landed =
+      batch &&
+      partSource &&
+      onScreen?.facts.part &&
+      !copy.workingFilesProblem &&
+      isFromSameBase(batch, onScreen.facts.part) &&
+      isSamePart(partSource, onScreen.facts.part) &&
+      exactMerge(batch) === partSource.microversionId &&
+      copy.draftRevision > batch.plan.draftRevision;
+    // As soon as the rebased history arrives it identifies every valid
+    // revision, including the previous edit while a new one is building.
+    const firstRevision =
+      landed && draft?.manifest?.source.microversionId !== partSource.microversionId
+        ? copy.draftRevision
+        : historySince;
     const isOfDraft = (made: Pick<CadLocalResult, "draftRevision"> | null | undefined) =>
-      made != null && (historySince === null || made.draftRevision >= historySince);
+      made != null && (firstRevision === null || made.draftRevision >= firstRevision);
     const answer = rebuildQuery.data;
+    const drawing = studioDrawing(copy, answer?.partPicture);
     const expired =
       answer?.preview?._tag === "ready" && answer.preview.batchId === missingPreview?.id;
     const rebuild: CadLocalRebuild | null = answer && {
@@ -375,14 +394,14 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           draftRevision: answer.result?.draftRevision ?? copy.draftRevision,
         },
       }),
-      result: isOfDraft(answer.result) ? answer.result : null,
+      result: drawing ?? (isOfDraft(answer.result) ? answer.result : null),
     };
     const hasChanges = copy.operationCount > 0;
     // Null also means no batch, so only a first answer says which model to open on.
     const isBatchKnown = batchQuery.isSuccess || batchQuery.error !== null;
     const isRebuildKnown = !hasChanges || rebuild !== null || rebuildQuery.error !== null;
     if (!isBatchKnown || !isRebuildKnown) return <Centered title={gt`Loading`} />;
-    const before = onScreen?.base === base ? onScreen.facts.source : undefined;
+    const before = onScreen?.facts.base === base ? onScreen.facts.source : undefined;
     const shapes = shapesOf(
       copy,
       batch,
@@ -410,7 +429,59 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         (batch.state._tag === "ready-to-merge" && batch.agreed) ||
         batch.state._tag === "merging" ||
         (batch.state._tag === "merged-unverified" && !batch.state.unchecked));
-    const visibleSend = sending && onScreen?.isCurrent ? before : null;
+    // A receipt changes the copy before the exact file can be read. Follow
+    // only the picture of this click, or a size edit that survived its rebase.
+    const liveSource = onScreen?.facts.source;
+    const missingMain = !copy.shapeModelId && copy.shapeStoredAt === null;
+    const failed =
+      rebuild?.preview?._tag === "failed" && rebuild.preview.draftRevision === copy.draftRevision;
+    const withdrawn =
+      rebuild?.result?.draftRevision === copy.draftRevision &&
+      rebuild.result.stop &&
+      !rebuild.result.partly?.level &&
+      !rebuild.result.referencePending;
+    const newest = find("local");
+    const pendingEdit =
+      hasChanges && !newest && !failed && rebuild?.result?.draftRevision !== copy.draftRevision;
+    const carrying =
+      landed &&
+      liveSource?._tag === "local" &&
+      onScreen.facts.sizes &&
+      liveSource.draftRevision > batch.plan.draftRevision &&
+      copy.draftRevision > liveSource.draftRevision &&
+      batch.plan.variableChanges?.length &&
+      !batch.plan.operations.length &&
+      !batch.plan.partLooks?.length &&
+      (missingMain ||
+        (!failed &&
+          !withdrawn &&
+          draft &&
+          (showsRebasedSizes(
+            onScreen.facts.sizes,
+            liveSource.draftRevision,
+            batch.plan,
+            copy,
+            draft,
+          ) ||
+            (pendingEdit && !!sizesOf(draft)))));
+    const waitingForFile = landed && missingMain;
+    // Between consecutive size edits the worker has no result. Keep only
+    // this viewer's previous file, never a withdrawn result for the same edit.
+    const older =
+      onScreen?.facts.base === base &&
+      onScreen.facts.studioPicture &&
+      before?._tag === "local" &&
+      before.draftRevision < copy.draftRevision &&
+      !copy.workingFilesProblem &&
+      !newest &&
+      (missingMain || pendingEdit);
+    const visibleSend = older
+      ? before
+      : waitingForFile || carrying
+        ? liveSource
+        : sending && onScreen?.isCurrent
+          ? before
+          : null;
     // Undo can restore a shared size at a later revision. Send only adopts the
     // preview's batch after matching the edits, including every shared value.
     const samePreview =
@@ -419,12 +490,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       visibleSend.draftRevision <= batch.plan.draftRevision &&
       visibleSend.preview?.batchId === batch.batchId &&
       (!batch.checkedModelId || visibleSend.modelId === batch.checkedModelId);
-    const newest = find("local");
     const newer =
       newest?._tag === "local" && batch && newest.draftRevision > batch.plan.draftRevision;
     const retained =
       !newer &&
-      ((visibleSend?._tag === "batch" && visibleSend.batchId === batch?.batchId) ||
+      (older ||
+        carrying ||
+        (visibleSend?._tag === "batch" && visibleSend.batchId === batch?.batchId) ||
         samePreview ||
         (visibleSend?._tag === "local" &&
           !visibleSend.preview &&
@@ -500,6 +572,21 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         : source === retained && onScreen
           ? onScreen.facts.localResult
           : (rebuild?.result ?? null);
+    const studioPicture =
+      source._tag === "local" &&
+      !source.preview &&
+      ((drawing?.draftRevision === source.draftRevision &&
+        drawing.partly?.modelId === source.modelId) ||
+        (source === retained && !!older));
+    const provisional =
+      studioPicture ||
+      (isHeld && held.provisional) ||
+      (source._tag === "local" &&
+        !source.preview &&
+        !!landed &&
+        liveSource?._tag === "local" &&
+        source.modelId === liveSource.modelId &&
+        source.draftRevision === liveSource.draftRevision);
     const lookAt = (next: CadMilestoneId | null) => {
       if (next === null) return setLookingAt(null);
       const isSame = choice?.milestoneId === next;
@@ -631,12 +718,23 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               ? batch?.checkedModelId
               : source.modelId
         }
-        facts={{
-          source,
-          ...(source._tag === "batch" && batch && { checkedBranch: batch.checkedBranch }),
-          localResult: result,
-          milestone: isMilestoneShown ? milestone : null,
-        }}
+        facts={
+          source === retained && onScreen
+            ? onScreen.facts
+            : {
+                source,
+                base,
+                part: partSource,
+                sizes:
+                  source._tag === "local" && source.draftRevision === draft?.revision
+                    ? sizesOf(draft)
+                    : undefined,
+                studioPicture,
+                ...(source._tag === "batch" && batch && { checkedBranch: batch.checkedBranch }),
+                localResult: result,
+                milestone: isMilestoneShown ? milestone : null,
+              }
+        }
         isHeld={isFlipped}
       >
         {(phase, viewer, visibleShape, failure) => (
@@ -664,7 +762,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               rebuild?.preview?._tag === "building" &&
               rebuild.preview.draftRevision === copy.draftRevision
             }
-            lastRebuild={rebuild?.result ?? null}
+            lastRebuild={isOfDraft(answer?.result) ? (answer?.result ?? null) : null}
             canBuild={rebuild !== null}
             onShowNow={
               source._tag === "synced" && find("local") !== undefined
@@ -673,7 +771,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             }
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
-            onSee={(next) => setSeen(next && { ...next, threadKey, base })}
+            provisional={provisional}
+            onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? showShape : null}
             newOnRobot={
               assembly !== null && newOnRobot > 0 && canSendWith(copy, assembly) ? placing : null
@@ -695,7 +794,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               const again = { ...choice, id: Symbol(), isRepeat: true };
               setLookingAt((now) => now && { ...now, choice: again });
             }}
-            onHoldModel={(isOn) => setHeld(isOn ? { threadKey, branch, source, result } : null)}
+            onHoldModel={(isOn) =>
+              setHeld(isOn ? { threadKey, branch, source, result, provisional } : null)
+            }
             openEdits={openEdits}
           />
         )}
@@ -1025,6 +1126,7 @@ function OpenedPartStudio(props: {
   readonly nowPreviewId: CadBatchId | undefined;
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
+  readonly provisional: boolean;
   readonly previewing: boolean;
   /** The draft’s last one, whatever is on screen. */
   readonly lastRebuild: CadLocalResult | null;
@@ -1112,7 +1214,14 @@ function OpenedPartStudio(props: {
   const forget = useEffectEvent(() => props.onSee(null));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- nothing of it is on screen when the thread opens again
   useLayoutEffect(() => () => forget(), []);
-  const [measuring, setMeasuring] = useState(false);
+  // Temporary whole bodies have synthetic face ids. Keep the view controls,
+  // but give the editing layer no surface to pick until a real model arrives.
+  const partial =
+    source._tag === "local" && !source.preview ? props.localResult?.partly : undefined;
+  const bodyPreview = partial?.bodyPreview === true;
+  const provisional = props.provisional || bodyPreview;
+  const [wantsToMeasure, setMeasuring] = useState(false);
+  const measuring = wantsToMeasure && !provisional;
   /** The part that is cut open, so that another one opens whole. */
   const [cutPart, setCutPart] = useState<string | null>(null);
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
@@ -1157,7 +1266,7 @@ function OpenedPartStudio(props: {
       : null;
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
-  const cutting = cutPart === openPart;
+  const cutting = cutPart === openPart && !provisional;
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
   // A milestone is not the draft, so there is nothing on it to edit. What is only there while a button is
   // held is not for editing either.
@@ -1281,6 +1390,7 @@ function OpenedPartStudio(props: {
     <CadViewTools
       viewer={viewer}
       measuring={measuring}
+      isConfirmed={!provisional}
       onMeasure={setMeasuring}
       cutting={cutting}
       onCut={(isOn) => setCutPart(isOn ? openPart : null)}
@@ -1404,7 +1514,7 @@ function OpenedPartStudio(props: {
       {draft === null || shows === null ? null : (
         <EditLayer
           threadRef={threadRef}
-          viewer={viewer}
+          viewer={bodyPreview ? null : viewer}
           writer={writer ?? undefined}
           draft={draft}
           batch={isOther ? null : latest}
