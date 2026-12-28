@@ -780,18 +780,18 @@ describe("the finished part of a cut", () => {
       written("booleanScope", bodyOf(target)),
     ]),
   ];
-  const run = (depth: string, ...later: FeatureJson[]) => {
-    const features = [
-      size("depth", depth),
-      sketch("Base", circle("round", [0, 0], 5)),
-      extrude("Plate", "Base", "10 mm"),
-      ...scoped("Drill", "REMOVE", "Plate", 0),
-      ...later,
-    ];
+  const plate = (depth: string) => [
+    size("depth", depth),
+    sketch("Base", circle("round", [0, 0], 5)),
+    extrude("Plate", "Base", "10 mm"),
+  ];
+  const build = (features: FeatureJson[]) => {
     const rebuild = runtime.partStudio().rebuild({ features }, { leaveOut: true });
     expect(rebuild.leftOut).toEqual([]);
     return { list: { features }, rebuild };
   };
+  const run = (depth: string, ...later: FeatureJson[]) =>
+    build([...plate(depth), ...scoped("Drill", "REMOVE", "Plate", 0), ...later]);
   const targets = (before: ReturnType<typeof run>, after: ReturnType<typeof run>) => {
     const changes = changesBetween(before, after);
     expect(changesSince(structuredClone(prepareComparison(before)), after)).toEqual(changes);
@@ -814,13 +814,25 @@ describe("the finished part of a cut", () => {
     expect(targets(before, run("3 mm", ...additions("Other")))).toBeUndefined();
   });
 
+  const split = feature("Split", "splitPart", [
+    choice("splitType", "SplitType", "PART"),
+    written("targets", bodyOf("Plate")),
+    written("tool", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+    flag("useTrimmed", false),
+  ]);
+
+  // If the plate was already split at the cut, both halves are explicit
+  // targets in their own right, even though one kept the plate's id.
+  it("checks both halves of a plate split before drilling", () => {
+    const drilled = (depth: string) =>
+      build([...plate(depth), split, ...scoped("Drill", "REMOVE", "Plate", 0)]);
+    const before = drilled("2 mm");
+    const halves = before.rebuild.find(4, bodyOf("Plate"));
+    expect(halves).toHaveLength(2);
+    expect(targets(before, drilled("3 mm"))).toEqual(new Set(halves));
+  });
+
   it("requires one surviving solid on both sides, even when a split keeps the old id", () => {
-    const split = feature("Split", "splitPart", [
-      choice("splitType", "SplitType", "PART"),
-      written("targets", bodyOf("Plate")),
-      written("tool", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
-      flag("useTrimmed", false),
-    ]);
     const drop = feature("Drop", "deleteBodies", [written("entities", bodyOf("Plate"))]);
     for (const end of [split, drop]) {
       expect(targets(run("2 mm", end), run("3 mm", end))).toBeUndefined();
