@@ -7091,3 +7091,35 @@ it.each(["stop", "fail", "discard"])(
     expect(app.asked.models.slice(since)).not.toContain(assembly.status.robot!.modelId);
   },
 );
+
+it("never shows the older Main when typing through the receipt", async () => {
+  const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+  const size = (expression: string) => [{ elementId: OnshapeElementId.make(id("8")), name: "height", expression }];
+  const sent = { ...batch, plan: { ...batch.plan, operations: [], variableChanges: size("36 in") } };
+  const picture = (revision: number, size: number) => ({
+    rebuilding: null,
+    result: rebuiltHere(revision),
+    drawing: { ...rebuild.drawing, draftRevision: revision, exact: false, modelId: "local " + size, partModelId: "part " + size },
+  });
+  const start = { ...draft, operations: [], variableChanges: size("36 in") };
+  await using app = await openRobot({ assembly, draft: start, rebuild: picture(302, 36) });
+  await expect.poll(() => app.asked.models.at(-1)).toBe("local 36");
+  await act(() => app.cad.set({ batch: { ...sent, state: { _tag: "merging" } } }));
+  const next = { ...start, revision: 303, variableChanges: size("48 in") };
+  await act(() => app.cad.set({ draft: next, rebuild: picture(303, 48) }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe("local 48");
+  const since = app.asked.models.length;
+  await act(() => app.cad.set({ batch: sent }));
+  const source = { ...draft.manifest.source, microversionId: sent.state.microversionId };
+  await act(() => app.cad.set({
+    draft: { ...next, revision: 304, manifest: { ...draft.manifest, source } },
+    rebuild: { rebuilding: 304, result: null },
+    assembly: loading,
+  }));
+  const complete = { ...assembly.status.robot!, modelId: "exact 36", revision: loading.status.revision };
+  await act(() => app.cad.set({
+    assembly: { ...loading, status: { ...loading.status, robot: complete, isLoading: false, shapes: FULL } },
+  }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe(complete.modelId);
+  expect(app.asked.models.slice(since)).not.toContain(assembly.status.robot!.modelId);
+});
