@@ -616,6 +616,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const syncedFaces = base.comparison?.result === "same" ? base.comparison.names : undefined;
     const originalStop = originalStopOf(base, built.stop);
     const partlyOf = ({
+      level,
       baseCenters,
       centers,
       features,
@@ -633,6 +634,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const isUntold = missesParts && leftOut.length === 0;
       return {
         modelId,
+        ...(level && !leftOut.length && { level }),
         ...(centers && { centers, baseCenters }),
         features,
         made,

@@ -18,6 +18,8 @@ export interface ContextState {
   readonly modifiedBy: ReadonlyMap<string, FsValue>;
   /** Operations that ran, by `keyOf` their id: which builtin and its definition. */
   readonly operations: ReadonlyMap<string, OperationRecord>;
+  /** Resolved in the live pattern instance, until the operation is recorded or rolled back. */
+  readonly booleanInputs?: OperationRecord["booleanInputs"];
   /** The feature pattern instances now running, outermost first. */
   readonly patternInstances: readonly PatternInstance[];
   /** Curves by themselves whose way isn't known, as they were made of a part's edges. */
@@ -52,6 +54,10 @@ export interface OperationRecord {
   readonly builtin: string;
   readonly definition: FsValue;
   readonly before: GeometryState;
+  readonly booleanInputs?: {
+    readonly tools: readonly string[];
+    readonly targets: readonly string[];
+  };
 }
 
 /**
@@ -566,6 +572,12 @@ export class ModelContext {
     this.transactions.clear();
   }
 
+  /** Save the actual selection. Repeating the query after a pattern has ended can find other bodies. */
+  recordBooleanInputs(tools: readonly Entity[], targets: readonly Entity[]) {
+    const ids = (bodies: readonly Entity[]) => bodies.map(({ id }) => id);
+    this.state = { ...this.state, booleanInputs: { tools: ids(tools), targets: ids(targets) } };
+  }
+
   /**
    * Records a successful operation (an `op*` builtin) with `id`, given the geometry before it:
    * it's the last operation now, and the last to modify every entity it added or whose shape it
@@ -589,9 +601,16 @@ export class ModelContext {
       builtin,
       definition,
       before,
+      ...(this.state.booleanInputs && { booleanInputs: this.state.booleanInputs }),
     });
     operationsAt.set(after, operations);
-    this.state = { ...this.state, lastOperation: operation, modifiedBy, operations };
+    this.state = {
+      ...this.state,
+      booleanInputs: undefined,
+      lastOperation: operation,
+      modifiedBy,
+      operations,
+    };
   }
   /** The last operation's id, or undefined before any has run. */
   get lastOperation(): FsValue {

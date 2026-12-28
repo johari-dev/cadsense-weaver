@@ -95,6 +95,8 @@ export const CadLocalResult = Schema.Struct({
    */
   partly: Schema.optionalKey(
     Schema.Struct({
+      /** Size preview only. A probable result still needs a check for implicit custom feature reads. */
+      level: Schema.optionalKey(Schema.Literals(["proven", "probable"])),
       /** For `readModel`. */
       modelId: TrimmedNonEmptyString,
       /** What each feature of the draft came to in it. Here one can be built after one that is not. */

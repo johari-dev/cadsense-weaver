@@ -34,6 +34,16 @@ export interface Changes {
    * left other geometry or variables, and those left out that may have.
    */
   readonly features: ReadonlySet<string>;
+  /** The same omissions in order, with unchanged direct inputs, ignoring only implicit custom reads. */
+  readonly sameOmittedInputs: boolean;
+  /** A changed variable or cutter can matter on unmatched parts even when the local result stayed the same. */
+  readonly changedInputs: ReadonlySet<string>;
+  /** A feature pattern can repeat operations whose scopes do not occur in its own picks. */
+  readonly repeats: ReadonlySet<string>;
+  /** For an explicit extrude cut, targets whose own input or tool changed, on either side. */
+  readonly cutTargets: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The same tools with the same explicitly selected targets, before and after. */
+  readonly sameCuts: ReadonlySet<string>;
   /** The solids and surfaces there were before that are no longer there as they were. */
   readonly gone: ReadonlySet<string>;
   /** Those there are now that weren't there as they are. */
@@ -196,11 +206,41 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
   ]);
   const is = read(after, ids, print, nameIn(new Map(names)));
 
+  const omitted = (one: Read) => one.isOut;
+  const left = was.features.filter(omitted);
+  const right = is.features.filter(omitted);
+  const sameOmittedInputs =
+    left.length === right.length &&
+    left.every((one, i) => {
+      const other = right[i]!;
+      return one.id === other.id && one.text === other.text && one.direct === other.direct;
+    });
+  const cutTargets = new Map<string, ReadonlySet<string>>();
+  const sameCuts = new Set<string>();
+  const changedInputs = new Set<string>();
+  const repeats = new Set<string>();
   const features = new Set<string>();
   is.features.forEach((one, index) => {
     const at = was.at.get(one.id);
     const old = at === undefined ? undefined : was.features[at]!;
     if (at === undefined || !old || one.text !== old.text) return features.add(one.id);
+    if (one.repeated?.length) {
+      repeats.add(one.id);
+      if (one.repeated.some((id) => features.has(id) || changedInputs.has(id)))
+        changedInputs.add(one.id);
+    }
+    if (one.direct === null || one.direct !== old.direct) changedInputs.add(one.id);
+    if (one.scope && old.scope) {
+      const a = old.scope.targets;
+      const b = one.scope.targets;
+      const targets = new Set([...a.keys(), ...b.keys()]);
+      if (old.scope.tool === one.scope.tool) {
+        if (targets.size === a.size && targets.size === b.size) sameCuts.add(one.id);
+        for (const id of targets) if (a.get(id) === b.get(id)) targets.delete(id);
+      }
+      cutTargets.set(one.id, targets);
+      if (targets.size) changedInputs.add(one.id);
+    }
     if (one.isOut !== old.isOut) return features.add(one.id);
     if (one.isOut) {
       // What it does isn't seen, so neither is that something is made before it now and not after.
@@ -234,6 +274,11 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
     }
   return {
     features,
+    sameOmittedInputs,
+    changedInputs,
+    repeats,
+    cutTargets,
+    sameCuts,
     gone: new Set(then.keys()),
     made: new Set(now.keys()),
     uses: new Map(all.map((one) => [one.id, one.uses])),
@@ -381,6 +426,50 @@ function unboundedPick(oc: Oc, entity: Entity, use: "axis" | "plane") {
   }
 }
 
+// Compare tools and targets where the kernel actually used them, including
+// reapplications after an intervening move or a new value for a variable.
+// A through cut or miss can hide a different tool in the final shape.
+function booleansOf(model: Model, id: string, print: Print, nameOf: (text: string) => number) {
+  return [...model.operations.values()].flatMap((op) => {
+    if (op.id[0] !== id || !op.booleanInputs) return [];
+    const groups = Map.groupBy(op.before.entities.values(), (entity) => entity.body);
+    const body = (key: string) =>
+      nameOf(JSON.stringify(groups.get(key)!.map((e) => [e.createdBy, e.alsoCreatedBy, print(e)])));
+    return [
+      {
+        id: op.id,
+        tools: op.booleanInputs.tools.map(body),
+        targets: op.booleanInputs.targets.map((key) => [key, body(key)] as const),
+      },
+    ];
+  });
+}
+
+// An explicit extrude cuts each target separately. The same tool on an
+// identical target is independent of what happens to the other targets.
+function cutInputs(
+  rebuild: Rebuild,
+  index: number,
+  operations: ReturnType<typeof booleansOf>,
+  scope: readonly (string | null)[],
+  nameOf: (text: string) => number,
+) {
+  const [op] = operations;
+  if (operations.length !== 1 || !op?.tools.length) return;
+  const targets = new Map(op.targets);
+  const selected = new Set<string>();
+  for (const pick of scope) {
+    const found = pick && rebuild.find(index, pick);
+    if (!found?.length) return;
+    for (const key of found) {
+      if (!targets.has(key)) return;
+      selected.add(key);
+    }
+  }
+  if (selected.size !== targets.size) return;
+  return { targets, tool: nameOf(JSON.stringify(op.tools)) };
+}
+
 /** What the comparison needs of a feature. */
 interface Read {
   readonly id: string;
@@ -393,6 +482,20 @@ interface Read {
   readonly on: ReadonlySet<string>;
   /** For one that was left out: what it had to work with, and what may have worked on that before it. */
   readonly found: string;
+  readonly direct: number | null;
+  readonly repeated?: readonly string[];
+  readonly scope?: ReturnType<typeof cutInputs>;
+}
+
+// A boolean step defaults to all modifiable solids unless the feature
+// explicitly selects its scope. This also applies when a pattern runs it again.
+function takesAll(parameters: readonly ParameterJson[]) {
+  const scope = parameters.find((p) => p.parameterId === "defaultScope")?.value;
+  const operation = parameters.find((p) => p.parameterId === "operationType");
+  return (
+    operation?.value !== "NEW" &&
+    (scope === true || (scope !== false && operation?.enumName === "NewBodyOperationType"))
+  );
 }
 
 function read(
@@ -418,10 +521,8 @@ function read(
     const text = JSON.stringify([feature, picks]);
     const valueOf = (key: string) =>
       feature.parameters.find((one) => one.parameterId === key)?.value;
-    // One that makes a part of its own has that input, too, and no use for it.
-    const takesAll = valueOf("defaultScope") === true && valueOf("operationType") !== "NEW";
     const named = picks.map((pick) => (pick === null ? null : namedIn(pick, ids, mentions)));
-    const isKnown = !takesAll && named.every((one) => one !== null);
+    const isKnown = !takesAll(feature.parameters) && named.every((one) => one !== null);
     const uses = isKnown ? new Set([...named.flatMap((one) => one!), ...features]) : null;
     uses?.delete(id);
     const shapedBy = new Set([
@@ -431,12 +532,30 @@ function read(
     const targets = new Set(named.flatMap((one, at) => (cut.has(at) ? (one ?? []) : [])));
     const isOut = leftOut.has(id);
     const on = new Set<string>();
-    if (!isOut) return { id, text, isOut, uses, shapedBy, targets, on, found: "" };
-
+    const model = rebuild.models[index]!;
+    // A pattern evaluates the seed functions again in its own context. Read
+    // their inputs even for a copy that failed and left no operations behind.
+    const reapply = valueOf("fullFeaturePattern") ?? feature.featureType === "mirror";
+    const reapplied = !isOut && reapply ? features.map((key) => byId.get(key)) : [];
+    const inputsHere = reapplied.length ? JSON.stringify([text, reapplied]) : text;
+    const keys = new Set([...inputsHere.matchAll(/#([A-Za-z_]\w*)/g)].map((match) => match[1]!));
+    const explicit = [...keys].map((key) => [key, keyOf(model.getVariable(key))]);
+    if (!isOut && !picks.length && !features.length) {
+      return {
+        id,
+        text,
+        isOut,
+        uses,
+        shapedBy,
+        targets,
+        on,
+        direct: nameOf(JSON.stringify(explicit)),
+        found: "",
+      };
+    }
     // An import brings parts of another document. Any other that says nothing may use anything.
     const isSilent =
       uses?.size === 0 && (Boolean(feature.namespace) || feature.featureType !== "importDerived");
-    const model = rebuild.models[index]!;
     const { entities, continued, lineage } = model.geometry;
     /** The parts it works on, with all they came from: one that was cut in two, or the one that was copied. */
     const parts = new Set<string>();
@@ -447,17 +566,19 @@ function read(
         cameFrom(earlier);
     };
     const of = Map.groupBy(entities.values(), ({ body }) => body);
-    const edges = new ShapeSet<Entity>(rebuild.oc!);
-    for (const one of entities.values()) if (one.type === "EDGE") edges.set(one.shape, one);
+    let edges: ShapeSet<Entity> | undefined;
+    const outline = (face: Entity) => {
+      if (!edges) {
+        edges = new ShapeSet<Entity>(rebuild.oc!);
+        for (const one of entities.values()) if (one.type === "EDGE") edges.set(one.shape, one);
+      }
+      return subShapes(rebuild.oc!, face.shape, "EDGE").flatMap((edge) => edges!.get(edge) ?? []);
+    };
     /** Just what one input finds: a face with its outline, a body with all of it, a connector's axes. */
     const exactly = (entity: Entity) => {
       const body = entities.get(entity.body);
       const more =
-        entity.type === "BODY"
-          ? of.get(entity.id)!
-          : entity.type === "FACE"
-            ? subShapes(rebuild.oc!, entity.shape, "EDGE").flatMap((edge) => edges.get(edge) ?? [])
-            : [];
+        entity.type === "BODY" ? of.get(entity.id)! : entity.type === "FACE" ? outline(entity) : [];
       return [print(entity), body?.frame ? print(body) : "", lines(more.map(print))];
     };
     /** That, and the whole of each part it's on. */
@@ -468,14 +589,15 @@ function read(
           return body && isPart(body) ? [body.id] : [];
         }),
       );
-      for (const id of whole) {
-        cameFrom(id);
-        const { createdBy, alsoCreatedBy = [] } = entities.get(id)!;
-        // One that says nothing can look at all of them, and isn't on any.
-        if (!isSilent)
-          for (const [maker] of [createdBy, ...alsoCreatedBy])
-            if (maker !== undefined) on.add(maker);
-      }
+      if (isOut)
+        for (const id of whole) {
+          cameFrom(id);
+          const { createdBy, alsoCreatedBy = [] } = entities.get(id)!;
+          // One that says nothing can look at all of them, and isn't on any.
+          if (!isSilent)
+            for (const [maker] of [createdBy, ...alsoCreatedBy])
+              if (maker !== undefined) on.add(maker);
+        }
       return [found.map(exactly), [...whole].map((body) => lines(of.get(body)!.map(print)))];
     };
     const madeBy = (makers: ReadonlySet<string>) =>
@@ -483,30 +605,83 @@ function read(
         [createdBy, ...alsoCreatedBy].some(([maker]) => maker !== undefined && makers.has(maker)),
       );
     // One by one, since it matters which input finds what.
-    const bodies = [...entities.values()].filter(({ type }) => type === "BODY");
+    // Compare the geometry a pick actually sees. A later move or cut can
+    // change that geometry without changing the feature named in the pick.
+    let resolved = true;
     const seen = [
-      seenFrom(uses === null || isSilent ? bodies : madeBy(new Set(features))),
+      seenFrom(
+        isOut && (uses === null || isSilent)
+          ? [...entities.values()].filter(({ type }) => type === "BODY")
+          : features.length
+            ? madeBy(new Set(features))
+            : [],
+      ),
       ...picks.map((pick, at) => {
+        if (!isOut && cut.has(at)) return "";
+        const found =
+          pick === null ? null : rebuild.find(index, pick)?.map((one) => entities.get(one)!);
+        if (!found?.length) resolved = false;
         if (pick === null) return "";
-        const found = rebuild.find(index, pick)?.map((one) => entities.get(one)!);
         const use = unbounded.get(at);
         if (use && found?.length === 1) {
           const input = unboundedPick(rebuild.oc!, found[0]!, use);
           if (input) return input;
         }
         // Of one that finds nothing certain, all that the features it names have made.
-        return seenFrom(found ?? madeBy(new Set(namedIn(pick, ids))));
+        return seenFrom(found ?? (isOut ? madeBy(new Set(namedIn(pick, ids))) : []));
       }),
     ];
-    const reads = (name: string) =>
-      uses === null || isSilent || new RegExp(`#${RegExp.escape(name)}(?!\\w)`).test(text);
+    if (!isOut) {
+      for (const seed of reapplied) {
+        if (!seed || seed.namespace || takesAll(seed.parameters)) {
+          resolved = false;
+          break;
+        }
+        const inputs = picksOf(seed, references, ids, mentions);
+        if (inputs.given.length) resolved = false;
+        for (const pick of inputs.picks) {
+          const found = pick === null ? null : rebuild.find(index, pick);
+          if (!found?.length) resolved = false;
+          else seen.push(seenFrom(found.map((key) => entities.get(key)!)));
+        }
+      }
+      const operations = booleansOf(rebuild.models[index + 1]!, id, print, nameOf);
+      const scope =
+        cut.size && uses && feature.featureType === "extrude"
+          ? cutInputs(
+              rebuild,
+              index,
+              operations,
+              [...cut].map((at) => picks[at]!),
+              nameOf,
+            )
+          : undefined;
+      const direct = resolved
+        ? nameOf(JSON.stringify([explicit, seen, scope ? [] : operations]))
+        : null;
+      return {
+        id,
+        text,
+        isOut,
+        uses,
+        shapedBy,
+        targets,
+        on,
+        direct,
+        found: "",
+        ...(scope && { scope }),
+        ...(features.length && { repeated: features }),
+      };
+    }
+
+    const reads = (name: string) => uses === null || isSilent || keys.has(name);
     const variables = variablesOf(model);
     const values = [...variables].flatMap(([key, value]) =>
       reads(key) ? [`${key}=${value}`] : [],
     );
     // One without a value is what the feature that would have set it was given.
     const missing = [...unset].flatMap(([key, by]) =>
-      !variables.has(key) && reads(key) ? [[key, by.text, by.found]] : [],
+      !variables.has(key) && reads(key) ? [[key, by.text, by.found] as const] : [],
     );
     // One that uses something that was left out works on the part that was worked on by that, or on what
     // that would have made, which is told by its id. A sketch is only looked at.
@@ -522,13 +697,25 @@ function read(
         isSilent ||
         [...theirs].some((part) => parts.has(part)),
     );
-    const found = JSON.stringify([
-      seen,
-      lines(values),
-      missing,
-      earlier.map(({ one }) => [one.text, one.found]),
-    ]);
-    const one = { id, text, isOut, uses, shapedBy, targets, on, found: String(nameOf(found)) };
+    // Compare every failed feature separately as well. Only an opaque custom feature
+    // with no picks can have its implicit scan of the studio set aside for a preview.
+    const inputs = nameOf(JSON.stringify([seen, lines(values), missing]));
+    const direct =
+      feature.namespace && isSilent && !picks.length && !features.length
+        ? nameOf(JSON.stringify([explicit, missing.filter(([key]) => keys.has(key))]))
+        : inputs;
+    const found = JSON.stringify([inputs, earlier.map(({ one }) => [one.text, one.found])]);
+    const one = {
+      id,
+      text,
+      isOut,
+      uses,
+      shapedBy,
+      targets,
+      on,
+      direct,
+      found: String(nameOf(found)),
+    };
     before.push({ one, parts, isSketch: feature.btType.startsWith("BTMSketch") });
     for (const name of namesSetBy(byId.get(id)!)) unset.set(name, one);
     return one;

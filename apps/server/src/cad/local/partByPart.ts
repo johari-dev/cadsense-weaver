@@ -10,6 +10,8 @@ import { measureModel, twinsOf } from "./shapeDifference.ts";
 export type ShownPart = Pick<CadPart, "partId" | "name">;
 
 export interface PartByPart {
+  /** Only for showing a size edit. Never authorizes sending it. */
+  readonly level?: "proven" | "probable";
   /** Onshape's shape with the parts that a change made others in their place. Null when nothing is left. */
   readonly file: Uint8Array | null;
   /**
@@ -151,6 +153,7 @@ export const partByPart = ({
   original,
   features,
   changes,
+  sizeOnly,
 }: {
   readonly onshape: Uint8Array;
   readonly known: ReadonlyMap<string, string>;
@@ -163,6 +166,7 @@ export const partByPart = ({
   /** Of the draft. */
   readonly features: ReadonlyArray<OnshapeFeature>;
   readonly changes: Changes;
+  readonly sizeOnly: boolean;
 }): PartByPart => {
   const theirs = readShapeFile(onshape);
   const ours = drawn && readShapeFile(drawn);
@@ -443,8 +447,57 @@ export const partByPart = ({
     }
   }
 
+  // A complete set of replacements alone says nothing about a skipped operation
+  // or a cutter that can now reach a part we couldn't match at sync.
+  const levelOf = (): PartByPart["level"] => {
+    if (
+      !sizeOnly ||
+      !changes.sameOmittedInputs ||
+      withheld.size ||
+      !shown.length ||
+      shown.length !== changes.made.size ||
+      shown.length !== changes.gone.size ||
+      replaced.size !== shown.length ||
+      new Set(shown.map((part) => part.syncedPartId)).size !== shown.length ||
+      shown.some((part) => !part.syncedPartId || !replaced.has(part.syncedPartId)) ||
+      [...leftOut].some((id) => !at.has(id))
+    )
+      return;
+    if (
+      !leftOut.size &&
+      !unknown.length &&
+      known.size === then.length &&
+      !missesParts &&
+      !doubtful.size
+    )
+      return "proven";
+    if (!changed.some((one) => one.namespace && leftOut.has(one.featureId))) return;
+    for (const one of features) {
+      const id = one.featureId;
+      if (leftOut.has(id)) continue;
+      if (!changes.features.has(id) && !changes.changedInputs.has(id)) continue;
+      // Repeated features run at other positions. The original cutter's scope
+      // comparison cannot establish what each copy could reach there.
+      if (changes.repeats.has(id) && (unknown.length || known.size !== then.length)) return;
+      const uses = changes.uses.get(id);
+      if (!uses || meet(uses, leftOut) || meet(madeWith(id), leftOut) || infected.has(id)) return;
+      if (!isShaping(one)) continue;
+      if (changes.targets.get(id)?.size) {
+        const targets = changes.cutTargets.get(id);
+        if (!targets || [...targets].some((target) => !known.has(target))) return;
+      } else if (sorted.some(({ family, isKnown }) => !isKnown && canReach(one, family))) return;
+      if (
+        !changes.sameCuts.has(id) &&
+        unknown.some(({ makers }) => makers.has(id) || canReach(one, makers))
+      )
+        return;
+    }
+    return "probable";
+  };
+  const level = levelOf();
   const kept = theirs.header.parts.filter(({ partId }) => !replaced.has(partId));
   return {
+    ...(level && { level }),
     file: joinParts([...kept.map((part) => ({ from: theirs, part })), ...shown]),
     doubtful: kept.flatMap(({ partId, name }) => (doubtful.has(partId) ? [{ partId, name }] : [])),
     made: shown.map(({ part: { partId, name }, syncedPartId }) => ({
