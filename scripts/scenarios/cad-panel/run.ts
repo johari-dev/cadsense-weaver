@@ -3350,36 +3350,48 @@ chapter("One click into main", async () => {
     return [check("Main's width", onshape.mainSize("width") === 88, false)];
   });
   await step("It is in main, with one merge, and the branch is gone", async (page) => {
-    // What is on screen only while Weaver goes on by itself: the check is one read, held until that is seen.
+    // Main can be checked by its version or its feature list. Hold that read and cleanup separately.
     const checkSeen = Promise.withResolvers<void>();
+    const updateSeen = Promise.withResolvers<void>();
     onshape.fake.interfere({
       on: isMerge,
-      after: Effect.sync(() =>
+      after: Effect.sync(() => {
         onshape.fake.interfere({
-          on: isListRead,
+          on: (call) =>
+            call.method === "GET" &&
+            call.path.includes(`/w/${onshape.fake.mainId}/`) &&
+            (isListRead(call) || call.path.endsWith("/currentmicroversion")),
           before: Effect.promise(() => checkSeen.promise),
-        }),
-      ),
+        });
+        onshape.fake.interfere({
+          on: isDeleteBranch,
+          before: Effect.promise(() => updateSeen.promise),
+        });
+      }),
     });
     const details = button("In Onshape", card("In Onshape"));
+    const updating = card("In Onshape").getByText("Updating the panel");
     const heard = await watchWords(
       page,
       /Merged, not checked yet|Check what happened|from before the merge|Delete the temporary branch|Checking your main workspace|Updating the panel/,
     );
-    onshape.slowDown(400);
     landing.resolve();
     try {
-      // The receipt appears on the merge reply. Only its expanded details show the remaining work.
+      await heard.until("Checking your main workspace");
+      check("Confirmations before Main was checked", await card("In Onshape").count(), 0);
+      checkSeen.resolve();
+      // Only the expanded receipt shows the work left after verification.
       await isInMain();
       await details.click();
-      await heard.until("Checking your main workspace");
-      checkSeen.resolve();
+      await updating.waitFor();
+      await heard.until("Updating the panel");
+      updateSeen.resolve();
       await sees("1 change");
       await until("the branch to be deleted", () => onshape.fake.branches().length === 0);
-      await card("In Onshape").getByText("Updating the panel").waitFor({ state: "detached" });
+      await updating.waitFor({ state: "detached" });
     } finally {
       checkSeen.resolve();
-      onshape.slowDown(0);
+      updateSeen.resolve();
     }
     const notCompared = await panel().getByText("Weaver could not compare the shapes").count();
     await details.click();
