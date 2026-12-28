@@ -130,6 +130,7 @@ const makeOnshape = () => {
     history: new Map<string, ReadonlyArray<OnshapeFeature>>([[version(1), base]]),
     elementType: "PARTSTUDIO",
     tabVersion: undefined as string | undefined,
+    versionsAt: new Map<string, string>(),
     signedIn: true,
     calls: [] as OnshapeCall[],
     /** Runs before a call whose path ends this way is answered. */
@@ -241,7 +242,7 @@ const makeOnshape = () => {
           id: ELEMENT,
           name: "Part Studio 1",
           elementType: onshape.elementType,
-          microversionId: onshape.tabVersion,
+          microversionId: onshape.versionsAt.get(pinned ?? "") ?? onshape.tabVersion,
         },
         { id: OTHER_TAB, name: "Part Studio 2", elementType: onshape.elementType },
         { id: TABLE, name: "Sizes", elementType: "VARIABLESTUDIO" },
@@ -2247,6 +2248,88 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(yield* text()).toContain(onshape.microversion);
         expect(onshape.calls.filter(isTextRead)).toHaveLength(2);
       }),
+    );
+
+    // The merge receipt gives the document version, not the studio version.
+    // Reading today's tab twice would silently hide an edit to the sent part.
+    it.effect.each(["same", "changed", "missing", "refused", "derived", "moves again"] as const)(
+      "first Sync after Send compares the saved tab with Main (%s)",
+      (kind) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          const { onshape } = world;
+          const part =
+            kind === "derived" ? { ...added("Body"), featureType: "importDerived" } : added("Body");
+          onshape.edit([part]);
+          const sent = renamed(part, "Sent");
+          yield* world.update(yield* world.import(), update(sent));
+          const click = yield* world.draft;
+          onshape.edit([sent]);
+          const saved = onshape.microversion;
+          yield* refresh(world, click, {}, [], {
+            batchId: CadBatchId.make("sent"),
+            mainAt: click.manifest!.syncedAt,
+            microversionId: saved,
+            modelId: "checked",
+            variableStudios: [],
+            tabs: [
+              {
+                elementId: click.manifest!.source.elementId,
+                features: [sent],
+                featureStatuses: click.manifest!.featureStatuses,
+                serializationVersion: "1.2.27",
+                libraryVersion: 3200,
+              },
+            ],
+          });
+          yield* world.mirror.status({ threadId }).pipe(
+            Stream.filter(({ copy }) => copy?.faceMakersKnown === true),
+            Stream.runHead,
+          );
+          expect((yield* world.draft).manifest?.tabVersion).toBeUndefined();
+          yield* world.restart;
+          const changed = renamed(sent, "External");
+          onshape.edit([kind === "same" ? sent : changed]);
+          const now = onshape.microversion;
+          if (kind !== "missing") onshape.versionsAt.set(saved, version(10));
+          onshape.versionsAt.set(
+            now,
+            kind === "changed" || kind === "moves again" ? version(11) : version(10),
+          );
+          if (kind === "refused")
+            onshape.status = (path) => (path.endsWith(`/m/${saved}/elements`) ? 404 : 200);
+          if (kind === "moves again") {
+            onshape.after = (path) => {
+              if (path.endsWith("/variables") && onshape.microversion === now) {
+                onshape.edit([renamed(sent, "Newer")]);
+                onshape.versionsAt.set(onshape.microversion, version(12));
+              }
+            };
+          }
+          onshape.calls.length = 0;
+          yield* world.sync();
+          const draft = yield* world.draft;
+          const paths = onshape.calls.map(({ path }) => path);
+          expect(draft.baseFeatures[0]?.name).toBe(
+            kind === "same" ? "Sent" : kind === "moves again" ? "Newer" : "External",
+          );
+          expect(draft.manifest?.tabVersion).toBe(onshape.versionsAt.get(onshape.microversion));
+          expect(world.models.stored.base?.microversionId).toBe(onshape.microversion);
+          expect(
+            paths.filter((path) => path.endsWith(`/m/${onshape.microversion}/elements`)),
+          ).toHaveLength(1);
+          if (kind === "same") {
+            expect(paths.map((path) => path.split("/").at(-1))).toEqual([
+              "currentmicroversion",
+              "elements",
+              "elements",
+            ]);
+            expect(paths.some((path) => path.endsWith(`/m/${saved}/elements`))).toBe(true);
+          } else {
+            expect(paths.filter((path) => path.endsWith("/features"))).toHaveLength(1);
+            expect(paths.filter((path) => path.endsWith("/gltf"))).toHaveLength(1);
+          }
+        }),
     );
 
     it.effect("Sync advances an unchanged standalone tab and reads it when it changes", () =>
