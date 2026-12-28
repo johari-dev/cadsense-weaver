@@ -7529,6 +7529,7 @@ it.each([380, 760])("keeps the assembly still under bottom notices at %i px", as
   };
   const nine = await at(9);
   expect(await at(10)).toEqual(nine);
+  expect(await at(100)).toEqual(nine);
   await act(() => app.cad.set({ draft: partOf("4", 303) }));
   await expect.element(progress.getByText(/Your draft has newer changes/)).toBeVisible();
   await expect

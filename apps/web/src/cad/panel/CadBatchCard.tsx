@@ -1940,7 +1940,8 @@ function GoingOn(props: BatchCardProps) {
         <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info" />
         {props.robot && !isStopping ? (
           <p
-            className="min-w-0 flex-1 pr-2 font-medium tabular-nums"
+            // Reserve the second line before a longer time wraps and moves Stop.
+            className="flex min-h-[2lh] min-w-0 flex-1 items-center font-medium tabular-nums"
             ref={tickTextContent(
               (now) =>
                 gt`Sending to Onshape, ${{ seconds: Math.max(0, Math.floor((now - started) / 1000)) }} s`,

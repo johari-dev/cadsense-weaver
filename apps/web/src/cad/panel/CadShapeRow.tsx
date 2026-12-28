@@ -256,9 +256,11 @@ export function CadShapeRow(props: {
     !isAllShown;
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
-  // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
+  // Send owns progress, but a partial picture still needs its warning until Main arrives.
   const showingSend = batch && (isSendProgress(batch) || isSendResult(batch));
-  const isOnshapesTurn = props.isSent && (isWithoutPreview || !!rebuild.preview || showingSend);
+  const showingPartial = shown === "local" && isIncomplete;
+  const isOnshapesTurn =
+    props.isSent && (isWithoutPreview || !!rebuild.preview || (showingSend && !showingPartial));
   // Only a warning with a way back to it on Now can be closed.
   const warningKey =
     now && isIncomplete && news?.text
