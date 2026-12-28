@@ -805,8 +805,8 @@ function settled(oc: Oc, history: History, shapes: readonly Shape[]): History {
 /**
  * SimplifyResult can splice curved intersection edges and damage the cylinder they
  * lie on, even in the inputs of a non-destructive cut. Try that merge on a copy
- * before risking the original. Only an already valid cut with no splits to join
- * can stand in for a failed simplification.
+ * before risking the original. Require a valid cut without redundant faces or
+ * split lines or circles. A spline rim can still consist of several edges.
  */
 function keepRawCut(oc: Oc, raw: Shape): boolean {
   const splines = subShapes(oc, raw, "EDGE").filter(
@@ -841,6 +841,7 @@ function keepRawCut(oc: Oc, raw: Shape): boolean {
  * (a face split on purpose stays split) and any edges or vertices `keep` names. Without anything to
  * keep, OpenCascade's own simplification runs with its exact history; otherwise UnifySameDomain
  * keeps those shapes and its history is found by geometry (it copies every shape it touches).
+ * A cut that would be damaged by joining spline edges can keep the raw history instead.
  * Cylinder seams that split a rim arc then move to a vertex the rim has (see {@link seatSeams}).
  */
 export function tidied(

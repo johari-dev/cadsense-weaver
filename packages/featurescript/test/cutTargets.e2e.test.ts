@@ -84,14 +84,18 @@ it("keeps a valid cut through a curved channel when joining the rim edges would 
     ${drill("left", [62, -10, 185], [-62, -10, 185], 3)}
     ${drill("right", [62, 10, 185], [-62, 10, 185], 3)}
     ${drill("bottom", [0, -60, 15], [0, -57, 15], 1.5)}
-    println(size(evaluateQuery(context, qCreatedBy(id + "bottom", EntityType.FACE))));
+    const wall = qCreatedBy(id + "bottom", EntityType.FACE);
+    println(size(evaluateQuery(context, wall)));
+    println(size(evaluateQuery(context, qLoopEdges(wall))));
+    println(size(evaluateQuery(context, qAdjacent(wall, AdjacencyType.VERTEX, EntityType.VERTEX))));
     println(size(evaluateQuery(context, qOwnedByBody(qCreatedBy(id + "channel", EntityType.BODY), EntityType.FACE))));
   `,
     },
   ]);
   const last = result.features.at(-1)!;
   expect(last.status, last.fault?.message).toBe("OK");
-  expect(last.console.map((text) => text.trim())).toEqual(["1", "11"]);
+  // The raw rims retain their seven spline segments and the vertices between them.
+  expect(last.console.map((text) => text.trim())).toEqual(["1", "7", "7", "11"]);
   expect(solidVolumes(result)).toHaveLength(1);
 });
 
