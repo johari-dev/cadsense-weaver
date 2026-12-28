@@ -750,10 +750,11 @@ const startWorld = Effect.fn("startWorld")(function* (
         preparePicks: () => Effect.die("unused"),
         preparedUsers: () => Effect.die("unused"),
         learnTabVersion: () => Effect.die("unused"),
-        resumeShape: () => Effect.sync(() => {
-          resumedShapes++;
-          return null;
-        }),
+        resumeShape: () =>
+          Effect.sync(() => {
+            resumedShapes++;
+            return null;
+          }),
         importPartStudio: ({ url, discardRevision }, only) =>
           Effect.gen(function* () {
             opening.before();
@@ -17519,67 +17520,67 @@ for (const slow of ["features", "shape"] as const) {
 // immediately. A late first drawing must not replace the next batch's.
 for (const next of ["Send", "restart"] as const)
   bigScenario(`Send publishes checked sizes before the panel mesh arrives, then ${next}`, (world) =>
-  Effect.gen(function* () {
-    const started = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    const watching = yield* Deferred.make<void>();
-    const claimed = yield* Deferred.make<ReturnType<NonNullable<CheckedMerge["takeModel"]>>>();
-    world.beforeSync(() => {
-      const pending = world.lastSent()?.merged?.takeModel?.();
-      if (pending) Deferred.doneUnsafe(claimed, Effect.succeed(pending));
-    });
-    world.includeListVersions();
-    world.changeVariable();
-    world.comparing.before = NOT_HERE;
-    yield* world.rebuilding();
-    yield* Effect.forkScoped(
-      world.watch().pipe(Stream.runForEach(() => Deferred.succeed(watching, undefined))),
-    );
-    yield* Deferred.await(watching);
-    world.onshape.interfere({
-      on: isFaces,
-      after: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
-    });
-    yield* world.sendAll;
-    yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
-    yield* world.refreshed.pipe(Effect.timeout("4 seconds"));
-    const first = yield* Deferred.await(claimed).pipe(Effect.timeout("1 second"));
-    const checked = world.lastSent()?.merged;
-    assert.strictEqual(checked?.microversionId, world.onshape.main().microversion);
-    assert.strictEqual(checked?.variableStudios[0]?.variables[0]?.value, "50 mm, worked out");
-    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
-    assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
-    world.changeVariable("width", "42 mm");
-    if (next === "restart") {
-      const edited = world.draft();
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const watching = yield* Deferred.make<void>();
+      const claimed = yield* Deferred.make<ReturnType<NonNullable<CheckedMerge["takeModel"]>>>();
+      world.beforeSync(() => {
+        const pending = world.lastSent()?.merged?.takeModel?.();
+        if (pending) Deferred.doneUnsafe(claimed, Effect.succeed(pending));
+      });
+      world.includeListVersions();
+      world.changeVariable();
+      world.comparing.before = NOT_HERE;
+      yield* world.rebuilding();
+      yield* Effect.forkScoped(
+        world.watch().pipe(Stream.runForEach(() => Deferred.succeed(watching, undefined))),
+      );
+      yield* Deferred.await(watching);
+      world.onshape.interfere({
+        on: isFaces,
+        after: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      yield* world.sendAll;
+      yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+      yield* world.refreshed.pipe(Effect.timeout("4 seconds"));
+      const first = yield* Deferred.await(claimed).pipe(Effect.timeout("1 second"));
+      const checked = world.lastSent()?.merged;
+      assert.strictEqual(checked?.microversionId, world.onshape.main().microversion);
+      assert.strictEqual(checked?.variableStudios[0]?.variables[0]?.value, "50 mm, worked out");
+      assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+      assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+      world.changeVariable("width", "42 mm");
+      if (next === "restart") {
+        const edited = world.draft();
+        yield* turnsForWeaver(world);
+        world.onRestart(Stream.make(owner));
+        yield* world.restart;
+        yield* turnsForWeaver(world);
+        assert.deepEqual(world.draft(), edited);
+        assert.strictEqual(world.resumed(), 1);
+        assert.strictEqual(world.resumedShapes(), 1);
+        return;
+      }
+      // The next click and its reads can start, but its drawing and decision
+      // need the original that the first download is about to supply.
+      const second = yield* Deferred.make<void>();
+      world.onshape.interfere({ on: isFaces, after: Deferred.succeed(second, undefined) });
+      const sent = yield* world.sendAll;
+      yield* Deferred.await(second).pipe(Effect.timeout("4 seconds"));
       yield* turnsForWeaver(world);
-      world.onRestart(Stream.make(owner));
-      yield* world.restart;
-      yield* turnsForWeaver(world);
-      assert.deepEqual(world.draft(), edited);
-      assert.strictEqual(world.resumed(), 1);
-      assert.strictEqual(world.resumedShapes(), 1);
-      return;
-    }
-    // The next click and its reads can start, but its drawing and decision
-    // need the original that the first download is about to supply.
-    const second = yield* Deferred.make<void>();
-    world.onshape.interfere({ on: isFaces, after: Deferred.succeed(second, undefined) });
-    const sent = yield* world.sendAll;
-    yield* Deferred.await(second).pipe(Effect.timeout("4 seconds"));
-    yield* turnsForWeaver(world);
-    assert.isNull(world.shape());
-    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
-    yield* Deferred.succeed(release, undefined);
-    assert.strictEqual(yield* first.ready, "what Onshape rebuilt");
-    world.comparing.before = null;
-    world.comparing.check = differsAt("Derived");
-    yield* first.release;
-    yield* waits(world, "ready-to-merge", "shape-differs");
-    assert.strictEqual(world.shape()?.batchId, sent.batchId);
-    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
-  }),
-);
+      assert.isNull(world.shape());
+      assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+      yield* Deferred.succeed(release, undefined);
+      assert.strictEqual(yield* first.ready, "what Onshape rebuilt");
+      world.comparing.before = null;
+      world.comparing.check = differsAt("Derived");
+      yield* first.release;
+      yield* waits(world, "ready-to-merge", "shape-differs");
+      assert.strictEqual(world.shape()?.batchId, sent.batchId);
+      assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+    }),
+  );
 
 // When a panel is watching, Send can win the race with the worker. The shape
 // and the feature list can finish in either order. Neither may delay the other.

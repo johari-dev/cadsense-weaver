@@ -2220,14 +2220,17 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.calls.length = 0;
         expect(yield* world.mirror.resumeShape(input)).toBeNull();
         world.models.stored.partsWithoutShape = null;
-        expect(yield* world.mirror.resumeShape({
-          ...input, source: { ...source, microversionId: version(999) },
-        })).toBeNull();
+        expect(
+          yield* world.mirror.resumeShape({
+            ...input,
+            source: { ...source, microversionId: version(999) },
+          }),
+        ).toBeNull();
         expect(world.onshape.calls).toEqual([]);
         const read = yield* world.mirror.resumeShape(input);
         expect(read).not.toBeNull();
         yield* Fiber.join(read!);
-        expect(world.onshape.calls.filter(({path}) => path.endsWith("/gltf"))).toHaveLength(1);
+        expect(world.onshape.calls.filter(({ path }) => path.endsWith("/gltf"))).toHaveLength(1);
         expect(world.models.stored.partsWithoutShape).toBe(0);
         expect(yield* world.draft).toEqual(draft);
       }),

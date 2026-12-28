@@ -207,6 +207,10 @@ export class CadMirror extends Context.Service<
     }) => Effect.Effect<void>;
     /** Finds out the version of the tab for a copy from before that was kept. One read, and only once. */
     readonly learnTabVersion: (input: CadThreadInput) => Effect.Effect<void, CadError>;
+    /** A verified Send can be interrupted after saving the copy but before saving its shape. */
+    readonly resumeShape: (
+      input: CadThreadInput & Pick<CadManifest, "source" | "accountId">,
+    ) => Effect.Effect<Fiber.Fiber<void> | null, CadLocalError>;
     /** Whether the thread has a part. Waits for no edit, and opens nothing. */
     readonly hasPart: (input: CadThreadInput) => Effect.Effect<boolean>;
     /** Whether it has one that is read in a moment. The same holds for this. */
@@ -625,7 +629,22 @@ const make = Effect.gen(function* () {
       Effect.forkIn(scope),
     );
     readingShape.set(threadId, reading);
+    return reading;
   }, Effect.uninterruptible);
+
+  const resumeShape: CadMirror["Service"]["resumeShape"] = Effect.fn("CadMirror.resumeShape")(
+    function* ({ threadId, source, accountId }) {
+      const copy = yield* open(threadId);
+      if (copy?.manifest?.accountId !== accountId || !sameJson(copy.manifest.source, source))
+        return null;
+      if ((yield* models.shapesOf(threadId, source)).synced === "same") return null;
+      const current = readingShape.get(threadId);
+      if (current && !current.pollUnsafe()) return current;
+      const reads = PartStudioReads.make(bridge, source, accountId);
+      return yield* readShapeLater(threadId, reads, source, copy.baseFeatures);
+    },
+    (read, { threadId }) => copyLock.withLock(threadId, read),
+  );
 
   /** The checked mesh can use tolerance detail and lines drawn from faces. Keep
    * it intact and ask only for the ownership that a quick preview skips. */
@@ -1461,9 +1480,10 @@ const make = Effect.gen(function* () {
     }
 
     const keepsShape = input.shapeKnownAt === microversionId;
-    const merged = checked && input.sent?.plan.source.elementId === studio.elementId
-      ? input.sent.merged
-      : undefined;
+    const merged =
+      checked && input.sent?.plan.source.elementId === studio.elementId
+        ? input.sent.merged
+        : undefined;
     const from =
       saved?.from ??
       (merged?.modelId
@@ -2694,6 +2714,7 @@ const make = Effect.gen(function* () {
     setTarget,
     sync,
     learnTabVersion,
+    resumeShape,
     readDraft,
     sizesBeforeSend,
     readDocument,
