@@ -17509,6 +17509,39 @@ for (const slow of ["features", "shape"] as const) {
   );
 }
 
+// The next edit can be a return to the old base. It needs the checked sizes
+// immediately, even if the branch drawing is still in flight.
+bigScenario("Send publishes checked sizes before the panel mesh arrives", (world) =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const watching = yield* Deferred.make<void>();
+    world.includeListVersions();
+    world.changeVariable();
+    world.comparing.before = NOT_HERE;
+    yield* world.rebuilding();
+    yield* Effect.forkScoped(
+      world.watch().pipe(Stream.runForEach(() => Deferred.succeed(watching, undefined))),
+    );
+    yield* Deferred.await(watching);
+    world.onshape.interfere({
+      on: isFaces,
+      before: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    yield* world.sendAll;
+    yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+    yield* world.refreshed.pipe(
+      Effect.timeout("4 seconds"),
+      Effect.ensuring(Deferred.succeed(release, undefined)),
+    );
+    const checked = world.lastSent()?.merged;
+    assert.strictEqual(checked?.microversionId, world.onshape.main().microversion);
+    assert.strictEqual(checked?.variableStudios[0]?.variables[0]?.value, "50 mm, worked out");
+    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+    assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+  }),
+);
+
 // When a panel is watching, Send can win the race with the worker. The shape
 // and the feature list can finish in either order. Neither may delay the other.
 for (const slow of ["features", "shape"] as const) {
