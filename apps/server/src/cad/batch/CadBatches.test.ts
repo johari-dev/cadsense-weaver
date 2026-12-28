@@ -15578,10 +15578,9 @@ for (const delay of [
         }
         const first = yield* world.landed.pipe(Effect.timeout("3 seconds"));
         assert.strictEqual(first.state._tag, "merged");
-        assert.strictEqual(
-          first.checkedModelId,
-          delay === "mesh" ? undefined : placing.branchModel,
-        );
+        // The size receipt identifies the verified branch before the model check.
+        assert.isDefined(first.checkedBranch);
+        assert.isUndefined(first.checkedModelId);
         const atReceipt = Option.getOrThrow(yield* Stream.runHead(status))!.robot;
         yield* world.refreshed;
         world.changeVariable("width", "42 mm");
