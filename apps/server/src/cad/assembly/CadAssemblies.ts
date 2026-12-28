@@ -34,6 +34,7 @@ import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
@@ -45,6 +46,7 @@ import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -296,6 +298,7 @@ class Reading extends Data.Class<{
 }> {}
 
 interface Opening {
+  warming?: Map<number, Scope.Closeable>;
   readonly openingId: string | undefined;
   readonly onSaved: ((revision: number) => void) | undefined;
 }
@@ -340,7 +343,7 @@ class LoadStopped extends Schema.TaggedError<LoadStopped>()("LoadStopped", {
  * Those with the most different parts first. They take Onshape longest, and nothing is shown before the last
  * one is here, so a long one must not begin when all others are done.
  */
-export const orderOf = ({ sources, pieces }: CadAssembly) => {
+export const orderOf = ({ sources, pieces }: Pick<CadAssembly, "sources" | "pieces">) => {
   const parts = sources.map(() => new Set<string>());
   for (const { shape } of pieces) if (shape) parts[shape.source]!.add(shape.partId);
   return sources.map((_, index) => index).toSorted((a, b) => parts[b]!.size - parts[a]!.size);
@@ -386,7 +389,7 @@ const make = Effect.gen(function* () {
   const announce = (threadId: ThreadId) => PubSub.publish(changes, threadId);
   const hashOf = (text: string) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text));
   // Hashed, because ids can hold characters that file names cannot.
-  const fileOf = (folder: "threads" | "shapes" | "tabs" | "drafts", id: string) =>
+  const fileOf = (folder: "threads" | "shapes" | "tabs" | "drafts" | "missing-fine", id: string) =>
     hashOf(id).pipe(
       Effect.map((hash) => path.join(stateDir, "cad-assemblies", folder, `${hash}.json`)),
     );
@@ -604,7 +607,19 @@ const make = Effect.gen(function* () {
               ),
             ),
         };
-        const geometry = yield* Effect.result(readGeometry({ bridge: persistent, ...key }));
+        const { documentId, elementId, configuration } = key.source;
+        const hint = yield* fileOf(
+          "missing-fine",
+          [documentId, elementId, configuration].join(" "),
+        );
+        const fine = {
+          missing: yield* fs.exists(hint).pipe(Effect.orElseSucceed(() => false)),
+          note: (missing: boolean) =>
+            (missing ? write(hint, "true") : fs.remove(hint, { force: true })).pipe(
+              Effect.ignore({ log: true }),
+            ),
+        };
+        const geometry = yield* Effect.result(readGeometry({ bridge: persistent, ...key, fine }));
         // Also when only the parts list is missing, or its shape would be kept without colors for ever.
         const error = terminal ?? (Result.isFailure(geometry) ? missingLevel : undefined);
         if (error !== undefined) return yield* new LoadStopped({ error });
@@ -951,6 +966,7 @@ const make = Effect.gen(function* () {
     accountId: OnshapeUserId,
     opened: Opened & { saved: Saved },
     { tabVersions, among }: { readonly tabVersions: TabVersions; readonly among: string | null },
+    warming?: Map<number, Scope.Closeable>,
   ) {
     const { assembly } = opened.saved;
     /** The versions are of the tabs in this version of this document, and say nothing about any other. */
@@ -982,9 +998,11 @@ const make = Effect.gen(function* () {
     const isWaiting = (index: number) => opened.saved.shapes[index]?.state === "waiting";
     const readShape = Effect.fn("CadAssemblies.readShape")(function* (index: number) {
       const source = assembly.sources[index]!;
+      const early = warming?.get(index);
       const made = yield* askForShape(threadId, accountId, source, tabOf(source)).pipe(
         turns.withPermit,
         Effect.raceFirst(Deferred.await(stop)),
+        Effect.ensuring(early ? Scope.close(early, Exit.void) : Effect.void),
         Effect.catchIf(
           (error) => error._tag !== "LoadStopped",
           (cause) => Effect.succeed(asFailed(cause)),
@@ -1010,10 +1028,11 @@ const make = Effect.gen(function* () {
       return setShape(index, { state: "failed", modelId: null });
     };
 
-    for (const index of order) {
-      const known = yield* knownShape(threadId, assembly.sources[index]!);
-      if (known !== null) yield* setShape(index, known);
-    }
+    const kept = yield* Effect.forEach(assembly.sources, (source) => knownShape(threadId, source), {
+      concurrency: SOURCES_IN_HAND,
+    });
+    if (kept.some(Boolean))
+      yield* change({ shapes: opened.saved.shapes.map((shape, index) => kept[index] ?? shape) });
     // Whoever has an assembly on screen sees the new one at once, if there is something to draw for all of it.
     if (opened.saved.robot !== null && order.some(isWaiting)) {
       for (const index of order.filter(isWaiting)) {
@@ -1075,6 +1094,52 @@ const make = Effect.gen(function* () {
     return opened.thumbnail === thumbnail && opened.saved?.robot === null ? picture : null;
   });
 
+  const releaseReads = (pending: Map<number, Scope.Closeable> | undefined) =>
+    pending
+      ? Effect.forEach(pending.values(), (one) => Scope.close(one, Exit.void), { discard: true })
+      : Effect.void;
+
+  // Look for exact hits alongside the tab list. Start only the first four misses,
+  // without pinning or saving anything for a thread until its opening wins.
+  const warmShapes = (threadId: ThreadId, accountId: OnshapeUserId, request: Opening) =>
+    Effect.fnUntraced(function* (
+      found: Pick<CadAssembly, "sources" | "pieces">,
+      versions: Effect.Effect<TabVersions>,
+    ) {
+      const missing = yield* Effect.filter(
+        orderOf(found),
+        (index) =>
+          fileOf("shapes", keyOf(found.sources[index]!)).pipe(
+            Effect.flatMap(fs.exists),
+            Effect.map((exists) => !exists),
+            Effect.orElseSucceed(() => false),
+          ),
+        { concurrency: SOURCES_IN_HAND },
+      );
+      const tabs = yield* versions;
+      if (opening.get(threadId) !== request) return;
+      const pending = new Map<number, Scope.Closeable>();
+      request.warming = pending;
+      yield* Effect.forEach(
+        missing.slice(0, SOURCES_AT_ONCE),
+        (index) =>
+          Effect.gen(function* () {
+            const source = found.sources[index]!;
+            const version = tabs.get(source.elementId);
+            if (version && (yield* fs.exists(yield* tabFile(source, version)))) return;
+            if (opening.get(threadId) !== request) return;
+            const one = yield* Scope.make();
+            pending.set(index, one);
+            yield* RcMap.get(readings, new Reading({ accountId, source })).pipe(
+              Effect.provideService(Scope.Scope, one),
+              Effect.ignore,
+              Effect.forkIn(one, { startImmediately: true }),
+            );
+          }).pipe(Effect.ignore({ log: true })),
+        { concurrency: SOURCES_AT_ONCE, discard: true },
+      );
+    });
+
   const start = Effect.fn("CadAssemblies.start")(function* (
     input: CadOpenAssemblyInput,
     request?: Opening,
@@ -1083,7 +1148,10 @@ const make = Effect.gen(function* () {
     if (tab === null) return yield* refuse("not-an-assembly");
     const order = ++readNumber;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
-    const read = yield* readAssembly({ bridge, tab, accountId });
+    const read = yield* readAssembly(
+      { bridge, tab, accountId },
+      request && warmShapes(input.threadId, accountId, request),
+    );
     // Save and tell the caller together even if cancellation crosses the reply.
     yield* threadLock.withLock(
       input.threadId,
@@ -1199,8 +1267,9 @@ const make = Effect.gen(function* () {
           : Effect.void,
       ),
     );
+    const warming = request?.warming;
     opened.loading = yield* Effect.all(
-      [load(threadId, accountId, next, { tabVersions, among }), sizes],
+      [load(threadId, accountId, next, { tabVersions, among }, warming), sizes],
       { concurrency: 2, discard: true },
     ).pipe(
       Effect.ensuring(
@@ -1211,9 +1280,11 @@ const make = Effect.gen(function* () {
           return announce(threadId);
         }),
       ),
+      Effect.ensuring(releaseReads(warming)),
       Effect.interruptible,
-      Effect.forkIn(scope),
+      Effect.forkIn(scope, { startImmediately: true }),
     );
+    if (request) delete request.warming;
     yield* announce(threadId);
     request?.onSaved?.(saved.revision);
   });
@@ -1222,14 +1293,15 @@ const make = Effect.gen(function* () {
     const { threadId, openingId } = input;
     return Effect.acquireUseRelease(
       Effect.sync(() => {
-        const request = { openingId, onSaved };
+        const request: Opening = { openingId, onSaved };
         opening.set(threadId, request);
         return request;
       }),
       (request) => start(input, request),
       (request) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           if (opening.get(threadId) === request) opening.delete(threadId);
+          return releaseReads(request.warming);
         }),
     );
   };
@@ -1248,8 +1320,11 @@ const make = Effect.gen(function* () {
     function* (input) {
       const { threadId } = input;
       const opened = yield* find(threadId);
-      if ("openingId" in input && opening.get(threadId)?.openingId === input.openingId)
+      const pending = opening.get(threadId);
+      if ("openingId" in input && pending?.openingId === input.openingId) {
         opening.delete(threadId);
+        yield* releaseReads(pending?.warming);
+      }
       // Another one can have been opened since the click, or the last shape have come.
       if (opened.saved?.robot !== null) return;
       if (
