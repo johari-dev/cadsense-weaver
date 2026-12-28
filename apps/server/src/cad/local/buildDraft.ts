@@ -362,7 +362,24 @@ export const makeBuilder = (
     return current.studio;
   };
   /** Of its own: the other one ends at the first stop, and would keep nothing after it for this one. */
-  let inParts: { readonly draft: string; readonly studio: PartStudio } | null = null;
+  type Inputs = Pick<DraftToBuild, "features" | "variables" | "references" | "mayFail" | "okMoves">;
+  const keyOf = (
+    { features, variables, references, mayFail, okMoves }: Inputs,
+    moves: JudgedOriginal["moves"],
+  ) =>
+    JSON.stringify([
+      features,
+      variables,
+      references,
+      mayFail,
+      okMoves,
+      moves?.size ? [...moves] : [],
+    ]);
+  let inParts: {
+    readonly draft: string | null;
+    readonly studio: PartStudio;
+    readonly key?: string;
+  } | null = null;
   const nameIn = (features: DraftToBuild["features"]) => {
     const names = new Map<string, string>(features.map((one) => [one.featureId, shownName(one)]));
     return (featureId: string) => names.get(featureId) ?? "Part";
@@ -370,6 +387,7 @@ export const makeBuilder = (
   /** Goes on past what can't be built, and says so of nothing. */
   const rebuiltPast = (
     draft: string,
+    base: Inputs,
     { list: before, references, rows, mayFail }: ReturnType<typeof inputsOf>,
     arcNames: "sync" | ReadonlyMap<string, string | null>,
     assembly = false,
@@ -378,12 +396,16 @@ export const makeBuilder = (
     const list = moves?.size
       ? { features: before.features.map((f) => moves.get(f.featureId) ?? f) }
       : before;
-    // Prime an empty worker on opening. Later assembly tabs must not displace
-    // the incremental history of the part already being edited.
-    const next =
-      !assembly && inParts?.draft === draft ? inParts : { draft, studio: runtime.partStudio() };
-    if (!assembly || !inParts) inParts = next;
-    const rebuild = next.studio.rebuild(list, {
+    // Only an unedited studio can follow a pick to another chat. A later
+    // assembly comparison must not displace the part being edited.
+    const warmed = inParts?.draft === null && inParts.key === keyOf(base, moves);
+    const studio =
+      inParts && (warmed || (!assembly && inParts.draft === draft))
+        ? inParts.studio
+        : runtime.partStudio();
+    if (!assembly) inParts = { draft, studio };
+    else if (!inParts) inParts = { draft: null, studio, key: keyOf(base, moves) };
+    const rebuild = studio.rebuild(list, {
       arcNames,
       references,
       mayFail: new Set<string>(mayFail),
@@ -406,11 +428,16 @@ export const makeBuilder = (
     return { list, references, rebuild };
   };
 
+  const prime = (inputs: Inputs) => {
+    if (inParts) return;
+    rebuiltPast("", inputs, inputsOf(inputs), "sync", true);
+  };
+
   const prepare = (draft: string, original: Original, assembly = false): JudgedOriginal => {
     const { onshape } = original;
     const inputs = inputsOf(original);
     const moves = movesWithoutDeletedFaces(inputs.list.features, original.okMoves ?? []);
-    const base = rebuiltPast(draft, inputs, "sync", assembly, moves);
+    const base = rebuiltPast(draft, original, inputs, "sync", assembly, moves);
     const model = modelOf(base.rebuild, nameIn(original.features));
     const known =
       model === null || model === "undrawable"
@@ -464,6 +491,7 @@ export const makeBuilder = (
     if (known.size === 0) return null;
     const draft = rebuiltPast(
       input.draft,
+      original,
       inputsOf(input),
       sameSelections ? arcNames : new Map([...arcNames.keys()].map((name) => [name, null])),
       false,
@@ -472,7 +500,10 @@ export const makeBuilder = (
     on.onDrawing();
     const changes =
       changesSince(comparison, draft) ??
-      changesBetween(rebuiltPast(input.draft, inputsOf(original), "sync", false, moves), draft);
+      changesBetween(
+        rebuiltPast(input.draft, original, inputsOf(original), "sync", false, moves),
+        draft,
+      );
     // partByPart takes every unchanged mesh straight from the synced file.
     const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made);
     if (drawn === "undrawable") return null;
@@ -619,5 +650,5 @@ export const makeBuilder = (
       reused,
     };
   };
-  return { build, buildPartly, prepare };
+  return { build, buildPartly, prepare, prime };
 };

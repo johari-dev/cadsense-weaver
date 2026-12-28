@@ -159,6 +159,7 @@ const connect = Effect.fn("connect")(function* (
               ),
           }),
           Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
+            preload: () => Effect.die("unused"),
             openRobot: () => Effect.die("An agent opens nothing."),
             syncRobot: () => Effect.die("An agent syncs nothing."),
             openPart: () => Effect.die("An agent opens nothing."),
@@ -216,6 +217,7 @@ const connect = Effect.fn("connect")(function* (
           }),
           Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
             watch: () => Stream.never,
+            releaseAssembly: Effect.void,
             preparePart: () => Effect.die("unused"),
             comparePreview: () => Effect.succeed(null),
             compareSent: () => Effect.die("Looking compares nothing."),

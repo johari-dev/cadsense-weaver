@@ -613,6 +613,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             );
           }),
         openPart: () => Effect.die("A batch opens nothing."),
+        preload: () => Effect.die("unused"),
         openRobot: () => Effect.die("A batch opens nothing."),
         syncRobot: (input) =>
           input.resume
@@ -923,6 +924,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         watch: () => SubscriptionRef.changes(local),
         rebuild: () => Effect.die("A batch needs no preview."),
         rebuildMilestone: () => Effect.die("A batch needs no milestone."),
+        releaseAssembly: Effect.void,
         preparePart: () => Effect.die("unused"),
         comparePreview: () => Effect.succeed(null),
         compareSent: (input) =>

@@ -145,6 +145,33 @@ it("only supplies requested centers on the bodies drawn from this edit", () => {
   expect(without?.baseCenters).toBeUndefined();
 });
 
+// A restored comparison has no engine history. Only the unedited inputs
+// may carry the speculative studio into another chat.
+it("warms the first partial edit before the shape arrives, even with a saved comparison", () => {
+  const base = { ...given(here), onshape };
+  const saved = builder().prepare("old", base);
+  const edit = given(changed("B", "14 mm"));
+  const cold = builder().buildPartly(edit, base, saved);
+  expect(cold?.made).toHaveLength(1);
+  for (const inputs of [
+    given(here),
+    { ...given(here), variables: [{ name: "extra", value: "1" }] },
+  ]) {
+    const ran: string[] = [];
+    const worker = makeBuilder(runtime, { onFeature: (id) => ran.push(id), onDrawing: () => {} });
+    worker.prime(inputs);
+    expect(ran).toContain("A");
+    ran.length = 0;
+    const warm = worker.buildPartly(edit, base, saved);
+    expect(warm?.file).toEqual(cold?.file);
+    expect(ran.includes("A")).toBe(inputs.variables.length > 0);
+    expect(ran).toContain("B");
+    ran.length = 0;
+    worker.buildPartly({ ...edit, draft: "another" }, base, saved);
+    expect(ran).toContain("A");
+  }
+});
+
 // Preparing a different tab in the same thread must not evict the edited studio.
 it("keeps the open part's incremental state while preparing another assembly tab", () => {
   const ran: string[] = [];

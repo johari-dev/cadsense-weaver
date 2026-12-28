@@ -234,8 +234,11 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
   // run in another studio and must be able to interrupt it, even in the same chat.
   type Request = Omit<BuildRequest, "id">;
   type Work = Request | Omit<CompareRequest, "id">;
-  let warming: { neededBy: (next: Request) => boolean; cancel: Deferred.Deferred<void> } | null =
-    null;
+  let warming: {
+    comparing: string | undefined;
+    neededBy: (next: Request) => boolean;
+    cancel: Deferred.Deferred<void>;
+  } | null = null;
   let foreground = 0;
   let quietAt = 0;
   const warm = Effect.fnUntraced(
@@ -244,6 +247,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
       if (foreground || (assembly && (yield* Clock.currentTimeMillis) < quietAt)) return false;
       warming = {
         cancel,
+        comparing: assembly ? request.original?.onshapePath : undefined,
         neededBy: (next) =>
           request.draft === next.draft &&
           (!assembly || (next.original !== undefined && next.cache?.path === request.cache?.path)),
@@ -274,6 +278,14 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     }
   });
 
+  // Killing a finishing comparison also loses the incremental studio.
+  // A live preview may briefly wait for its own shape before taking the
+  // base lock. Send can still reach build and preempt it immediately.
+  const finishComparison = Effect.fn("LocalBuilder.finishComparison")(function* (path: string) {
+    if (warming?.comparing !== path) return;
+    yield* oneAtATime.withPermit(Effect.void).pipe(Effect.timeoutOption("2 seconds"));
+  });
+
   const build = Effect.fn("LocalBuilder.build")(function* (request: Work) {
     foreground++;
     return yield* Effect.gen(function* () {
@@ -290,5 +302,15 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     );
   });
 
-  return { build, prepare, prepareAssembly, state: SubscriptionRef.changes(state) };
+  // Cancelling the queue interrupts an active preparation. An already
+  // finished one still holds its geometry until the process exits.
+  const releaseAssembly = oneAtATime.withPermit(stop);
+  return {
+    build,
+    prepare,
+    prepareAssembly,
+    releaseAssembly,
+    finishComparison,
+    state: SubscriptionRef.changes(state),
+  };
 });

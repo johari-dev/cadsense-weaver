@@ -3,6 +3,7 @@ import {
   type CadPlacedOn,
   type CadPreloadAssemblyInput,
   OnshapeUserId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Clock from "effect/Clock";
@@ -11,6 +12,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -24,8 +26,20 @@ import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { placeOf, readAssembly, type AssemblyTabs } from "./readAssembly.ts";
 
 const Last = Schema.fromJsonString(
-  Schema.Struct({ accountId: OnshapeUserId, ref: CadAssembly.fields.ref }),
+  Schema.Struct({
+    accountId: OnshapeUserId,
+    ref: CadAssembly.fields.ref,
+    threadId: Schema.optionalKey(ThreadId),
+  }),
 );
+export type PrepareLast = (
+  last: {
+    readonly threadId: ThreadId;
+    readonly accountId: OnshapeUserId;
+    readonly ref: CadAssembly["ref"];
+  },
+  signedOut: Effect.Effect<void>,
+) => Effect.Effect<void>;
 const encode = Schema.encodeEffect(Last);
 const decode = Schema.decodeUnknownEffect(Last);
 type Read = Effect.Success<ReturnType<typeof readAssembly>>;
@@ -64,7 +78,13 @@ export const make = Effect.fnUntraced(function* (
 
   // Finishing an older opening last must not make it the next startup's choice.
   const remember = Effect.fnUntraced(
-    function* (order: number, accountId: OnshapeUserId, ref: CadAssembly["ref"], isOpen: boolean) {
+    function* (
+      order: number,
+      threadId: ThreadId,
+      accountId: OnshapeUserId,
+      ref: CadAssembly["ref"],
+      isOpen: boolean,
+    ) {
       const same = last?.accountId === accountId && sameJson(placeOf(last), placeOf({ ref }));
       if (isOpen) {
         if (order < lastOpen) return;
@@ -73,8 +93,9 @@ export const make = Effect.fnUntraced(function* (
       // A sync of the old tab may finish during a newer opening of another one.
       if (same && order < lastOrder) return;
       lastOrder = order;
-      if (last?.accountId === accountId && sameJson(last.ref, ref)) return;
-      last = { accountId, ref };
+      if (last?.accountId === accountId && last.threadId === threadId && sameJson(last.ref, ref))
+        return;
+      last = { threadId, accountId, ref };
       yield* writeFileStringAtomically({ filePath, contents: yield* encode(last) }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
@@ -114,7 +135,11 @@ export const make = Effect.fnUntraced(function* (
         return;
       }
       // A Sync can have advanced past a still-unused preload.
-      if (remembered?.microversionId === version) return;
+      if (remembered?.microversionId === version) {
+        if (last?.threadId && last.ref === remembered && canContinue())
+          return { threadId: last.threadId, ref: remembered, accountId };
+        return;
+      }
     }
     if (!canContinue()) return;
     const scope = yield* Effect.scope;
@@ -128,7 +153,10 @@ export const make = Effect.fnUntraced(function* (
     if (shapes) yield* Fiber.join(shapes);
   }, Effect.scoped);
 
-  const preload = Effect.fn("CadAssemblies.preload")(function* ({ url }: CadPreloadAssemblyInput) {
+  const preload = Effect.fn("CadAssemblies.preload")(function* (
+    { url }: CadPreloadAssemblyInput,
+    prepareLast?: PrepareLast,
+  ) {
     if (bridge.canReadAhead?.() === false) return;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const now = yield* Clock.currentTimeMillis;
@@ -162,7 +190,7 @@ export const make = Effect.fnUntraced(function* (
     if (ahead !== current) return;
     ahead = job;
     if (current) yield* Deferred.succeed(current.stop, undefined);
-    yield* prepare(job, prepared).pipe(
+    const saved = yield* prepare(job, prepared).pipe(
       Effect.raceFirst(Deferred.await(job.stop)),
       Effect.ensuring(
         Effect.gen(function* () {
@@ -173,6 +201,16 @@ export const make = Effect.fnUntraced(function* (
         }),
       ),
     );
+    // The opening can join or replace the preload without waiting for the engine.
+    if (!url && saved && prepareLast) {
+      const signedOut = bridge.session.pipe(
+        Stream.filter((session) => session._tag !== "signed-in" || session.accountId !== accountId),
+        Stream.runHead,
+        Effect.flatMap((ended) => (Option.isSome(ended) ? Effect.void : Effect.never)),
+        Effect.ignore,
+      );
+      yield* prepareLast(saved, signedOut);
+    }
   }, Effect.ignore());
 
   const join = Effect.fnUntraced(function* (accountId: OnshapeUserId, tab: CadPlacedOn) {

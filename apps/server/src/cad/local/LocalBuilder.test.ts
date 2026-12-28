@@ -43,9 +43,12 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       while (true);
     }
   }
+  if (draft === "finishing") fs.writeFileSync(modelPath + ".pid", String(process.pid));
   send({ type: "feature", id, featureId: "A" });
   send({ type: "feature", id, featureId: "B" });
+  if (draft === "finishing") while (!fs.existsSync(modelPath + ".release")) await new Promise(resolve => setTimeout(resolve, 10));
   if (draft === "hangs") while (true);
+  if (draft === "stuck comparison") { send({ type: "feature", id, featureId: "stuck" }); while (true); }
   if (draft === "hangs while drawing") { send({ type: "drawing", id }); while (true); }
   if (draft === "crashes") process.exit(3);
   if (draft === "fills up") { process.stderr.write("JavaScript heap out of memory"); process.exit(134); }
@@ -332,6 +335,37 @@ it.live("P5 ends the worker when nobody needs it", () =>
   ),
 );
 
+it.live(
+  "switching robots releases an idle speculative worker and leaves a foreground build alone",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const { builder, build, until, ended, modelPath, fs } = yield* setUp({ puppet: true });
+        yield* builder.prepareAssembly({
+          draft: "fine",
+          features: [],
+          looks: [],
+          variables: [],
+          sketchText: null,
+          mayFail: [],
+          modelPath,
+          onshape: null,
+        });
+        yield* builder.releaseAssembly;
+        yield* ended;
+        const foreground = yield* Effect.forkChild(build("finishing"));
+        yield* until((state) => state?.buildingId === "B");
+        const release = yield* Effect.forkChild(builder.releaseAssembly, {
+          startImmediately: true,
+        });
+        yield* fs.writeFileString(modelPath + ".release", "");
+        assert.strictEqual((yield* Fiber.join(foreground)).type, "built");
+        yield* Fiber.join(release);
+        yield* ended;
+      }),
+    ),
+);
+
 it.live("a background comparison yields the worker to another draft", () =>
   run(
     Effect.gen(function* () {
@@ -353,6 +387,51 @@ it.live("a background comparison yields the worker to another draft", () =>
       yield* Fiber.join(preparing);
     }),
   ),
+);
+
+it.live(
+  "a check of the same synced shape keeps a finishing comparison but preempts a stuck one",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const { builder, until, modelPath, fs } = yield* setUp({ puppet: true });
+        const inputs = { features: [], variables: [], mayFail: [], sketchText: null };
+        const request = {
+          ...inputs,
+          looks: [],
+          modelPath,
+          onshape: null,
+          original: { ...inputs, onshapePath: modelPath + ".synced" },
+        };
+        const base = {
+          ...inputs,
+          draft: "fresh",
+          looks: [],
+          modelPath,
+          onshape: { path: request.original.onshapePath },
+        };
+        const check = builder
+          .finishComparison(base.onshape.path)
+          .pipe(Effect.andThen(builder.build(base)));
+        const warming = yield* Effect.forkChild(
+          builder.prepareAssembly({ ...request, draft: "finishing" }),
+        );
+        yield* until((state) => state?.buildingId === "B");
+        const pid = Number(yield* fs.readFileString(modelPath + ".pid"));
+        const foreground = yield* Effect.forkChild(check, { startImmediately: true });
+        yield* fs.writeFileString(modelPath + ".release", "");
+        const done = yield* Fiber.join(foreground);
+        assert.strictEqual(done.type === "built" && done.reused, pid);
+        yield* Fiber.join(warming);
+        const stuck = yield* Effect.forkChild(
+          builder.prepareAssembly({ ...request, draft: "stuck comparison" }),
+        );
+        yield* until((state) => state?.buildingId === "stuck");
+        const next = yield* check.pipe(Effect.timeout("5 seconds"));
+        assert.isTrue(next.type === "built" && next.reused !== pid);
+        yield* Fiber.interrupt(stuck);
+      }),
+    ),
 );
 
 // A strict check does not use the partial comparison, even for the very same

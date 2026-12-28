@@ -123,7 +123,10 @@ interface PendingShape {
 export class CadAssemblies extends Context.Service<
   CadAssemblies,
   {
-    readonly preload: (input: CadPreloadAssemblyInput) => Effect.Effect<void>;
+    readonly preload: (
+      input: CadPreloadAssemblyInput,
+      prepareLast?: PreloadAssembly.PrepareLast,
+    ) => Effect.Effect<void>;
     /**
      * Replaces the thread's assembly. Ends once the pieces are known. Their shapes follow. `onSaved` hears its
      * revision as soon as it is there, also when the caller is interrupted in that moment.
@@ -1635,7 +1638,7 @@ const make = Effect.gen(function* () {
             // A limited opening with a drawing is also the user's robot.
             // "Load the rest" continues it through Sync, even after a restart.
             opened.saved?.assembly === assembly && opened.saved.robot?.revision === saved.revision
-              ? ahead.remember(order, accountId, assembly.ref, request !== undefined)
+              ? ahead.remember(order, threadId, accountId, assembly.ref, request !== undefined)
               : Effect.void,
           ),
         ),

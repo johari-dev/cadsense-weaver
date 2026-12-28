@@ -1,5 +1,7 @@
 import {
+  type CadAssembly,
   type CadError,
+  type CadPreloadAssemblyInput,
   type OnshapeElementId,
   type CadLocalError,
   type CadPartStudioRef,
@@ -28,6 +30,7 @@ import type { OnlyInPlaceOf } from "../mirror/CadMirror.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { standsAlone } from "../variableUsers.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
+import type { PrepareLast } from "./preloadAssembly.ts";
 
 /**
  * Why the open part still shows an older state of Onshape than the robot: it has work that nobody sent,
@@ -51,6 +54,7 @@ const AGENT_WAIT = "15 seconds";
 export class CadPartAndRobot extends Context.Service<
   CadPartAndRobot,
   {
+    readonly preload: (input: CadPreloadAssemblyInput) => Effect.Effect<void>;
     /**
      * As in `CadAssemblies`, with `onlyIfEmpty` never in the place of anything, and with `untilShown` until it
      * is there. Then goes on to bring the open part up to date, without the caller waiting.
@@ -354,23 +358,22 @@ const make = Effect.gen(function* () {
         return Effect.fail(now.stoppedBy ?? new CadRequestError({ reason: "no-model" }));
       }),
     );
-  const priority = new Map<
-    ThreadId,
-    {
-      choose: (tab?: PartStudio) => Effect.Effect<void>;
-      stop: Deferred.Deferred<void>;
-    }
-  >();
+  let opening = 0;
+  let lastRobot: CadAssembly["ref"] | undefined;
+  let priority:
+    | {
+        threadId: ThreadId;
+        choose: (tab?: PartStudio) => Effect.Effect<void>;
+        stop: Deferred.Deferred<void>;
+      }
+    | undefined;
   // The same signal as the CAD note at the start of a message. Never hold up the agent.
   const notes = yield* Effect.serviceOption(TurnNotes.TurnNotes);
   if (Option.isSome(notes))
     yield* notes.value.signUp(({ threadId }) =>
-      Effect.as(priority.get(threadId)?.choose() ?? Effect.void, null),
+      Effect.as(priority?.threadId === threadId ? priority.choose() : Effect.void, null),
     );
-  /** Only on opening, never on a sync. Start with the tabs with the most distinct pieces. */
-  const preparePicks = Effect.fnUntraced(function* (threadId: ThreadId, revision: number) {
-    const { assembly, revision: now } = yield* assemblies.read({ threadId });
-    if (revision !== now) return;
+  const tabsOf = (assembly: CadAssembly) => {
     const { ref, sources } = assembly;
     const tabs = new Map<OnshapeElementId, number>();
     for (const index of CadAssemblies.orderOf(assembly)) {
@@ -385,8 +388,86 @@ const make = Effect.gen(function* () {
       tabs.set(source.elementId, index);
       if (tabs.size === 3) break;
     }
+    return tabs;
+  };
+
+  let startup: { source?: CadPartStudioRef; stop: Deferred.Deferred<void> } | undefined;
+  const stopStartup = Effect.suspend(() =>
+    startup ? Deferred.succeed(startup.stop, undefined).pipe(Effect.asVoid) : Effect.void,
+  );
+  const prepareLast: PrepareLast = Effect.fnUntraced(function* (
+    { threadId, accountId, ref },
+    signedOut,
+  ) {
+    // A delayed preload must never take priority back from an explicit opening.
+    if (opening) return;
+    const stop = yield* Deferred.make<void>();
+    yield* stopStartup;
+    if (opening) return;
+    startup = { stop };
+    lastRobot = ref;
+    const work = Effect.gen(function* () {
+      const { assembly, revision } = yield* assemblies.read({ threadId });
+      if (!sameJson(assembly.ref, ref) || startup?.stop !== stop) return;
+      const replaced = assemblies.status({ threadId }).pipe(
+        Stream.filter((now) => now?.revision !== revision),
+        Stream.runHead,
+      );
+      yield* Effect.raceFirst(
+        Effect.gen(function* () {
+          const read = yield* mirror.preparePicks(accountId);
+          for (const elementId of tabsOf(assembly).keys()) {
+            const source = { ...ref, elementId };
+            const inputs = yield* read(source);
+            if (!inputs?.savedModelId) continue;
+            if (startup?.stop !== stop) return;
+            startup.source = source;
+            yield* rebuilds.preparePart({
+              ...inputs,
+              threadId,
+              prime: true,
+              shape: Effect.succeed(inputs.savedModelId),
+            });
+            return;
+          }
+        }),
+        replaced,
+      );
+    });
+    yield* work.pipe(
+      Effect.raceFirst(Effect.raceFirst(signedOut, Deferred.await(stop))),
+      Effect.ignore,
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (startup?.stop === stop) startup = undefined;
+        }),
+      ),
+      Effect.forkIn(scope),
+    );
+  });
+
+  /** Only on opening, never on a sync. Start with the tabs with the most distinct pieces. */
+  const preparePicks = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    revision: number,
+    order: number,
+  ) {
+    const { assembly, revision: now } = yield* assemblies.read({ threadId });
+    if (order !== opening || revision !== now) return;
+    const { ref, sources } = assembly;
+    const previous = priority;
+    priority = undefined;
+    if (previous) yield* Deferred.succeed(previous.stop, undefined);
+    if (lastRobot && !sameJson(lastRobot, ref)) {
+      yield* stopStartup;
+      yield* rebuilds.releaseAssembly;
+    }
+    if (order !== opening) return;
+    lastRobot = ref;
+    const tabs = tabsOf(assembly);
     if (!tabs.size) return;
     const queue = [...tabs.keys()].map((elementId) => ({ ...ref, elementId }));
+    const first = queue[0];
     const read = yield* mirror.preparePicks();
     const status = assemblies.status({ threadId });
     const replaced = status.pipe(
@@ -413,10 +494,8 @@ const make = Effect.gen(function* () {
       }
       yield* Deferred.succeed(active, undefined);
     });
-    // Reopening an unchanged robot can keep its revision.
-    const previous = priority.get(threadId);
-    priority.set(threadId, { choose, stop });
-    if (previous) yield* Deferred.succeed(previous.stop, undefined);
+    if (order !== opening) return;
+    priority = { threadId, choose, stop };
     const work = Effect.gen(function* () {
       while (queue.length) {
         const cancel = yield* Deferred.make<void>();
@@ -437,9 +516,9 @@ const make = Effect.gen(function* () {
           }),
         );
         const prepare = Effect.gen(function* () {
-          const [inputs, modelId] = yield* Effect.all([read(source), shape], { concurrency: 2 });
-          if (inputs && modelId !== null)
-            yield* rebuilds.preparePart({ ...inputs, threadId, modelId });
+          const inputs = yield* read(source);
+          if (inputs)
+            yield* rebuilds.preparePart({ ...inputs, threadId, shape, prime: source === first });
         });
         yield* Effect.raceFirst(prepare.pipe(Effect.ignore), Deferred.await(cancel));
         running = undefined;
@@ -450,7 +529,7 @@ const make = Effect.gen(function* () {
     yield* Effect.raceFirst(work, Effect.raceFirst(replaced, Deferred.await(stop))).pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          if (priority.get(threadId)?.stop === stop) priority.delete(threadId);
+          if (priority?.stop === stop) priority = undefined;
         }),
       ),
     );
@@ -458,6 +537,7 @@ const make = Effect.gen(function* () {
 
   const openRobot = (input: CadOpenAssemblyInput): Effect.Effect<void, CadError> =>
     Effect.suspend(() => {
+      const order = ++opening;
       let own: number | null = null;
       const open = unlessTaken(
         andThenRefresh((one: CadOpenAssemblyInput) =>
@@ -469,7 +549,10 @@ const make = Effect.gen(function* () {
               Effect.tap(() =>
                 own === null
                   ? Effect.void
-                  : preparePicks(one.threadId, own).pipe(Effect.ignore, Effect.forkIn(scope)),
+                  : preparePicks(one.threadId, own, order).pipe(
+                      Effect.ignore,
+                      Effect.forkIn(scope),
+                    ),
               ),
             ),
         ),
@@ -516,7 +599,16 @@ const make = Effect.gen(function* () {
   ) {
     const read = Effect.fnUntraced(function* ({ onlyOver, ...input }: CadImportInput) {
       const tab = parseTabUrl(input.url);
-      const choose = priority.get(input.threadId)?.choose;
+      if (startup && Option.isSome(tab)) {
+        const { documentId, workspaceId, elementId } = tab.value;
+        if (
+          startup.source?.documentId !== documentId ||
+          startup.source.workspaceId !== workspaceId ||
+          startup.source.elementId !== elementId
+        )
+          yield* stopStartup;
+      }
+      const choose = priority?.threadId === input.threadId ? priority.choose : undefined;
       if (choose && Option.isSome(tab)) yield* choose(tab.value);
       yield* Effect.asVoid(
         mirror.importPartStudio(
@@ -626,6 +718,9 @@ const make = Effect.gen(function* () {
 
   return CadPartAndRobot.of({
     settled,
+    preload: Effect.fn("CadPartAndRobot.preload")((input) =>
+      assemblies.preload(input, prepareLast),
+    ),
     openRobot,
     syncRobot,
     openPart,
