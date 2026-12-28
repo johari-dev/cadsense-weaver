@@ -15136,7 +15136,18 @@ tableScenario("document Send: a known preview mismatch still checks both parts",
 
 // A second click replaces the first batch. The assembly itself must still serve the sent
 // picture, even if the branch mesh arrived before its positions or the robot worker is busy.
-for (const delay of ["mesh", "positions", "failed positions", "worker", "none", "editing", "queued exact"] as const) {
+for (const delay of [
+  "mesh",
+  "positions",
+  "failed positions",
+  "worker",
+  "none",
+  "editing",
+  "twice",
+  "queued local",
+  "queued exact",
+  "withdrawn",
+] as const) {
   scenario(
     `quick second Send keeps the sent robot, waiting on ${delay}`,
     (world) =>
@@ -15179,7 +15190,7 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none", 
         );
         const shapes = Context.get(store, CadModels.CadShapes);
         let saving = Effect.void;
-        const services = yield* Layer.build(CadAssemblies.layer).pipe(
+        const startAssembly = Layer.build(Layer.fresh(CadAssemblies.layer)).pipe(
           Effect.provideService(OnshapeBridge.OnshapeBridge, bridge),
           Effect.provideService(CadModels.CadShapes, {
             ...shapes,
@@ -15187,7 +15198,7 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none", 
           }),
           Effect.provide(store),
         );
-        const assemblies = Context.get(services, CadAssemblies.CadAssemblies);
+        const assemblies = Context.get(yield* startAssembly, CadAssemblies.CadAssemblies);
         placing.keepSentDrawing = (input) => assemblies.keepSentDrawing(input).pipe(Effect.orDie);
         const tab = world.draft().manifest!.source;
         yield* assemblies.open({
@@ -15232,8 +15243,9 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none", 
         assert.isNotNull(local);
         let expected = local!.modelId;
         let finishDrawing = Effect.void;
-        const editing = delay === "editing" || delay === "queued exact";
-        if (delay === "mesh" || delay === "editing") world.comparing.before = NOT_HERE;
+        const editing = ["editing", "twice", "queued local", "queued exact"].includes(delay);
+        if (delay === "mesh" || delay === "withdrawn" || (editing && delay !== "queued exact"))
+          world.comparing.before = NOT_HERE;
         else {
           const shown = yield* previewed(world);
           if (shown._tag !== "ready" || !shown.microversionId)
@@ -15250,7 +15262,8 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none", 
               modelId: shown.modelId,
             }),
           );
-          if (delay === "none" || delay === "queued exact") expected = (yield* Fiber.join(exact))!.modelId;
+          if (delay === "none" || delay === "queued exact")
+            expected = (yield* Fiber.join(exact))!.modelId;
           else if (delay === "failed positions") assert.isNull(yield* Fiber.join(exact));
           else {
             yield* Deferred.await(reached).pipe(Effect.timeout("2 seconds"));
@@ -15264,36 +15277,72 @@ for (const delay of ["mesh", "positions", "failed positions", "worker", "none", 
           assert.isFalse(robot.isWhole);
           assert.strictEqual((yield* assemblies.readModel({ threadId })).modelId, expected);
         });
-        if (editing) {
+        if (editing || delay === "withdrawn") {
           world.keepLaterEdits();
           onshape.interfere({ on: isMerge, before: pause });
         }
         const sent = yield* world.sendAll;
-        if (editing) {
+        if (delay === "withdrawn") {
           yield* Deferred.await(reached).pipe(Effect.timeout("3 seconds"));
-          world.changeVariable("width", "48 mm");
-          const newer = yield* save(0.48);
-          yield* world.built(false, {
-            level: "probable", modelId: newer, made: [{ partId: "Boss", name: "Plate", syncedPartId: "Boss" }],
-            doubtful: [], features: [], leftOut: [],
-          });
-          const next = yield* assemblies.drawDraft({ ...input, modelId: newer, draftRevision: world.draft().revision });
-          assert.isNotNull(next);
-          assert.notStrictEqual(next!.modelId, expected);
-          if (delay === "queued exact") yield* world.queueAfter(sent.batchId);
+          yield* world.built(false);
           yield* Deferred.succeed(release, undefined);
           yield* world.refreshed;
-          const receipt = Option.getOrThrow(yield* Stream.runHead(status))!;
+          assert.strictEqual(
+            (yield* assemblies.readModel({ threadId })).modelId,
+            before.robot!.modelId,
+          );
+          return;
+        }
+        if (editing) {
+          yield* Deferred.await(reached).pipe(Effect.timeout("3 seconds"));
+          for (const size of delay === "twice" ? [48, 50] : [48]) {
+            world.changeVariable("width", size + " mm");
+            const newer = yield* save(size / 100);
+            yield* world.built(false, {
+              level: "probable",
+              modelId: newer,
+              made: [{ partId: "Boss", name: "Plate", syncedPartId: "Boss" }],
+              doubtful: [],
+              features: [],
+              leftOut: [],
+            });
+            const next = yield* assemblies.drawDraft({
+              ...input,
+              modelId: newer,
+              draftRevision: world.draft().revision,
+            });
+            assert.isNotNull(next);
+            assert.notStrictEqual(next!.modelId, expected);
+          }
+          if (delay === "queued exact" || delay === "queued local")
+            yield* world.queueAfter(sent.batchId);
+          yield* Deferred.succeed(release, undefined);
+          yield* world.refreshed;
+          yield* check;
+          const restarted = Context.get(yield* startAssembly, CadAssemblies.CadAssemblies);
+          assert.strictEqual((yield* restarted.readModel({ threadId })).modelId, expected);
+          const resumed = restarted.status({ threadId });
+          assert.isTrue(Option.getOrThrow(yield* Stream.runHead(resumed))!.robot?.isUnconfirmed);
           initial = shape(0.361);
           const main = yield* Deferred.make<void>();
           saving = Deferred.await(main);
-          yield* assemblies.sync({ threadId });
-          const loading = Option.getOrThrow(yield* Stream.runHead(status))!;
-          assert.isTrue(loading.isLoading);
-          onshape.events.push(`old ${before.robot!.modelId}, sent ${expected}, edit ${next!.modelId}, receipt ${receipt.robot?.modelId}, loading ${loading.robot?.modelId}`);
+          yield* restarted.sync({ threadId });
+          const loading = Option.getOrThrow(yield* Stream.runHead(resumed))!;
           yield* Deferred.succeed(main, undefined);
+          assert.isTrue(loading.isLoading);
+          assert.notStrictEqual(loading.ref.microversionId, before.ref.microversionId);
           assert.strictEqual(loading.robot?.modelId, expected);
-          assert.strictEqual(receipt.robot?.modelId, expected);
+          assert.isFalse(loading.robot?.isWhole);
+          assert.isTrue(loading.robot?.isUnconfirmed);
+          const final = Option.getOrThrow(
+            yield* resumed.pipe(
+              Stream.filter((s) => s?.isLoading === false),
+              Stream.runHead,
+            ),
+          )!.robot!;
+          assert.isTrue(final.isWhole);
+          assert.isUndefined(final.isUnconfirmed);
+          assert.notStrictEqual(final.modelId, before.robot!.modelId);
           return;
         }
         const first = yield* world.landed.pipe(Effect.timeout("3 seconds"));
