@@ -1,14 +1,25 @@
-import type { CadDraftPreview } from "@t3tools/contracts";
+import type { CadDraft, CadDraftPreview } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { valueChanges } from "../edit/sharedSizes";
+import { cadChanges, fieldLabel } from "./cadChanges";
 import { isNewFailure, problemName } from "./cadStage";
 
 /** One line while the draft's shape is missing. The caller keys it by draft revision. */
-export function CadPreviewNote({ preview }: { readonly preview?: CadDraftPreview | undefined }) {
+export function CadPreviewNote({
+  preview,
+  draft,
+}: {
+  readonly preview?: CadDraftPreview | undefined;
+  readonly draft?: CadDraft | null;
+}) {
   const gt = useGT();
-  if (!preview || preview._tag === "building")
-    return <Waiting estimate={preview?.estimateSeconds} />;
+  if (!preview || preview._tag === "building") {
+    // The estimate covers the Onshape preview, excluding time spent rebuilding locally.
+    const estimate = preview?.estimateSeconds;
+    return <Waiting key={estimate} estimate={estimate} size={draft ? changedSize(draft) : null} />;
+  }
   if (preview._tag === "ready") return null;
   if (preview._tag === "failed") {
     const first = preview.problems.find(isNewFailure) ?? preview.problems[0];
@@ -30,7 +41,31 @@ export function CadPreviewNote({ preview }: { readonly preview?: CadDraftPreview
   }
 }
 
-function Waiting({ estimate }: { readonly estimate: number | undefined }) {
+function changedSize({ variableStudios, variableChanges, operations, baseFeatures }: CadDraft) {
+  // Both lists are in document order. Only a single change identifies the edit unambiguously.
+  if (operations.length + variableChanges.length !== 1) return null;
+  if (operations.length) {
+    const [edit] = cadChanges(operations, baseFeatures);
+    const value = edit?.values[0];
+    if (!edit || !value || value.field === "name" || edit.values.length !== 1) return null;
+    return `${edit.name} ${fieldLabel(value.field)} ${value.from} → ${value.to}`;
+  }
+  const [change] = valueChanges(variableStudios, variableChanges);
+  if (!change?.from || !change.to) return null;
+  const row = variableStudios
+    .find(({ elementId }) => elementId === change.elementId)
+    ?.variables.find(({ name }) => name === change.name);
+  const label = (typeof row?.description === "string" && row.description.trim()) || change.name;
+  return `${label} ${change.from} → ${change.to}`;
+}
+
+function Waiting({
+  estimate,
+  size,
+}: {
+  readonly estimate: number | undefined;
+  readonly size: string | null;
+}) {
   const gt = useGT();
   const [elapsed, setElapsed] = useState(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the estimate in step with the clock only while waiting
@@ -42,6 +77,10 @@ function Waiting({ estimate }: { readonly estimate: number | undefined }) {
     );
     return () => window.clearInterval(timer);
   }, []);
+  if (size)
+    return estimate && estimate > elapsed
+      ? gt`${{ size }}, exact shape in about ${{ seconds: estimate - elapsed }} s`
+      : gt`${{ size }}, exact shape is coming`;
   if (estimate && estimate > elapsed)
     return gt`Exact shape in about ${{ seconds: estimate - elapsed }} s`;
   return (

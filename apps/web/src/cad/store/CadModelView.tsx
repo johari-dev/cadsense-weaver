@@ -6,7 +6,13 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { CAD_WS_METHODS, CadNotAvailableError, CadRequestError } from "@t3tools/contracts";
+import {
+  type CadModelSource,
+  type ScopedThreadRef,
+  CAD_WS_METHODS,
+  CadNotAvailableError,
+  CadRequestError,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
@@ -17,9 +23,11 @@ import type { CadPictureSlotProps, CadShownSlotProps, CadShownSource } from "../
 import {
   type CadModelRequest,
   type CadModelState,
+  type CadModelStoreInput,
   createCadModelStore,
   type OpenCadModel,
 } from "./cadModelStore";
+import { cadHeaderEnd, readCadHeader } from "../viewer/cadGeometry";
 import { followClayView } from "../clayView";
 import { createCadStills } from "./cadStills";
 import { CadServerLostError, downloadModel } from "./downloadModel";
@@ -48,17 +56,14 @@ const isRequestError = Schema.is(CadRequestError);
 const stills = createCadStills();
 void stills.warmUp();
 
-const cadModels = createCadModelStore({
-  createViewer: async () => {
-    const viewer = (await import("../viewer/cadViewer")).createCadViewer((canvas) => {
-      const frame = canvas.closest("[data-cad-frame]");
-      if (!frame) return null;
-      const style = getComputedStyle(frame);
-      return { x: parseFloat(style.paddingLeft), y: parseFloat(style.paddingBottom) };
-    });
-    followClayView(viewer);
-    return viewer;
-  },
+function modelUrl({ environmentId }: ScopedThreadRef, relativeUrl: string) {
+  const connection = readPreparedConnection(environmentId);
+  const url = connection && resolveAssetUrl(connection.httpBaseUrl, relativeUrl);
+  if (!url) throw new CadServerLostError();
+  return url;
+}
+
+const modelFiles: Pick<CadModelStoreInput, "readModel" | "download"> = {
   readModel: async ({ environmentId, threadId }, source, signal) => {
     while (true) {
       const quiet = { reportFailure: false };
@@ -101,12 +106,68 @@ const cadModels = createCadModelStore({
       signal.throwIfAborted();
     }
   },
-  download: async ({ environmentId }, file, signal) => {
-    const connection = readPreparedConnection(environmentId);
-    const url = connection && resolveAssetUrl(connection.httpBaseUrl, file.relativeUrl);
-    if (!url) throw new CadServerLostError();
-    return downloadModel(url, file.byteLength, signal);
+  download: async (thread, file, signal) =>
+    downloadModel(modelUrl(thread, file.relativeUrl), file.byteLength, signal),
+};
+
+/** Assembly files omit their parts' feature ids. Recover them from exactly the
+ * Part Studio model used for this occurrence, without loading another viewer. */
+export async function readEditBody(
+  thread: ScopedThreadRef,
+  source: CadModelSource,
+  partId: string,
+  expectedModelId: string | null,
+  signal: AbortSignal,
+) {
+  const file = await modelFiles.readModel(thread, source, signal);
+  if (!file || signal.aborted || (expectedModelId !== null && file.modelId !== expectedModelId))
+    return null;
+  if (
+    source._tag === "synced" &&
+    (!("microversionId" in file) || file.microversionId !== source.base?.microversionId)
+  )
+    return null;
+  // Most headers fit in the first range. Never download the studio's mesh just to pick on the robot.
+  const url = modelUrl(thread, file.relativeUrl);
+  const range = async (start: number, end: number) => {
+    const response = await fetch(url, {
+      signal,
+      cache: "no-store",
+      headers: { Range: `bytes=${start}-${end - 1}` },
+    });
+    if (!response.ok || (start > 0 && response.status !== 206)) throw new CadServerLostError();
+    return response.arrayBuffer();
+  };
+  let bytes = await range(0, Math.min(file.byteLength, 64 * 1024));
+  const end = cadHeaderEnd(bytes);
+  if (end > file.byteLength) return null;
+  if (bytes.byteLength < end) {
+    const rest = await range(bytes.byteLength, end);
+    if (bytes.byteLength + rest.byteLength !== end) return null;
+    const all = new Uint8Array(end);
+    all.set(new Uint8Array(bytes));
+    all.set(new Uint8Array(rest), bytes.byteLength);
+    bytes = all.buffer;
+  }
+  signal.throwIfAborted();
+  const body = readCadHeader(bytes).header.parts.find((part) => part.partId === partId);
+  if (!body) return null;
+  const { faceIds, edgeIds, faceFeatureIds } = body;
+  return { faceIds, edgeIds, faceFeatureIds };
+}
+
+const cadModels = createCadModelStore({
+  createViewer: async () => {
+    const viewer = (await import("../viewer/cadViewer")).createCadViewer((canvas) => {
+      const frame = canvas.closest("[data-cad-frame]");
+      if (!frame) return null;
+      const style = getComputedStyle(frame);
+      return { x: parseFloat(style.paddingLeft), y: parseFloat(style.paddingBottom) };
+    });
+    followClayView(viewer);
+    return viewer;
   },
+  ...modelFiles,
   stills,
   gpuLimitBytes: GPU_LIMIT_BYTES,
 });
@@ -128,12 +189,14 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   const opened = useRef<OpenCadModel>(null);
   // The parent may pass new objects for the same thread and model, so the effects go by their ids.
   const { environmentId, threadId } = props.threadRef;
+  const thread = JSON.stringify([environmentId, threadId]);
   const request = JSON.stringify([environmentId, threadId, props.source, revision]);
   const requested = useRef(request);
   /** Counts the times the user asked for it again after it failed. */
   const [attempt, setAttempt] = useState(0);
   const [reported, setReported] = useState<{
     readonly request: string;
+    readonly thread: string;
     readonly state: CadModelState;
     readonly onScreen: Facts | null;
   }>();
@@ -144,7 +207,12 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   // What was reported for another request is about another model, even in the render that asks for
   // this one: children label and measure what they are told is live.
   const state: CadModelState =
-    reported?.request === request ? reported.state : { phase: "loading", onScreen: null };
+    reported?.request === request ||
+    (reported?.thread === thread &&
+      (reported.state.phase === "live" || reported.state.phase === "still") &&
+      reported.state.modelId === props.modelId)
+      ? reported.state
+      : { phase: "loading", onScreen: null };
   const isShown = state.phase === "live" || state.phase === "still";
 
   // Layout effects, so a still is in place before the browser paints the thread's text.
@@ -161,16 +229,21 @@ export function CadModelView<Source extends CadShownSource, Facts>(
             ? nameOf(next.onScreen)
             : null;
       const onScreen = factsOf.current.get(visible.current ?? "") ?? null;
-      setReported({ request: requested.current, state: next, onScreen });
+      setReported({ thread, request: requested.current, state: next, onScreen });
     });
     opened.current = model;
     return () => {
       opened.current = null;
       model.close();
     };
-  }, [environmentId, threadId]);
+  }, [environmentId, threadId, thread]);
   const show = useEffectEvent(() =>
-    opened.current?.show({ source: props.source, revision, isHeld: props.isHeld ?? false }),
+    opened.current?.show({
+      source: props.source,
+      revision,
+      modelId: props.modelId,
+      isHeld: props.isHeld ?? false,
+    }),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- before the effect below, so that they are known when the store tells what is on screen
   useLayoutEffect(() => {
@@ -189,7 +262,10 @@ export function CadModelView<Source extends CadShownSource, Facts>(
 
   return (
     <div className="relative size-full">
-      <div ref={host} className="absolute inset-0 overflow-hidden" />
+      <div
+        ref={host}
+        className="absolute inset-0 overflow-hidden [translate:var(--cad-slide,0px)] motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out"
+      />
       {props.children(
         state.phase,
         state.phase === "live" ? state.viewer : null,
@@ -197,6 +273,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
         state.phase === "failed"
           ? { error: state.error, retry: () => setAttempt(attempt + 1) }
           : null,
+        state.phase === "loading" ? state.select : undefined,
       )}
     </div>
   );

@@ -744,6 +744,8 @@ function useLocalNews(
 /** Says above the model where the shape on screen comes from and what it leaves out. */
 export function CadShapeLabel(props: {
   readonly shown: CadModelSource;
+  readonly merged: boolean;
+  readonly isBehind: boolean;
   readonly isPreviewing: boolean;
   readonly copy: LocalCopy;
   /** The rebuild that made this computer's shape on screen. */
@@ -763,13 +765,13 @@ export function CadShapeLabel(props: {
       ? FlagIcon
       : isLocal
         ? LaptopIcon
-        : shown._tag === "batch"
+        : shown._tag === "batch" && !props.merged
           ? GitBranchIcon
           : CloudIcon;
   const doubtful = isLocal ? (result?.partly?.doubtful.length ?? 0) : 0;
   const count =
     isLocal && result !== null ? (result.partly?.leftOut ?? missingFeatures(result)).length : 0;
-  const isOlder = isDraft && shown.draftRevision !== copy.draftRevision;
+  const isOlder = props.isBehind || (isDraft && shown.draftRevision !== copy.draftRevision);
   const leavesOut =
     props.isPreviewing && !milestone && !isOlder
       ? []
@@ -805,7 +807,7 @@ export function CadShapeLabel(props: {
         ? gt`Onshape preview`
         : isLocal
           ? gt`Local only`
-          : shown._tag === "batch"
+          : shown._tag === "batch" && !props.merged
             ? gt`Onshape · Temporary branch`
             : gt`Onshape Main`;
   const detail = isOld

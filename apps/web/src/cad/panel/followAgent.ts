@@ -55,11 +55,13 @@ export function useFollowAgent(
     readonly isVisible: boolean;
     /** Null while there is only one of the two. */
     readonly view: RobotOrPart | null;
+    /** Null until the assembly says whether the edited studio is one of its sources. */
+    readonly partInAssembly: boolean | null;
     /** When the agent last changed something on each. */
     readonly agentAt: Readonly<Record<RobotOrPart, string | undefined>>;
   },
 ) {
-  const { panel, isVisible, view, agentAt } = options;
+  const { panel, isVisible, view, agentAt, partInAssembly } = options;
   const key = scopedThreadKey(threadRef);
   const shell = useQuietThreadShell(threadRef);
   const lastMessage = shell?.latestUserAuthoredMessageAt ?? shell?.latestUserMessageAt ?? "none";
@@ -72,10 +74,12 @@ export function useFollowAgent(
     if (view === null || at === null || at <= (seen ?? 0)) return;
     const stays =
       agentsView === view ||
+      (view === "robot" && partInAssembly) ||
       // Nobody saw it when it came, and the user has gone on since.
       !isNew ||
       leftAfter === lastMessage ||
       (panel.current !== null && isInUse(panel.current, touchedAfter.get(key) === lastMessage));
+    if (!stays && view === "robot" && partInAssembly === null) return;
     keep({ seen: at, ...(!stays && { view: agentsView }) });
   });
   const isShown = isVisible && view !== null;
@@ -83,7 +87,7 @@ export function useFollowAgent(
   useEffect(() => {
     if (isShown) follow();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once for each edit of the agent
-  }, [isShown, at]);
+  }, [isShown, at, partInAssembly]);
   return {
     /** For a click of the user's. Whoever goes to where the agent works goes along with it again. */
     choose: (next: RobotOrPart) =>

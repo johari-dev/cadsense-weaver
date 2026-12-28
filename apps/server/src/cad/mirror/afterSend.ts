@@ -14,16 +14,92 @@ import { type Edits, rebaseExternal } from "./rebaseExternal.ts";
 import { variableChangesOn } from "./variableChanges.ts";
 
 /** From the saved send, only once the merge was found in main. */
-export type Sent = Pick<CadBatch, "plan" | "featureIds"> &
-  Pick<CadManifest, "accountId" | "apiVersion"> &
-  Pick<CadDraft, "workingFeatures" | "historySince"> & {
+type SentTab = Pick<CadBatch, "plan" | "featureIds"> &
+  Pick<CadDraft, "workingFeatures" | "historySince">;
+export type Sent = SentTab &
+  Pick<CadManifest, "accountId" | "apiVersion"> & {
+    readonly siblings?: readonly SentTab[];
     /** The cutoff for a second click, in the freshly numbered undo history. */
     readonly onRebased?: (revisionAt: (before: number) => number) => void;
   };
 
+/** A clean selection can disappear on a switch. Keep at least one exact history
+ * and every sent feature or appearance tied to its original tab. */
+export const matchesSend = (
+  owner: Pick<Sent, "accountId" | "apiVersion">,
+  expected: readonly { plan: CadBatch["plan"]; historySince?: number }[],
+  tabs: readonly CadDraft[],
+) => {
+  const matches = (one: (typeof expected)[number]) =>
+    tabs.some(
+      (tab) =>
+        sameJson(tab.manifest?.source, one.plan.source) &&
+        (tab.placementSince ?? tab.historySince) === one.historySince,
+    );
+  return (
+    tabs.every(
+      ({ manifest }) =>
+        manifest &&
+        manifest.accountId === owner.accountId &&
+        manifest.apiVersion === owner.apiVersion &&
+        manifest.source.documentId === expected[0]?.plan.source.documentId &&
+        manifest.source.workspaceId === expected[0]?.plan.source.workspaceId,
+    ) &&
+    expected.some(matches) &&
+    expected.every(
+      (one) => (!one.plan.operations.length && !one.plan.partLooks?.length) || matches(one),
+    )
+  );
+};
+
+/** A shared edit is recorded once on the main plan. Apply it in every tab that uses the table. */
+export const sentForTab = (
+  sent: Sent,
+  tab: Pick<
+    CadDraft,
+    "manifest" | "baseFeatures" | "variableStudios" | "historySince" | "placementSince"
+  >,
+): SentTab | null => {
+  const { manifest } = tab;
+  const source = manifest?.source;
+  if (
+    !manifest ||
+    !source ||
+    manifest.accountId !== sent.accountId ||
+    manifest.apiVersion !== sent.apiVersion ||
+    source.documentId !== sent.plan.source.documentId ||
+    source.workspaceId !== sent.plan.source.workspaceId
+  )
+    return null;
+  let found = [sent, ...(sent.siblings ?? [])].find(
+    (one) => one.plan.source.elementId === source.elementId,
+  );
+  const historySince = tab.placementSince ?? tab.historySince;
+  if (found && (!sameJson(found.plan.source, source) || found.historySince !== historySince)) {
+    // A clean tab is not parked. Reopening it gives it a new history.
+    if (found.plan.operations.length || found.plan.partLooks?.length) return null;
+    found = undefined;
+  }
+  const variableChanges = (sent.plan.variableChanges ?? []).filter((row) =>
+    tab.variableStudios.some((table) => table.elementId === row.elementId),
+  );
+  return {
+    historySince,
+    featureIds: found?.featureIds ?? {},
+    workingFeatures: found?.workingFeatures ?? tab.baseFeatures,
+    plan: {
+      source,
+      draftRevision: sent.plan.draftRevision,
+      operations: [],
+      ...found?.plan,
+      variableChanges,
+    },
+  };
+};
+
 /** Compare with the click, so returning to a pre-send value counts as a new edit too. */
 export const afterSend = (
-  sent: Sent,
+  sent: SentTab,
   {
     baseFeatures: beforeSend,
     variableStudios: tables,

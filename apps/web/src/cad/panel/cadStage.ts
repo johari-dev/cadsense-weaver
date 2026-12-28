@@ -8,6 +8,7 @@ import type {
   CadMilestone,
   CadModelSource,
   CadPartStudioRef,
+  CadPlacing,
 } from "@t3tools/contracts";
 
 import { changeCount } from "./cadChanges";
@@ -26,6 +27,37 @@ export const isSamePart = (
   one.workspaceId === other.workspaceId &&
   one.elementId === other.elementId;
 
+/** A shape read leaves the draft ready to send. A save on blur can advance the
+ * revision before the click. OpenEdits settles those saves on this same base. */
+export const waitsForDraft = (
+  syncing: boolean,
+  copy: LocalCopy | null | undefined,
+  draft: CadDraft | null,
+  placing: CadPlacing | null,
+) => {
+  if (!syncing) return false;
+  if (!copy?.readingShapeOnly || !copy.onshape || !draft?.manifest) return true;
+  // Placed bodies from this draft are identified in the shape before Send.
+  if (placing?.parts.some(({ part }) => part._tag === "draft")) return true;
+  const { source } = copy.onshape;
+  return (
+    !isSamePart(source, draft.manifest.source) ||
+    source.microversionId !== draft.manifest.source.microversionId
+  );
+};
+
+/** Only a merge of the checked branch onto the original Main can carry its picture forward. */
+export const exactMerge = ({ state, checkedAgainst, checkedBranch, plan }: CadBatch) =>
+  state._tag === "merged" &&
+  !state.unchecked &&
+  checkedBranch !== null &&
+  state.mergedInto === checkedAgainst &&
+  checkedAgainst === plan.source.microversionId &&
+  !plan.placed &&
+  !plan.otherParts?.length
+    ? state.microversionId
+    : null;
+
 /** The local copy at `source` still starts from the version the batch was made from. */
 export const isFromSameBase = (batch: CadBatch, source: CadPartStudioRef) =>
   isSamePart(source, batch.plan.source) &&
@@ -43,8 +75,36 @@ export const isOfOtherPart = ({ plan }: CadBatch, { onshape, draftRevision }: Lo
 export const isCopyBehind = (batch: CadBatch, draft: CadDraft | null) =>
   draft !== null && draft.manifest !== null && isFromSameBase(batch, draft.manifest.source);
 
-/** Names a batch in the state it was put away in, so that a later result shows again. */
-export const dismissalOf = ({ batchId, state }: CadBatch) => `${batchId}:${state._tag}`;
+/** Onshape returned both checked parents. Rebuild verification is still running. */
+export const hasMergeReceipt = ({
+  state,
+  agreed,
+  finishing,
+  checkedAgainst,
+  checkedBranch,
+}: CadBatch) =>
+  state._tag === "merged-unverified" &&
+  !!agreed &&
+  finishing === "checking" &&
+  checkedBranch !== null &&
+  state.mergedInto !== null &&
+  state.mergedInto === checkedAgainst &&
+  !state.unchecked &&
+  !state.overwritten?.length &&
+  !state.lacksLooks &&
+  !state.lacksHolds;
+
+/** A clean verification continues the same confirmation. Any warning must speak for itself. */
+export const dismissalOf = (batch: CadBatch) => {
+  const { batchId, state } = batch;
+  if (hasMergeReceipt(batch)) return `${batchId}:merged`;
+  if (
+    state._tag === "merged" &&
+    (state.unchecked || state.lacksLooks || state.lacksHolds || state.overwritten?.length)
+  )
+    return `${batchId}:merged-warning`;
+  return `${batchId}:${state._tag}`;
+};
 
 /** Main may not hold the draft's version of everything, or may hold something nobody checked. */
 export const isMixedMerge = ({ state }: CadBatch) => "unchecked" in state && state.unchecked;
@@ -83,7 +143,8 @@ export function shownBatch(
     case "merged-broken": {
       if (draft === null) return null;
       // Until the local copy catches up, its changes are already in Onshape and must not look pending.
-      if (isCopyBehind(batch, draft)) return batch;
+      if (batch.finishing || batch.queuedRevision !== undefined || isCopyBehind(batch, draft))
+        return batch;
       if (hasBranches(batch)) return batch;
       // A draft that holds nothing from main was only synced past the merge, and does not know of it.
       const movedOn = changeCount(draft) > 0 && draft.baseFeatures.length > 0;
@@ -175,7 +236,7 @@ export const shapesOf = (
     copy.operationCount > 0 &&
     preview?._tag === "ready" &&
     preview.draftRevision === copy.draftRevision &&
-    local?.draftRevision === copy.draftRevision
+    (rebuild?.rebuilding ?? local?.draftRevision) === copy.draftRevision
   ) {
     shapes.push({
       _tag: "local",

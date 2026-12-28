@@ -475,20 +475,17 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
     .element(page.getByText(/No preview of changes|Without your changes/))
     .not.toBeInTheDocument();
   await expect.poll(app.model, SLOW).toBe("synced");
-  await act(() =>
-    app.cad.set({
-      rebuild: {
-        ...build,
-        preview: {
-          _tag: "ready",
-          draftRevision: 3,
-          batchId: ready.batchId,
-          modelId: "checked",
-          featureIds: {},
-        },
-      },
-    }),
-  );
+  // The original file arrived and the local worker restarted on this revision.
+  const exact = {
+    _tag: "ready",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "checked",
+    featureIds: {},
+  } as const;
+  await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: null, preview: exact } }));
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await act(() => app.cad.set({ rebuild: { ...build, preview: exact } }));
   await expect.poll(app.model, SLOW).toBe("batch");
   await expect
     .element(row.getByRole("button", { name: "Now, from Onshape" }))
@@ -519,6 +516,28 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
   expect(app.model()).toBe("batch");
   await act(() => useRightPanelStore.getState().close(ref));
   await expect.poll(app.cad.previewSubscriptions, SLOW).toBe(0);
+});
+
+it("holds a measurement started on an exact picture while the original is rebuilding", async () => {
+  const preview = {
+    _tag: "ready",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "checked",
+    featureIds: {},
+  } as const;
+  await using app = await openPanel({ draft, rebuild: { rebuilding: 3, result: null, preview } });
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await button("Measure").click();
+  await app.clickModel();
+  const measured = page.getByRole("status").filter({ hasText: /^(Area|Length)/ });
+  await expect.element(measured, SLOW).toBeInTheDocument();
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4)) }));
+  await expect.element(page.getByText("Without your latest changes").first()).toBeVisible();
+  expect(app.model()).toBe("batch");
+  await expect.element(measured).toBeInTheDocument();
+  await button("Measure").click();
+  await expect.poll(app.model, SLOW).toBe("local");
 });
 
 it("keeps a measurement and labels the local drawing until the exact download finishes", async () => {
@@ -2536,6 +2555,57 @@ it("never seems to send the milestone on screen to Onshape", async () => {
   await expect.element(link).toHaveValue("https://cad.onshape.com/documents/d/w/w/e/e");
 });
 
+it("keeps both part names typed after Send even while the first save is off screen", async () => {
+  const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+  const ownParts = ["Gusset", "Spacer"].map((label) => ({
+    label,
+    madeBy: OnshapeFeatureId.make(label),
+    nth: 0,
+    given,
+  }));
+  const operations = [
+    ...CHANGES,
+    ...ownParts.map(({ label }) => ({
+      _tag: "add-feature" as const,
+      feature: feature(label, "extrude", label),
+      afterFeatureId: null,
+    })),
+  ];
+  const changed = draftOf(operations, 30);
+  const workingFeatures = applyOperations(changed.baseFeatures, operations);
+  await using app = await openPanel(
+    {
+      draft: { ...changed, workingFeatures },
+      ...rebuilt(rebuiltHere(30, null, { ownParts })),
+    },
+    { on: threadWithHistory("thread-rename-after-send", 1) },
+  );
+  const reply = Promise.withResolvers<void>();
+  app.cad.holdApply(reply.promise);
+  await button(/^Send to Onshape/).click();
+  await expect
+    .poll(() => app.cad.calls)
+    .toMatchObject([{ method: "apply", input: { revision: 30 } }]);
+  await button("5 changes").click();
+  const read = Promise.withResolvers<void>();
+  app.cad.holdDrafts(read.promise);
+  for (const { label } of ownParts) {
+    await button("Rename " + label).click();
+    await page
+      .getByRole("textbox", { name: "Name of the part" })
+      .last()
+      .fill("New " + label);
+    await userEvent.keyboard("{Enter}");
+  }
+  expect(app.cad.draft()?.revision).toBe(30);
+  reply.resolve();
+  await expect
+    .poll(() => app.cad.draft()?.partLooks?.map(({ name }) => name))
+    .toEqual(["New Gusset", "New Spacer"]);
+  read.resolve();
+  await expect.element(button("Rename New Spacer")).toBeVisible();
+});
+
 it("renames the user's own new parts in the list of changes, and nobody else's", async () => {
   const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
   const lookAt = (madeBy: string) => ({ madeBy: OnshapeFeatureId.make(madeBy), nth: 0, given });
@@ -2911,3 +2981,113 @@ it("says so when the milestones cannot be read, instead of showing none", async 
     .element(page.getByRole("alert"))
     .toMatchTextContent(/^Your milestones could not be loaded\./);
 });
+
+it("keeps a selected exact preview through checking and a slower Main download", async () => {
+  const result = rebuiltHere(3, "bolts");
+  const preview = {
+    _tag: "ready",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "batch",
+    featureIds: {},
+  } as const;
+  await using app = await openPanel({
+    draft,
+    rebuild: { result, rebuilding: null, preview },
+  });
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await row.getByRole("button", { name: "Now, from Onshape" }).click();
+  await act(() =>
+    app.cad.set({
+      batch: batchOf({ _tag: "checking" }, { checkedBranch: null }),
+      ...rebuilt(result),
+    }),
+  );
+  await expect.element(page.getByText("Onshape preview")).toBeInTheDocument();
+  expect(app.model()).toBe("batch");
+  const merged = batchOf(
+    { _tag: "merged", mergedInto: SYNCED, microversionId: MOVED, unchecked: false },
+    { agreed: {}, finishing: "updating", hasBranchShape: true, checkedModelId: "batch" },
+  );
+  await act(() => app.cad.set({ batch: merged, ...rebuilt(null) }));
+  await expect.element(label).toHaveTextContent("Onshape Main");
+  const download = Promise.withResolvers<void>();
+  app.waiting.for = download.promise;
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4, MOVED), shapeModelId: "synced" }));
+  await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("synced");
+  expect(app.model()).toBe("batch");
+  await expect.element(label).toHaveTextContent("Onshape MainWithout your latest changes");
+  download.resolve();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(label).toHaveTextContent("Onshape MainWithout your latest changes");
+});
+
+it.each([false, true])(
+  "keeps a reopened preview through Send after Undo, late partial rebuild %s",
+  async (partial) => {
+    const shared = (revision: number, expression: string) => ({
+      ...draftOf([], revision),
+      variableChanges: [
+        { elementId: OnshapeElementId.make("8".repeat(24)), name: "width", expression },
+      ],
+    });
+    const preview = {
+      _tag: "ready",
+      draftRevision: 3,
+      batchId: ready.batchId,
+      modelId: "batch",
+      featureIds: {},
+    } as const;
+    await using app = await openPanel({
+      draft: shared(3, "90 mm"),
+      rebuild: { result: rebuiltHere(3, "bolts"), rebuilding: null, preview },
+    });
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await expect.poll(app.model, SLOW).toBe("batch");
+    await app.goTo(stuckThread);
+    const download = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => download.resolve() };
+    app.waiting.for = download.promise;
+    app.waiting.of = ["batch"];
+    await app.goTo(thread);
+    const still = page.getByText("Loading the model. This is your last view of it.");
+    await expect.element(still, SLOW).toBeVisible();
+    await row.getByRole("button", { name: "Now, from Onshape" }).click();
+    const count = app.asked.length;
+    const restored = shared(5, "90 mm");
+    await act(() => app.cad.set({ draft: shared(4, "100 mm"), ...rebuilt(null, 4) }));
+    await act(() => app.cad.set({ draft: restored, ...rebuilt(null, 5) }));
+    const plan = {
+      ...ready.plan,
+      operations: [],
+      draftRevision: 5,
+      variableChanges: restored.variableChanges,
+    };
+    await act(() =>
+      app.cad.set({
+        batch: batchOf({ _tag: "checking" }, { plan, agreed: {}, checkedBranch: null }),
+      }),
+    );
+    if (partial) {
+      await act(() => app.cad.set(rebuilt(rebuiltHere(5, "bolts"))));
+      expect(app.model()).toBe("batch");
+    }
+    const checked = { plan, agreed: {}, checkedModelId: "batch" };
+    await act(() => app.cad.set({ batch: batchOf({ _tag: "merging" }, checked) }));
+    expect(app.model()).toBe("batch");
+    const merged = batchOf(
+      { _tag: "merged", mergedInto: SYNCED, microversionId: MOVED, unchecked: false },
+      { ...checked, hasBranchShape: true, finishing: "updating" },
+    );
+    await act(() => app.cad.set({ batch: merged, ...rebuilt(null) }));
+    await expect.element(label).toHaveTextContent("Onshape Main");
+    await expect.element(still).toBeVisible();
+    expect(app.model()).toBe("batch");
+    download.resolve();
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    expect(app.model()).toBe("batch");
+    expect(app.asked.slice(count).some(({ _tag }) => _tag === "synced")).toBe(false);
+    await act(() => app.cad.set({ draft: draftOf([], 6, MOVED), shapeModelId: "synced" }));
+    await expect.poll(app.model, SLOW).toBe("synced");
+  },
+);

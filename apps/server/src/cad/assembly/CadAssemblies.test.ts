@@ -28,6 +28,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -91,6 +92,7 @@ const makeOnshape = () => {
     withSizes: false,
     /** Every save makes a new one. */
     now: id("1"),
+    places: new Map<string, number[]>(),
     assemblies: { [ROBOT]: robot } as Record<string, ReadonlyArray<FakePiece>>,
     /** How long the part of a tab is, in meters. Another length is another shape. */
     lengths: {} as Record<string, number>,
@@ -98,7 +100,7 @@ const makeOnshape = () => {
     partIds: {} as Record<string, string>,
     calls: [] as Array<OnshapeCall>,
     thumbnail: new Uint8Array(),
-    before: (_path: string): Effect.Effect<void> => Effect.void,
+    before: (_path: string, _query?: OnshapeCall["query"]): Effect.Effect<void> => Effect.void,
     fails: (_path: string, _query?: OnshapeCall["query"]): OnshapeError | null => null,
     status: (_path: string): number => 200,
     /** The version of a tab alone, as the list of tabs says it. None unless a test sets one. */
@@ -127,7 +129,10 @@ const makeOnshape = () => {
       fullConfiguration: piece.configuration ?? "default",
     }));
     const place = { documentId: DOCUMENT, documentMicroversion: onshape.now, elementId: tab };
-    const occurrences = instances.map((one) => ({ path: [one.id], transform: UNMOVED }));
+    const occurrences = instances.map((one) => ({
+      path: [one.id],
+      transform: onshape.places.get(one.id) ?? UNMOVED,
+    }));
     const holds = onshape.mates && { features: onshape.mates, patterns: [] };
     return { rootAssembly: { ...place, ...holds, instances, occurrences }, subAssemblies: [] };
   };
@@ -179,7 +184,7 @@ const makeOnshape = () => {
       Effect.gen(function* () {
         const { path } = call;
         onshape.calls.push(call);
-        yield* onshape.before(path);
+        yield* onshape.before(path, call.query);
         const error = onshape.fails(path, call.query);
         if (error) return yield* error;
         const level = call.query?.["precomputedLevelOfDetail"];
@@ -508,6 +513,48 @@ robotTest("R2.10 draws a tab that lacks a level, and waits for no edges for long
     assert.deepEqual((yield* passTime(settled(assemblies))).shapes, ["ready", "ready", "ready"]);
   }),
 );
+
+// A failed fallback must neither discard the original download nor hide a parts limit.
+for (const limited of [false, true]) {
+  robotTest(
+    limited
+      ? "a failed fallback does not hide a later parts limit"
+      : "a failed fallback does not discard a slow assembly shape",
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape, shapeReads } = world;
+        const assemblies = yield* world.start;
+        const started = yield* Deferred.make<void>();
+        const limit = new OnshapeBlockedError({ reason: "limited" });
+        onshape.unprepared = [PLATE];
+        onshape.lacks = "FINE";
+        onshape.before = (path, query) =>
+          path.endsWith(`/e/${PLATE}/gltf`) && query?.["angleTolerance"]
+            ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.sleep(71_692)))
+            : Effect.void;
+        onshape.fails = (path, query) => {
+          if (query?.["precomputedLevelOfDetail"] === "MEDIUM")
+            return new OnshapeUnavailableError({ maybeSent: true });
+          return limited && path.startsWith("/parts/") && path.endsWith(PLATE) ? limit : null;
+        };
+        yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("72 seconds");
+        const status = yield* settled(assemblies);
+        assert.lengthOf(
+          shapeReads().filter(({ query }) => query?.["precomputedLevelOfDetail"] === "MEDIUM"),
+          3,
+        );
+        if (limited) {
+          assert.deepEqual(status.stoppedBy, limit);
+          assert.equal(status.shapes[1], "waiting");
+        } else {
+          assert.isNull(status.stoppedBy);
+          assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
+        }
+      }),
+  );
+}
 
 robotTest("R2.11 a limit on the edges ends the load, and says so", (world) =>
   Effect.gen(function* () {
@@ -1039,6 +1086,69 @@ robotTest("Q Sync retries a broken drawing even while the load is still running"
     assert.isFalse((yield* statusOf(assemblies))!.isDrawingBroken);
     yield* held.release;
     assert.deepEqual(placedIn(yield* settled(assemblies)), ["new-1"]);
+  }),
+);
+
+robotTest("a shared edit waits for the opening table once, independently of shapes", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    const builds = yield* holdBuilds(world);
+    onshape.withSizes = true;
+    const table = yield* hold(onshape, `/e/${MORE}/variables`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* table.reached;
+    const pending = yield* assemblies
+      .read({ threadId, waitForSizes: true })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    const first = yield* assemblies.read({ threadId });
+    assert.strictEqual(first.sizes, "loading");
+    assert.isUndefined(pending.pollUnsafe());
+    yield* table.release;
+    const ready = yield* Fiber.join(pending);
+    assert.strictEqual(ready.revision, first.revision);
+    assert.isUndefined(ready.sizes);
+    assert.strictEqual(ready.studios?.[0]?.elementId, MORE);
+    assert.lengthOf(
+      onshape.calls.filter(({ path }) => path.endsWith("/variables")),
+      1,
+    );
+    assert.isTrue((yield* statusOf(assemblies))?.isLoading);
+    yield* builds.release;
+  }),
+);
+
+robotTest("cancelling before the size request starts releases a waiting shared edit", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.withSizes = true;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT), openingId: "chat" });
+    const pending = yield* reasonOf(assemblies.read({ threadId, waitForSizes: true })).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    assert.isUndefined(pending.pollUnsafe());
+    yield* assemblies.cancel({ threadId, openingId: "chat" });
+    assert.isFalse(onshape.calls.some(({ path }) => path.endsWith("/variables")));
+    yield* Effect.yieldNow;
+    assert.isDefined(pending.pollUnsafe());
+    assert.strictEqual(yield* Fiber.join(pending), "no-assembly");
+  }).pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true)),
+);
+
+robotTest("a shared edit sees incomplete sizes when the opening table times out", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.withSizes = true;
+    const table = yield* hold(onshape, `/e/${MORE}/variables`);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* table.reached;
+    const pending = yield* assemblies
+      .read({ threadId, waitForSizes: true })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("5 seconds");
+    assert.strictEqual((yield* Fiber.join(pending)).sizes, "incomplete");
   }),
 );
 
@@ -2139,6 +2249,88 @@ const onTab = (tab: string) => ({
 const NOTHING = { pieces: [], shapes: [] };
 const placedIn = ({ robot }: { readonly robot: CadAssemblyStatus["robot"] }) =>
   robot?.placed.map(({ placedId }) => placedId);
+
+// A new shape can move its neighbours by their mates. Never mix the new shape
+// with old positions, another branch's answer, or a replacement instance.
+robotTest("uses the solved preview positions for the edited studio and its neighbours", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const before = yield* settled(assemblies);
+    const baseModelId = before.robot!.modelId;
+    const { assembly } = yield* assemblies.read({ threadId });
+    const preview = OnshapeMicroversionId.make(id("6"));
+    const draft = {
+      threadId,
+      baseModelId,
+      tab: { ...assembly.ref, elementId: OnshapeElementId.make(PLATE) },
+      draftRevision: 4,
+      modelId: (yield* extraOf(world, [], 0.55)).shapes[0]!,
+      partIds: new Map([["PART", "NEW"]]),
+      exact: true,
+      preview,
+    };
+    // A version other than the one requested must leave the last complete picture up.
+    assert.isNull(yield* assemblies.drawDraft(draft));
+    onshape.now = preview;
+    onshape.places.set("Arm", UNMOVED.with(11, 0.42));
+    onshape.places.set("Left", UNMOVED.with(3, 0.17));
+    const calls = onshape.calls.length;
+    const drawn = (yield* assemblies.drawDraft(draft))!;
+    assert.deepEqual(
+      onshape.calls.slice(calls).map(({ path }) => path),
+      [`/assemblies/d/${DOCUMENT}/m/${preview}/e/${ROBOT}`],
+    );
+    const header = headerIn(yield* world.fs.readFile(world.fileOf(drawn.modelId)));
+    assert.closeTo(header.parts.find((p) => p.partId === "Arm")!.transform[14]!, 0.42, 1e-6);
+    // The new mesh has a 0.1 m offset within its Part Studio.
+    assert.closeTo(header.parts.find((p) => p.partId === "Left")!.transform[12]!, 0.27, 1e-6);
+    assert.deepEqual(
+      drawn.moved?.map(({ id }) => id),
+      ["Left", "Arm"],
+    );
+    assert.deepEqual(yield* settled(assemblies), before);
+    assert.deepEqual((yield* assemblies.read({ threadId })).assembly, assembly);
+
+    // The local revision can repeat. Only a preview checked against the reopened draft
+    // can identify its saved picture, and the solved positions come back with it.
+    const restarted = yield* world.start;
+    const lookup = { threadId, tab: draft.tab, baseModelId, draftRevision: 4 };
+    assert.isNull(yield* restarted.readDraftDrawing(lookup));
+    assert.isNull(
+      yield* restarted.readDraftDrawing({ ...draft, preview: OnshapeMicroversionId.make(id("5")) }),
+    );
+    assert.isNull(yield* restarted.readDraftDrawing({ ...draft, baseModelId: "another" }));
+    assert.isNull(yield* restarted.readDraftDrawing({ ...draft, draftRevision: 5 }));
+    assert.isNull(
+      yield* restarted.readDraftDrawing({
+        ...draft,
+        tab: { ...draft.tab, elementId: OnshapeElementId.make(MOTOR) },
+      }),
+    );
+    assert.deepEqual(yield* restarted.readDraftDrawing(draft), drawn);
+    assert.lengthOf(onshape.calls, calls + 1);
+
+    // Placing a part changes the drawing, but not the positions solved for this preview.
+    const extra = yield* extraOf(world, ["brace"]);
+    const since = onshape.calls.length;
+    yield* assemblies.drawWith({ threadId, on: onTab(ROBOT), extra });
+    const placed = { ...draft, baseModelId: (yield* settled(assemblies)).robot!.modelId };
+    const updated = (yield* assemblies.drawDraft(placed))!;
+    assert.deepEqual(onshape.calls.slice(since), []);
+    const { parts } = headerIn(yield* world.fs.readFile(world.fileOf(updated.modelId)));
+    assert.isTrue(parts.some((p) => p.partId === "brace"));
+    assert.closeTo(parts.find((p) => p.partId === "Arm")!.transform[14]!, 0.42, 1e-6);
+
+    onshape.assemblies[ROBOT] = robot.filter((p) => p.name !== "Arm");
+    onshape.now = id("7");
+    assert.isNull(
+      yield* assemblies.drawDraft({ ...placed, preview: OnshapeMicroversionId.make(onshape.now) }),
+    );
+    assert.lengthOf(onshape.calls.slice(since), 1);
+  }),
+);
 
 // A draft must not become the synced file, change selection ids, drop placed pieces, or replace
 // another configuration or a linked version. A late read of the old drawing must fail after sync.

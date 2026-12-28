@@ -2,6 +2,7 @@ import {
   type CadAssemblyPiece,
   type CadDraft,
   type CadDraftDrawing,
+  type CadDraftPreview,
   type CadLocalError,
   type CadLocalResult,
   type CadLocalRebuild,
@@ -102,6 +103,10 @@ export class CadPlacedDrawing extends Context.Service<
     readonly withDraft: (
       input: CadThreadInput,
       results: Stream.Stream<CadLocalRebuild>,
+      previewFor?: (
+        threadId: ThreadId,
+        draftRevision: number,
+      ) => Stream.Stream<CadDraftPreview | null>,
     ) => Stream.Stream<CadLocalRebuild>;
     /** Keeps placed parts drawn through edits and syncs of the assembly. */
     readonly follow: (input: CadThreadInput) => Stream.Stream<never>;
@@ -281,6 +286,7 @@ const make = Effect.gen(function* () {
     );
     const places = new Map([
       ...assembly.pieces.map(({ path, transform }) => [pieceId(path), transform] as const),
+      ...(draft?.moved ?? []).map(({ id, place }) => [id, place] as const),
       ...parts.map(({ placedId, place }) => [placedId, place] as const),
     ]);
     const own = new Map(status.robot.placed.map((one) => [one.placedId, one.own]));
@@ -498,41 +504,109 @@ const make = Effect.gen(function* () {
 
   /** This drawing never replaces the synced assembly. */
   const drawDraft = Effect.fn("CadPlacedDrawing.drawDraft")(
-    function* (threadId: ThreadId, baseModelId: string, { result, preview }: CadLocalRebuild) {
-      if (!result) return null;
-      const { draftRevision, partly } = result;
+    function* (
+      threadId: ThreadId,
+      baseModelId: string,
+      { result, preview, rebuilding }: CadLocalRebuild,
+    ) {
+      const draftRevision = rebuilding ?? result?.draftRevision;
+      if (draftRevision === undefined) return null;
       const ready =
         preview?._tag === "ready" && preview.draftRevision === draftRevision ? preview : null;
-      const modelId = ready?.modelId ?? partly?.modelId ?? result.modelId;
+      if (!ready && rebuilding !== null) return null;
+      const partly = result?.partly;
+      const modelId = ready?.modelId ?? partly?.modelId ?? result?.modelId;
       const draft = yield* mirror.readDraft({ threadId });
       const tab = editedTab(draft);
       if (!tab || draft.revision !== draftRevision) return null;
       const input = { threadId, baseModelId, tab, draftRevision };
       // The panel can finish an exact drawing while a local lookup is rebuilding the same edit.
-      const current = yield* assemblies.readDraftDrawing(input);
+      const current = yield* assemblies.readDraftDrawing({
+        ...input,
+        ...(ready?.microversionId && { preview: ready.microversionId }),
+      });
       if (
         current &&
         ((!ready && current.exact) ||
-          (current.partModelId === modelId && current.exact === !!ready))
+          (current.partModelId === modelId &&
+            current.exact === !!ready &&
+            current.preview === ready?.microversionId))
       )
         return yield* stillCurrent(threadId, current);
-      if (!modelId) return null;
+      // Replacing just the posts of a frame can leave its rails floating in midair.
+      // Keep incomplete solids in the Part Studio, out of the robot and its picks.
+      if (
+        !ready &&
+        result?.stop &&
+        (!partly || partly.doubtful.length || partly.leftOut.length || partly.missesParts)
+      )
+        return null;
+      const { assembly } = yield* assemblies.read({ threadId });
+      if (
+        assembly.ref.documentId !== tab.documentId ||
+        assembly.ref.workspaceId !== tab.workspaceId ||
+        assembly.ref.microversionId !== tab.microversionId
+      )
+        return null;
+      const index = assembly.sources.findIndex(
+        (one) =>
+          one.documentId === tab.documentId &&
+          one.elementId === tab.elementId &&
+          one.microversionId === tab.microversionId &&
+          one.versionId === null &&
+          one.configuration === "default",
+      );
+      const visible = assembly.pieces.flatMap(({ state, shape }) =>
+        state === "shown" && shape?.source === index ? [shape.partId] : [],
+      );
+      if (!visible.length) return null;
+      if (!modelId) return "unmatched" as const;
       const header = (id: string) =>
         readModelHeader(cadModelPath(path, stateDir, id)).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.catch(storageFailed),
         );
       const partIds = new Map<string, string>();
+      const unchanged = new Set<string>();
+      const changed = new Set<string>();
+      const nextModel = yield* header(modelId);
       if (ready) {
-        for (const { partId } of (yield* header(modelId)).parts) partIds.set(partId, partId);
+        const original = yield* assemblies.shapeOf({ threadId, source: assembly.sources[index]! });
+        const before = original && (yield* header(original).pipe(Effect.orElseSucceed(() => null)));
+        const boxes = new Map(
+          before
+            ? before.parts.map(
+                ({ partId, transform, mesh }) =>
+                  [partId, boxAt(transform, before.meshes[mesh]!.bounds)] as const,
+              )
+            : [],
+        );
+        for (const { partId, transform, mesh } of nextModel.parts) {
+          partIds.set(partId, partId);
+          const old = boxes.get(partId);
+          if (!old) continue;
+          const box = boxAt(transform, nextModel.meshes[mesh]!.bounds);
+          // A new tessellation can move a curved edge slightly without any edit.
+          if (
+            box.min.some((v, i) => Math.abs(v - old.min[i]!) > 0.0005) ||
+            box.max.some((v, i) => Math.abs(v - old.max[i]!) > 0.0005)
+          )
+            changed.add(partId);
+        }
       } else if (partly) {
+        // The partial file contains the untouched synced bodies alongside the new solids.
+        const made = new Set(partly.made.map(({ partId }) => partId));
+        for (const { partId } of nextModel.parts) if (!made.has(partId)) unchanged.add(partId);
         for (const { partId, syncedPartId } of partly.made)
           if (syncedPartId) partIds.set(syncedPartId, partId);
       } else {
-        if (!sameOutlines(draft.baseFeatures, draft.workingFeatures)) return null;
-        const synced = yield* models.read({ threadId, source: { _tag: "synced", base: tab } });
+        if (!sameOutlines(draft.baseFeatures, draft.workingFeatures)) return "unmatched" as const;
+        const synced = yield* models
+          .read({ threadId, source: { _tag: "synced", base: tab } })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (!synced) return "unmatched" as const;
         const bodies = draftBodies(
-          yield* header(modelId),
+          nextModel,
           draft.workingFeatures.map((f) => f.featureId),
           draft.historySince,
         );
@@ -554,12 +628,16 @@ const make = Effect.gen(function* () {
           if (next) partIds.set(partId, next.partId);
         }
       }
+      if (!ready && visible.some((id) => !partIds.has(id) && !unchanged.has(id)))
+        return "unmatched" as const;
       if (!partIds.size) return null;
       const drawn = yield* assemblies.drawDraft({
         ...input,
         modelId,
         partIds,
+        changed,
         exact: ready !== null,
+        ...(ready?.microversionId && { preview: ready.microversionId }),
       });
       return drawn && (yield* stillCurrent(threadId, drawn));
     },
@@ -586,10 +664,15 @@ const make = Effect.gen(function* () {
       return late && (yield* stillCurrent(threadId, late));
     }
     if (result.draftRevision !== draftRevision) return null;
-    return yield* drawDraft(threadId, baseModelId, { rebuilding: null, result });
+    const answer = yield* drawDraft(threadId, baseModelId, { rebuilding: null, result });
+    return answer === "unmatched" ? null : answer;
   });
 
-  const withDraft: CadPlacedDrawing["Service"]["withDraft"] = ({ threadId }, results) => {
+  const withDraft: CadPlacedDrawing["Service"]["withDraft"] = (
+    { threadId },
+    results,
+    previewFor,
+  ) => {
     const base = assemblies.status({ threadId }).pipe(
       Stream.map((status) =>
         status && !status.isLoading ? (status.robot?.modelId ?? null) : null,
@@ -597,33 +680,67 @@ const make = Effect.gen(function* () {
       Stream.catch(() => Stream.make(null)),
       Stream.changes,
     );
-    let last: CadLocalRebuild["drawing"];
+    let last: { drawing: CadDraftDrawing; preview?: CadDraftPreview } | undefined;
     return Stream.zipLatestAll(results, base).pipe(
       Stream.switchMap(([local, baseModelId]) => {
-        if (!baseModelId || local.rebuilding !== null || !local.result) {
+        const revision = local.rebuilding ?? local.result?.draftRevision;
+        const exact = local.preview?._tag === "ready" && local.preview.draftRevision === revision;
+        if (
+          last &&
+          (last.drawing.baseModelId !== baseModelId || last.drawing.draftRevision !== revision)
+        )
+          last = undefined;
+        // The original mesh can restart the worker, then the local result may no longer
+        // ask for a preview. Keep the exact picture and its Send identity together.
+        if (!local.preview && last?.drawing.exact && last.preview)
+          return Stream.make({ ...local, ...last });
+        if (!baseModelId || (!exact && (local.rebuilding !== null || !local.result))) {
           last = undefined;
           return Stream.make(local);
         }
         // Keep the local drawing on screen while the exact one is put together.
-        const first =
-          last?.baseModelId === baseModelId && last.draftRevision === local.result.draftRevision
-            ? { ...local, drawing: last }
-            : local;
+        const first = last ? { ...local, drawing: last.drawing } : local;
         // A large assembly can take another moment to put together. Emit the part immediately.
-        const drawing = drawDraft(threadId, baseModelId, local).pipe(
-          Effect.catch((cause) =>
-            Effect.logDebug("Could not draw a draft in its assembly.", { cause }).pipe(
-              Effect.as(null),
+        const draw = (state: CadLocalRebuild) =>
+          drawDraft(threadId, baseModelId, state).pipe(
+            Effect.catch((cause) =>
+              Effect.logDebug("Could not draw a draft in its assembly.", { cause }).pipe(
+                Effect.as(null),
+              ),
             ),
-          ),
-        );
+          );
+        const unavailable = (state: CadLocalRebuild): CadLocalRebuild =>
+          state.preview?._tag === "ready"
+            ? { ...state, preview: { ...state.preview, assemblyUnavailable: true } }
+            : state;
+        const show = (state: CadLocalRebuild, answer: CadDraftDrawing) => {
+          last = {
+            drawing: answer,
+            ...(state.preview?._tag === "ready" && { preview: state.preview }),
+          };
+          return { ...state, drawing: answer };
+        };
         return Stream.make(first).pipe(
           Stream.concat(
-            Stream.fromEffect(drawing).pipe(
-              Stream.filter((answer) => answer !== null),
-              Stream.map((answer) => {
-                last = answer;
-                return { ...local, drawing: answer };
+            Stream.fromEffect(draw(local)).pipe(
+              Stream.flatMap((answer): Stream.Stream<CadLocalRebuild> => {
+                if (exact && (!answer || answer === "unmatched"))
+                  return Stream.make(unavailable(first));
+                if (!answer) return Stream.empty;
+                if (answer !== "unmatched") return Stream.make(show(local, answer));
+                if (!previewFor || local.preview || revision === undefined) return Stream.empty;
+                return previewFor(threadId, revision).pipe(
+                  Stream.flatMap((preview) => {
+                    if (!preview) return Stream.make(first);
+                    const next = { ...local, preview };
+                    if (preview._tag !== "ready") return Stream.make(next);
+                    return Stream.fromEffect(draw(next)).pipe(
+                      Stream.map((exact) =>
+                        exact && exact !== "unmatched" ? show(next, exact) : unavailable(next),
+                      ),
+                    );
+                  }),
+                );
               }),
             ),
           ),

@@ -134,22 +134,66 @@ export const isPart = ({ type, bodyType, construction, sketch }: Entity) =>
  * counts as changed when any of that is another, or something else that was left out may have worked on it.
  */
 export function changesBetween(before: Rebuilt, after: Rebuilt): Changes {
-  const { oc } = after.rebuild;
+  return compare(prepareComparison(before, after), after);
+}
+
+const framesOf = ({ models }: Rebuild) =>
+  [...models[0]!.geometry.entities.values()].flatMap(({ createdBy: [id] }) => id ?? []);
+
+const printsOf = ({ oc }: Rebuild) => {
   if (oc === null) throw new Error("Comparing two rebuilds needs geometry.");
-  const print = makePrints(oc);
-  const start = after.rebuild.models[0]!.geometry.entities;
+  return makePrints(oc);
+};
+
+// Short names for texts, so that one that holds those before it doesn't grow with every one.
+const nameIn = (names: Map<string, number>) => (text: string) => {
+  const name = names.get(text) ?? names.size;
+  names.set(text, name);
+  return name;
+};
+
+/** Everything needed from the original, without holding on to the kernel or any of its shapes. */
+export function prepareComparison(before: Rebuilt, after?: Rebuilt) {
+  const { rebuild } = before;
+  const print = printsOf(rebuild);
   const ids = new Set([
-    ...[before, after].flatMap(({ rebuild }) => rebuild.features.map((one) => one.featureId)),
-    ...[...start.values()].flatMap(({ createdBy: [id] }) => id ?? []),
+    ...rebuild.features.map((one) => one.featureId),
+    ...(after?.rebuild.features.map((one) => one.featureId) ?? []),
+    ...framesOf(after?.rebuild ?? rebuild),
   ]);
-  // Short names for texts, so that one that holds those before it doesn't grow with every one.
   const names = new Map<string, number>();
-  const nameOf = (text: string) => {
-    const name = names.get(text) ?? names.size;
-    names.set(text, name);
-    return name;
-  };
-  const [was, is] = [read(before, ids, print, nameOf), read(after, ids, print, nameOf)];
+  const mentions = new Set<string>();
+  const was = read(before, ids, print, nameIn(names), mentions);
+  const effects = rebuild.features.map(({ status }, index) => ({
+    status,
+    did: was.features[index]!.isOut
+      ? ""
+      : did(rebuild.models[index]!, rebuild.models[index + 1]!, print),
+  }));
+  return { was, names, mentions, effects, bodies: bodiesIn(rebuild, print) };
+}
+
+type Prepared = ReturnType<typeof prepareComparison>;
+
+/** A newly introduced id can change the meaning of an old pick. Then read both lists together again. */
+export function changesSince(before: Prepared, after: Rebuilt): Changes | null {
+  for (const { featureId } of after.rebuild.features)
+    if (
+      !before.was.at.has(featureId) &&
+      [...before.mentions].some((text) => text === featureId || text.startsWith(featureId + "."))
+    )
+      return null;
+  return compare(before, after);
+}
+
+function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Changes {
+  const print = printsOf(after.rebuild);
+  const ids = new Set([
+    ...was.at.keys(),
+    ...after.rebuild.features.map((one) => one.featureId),
+    ...framesOf(after.rebuild),
+  ]);
+  const is = read(after, ids, print, nameIn(new Map(names)));
 
   const features = new Set<string>();
   is.features.forEach((one, index) => {
@@ -165,19 +209,17 @@ export function changesBetween(before: Rebuilt, after: Rebuilt): Changes {
         earlier.length === wasEarlier.length && earlier.every(({ id }) => was.at.get(id)! < at);
       return isInPlace && one.found === old.found ? undefined : features.add(one.id);
     }
-    const [models, oldModels] = [after.rebuild.models, before.rebuild.models];
-    if (models[index + 1] === oldModels[at + 1]) return;
-    const run = after.rebuild.features[index]!;
+    const { models } = after.rebuild;
+    const effect = effects[at]!;
     const isSame =
-      run.status === before.rebuild.features[at]!.status &&
-      did(models[index]!, models[index + 1]!, print) ===
-        did(oldModels[at]!, oldModels[at + 1]!, print);
+      after.rebuild.features[index]!.status === effect.status &&
+      did(models[index]!, models[index + 1]!, print) === effect.did;
     return isSame ? undefined : features.add(one.id);
   });
   for (const id of was.at.keys()) if (!is.at.has(id)) features.add(id);
   const all = [...was.features.filter(({ id }) => !is.at.has(id)), ...is.features];
 
-  const [then, now] = [bodiesIn(before.rebuild, print), bodiesIn(after.rebuild, print)];
+  const [then, now] = [new Map(bodies), bodiesIn(after.rebuild, print)];
   // Two can be alike. Then the one that was made in the same way is the same one.
   for (const isTwin of [
     (one: Body, other: Body) => one.shape === other.shape && one.way === other.way,
@@ -210,6 +252,7 @@ function picksOf(
   feature: FeatureJson,
   references: SketchReferences | undefined,
   ids: ReadonlySet<string>,
+  mentions?: Set<string>,
 ) {
   const picks: (string | null)[] = [];
   /** The ones of `picks` that a cut only cuts. */
@@ -230,8 +273,10 @@ function picksOf(
       if (known !== undefined) picks.push(known);
       else picks.push(...(parameter.queries ?? []).map(queryText));
       given.push(...(parameter.featureIds ?? []));
-      if (typeof parameter.value === "string" && parameter.enumName === undefined)
-        given.push(...[parameter.value].filter((value) => ids.has(value)));
+      if (typeof parameter.value === "string" && parameter.enumName === undefined) {
+        mentions?.add(parameter.value);
+        if (ids.has(parameter.value)) given.push(parameter.value);
+      }
       for (const item of parameter.items ?? []) visit(item.parameters);
     }
   };
@@ -265,7 +310,11 @@ const idsIn = (pick: SavedValue): string[] => {
   }
 };
 /** Which of `ids` a pick names. Null when it can find something else, too, or can't be read. */
-function namedIn(pick: string, ids: ReadonlySet<string>): readonly string[] | null {
+function namedIn(
+  pick: string,
+  ids: ReadonlySet<string>,
+  mentions?: Set<string>,
+): readonly string[] | null {
   for (const [, name] of pick.matchAll(/\b(q[A-Z]\w*|make\w+|sketchEntityQuery)\s*\(/g))
     if (!NAMING.has(name!)) return null;
   const found: string[] = [];
@@ -281,10 +330,12 @@ function namedIn(pick: string, ids: ReadonlySet<string>): readonly string[] | nu
   });
   for (const [, text] of rest.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
     // An operation's id begins with its feature's. Other texts, such as a sketch curve's name, aren't ids.
+    mentions?.add(text!);
     const id = [...ids].find((one) => text === one || text!.startsWith(`${one}.`));
     if (id !== undefined) found.push(id);
   }
   // What it was made with can be deleted since. The rest still says which part it's on.
+  if (mentions) for (const id of found) mentions.add(id);
   const known = found.filter((id) => ids.has(id));
   return isRead && known.length > 0 ? known : null;
 }
@@ -308,6 +359,7 @@ function read(
   ids: ReadonlySet<string>,
   print: Print,
   nameOf: (text: string) => number,
+  mentions?: Set<string>,
 ) {
   const byId = new Map(list.features.map((feature) => [feature.featureId, feature]));
   const leftOut = new Set(rebuild.leftOut);
@@ -316,13 +368,13 @@ function read(
   const unset = new Map<string, Read>();
   const features = rebuild.features.map(({ featureId: id }, index): Read => {
     const { name: _, ...feature } = byId.get(id)!;
-    const { picks, given: features, cut } = picksOf(byId.get(id)!, references, ids);
+    const { picks, given: features, cut } = picksOf(byId.get(id)!, references, ids, mentions);
     const text = JSON.stringify([feature, picks]);
     const valueOf = (key: string) =>
       feature.parameters.find((one) => one.parameterId === key)?.value;
     // One that makes a part of its own has that input, too, and no use for it.
     const takesAll = valueOf("defaultScope") === true && valueOf("operationType") !== "NEW";
-    const named = picks.map((pick) => (pick === null ? null : namedIn(pick, ids)));
+    const named = picks.map((pick) => (pick === null ? null : namedIn(pick, ids, mentions)));
     const isKnown = !takesAll && named.every((one) => one !== null);
     const uses = isKnown ? new Set([...named.flatMap((one) => one!), ...features]) : null;
     uses?.delete(id);

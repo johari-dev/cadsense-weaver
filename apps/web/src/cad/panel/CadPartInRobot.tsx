@@ -6,6 +6,7 @@ import {
 import {
   type CadAssembly,
   type CadBatch,
+  type CadDraft,
   type CadLocalCopyStatus,
   type CadPartStudioRef,
   type CadPlacing,
@@ -20,10 +21,11 @@ import { createPortal } from "react-dom";
 import { useEnvironmentQuery, useEnvironmentQueryData } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cn } from "../../lib/utils";
+import { partVariables, type PartVariables } from "../edit/cadFeatures";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { RetryButton } from "./CadNotes";
-import { isOfOtherPart, isSamePart, locksDraft } from "./cadStage";
+import { isOfOtherPart, isSamePart } from "./cadStage";
 import type { OpenEdits } from "./openEdits";
 import { type CadEditCard, cadPanelSlots } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
@@ -116,6 +118,64 @@ export function useLoadPicked(
   };
 }
 
+/** Read only the saved header. A late response must never label a different pick. */
+function usePartVariables(
+  thread: ScopedThreadRef,
+  draft: CadDraft | null,
+  partId: string | undefined,
+  copy: OpenCopy,
+) {
+  const source = draft?.manifest?.source;
+  const features = draft?.workingFeatures;
+  const [usage, setUsage] = useState<{
+    key: string;
+    used: PartVariables;
+  }>();
+  const hasSizes =
+    draft &&
+    (draft.variableStudios.length ||
+      draft.variableTables.some((t) => t.variables.length) ||
+      features?.some((f) => f.featureType === "assignVariable"));
+  const key = hasSizes && source && partId && JSON.stringify([thread, source, partId]);
+  const header = key && JSON.stringify([key, copy.shapeStoredAt, copy.faceMakersKnown]);
+  const read = useEffectEvent(async (signal: AbortSignal) => {
+    if (!source || !partId || !copy.faceMakersKnown) return [];
+    const { elementId, microversionId } = source;
+    const body = await cadPanelSlots
+      .readEditBody(
+        thread,
+        { _tag: "synced", base: { elementId, microversionId } },
+        partId,
+        null,
+        signal,
+      )
+      .catch(() => null);
+    return body?.faceFeatureIds.flat() ?? [];
+  });
+  const [faces, setFaces] = useState<{ key: string; ids: Awaited<ReturnType<typeof read>> }>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the saved model supplies the selected body's features
+  useEffect(() => {
+    if (!header) return;
+    const controller = new AbortController();
+    void read(controller.signal).then((ids) => {
+      if (!controller.signal.aborted) setFaces({ key: header, ids });
+    });
+    return () => controller.abort();
+  }, [header]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- decoding references in the working features is asynchronous
+  useEffect(() => {
+    if (!key || !header || faces?.key !== header || !features) return;
+    let active = true;
+    void partVariables(features, faces.ids).then((used) => {
+      if (active) setUsage({ key, used });
+    });
+    return () => {
+      active = false;
+    };
+  }, [key, header, features, faces]);
+  return usage && usage.key === key ? usage.used : undefined;
+}
+
 /** The features, sizes and variables of the open part, to change beside the assembly it is in. */
 export function PartSizes(props: {
   readonly threadRef: ScopedThreadRef;
@@ -124,9 +184,8 @@ export function PartSizes(props: {
   readonly robot: CadAssembly;
   readonly batch: CadBatch | null;
   readonly openEdits: OpenEdits;
-  /** The changes are on their way into main, which the batch says only later. */
-  readonly isMerging: boolean;
   readonly card: CadEditCard;
+  readonly partId: string | undefined;
   /** Where it says things, below the assembly. */
   readonly wordsPlace: HTMLElement | null;
 }) {
@@ -136,6 +195,12 @@ export function PartSizes(props: {
   const messages = useMessages();
   const draftQuery = useEnvironmentQuery(cadEnvironment.draft(target));
   const draft = draftQuery.data;
+  const used = usePartVariables(
+    props.threadRef,
+    draft?.manifest && isSamePart(draft.manifest.source, props.studio) ? draft : null,
+    props.partId,
+    copy,
+  );
   const history = useEnvironmentQueryData(cadEnvironment.history(target));
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
     reportFailure: false,
@@ -170,13 +235,10 @@ export function PartSizes(props: {
         const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
         return result._tag === "Success" ? result.value : null;
       }}
-      // Also before the batch is known here, such as right after a change of chats.
-      readOnly={
-        !!draft.documentHistory && (props.isMerging || (own !== null && locksDraft(own, draft)))
-      }
+      readOnly={false}
       toolbar={false}
       isBlank={false}
-      card={props.card}
+      card={{ ...props.card, used }}
       viewTools={null}
       wordsPlace={props.wordsPlace}
       measuring={false}

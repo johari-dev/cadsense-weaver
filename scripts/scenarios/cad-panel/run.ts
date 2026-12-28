@@ -247,9 +247,7 @@ const backToDraft = async () => {
   await button(/^Send to Onshape/).waitFor();
 };
 const waitForResultToClear = async () => {
-  await card("Merged")
-    .or(card("In Onshape's main"))
-    .waitFor({ state: "detached", timeout: 30_000 });
+  await card("Merged").or(card("In Onshape")).waitFor({ state: "detached", timeout: 30_000 });
 };
 
 const boreOnScreen = async () => {
@@ -1393,14 +1391,26 @@ chapter("Every write sent twice: make the branch", async () => {
 
 chapter("A restart during a send", async () => {
   let zoomed = 0;
-  await step("Open the bracket and zoom out", async (page) => {
+  // Main can be live while Now loads. At the same zoom the two brackets have different widths.
+  const draftWidthOnScreen = async (page: Page) => {
+    await panel()
+      .getByRole("button", {
+        name: /^Now, from (this computer\. Not checked by Onshape|Onshape)$/,
+        pressed: true,
+      })
+      .waitFor();
+    return widthOnScreen(page);
+  };
+  await step("Open the bracket, zoom out and change its width", async (page) => {
     await openBracket("Restart");
     const view = await zoomOut(page);
-    zoomed = view.zoomed;
-    return [`Fitted: ${view.fitted}%, zoomed out: ${zoomed}% of the view height`];
+    await draftSize("width", "85 mm");
+    zoomed = await draftWidthOnScreen(page);
+    return [
+      `Fitted: ${view.fitted}%, zoomed out: ${view.zoomed}%, after the edit: ${zoomed}% of the view height`,
+    ];
   });
   await step("The app dies while a change is on its way", async () => {
-    await draftSize("width", "85 mm");
     let isOnItsWay = false;
     const arrive = Effect.sync(() => void (isOnItsWay = true));
     onshape.fake.interfere({ on: isUpdate, before: Effect.andThen(arrive, Effect.never) });
@@ -1412,8 +1422,7 @@ chapter("A restart during a send", async () => {
   });
   await step("The local copy and its model are still there", async (page) => {
     await button("14 features").getByText("14", { exact: true }).waitFor();
-    await seesLiveModel(page);
-    const restored = await widthOnScreen(page);
+    const restored = await draftWidthOnScreen(page);
     return [
       check("The draft's width", await draftValue(page, "width"), 85),
       check(
@@ -2281,9 +2290,12 @@ chapter("A size that parts share", async () => {
     async (page) => {
       await panel().getByRole("button", { name: "Close", exact: true }).click();
       await sendAndMerge();
-      const done = card("In Onshape's main");
+      const done = card("In Onshape");
+      const details = button("In Onshape", done);
+      await details.click();
       await done.getByText("Also updated Side plate.").waitFor();
       await done.getByText("Weaver did not check Gearbox in detail.").waitFor();
+      await details.click();
       await seesLiveModel(page);
       await until("the branch to be deleted", () => shared.fake.branches().length === 0);
       return [check("Main's width", shared.width(), 100)];
@@ -2443,6 +2455,37 @@ const loadPracticeRobot = async (parts: Locator, loading: Locator) => {
 };
 
 chapter("The whole robot", async () => {
+  // A CSS translation can add a fractional pixel to the bounding box without resizing the canvas.
+  const canvasWidth = () =>
+    panel()
+      .locator("canvas")
+      .first()
+      .evaluate((canvas) => canvas.clientWidth);
+  let original = { x: 0, width: 0 };
+  // The red bumper stays below the card. Its vertical extent detects a refit even
+  // if the canvas keeps its width or the drawing slides to uncover the pick.
+  const bumperHeight = async (page: Page) => {
+    const frame = (await panel().locator("[data-cad-frame]").boundingBox())!;
+    const width = Math.floor(frame.width);
+    const data = await pixels(page, {
+      x: Math.floor(frame.x),
+      y: Math.floor(frame.y + frame.height / 2),
+      width,
+      height: Math.floor(frame.height / 2),
+    });
+    let top = Infinity;
+    let bottom = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const red = data[i]!;
+      if (red < 80 || red < 2 * Math.max(data[i + 1]!, data[i + 2]!)) continue;
+      const y = Math.floor(i / (4 * width));
+      top = Math.min(top, y);
+      bottom = y;
+    }
+    if (bottom <= top) throw new Error("Could not see the red bumper");
+    return bottom - top;
+  };
+  let fitted = 0;
   const { robot } = onshape;
   const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
   const loading = () => panel().getByRole("progressbar", { name: "Loading parts" });
@@ -2461,8 +2504,10 @@ chapter("The whole robot", async () => {
     await loading().waitFor({ state: "detached" });
     await seesRobotSource();
     await seesLiveModel(page);
-    // It has grown since its first parts, and is framed as a whole. The list lies over its left side.
+    check("No panel before picking a part", await parts().count(), 0);
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
+    original = { x: canvas.x, width: await canvasWidth() };
+    fitted = await bumperHeight(page);
     const y = Math.round(canvas.y + canvas.height * 0.3);
     const edge = await pixels(page, {
       x: Math.round(canvas.x + canvas.width) - 12,
@@ -2481,23 +2526,37 @@ chapter("The whole robot", async () => {
     ];
   });
   await step("A row lights up its part, and says where it is", async () => {
+    await button(/^\d+ parts\b/).click();
     await button("Open Arm").click();
     await row("Arm plate <2>").click();
     await button("Open part").waitFor();
-    await button("Arm plate <2>. In Arm.").hover();
-    await running.page.getByRole("tooltip").getByText("Arm plate <2>. In Arm.").waitFor();
+    await button("Arm plate <2>. In Arm.").waitFor();
+    await running.page.mouse.move(300, 200);
+    await running.page.waitForTimeout(300);
+    return [
+      check("Picking the right arm keeps the canvas width", await canvasWidth(), original.width),
+      check(
+        "The bumper stays at its original scale",
+        Math.abs((await bumperHeight(running.page)) - fitted) <= 2,
+        true,
+      ),
+    ];
   });
   await step("A click on the model finds the row", async (page) => {
+    await button("Close").click();
+    await until(
+      "the original view",
+      async () => (await panel().locator("canvas").first().boundingBox())?.x === original.x,
+    );
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
     const lit = () => parts().getByRole("button", { pressed: true });
-    await row("Arm plate <2>").click();
-    await until("nothing to be lit up", async () => (await lit().count()) === 0);
     await until("a part under the pointer", async () => {
       await page.mouse.click(canvas.x + canvas.width * 0.56, canvas.y + canvas.height * 0.56);
       await page.waitForTimeout(150);
       // Its group is lit up as well when there is nothing else in it.
-      return (await lit().count()) > 0;
+      return (await button("Back to Parts").count()) > 0;
     });
+    await button("Back to Parts").click();
     return [`It is ${await lit().last().textContent()}`];
   });
   await step("The search finds the motors", async () => {
@@ -2506,14 +2565,22 @@ chapter("The whole robot", async () => {
     await sees("4 × Drive motor");
   });
   await step("A click on the bracket brings its sizes", async (page) => {
+    await button("Back to Parts").click();
     await parts().getByRole("searchbox").fill("bracket");
-    await row("Bracket <1>").click();
+    // The other copy sits behind the upright in the initial view.
+    await row("Bracket <2>").click();
     await sizes().waitFor();
-    await button("Variables", sizes()).click();
+    await button("Sizes", sizes()).waitFor();
     await sizes().getByLabel("#width Value").waitFor();
     await seesRobotSource();
     await seesLiveModel(page);
-    return [check("The list of parts", await parts().count(), 1)];
+    await sizes().getByText("Bracket width").waitFor();
+    await page.mouse.move(300, 200);
+    await page.waitForTimeout(300);
+    return [
+      check("The sizes replace the parts list", await parts().count(), 0),
+      check("The model stays at full scale", await canvasWidth(), original.width),
+    ];
   });
   await step("The bracket opens from the robot", async () => {
     await button("Open part").click();
@@ -2595,6 +2662,7 @@ chapter("The whole robot", async () => {
   await step("It can be changed as ever", () => draftSize("width", "90 mm"));
   await step("Switching to the battery keeps the bracket change", async () => {
     await button("Back to Practice robot").click();
+    await button(/^\d+ parts\b/).click();
     await parts().getByRole("searchbox").fill("battery");
     await row("Battery").click();
     await button("Back to Battery").waitFor();
@@ -2607,11 +2675,12 @@ chapter("The whole robot", async () => {
     await button("Back to Battery").waitFor();
   });
   await step("Its sizes can be changed right in the assembly", async (page) => {
+    await button("Back to Parts").click();
     await parts().getByRole("searchbox").fill("bracket");
-    await row("Bracket <1>").click();
+    await row("Bracket <2>").click();
     await button("Back to Bracket").waitFor();
     await untilDraft("width", 90);
-    await button("Variables", sizes()).click();
+    await button("Sizes", sizes()).waitFor();
     const field = sizes().getByLabel("#width Value");
     await field.fill("94 mm");
     await field.press("Enter");
@@ -2619,9 +2688,11 @@ chapter("The whole robot", async () => {
     await seesLiveModel(page);
     await button(/^Undo/, sizes()).click();
     await untilDraft("width", 90);
+    await seesLiveModel(page);
     return [check("Changes", await panel().getByRole("img", { name: "1 change" }).count(), 1)];
   });
   await step("Asking about a part puts it in the chat box", async () => {
+    await button("Back to Parts").click();
     await parts().getByRole("searchbox").fill("arm plate");
     await row("Arm plate <2>").click();
     await button("Back to Arm plate").waitFor();
@@ -2718,10 +2789,13 @@ chapter("New parts on the robot", async () => {
     await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
     await button("Open").click();
     await seesRobotSource();
+    await button(/^\d+ parts\b/).click();
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
     await button("Open part").click();
     await button("14 features").waitFor();
+    // Let the original finish locally so a cold start can't replace "Local only" with an exact preview.
+    await rebuiltHere(page, 14);
     await draftSize("width", "90 mm");
     await sees(/built on this computer|Local only/);
     await button("Back to Practice robot").click();
@@ -2738,6 +2812,7 @@ chapter("New parts on the robot", async () => {
   await step(
     "The panel has both as new, and the pictures show them on a faded robot",
     async (page) => {
+      await button(/^\d+ parts\b/).click();
       await parts().getByRole("searchbox").fill("");
       await row("Tower brace <1>").waitFor();
       await seesLiveModel(page);
@@ -2768,7 +2843,6 @@ chapter("New parts on the robot", async () => {
   await step("One brace moves up by an arrow, and then exactly", async (page) => {
     await row("Tower brace <1>").click();
     await button("Tower brace <1>. New, not in Onshape. Placed by the agent.").waitFor();
-    // The parts list can lie over the selected brace and its arrows.
     await parts().getByRole("button", { name: "Close", exact: true }).click();
     await dragUp(page);
     await until(
@@ -2849,8 +2923,6 @@ chapter("New parts on the robot", async () => {
     await sendDraft();
     await ready().waitFor();
     await ready().getByText("The 2 new parts are where you placed them.").waitFor();
-    // The panel is too narrow here for the card and the list side by side.
-    await parts().waitFor({ state: "hidden" });
     await ready().getByText("The new parts are loose. Hold them with mates in Onshape.").waitFor();
     return [
       check("On the robot in main before the merge", before.concat(robot.placed()).length, 0),
@@ -2934,6 +3006,7 @@ chapter("New parts with no part open", async () => {
     await button("Merge 1 new part").click();
     await card("Merged").waitFor();
     await waitForResultToClear();
+    await button(/^\d+ parts\b/).click();
     await parts().waitFor();
     return [check("On the robot in main", robot.placed(), [...before, "PART at 0, 60, 420"])];
   });
@@ -2950,6 +3023,7 @@ chapter("A new part for the robot", async () => {
     await button("Open").click();
     await seesRobotSource();
     const before = onshape.asked();
+    const prepared = newRobot.preparationReads();
     await sendMessage("Build written-bracket.json as a new part");
     // The panel goes along: to the part that the agent draws, and back when it places that.
     await button("Back to Practice robot").waitFor();
@@ -2996,7 +3070,11 @@ chapter("A new part for the robot", async () => {
       .waitFor();
     await newPartsBadge(2).waitFor();
     await seesLiveModel(page);
-    return [check("Calls to Onshape since", onshape.asked() - before, 0)];
+    const background = newRobot.preparationReads() - prepared;
+    return [
+      `Reads to prepare existing parts: ${background}`,
+      check("Other calls to Onshape", onshape.asked() - before - background, 0),
+    ];
   });
   await step("A link of another document is refused, and nothing is sent", async (page) => {
     await startSending(page);
@@ -3025,6 +3103,7 @@ chapter("A new part for the robot", async () => {
     await button("Merge all").click();
     await card("Merged").waitFor();
     await waitForResultToClear();
+    await button(/^\d+ parts\b/).click();
     await parts().waitFor();
     await seesLiveModel(page);
     return [
@@ -3081,6 +3160,7 @@ chapter("Hundreds of new parts", async () => {
     await button("Open").click();
     await seesRobotSource();
     await seesLiveModel(page);
+    await button(/^\d+ parts\b/).click();
     const stop = await page.evaluateHandle(() => {
       let longest = 0;
       const observer = new PerformanceObserver((list) => {
@@ -3175,11 +3255,13 @@ chapter("A bought part on the robot", async () => {
       await button("Open").click();
       await seesRobotSource();
       // New parts go to Onshape together with an open part.
+      await button(/^\d+ parts\b/).click();
       await parts().getByRole("searchbox").fill("bracket");
       await row("Bracket <1>").click();
       await button("Open part").click();
       await button("14 features").waitFor();
       await button("Back to Practice robot").click();
+      await button(/^\d+ parts\b/).click();
       await button("Add a bought part").click();
       await panel().getByLabel("Link of a bought part").fill(GAS_SPRING_LINK);
       await button("Load").click();
@@ -3245,7 +3327,7 @@ chapter("A bought part on the robot", async () => {
 chapter("One click into main", async () => {
   const { robot } = onshape;
   const line = () => card("Send to Onshape and merge");
-  const isInMain = () => card("In Onshape's main").waitFor({ timeout: 60_000 });
+  const isInMain = () => card("In Onshape").waitFor({ timeout: 60_000 });
   /** What the server sent to Onshape since, to count the merges. */
   let from = onshape.fake.events.length;
   await step("Open the bracket", async () => {
@@ -3279,19 +3361,28 @@ chapter("One click into main", async () => {
         }),
       ),
     });
-    onshape.slowDown(400);
+    const details = button("In Onshape", card("In Onshape"));
     const heard = await watchWords(
       page,
       /Merged, not checked yet|Check what happened|from before the merge|Delete the temporary branch|Checking your main workspace|Updating the panel/,
     );
+    onshape.slowDown(400);
     landing.resolve();
-    await heard.until("Checking your main workspace");
-    checkSeen.resolve();
-    await isInMain();
-    await sees("1 change");
-    await until("the branch to be deleted", () => onshape.fake.branches().length === 0);
-    await card("In Onshape's main").getByText("Updating the panel").waitFor({ state: "detached" });
-    onshape.slowDown(0);
+    try {
+      // The receipt appears on the merge reply. Only its expanded details show the remaining work.
+      await isInMain();
+      await details.click();
+      await heard.until("Checking your main workspace");
+      checkSeen.resolve();
+      await sees("1 change");
+      await until("the branch to be deleted", () => onshape.fake.branches().length === 0);
+      await card("In Onshape").getByText("Updating the panel").waitFor({ state: "detached" });
+    } finally {
+      checkSeen.resolve();
+      onshape.slowDown(0);
+    }
+    const notCompared = await panel().getByText("Weaver could not compare the shapes").count();
+    await details.click();
     return [
       check("What it said meanwhile", await heard.all(), [
         "Checking your main workspace",
@@ -3299,7 +3390,7 @@ chapter("One click into main", async () => {
       ]),
       check("Main's width", onshape.mainSize("width"), 88),
       check("Merges", times(from, "MERGE"), 1),
-      check("Shapes not compared", await panel().getByText("Nobody could compare").count(), 0),
+      check("Shapes not compared", notCompared, 0),
     ];
   });
   await step(
@@ -3337,6 +3428,13 @@ chapter("One click into main", async () => {
     await waitForResultToClear();
     await draftSize("width", "87 mm");
     await untilDraft("width", 87);
+    // Send is already available for the 82 mm draft. The panel can still have it after the server saves 87 mm.
+    await button("1 change").click();
+    await panel()
+      .getByRole("list", { name: "Changes" })
+      .getByText("87 mm", { exact: true })
+      .waitFor();
+    await button("1 change").click();
     onshape.fake.interfere({ on: isUpdate, lose: "request" });
     from = onshape.fake.events.length;
     await sendAndMerge();
@@ -3409,6 +3507,7 @@ chapter("One click into main", async () => {
     const events = robot.fake.events.length;
     await sendAndMerge();
     await isInMain();
+    await button("In Onshape", card("In Onshape")).click();
     await sees("1 new part");
     return [
       check("New on the robot in main", robot.placed().slice(before), ["PART at 60, 60, 420"]),
@@ -3468,9 +3567,21 @@ chapter("An exact draft before Send", async () => {
         check("Branch tiles", await button("Branch, from Onshape").count(), 0),
       ];
     });
+    await step("Chat sees the user's Send before the merge returns", async (page) => {
+      const merging = Promise.withResolvers<void>();
+      fake.interfere({ on: isMerge, before: Effect.promise(() => merging.promise) });
+      try {
+        await sendAndMerge();
+        await until("the merge request", () => calls().some(isMerge));
+        await sendMessage("What plate width did I just send?");
+        await agentSaid(page, "The send from 80 mm to 60 mm is still running.");
+        return [check("Main's width while answering", shared.width(), 80)];
+      } finally {
+        merging.resolve();
+      }
+    });
     await step("One click uses that very check and removes the branch", async () => {
-      await sendAndMerge();
-      await card("In Onshape's main").waitFor({ timeout: 60_000 });
+      await card("In Onshape").waitFor({ timeout: 60_000 });
       await until("the branch to be deleted", () => fake.branches().length === 0);
       return [
         check("Main's width", shared.width(), 60),

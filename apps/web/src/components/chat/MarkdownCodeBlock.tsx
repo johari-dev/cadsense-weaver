@@ -305,6 +305,10 @@ function UncachedShikiCodeBlock({
     : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
   useEffect(() => () => incrementalHighlight?.dispose(), [incrementalHighlight]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An edit to an already finished block can create a new tokenizer on any render.
+  useEffect(() => {
+    if (!isStreaming) incrementalHighlight?.dispose();
+  });
   const highlighted = (() => {
     const result = (() => {
       try {

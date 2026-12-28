@@ -15,6 +15,9 @@ import {
 } from "@t3tools/shared/cadVariables";
 import {
   BoxIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  SearchIcon,
   EyeIcon,
   EyeOffIcon,
   HistoryIcon,
@@ -39,9 +42,17 @@ import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
+import { PartDetail } from "../PartDetail";
 import { CAD_ADDED_CLASS } from "../panel/surface";
 import type { ReadVersion, VersionCache } from "./cadEditing";
-import { type FeatureSize, sizesOf, variablesOf } from "./cadFeatures";
+import {
+  type FeatureSize,
+  inputsOf,
+  type PartVariables,
+  sizesOf,
+  usedVariables,
+  variablesOf,
+} from "./cadFeatures";
 import { featureIcon } from "./featureIcon";
 import { CadStepName } from "./CadStepName";
 import { SIZE_SYMBOLS } from "./CadSizeField";
@@ -134,6 +145,7 @@ interface CardProps {
   readonly steps?: ReactNode;
   /** In a column of the panel, not over the corner of the model. */
   readonly isInColumn?: boolean;
+  readonly used?: PartVariables | undefined;
   readonly renderSize: (feature: OnshapeFeature, size: FeatureSize) => ReactNode;
   /** The field for one row of a table. */
   readonly renderShared: (
@@ -146,14 +158,21 @@ interface CardProps {
 export function CadFeatureCard(props: CardProps) {
   const gt = useGT();
   const m = useMessages();
-  const [tab, setTab] = useState<Tab>("features");
+  const [tab, setTab] = useState<Tab>(
+    props.isInColumn &&
+      (props.draft.variableStudios.length ||
+        props.draft.variableTables.some(({ variables }) => variables.length) ||
+        props.draft.workingFeatures.some((f) => f.featureType === "assignVariable"))
+      ? "variables"
+      : "features",
+  );
   return (
     <section
       aria-label={gt`Features and variables`}
       className={cn(
         "pointer-events-auto flex w-74 flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl",
         props.isInColumn
-          ? "min-h-40 max-w-full shrink"
+          ? "min-h-24 w-full shrink rounded-none border-0 bg-transparent shadow-none"
           : "absolute top-2.5 left-2.5 ml-(--cad-rail) max-h-[calc(100%-7rem-var(--cad-row,0px))] max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] @max-2xl:z-10",
       )}
     >
@@ -167,21 +186,28 @@ export function CadFeatureCard(props: CardProps) {
           }}
           value={[tab]}
         >
-          {TABS.map(({ id, label, icon: Icon }) => (
-            <SharedTooltipTrigger
-              key={id}
-              label={m(label)}
-              render={
-                <Toggle value={id} aria-label={m(label)} className="w-10">
-                  <Icon aria-hidden />
-                </Toggle>
-              }
-            />
-          ))}
+          {TABS.map(({ id, label, icon: Icon }) => {
+            const sizes = props.isInColumn && id === "variables";
+            const title = sizes ? gt`Sizes` : m(label);
+            return (
+              <SharedTooltipTrigger
+                key={id}
+                label={title}
+                render={
+                  <Toggle value={id} aria-label={title} className={sizes ? undefined : "w-10"}>
+                    <Icon aria-hidden />
+                    {sizes ? title : null}
+                  </Toggle>
+                }
+              />
+            );
+          })}
         </ToggleGroup>
         <span className="flex-1" />
         {props.steps}
-        <IconButton icon={XIcon} label={gt`Close`} onClick={props.onClose} />
+        {props.isInColumn ? null : (
+          <IconButton icon={XIcon} label={gt`Close`} onClick={props.onClose} />
+        )}
       </div>
       <div className="min-h-0 overflow-y-auto overscroll-contain">
         {tab === "features" ? <Features {...props} /> : null}
@@ -281,20 +307,54 @@ function Features(props: CardProps) {
   );
 }
 
+const MOST_PART_SIZES = 6;
+
 /** One variable, and what it is or a field to change it. */
 function VariableRow(props: {
   readonly name: string;
+  readonly description?: string | undefined;
   readonly note?: ReactNode;
   readonly children: ReactNode;
 }) {
-  return (
-    <li className="flex min-h-7 items-center gap-2 px-2.5 py-0.5 text-xs">
-      <VariableIcon className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate font-mono text-2xs">#{props.name}</span>
-        {props.note}
+  const name = (
+    <span className="flex min-w-0 flex-1 flex-col">
+      {props.description ? (
+        <span className="truncate leading-snug">{props.description}</span>
+      ) : null}
+      <span
+        className={cn(
+          "font-mono text-2xs",
+          props.description !== undefined ? "truncate" : "wrap-anywhere",
+          props.description && "text-muted-foreground",
+        )}
+      >
+        #{props.name}
       </span>
-      {props.children}
+      {props.note}
+    </span>
+  );
+  return (
+    <li className="flex min-h-7 min-w-0 items-center gap-2 px-2.5 py-0.5 text-xs">
+      {props.description ? null : (
+        <VariableIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      )}
+      {props.description === undefined ? (
+        name
+      ) : (
+        <PartDetail
+          label={`${props.description} #${props.name}`.trim()}
+          className="min-w-0 flex-1 font-normal"
+        >
+          {name}
+        </PartDetail>
+      )}
+      {props.description === undefined ? (
+        props.children
+      ) : (
+        <div className="flex min-w-0 max-w-[min(7rem,50%)] justify-end wrap-anywhere [&_s]:max-w-12 [&_s]:shrink-0 [&_s]:truncate [&>div]:min-w-0">
+          {props.children}
+        </div>
+      )}
     </li>
   );
 }
@@ -310,6 +370,7 @@ function VariableGroup(props: {
   /** What kind of place it is, when the name does not say. */
   readonly kind?: string | undefined;
   readonly note?: string | null;
+  readonly tooltip?: string | null;
   readonly children: ReactNode;
 }) {
   const Icon = props.icon;
@@ -322,7 +383,13 @@ function VariableGroup(props: {
       <h3 className="flex items-center gap-2 px-2.5 text-xs font-medium [&>svg]:size-3.5">
         <Icon aria-hidden className="shrink-0 text-muted-foreground" />
         <span id={headingId} className="min-w-0 flex-1 truncate">
-          {props.name}
+          {props.tooltip ? (
+            <PartDetail label={props.name} detail={props.tooltip} className="min-w-0">
+              <span className="truncate">{props.name}</span>
+            </PartDetail>
+          ) : (
+            props.name
+          )}
         </span>
         {props.kind === undefined ? null : (
           <span className="shrink-0 font-normal text-muted-foreground">{props.kind}</span>
@@ -367,6 +434,8 @@ const isOfOtherDocument = (
 function Variables(props: CardProps) {
   const { draft } = props;
   const gt = useGT();
+  const [all, setAll] = useState(false);
+  const [search, setSearch] = useState("");
   // Its own table can also list variables that no feature here defines.
   const own = variablesOf({
     ...draft,
@@ -394,18 +463,6 @@ function Variables(props: CardProps) {
       </p>
     );
   }
-  const ownRows = own.map((variable) => {
-    const feature = variable.featureId === null ? undefined : features.get(variable.featureId);
-    return (
-      <VariableRow key={variable.featureId ?? variable.name} name={variable.name}>
-        {feature === undefined || variable.size === null ? (
-          <PlainValue expression={variable.expression} />
-        ) : (
-          props.renderSize(feature, variable.size)
-        )}
-      </VariableRow>
-    );
-  });
   const overridden = (name: string, mayChange = false) =>
     ownNames.has(name) ? (
       <span className="text-2xs text-muted-foreground leading-snug">
@@ -416,23 +473,208 @@ function Variables(props: CardProps) {
         <T>May change with your new sizes.</T>
       </span>
     ) : null;
+  const query = search.trim().toLowerCase();
+  const changed: ReactNode[] = [];
+  const used: ReactNode[] = [];
+  const short = props.isInColumn && !all;
+  const total =
+    own.length +
+    [...fixed, ...draft.variableStudios].reduce((sum, { variables }) => sum + variables.length, 0);
+  const row = (
+    key: string,
+    name: string,
+    detail: unknown,
+    edited: boolean,
+    reads: boolean,
+    field: () => ReactNode,
+    note?: ReactNode,
+  ) => {
+    const description = props.isInColumn
+      ? typeof detail === "string"
+        ? detail.trim()
+        : ""
+      : undefined;
+    if (
+      short
+        ? !edited && (!reads || used.length >= MOST_PART_SIZES)
+        : !`#${name} ${description ?? ""}`.toLowerCase().includes(query)
+    )
+      return [];
+    const item = (
+      <VariableRow key={key} name={name} description={description} note={note}>
+        {field()}
+      </VariableRow>
+    );
+    if (!short) return [item];
+    (edited ? changed : used).push(item);
+    return [];
+  };
+  const shared = draft.variableStudios.map((studio) => {
+    const sizes = sharedSizes(draft, studio);
+    // A Part Studio may import only a subset of a table. Formulas inside the table resolve there.
+    const imported = draft.variableTables.filter((t) => changeableStudioOf(t) === studio.elementId);
+    const reads = new Set(
+      imported.flatMap((t) =>
+        t.variables.flatMap((v) => (props.used?.shared.has(v.name) ? v.name : [])),
+      ),
+    );
+    for (const { name, size } of sizes.toReversed()) {
+      if (reads.has(name)) for (const dep of usedVariables(size.expression)) reads.add(dep);
+    }
+    const rows = sizes.flatMap((r) =>
+      row(
+        `${studio.elementId} ${r.name}`,
+        r.name,
+        r.description,
+        r.size.expression !== r.was,
+        reads.has(r.name),
+        () => props.renderShared(studio, r),
+        overridden(r.name),
+      ),
+    );
+    const users = usersText(gt, studio);
+    return rows.length || !props.isInColumn ? (
+      <VariableGroup
+        key={studio.elementId}
+        icon={TablePropertiesIcon}
+        kind={gt`Variable Studio`}
+        name={studio.name}
+        note={props.isInColumn ? null : users}
+        tooltip={props.isInColumn ? users : null}
+      >
+        {rows}
+      </VariableGroup>
+    ) : null;
+  });
+  const ownRows = own.flatMap(({ name, featureId, size, expression }) => {
+    const feature = featureId === null ? undefined : features.get(featureId);
+    const before = draft.baseFeatures.find((f) => f.featureId === featureId);
+    const description =
+      (feature && inputsOf(feature).get("description")) ||
+      draft.variableTables
+        .find((t) => !t.variableStudioReference)
+        ?.variables.find((v) => v.name === name)?.description;
+    return row(
+      featureId ?? name,
+      name,
+      description,
+      size !== null && (!before || sizesOf(before).sizes[0]?.expression !== expression),
+      (featureId ? props.used?.local.has(featureId) : props.used?.shared.has(name)) ?? false,
+      () =>
+        feature && size ? props.renderSize(feature, size) : <PlainValue expression={expression} />,
+    );
+  });
+  const locked = fixed.map((table, index) => {
+    const uncertain = uncertainNames(draft, table);
+    const documentId = draft.manifest?.source.documentId;
+    const tab = documentId === undefined ? null : studioInDocument(table, documentId);
+    const name = tab === null ? undefined : draft.manifest?.fixedStudioNames?.[tab];
+    const rows = table.variables.flatMap((v) =>
+      row(
+        `fixed ${index} ${v.name}`,
+        v.name,
+        v.description,
+        false,
+        props.used?.shared.has(v.name) ?? false,
+        () => <PlainValue expression={expressionOf(v) ?? "–"} />,
+        overridden(v.name, uncertain.has(v.name)),
+      ),
+    );
+    return rows.length || !props.isInColumn ? (
+      <VariableGroup
+        // oxlint-disable-next-line react/no-array-index-key -- Onshape does not name them, and nothing in them has state
+        key={index}
+        icon={LockIcon}
+        kind={
+          isOfOtherDocument(table, documentId)
+            ? gt`Other document`
+            : name === undefined
+              ? undefined
+              : gt`Variable Studio`
+        }
+        name={name ?? gt`Variable Studio`}
+        note={gt`These can only be changed in Onshape.`}
+      >
+        {rows}
+      </VariableGroup>
+    ) : null;
+  });
+  if (short) {
+    // Keep the same keyed fields mounted when a size moves between the two groups.
+    const heading = (key: string, title: string, Icon: typeof BoxIcon) => (
+      <li
+        key={key}
+        role="presentation"
+        className="border-t border-border/60 px-2.5 pt-1.5 pb-0.5 first:border-t-0"
+      >
+        <h3 className="flex items-center gap-2 text-xs font-medium">
+          <Icon aria-hidden className="size-3.5 text-muted-foreground" />
+          {title}
+        </h3>
+      </li>
+    );
+    return (
+      <>
+        <ul className="pb-1">
+          {[
+            ...(changed.length
+              ? [heading("changed-heading", gt`Changed`, VariableIcon), ...changed]
+              : []),
+            ...(used.length
+              ? [heading("used-heading", gt`Used by this part`, BoxIcon), ...used]
+              : []),
+          ]}
+        </ul>
+        <button
+          type="button"
+          className="flex w-full items-center gap-1 border-t px-2.5 py-2 hover:bg-accent"
+          onClick={() => setAll(true)}
+        >
+          <T>All sizes</T>
+          <span className="ml-auto text-muted-foreground">{total}</span>
+          <ChevronRightIcon className="size-3.5" />
+        </button>
+      </>
+    );
+  }
   return (
     <>
-      {draft.variableStudios.map((studio) => (
-        <VariableGroup
-          key={studio.elementId}
-          icon={TablePropertiesIcon}
-          kind={gt`Variable Studio`}
-          name={studio.name}
-          note={usersText(gt, studio)}
-        >
-          {sharedSizes(draft, studio).map((row) => (
-            <VariableRow key={row.name} name={row.name} note={overridden(row.name)}>
-              {props.renderShared(studio, row)}
-            </VariableRow>
-          ))}
-        </VariableGroup>
-      ))}
+      {all ? (
+        <div className="sticky top-0 z-10 flex items-center gap-1.5 border-b bg-card p-1.5">
+          <IconButton
+            icon={ChevronLeftIcon}
+            label={gt`Sizes`}
+            onClick={() => {
+              setAll(false);
+              setSearch("");
+            }}
+          />
+          <SearchIcon aria-hidden className="size-3.5 text-muted-foreground" />
+          <input
+            type="search"
+            aria-label={gt`Search`}
+            placeholder={gt`Search`}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                if (!search) {
+                  e.preventDefault();
+                  props.onClose();
+                }
+              }
+            }}
+            className="min-w-0 flex-1 bg-transparent outline-none"
+          />
+        </div>
+      ) : null}
+      {!ownRows.length && !shared.some(Boolean) && !locked.some(Boolean) ? (
+        <p className="p-2.5 text-muted-foreground">
+          <T>No matching sizes</T>
+        </p>
+      ) : null}
+      {shared}
       {ownRows.length === 0 ? null : draft.variableStudios.length + fixed.length === 0 ? (
         <ul className="py-1">{ownRows}</ul>
       ) : (
@@ -440,38 +682,7 @@ function Variables(props: CardProps) {
           {ownRows}
         </VariableGroup>
       )}
-      {fixed.map((table, index) => {
-        const uncertain = uncertainNames(draft, table);
-        const documentId = draft.manifest?.source.documentId;
-        const tab = documentId === undefined ? null : studioInDocument(table, documentId);
-        const name = tab === null ? undefined : draft.manifest?.fixedStudioNames?.[tab];
-        return (
-          <VariableGroup
-            // oxlint-disable-next-line react/no-array-index-key -- Onshape does not name them, and nothing in them has state
-            key={index}
-            icon={LockIcon}
-            kind={
-              isOfOtherDocument(table, documentId)
-                ? gt`Other document`
-                : name === undefined
-                  ? undefined
-                  : gt`Variable Studio`
-            }
-            name={name ?? gt`Variable Studio`}
-            note={gt`These can only be changed in Onshape.`}
-          >
-            {table.variables.map((row) => (
-              <VariableRow
-                key={row.name}
-                name={row.name}
-                note={overridden(row.name, uncertain.has(row.name))}
-              >
-                <PlainValue expression={expressionOf(row) ?? "–"} />
-              </VariableRow>
-            ))}
-          </VariableGroup>
-        );
-      })}
+      {locked}
     </>
   );
 }

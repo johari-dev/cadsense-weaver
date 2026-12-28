@@ -222,6 +222,13 @@ export const start = async (options: {
   await listen();
 
   return {
+    /** Let the OS choose an unused port at listen time when the caller requests port zero. */
+    get port() {
+      const address = server.address();
+      if (!address || typeof address === "string")
+        throw new Error("The local site is not listening");
+      return address.port;
+    },
     seen,
     replies,
     json,

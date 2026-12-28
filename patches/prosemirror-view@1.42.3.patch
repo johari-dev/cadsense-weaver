@@ -1,0 +1,30 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 6ee53e1db4c61e2eeca5617e84cb16ce8b4730a0..ce2c5f358dee8dbb93f09186546680dbe4721eec 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -971,6 +971,10 @@ var ViewDesc = function () {
+       }
+       var anchorDOM = this.domFromPos(anchor, anchor ? -1 : 1);
+       var headDOM = head == anchor ? anchorDOM : this.domFromPos(head, head ? -1 : 1);
++      // A browser deletion can shorten the DOM before the observer updates the document.
++      anchorDOM.offset = Math.min(anchorDOM.offset, nodeSize(anchorDOM.node));
++      if (headDOM !== anchorDOM)
++        headDOM.offset = Math.min(headDOM.offset, nodeSize(headDOM.node));
+       var domSel = view.root.getSelection();
+       var selRange = view.domSelectionRange();
+       var brKludge = false;
+diff --git a/dist/index.js b/dist/index.js
+index 012237dd813a21d86d6d527263b49c5af0a0e2f0..15a1cb773c0c65ff7767728428600e52895911b1 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1033,6 +1033,10 @@ class ViewDesc {
+         }
+         let anchorDOM = this.domFromPos(anchor, anchor ? -1 : 1);
+         let headDOM = head == anchor ? anchorDOM : this.domFromPos(head, head ? -1 : 1);
++        // A browser deletion can shorten the DOM before the observer updates the document.
++        anchorDOM.offset = Math.min(anchorDOM.offset, nodeSize(anchorDOM.node));
++        if (headDOM !== anchorDOM)
++            headDOM.offset = Math.min(headDOM.offset, nodeSize(headDOM.node));
+         let domSel = view.root.getSelection();
+         let selRange = view.domSelectionRange();
+         let brKludge = false;

@@ -6,12 +6,13 @@ import type {
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, BoxIcon, Link2Icon, MessageSquareIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { HeaderButton } from "../CadToolRail";
+import { PartDetail } from "../PartDetail";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { IconButton } from "../edit/CadFeatureCard";
@@ -26,7 +27,6 @@ import { RetryButton } from "./CadNotes";
 import { PIECE_NOTES } from "./CadPartsList";
 import { OpenTabInOnshape } from "./OpenOnshapeButton";
 import { groupOf, nameAmong, noteOf, type PickedPart, studioOf, withoutNumber } from "./robotRows";
-import { CAD_SURFACE_CLASS } from "./surface";
 import { type CadActions, wouldDropWork } from "./useCadActions";
 
 type OpenCopy = NonNullable<CadLocalCopyStatus["copy"]>;
@@ -94,44 +94,6 @@ export function ShowPartButton(props: {
   );
 }
 
-/** A tap on the part name or link gives the same detail as hover and keyboard focus. */
-export function PartDetail(props: {
-  readonly label: string;
-  /** Only what `children` do not say yet. The whole label when left out. */
-  readonly detail?: string;
-  readonly side?: "top" | "right";
-  readonly children: ReactNode;
-}) {
-  const [open, setOpen] = useState<"pressed" | boolean>(false);
-  return (
-    <Tooltip
-      open={Boolean(open)}
-      onOpenChange={(next, details) => {
-        // A tap also sends a mouse leave. Keep the detail until a second tap, blur or Escape.
-        if (open === "pressed" && details.reason === "trigger-hover") return details.cancel();
-        setOpen(next);
-      }}
-    >
-      <TooltipTrigger
-        closeOnClick={false}
-        aria-label={props.label}
-        onClick={() => setOpen(open === "pressed" ? false : "pressed")}
-        render={
-          <button
-            type="button"
-            className="flex min-h-6 min-w-6 max-w-full cursor-help items-center justify-center gap-1 rounded text-start font-medium wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-          />
-        }
-      >
-        {props.children}
-      </TooltipTrigger>
-      <TooltipPopup role="tooltip" side={props.side ?? "top"}>
-        {props.detail ?? props.label}
-      </TooltipPopup>
-    </Tooltip>
-  );
-}
-
 /** What the user clicked, where it is and whose it is, and the way into it. */
 export function PickedPartCard(props: {
   readonly threadRef: ScopedThreadRef;
@@ -168,12 +130,9 @@ export function PickedPartCard(props: {
   const isOpenAlready = isOpenHere(copy, studio);
   const linked = gt`From another document, at a fixed version. It can only be changed there.`;
   const isOpening = actions.pending === "open-part";
-  /** What holds it is said below. */
-  const hasMates = count === 1 && assembly.mates !== undefined;
   return (
     <div
       className={cn(
-        CAD_SURFACE_CLASS,
         "flex max-w-full flex-col px-2.5 py-1.5 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11",
       )}
     >
@@ -188,19 +147,9 @@ export function PickedPartCard(props: {
               {title}
             </PartDetail>
           )}
-          {note !== null ? (
+          {note !== null && note !== "loading" ? (
             <p className="text-muted-foreground wrap-anywhere">{m(PIECE_NOTES[note])}</p>
-          ) : status === null || hasMates ? null : (
-            // Both take the same room, so that nothing moves away under the mouse.
-            <p className="grid text-muted-foreground *:col-start-1 *:row-start-1">
-              <span className={cn(loading.isReading && "invisible")}>
-                <T>Its place is set in Onshape.</T>
-              </span>
-              <span className={cn(!loading.isReading && "invisible")}>
-                <T>Reading its sizes</T>
-              </span>
-            </p>
-          )}
+          ) : null}
           {loading.failed !== null ? (
             <div className="flex flex-wrap items-center gap-2">
               <p role="alert" className="text-destructive-foreground wrap-anywhere">
@@ -262,26 +211,12 @@ export function PickedPartCard(props: {
         )}
       </div>
       {count === 1 ? (
-        <div className="flex items-end justify-between gap-3">
-          <PartMates
-            key={picked.ids[0]}
-            assembly={assembly}
-            piece={piece}
-            onPoint={props.onPoint}
-          />
-          {hasMates && note === null && studio !== null ? (
-            // Keeps its room, as above.
-            <p
-              role="status"
-              className={cn(
-                "shrink-0 text-muted-foreground",
-                !(status !== null && loading.isReading) && "invisible",
-              )}
-            >
-              <T>Reading its sizes</T>
-            </p>
-          ) : null}
-        </div>
+        <PartMates key={picked.ids[0]} assembly={assembly} piece={piece} onPoint={props.onPoint} />
+      ) : null}
+      {note === null && status !== null && loading.isReading ? (
+        <p role="status" className="text-muted-foreground">
+          <T>Reading its sizes</T>
+        </p>
       ) : null}
     </div>
   );

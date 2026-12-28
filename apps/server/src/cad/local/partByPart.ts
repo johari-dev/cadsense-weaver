@@ -57,10 +57,41 @@ const isShaping = ({ featureType, namespace, parameters }: OnshapeFeature) =>
       one.value === "NEW",
   );
 
-const makersOf = ({ createdBy, alsoCreatedBy = [] }: Entity) =>
+type Part = Pick<Entity, "id" | "createdBy" | "alsoCreatedBy">;
+const makersOf = ({ createdBy, alsoCreatedBy = [] }: Part) =>
   [createdBy, ...alsoCreatedBy].flatMap(([feature]) => feature ?? []);
 const meet = (one: Iterable<string>, others: ReadonlySet<string>) =>
   [...one].some((id) => others.has(id));
+
+/** What made the bodies that a feature did something to in a rebuild, also those that it left nothing of. */
+const workIn = (rebuild: Rebuild, featureId: string) => {
+  const index = rebuild.features.findIndex((one) => one.featureId === featureId);
+  const makers = new Set<string>();
+  if (index < 0 || rebuild.leftOut.includes(featureId)) return makers;
+  const [had, has] = [rebuild.models[index]!.geometry, rebuild.models[index + 1]!.geometry];
+  if (had === has) return makers;
+  const bodies = new Set<string>();
+  for (const one of has.entities.values())
+    if (had.entities.get(one.id) !== one) bodies.add(one.body);
+  for (const one of had.entities.values()) if (!has.entities.has(one.id)) bodies.add(one.body);
+  for (const id of bodies)
+    for (const body of [had.entities.get(id), has.entities.get(id)])
+      for (const maker of body ? makersOf(body) : []) makers.add(maker);
+  return makers;
+};
+
+const bodiesOf = ({ geometry }: Rebuild) => [...(geometry?.entities.values() ?? [])].filter(isPart);
+
+/** Only the identities and makers of the original bodies are needed after the comparison. */
+export const originalParts = (base: Rebuild) => ({
+  bodies: bodiesOf(base).map(({ id, createdBy, alsoCreatedBy }): Part => ({
+    id,
+    createdBy,
+    ...(alsoCreatedBy && { alsoCreatedBy }),
+  })),
+  leftOut: base.leftOut,
+  work: new Map(base.features.map(({ featureId }) => [featureId, workIn(base, featureId)])),
+});
 
 /**
  * Onshape's last shape with what a change made of it, part by part. `base` and `draft` have left features out.
@@ -79,7 +110,7 @@ export const partByPart = ({
 }: {
   readonly onshape: Uint8Array;
   readonly known: ReadonlyMap<string, string>;
-  readonly base: Rebuild;
+  readonly base: ReturnType<typeof originalParts>;
   readonly draft: Rebuild;
   /** The draft's shape as a model file, null when nothing is left here. */
   readonly drawn: Uint8Array | null;
@@ -91,9 +122,7 @@ export const partByPart = ({
 }): PartByPart => {
   const theirs = readShapeFile(onshape);
   const ours = drawn && readShapeFile(drawn);
-  const bodiesOf = ({ geometry }: Rebuild) =>
-    [...(geometry?.entities.values() ?? [])].filter(isPart);
-  const [then, now] = [bodiesOf(base), bodiesOf(draft)];
+  const [then, now] = [base.bodies, bodiesOf(draft)];
   const twins = new Set(known.values());
   const unknown = theirs.header.parts
     .filter(({ partId }) => !twins.has(partId))
@@ -183,9 +212,9 @@ export const partByPart = ({
     return all;
   };
 
-  const wayOf = ({ createdBy }: Entity) => createdBy.join(".");
+  const wayOf = ({ createdBy }: Part) => createdBy.join(".");
   const sorted = families.map((family) => {
-    const isOf = (body: Entity) => meet(makersOf(body), family);
+    const isOf = (body: Part) => meet(makersOf(body), family);
     const [old, current] = [then.filter(isOf), now.filter(isOf)];
     const gone = old.filter(({ id }) => changes.gone.has(id));
     const made = current.filter(({ id }) => changes.made.has(id));
@@ -203,27 +232,12 @@ export const partByPart = ({
     return { family, old, current, gone, made, isKnown };
   });
 
-  /** What made the bodies that a feature did something to in a rebuild, also those that it left nothing of. */
-  const workIn = (rebuild: Rebuild, featureId: string) => {
-    const index = rebuild.features.findIndex((one) => one.featureId === featureId);
-    const makers = new Set<string>();
-    if (index < 0 || rebuild.leftOut.includes(featureId)) return makers;
-    const [had, has] = [rebuild.models[index]!.geometry, rebuild.models[index + 1]!.geometry];
-    if (had === has) return makers;
-    const bodies = new Set<string>();
-    for (const one of has.entities.values())
-      if (had.entities.get(one.id) !== one) bodies.add(one.body);
-    for (const one of had.entities.values()) if (!has.entities.has(one.id)) bodies.add(one.body);
-    for (const id of bodies)
-      for (const body of [had.entities.get(id), has.entities.get(id)])
-        for (const maker of body ? makersOf(body) : []) makers.add(maker);
-    return makers;
-  };
   const works = new Map<string, ReadonlySet<string>>();
   /** That, now and before. What it cuts here it can miss in Onshape, and the other way round. */
   const workOf = ({ featureId }: OnshapeFeature) => {
     const work =
-      works.get(featureId) ?? new Set([...workIn(draft, featureId), ...workIn(base, featureId)]);
+      works.get(featureId) ??
+      new Set([...workIn(draft, featureId), ...(base.work.get(featureId) ?? [])]);
     works.set(featureId, work);
     return work;
   };
@@ -353,7 +367,7 @@ export const partByPart = ({
     for (const body of made) {
       const part = ours?.header.parts.find(({ partId }) => partId === body.id);
       if (!ours || !part) continue;
-      const alike = (all: ReadonlyArray<Entity>) => all.filter((one) => wayOf(one) === wayOf(body));
+      const alike = (all: ReadonlyArray<Part>) => all.filter((one) => wayOf(one) === wayOf(body));
       const [before, after] = [alike(old), alike(current)];
       const twin = before.length === after.length ? before[after.indexOf(body)] : undefined;
       const look = theirs.header.parts.find(({ partId }) => partId === known.get(twin?.id ?? ""));

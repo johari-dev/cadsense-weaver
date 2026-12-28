@@ -32,17 +32,26 @@ export interface CadEntity {
   readonly index: number;
 }
 
-/** Views the file's arrays without copying them. Throws if the bytes are not a model this build reads. */
-export function readCadModel(bytes: ArrayBuffer) {
+/** The header ends where the mesh arrays start. Only the prefix needs to be here. */
+export function cadHeaderEnd(bytes: ArrayBuffer) {
   if (bytes.byteLength < 8 || new DataView(bytes).getUint32(0, true) !== MAGIC)
     throw new CadViewerError({ reason: "invalid-model" });
-  const headerLength = new DataView(bytes).getUint32(4, true);
+  return 8 + new DataView(bytes).getUint32(4, true);
+}
+
+export function readCadHeader(bytes: ArrayBuffer) {
+  const start = cadHeaderEnd(bytes);
   const header: CadModelHeader = JSON.parse(
-    new TextDecoder().decode(new Uint8Array(bytes, 8, headerLength)),
+    new TextDecoder().decode(new Uint8Array(bytes, 8, start - 8)),
   );
   if (header.formatVersion !== 1) throw new CadViewerError({ reason: "invalid-model" });
+  return { header, start };
+}
+
+/** Views the file's arrays without copying them. Throws if the bytes are not a model this build reads. */
+export function readCadModel(bytes: ArrayBuffer) {
+  const { header, start } = readCadHeader(bytes);
   const { sections } = header;
-  const start = 8 + headerLength;
   const floats = (s: typeof sections.positions) =>
     new Float32Array(bytes, start + s.byteOffset, s.length);
   const integers = (s: typeof sections.positions) =>
@@ -213,7 +222,11 @@ const unrotate = ({ transform: m }: CadPart, [x, y, z]: Vec3): Vec3 => [
 ];
 
 /** The corners of a part's box. */
-function* boxCorners(geometry: CadGeometry, index: number, explode: number): Generator<Vec3> {
+export function* boxCorners(
+  geometry: CadGeometry,
+  index: number,
+  explode: number,
+): Generator<Vec3> {
   const part = geometry.header.parts[index]!;
   const { min, max } = geometry.header.meshes[part.mesh]!.bounds;
   for (const x of [min[0], max[0]])

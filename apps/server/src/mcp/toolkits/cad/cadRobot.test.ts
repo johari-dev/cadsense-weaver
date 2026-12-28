@@ -409,6 +409,7 @@ const connect = Effect.fn("connect")(function* (
           Layer.succeed(CadMirror.CadMirror)({
             hasPart: () => Effect.die("unused"),
             preparePicks: () => Effect.die("unused"),
+            preparedUsers: () => Effect.die("unused"),
             hasSmallPart: () => Effect.die("unused"),
             learnTabVersion: () => Effect.die("unused"),
             importPartStudio: () => Effect.die("An agent opens nothing."),

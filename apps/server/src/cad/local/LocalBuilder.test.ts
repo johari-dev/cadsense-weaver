@@ -10,6 +10,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
+import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuildRequest } from "./workerMessages.ts";
 
@@ -26,10 +27,19 @@ const id = (text: string) => OnshapeFeatureId.make(text);
 /** A worker that does what the draft's name says, for what the engine cannot be made to do. */
 const PUPPET = `
 import * as readline from "node:readline";
+import * as fs from "node:fs";
 const send = (answer) => process.stdout.write(JSON.stringify(answer) + "\\n");
 send({ type: "ready" });
 for await (const line of readline.createInterface({ input: process.stdin })) {
-  const { id, draft } = JSON.parse(line);
+  const { id, draft, prepareOnly, modelPath } = JSON.parse(line);
+  if (draft === "assembly") {
+    const path = modelPath + ".steps";
+    fs.appendFileSync(path, prepareOnly ? "w" : "b");
+    if (fs.readFileSync(path, "utf8") === "w") {
+      send({ type: "feature", id, featureId: "warming" });
+      while (true);
+    }
+  }
   send({ type: "feature", id, featureId: "A" });
   send({ type: "feature", id, featureId: "B" });
   if (draft === "hangs") while (true);
@@ -76,7 +86,7 @@ const setUp = Effect.fn("setUp")(function* (
   const until = (isSo: (state: LocalBuilder.WorkerState) => boolean) =>
     builder.state.pipe(Stream.filter(isSo), Stream.runHead, Effect.timeout("10 seconds"));
   const ended = until((state) => state === null);
-  return { build, until, ended, modelPath, fs };
+  return { builder, build, until, ended, modelPath, fs };
 });
 const run = <A, E>(test: Effect.Effect<A, E, NodeServices.NodeServices | Scope.Scope>) =>
   test.pipe(Effect.scoped, Effect.provide(NodeServices.layer));
@@ -123,6 +133,80 @@ it.live("builds the recorded bracket into a model file, and only what changed af
       assert.strictEqual(again.type === "built" && again.reused, bracket.features.length - 1);
       const other = yield* build("another draft", bracket.features);
       assert.strictEqual(other.type === "built" && other.reused, 0);
+    }),
+  ),
+);
+
+// A warm-up must not draw a draft, a new worker must skip the original but build the edit,
+// and stale or damaged comparisons must never stand in for the matching original.
+it.live("uses the prepared original after the worker exits, only for the same inputs", () =>
+  run(
+    Effect.gen(function* () {
+      const { builder, build, modelPath, fs } = yield* setUp({ replaceAtBytes: 0 });
+      yield* build("base", bracket.features);
+      const cache = { path: modelPath + ".original", engineId: "one" };
+      const original = {
+        features: bracket.features,
+        variables: [],
+        mayFail: [],
+        sketchText: null,
+        onshapePath: modelPath,
+      };
+      const request = {
+        ...original,
+        draft: "part",
+        looks: [],
+        onshape: null,
+        original,
+        cache,
+        modelPath: modelPath + ".draft",
+        features: bracket.features.slice(0, -1),
+        variables: [{ name: "added", value: "0.01 meter" }],
+      };
+      // The assembly has no face makers, and sketch text has a temporary path. Only
+      // the selected part has the makers. Its comparison must survive both differences.
+      const from = readShapeFile(yield* fs.readFile(modelPath));
+      const assembly = modelPath + ".assembly";
+      const file = (withMakers: boolean) =>
+        joinParts(
+          from.header.parts.map((part) => ({
+            from,
+            part: withMakers ? part : { ...part, faceFeatureIds: part.faceIds.map(() => []) },
+          })),
+        )!;
+      yield* fs.writeFile(modelPath, file(true));
+      yield* fs.writeFile(assembly, file(false));
+      const path = modelPath + ".sketch";
+      yield* fs.writeFileString(path, "[]");
+      const warm = yield* builder.build({
+        ...request,
+        prepareOnly: true,
+        original: { ...original, onshapePath: assembly, sketchText: { path, keys: [] } },
+      });
+      if (warm.type !== "built") return assert.fail(warm.reason);
+      assert.isNull(warm.modelId);
+      assert.isFalse(yield* fs.exists(request.modelPath));
+      const kept = yield* fs.readFile(cache.path);
+      const preview = yield* builder.build(request);
+      if (preview.type !== "built") return assert.fail(preview.reason);
+      assert.isTrue(preview.usedOriginal);
+      assert.isNotNull(preview.modelId);
+      assert.lengthOf(preview.partly!.features, request.features.length);
+      yield* fs.writeFile(cache.path, kept.subarray(0, kept.length - 1));
+      const cold = yield* builder.build(request);
+      if (cold.type !== "built") return assert.fail(cold.reason);
+      assert.isFalse(cold.usedOriginal);
+      assert.deepEqual(cold.partly, preview.partly);
+      assert.strictEqual(cold.modelId, preview.modelId);
+      for (const changed of [
+        { cache: { ...cache, engineId: "two" } },
+        { original: { ...original, variables: request.variables } },
+        { original: { ...original, onshapePath: request.modelPath } },
+      ]) {
+        yield* fs.writeFile(cache.path, kept);
+        const fresh = yield* builder.build({ ...request, ...changed, prepareOnly: true });
+        assert.isTrue(fresh.type === "built" && !fresh.usedOriginal);
+      }
     }),
   ),
 );
@@ -176,6 +260,60 @@ it.live("P5 ends the worker when nobody needs it", () =>
       const { build, ended } = yield* setUp({ puppet: true, idleTimeout: "50 millis" });
       yield* build("fine");
       yield* ended;
+    }),
+  ),
+);
+
+it.live("a background comparison yields the worker to another draft", () =>
+  run(
+    Effect.gen(function* () {
+      const { builder, build, until, modelPath } = yield* setUp({ puppet: true });
+      const preparing = yield* Effect.forkChild(
+        builder.prepare({
+          draft: "hangs",
+          features: [],
+          looks: [],
+          variables: [],
+          sketchText: null,
+          mayFail: [],
+          modelPath,
+          onshape: null,
+        }),
+      );
+      yield* until((state) => state?.buildingId === "B");
+      assert.strictEqual((yield* build("fine").pipe(Effect.timeout("5 seconds"))).type, "built");
+      yield* Fiber.join(preparing);
+    }),
+  ),
+);
+
+// A strict check does not use the partial comparison, even for the very same
+// tab. It must preempt that preparation, which can resume once the worker is idle.
+it.live("an assembly yields to a strict check on its own thread and resumes afterwards", () =>
+  run(
+    Effect.gen(function* () {
+      const { builder, build, until, modelPath, fs } = yield* setUp({ puppet: true });
+      const warm = yield* Effect.forkChild(
+        builder.prepareAssembly({
+          draft: "assembly",
+          features: [],
+          variables: [],
+          looks: [],
+          mayFail: [],
+          sketchText: null,
+          modelPath,
+          onshape: null,
+        }),
+      );
+      yield* until((state) => state?.buildingId === "warming");
+      assert.strictEqual(
+        (yield* build("assembly").pipe(Effect.timeout("5 seconds"))).type,
+        "built",
+      );
+      // A second edit in the same burst must get the worker before the retry.
+      yield* build("assembly");
+      yield* Fiber.join(warm).pipe(Effect.timeout("10 seconds"));
+      assert.strictEqual(yield* fs.readFileString(modelPath + ".steps"), "wbbw");
     }),
   ),
 );

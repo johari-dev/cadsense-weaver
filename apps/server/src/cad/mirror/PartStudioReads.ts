@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { hasAllExpressions } from "../batch/tables.ts";
+import { usesIn } from "../variableUsers.ts";
 import { readBytes, readGeometry } from "../readGeometry.ts";
 
 /** A Part Studio in a workspace, before we know which microversion to read. */
@@ -194,17 +195,20 @@ export const make = (
     return null;
   });
 
-  const readTables = Effect.gen(function* () {
-    const { body } = yield* get(`/variables/${workspace}/e/${studio.elementId}/variables`, {
+  const readPick = Effect.gen(function* () {
+    const { status, body } = yield* get(`/variables/${workspace}/e/${studio.elementId}/variables`, {
       includeValuesAndReferencedVariables: "true",
     });
-    return yield* decodeAnsweredTables(body).pipe(
+    const tables = yield* decodeAnsweredTables(body).pipe(
       Effect.map(listedTables),
       // In the order that the copy on disk has its fields in, so that a save does not write them again.
       Effect.flatMap(decodeVariableTables),
       Effect.catch(unexpected),
     );
+    // A tab can be opened even when its answer is too ambiguous to choose it for a shared edit.
+    return { tables, unambiguous: status === 200 && usesIn(body, studio.documentId) !== null };
   });
+  const readTables = Effect.map(readPick, ({ tables }) => tables);
 
   /**
    * Onshape serves variables for a workspace only, so main is checked again after reading them.
@@ -301,10 +305,13 @@ export const make = (
   const geometry = (
     microversionId: OnshapeMicroversionId,
     parts?: Parameters<typeof readGeometry>[0]["parts"],
+    preview = false,
+    from = bridge,
   ) =>
     readGeometry({
+      preview,
       ...(parts && { parts }),
-      bridge,
+      bridge: from,
       accountId,
       source: { ...studio, microversionId, versionId: null, configuration: "default" },
     });
@@ -361,6 +368,7 @@ export const make = (
     microversion,
     ownTable,
     readTables,
+    readPick,
     variables,
     features,
     names,
