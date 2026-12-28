@@ -34,6 +34,7 @@ import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
@@ -45,6 +46,7 @@ import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -314,11 +316,6 @@ class Reading extends Data.Class<{
   readonly source: CadShapeSource;
 }> {}
 
-interface Opening {
-  readonly openingId: string | undefined;
-  readonly onSaved: ((revision: number) => void) | undefined;
-}
-
 interface DraftInput extends CadThreadInput {
   readonly baseModelId: string;
   readonly tab: CadPartStudioRef;
@@ -360,7 +357,7 @@ class LoadStopped extends Schema.TaggedError<LoadStopped>()("LoadStopped", {
  * Those with the most different parts first. They take Onshape longest, and nothing is shown before the last
  * one is here, so a long one must not begin when all others are done.
  */
-export const orderOf = ({ sources, pieces }: CadAssembly) => {
+export const orderOf = ({ sources, pieces }: Pick<CadAssembly, "sources" | "pieces">) => {
   const parts = sources.map(() => new Set<string>());
   for (const { shape } of pieces) if (shape) parts[shape.source]!.add(shape.partId);
   return sources.map((_, index) => index).toSorted((a, b) => parts[b]!.size - parts[a]!.size);
@@ -395,7 +392,6 @@ const make = Effect.gen(function* () {
   const threadLock = yield* KeyedLock.make<ThreadId>();
   /** Only a second Sync waits for the first, so it can check `seen` again. */
   const syncing = yield* KeyedLock.make<ThreadId>();
-  const opening = new Map<ThreadId, Opening>();
   let readNumber = 0;
   /** Two threads that need the same source keep it one after the other. */
   const sourceLock = yield* KeyedLock.make<string>();
@@ -406,7 +402,7 @@ const make = Effect.gen(function* () {
   const announce = (threadId: ThreadId) => PubSub.publish(changes, threadId);
   const hashOf = (text: string) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text));
   // Hashed, because ids can hold characters that file names cannot.
-  const fileOf = (folder: "threads" | "shapes" | "tabs" | "drafts", id: string) =>
+  const fileOf = (folder: "threads" | "shapes" | "tabs" | "drafts" | "missing-fine", id: string) =>
     hashOf(id).pipe(
       Effect.map((hash) => path.join(stateDir, "cad-assemblies", folder, `${hash}.json`)),
     );
@@ -601,33 +597,49 @@ const make = Effect.gen(function* () {
     lookup: Effect.fnUntraced(
       function* (key: Reading) {
         const shared = yield* sharedGeometry;
-        let terminal: OnshapeError | undefined;
+        const terminal = yield* Deferred.make<never, LoadStopped>();
         let missingLevel: OnshapeUnavailableError | undefined;
         const persistent: OnshapeBridge.OnshapeBridge["Service"] = {
           ...bridge,
           call: (call) =>
             shared.call(call).pipe(
               Effect.retry({ ...REPEATS, while: ({ _tag }) => _tag === "OnshapeUnavailableError" }),
-              Effect.tapError((error) =>
-                Effect.sync(() => {
-                  // Without the edges or a shape by tolerance, `readGeometry` has another way.
-                  const isExtra =
-                    error._tag === "OnshapeUnavailableError" &&
-                    (call.path.endsWith("/tessellatededges") ||
-                      call.query?.["angleTolerance"] !== undefined);
-                  if (error._tag === "OnshapeTooLargeError" || isExtra) return;
-                  // A fallback can exhaust its retries while the original faces are still coming.
-                  if (error._tag === "OnshapeUnavailableError" && call.path.endsWith("/gltf"))
-                    missingLevel = error;
-                  else terminal ??= error;
-                }),
-              ),
+              Effect.tapError((error) => {
+                // Without the edges or a shape by tolerance, readGeometry has another way.
+                const isExtra =
+                  error._tag === "OnshapeUnavailableError" &&
+                  (call.path.endsWith("/tessellatededges") ||
+                    call.query?.["angleTolerance"] !== undefined);
+                if (error._tag === "OnshapeTooLargeError" || isExtra) return Effect.void;
+                // A fallback can exhaust its retries while the original faces are still coming.
+                if (error._tag === "OnshapeUnavailableError" && call.path.endsWith("/gltf")) {
+                  missingLevel = error;
+                  return Effect.void;
+                }
+                return Deferred.fail(terminal, new LoadStopped({ error }));
+              }),
             ),
         };
-        const geometry = yield* Effect.result(readGeometry({ bridge: persistent, ...key }));
-        // Also when only the parts list is missing, or its shape would be kept without colors for ever.
-        const error = terminal ?? (Result.isFailure(geometry) ? missingLevel : undefined);
-        if (error !== undefined) return yield* new LoadStopped({ error });
+        const { documentId, elementId, configuration } = key.source;
+        const hint = yield* fileOf(
+          "missing-fine",
+          [documentId, elementId, configuration].join(" "),
+        );
+        const fine = {
+          missing: yield* fs.exists(hint).pipe(Effect.orElseSucceed(() => false)),
+          note: (missing: boolean) =>
+            (missing ? write(hint, "true") : fs.remove(hint, { force: true })).pipe(
+              Effect.ignore({ log: true }),
+            ),
+        };
+        // A refusal on the edges stops the request even if the faces never arrive.
+        const geometry = yield* Effect.result(
+          readGeometry({ bridge: persistent, ...key, fine }),
+        ).pipe(Effect.raceFirst(Deferred.await(terminal)));
+        // Even a missing parts list can win the race with a shape without colors.
+        if (yield* Deferred.isDone(terminal)) return yield* Deferred.await(terminal);
+        if (Result.isFailure(geometry) && missingLevel)
+          return yield* new LoadStopped({ error: missingLevel });
         return yield* Effect.fromResult(geometry);
       },
       Effect.timeoutOrElse({
@@ -638,6 +650,48 @@ const make = Effect.gen(function* () {
     ),
   });
 
+  const geometryOf = (accountId: OnshapeUserId, source: CadShapeSource) =>
+    RcMap.get(readings, new Reading({ accountId, source }));
+  // Both phases share one limit. Only the requests race the stop signal, so
+  // building a shape that arrived before a refusal can still finish.
+  const beginReads = Effect.gen(function* () {
+    const turns = yield* Semaphore.make(SOURCES_AT_ONCE);
+    const stop = yield* Deferred.make<never, LoadStopped>();
+    const ask = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+      Effect.flatMap(Deferred.isDone(stop), (done): Effect.Effect<A, E | LoadStopped, R> =>
+        done ? Deferred.await(stop) : read,
+      ).pipe(turns.withPermit, Effect.raceFirst(Deferred.await(stop)));
+    const begin = Effect.fnUntraced(function* (accountId: OnshapeUserId, source: CadShapeSource) {
+      const one = yield* Scope.make();
+      const lease = yield* Scope.fork(one);
+      const answer = yield* ask(geometryOf(accountId, source)).pipe(
+        Effect.provideService(Scope.Scope, lease),
+        // Access can be refused before the tab list arrives. A timeout still
+        // needs the normal load's decision about one or two silent sources.
+        Effect.tapError((failure) =>
+          failure._tag === "LoadStopped" && failure.error._tag !== "OnshapeUnavailableError"
+            ? Deferred.fail(stop, failure)
+            : Effect.void,
+        ),
+        Effect.onError(() => Scope.close(lease, Exit.void)),
+        Effect.forkIn(one, { startImmediately: true }),
+      );
+      return { answer, close: Scope.close(one, Exit.void) };
+    });
+    const early = new Map<number, Effect.Success<ReturnType<typeof begin>>>();
+    const close = Effect.suspend(() =>
+      Effect.forEach(early.values(), (read) => read.close, { discard: true }),
+    );
+    return { ask, stop, begin, early, close };
+  });
+  type Reads = Effect.Success<typeof beginReads>;
+  interface Opening {
+    reads?: Reads;
+    readonly openingId: string | undefined;
+    readonly onSaved: ((revision: number) => void) | undefined;
+  }
+  const opening = new Map<ThreadId, Opening>();
+
   /** Whatever Onshape has to say about a shape. What it gives makes the shape from that, on this computer. */
   const askForShape = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -645,18 +699,22 @@ const make = Effect.gen(function* () {
     source: CadShapeSource,
     /** Null when that is not known. */
     tab: TabState | null,
+    early?: ReturnType<typeof geometryOf>,
   ) {
     // Another thread may have it by now: this one waited for its turn.
-    const kept = yield* knownShape(threadId, source);
-    if (kept !== null) return Effect.succeed(kept);
+    if (!early) {
+      const kept = yield* knownShape(threadId, source);
+      if (kept !== null) return Effect.succeed(kept);
+    }
     const note = Effect.fnUntraced(function* (modelId: string) {
       const filePath = yield* fileOf("shapes", keyOf(source));
       yield* write(filePath, yield* encodeKnown({ modelId })).pipe(Effect.ignore({ log: true }));
       return { state: "ready", modelId } satisfies Shape;
     });
-    const same = tab === null ? NOT_KNOWN : yield* shapeOfTab(threadId, accountId, source, tab);
+    const same =
+      early || tab === null ? NOT_KNOWN : yield* shapeOfTab(threadId, accountId, source, tab);
     if (same.modelId !== null) return note(same.modelId);
-    const geometry = yield* RcMap.get(readings, new Reading({ accountId, source }));
+    const geometry = yield* early ?? geometryOf(accountId, source);
     if (geometry.shape === null) return Effect.succeed<Shape>({ state: "empty", modelId: null });
     return Effect.gen(function* () {
       const known = yield* knownShape(threadId, source);
@@ -977,6 +1035,7 @@ const make = Effect.gen(function* () {
     accountId: OnshapeUserId,
     opened: Opened & { saved: Saved },
     { tabVersions, among }: { readonly tabVersions: TabVersions; readonly among: string | null },
+    reads: Reads,
     pending?: PendingShape,
   ) {
     const { assembly } = opened.saved;
@@ -991,10 +1050,7 @@ const make = Effect.gen(function* () {
       return version === undefined ? null : { version, among };
     };
     const order = orderOf(assembly);
-    /** For asking only, so that the next one is asked for while this one is built. */
-    const turns = yield* Semaphore.make(SOURCES_AT_ONCE);
-    /** Ends the asking, and nothing else: what is here by then is still built, and shown. */
-    const stop = yield* Deferred.make<never, LoadStopped>();
+    const { ask, stop, early } = reads;
     // The file can still be of the assembly before this one.
     opened.drawn = null;
     /** Why a shape never came, and whether none has come since. */
@@ -1012,9 +1068,13 @@ const make = Effect.gen(function* () {
       // The display download already running for this exact merge owns just
       // this source. The other tabs can verify their cached shapes meanwhile.
       if (pending?.key === keyOf(source)) yield* pending.ready;
-      const made = yield* askForShape(threadId, accountId, source, tabOf(source)).pipe(
-        turns.withPermit,
-        Effect.raceFirst(Deferred.await(stop)),
+      // A completed answer survives a later stop, even during the disk checks.
+      const started = early.get(index);
+      if (started) yield* Effect.addFinalizer(() => started.close);
+      const read = started
+        ? askForShape(threadId, accountId, source, tabOf(source), Fiber.join(started.answer))
+        : ask(askForShape(threadId, accountId, source, tabOf(source)));
+      const made = yield* read.pipe(
         Effect.catchIf(
           (error) => error._tag !== "LoadStopped",
           (cause) => Effect.succeed(asFailed(cause)),
@@ -1022,6 +1082,7 @@ const make = Effect.gen(function* () {
         // Also after a refusal, which is an answer.
         Effect.tap(() => Effect.sync(() => (isSilent = false))),
       );
+      early.delete(index);
       yield* setShape(index, yield* made.pipe(Effect.catch(asFailed)));
     }, Effect.scoped);
     /** One large part can be too much for Onshape. Two in a row are Onshape itself, or the connection. */
@@ -1040,10 +1101,11 @@ const make = Effect.gen(function* () {
       return setShape(index, { state: "failed", modelId: null });
     };
 
-    for (const index of order) {
-      const known = yield* knownShape(threadId, assembly.sources[index]!);
-      if (known !== null) yield* setShape(index, known);
-    }
+    const kept = yield* Effect.forEach(assembly.sources, (source) => knownShape(threadId, source), {
+      concurrency: SOURCES_IN_HAND,
+    });
+    if (kept.some(Boolean))
+      yield* change({ shapes: opened.saved.shapes.map((shape, index) => kept[index] ?? shape) });
     // Whoever has an assembly on screen sees the new one at once, if there is something to draw for all of it.
     if (opened.saved.robot !== null && order.some(isWaiting)) {
       for (const index of order.filter(isWaiting)) {
@@ -1056,8 +1118,19 @@ const make = Effect.gen(function* () {
       }
       if (hasSomethingForAll(opened.saved)) yield* draw(threadId, opened);
     }
+    // A missing model file behind an existing record can add earlier misses.
+    // Count the answers already in hand before taking more.
+    for (const [index, started] of early) {
+      if (isWaiting(index)) continue;
+      yield* started.close;
+      early.delete(index);
+    }
+    const waiting = order.filter(isWaiting);
     yield* Effect.forEach(
-      order.filter(isWaiting),
+      [
+        ...waiting.filter((index) => early.has(index)),
+        ...waiting.filter((index) => !early.has(index)),
+      ],
       (index) => readShape(index).pipe(Effect.catch(goOnOrStop(index))),
       { concurrency: SOURCES_IN_HAND, discard: true },
     );
@@ -1207,6 +1280,48 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  // Look for exact hits alongside the tab list. Start only the first four misses,
+  // without pinning or saving anything for a thread until its opening wins.
+  const warmShapes = (threadId: ThreadId, accountId: OnshapeUserId, request: Opening) =>
+    Effect.fnUntraced(function* (
+      found: Pick<CadAssembly, "sources" | "pieces">,
+      versions: Effect.Effect<TabVersions>,
+    ) {
+      const missing = yield* Effect.filter(
+        orderOf(found),
+        (index) =>
+          fileOf("shapes", keyOf(found.sources[index]!)).pipe(
+            Effect.flatMap(fs.exists),
+            Effect.map((exists) => !exists),
+            Effect.orElseSucceed(() => false),
+          ),
+        { concurrency: SOURCES_IN_HAND },
+      );
+      if (opening.get(threadId) !== request) return;
+      const reads = yield* beginReads;
+      request.reads = reads;
+      yield* Effect.forEach(
+        missing.slice(0, SOURCES_AT_ONCE),
+        (index) =>
+          Effect.gen(function* () {
+            const source = found.sources[index]!;
+            if (source.versionId === null) {
+              const version = (yield* versions).get(source.elementId);
+              if (version && (yield* fs.exists(yield* tabFile(source, version)))) return;
+            }
+            // A second opening may have saved the shape while the list was on its way.
+            if (yield* fs.exists(yield* fileOf("shapes", keyOf(source)))) return;
+            yield* Effect.uninterruptible(
+              Effect.gen(function* () {
+                if (opening.get(threadId) !== request) return;
+                reads.early.set(index, yield* reads.begin(accountId, source));
+              }),
+            );
+          }).pipe(Effect.ignore({ log: true })),
+        { concurrency: SOURCES_AT_ONCE, discard: true },
+      );
+    });
+
   const start = Effect.fn("CadAssemblies.start")(function* (
     input: CadOpenAssemblyInput,
     request?: Opening,
@@ -1217,7 +1332,12 @@ const make = Effect.gen(function* () {
     const order = ++readNumber;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const known = merged && (yield* afterMerge(input.threadId, accountId, merged));
-    const read = known?.read ?? (yield* readAssembly({ bridge, tab, accountId }));
+    const read =
+      known?.read ??
+      (yield* readAssembly(
+        { bridge, tab, accountId },
+        request && warmShapes(input.threadId, accountId, request),
+      ));
     // Save and tell the caller together even if cancellation crosses the reply.
     yield* threadLock.withLock(
       input.threadId,
@@ -1334,10 +1454,14 @@ const make = Effect.gen(function* () {
           : Effect.void,
       ),
     );
+    const reads = request?.reads ?? (yield* beginReads);
     opened.loading = yield* Effect.all(
-      [load(threadId, accountId, next, { tabVersions, among }, pending), sizes],
+      [load(threadId, accountId, next, { tabVersions, among }, reads, pending), sizes],
       { concurrency: 2, discard: true },
     ).pipe(
+      // Install cleanup before handing off the early reads, but still give an
+      // immediate cancellation a chance to stop the size request.
+      (work) => Effect.andThen(Effect.yieldNow, work),
       Effect.ensuring(
         Effect.suspend(() => {
           opened.isLoading = false;
@@ -1346,9 +1470,11 @@ const make = Effect.gen(function* () {
           return announce(threadId);
         }),
       ),
+      Effect.ensuring(reads.close),
       Effect.interruptible,
-      Effect.forkIn(scope),
+      Effect.forkIn(scope, { startImmediately: true }),
     );
+    if (request) delete request.reads;
     yield* announce(threadId);
     request?.onSaved?.(saved.revision);
   });
@@ -1356,15 +1482,21 @@ const make = Effect.gen(function* () {
   const open: CadAssemblies["Service"]["open"] = (input, onSaved) => {
     const { threadId, openingId } = input;
     return Effect.acquireUseRelease(
-      Effect.sync(() => {
-        const request = { openingId, onSaved };
-        opening.set(threadId, request);
-        return request;
-      }),
+      threadLock.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const request: Opening = { openingId, onSaved };
+          const previous = opening.get(threadId);
+          opening.set(threadId, request);
+          if (previous?.reads) yield* previous.reads.close;
+          return request;
+        }),
+      ),
       (request) => start(input, request),
       (request) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           if (opening.get(threadId) === request) opening.delete(threadId);
+          return request.reads?.close ?? Effect.void;
         }),
     );
   };
@@ -1383,8 +1515,11 @@ const make = Effect.gen(function* () {
     function* (input) {
       const { threadId } = input;
       const opened = yield* find(threadId);
-      if ("openingId" in input && opening.get(threadId)?.openingId === input.openingId)
+      const pending = opening.get(threadId);
+      if ("openingId" in input && pending?.openingId === input.openingId) {
         opening.delete(threadId);
+        if (pending?.reads) yield* pending.reads.close;
+      }
       // Another one can have been opened since the click, or the last shape have come.
       if (opened.saved?.robot !== null) return;
       if (

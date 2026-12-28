@@ -25,6 +25,42 @@ import * as ServerConfig from "../config.ts";
 import { readDesktopFd } from "../preview/DesktopBrowserChannel.ts";
 import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 
+// Trace only fixed endpoint words. IDs, feature names and configuration values stay out.
+const endpointWords = new Set([
+  "documents",
+  "assemblies",
+  "variables",
+  "parts",
+  "partstudios",
+  "elements",
+  "thumbnails",
+  "d",
+  "w",
+  "v",
+  "m",
+  "e",
+  "s",
+  "currentmicroversion",
+  "documenthistory",
+  "versions",
+  "features",
+  "featurescript",
+  "featurescriptrepresentation",
+  "gltf",
+  "tessellatededges",
+  "configuration",
+  "workspaces",
+  "merge",
+  "featureid",
+  "updates",
+  "300x300",
+]);
+const pathTemplate = (path: string) =>
+  path
+    .split("/")
+    .map((word) => (!word || endpointWords.has(word) ? word : "*"))
+    .join("/");
+
 /** The server's only way to reach Onshape. */
 export class OnshapeBridge extends Context.Service<
   OnshapeBridge,
@@ -129,6 +165,15 @@ const makeFromInput = Effect.fn("OnshapeBridge.makeFromInput")(function* (
   );
 
   const call = Effect.fn("OnshapeBridge.call")(function* (request: OnshapeCall) {
+    const level = request.query?.["precomputedLevelOfDetail"];
+    yield* Effect.annotateCurrentSpan({
+      "http.request.method": request.method,
+      "http.route": pathTemplate(request.path),
+      "onshape.route": request.route,
+      ...(level && ["FINE", "MEDIUM", "COARSE"].includes(level)
+        ? { "onshape.detail": level }
+        : request.query?.["angleTolerance"] !== undefined && { "onshape.detail": "tolerance" }),
+    });
     if (!connected)
       return yield* unavailable({ maybeSent: false }, "The desktop app disconnected.");
     const id = nextId++;
@@ -157,6 +202,10 @@ const makeFromInput = Effect.fn("OnshapeBridge.makeFromInput")(function* (
       );
       return yield* Deferred.await(answered);
     }).pipe(Effect.ensuring(Effect.sync(() => waiting.delete(id))));
+    yield* Effect.annotateCurrentSpan({
+      "http.response.status_code": status,
+      "http.response.body.size": pieces.reduce((size, piece) => size + piece.byteLength, 0),
+    });
     if (unparsed && status < 300) return { status, headers, bytes: Buffer.concat(pieces) };
     if (pieces.length === 0) return { status, headers };
     const body = yield* decodeJson(Buffer.concat(pieces).toString()).pipe(

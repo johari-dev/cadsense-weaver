@@ -3,6 +3,8 @@ import { pieceId } from "@t3tools/shared/cadAssembly";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { withCenters } from "./readCenters.ts";
+
 type Path = ReadonlyArray<string>;
 
 /** What an assembly's definition says besides its pieces. Read piece by piece, because one must not cost the others. */
@@ -268,7 +270,11 @@ const decodeStates = Schema.decodeUnknownOption(
     isComplete: Schema.Literal(true),
     microversionSkew: Schema.Literal(false),
     sourceMicroversion: Schema.String,
-    features: Schema.Array(Schema.Struct({ featureId: Schema.String })),
+    features: Schema.Array(
+      Schema.StructWithRest(Schema.Struct({ featureId: Schema.String }), [
+        Schema.Record(Schema.String, Schema.Unknown),
+      ]),
+    ),
     featureStates: Schema.Record(Schema.String, Schema.Unknown),
   }),
 );
@@ -290,6 +296,12 @@ export const withStates = (mates: CadMates, list: unknown, version: string): Cad
       ),
     ),
   );
+  const active = new Map<string, unknown>();
+  for (const raw of read.features) {
+    const state = states.get(raw.featureId);
+    if (state && !state.inactive && stateOf(state.featureStatus) === "ok")
+      active.set(raw.featureId, active.has(raw.featureId) ? null : raw);
+  }
   return {
     ...mates,
     features: mates.features.map((feature) => {
@@ -297,7 +309,8 @@ export const withStates = (mates: CadMates, list: unknown, version: string): Cad
       if (state === undefined) return feature;
       const said = feature.state === "unknown" ? stateOf(state.featureStatus) : feature.state;
       // One that Onshape leaves out of its work holds nothing, however sound it is.
-      return { ...feature, state: said, isOff: feature.isOff || state.inactive };
+      const updated = { ...feature, state: said, isOff: feature.isOff || state.inactive };
+      return updated._tag === "mate" ? withCenters(updated, active) : updated;
     }),
   };
 };
