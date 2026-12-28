@@ -3497,6 +3497,50 @@ it("P3 does not replace a shared size that somebody changed meanwhile", async ()
   await expect.poll(() => server.values).toEqual([theirs, span("100 mm")]);
 });
 
+it("keeps a typed shared size when somebody else saves that size before Enter finishes", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  const field = screen.getByLabelText("#span Value");
+  const gate = Promise.withResolvers<void>();
+  server.gate = gate.promise;
+  await userEvent.fill(field, "100");
+  await userEvent.keyboard("{Enter}");
+  await act(() => server.save("agent", bracket, [span("95 mm")]));
+  gate.resolve();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toMatchTextContent(/The draft just changed somewhere else/);
+  await expect.element(field).toHaveValue("100");
+  expect(server.values).toEqual([span("95 mm")]);
+});
+
+it("queues the next size on the actual draft when Enter crosses a merge", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  const field = screen.getByLabelText("#span Value");
+  const theirs = { ...span("3 mm"), name: "half" };
+  using update = vi
+    .spyOn(server, "updateDraft")
+    .mockImplementationOnce(async ({ variableChanges }) => {
+      // Send, a different size, then our first Enter. Hold the stream back.
+      server.sync(bracket);
+      server.save("agent", bracket, [theirs]);
+      server.save("user", bracket, [theirs, ...(variableChanges ?? [])]);
+      return AsyncResult.success({ revision: server.revision });
+    });
+  await act(() => server.save("user", bracket, [span("90 mm")]));
+  server.late = true;
+  await userEvent.fill(field, "95 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.values).toEqual([theirs, span("95 mm")]);
+  await userEvent.fill(field, "100 mm");
+  await userEvent.keyboard("{Enter}");
+  server.late = false;
+  await act(() => server.deliver("draft", "history"));
+  await expect.poll(() => server.values).toEqual([theirs, span("100 mm")]);
+  expect(update).toHaveBeenCalledTimes(2);
+});
+
 it("P4 types shared sizes by the rules of all others", async () => {
   await using panel = await openVariables();
   const { screen, server } = panel;

@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
+  CadBatchId,
   type CadDraft,
   type CadModelBase,
   type CadPartLook,
@@ -128,6 +129,7 @@ const makeOnshape = () => {
     /** What each microversion held, so a pinned read never follows main. */
     history: new Map<string, ReadonlyArray<OnshapeFeature>>([[version(1), base]]),
     elementType: "PARTSTUDIO",
+    tabVersion: undefined as string | undefined,
     signedIn: true,
     calls: [] as OnshapeCall[],
     /** Runs before a call whose path ends this way is answered. */
@@ -235,7 +237,12 @@ const makeOnshape = () => {
       ];
     if (path.endsWith("/elements"))
       return [
-        { id: ELEMENT, name: "Part Studio 1", elementType: onshape.elementType },
+        {
+          id: ELEMENT,
+          name: "Part Studio 1",
+          elementType: onshape.elementType,
+          microversionId: onshape.tabVersion,
+        },
         { id: OTHER_TAB, name: "Part Studio 2", elementType: onshape.elementType },
         { id: TABLE, name: "Sizes", elementType: "VARIABLESTUDIO" },
         ...onshape.others.map(({ name, type }, index) => ({
@@ -312,6 +319,7 @@ const makeModels = Effect.gen(function* () {
   /** What the synced model is of, as `CadModels` keeps it. */
   const stored: {
     base: CadModelBase | null;
+    makers?: ReadonlyMap<string, readonly OnshapeFeatureId[]>;
     partsWithoutShape: number | null;
     /** The milestones and states whose shapes are there. */
     milestones: ReadonlyArray<CadMilestoneId>;
@@ -323,6 +331,7 @@ const makeModels = Effect.gen(function* () {
   const hooks = {
     /** Runs once the synced model is gone, before its caller goes on. */
     afterDrop: Effect.void as Effect.Effect<void>,
+    afterAdopt: Effect.void as Effect.Effect<void>,
     noteDraftShape: ((_input) => Effect.void) as CadModels.CadModels["Service"]["noteDraftShape"],
   };
   const file = (microversionId: OnshapeMicroversionId) => ({
@@ -350,6 +359,18 @@ const makeModels = Effect.gen(function* () {
           }
           return file(input.microversionId);
         }),
+      noteFaceMakers: ({ base, faceFeatureIds }) =>
+        Effect.sync(() => {
+          if (stored.base?.microversionId !== base.microversionId) return false;
+          stored.makers = faceFeatureIds;
+          return true;
+        }),
+      adoptSynced: ({ base, from }) =>
+        Effect.sync(() => {
+          if ("modelId" in from && from.modelId !== "checked") return false;
+          stored.base = base;
+          return true;
+        }).pipe(Effect.tap(() => hooks.afterAdopt)),
       dropSynced: ({ threadId, base, partsWithoutShape, isSamePart }) =>
         Effect.sync(() => {
           drops.push(threadId);
@@ -1988,6 +2009,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       click: CadDraft,
       featureIds = {},
       others: CadDraft[] = [],
+      merged?: import("./afterSend.ts").Sent["merged"],
     ) => {
       const { source, accountId, apiVersion } = click.manifest!;
       return world.mirror.sync({
@@ -1995,6 +2017,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         discardRevision: click.revision,
         expectedMicroversionId: world.onshape.microversion,
         sent: {
+          ...(merged && { merged }),
           plan: {
             source,
             draftRevision: click.revision,
@@ -2021,6 +2044,237 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         },
       });
     };
+
+    // Enter can reach the copy lock before the merge, while it is saving, or
+    // after it published the new base but before the panel heard about it.
+    it.effect.each([0, 200, 500, 2000, "undo", "conflict", "other size"] as const)(
+      "keeps a shared size entered across our own merge (%s)",
+      (delay) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+          const click = yield* world.draft;
+          const { source, featureStatuses, syncedAt } = click.manifest!;
+          const rows = [row("width", "60 mm"), ...SIZES.slice(1)];
+          world.onshape.editTable(rows);
+          const microversionId = world.onshape.microversion;
+          const takeover = refresh(world, click, {}, [], {
+            batchId: CadBatchId.make("sent"),
+            mainAt: syncedAt,
+            microversionId,
+            modelId: "checked",
+            variableStudios: [{ ...click.variableStudios[0]!, variables: rows }],
+            tabs: [
+              {
+                elementId: source.elementId,
+                features: click.baseFeatures,
+                featureStatuses,
+                serializationVersion: "1.2.27",
+                libraryVersion: 3200,
+              },
+            ],
+          });
+          const restore = world.setValues(click.revision, change("width", "40 mm"));
+          if (delay === 0) {
+            yield* restore;
+            yield* takeover;
+          } else if (delay === 200) {
+            const saving = yield* Deferred.make<void>();
+            const resume = yield* Deferred.make<void>();
+            world.models.hooks.afterAdopt = Deferred.succeed(saving, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+            );
+            const merge = yield* Effect.forkChild(takeover);
+            yield* Deferred.await(saving);
+            yield* TestClock.adjust(delay);
+            const typing = yield* Effect.forkChild(restore);
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(resume, undefined);
+            yield* Fiber.join(merge);
+            yield* Fiber.join(typing);
+          } else {
+            yield* takeover;
+            const main = yield* world.draft;
+            if (delay === "conflict") {
+              yield* world.setValues(main.revision, change("width", "75 mm"));
+              expect(yield* Effect.flip(restore)).toEqual(requestError("draft-changed"));
+              expect((yield* world.draft).variableChanges).toEqual([change("width", "75 mm")]);
+              return;
+            }
+            expect(
+              yield* Effect.flip(world.update(click.revision, update(renamed(fillet, "stale")))),
+            ).toEqual(requestError("draft-changed"));
+            if (delay === "other size") {
+              yield* world.setValues(main.revision, change("height", "25 mm"));
+              yield* restore;
+              expect((yield* world.draft).variableChanges).toEqual([
+                change("width", "40 mm"),
+                change("height", "25 mm"),
+              ]);
+              return;
+            }
+            if (delay === "undo")
+              yield* world.mirror.updateDraft(
+                {
+                  threadId,
+                  revision: click.revision,
+                  operations: [],
+                  variableChanges: [],
+                  partLooks: [],
+                },
+                "user",
+              );
+            else {
+              yield* TestClock.adjust(delay);
+              yield* restore;
+            }
+          }
+          const next = yield* world.draft;
+          expect(next.variableStudios[0]?.variables[0]?.expression).toBe("60 mm");
+          expect(next.variableChanges).toEqual([change("width", "40 mm")]);
+          expect(yield* Effect.flip(restore)).toEqual(requestError("draft-changed"));
+          const history = yield* world.history;
+          const last = history[0];
+          const first = history.at(-1);
+          expect(last?.undoTo).toBe(first!.revision);
+          expect((yield* world.version(first!.revision)).variableChanges).toEqual([]);
+          expect(first?.undoTo).toBeNull();
+        }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    // A second download can hide a slow merge. Stale rows, a lost edit,
+    // or retaining a version through a foreign change are worse.
+    it.effect("adopts checked data and notices an edit on the next Sync", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+        const click = yield* world.draft;
+        const later = renamed(fillet, "After Send");
+        yield* world.update(click.revision, update(later));
+        const rows = [
+          row("width", "60 mm", "0.06 meter"),
+          SIZES[1]!,
+          row("half", "#width / 2", "0.03 meter"),
+        ];
+        world.onshape.editTable(rows);
+        const { source, featureStatuses } = click.manifest!;
+        const microversionId = world.onshape.microversion;
+        world.onshape.calls.length = 0;
+        const resume = yield* Deferred.make<void>();
+        world.onshape.faces = { [extrude.featureId]: ["flat"] };
+        world.onshape.before = (path) =>
+          path.endsWith("/featurescript") ? Deferred.await(resume) : Effect.void;
+        yield* refresh(world, click, {}, [], {
+          batchId: CadBatchId.make("sent"),
+          mainAt: click.manifest!.syncedAt,
+          microversionId,
+          modelId: "checked",
+          variableStudios: [{ ...click.variableStudios[0]!, variables: rows }],
+          tabs: [
+            {
+              elementId: source.elementId,
+              features: click.baseFeatures,
+              featureStatuses,
+              serializationVersion: "1.2.27",
+              libraryVersion: 3200,
+            },
+          ],
+        });
+        // A slow ownership query must not hold the copy or download geometry.
+        expect(world.models.stored.makers).toBeUndefined();
+        yield* Deferred.succeed(resume, undefined);
+        yield* world.mirror.status({ threadId }).pipe(
+          Stream.filter(({ copy }) => copy?.faceMakersKnown === true),
+          Stream.runHead,
+        );
+        expect(world.models.stored.makers).toEqual(new Map([["flat", [extrude.featureId]]]));
+        expect(world.onshape.calls.map(({ path }) => path.split("/").at(-1))).toEqual([
+          "featurescript",
+        ]);
+        const next = yield* world.draft;
+        expect(next.manifest?.source.microversionId).toBe(microversionId);
+        expect(next.manifest?.libraryVersion).toBe(3200);
+        expect(next.variableStudios[0]?.variables).toEqual(rows);
+        expect(next.variableTables[0]?.variables[2]?.value).toBe("0.03 meter");
+        expect(next.variableChanges).toEqual([]);
+        expect(next.workingFeatures[3]).toEqual(later);
+        expect(world.models.stored.base?.microversionId).toBe(microversionId);
+        world.onshape.edit([variable, renamed(sketch, "Outside"), extrude, fillet]);
+        yield* world.mirror.sync({ threadId, keep: { revision: next.revision } });
+        const fresh = yield* world.draft;
+        expect(fresh.workingFeatures[3]).toEqual(later);
+        expect(fresh.baseFeatures[1]?.name).toBe("Outside");
+        expect(fresh.manifest?.source.microversionId).toBe(world.onshape.microversion);
+      }),
+    );
+
+    it.effect("keeps the text of an unchanged sketch but reads it again after a Send", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror, fs } = world;
+        onshape.tabVersion = version(10);
+        onshape.edit([wordless("Pin")]);
+        yield* world.import();
+        const text = () =>
+          mirror.sketchText({ threadId }).pipe(Effect.flatMap((path) => fs.readFileString(path!)));
+        const first = yield* text();
+        onshape.edit([wordless("Pin")]);
+        yield* world.sync();
+        expect(yield* text()).toBe(first);
+        expect(onshape.calls.filter(isTextRead)).toHaveLength(1);
+        const next = wordless("Pin", "JFC");
+        yield* world.update((yield* world.draft).revision, update(next));
+        const click = yield* world.draft;
+        onshape.edit([next]);
+        yield* refresh(world, click, {}, [], {
+          batchId: CadBatchId.make("sent"),
+          mainAt: click.manifest!.syncedAt,
+          microversionId: onshape.microversion,
+          modelId: "checked",
+          variableStudios: [],
+          tabs: [
+            {
+              elementId: click.manifest!.source.elementId,
+              features: [next],
+              featureStatuses: click.manifest!.featureStatuses,
+              serializationVersion: "1.2.27",
+              libraryVersion: 3200,
+            },
+          ],
+        });
+        expect(yield* text()).toContain(onshape.microversion);
+        expect(onshape.calls.filter(isTextRead)).toHaveLength(2);
+      }),
+    );
+
+    it.effect("Sync advances an unchanged standalone tab and reads it when it changes", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.tabVersion = version(10);
+        world.onshape.edit([added("Standalone")]);
+        yield* world.import();
+        world.onshape.edit([added("Standalone")]);
+        world.onshape.calls.length = 0;
+        yield* world.sync();
+        expect(world.onshape.calls.map(({ path }) => path.split("/").at(-1))).toEqual([
+          "currentmicroversion",
+          "elements",
+        ]);
+        expect((yield* world.draft).manifest?.source.microversionId).toBe(
+          world.onshape.microversion,
+        );
+        expect(world.models.stored.base?.microversionId).toBe(world.onshape.microversion);
+        world.onshape.tabVersion = version(11);
+        world.onshape.edit([added("Changed")]);
+        yield* world.sync();
+        expect((yield* world.draft).baseFeatures[0]?.name).toBe("Changed");
+        expect(world.onshape.calls.filter(({ path }) => path.endsWith("/features"))).toHaveLength(
+          1,
+        );
+      }),
+    );
 
     // Leaving the clean tab that started a send must not strand a sent sibling.
     // Undoing a post-click change must keep redo, including when the step changed
@@ -3318,6 +3572,23 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const unsureIn = (world: Effect.Success<typeof makeWorld>) =>
         Effect.map(world.draft, ({ manifest }) => manifest?.unseenReferences);
       const pick = ["parameters", "entities", "queries", "0"];
+
+      it.effect("discard clears the warning when only another tab has changed", () =>
+        Effect.gen(function* () {
+          const world = yield* draftWithoutIds;
+          world.onshape.tabVersion = version(10);
+          world.onshape.edit(picked("theirs now"));
+          yield* world.sync();
+          world.onshape.losesIds = false;
+          yield* world.sync();
+          expect(yield* unsureIn(world)).toBeDefined();
+          world.onshape.edit(picked("theirs now"));
+          world.onshape.calls.length = 0;
+          yield* world.sync((yield* world.draft).revision);
+          expect(yield* unsureIn(world)).toBeUndefined();
+          expect(world.onshape.calls.some(({ path }) => path.endsWith("/features"))).toBe(false);
+        }),
+      );
 
       it.effect("which is said after any number of syncs and a restart, until it starts over", () =>
         Effect.gen(function* () {

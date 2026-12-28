@@ -1102,6 +1102,60 @@ scenario("H the robot follows a merge that newer work kept out of the part", (wo
   }),
 );
 
+for (const end of ["later edit", "failed sync", "interrupted send"] as const)
+  scenario(`a checked edit waiting for its mesh is not called unsent (${end})`, (world) =>
+    Effect.gen(function* () {
+      const { together, onshape } = world;
+      yield* shortenInOnshape(world);
+      yield* world.edit(88);
+      const { revision, manifest } = yield* world.draft;
+      const base = manifest!.source;
+      const source = { ...base, microversionId: OnshapeMicroversionId.make(onshape.now) };
+      const release = yield* Deferred.make<string | null>();
+      const started = yield* Deferred.make<void>();
+      const handoff = yield* Effect.forkChild(
+        together
+          .followMerge({
+            threadId,
+            source,
+            isPartNext: true,
+            checked: {
+              base,
+              draftRevision: revision,
+              microversionId: OnshapeMicroversionId.make(id("6")),
+              pendingModel: Deferred.await(release),
+              unaffected: [],
+              variableStudios: [],
+            },
+          })
+          .pipe(
+            Effect.andThen(Deferred.succeed(started, undefined)),
+            Effect.andThen(Deferred.await(release)),
+          ),
+      );
+      yield* Deferred.await(started);
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(yield* world.robotShows, onshape.now);
+      assert.strictEqual((yield* world.draft).manifest!.source.microversionId, base.microversionId);
+      assert.deepEqual(yield* together.lags({ threadId }), { part: null, robot: null });
+      assert.isNull(yield* together.partLag({ threadId }));
+      assert.isNull(yield* together.partLag({ threadId }, "local"));
+      assert.notProperty(yield* world.status, "isOlderThanRobot");
+      if (end === "later edit") yield* world.edit(95);
+      if (end === "interrupted send") yield* Fiber.interrupt(handoff);
+      if (end === "failed sync")
+        yield* Effect.flip(
+          together.syncPart({
+            threadId,
+            expectedMicroversionId: source.microversionId,
+            discardRevision: revision + 1,
+          }),
+        );
+      assert.strictEqual(yield* together.partLag({ threadId }), "has-work");
+      yield* Deferred.succeed(release, null);
+    }),
+  );
+
 // The picked part and its assembly can both need the same new geometry. A shared
 // download must keep the part's face lookup and give both readers the new version.
 scenario("H a slow Main shape is fetched once for both views after Send", (world) =>

@@ -1,5 +1,6 @@
 import {
   type CadBatch,
+  type CadBatchId,
   type CadDraft,
   type CadManifest,
   type CadPartLook,
@@ -13,12 +14,31 @@ import { sameJson } from "./featureList.ts";
 import { type Edits, rebaseExternal } from "./rebaseExternal.ts";
 import { variableChangesOn } from "./variableChanges.ts";
 
+/** A merge of the checked branch directly into its base. Only the receipt
+ * for this click authorizes using these lists as the new Main. */
+export interface CheckedMerge {
+  readonly batchId: CadBatchId;
+  readonly mainAt: string;
+  readonly microversionId: CadManifest["source"]["microversionId"];
+  readonly modelId?: string;
+  readonly variableStudios: CadDraft["variableStudios"];
+  readonly tabs: readonly (Pick<
+    CadManifest,
+    "featureStatuses" | "libraryVersion" | "serializationVersion"
+  > & {
+    readonly elementId: CadManifest["source"]["elementId"];
+    readonly features: CadDraft["baseFeatures"];
+    readonly variableTables?: CadDraft["variableTables"];
+  })[];
+}
+
 /** From the saved send, only once the merge was found in main. */
 type SentTab = Pick<CadBatch, "plan" | "featureIds"> &
   Pick<CadDraft, "workingFeatures" | "historySince">;
 export type Sent = SentTab &
   Pick<CadManifest, "accountId" | "apiVersion"> & {
     readonly siblings?: readonly SentTab[];
+    readonly merged?: CheckedMerge;
     /** The cutoff for a second click, in the freshly numbered undo history. */
     readonly onRebased?: (revisionAt: (before: number) => number) => void;
   };
@@ -97,6 +117,19 @@ export const sentForTab = (
   };
 };
 
+/** Values an Undo from before Send leaves implicit in the old base. */
+export const originalsOf = (
+  tables: CadDraft["variableStudios"],
+  values: CadDraft["variableChanges"],
+) =>
+  tables.flatMap(({ elementId, variables }) =>
+    variables.flatMap(({ name, expression }) =>
+      values.some((one) => one.elementId === elementId && one.name === name)
+        ? [{ elementId, name, expression }]
+        : [],
+    ),
+  );
+
 /** Compare with the click, so returning to a pre-send value counts as a new edit too. */
 export const afterSend = (
   sent: SentTab,
@@ -114,13 +147,7 @@ export const afterSend = (
     baseFeatures: features(sent.workingFeatures),
     variableStudios: withValues(tables, values),
   };
-  const previousValues = tables.flatMap(({ elementId, variables }) =>
-    variables.flatMap(({ name, expression }) =>
-      values.some((one) => one.elementId === elementId && one.name === name)
-        ? [{ elementId, name, expression }]
-        : [],
-    ),
-  );
+  const previousValues = originalsOf(tables, values);
   const laterLook = ({ madeBy, nth, given, name, color }: CadPartLook): CadPartLook[] => {
     const old = plan.partLooks?.find((one) => one.madeBy === madeBy && one.nth === nth);
     const renamed = name !== undefined && name !== old?.name;

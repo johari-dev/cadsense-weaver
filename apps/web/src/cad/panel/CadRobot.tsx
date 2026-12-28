@@ -152,12 +152,15 @@ function waitingForMain(
         : batch.checkedAgainst)
   )
     return false;
-  if (
-    last.drawing?.exact &&
-    (last.batchId !== batch.batchId ||
-      (batch.checkedModelId && last.drawing.partModelId !== batch.checkedModelId))
-  )
-    return false;
+  if (last.drawing?.exact) {
+    // Send can take the preview before the panel reopens, or tessellate it
+    // again after restart. Only compare files within the same batch.
+    if (last.batchId !== batch.batchId) {
+      if (last.draftRevision !== plan.draftRevision) return false;
+    } else if (batch.checkedModelId && last.drawing.partModelId !== batch.checkedModelId) {
+      return false;
+    }
+  }
 
   if (state._tag === "checking" || (state._tag === "ready-to-merge" && batch.agreed)) {
     return (
@@ -258,7 +261,8 @@ export function CadRobot(props: {
     part &&
     (!current ||
       (current.draftRevision === previous.draftRevision &&
-        (previous.drawing?.exact ||
+        ((previous.drawing?.exact &&
+          (!current.exact || current.modelId === previous.drawing.modelId)) ||
           (!current.exact && previous.drawing?.modelId === current.modelId)))) &&
     waitingForMain(previous, batch, part, status)
       ? previous
@@ -268,7 +272,8 @@ export function CadRobot(props: {
     changed &&
     !status.isLoading &&
     sameBase &&
-    previous.draftRevision < copy.draftRevision
+    // Signing in restarts the subscription before its drawing arrives.
+    previous.draftRevision <= copy.draftRevision
       ? previous.drawing
       : null;
   const onMain =

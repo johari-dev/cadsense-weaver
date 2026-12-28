@@ -408,6 +408,7 @@ const connect = Effect.fn("connect")(function* (
                     }),
           }),
           Layer.succeed(CadMirror.CadMirror)({
+            sizesBeforeSend: () => undefined,
             hasPart: () => Effect.die("unused"),
             preparePicks: () => Effect.die("unused"),
             preparedUsers: () => Effect.die("unused"),

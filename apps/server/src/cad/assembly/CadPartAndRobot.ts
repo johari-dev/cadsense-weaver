@@ -74,6 +74,7 @@ export class CadPartAndRobot extends Context.Service<
       input: CadThreadInput & {
         readonly source: CadPartStudioRef;
         readonly isPartNext?: boolean;
+        readonly checked?: CadAssemblies.CheckedMerge["checked"];
       },
     ) => Effect.Effect<void>;
     /** Returns once what `followMerge` or a sync has set off is through, also if it failed. */
@@ -110,6 +111,14 @@ const make = Effect.gen(function* () {
   const assemblies = yield* CadAssemblies.CadAssemblies;
   const scope = yield* Effect.scope;
   const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
+  // The robot can reach Main while the part still waits for the checked mesh.
+  // Only that same draft on its original base is already accounted for.
+  interface Adoption {
+    readonly base: CadPartStudioRef;
+    readonly draftRevision: number;
+    readonly mergedAt: CadPartStudioRef["microversionId"];
+  }
+  const adopting = new Map<ThreadId, Adoption>();
 
   /**
    * Which of the two shows an older state of the open part, null when neither does, from what is on this
@@ -137,6 +146,14 @@ const make = Effect.gen(function* () {
     const { source, tabVersion, syncedAt, mainAt = syncedAt } = draft.manifest;
     const { microversionId, ...studio } = source;
     if (!isOn(robot, studio) || microversionId === robot.ref.microversionId) return null;
+    const sent = adopting.get(threadId);
+    if (
+      sent?.mergedAt === robot.ref.microversionId &&
+      sent.draftRevision === draft.revision &&
+      draft.workingFilesProblem === null &&
+      sameJson(sent.base, source)
+    )
+      return null;
     const onRobot = robot.tabs.get(studio.elementId) ?? null;
     // Without one of the two either can be older, and then it says so rather than not.
     const isChanged = tabVersion === undefined || onRobot === null || tabVersion !== onRobot;
@@ -474,6 +491,20 @@ const make = Effect.gen(function* () {
     });
 
   const compareBoth = andThenRefresh(() => Effect.void);
+  const finishAdoption = (threadId: ThreadId, sent: Adoption) => {
+    if (adopting.get(threadId) !== sent) return;
+    adopting.delete(threadId);
+    PubSub.publishUnsafe(through, threadId);
+  };
+  const syncAndRefresh = andThenRefresh(mirror.sync);
+  const syncPart: CadPartAndRobot["Service"]["syncPart"] = Effect.fn("CadPartAndRobot.syncPart")(
+    function* (input) {
+      const sent = adopting.get(input.threadId);
+      const sync = syncAndRefresh(input);
+      if (!sent || sent.mergedAt !== input.expectedMicroversionId) return yield* sync;
+      yield* sync.pipe(Effect.ensuring(Effect.sync(() => finishAdoption(input.threadId, sent))));
+    },
+  );
   const syncRobot = andThenRefresh(assemblies.sync);
   const openPart = Effect.fn("CadPartAndRobot.openPart")(function* (
     input: CadImportInput,
@@ -497,8 +528,16 @@ const make = Effect.gen(function* () {
   const following = new Map<ThreadId, Fiber.Fiber<void>>();
   const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
     "CadPartAndRobot.followMerge",
-  )(function* ({ threadId, source, isPartNext = false }) {
+  )(function* ({ threadId, source, isPartNext = false, checked }) {
     const mergedBy = DateTime.formatIso(yield* DateTime.now);
+    if (isPartNext && checked?.pendingModel) {
+      const owner = yield* Effect.fiber;
+      const { base, draftRevision } = checked;
+      const sent = { base, draftRevision, mergedAt: source.microversionId };
+      adopting.set(threadId, sent);
+      // Send can be interrupted before it calls syncPart. The robot follows independently.
+      owner.addObserver(() => finishAdoption(threadId, sent));
+    }
     const follow = Effect.gen(function* () {
       for (let round = 0; round < MAX_ROUNDS; round += 1) {
         const robot = yield* assemblies.readFrom({ threadId });
@@ -507,7 +546,11 @@ const make = Effect.gen(function* () {
           robot.ref.microversionId === source.microversionId || robot.askedAt > mergedBy;
         if (hasIt) break;
         // Somebody else can have read it since, from before the merge or after it.
-        yield* assemblies.sync({ threadId, seen: robot.revision });
+        yield* assemblies.sync({
+          threadId,
+          seen: robot.revision,
+          ...(checked && { merged: { source, checked } }),
+        });
       }
       if (!isPartNext) yield* compareBoth({ threadId });
     });
@@ -583,7 +626,7 @@ const make = Effect.gen(function* () {
     openRobot,
     syncRobot,
     openPart,
-    syncPart: andThenRefresh(mirror.sync),
+    syncPart,
     followMerge,
     partLag,
     lags,

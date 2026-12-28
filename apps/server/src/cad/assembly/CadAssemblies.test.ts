@@ -111,6 +111,7 @@ const makeOnshape = () => {
     studios: [] as ReadonlyArray<string>,
     /** What holds the pieces of every assembly. Onshape says nothing of it unless a test does. */
     mates: undefined as ReadonlyArray<object> | undefined,
+    mateStates: {} as Record<string, { featureStatus: string; inactive: boolean }>,
     /** What a tab is made of. */
     features: {} as Record<string, ReadonlyArray<object>>,
     /** Tabs that lack this level of detail, or every one, as a large imported one does. */
@@ -151,6 +152,16 @@ const makeOnshape = () => {
   const answer = (path: string) => {
     const tab = /\/e\/([0-9a-f]{24})/.exec(path)?.[1] ?? "";
     if (path.startsWith("/thumbnails/")) return { bytes: onshape.thumbnail };
+    if (path.startsWith("/assemblies/") && path.endsWith("/features"))
+      return {
+        body: {
+          isComplete: true,
+          microversionSkew: false,
+          sourceMicroversion: onshape.now,
+          features: Object.keys(onshape.mateStates).map((featureId) => ({ featureId })),
+          featureStates: onshape.mateStates,
+        },
+      };
     if (path.startsWith("/assemblies/")) return { body: definition(tab) };
     if (path.endsWith("/elements"))
       return {
@@ -2470,6 +2481,194 @@ const onTab = (tab: string) => ({
 const NOTHING = { pieces: [], shapes: [] };
 const placedIn = ({ robot }: { readonly robot: CadAssemblyStatus["robot"] }) =>
   robot?.placed.map(({ placedId }) => placedId);
+
+robotTest(
+  "a checked merge keeps its solved robot through restart until a real Main change",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const assemblies = yield* world.start;
+      onshape.mates = [
+        {
+          id: "M",
+          featureType: "mate",
+          suppressed: false,
+          featureData: {
+            name: "Fastened 1",
+            mateType: "FASTENED",
+            matedEntities: ["Left", "Right"].map((path) => ({ matedOccurrence: [path] })),
+          },
+        },
+      ];
+      onshape.withSizes = true;
+      onshape.assemblies[ROBOT] = robot.map((p) => (p.tab === PLATE ? { ...p, partId: "NEW" } : p));
+      onshape.partIds[PLATE] = "NEW";
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      const before = yield* settled(assemblies);
+      const base = { ...before.ref, elementId: OnshapeElementId.make(PLATE) };
+      const preview = OnshapeMicroversionId.make(id("6"));
+      onshape.mateStates["M"] = { featureStatus: "ERROR", inactive: true };
+      onshape.now = preview;
+      onshape.places.set("Arm", UNMOVED.with(11, 0.42));
+      const modelId = (yield* extraOf(world, [], 0.55)).shapes[0]!;
+      const draftRevision = 4;
+      const drawn = yield* assemblies.drawDraft({
+        threadId,
+        baseModelId: before.robot!.modelId,
+        tab: base,
+        draftRevision,
+        modelId,
+        partIds: new Map([["NEW", "NEW"]]),
+        exact: true,
+        preview,
+      });
+      assert.isNotNull(drawn);
+      const calls = onshape.calls.length;
+      const source = { ...base, microversionId: OnshapeMicroversionId.make(id("7")) };
+      onshape.now = source.microversionId;
+      const variableStudios = [
+        { elementId: OnshapeElementId.make(MORE), name: "Sizes", variables: [] },
+      ];
+      const checked = {
+        base,
+        microversionId: preview,
+        modelId,
+        draftRevision,
+        variableStudios,
+        unaffected: [OnshapeElementId.make(ARM)],
+      };
+      yield* assemblies.sync({ threadId, seen: before.revision, merged: { source, checked } });
+      const after = yield* settled(assemblies);
+      assert.deepEqual((yield* assemblies.read({ threadId, waitForSizes: true })).mergedFrom, {
+        revision: before.revision,
+        draftRevision,
+        base,
+      });
+      assert.deepEqual(onshape.calls.slice(calls), []);
+      assert.strictEqual(after.ref.microversionId, source.microversionId);
+      assert.isTrue(after.robot?.isWhole);
+      const restarted = yield* world.start;
+      const { assembly, studios } = yield* restarted.read({ threadId });
+      assert.isUndefined((yield* restarted.read({ threadId, waitForSizes: true })).mergedFrom);
+      assert.strictEqual(assembly.mates?.features[0]?.state, "broken");
+      assert.isTrue(assembly.mates?.features[0]?.isOff);
+      assert.deepEqual(studios, variableStudios);
+      assert.strictEqual(assembly.sources[0]!.microversionId, id("2"));
+      assert.strictEqual(assembly.sources[1]!.microversionId, source.microversionId);
+      assert.strictEqual(
+        yield* restarted.shapeOf({ threadId, source: assembly.sources[1]! }),
+        modelId,
+      );
+      const merged = headerIn(yield* world.fs.readFile(world.fileOf(after.robot!.modelId)));
+      assert.closeTo(merged.parts.find((p) => p.partId === "Arm")!.transform[14]!, 0.42, 1e-6);
+      assert.deepEqual((yield* settled(restarted)).robot, after.robot);
+
+      onshape.now = id("8");
+      onshape.places.clear();
+      onshape.lengths[PLATE] = 0.8;
+      yield* restarted.sync({ threadId });
+      const edited = yield* settled(restarted);
+      assert.strictEqual(edited.ref.microversionId, onshape.now);
+      assert.notStrictEqual(edited.robot?.modelId, after.robot?.modelId);
+      assert.notStrictEqual(
+        yield* restarted.shapeOf({ threadId, source: assembly.sources[1]! }),
+        modelId,
+      );
+      assert.isTrue(
+        onshape.calls.slice(calls).some(({ path }) => path.includes(`/e/${PLATE}/gltf`)),
+      );
+    }),
+);
+
+robotTest(
+  "a merge without a preview reads positions and the affected neighbour, keeping the checked tab",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const assemblies = yield* world.start;
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      const before = yield* settled(assemblies);
+      const base = { ...before.ref, elementId: OnshapeElementId.make(PLATE) };
+      const { assembly } = yield* assemblies.read({ threadId });
+      const modelId = (yield* assemblies.shapeOf({ threadId, source: assembly.sources[1]! }))!;
+      const checked = {
+        base,
+        microversionId: OnshapeMicroversionId.make(id("6")),
+        modelId,
+        draftRevision: 4,
+        variableStudios: [],
+        // The neighbour may derive from the edited tab without reading its variables.
+        unaffected: [],
+      };
+      const source = { ...base, microversionId: OnshapeMicroversionId.make(id("7")) };
+      const calls = onshape.calls.length;
+      onshape.now = source.microversionId;
+      onshape.lengths[ARM] = 0.8;
+      onshape.places.set("Arm", UNMOVED.with(11, 0.33));
+      yield* assemblies.sync({ threadId, seen: before.revision, merged: { source, checked } });
+      const after = yield* settled(assemblies);
+      assert.strictEqual(after.ref.microversionId, onshape.now);
+      const reads = onshape.calls.slice(calls).map(({ path }) => path);
+      assert.isFalse(reads.some((path) => path.includes(`/e/${PLATE}/`)));
+      assert.isTrue(reads.some((path) => path.includes(`/e/${ARM}/gltf`)));
+      const header = headerIn(yield* world.fs.readFile(world.fileOf(after.robot!.modelId)));
+      assert.closeTo(header.parts.find((p) => p.partId === "Arm")!.transform[14]!, 0.33, 1e-6);
+    }),
+);
+
+robotTest(
+  "checks a neighbour while the merged shape is pending and learns its independence once",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const assemblies = yield* world.start;
+      onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
+      onshape.features = { [ARM]: [extrude] };
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      const before = yield* settled(assemblies);
+      const base = { ...before.ref, elementId: OnshapeElementId.make(PLATE) };
+      const { assembly } = yield* assemblies.read({ threadId });
+      const modelId = (yield* assemblies.shapeOf({ threadId, source: assembly.sources[1]! }))!;
+      const release = yield* Deferred.make<string | null>();
+      const checked = {
+        base,
+        microversionId: OnshapeMicroversionId.make(id("6")),
+        pendingModel: Deferred.await(release),
+        draftRevision: 4,
+        variableStudios: [],
+        unaffected: [],
+      };
+      const source = { ...base, microversionId: OnshapeMicroversionId.make(id("7")) };
+      onshape.now = source.microversionId;
+      onshape.tabVersions[PLATE] = "a2".repeat(12);
+      onshape.calls.length = 0;
+      const neighbour = yield* hold(onshape, `/e/${ARM}/features`);
+      yield* assemblies.sync({ threadId, merged: { source, checked } });
+      yield* neighbour.reached;
+      yield* neighbour.release;
+      const waiting = yield* assemblies.status({ threadId }).pipe(
+        Stream.filter((s) => s?.shapes[2] === "ready"),
+        Stream.runHead,
+        Effect.map((s) => Option.getOrThrow(s)!),
+      );
+      assert.strictEqual(waiting.shapes[1], "waiting");
+      yield* Deferred.succeed(release, modelId);
+      assert.isTrue((yield* settled(assemblies)).robot?.isWhole);
+      assert.isFalse(onshape.calls.some(({ path }) => path.endsWith("/gltf")));
+
+      // A save after the merge cannot take the delayed model. The independent arm still holds.
+      onshape.now = id("8");
+      onshape.tabVersions[PLATE] = "a3".repeat(12);
+      onshape.lengths[PLATE] = 0.7;
+      yield* assemblies.sync({ threadId, merged: { source, checked } });
+      assert.strictEqual((yield* settled(assemblies)).ref.microversionId, onshape.now);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.endsWith("/features")),
+        1,
+      );
+      assert.isTrue(onshape.calls.some(({ path }) => path.endsWith(`/e/${PLATE}/gltf`)));
+    }),
+);
 
 // A new shape can move its neighbours by their mates. Never mix the new shape
 // with old positions, another branch's answer, or a replacement instance.

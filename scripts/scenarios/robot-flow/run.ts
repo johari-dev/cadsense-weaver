@@ -22,6 +22,7 @@ import { record } from "./record.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
+    "restart-send": { type: "boolean", default: false },
     "restart-draft": { type: "boolean", default: false },
     out: { type: "string" },
     "quick-return": { type: "string" },
@@ -29,8 +30,9 @@ const { values } = NodeUtil.parseArgs({
 });
 // Run each delay independently so the cases can record in parallel in CI.
 const quick = values["quick-return"];
-if (values["restart-draft"] && quick !== undefined)
-  throw new Error("Restart before Send or use quick return separately");
+const restart = values["restart-send"] ? "send" : values["restart-draft"] ? "missing" : undefined;
+if ((restart && quick !== undefined) || (values["restart-send"] && values["restart-draft"]))
+  throw new Error("Choose one restart or quick return case");
 if (quick !== undefined && quick !== "2" && quick !== "15" && quick !== "40")
   throw new Error("Use --quick-return=2, --quick-return=15 or --quick-return=40");
 const out = NodePath.resolve(values.out ?? ".cadsense-weaver/robot-flow");
@@ -58,12 +60,13 @@ const seen = new Set<string>();
 let refreshes = 0;
 let merges = 0;
 const workspaceAt: [number?, number?] = [];
-const geometryMs = values["restart-draft"] ? 5000 : 25_000;
+const geometryMs = restart ? 5000 : 25_000;
 let initial: string | undefined;
 let requests = 0;
 let lists = 0;
 let shapes = 0;
 const counts = new Map<string, number>();
+const repeated = new Set<string>();
 let startedAt = Date.now();
 const trace = (event: object) =>
   NodeFS.appendFileSync(
@@ -82,6 +85,11 @@ const site = await start({
     const list = isLift && method === "GET" && path.endsWith("/features");
     const shape = isLift && path.endsWith("/gltf");
     initial ??= main;
+    // Every merge here identifies both checked parents and no one else changes Main.
+    if (merges && version === main && (list || shape))
+      repeated.add(`Main fetched the checked lift again: ${path}`);
+    // After restart, let Send and the Main definition finish ahead of the fresh geometry.
+    const shapeDelay = restart === "send" && shapes > 0 ? 25_000 : geometryMs;
     const confirmation =
       path.startsWith("/assemblies/") && method === "GET" && version === main && merges > refreshes;
     const first = list && version !== undefined && !seen.has(version);
@@ -91,15 +99,17 @@ const site = await start({
     const delay = first
       ? version === initial
         ? 5000
-        : values["restart-draft"]
+        : restart
           ? 500
           : 45_000
       : shape
         ? level === null
-          ? geometryMs
+          ? shapeDelay
           : 225
         : confirmation
-          ? 5_000
+          ? restart === "send"
+            ? 100
+            : 5_000
           : path.endsWith("/merge")
             ? 1_000
             : path.endsWith("/gltf")
@@ -146,10 +156,23 @@ try {
     try {
       problems = await playRobot({
         page,
-        restartDraft: values["restart-draft"],
+        restartDraft: restart,
         recordedFrame: video.recordedFrame,
-        restart: async (loseDrawing) => {
+        restart: async (options) => {
+          const { loseDrawing, retire } = options ?? {};
           await app.quit();
+          if (retire) {
+            // Reproduce the outcome of the signed-in cleanup pass before opening signed out.
+            // The branch is gone, but its display-only picture still belongs to this thread.
+            const previews = NodePath.join(home.data, "userdata/cad-previews");
+            const branches = robot.fake.branches();
+            if (branches.length !== 1) throw new Error("Expected one unsent preview workspace");
+            robot.fake.removeWorkspace(branches[0]!.id);
+            NodeFS.renameSync(
+              NodePath.join(previews, retire.documentId + ".json"),
+              NodePath.join(previews, encodeURIComponent(retire.threadId) + ".picture.json"),
+            );
+          }
           if (loseDrawing)
             NodeFS.unlinkSync(
               NodePath.join(home.data, "userdata/cad-models", loseDrawing + ".cadm"),
@@ -186,6 +209,7 @@ try {
           previews: robot.fake.calls.filter(isCreateBranch).length,
           workspaceAt,
           refreshes,
+          branches: robot.fake.branches().length,
         }),
       });
     } finally {
@@ -208,12 +232,13 @@ try {
 } finally {
   await site.site.close();
 }
-const expected = values["restart-draft"] ? 1 : 2;
+const expected = restart ? 1 : 2;
 if (lists < expected || shapes < expected)
   throw new Error("The run did not exercise the delayed feature and geometry reads");
 try {
-  if (!values["restart-draft"]) await checkFrames(out, quick !== undefined);
+  if (restart !== "missing") await checkFrames(out, quick !== undefined, restart === "send");
 } catch (error) {
   problems.add(String(error));
 }
+for (const problem of repeated) problems.add(problem);
 if (problems.size) throw new Error([...problems].join(", "));

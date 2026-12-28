@@ -449,6 +449,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   });
   let signedIn = accountId;
   let signedOut = false;
+  let listVersions = false;
   const accounts = new Set([accountId]);
   const bridge: OnshapeBridge.OnshapeBridge["Service"] = {
     call: (call) =>
@@ -457,7 +458,18 @@ const startWorld = Effect.fn("startWorld")(function* (
         if (signedIn !== accountId && call.accountId !== signedIn)
           return Effect.fail(new OnshapeSignedOutError());
         const isElsewhere = call.path.includes(places.elsewhere.documentId);
-        return (isElsewhere ? elsewhere : onshape).call(call);
+        const answer = (isElsewhere ? elsewhere : onshape).call(call);
+        if (!listVersions || !isListRead(call)) return answer;
+        return answer.pipe(
+          Effect.map((reply) => ({
+            ...reply,
+            body: {
+              ...(typeof reply.body === "object" && reply.body),
+              serializationVersion: "1.2.26",
+              libraryVersion: 3200,
+            },
+          })),
+        );
       }),
     session: Stream.suspend(() =>
       signedOut ? Stream.make({ _tag: "signed-out" } as const) : Stream.empty,
@@ -713,6 +725,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
+        sizesBeforeSend: () => undefined,
         hasPart: () => Effect.die("unused"),
         hasSmallPart: () => Effect.die("unused"),
         sketchText: () => Effect.succeed(null),
@@ -847,6 +860,8 @@ const startWorld = Effect.fn("startWorld")(function* (
               details: { _tag: "none" },
             } as never);
           }),
+        adoptSynced: () => Effect.die("Only the mirror adopts a model"),
+        noteFaceMakers: () => Effect.die("Only the mirror adopts a model"),
         dropSynced: () => Effect.void,
         saveLocal: () => Effect.succeed(true),
         keptMilestone: () => Effect.succeed(null),
@@ -1035,6 +1050,9 @@ const startWorld = Effect.fn("startWorld")(function* (
       }),
     draft: () => draft,
     lastSent: () => lastSent,
+    includeListVersions: () => {
+      listVersions = true;
+    },
     keepLaterEdits: () => {
       keepLater = true;
     },
@@ -5477,6 +5495,46 @@ const withSizes = (onshape: World["onshape"]) =>
   onshape.editTable(onshape.main().id, SIZES, () => sizes);
 const sizesIn = (world: World) =>
   world.onshape.main().tables[SIZES]?.map(({ name, expression }) => `${name} ${expression}`);
+// A replied merge can still have taken a different parent or source. A later
+// edit invalidates it too. Only the exact pair can supply the new copy.
+for (const race of ["none", "before", "after", "branch"] as const)
+  scenario(
+    `Send adopts checked data with a shared size, move ${race}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.includeListVersions();
+        world.changeVariable();
+        const move = Effect.sync(() =>
+          onshape.edit(
+            race === "branch" ? onshape.branches()[0]!.id : onshape.mainId,
+            "another edit",
+            setValue("Boss", "depth", "9 mm"),
+          ),
+        );
+        if (race !== "none")
+          onshape.interfere({
+            on: isMerge,
+            ...(race === "after" ? { after: move } : { before: move }),
+          });
+        const merged = yield* applyAndMerge(world);
+        const after = onshape.calls.slice(onshape.calls.findIndex(isMerge) + 1);
+        const lists = after.filter(isListRead);
+        const tables = after.filter(isTableRead);
+        assert.lengthOf(lists, race === "none" ? 0 : race === "before" ? 2 : 1);
+        assert.lengthOf(tables, race === "none" ? 0 : 1);
+        const adopted = world.lastSent()?.merged;
+        if (race !== "none") return assert.isUndefined(adopted);
+        assert.strictEqual(adopted?.microversionId, onshape.main().microversion);
+        assert.strictEqual(adopted?.batchId, merged.batchId);
+        assert.strictEqual(adopted?.modelId, "what Onshape rebuilt");
+        assert.strictEqual(adopted?.tabs[0]?.libraryVersion, 3200);
+        assert.strictEqual(adopted?.variableStudios[0]?.variables[0]?.value, "50 mm, worked out");
+      }),
+    plate,
+    withSizes,
+  );
+
 const previewed = (world: World) =>
   world.watch().pipe(
     Stream.map((state) => state.preview),

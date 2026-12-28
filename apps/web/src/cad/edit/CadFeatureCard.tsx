@@ -147,6 +147,7 @@ interface CardProps {
   readonly isInColumn?: boolean;
   readonly used?: PartVariables | undefined;
   readonly renderSize: (feature: OnshapeFeature, size: FeatureSize) => ReactNode;
+  readonly isTyping: (key: string) => boolean;
   /** The field for one row of a table. */
   readonly renderShared: (
     studio: CadVariableStudio,
@@ -494,9 +495,11 @@ function Variables(props: CardProps) {
         ? detail.trim()
         : ""
       : undefined;
+    // Send can clear Changed before the new body tells us which sizes it uses.
+    const hidden = !edited && (!reads || used.length >= MOST_PART_SIZES);
     if (
       short
-        ? !edited && (!reads || used.length >= MOST_PART_SIZES)
+        ? hidden && !props.isTyping(key)
         : !`#${name} ${description ?? ""}`.toLowerCase().includes(query)
     )
       return [];
@@ -506,7 +509,7 @@ function Variables(props: CardProps) {
       </VariableRow>
     );
     if (!short) return [item];
-    (edited ? changed : used).push(item);
+    (edited || hidden ? changed : used).push(item);
     return [];
   };
   const shared = draft.variableStudios.map((studio) => {

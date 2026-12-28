@@ -215,13 +215,14 @@ jobs:
     if: github.event_name == 'pull_request' && needs.changes.outputs.robot_flow != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # Each run edits twice. Record the different Send timings in parallel so a
-    # failure during preview still leaves the completed-preview run to compare.
+    # Record the different Send timings and the signed-out restart independently.
     strategy:
       fail-fast: false
       matrix:
         include:
           - send: ready
+          - send: restart
+            args: --restart-send
           - send: 2s
             args: --quick-return=2
           - send: 15s

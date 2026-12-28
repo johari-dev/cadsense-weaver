@@ -15,8 +15,11 @@ interface Input {
   readonly page: Page;
   readonly link: string;
   readonly recordedFrame: () => Promise<void>;
-  readonly restartDraft?: boolean;
-  readonly restart: (loseDrawing?: string) => Promise<Page>;
+  readonly restartDraft: "send" | "missing" | undefined;
+  readonly restart: (options?: {
+    loseDrawing?: string;
+    retire?: { threadId: ThreadId; documentId: string };
+  }) => Promise<Page>;
   readonly prompt: string;
   readonly question: string;
   readonly answer: string;
@@ -36,7 +39,7 @@ interface Input {
     main: string;
     merges: number;
     previews: number;
-    refreshes: number;
+    branches: number;
     workspaceAt: readonly [number?, number?];
   };
   readonly out: string;
@@ -48,13 +51,19 @@ export async function playRobot(input: Input) {
   const { page, link, prompt, part, before, after, read, out, startedAt } = input;
   const quick = input.sendAfterMs !== undefined;
   let windowPage = page;
-  const panel = page.locator('section[aria-label^="CAD"]');
+  const controls = (window: Page) => {
+    const panel = window.locator('section[aria-label^="CAD"]');
+    const status = panel.locator("[data-cad-status]");
+    return {
+      panel,
+      send: panel.getByRole("button", { name: "Send to Onshape and merge", exact: true }),
+      main: panel.getByRole("img", { name: "Onshape Main. Mates are not checked", exact: true }),
+      sending: status.getByText(/^Sending to Onshape, \d+ s$/),
+      result: status.getByRole("button", { name: "In Onshape", exact: true }),
+    };
+  };
+  const { panel, send, main, sending, result } = controls(page);
   const linkBox = panel.getByLabel("Onshape link");
-  const send = panel.getByRole("button", { name: "Send to Onshape and merge", exact: true });
-  const main = panel.getByRole("img", { name: "Onshape Main. Mates are not checked", exact: true });
-  const statusLine = panel.locator("[data-cad-status]");
-  const sending = statusLine.getByText(/^Sending to Onshape, \d+ s$/);
-  const result = statusLine.getByRole("button", { name: "In Onshape", exact: true });
   const time = () => Date.now() - startedAt;
   const trace = (event: string, details: object = {}) => {
     const entry = { ms: time(), event, ...details };
@@ -129,23 +138,22 @@ export async function playRobot(input: Input) {
           return at && at.x >= 0 && at.y >= 0 && at.x <= frame.width && at.y <= frame.height;
         });
         parts = frame.parts;
-        if (!watching) camera = frame.camera;
-        else {
-          if (parts < positions) problems.add("The assembly was replaced by a part or lost pieces");
-          const matches =
-            targetHeight === "raised" ? top > base + 0.5 : Math.abs(top - base) < 0.001;
-          if (
-            targetHeight &&
-            matches &&
-            Math.abs(top - input.topAt(targetHeight === "raised" ? after : before)) > 0.001
-          )
+        // A restart can change the camera and selection, but never undo a drawn edit.
+        const matches = targetHeight === "raised" ? top > base + 0.5 : Math.abs(top - base) < 0.001;
+        if (reachedAt !== undefined && (!matches || parts < positions))
+          problems.add(`The previous shape returned at ${at - startedAt} ms`);
+        if (targetHeight && matches) {
+          if (Math.abs(top - input.topAt(targetHeight === "raised" ? after : before)) > 0.001)
             problems.add("The cross tube did not follow the lift in the preview");
-          if (targetHeight && matches && reachedAt === undefined) {
+          if (reachedAt === undefined) {
             reachedAt = at;
             // The taller assembly may need one fit when it first arrives.
             fitting = targetHeight === "raised";
           }
-          if (reachedAt !== undefined && !matches) problems.add("The previous shape returned");
+        }
+        if (!watching) camera = frame.camera;
+        else {
+          if (parts < positions) problems.add("The assembly was replaced by a part or lost pieces");
           if (
             !orbiting &&
             (frame.camera.azimuth !== camera?.azimuth ||
@@ -273,6 +281,26 @@ export async function playRobot(input: Input) {
       );
       await shot("undo");
     };
+    // A checked merge can update the local assembly without fetching Main again.
+    const confirmMain = async () => {
+      const source = controls(windowPage).main;
+      await wait(
+        "Main confirmation",
+        async () =>
+          reachedAt !== undefined &&
+          !read().branches &&
+          (await source.isVisible()) &&
+          !/Not confirmed|From before|Loading/.test(last),
+      );
+      const { current, draft } = await ask(windowPage, (client) =>
+        Effect.all({
+          current: client["cad.readAssembly"]({ threadId }),
+          draft: client["cad.readDraft"]({ threadId }),
+        }),
+      );
+      if (current.assembly.ref.microversionId !== read().main || draft.variableChanges.length)
+        problems.add("The sent draft did not become Main");
+    };
     let branches = 0;
     const cycle = async (turn: 1 | 2) => {
       const first = turn === 1;
@@ -323,7 +351,7 @@ export async function playRobot(input: Input) {
       } else {
         await shot(name("draft"));
         await wait("the preview branch", () => read().previews >= turn);
-        if (first) {
+        if (first && input.restartDraft !== "send") {
           await orbit();
           await pick();
         }
@@ -349,7 +377,13 @@ export async function playRobot(input: Input) {
           live = false;
           lastModel = "";
           trace("close-unsent", { model, loseDrawing });
-          windowPage = await input.restart(loseDrawing);
+          windowPage = await input.restart(
+            input.restartDraft === "send"
+              ? { retire: { threadId, documentId: assembly.ref.documentId } }
+              : loseDrawing
+                ? { loseDrawing }
+                : undefined,
+          );
           await observe(windowPage);
           await wait("the unsent assembly", () => live && !!lastModel && parts >= positions, 60);
           const session = await ask(windowPage, (client) =>
@@ -358,7 +392,12 @@ export async function playRobot(input: Input) {
           if (session._tag !== "Some" || session.value._tag !== "signed-out")
             throw new Error("Expected to reopen signed out");
           const reopened = await ask(windowPage, (client) => client["cad.readDraft"]({ threadId }));
-          if (reopened.revision !== draft.revision || reopened.variableChanges.length !== 1)
+          if (
+            reopened.revision !== draft.revision ||
+            reopened.variableChanges.length !== 1 ||
+            reopened.variableChanges[0]?.expression !== draft.variableChanges[0]?.expression ||
+            reopened.variableChanges[0]?.name !== input.size
+          )
             throw new Error("Restart lost the edit");
         };
         expectedFirst = model;
@@ -370,17 +409,48 @@ export async function playRobot(input: Input) {
           last.includes("unavailable")
         )
           problems.add("Restart did not show the saved lift");
-        // Remove only the assembled file from this throwaway home. The part alone cannot
-        // tell Weaver where its neighbours moved. Signing back in should solve them.
-        await reopen(model);
-        const bottom = windowPage.locator("[data-cad-status]");
-        await bottom.getByText(/Some changes may not be visible/).waitFor({ timeout: 10_000 });
-        await shot("missing-draft");
+        if (input.restartDraft === "missing") {
+          // Remove only the assembled file from this throwaway home. The part alone cannot
+          // tell Weaver where its neighbours moved. Signing back in should solve them.
+          reachedAt = undefined;
+          targetHeight = null;
+          await reopen(model);
+          const bottom = windowPage.locator("[data-cad-status]");
+          await bottom.getByText(/Some changes may not be visible/).waitFor({ timeout: 10_000 });
+          await shot("missing-draft");
+        }
+        // Let the initial highlight finish before the session change redraws the panel.
+        if (input.restartDraft === "send") await windowPage.waitForTimeout(7000);
+        trace("sign-in");
         await windowPage.evaluate(() =>
           (
             window as typeof window & { desktopBridge: DesktopBridge }
           ).desktopBridge.openOnshapeSignIn(),
         );
+        await ask(windowPage, (client) =>
+          client["cad.subscribeSession"]({}).pipe(
+            Stream.filter((session) => session._tag === "signed-in"),
+            Stream.runHead,
+          ),
+        );
+        if (input.restartDraft === "send") {
+          if (read().main !== assembly.ref.microversionId || read().merges)
+            throw new Error("Restart sent the edit");
+          const reopened = controls(windowPage);
+          await shot("signed-in");
+          trace("Send");
+          await reopened.send.click();
+          await wait("the merge", () => read().merges >= 1);
+          await shot("merge");
+          await reopened.result.waitFor({ timeout: 60_000 });
+          await shot("success");
+          await reopened.result.waitFor({ state: "hidden", timeout: 15_000 });
+          await confirmMain();
+          if (read().value !== after || read().merges !== 1 || read().previews !== 2)
+            problems.add("Expected one fresh workspace and one merge for the saved edit");
+          await shot("refreshed");
+          return;
+        }
         await wait(
           "the regenerated lift",
           () => live && lastModel === model && !last.includes("unavailable"),
@@ -492,14 +562,7 @@ export async function playRobot(input: Input) {
       await shot(name("success"));
       await result.waitFor({ state: "hidden", timeout: 15_000 });
       trace(name("dismissed"));
-      await wait(
-        "Main confirmation",
-        async () =>
-          read().refreshes >= turn &&
-          reachedAt !== undefined &&
-          (await main.isVisible()) &&
-          !/Not confirmed|From before|Loading/.test(last),
-      );
+      await confirmMain();
       await shot(name("refreshed"));
       if (quick) {
         fitting = false;
@@ -527,7 +590,7 @@ export async function playRobot(input: Input) {
       if (final.value !== target || final.merges !== turn)
         problems.add("Expected one merge per edit");
     };
-    if (quick) {
+    if (quick || input.restartDraft === "send") {
       // A cold Part Studio import disables Send even after the agent has saved the size.
       // Finish it before timing either edit, without orbiting or subscribing to a preview.
       await pick();
@@ -540,11 +603,18 @@ export async function playRobot(input: Input) {
       );
       await shot("ready");
     }
-    await composer.click();
-    await page.keyboard.type(prompt);
     targetHeight = "raised";
-    trace("Enter");
-    await composer.press("Enter");
+    if (input.restartDraft === "send") {
+      const field = await size(input.size);
+      await field.fill(after + " mm");
+      trace("Enter");
+      await field.press("Enter");
+    } else {
+      await composer.click();
+      await page.keyboard.type(prompt);
+      trace("Enter");
+      await composer.press("Enter");
+    }
     await cycle(1);
     if (input.restartDraft) return problems;
     await page.getByText(input.answer, { exact: true }).waitFor();
