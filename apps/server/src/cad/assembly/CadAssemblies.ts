@@ -167,6 +167,8 @@ export class CadAssemblies extends Context.Service<
         readonly mergedFrom?: MergedFrom;
         /** A complete, unmodified assembly. Only local drawing can ask for the file ids. */
         readonly original?: { readonly robot: string; readonly shapes: readonly string[] };
+        /** Confirmed at this revision. A waiting shape can still have an older file on screen. */
+        readonly readyShapes?: readonly (string | null)[];
       },
       CadLocalError
     >;
@@ -1900,19 +1902,26 @@ const make = Effect.gen(function* () {
       yield* opened.sizesReady.await;
     const { saved } = opened;
     if (saved === null) return yield* refuse("no-assembly");
+    const drawing =
+      forDrawing &&
+      !opened.extra.pieces.length &&
+      !saved.isDrawingBroken &&
+      !saved.robot?.placed.length
+        ? saved.robot
+        : null;
     return {
       revision: saved.revision,
-      ...(forDrawing &&
+      ...(drawing && {
+        readyShapes: saved.shapes.map((s) => (s.state === "ready" ? s.modelId : null)),
+      }),
+      ...(drawing &&
         !opened.isLoading &&
-        !opened.extra.pieces.length &&
-        !saved.isDrawingBroken &&
-        saved.robot?.isWhole &&
-        !saved.robot.isUnconfirmed &&
-        saved.robot.revision === saved.revision &&
-        !saved.robot.placed.length &&
-        !saved.robot.missing.length &&
+        drawing.isWhole &&
+        !drawing.isUnconfirmed &&
+        drawing.revision === saved.revision &&
+        !drawing.missing.length &&
         saved.shapes.every((s) => s.state === "ready" && s.modelId) && {
-          original: { robot: saved.robot.modelId, shapes: saved.shapes.map((s) => s.modelId!) },
+          original: { robot: drawing.modelId, shapes: saved.shapes.map((s) => s.modelId!) },
         }),
       ...(waitForSizes &&
         opened.lastRead?.mergedFrom && { mergedFrom: opened.lastRead.mergedFrom }),

@@ -966,38 +966,42 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     target: CadPartStudioRef,
   ) {
     const { sources } = original.assembly;
-    if (!sources.some((s, i) => i !== original.index && s.versionId === null)) return true;
+    const siblings = sources.flatMap((s, i) =>
+      i !== original.index && s.versionId === null ? [i] : [],
+    );
+    if (!siblings.length) return true;
     if (Option.isNone(assemblies)) return false;
     const { documentId, microversionId } = target;
     const expected = { ...original.assembly.ref, microversionId };
     const service = assemblies.value;
-    const read = service.read({ threadId, forDrawing: true });
-    let next = yield* read;
-    if (!next.original || !sameJson(next.assembly.ref, expected)) {
-      // Refresh and the worker run concurrently. Never wait under the rebuild lock.
-      const ready = yield* service.status({ threadId }).pipe(
-        Stream.filter((status) => !status || !status.isLoading),
-        Stream.runHead,
-        Effect.timeoutOption("10 seconds"),
-      );
-      if (Option.isNone(ready)) return false;
-      next = yield* read;
-    }
-    const refreshed = next.original;
+    // The worker replaces its own studio. Only wait for the other live sources,
+    // then check their versions and confirmed files together in one snapshot.
+    const ready = yield* service.status({ threadId }).pipe(
+      Stream.filter(
+        (status) =>
+          !status ||
+          !status.isLoading ||
+          (sameJson(status.ref, expected) && siblings.every((i) => status.shapes[i] !== "waiting")),
+      ),
+      Stream.runHead,
+      Effect.timeoutOption("10 seconds"),
+    );
+    if (Option.isNone(ready)) return false;
+    const { assembly, readyShapes } = yield* service.read({ threadId, forDrawing: true });
     return (
-      !!refreshed &&
-      sameJson(next.assembly.ref, expected) &&
-      next.assembly.sources.length === sources.length &&
+      !!readyShapes &&
+      sameJson(assembly.ref, expected) &&
+      assembly.sources.length === sources.length &&
       sources.every((source, index) => {
-        if (source.versionId !== null) return sameJson(source, next.assembly.sources[index]);
+        if (source.versionId !== null) return sameJson(source, assembly.sources[index]);
         return (
           source.documentId === documentId &&
           source.configuration === "default" &&
           source.microversionId === original.source.microversionId &&
-          sameJson({ ...source, microversionId }, next.assembly.sources[index]) &&
+          sameJson({ ...source, microversionId }, assembly.sources[index]) &&
           (index === original.index ||
             (source.elementId !== target.elementId &&
-              original.shapes[index] === refreshed.shapes[index]))
+              original.shapes[index] === readyShapes[index]))
         );
       })
     );

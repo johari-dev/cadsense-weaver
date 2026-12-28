@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type CadAssembly,
+  type CadAssemblyStatus,
   type CadPartStudioRef,
   type CadLocalRebuild,
   type CadManifest,
@@ -191,7 +192,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   let base: CadPartStudioRef | undefined;
   const neighbour = OnshapeElementId.make("1".padStart(24, "0"));
   let sent: CadPartStudioRef | undefined;
-  let side = "side";
+  let side: string | null = "side";
   let original: CadAssembly | undefined;
   let pictures = 0;
   const unused = () => Effect.die("Only assembly reads and drawing are expected");
@@ -215,14 +216,32 @@ const startWorld = Effect.fn("startWorld")(function* (
           drawDraft: unused,
           readThumbnail: unused,
           readModel: unused,
-          status: () => Stream.make(null),
+          status: () =>
+            Stream.succeed<CadAssemblyStatus | null>(
+              original
+                ? {
+                    url: "",
+                    name: original.name,
+                    ref: original.ref,
+                    revision: sent ? 2 : 1,
+                    syncedAt: "",
+                    isLoading: referencePending && side !== null,
+                    shapes: [referencePending ? "waiting" : "ready", side ? "ready" : "waiting"],
+                    robot: null,
+                    isDrawingBroken: false,
+                    stoppedBy: null,
+                  }
+                : null,
+            ).pipe(Stream.concat(Stream.never)),
           read: () =>
             Effect.sync(() => {
               if (!original) throw new Error("Missing assembly");
+              const own = referencePending ? null : saved.get(other)!.modelId;
               return {
                 assembly: original,
-                revision: 1,
-                original: { robot: "original", shapes: [saved.get(other)!.modelId, side] },
+                revision: sent ? 2 : 1,
+                readyShapes: [own, side],
+                ...(own && side && { original: { robot: "original", shapes: [own, side] } }),
               };
             }),
           readFrom: () =>
@@ -407,16 +426,16 @@ const startWorld = Effect.fn("startWorld")(function* (
         },
       };
     },
-    checked: (target: CadPartStudioRef, independent: boolean) => {
+    checked: (target: CadPartStudioRef, neighbourModel: string | null, stale: boolean) => {
       sent = target;
       if (!original) throw new Error("Missing assembly");
-      side = independent ? "side" : "new side at the sent size";
+      side = neighbourModel;
       original = {
         ...original,
         ref: { ...original.ref, microversionId: target.microversionId },
-        sources: original.sources.map((source) => ({
+        sources: original.sources.map((source, index) => ({
           ...source,
-          microversionId: target.microversionId,
+          microversionId: stale && index === 1 ? source.microversionId : target.microversionId,
         })),
       };
     },
@@ -2145,7 +2164,7 @@ const readIds = (model: string | undefined) => {
 // A Send can change a second studio. Its old mesh cannot follow the next size.
 // With independent neighbours, a missing mesh still needs a verdict. Another
 // chat opening a robot or a concurrent agent check cannot erase either result.
-it.live.each(["shared", "independent", "clean"])(
+it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
   "kept drawing after Send with %s neighbour",
   (mode) =>
     run(
@@ -2178,7 +2197,11 @@ it.live.each(["shared", "independent", "clean"])(
         world.onshapeHasNone();
         world.waitForReference(true);
         yield* world.syncTables(mine, thicker, first.revision);
-        world.checked((yield* draft).manifest!.source, mode === "independent");
+        world.checked(
+          (yield* draft).manifest!.source,
+          mode === "unconfirmed" ? null : mode === "shared" ? "new side at the sent size" : "side",
+          mode === "stale",
+        );
         if (mode === "clean") {
           // Pause the agent after the verdict and before publication. The
           // debounced panel must join it instead of clearing its state.
@@ -2225,7 +2248,7 @@ it.live.each(["shared", "independent", "clean"])(
           Effect.map(Option.getOrThrow),
           Effect.timeout("12 seconds"),
         );
-        if (mode === "shared") {
+        if (mode !== "independent") {
           assert.strictEqual(world.pictures(), 0);
           assert.isUndefined(observed.picture);
           return;
@@ -2243,6 +2266,8 @@ it.live.each(["shared", "independent", "clean"])(
         assert.strictEqual(settled.picture?.modelId, "picture 1");
         assert.isTrue(settled.result?.referencePending);
         assert.strictEqual((yield* Fiber.join(agent!)).draftRevision, revision);
+        // The edited studio arrives after the picture. It must not replace it or publish twice.
+        yield* world.onshapeHas(other);
         world.waitForReference(false);
         assert.strictEqual((yield* world.rebuild()).draftRevision, revision);
         assert.strictEqual((yield* current).picture?.modelId, "picture 1");
