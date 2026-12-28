@@ -34,6 +34,7 @@ import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type:
 import { importParts } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
+import { mateChoices } from "../mates/previewMate.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import recordedEdges from "../models/fixtures/repeated-part-edges.json" with { type: "json" };
 import * as CadModels from "../models/CadModels.ts";
@@ -374,12 +375,23 @@ const makeWorld = Effect.gen(function* () {
       }),
       Effect.provide(services),
     ),
-    /** Onshape's shape of the part at the last sync: one body, with all of its faces made by this feature. */
-    saveSynced: Effect.fn("saveSynced")(function* (madeBy: OnshapeFeatureId, partId = "OLD") {
+    /** A model with all faces made by this feature, optionally with another solid. */
+    saveSynced: Effect.fn("saveSynced")(function* (
+      madeBy: OnshapeFeatureId,
+      partId = "OLD",
+      added = false,
+    ) {
       const { source } = (yield* mirror.readDraft({ threadId })).manifest!;
-      const { faces, edges } = syntheticTessellation([
-        { id: partId, size: [0.1, 0.1, 0.1], holes: 0, segments: 8, position: [0, 0, 0] },
-      ]);
+      const ids = added ? [partId, "NEW"] : [partId];
+      const { faces, edges } = syntheticTessellation(
+        ids.map((id, x) => ({
+          id,
+          size: [0.1, 0.1, 0.1],
+          holes: 0,
+          segments: 8,
+          position: [x, 0, 0],
+        })),
+      );
       const ofOld = faces.bodies.flatMap((body) => body.faces.map((face) => face.id));
       const models = Context.get(services, CadModels.CadModels);
       yield* models.save({
@@ -519,9 +531,48 @@ live("a local edit moves a wheel only with both matching connector picks", (worl
     expect(drawn?.moved?.map(({ id, place }) => [id, place[14]])).toEqual([["Wheel", 0.05]]);
     const header = yield* world.headerOf(drawn!.modelId);
     expect(header.parts.find((part) => part.partId === "Wheel")?.transform[14]).toBeCloseTo(0.05);
+    const wheel = yield* drawing.mateTargets({ threadId, id: "Wheel", forPicture: "fixed" });
+    const { assembly } = yield* world.assemblies.read({ threadId });
+    expect(wheel?.place[14]).toBeCloseTo(0.05);
+    expect(
+      mateChoices(assembly, "Wheel", wheel!).some(({ seat }) => seat.kind === "connector"),
+    ).toBe(false);
+    expect(wheel?.draft?.replaced).toBe(true);
     expect((yield* withoutLevel()).at(-1)?.preview?._tag).toBe("building");
     expect((yield* world.robotWhen(() => true)).modelId).toBe(robot.modelId);
     expect(world.onshape.calls).toBe(calls);
+  }),
+);
+
+live("a new solid outside the robot does not block a fixed feature edit", (world) =>
+  Effect.gen(function* () {
+    world.onshape.wheel = true;
+    yield* world.assemblies.sync({ threadId });
+    yield* world.robotWhen(() => true);
+    const drawing = yield* world.inRobot;
+    yield* world.drawAsUser(threadId, bracket);
+    const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
+    const modelId = yield* world.saveSynced(BASE, "OLD", true);
+    world.gate.rebuilt = Effect.succeed({
+      draftRevision,
+      modelId: null,
+      features: [],
+      leftOut: [],
+      stop: { featureId: null, reason: "not-supported", message: "Custom" },
+      partly: {
+        modelId,
+        doubtful: [],
+        features: [],
+        leftOut: [],
+        made: [
+          { name: "Plate", partId: "OLD", syncedPartId: "PART" },
+          { name: "Extra", partId: "NEW" },
+        ],
+      },
+    });
+    const drawn = yield* drawing.latestDraft({ threadId });
+    expect(drawn?.replacements).toEqual([{ id: "Own", partId: "OLD" }]);
+    expect(drawn?.moved).toBeUndefined();
   }),
 );
 
@@ -599,6 +650,18 @@ live("a stopped size edit needs a level even for a fixed part with no warnings",
     expect(yield* drawing.latestDraft({ threadId })).toBeNull();
     expect(yield* drawing.mateTargets({ threadId, id: "Own", forPicture: "fixed" })).toBeNull();
     expect(world.onshape.calls).toBe(calls);
+    // The robot has moved on to another version. It no longer needs that draft.
+    world.onshape.now = id("2");
+    yield* world.assemblies.sync({ threadId });
+    yield* world.robotWhen(() => true);
+    let requests = 0;
+    yield* drawing
+      .withDraft({ threadId }, Stream.make({ rebuilding: null, result }), () => {
+        requests++;
+        return Stream.make(null);
+      })
+      .pipe(Stream.take(2), Stream.runDrain, Effect.timeoutOption("100 millis"));
+    expect(requests).toBe(0);
   }),
 );
 

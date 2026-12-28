@@ -119,6 +119,7 @@ export interface MateGeometry {
   readonly name: string;
   readonly modelId: string;
   readonly draft?: Pick<CadDraftDrawing, "baseModelId" | "draftRevision" | "exact"> & {
+    /** The draft replaced the body or its pose, so synced connector frames no longer apply. */
     readonly replaced: boolean;
   };
   readonly placingRevision: number;
@@ -452,7 +453,7 @@ const make = Effect.gen(function* () {
           baseModelId: drawing.baseModelId,
           draftRevision: drawing.draftRevision,
           exact: drawing.exact,
-          replaced,
+          replaced: replaced || !!drawing.moved?.some((one) => one.id === id),
         },
       }),
       placingRevision: drawn.placingRevision,
@@ -539,18 +540,6 @@ const make = Effect.gen(function* () {
           (partly.doubtful.length > 0 && !partly.level)
         : result?.stop;
       if (!ready && incomplete) return null;
-      // A dependent operation can fail without identifying a doubtful solid.
-      // Even a fixed part needs the worker's verdict for a shared size change.
-      if (!ready && result?.stop && !partly?.level && sizeOnly(draft)) return "unmatched" as const;
-      if (
-        current &&
-        current.partModelId === modelId &&
-        current.exact === !!ready &&
-        current.preview === ready?.microversionId
-      ) {
-        if (!ready && current.moved?.length && !partly?.level) return "unmatched" as const;
-        return yield* stillCurrent(threadId, current);
-      }
       const { assembly } = yield* assemblies.read({ threadId });
       if (
         assembly.ref.documentId !== tab.documentId ||
@@ -570,6 +559,18 @@ const make = Effect.gen(function* () {
         state === "shown" && shape?.source === index ? [shape.partId] : [],
       );
       if (!visible.length) return null;
+      // A dependent operation can fail without identifying a doubtful solid.
+      // Only request a preview for a tab actually shown on this robot.
+      if (!ready && result?.stop && !partly?.level && sizeOnly(draft)) return "unmatched" as const;
+      if (
+        current &&
+        current.partModelId === modelId &&
+        current.exact === !!ready &&
+        current.preview === ready?.microversionId
+      ) {
+        if (!ready && current.moved?.length && !partly?.level) return "unmatched" as const;
+        return yield* stillCurrent(threadId, current);
+      }
       if (!modelId) return "unmatched" as const;
       const header = (id: string) =>
         readModelHeader(cadModelPath(path, stateDir, id)).pipe(
@@ -612,6 +613,9 @@ const make = Effect.gen(function* () {
         if (made.size !== partly.made.length || present.size !== nextModel.parts.length)
           return "unmatched" as const;
         for (const { partId, syncedPartId } of partly.made) {
+          // A new feature can add a solid that has never been in this assembly.
+          // Size previews still require every mapping, including for the solver.
+          if (!syncedPartId && !partly.level && !sizeOnly(draft)) continue;
           if (
             !syncedPartId ||
             partIds.has(syncedPartId) ||
@@ -621,9 +625,8 @@ const make = Effect.gen(function* () {
             return "unmatched" as const;
           partIds.set(syncedPartId, partId);
         }
-        // A single piece has no followers. With more than one, the old positions
-        // are safe only when the mates account for the change.
-        if (assembly.pieces.length > 1) {
+        // Ordinary feature edits without placement evidence keep their fixed drawing.
+        if (assembly.pieces.length > 1 && (partly.level || partly.centers?.length)) {
           const solved = solvePositions(
             assembly,
             index,
@@ -633,8 +636,9 @@ const make = Effect.gen(function* () {
           );
           // An empty doubtful list still permits the old fixed drawing. Moving
           // other parts also requires the worker to have checked skipped cuts.
-          if (!solved || (solved.length && !partly.level)) return "unmatched" as const;
-          moved = solved;
+          if (partly.level && !solved) return "unmatched" as const;
+          if (solved?.length && !partly.level) return "unmatched" as const;
+          moved = solved ?? [];
         }
       } else {
         if (!sameOutlines(draft.baseFeatures, draft.workingFeatures)) return "unmatched" as const;
