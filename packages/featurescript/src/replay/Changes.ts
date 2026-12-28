@@ -73,9 +73,9 @@ const rounded = (values: readonly number[]) =>
   values.map((value) => (Math.round(value * 1e9) / 1e9 || 0).toString()).join(",");
 const lines = (texts: Iterable<string>) => [...texts].toSorted().join("\n");
 
-// Warm rebuilds keep unchanged entities by identity. A new entity can
-// reuse an ID, so only the immutable object can carry its measurements.
-const measured = new WeakMap<Entity, string>();
+// Warm cuts can keep oriented shapes while assigning new IDs and metadata.
+// A body's mate frame belongs to the entity, not its shape.
+const measured = new WeakMap<Shape | Entity, string>();
 
 /** Tells entities by where they are and which way they go. Two alike are the same, wherever they came from. */
 const makePrints = (oc: Oc): Print => {
@@ -126,11 +126,10 @@ const makePrints = (oc: Oc): Print => {
     }
   };
   return (entity) => {
-    const known = measured.get(entity);
-    if (known !== undefined) return known;
-    const print = `${entity.construction ? "construction " : ""}${entity.type} ${printed(entity)}`;
-    measured.set(entity, print);
-    return print;
+    const key = entity.type === "BODY" ? entity : entity.shape;
+    const geometry = measured.get(key) ?? printed(entity);
+    measured.set(key, geometry);
+    return `${entity.construction ? "construction " : ""}${entity.type} ${geometry}`;
   };
 };
 

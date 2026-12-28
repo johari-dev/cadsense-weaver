@@ -10,10 +10,12 @@ interface Result {
 
 // Only the kernel result is independent. Entity IDs and where a tool's faces
 // end up depend on all the targets, so build that history together every time.
-export type SavedCuts = ReadonlyMap<
-  Shape,
-  { readonly by: readonly Shape[]; readonly result: Result }
->;
+interface SavedCut {
+  readonly by: readonly Shape[];
+  readonly result: Result;
+  readonly solids: readonly Shape[];
+}
+export type SavedCuts = ReadonlyMap<Shape, SavedCut>;
 
 /** A box around a shape, a little larger than it. */
 function boxOf(oc: Oc, shape: Shape) {
@@ -83,7 +85,7 @@ export function cutEach(
   finish: (algorithm: Cut, inputs: readonly Shape[]) => Result | null,
   previous?: SavedCuts,
 ): CutParts | null {
-  const saved = new Map<Shape, { by: readonly Shape[]; result: Result }>();
+  const saved = new Map<Shape, SavedCut>();
   const boxes = targets.length > 1 ? tools.map((tool) => boxOf(oc, tool)) : null;
   const results: { shape: Shape; from: string }[] = [];
   const histories = new Map<string, History>();
@@ -103,16 +105,20 @@ export function cutEach(
     }
     const old = kind === "Cut" && boxes ? previous?.get(target) : undefined;
     let result: Result | null;
+    let pieces: readonly Shape[];
     if (old && old.by.length === by.length && by.every((tool, i) => tool === old.by[i])) {
       result = old.result;
+      pieces = old.solids;
     } else {
       const algorithm = kind === "Cut" ? new oc.BRepAlgoAPI_Cut() : new oc.BRepAlgoAPI_Common();
       algorithm.SetArguments(toList(oc, [target]));
       algorithm.SetTools(toList(oc, by));
       result = finish(algorithm, [target, ...by]);
       if (!result) return null;
+      pieces = subShapes(oc, result.shape, "SOLID");
     }
-    if (kind === "Cut" && boxes) saved.set(target, { by, result });
+    // Keep the exact solid wrappers too. A later cut can then recognize its input.
+    if (kind === "Cut" && boxes) saved.set(target, { by, result, solids: pieces });
     if (kind === "Cut" && tookNothing(oc, target, result.shape, by)) {
       const { history } = result;
       const touching = new ShapeSet<Shape[]>(oc);
@@ -134,11 +140,12 @@ export function cutEach(
       continue;
     }
     // Two parts around one tool both keep the tool itself. Each is a part of its own.
-    if (subShapes(oc, result.shape, "SOLID").some((solid) => solids.has(solid))) {
+    if (pieces.some((solid) => solids.has(solid))) {
       const copy = copyOf(oc, result.shape);
       result = { shape: copy.shape, history: chainHistory(result.history, copy.history) };
+      pieces = subShapes(oc, copy.shape, "SOLID");
     }
-    for (const solid of subShapes(oc, result.shape, "SOLID")) {
+    for (const solid of pieces) {
       solids.set(solid, true);
       results.push({ shape: solid, from: id });
     }
