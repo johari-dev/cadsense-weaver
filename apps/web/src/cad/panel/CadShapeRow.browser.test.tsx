@@ -1194,11 +1194,15 @@ it("keeps the model under an open tool when an agent edits the draft", async () 
   await expect.element(now).toHaveAttribute("aria-pressed", "true");
   await expect.poll(app.model, SLOW).toBe("local");
 
-  // Forced, because a click otherwise waits until the button is no longer off.
-  await button("Add fillet").click({ force: true });
+  // The canvas can show local pixels before the viewer is ready. Fillet is
+  // aria-disabled in both states, but the reason changes once Measure is live.
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const fillet = button("Add fillet");
+  await expect.element(fillet).toHaveAttribute("aria-disabled", "true");
+  await fillet.click({ force: true });
   await expect.element(page.getByRole("alert")).toMatchTextContent(/needs a shape from Onshape/);
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-tool-refused.png" });
-  await expect.element(button("Add fillet")).toHaveAttribute("aria-pressed", "false");
+  await expect.element(fillet).toHaveAttribute("aria-pressed", "false");
   await main.click();
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(page.getByText(/needs a shape from Onshape/)).not.toBeInTheDocument();
