@@ -1713,6 +1713,7 @@ const make = Effect.gen(function* () {
         : null;
     return {
       input: { threadId, tab: source, draftRevision, localModelId },
+      isBlocked: () => !!local?.partly && rebuilds.isBlocked(local.partly),
       advanced: (current?.rebuilding ?? local?.draftRevision ?? -1) > draftRevision,
     };
   });
@@ -1731,9 +1732,9 @@ const make = Effect.gen(function* () {
       plan.otherParts?.length
     )
       return;
-    const { input } = yield* drawingAt(threadId, plan);
+    const { input, isBlocked } = yield* drawingAt(threadId, plan);
     if (isTakenBack(saved)) return;
-    const held = placedSends.holdDrawing(input);
+    const held = placedSends.holdDrawing({ ...input, isBlocked });
     if (held) heldDrawings.set(agreed.yesId, held);
   });
 

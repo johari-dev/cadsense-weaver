@@ -955,6 +955,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         rebuildMilestone: () => Effect.die("A batch needs no milestone."),
         releaseAssembly: Effect.void,
         preparePart: () => Effect.die("unused"),
+        isBlocked: (partly) => comparing.withdrawn.has(partly),
         comparePreview: () => Effect.succeed(null),
         compareSent: (input) =>
           Effect.gen(function* () {

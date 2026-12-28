@@ -96,6 +96,8 @@ export class CadLocalRebuilds extends Context.Service<
     readonly rebuildMilestone: (
       input: CadReadMilestoneInput,
     ) => Effect.Effect<CadLocalResult, CadLocalError>;
+    /** A later comparison can withdraw an earlier drawing, even after another edit. */
+    readonly isBlocked: (partly: NonNullable<CadLocalResult["partly"]>) => boolean;
     /** Check the two saved Part Studios for this preview. Assembly positions are checked separately. */
     readonly comparePreview: (input: {
       readonly threadId: ThreadId;
@@ -1264,6 +1266,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     rebuild,
     headerForSend,
     rebuildMilestone,
+    isBlocked: checks.blocked,
     comparePreview,
     compareSent,
     whyNotCompared,

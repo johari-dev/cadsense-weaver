@@ -230,7 +230,10 @@ export class CadAssemblies extends Context.Service<
     ) => Effect.Effect<void, CadLocalError>;
     /** The drawing approved at the click, before a later edit can replace its file. */
     readonly holdDrawing: (
-      input: Omit<DraftInput, "baseModelId"> & { readonly localModelId: string | null },
+      input: Omit<DraftInput, "baseModelId"> & {
+        readonly localModelId: string | null;
+        readonly isBlocked: () => boolean;
+      },
     ) => HeldDrawing | null;
     /** Keep the matching branch or local drawing for display if a verified Send outlives the app. */
     readonly keepSentDrawing: (
@@ -366,11 +369,15 @@ interface DraftInput extends CadThreadInput {
   readonly draftRevision: number;
 }
 
-type HeldDrawing = ReturnType<CadModels.CadShapes["Service"]["holdDraft"]> & {
-  readonly draft: NonNullable<Opened["draft"]>;
-};
+interface HeldDrawing {
+  draft: NonNullable<Opened["draft"]>;
+  file: ReturnType<CadModels.CadShapes["Service"]["holdDraft"]>;
+  readonly isBlocked: () => boolean;
+  readonly release: () => void;
+}
 
 interface Opened {
+  held?: HeldDrawing;
   draft?: {
     readonly assembly: CadAssembly;
     readonly tab: CadPartStudioRef;
@@ -832,6 +839,7 @@ const make = Effect.gen(function* () {
     tab,
     draftRevision,
     localModelId,
+    isBlocked,
   }) => {
     const opened = threads.get(threadId);
     const draft = opened?.draft;
@@ -850,10 +858,17 @@ const make = Effect.gen(function* () {
       (!draft.drawing.exact && draft.drawing.partModelId !== localModelId)
     )
       return null;
-    return {
+    const held: HeldDrawing = {
       draft,
-      ...models.holdDraft(threadId, draft.drawing.baseModelId, draft.drawing.modelId),
+      file: models.holdDraft(threadId, draft.drawing.baseModelId, draft.drawing.modelId),
+      isBlocked,
+      release: () => {
+        held.file.release();
+        if (opened.held === held) delete opened.held;
+      },
     };
+    opened.held = held;
+    return held;
   };
 
   const keepSentDrawing: CadAssemblies["Service"]["keepSentDrawing"] = Effect.fn(
@@ -890,7 +905,8 @@ const make = Effect.gen(function* () {
           : draft.drawing.partModelId !== localModelId && draft !== held?.draft)
       )
         return;
-      if (draft !== opened.draft && (!held || !(yield* held.restore))) return;
+      if (!draft.drawing.exact && draft === held?.draft && held.isBlocked()) return;
+      if (draft !== opened.draft && (!held || !(yield* held.file.restore))) return;
       // Only the displayed file changes. Neither the studio shapes nor the positions
       // are evidence of Main until the normal assembly read has finished.
       const robot = {
@@ -1106,6 +1122,23 @@ const make = Effect.gen(function* () {
               ...(solved?.moved.length && { moved: solved.moved }),
             },
           };
+          // Keep the exact solution in place of the click's local prediction.
+          // The receipt still checks its immutable branch and part file.
+          const held = opened.held;
+          if (
+            exact &&
+            preview &&
+            drawnParts.length &&
+            held &&
+            held.draft.robot === saved.robot &&
+            held.draft.assembly === saved.assembly &&
+            held.draft.drawing.draftRevision === draftRevision &&
+            sameJson(held.draft.tab, tab)
+          ) {
+            held.file.release();
+            held.file = models.holdDraft(threadId, baseModelId, drawn);
+            held.draft = opened.draft;
+          }
           if (exact && preview)
             yield* encodeDrawing({
               ref: saved.assembly.ref,
