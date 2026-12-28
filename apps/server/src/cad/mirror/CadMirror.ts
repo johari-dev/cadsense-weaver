@@ -209,7 +209,11 @@ export class CadMirror extends Context.Service<
     readonly learnTabVersion: (input: CadThreadInput) => Effect.Effect<void, CadError>;
     /** A verified Send can be interrupted after saving the copy but before saving its shape. */
     readonly resumeShape: (
-      input: CadThreadInput & Pick<CadManifest, "source" | "accountId">,
+      input: CadThreadInput &
+        Pick<CadManifest, "source" | "accountId"> & {
+          /** Robot Sync retries only an unfinished reference on the same copy. */
+          readonly onlyPending?: boolean;
+        },
     ) => Effect.Effect<Fiber.Fiber<void> | null, CadLocalError>;
     /** Whether the thread has a part. Waits for no edit, and opens nothing. */
     readonly hasPart: (input: CadThreadInput) => Effect.Effect<boolean>;
@@ -633,8 +637,9 @@ const make = Effect.gen(function* () {
   }, Effect.uninterruptible);
 
   const resumeShape: CadMirror["Service"]["resumeShape"] = Effect.fn("CadMirror.resumeShape")(
-    function* ({ threadId, source, accountId }) {
-      if ((yield* models.shapesOf(threadId, source)).synced === "same") return null;
+    function* ({ threadId, source, accountId, onlyPending }) {
+      const shape = yield* models.shapesOf(threadId, source);
+      if (shape.synced === "same" || (onlyPending && !shape.referencePending)) return null;
       const copy = yield* open(threadId);
       if (copy?.manifest?.accountId !== accountId || !sameJson(copy.manifest.source, source))
         return null;

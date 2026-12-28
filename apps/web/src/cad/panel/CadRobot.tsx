@@ -493,6 +493,22 @@ export function CadRobot(props: {
         : null;
   const pendingShape = (phase: CadModelPhase) => {
     if (phase !== "live" || !pending || pending.preview?._tag === "failed") return pending;
+    if (
+      carryingSize &&
+      !pending.preview &&
+      result?.referencePending &&
+      result.draftRevision === pending.revision &&
+      !props.syncing &&
+      !copy?.shapeModelId &&
+      copy?.shapeStoredAt === null
+    ) {
+      const unavailable: CadDraftPreview = {
+        _tag: "unavailable",
+        reason: "unknown",
+        draftRevision: pending.revision,
+      };
+      return { ...pending, preview: unavailable };
+    }
     const checking = pending.preview?._tag === "building" || pending.preview?._tag === "ready";
     if (carryingSize && checking) return { ...pending, note: "checking" as const };
     if (comparison?.same === false) return { ...pending, note: "corrected" as const };
