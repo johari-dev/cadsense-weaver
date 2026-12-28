@@ -377,6 +377,7 @@ const connect = Effect.fn("connect")(function* (
           }),
           Layer.succeed(CadAssemblies.CadAssemblies)({
             // R7.6
+            preload: () => Effect.die("An agent preloads nothing."),
             open: () => Effect.die("An agent opens nothing."),
             readFrom: () => Effect.die("unused"),
             learnTabVersions: () => Effect.die("unused"),

@@ -40,8 +40,10 @@ export const layer = Layer.mergeAll(
   CadLinkRpcGroup.toLayer(
     Effect.gen(function* () {
       const links = yield* CadLinks.CadLinks;
+      const assemblies = yield* CadAssemblies.CadAssemblies;
       const linkProjects = yield* CadLinkProjects.CadLinkProjects;
       return CadLinkRpcGroup.of({
+        [CAD_WS_METHODS.preloadAssembly]: assemblies.preload,
         [CAD_WS_METHODS.readLink]: (input) => links.read(input),
         [CAD_WS_METHODS.openLink]: (input) => linkProjects.open(input),
       });
@@ -168,7 +170,8 @@ export const layerServices = Layer.merge(CadBatches.layer, CadDrives.layer).pipe
   Layer.provideMerge(CadBoughtParts.layer),
   Layer.provideMerge(Layer.mergeAll(CadLinks.layer, CadLinkProjects.layer)),
   Layer.provideMerge(CadPartAndRobot.layer),
-  Layer.provideMerge(Layer.mergeAll(CadAssemblies.layer, CadLocalRebuilds.layer)),
+  Layer.provideMerge(CadLocalRebuilds.layer),
+  Layer.provideMerge(CadAssemblies.layer),
   Layer.provideMerge(CadMirror.layer.pipe(Layer.provide(CadRequests.layer))),
   Layer.provideMerge(CadModels.layer),
   Layer.provideMerge(OnshapeBridge.layer),

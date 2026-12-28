@@ -1,5 +1,6 @@
 import type {
   CadLocalFeature,
+  CadMateCenter,
   CadNamedFace,
   CadLocalStop,
   CadPartLook,
@@ -23,6 +24,7 @@ import {
   tessellate,
 } from "@t3tools/featurescript";
 
+import { resolveCenters } from "../mates/resolveCenters.ts";
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
@@ -60,12 +62,14 @@ export interface DraftToBuild {
   readonly mayFail: ReadonlyArray<OnshapeFeatureId>;
   /** Names and colors of what comes out. A part without a name is called after the feature that made it. */
   readonly looks: ReadonlyArray<CadPartLook>;
+  /** Circular edges picked by mates in the assembly of this draft. */
+  readonly mateQueries?: ReadonlyArray<string>;
 }
 
 /** The part as it was synced, for one that this computer does not rebuild as Onshape has it. */
 export interface Original extends Pick<
   DraftToBuild,
-  "features" | "variables" | "references" | "mayFail"
+  "features" | "variables" | "references" | "mayFail" | "mateQueries"
 > {
   /** Onshape's shape of it, as a model file. */
   readonly onshape: Uint8Array;
@@ -73,6 +77,8 @@ export interface Original extends Pick<
 
 /** A draft of such a part, shown part by part. See `partByPart`. */
 export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
+  readonly centers?: ReadonlyArray<CadMateCenter>;
+  readonly baseCenters?: ReadonlyArray<CadMateCenter>;
   /**
    * Every feature of the draft. `NOT_BUILT` is one that could not be built, or that made something which
    * may not be shown.
@@ -101,9 +107,13 @@ const makersOf = ({ createdBy, alsoCreatedBy = [] }: Entity) => {
 };
 
 /** The shape so far as a model file. Its face and edge ids are the engine's own. */
-const modelOf = ({ geometry, oc }: Rebuild, nameOf: (featureId: string) => string) => {
+const modelOf = (
+  { geometry, oc }: Rebuild,
+  nameOf: (featureId: string) => string,
+  bodyIds?: ReadonlySet<string>,
+) => {
   if (geometry === null || oc === null) return null;
-  const meshes = tessellate(oc, geometry);
+  const meshes = tessellate(oc, geometry, bodyIds && { bodyIds });
   if (meshes.length === 0) return null;
   // Leaving one out would pass for a part that is not there.
   if (meshes.some(({ groups }) => groups.length === 0)) return "undrawable";
@@ -294,6 +304,7 @@ export interface JudgedOriginal {
   readonly base: ReturnType<typeof originalParts>;
   readonly comparison: ReturnType<typeof prepareComparison>;
   readonly known: ReadonlyMap<string, string>;
+  readonly baseCenters: ReadonlyArray<CadMateCenter>;
 }
 
 /** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
@@ -354,19 +365,33 @@ export const makeBuilder = (
       model === null || model === "undrawable"
         ? new Map<string, string>()
         : knownParts(model, onshape);
-    return { base: originalParts(base.rebuild), comparison: prepareComparison(base), known };
+    const baseCenters = resolveCenters(base.rebuild, original.mateQueries ?? []).flatMap(
+      (center) => {
+        const partId = known.get(center.partId);
+        return partId === undefined ? [] : [{ ...center, partId }];
+      },
+    );
+    return {
+      base: originalParts(base.rebuild),
+      comparison: prepareComparison(base),
+      known,
+      baseCenters,
+    };
   };
 
   /** Null when nothing of the change can be shown for certain: then there is only the original. */
   const buildPartly = (
     input: DraftToBuild,
     original: Original,
-    { base, comparison, known } = prepare(input.draft, original),
+    { base, comparison, known, baseCenters } = prepare(input.draft, original),
   ): BuiltPartly | null => {
     if (known.size === 0) return null;
     const draft = rebuiltPast(input.draft, input);
     on.onDrawing();
-    const drawn = modelOf(draft.rebuild, nameIn(input.features));
+    const changes =
+      changesSince(comparison, draft) ?? changesBetween(rebuiltPast(input.draft, original), draft);
+    // partByPart takes every unchanged mesh straight from the synced file.
+    const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made);
     if (drawn === "undrawable") return null;
     const { withheld, ...shown } = partByPart({
       onshape: original.onshape,
@@ -376,9 +401,7 @@ export const makeBuilder = (
       drawn,
       original: original.features,
       features: input.features,
-      changes:
-        changesSince(comparison, draft) ??
-        changesBetween(rebuiltPast(input.draft, original), draft),
+      changes,
     });
     const leftOut = new Set(draft.rebuild.leftOut);
     const ran = new Map(draft.rebuild.features.map((one) => [one.featureId, one]));
@@ -387,7 +410,19 @@ export const makeBuilder = (
         return { featureId, status: "NOT_BUILT", message: null, parameterId: null };
       return stateOf(featureId, ran.get(featureId));
     });
-    return { ...shown, features: states };
+    // Resolve while the kernel still has the draft. Never place an assembly on a
+    // withheld body or on one whose original occurrence is ambiguous.
+    const mapped = new Set(
+      shown.made.filter((part) => part.syncedPartId).map((part) => part.partId),
+    );
+    const centers = resolveCenters(draft.rebuild, original.mateQueries ?? []).filter(({ partId }) =>
+      mapped.has(partId),
+    );
+    return {
+      ...shown,
+      features: states,
+      ...(centers.length > 0 && { centers, baseCenters }),
+    };
   };
 
   const build = ({

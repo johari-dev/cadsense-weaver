@@ -239,9 +239,9 @@ export class CadModels extends Context.Service<
 export class CadShapes extends Context.Service<
   CadShapes,
   {
-    /** Gives the shape's model id, null when there is nothing to draw. */
+    /** A preload has no thread to pin its file. Gives null when there is nothing to draw. */
     readonly saveShape: (
-      input: OnshapeShape & { readonly threadId: ThreadId },
+      input: OnshapeShape & { readonly threadId: ThreadId | null },
     ) => Effect.Effect<string | null, CadLocalError>;
     /** Whether a shape from before is still here. Then the thread uses it from now on. */
     readonly keepShape: (input: {
@@ -1138,10 +1138,10 @@ const make = Effect.gen(function* () {
       const { output, modelId } = built;
       if (modelId === null) return null;
       yield* Effect.gen(function* () {
-        if (assemblyOf(threadId).droppedAt > startedAt)
+        if (threadId !== null && assemblyOf(threadId).droppedAt > startedAt)
           return yield* new CadRequestError({ reason: "no-model" });
         yield* publish(output, modelPath(modelId));
-        yield* useShape(threadId, modelId);
+        if (threadId !== null) yield* useShape(threadId, modelId);
       }).pipe(Effect.uninterruptible, files.withPermit);
       yield* cleanUp;
       return modelId;

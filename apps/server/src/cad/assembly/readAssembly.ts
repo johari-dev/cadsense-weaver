@@ -426,6 +426,12 @@ const sharedSizes = Effect.fn("sharedSizes")(function* (
   return { studios: found.filter((table) => table !== null), incomplete: found.includes(null) };
 });
 
+/** Shared by early shape reads and the full load, from the same pinned list. */
+export interface AssemblyTabs {
+  readonly versions: TabVersions;
+  readonly surroundings: string | null;
+}
+
 /**
  * An assembly as it is in a workspace now, with its name, and the versions of the tabs it was read with. It is
  * at least as new as `askedAt`.
@@ -433,8 +439,8 @@ const sharedSizes = Effect.fn("sharedSizes")(function* (
 export const readAssembly = Effect.fn("readAssembly")(function* (
   input: AssemblyRead,
   startShapes?: (
-    pieces: Pick<CadAssembly, "sources" | "pieces">,
-    versions: Effect.Effect<TabVersions>,
+    pieces: Pick<CadAssembly, "sources" | "pieces" | "ref">,
+    tabs: Effect.Effect<AssemblyTabs>,
   ) => Effect.Effect<void>,
 ): Effect.fn.Return<
   {
@@ -456,6 +462,7 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
     // Such as too large an answer. The robot is worth more than what holds it.
     Effect.catchTags({ OnshapeTooLargeError: () => readPieces(input) }),
   );
+  const ref = { ...tab, microversionId };
   const list = yield* Effect.cached(
     readTabs(input, microversionId).pipe(
       // Only for its name and to read less, which is not worth losing the robot for.
@@ -464,18 +471,17 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
           Effect.as({ tabs: [], versions: new Map() }),
         ),
       ),
+      Effect.map((list) => ({
+        ...list,
+        surroundings: surroundingsOf(list, tab.documentId, found.sources),
+      })),
     ),
   );
-  const [{ tabs, versions }, known] = yield* Effect.all(
+  const [{ tabs, versions, surroundings }, known] = yield* Effect.all(
     [
       list,
       readStates(input, microversionId, mates),
-      startShapes
-        ? startShapes(
-            found,
-            Effect.map(list, ({ versions }) => versions),
-          )
-        : Effect.void,
+      startShapes ? startShapes({ ...found, ref }, list) : Effect.void,
     ],
     { concurrency: 3 },
   );
@@ -483,7 +489,7 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
     assembly: {
       formatVersion: 1,
       name: tabs.find(({ id }) => id === tab.elementId)?.name ?? "Assembly",
-      ref: { ...tab, microversionId },
+      ref,
       ...found,
       ...(known && { mates: known }),
     },
@@ -492,7 +498,7 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
       Effect.orElseSucceed(() => ({ studios: [], incomplete: true })),
     ),
     tabVersions: versions,
-    surroundings: surroundingsOf({ tabs, versions }, tab.documentId, found.sources),
+    surroundings,
     askedAt,
   };
 });

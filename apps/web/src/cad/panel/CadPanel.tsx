@@ -71,6 +71,7 @@ import {
   type CadShape,
 } from "./cadStage";
 import { CadFirstSend } from "./CadFirstSend";
+import { asOnshapeLink } from "../start/startLink";
 import { CadLinkField } from "./CadLinkField";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { CadRobot } from "./CadRobot";
@@ -922,6 +923,7 @@ function ImportForm(props: {
   readonly children: ReactNode;
 }) {
   const { actions, url } = props;
+  const preload = useAtomCommand(cadEnvironment.preloadAssembly, { reportFailure: false });
   const gt = useGT();
   const errorId = useId();
   const busy = props.syncing || actions.pending !== null;
@@ -947,6 +949,10 @@ function ImportForm(props: {
         <CadLinkField
           url={url}
           onChange={props.onChange}
+          onPaste={(text) => {
+            const url = asOnshapeLink(text);
+            if (url) void preload({ environmentId: props.threadRef.environmentId, input: { url } });
+          }}
           readOnly={busy}
           errorId={actions.failed === null ? null : errorId}
           label={gt`Onshape link`}

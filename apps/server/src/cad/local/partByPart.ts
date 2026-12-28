@@ -57,7 +57,7 @@ const isShaping = ({ featureType, namespace, parameters }: OnshapeFeature) =>
       one.value === "NEW",
   );
 
-type Part = Pick<Entity, "id" | "createdBy" | "alsoCreatedBy">;
+type Part = Pick<Entity, "id" | "createdBy" | "alsoCreatedBy"> & { readonly profile?: string };
 const makersOf = ({ createdBy, alsoCreatedBy = [] }: Part) =>
   [createdBy, ...alsoCreatedBy].flatMap(([feature]) => feature ?? []);
 const meet = (one: Iterable<string>, others: ReadonlySet<string>) =>
@@ -80,15 +80,59 @@ const workIn = (rebuild: Rebuild, featureId: string) => {
   return makers;
 };
 
-const bodiesOf = ({ geometry }: Rebuild) => [...(geometry?.entities.values() ?? [])].filter(isPart);
+/** Follow a swept body's boundary through the sketch region to the original drawn curves.
+ * Split or overlapping curves do not identify a region uniquely. Never compare transient ids
+ * across rebuilds. */
+const bodiesOf = ({ geometry }: Rebuild): Part[] => {
+  if (!geometry) return [];
+  const { entities, origins } = geometry;
+  const pieces = new Map<string, number>();
+  for (const [id, history] of origins) {
+    if (entities.get(id)?.type !== "EDGE") continue;
+    for (const origin of history)
+      if (origin.kind === "IMPRINT")
+        for (const source of origin.from) pieces.set(source, (pieces.get(source) ?? 0) + 1);
+  }
+  const profileOf = (body: Entity) => {
+    const [sweep, other] = origins.get(body.id) ?? [];
+    if (
+      other ||
+      !sweep ||
+      sweep.kind !== "SWEPT" ||
+      !sweep.from.length ||
+      body.bodyType !== "SOLID" ||
+      body.alsoCreatedBy?.length
+    )
+      return;
+    const curves = new Set<string>();
+    for (const edge of sweep.from) {
+      const [imprint, more] = origins.get(edge) ?? [];
+      if (
+        more ||
+        !imprint ||
+        imprint.kind !== "IMPRINT" ||
+        imprint.unsure ||
+        imprint.from.length !== 1
+      )
+        return;
+      const source = imprint.from[0]!;
+      if (pieces.get(source) !== 1) return;
+      const curve = entities.get(source)?.sketch;
+      if (!curve?.entityId) return;
+      curves.add(JSON.stringify([curve.sketchId, curve.entityId]));
+    }
+    if (curves.size === sweep.from.length) return JSON.stringify([...curves].sort());
+  };
+  return [...entities.values()].filter(isPart).map((body) => {
+    const { id, createdBy, alsoCreatedBy } = body;
+    const profile = profileOf(body);
+    return { id, createdBy, ...(alsoCreatedBy && { alsoCreatedBy }), ...(profile && { profile }) };
+  });
+};
 
 /** Only the identities and makers of the original bodies are needed after the comparison. */
 export const originalParts = (base: Rebuild) => ({
-  bodies: bodiesOf(base).map(({ id, createdBy, alsoCreatedBy }): Part => ({
-    id,
-    createdBy,
-    ...(alsoCreatedBy && { alsoCreatedBy }),
-  })),
+  bodies: bodiesOf(base),
   leftOut: base.leftOut,
   work: new Map(base.features.map(({ featureId }) => [featureId, workIn(base, featureId)])),
 });
@@ -369,19 +413,28 @@ export const partByPart = ({
       if (!ours || !part) continue;
       const alike = (all: ReadonlyArray<Part>) => all.filter((one) => wayOf(one) === wayOf(body));
       const [before, after] = [alike(old), alike(current)];
-      const twin = before.length === after.length ? before[after.indexOf(body)] : undefined;
-      const look = theirs.header.parts.find(({ partId }) => partId === known.get(twin?.id ?? ""));
-      // The order can change between rebuilds. Only one replaced solid of this operation
-      // can inherit its occurrence in the assembly.
-      const removed = alike(gone);
-      const syncedPartId =
-        keepsOutlines &&
-        before.length === 1 &&
-        after.length === 1 &&
-        removed.length === 1 &&
-        alike(made).length === 1
-          ? known.get(removed[0]!.id)
+      // Multiple bodies from one operation can exchange places. Require a unique matching
+      // profile in both complete sets, and only transfer an occurrence that is going away.
+      const matching = (siblings: ReadonlyArray<Part>) =>
+        siblings.filter((one) =>
+          siblings.length === 1 && (!body.profile || !one.profile)
+            ? true
+            : body.profile !== undefined && one.profile === body.profile,
+        );
+      const candidates = matching(before);
+      const candidate =
+        candidates.length === 1 && matching(after).length === 1 ? candidates[0] : undefined;
+      const prior =
+        keepsOutlines && before.length === after.length && candidate && gone.includes(candidate)
+          ? known.get(candidate.id)
           : undefined;
+      const syncedPartId =
+        prior && theirs.header.parts.filter((one) => one.partId === prior).length === 1
+          ? prior
+          : undefined;
+      const twin = before.length === after.length ? before[after.indexOf(body)] : undefined;
+      const lookId = syncedPartId ?? known.get(twin?.id ?? "");
+      const look = theirs.header.parts.find(({ partId }) => partId === lookId);
       shown.push({
         from: ours,
         ...(syncedPartId !== undefined && { syncedPartId }),

@@ -55,6 +55,7 @@ export const keepOriginal = (
           variables,
           mayFail,
           references,
+          original.mateQueries,
           { ...header, parts },
         ]),
       )

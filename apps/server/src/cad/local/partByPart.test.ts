@@ -1,7 +1,8 @@
 import { type CadModelHeader, OnshapeFeature } from "@t3tools/contracts";
+import * as engine from "@t3tools/featurescript";
 import { FeatureScriptRuntime } from "@t3tools/featurescript";
 import * as Schema from "effect/Schema";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { makeBuilder } from "./buildDraft.ts";
@@ -125,6 +126,24 @@ const changed = (id: string, depth: string, features: ReadonlyArray<object> = he
   const next = disc(id, { A: 0, B: 30, C: 60 }[id] ?? 0, depth)[1]!;
   return features.map((one) => ("featureId" in one && one.featureId === id ? next : one));
 };
+
+// Resolve the circle on the edited solid, never the prepared base or a prior request.
+// An edge on a body withheld from the drawing must not supply a connector.
+it("only supplies requested centers on the bodies drawn from this edit", () => {
+  const worker = builder();
+  const end = (id: string) => `qCapEntity(makeId("${id}"), CapType.END, EntityType.EDGE)`;
+  const base = { ...given(here), onshape, mateQueries: [end("A"), end("C")] };
+  const prepared = worker.prepare("test", base);
+  const edit = given(changed("A", "12 mm", changed("C", "35 mm")));
+  const first = worker.buildPartly(edit, base, prepared);
+  expect(first?.baseCenters).toMatchObject([{ query: end("A"), partId: "JA", at: [0, 0, 0.01] }]);
+  expect(first?.centers).toMatchObject([
+    { query: end("A"), partId: first?.made[0]?.partId, at: [0, 0, 0.012] },
+  ]);
+  const without = worker.buildPartly(edit, { ...given(here), onshape });
+  expect(without?.centers).toBeUndefined();
+  expect(without?.baseCenters).toBeUndefined();
+});
 
 // Preparing a different tab in the same thread must not evict the edited studio.
 it("keeps the open part's incremental state while preparing another assembly tab", () => {
@@ -759,6 +778,84 @@ it("does not pair two solids from one extrude by their order", () => {
   }
 });
 
+// A solid can move past its sibling. Its original occurrence and appearance must follow
+// the sketch curves, never file order or location. A new outline has no such evidence.
+it("pairs siblings by their original sketch profiles when the discs trade places", () => {
+  const pair = (swap: boolean, other = "other") => {
+    const [sketch, extrude] = disc("Pair", 0, swap ? "15 mm" : "10 mm");
+    const round = sketch!.entities![0]!;
+    const circle = (entityId: string, xCenter: number) => ({
+      ...round,
+      entityId,
+      geometry: { ...round.geometry, xCenter },
+    });
+    return [
+      { ...sketch, entities: [circle("round", swap ? 0.03 : 0), circle(other, swap ? 0 : 0.03)] },
+      extrude!,
+    ];
+  };
+  const before = pair(false);
+  const from = readShapeFile(asOnshape(before));
+  const side = (part: CadModelHeader["parts"][number]) =>
+    part.transform[12]! < 0.015 ? "left" : "right";
+  const synced = joinParts(
+    from.header.parts.toReversed().map((part) => {
+      const name = side(part);
+      return { from, part: { ...part, name, partId: "J" + name } };
+    }),
+  )!;
+  expect(
+    readShapeFile(synced)
+      .header.parts.map(({ partId }) => partId)
+      .sort(),
+  ).toEqual(["Jleft", "Jright"]);
+  const base = { ...given(before), onshape: synced };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const edit = worker.buildPartly(given(pair(true)), base, prepared)!;
+  const { header } = readShapeFile(edit.file!);
+  expect(edit.made).toHaveLength(2);
+  for (const part of header.parts) {
+    const was = side(part) === "left" ? "right" : "left";
+    expect(part.name).toBe(was);
+    expect(edit.made.find((one) => one.partId === part.partId)?.syncedPartId).toBe("J" + was);
+  }
+  const redrawn = worker.buildPartly(given(pair(true, "new")), base, prepared)!;
+  expect(redrawn.made).toHaveLength(2);
+  for (const part of redrawn.made) expect(part).not.toHaveProperty("syncedPartId");
+});
+
+// Switching an extrude to a different region keeps both the sketch ids and the body count.
+// A different source curve contradicts the apparent one-to-one match.
+it("does not transfer a single occurrence when the selected sketch region changes", () => {
+  const from = (index: number) => {
+    const [sketch, extrude] = disc("One", 0, "10 mm");
+    const circle = sketch!.entities![0]!;
+    const other = { ...circle, entityId: "other", geometry: { ...circle.geometry, xCenter: 0.03 } };
+    return [
+      { ...sketch, entities: [circle, other] },
+      {
+        ...extrude,
+        parameters: extrude!.parameters.map((parameter) =>
+          parameter.parameterId === "entities"
+            ? query(
+                "entities",
+                `qContainsPoint(qSketchRegion(makeId("OneSketch"), false), vector(${index * 30}, 0, 0) * millimeter)`,
+              )
+            : parameter,
+        ),
+      },
+    ];
+  };
+  const before = from(0);
+  const partly = builder().buildPartly(given(from(1)), {
+    ...given(before),
+    onshape: asOnshape(before),
+  });
+  expect(partly?.made).toHaveLength(1);
+  expect(partly!.made[0]).not.toHaveProperty("syncedPartId");
+});
+
 it("does not place a new sketch outline in the old solid's occurrence", () => {
   const single = disc("Solo", 0, "10 mm");
   const [sketch, extrude] = disc("Solo", 30, "12 mm");
@@ -772,4 +869,26 @@ it("does not place a new sketch outline in the old solid's occurrence", () => {
   });
   expect(partly?.made).toHaveLength(1);
   expect(partly!.made[0]).not.toHaveProperty("syncedPartId");
+});
+// A partial drawing must not mesh untouched solids again. A later edit is compared with the
+// original, even if it changes a different solid or restores the entire original.
+it("meshes only replacements and keeps the other synced parts", () => {
+  const worker = builder();
+  const base = { ...given(here), onshape };
+  const prepared = worker.prepare("test", base);
+  const mesh = vi.spyOn(engine, "tessellate");
+  try {
+    for (const id of ["A", "B", null]) {
+      const result = worker.buildPartly(given(id ? changed(id, "14 mm") : here), base, prepared);
+      expect(result?.made.map((part) => part.syncedPartId)).toEqual(id ? [`J${id}`] : []);
+      expect(readShapeFile(result!.file!).header.parts).toHaveLength(3);
+      const drawn = mesh.mock.results.flatMap((entry) =>
+        entry.type === "return" ? entry.value.map((body) => body.bodyId) : [],
+      );
+      expect(drawn).toEqual(result!.made.map((part) => part.partId));
+      mesh.mockClear();
+    }
+  } finally {
+    mesh.mockRestore();
+  }
 });

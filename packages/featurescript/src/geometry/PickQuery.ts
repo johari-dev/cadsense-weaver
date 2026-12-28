@@ -98,10 +98,13 @@ function resolvePick(env: QueryEnv, query: FsMap): Entity[] {
     (id) => !made.some((other) => other !== id && descends(env.state, id, other, since)),
   );
   const now = new Map<string, Entity>();
-  for (const id of separate)
-    for (const entity of becameOf(env.state, id, since)) now.set(entity.id, entity);
+  let allThere = true;
+  for (const id of separate) {
+    const pieces = becameOf(env.state, id, since);
+    if (!pieces.length) allThere = false;
+    for (const entity of pieces) now.set(entity.id, entity);
+  }
   const count = Math.max(now.size, separate.length > 1 ? separate.length : 0);
-  const allThere = separate.every((id) => becameOf(env.state, id, since).length > 0);
   return count === 1 || (allThere && isOneEdge(env, [...now.values()]))
     ? [...now.values()]
     : uncertain(env, query, count);
@@ -465,15 +468,20 @@ function findAnother(
 }
 
 /** Ids of every entity of `type` that `operation` made as `kind`, gone or not. */
-const madeBy = (state: GeometryState, operation: string, kind: Origin["kind"], type: EntityType) =>
-  [...state.origins].flatMap(([id, origins]) =>
-    origins.some(
-      (origin) =>
-        origin.kind === kind && origin.type === type && origin.operation.join(".") === operation,
-    )
-      ? [id]
-      : [],
-  );
+function madeBy(state: GeometryState, operation: string, kind: Origin["kind"], type: EntityType) {
+  const found: string[] = [];
+  for (const [id, origins] of state.origins)
+    for (const origin of origins)
+      if (
+        origin.kind === kind &&
+        origin.type === type &&
+        origin.operation.join(".") === operation
+      ) {
+        found.push(id);
+        break;
+      }
+  return found;
+}
 
 /** The ids of the entities a saved pick names, as its operation made them. */
 function madeAs(env: QueryEnv, query: FsMap): string[] {
@@ -572,12 +580,29 @@ function descends(
   return false;
 }
 
-/**
- * What entity `id` of `since` is now: itself while it lasts, and any other pieces it was cut into; or
- * what it merged into.
- */
-const becameOf = (state: GeometryState, id: string, since?: GeometryState): Entity[] =>
-  ordered(state, (entity) => entity.id === id || descends(state, entity.id, id, since));
+// Most picks stay one entity. Index the immutable history once so they need no scan of
+// the studio. Walk through removed pieces too, but only along links added after the pick.
+const children = new WeakMap<GeometryState["continued"], Map<string, string[]>>();
+function becameOf(state: GeometryState, id: string, since?: GeometryState): Entity[] {
+  let byParent = children.get(state.continued);
+  if (!byParent) {
+    byParent = new Map();
+    for (const [child, parents] of state.continued)
+      for (const parent of parents) {
+        const list = byParent.get(parent);
+        if (list) list.push(child);
+        else byParent.set(parent, [child]);
+      }
+    children.set(state.continued, byParent);
+  }
+  const found = new Set([id]);
+  for (const parent of found)
+    for (const child of byParent.get(parent) ?? [])
+      if (!since?.continued.get(child)?.includes(parent)) found.add(child);
+  if (found.size > 1) return ordered(state, (entity) => found.has(entity.id));
+  const current = state.entities.get(id);
+  return current ? [current] : [];
+}
 
 /** The model just before and just after a pick's operation ran. */
 function around(env: QueryEnv, query: FsMap): { before: QueryEnv; after: QueryEnv } {

@@ -56,6 +56,84 @@ function run(ids: readonly string[], ...body: string[]) {
 const PIN = Math.PI * 9;
 const withPin = [block("block", [0, 0, 0], [30, 20, 10]), pin("pin", [15, 10], 3, [2, 16])];
 
+// Merging spline edges from a radial cut can invalidate a cylinder that already has
+// cross holes. The result must retain both holes, and the last drill must still own its face.
+it("keeps a valid cut through a curved channel when joining the rim edges would break it", () => {
+  const outer = Math.sqrt(60 ** 2 - 20 ** 2);
+  const inner = Math.sqrt(58 ** 2 - 20 ** 2);
+  const drill = (name: string, from: number[], to: number[], radius: number) => `
+    fCylinder(context, id + "${name}", { "bottomCenter" : vector(${from}) * millimeter,
+      "topCenter" : vector(${to}) * millimeter, "radius" : ${radius} * millimeter });
+    opBoolean(context, id + "cut${name}", { "tools" : qCreatedBy(id + "${name}", EntityType.BODY),
+      "targets" : qCreatedBy(id + "channel", EntityType.BODY),
+      "operationType" : BooleanOperationType.SUBTRACTION });`;
+  const channel = [
+    {
+      body: `
+    const c = newSketchOnPlane(context, id + "profile", { "sketchPlane" :
+      plane(vector(0, 0, 0) * meter, vector(0,0,-1), vector(1,0,0)) });
+    skArc(c, "outer", { "start" : vector(${outer},-20) * millimeter,
+      "mid" : vector(0,60) * millimeter, "end" : vector(${-outer},-20) * millimeter });
+    skArc(c, "inner", { "start" : vector(${inner},-20) * millimeter,
+      "mid" : vector(0,58) * millimeter, "end" : vector(${-inner},-20) * millimeter });
+    skLineSegment(c, "a", { "start" : vector(${outer},-20) * millimeter, "end" : vector(${inner},-20) * millimeter });
+    skLineSegment(c, "b", { "start" : vector(${-outer},-20) * millimeter, "end" : vector(${-inner},-20) * millimeter });
+    skSolve(c);
+    opExtrude(context, id + "channel", { "entities" : qSketchRegion(id + "profile"),
+      "direction" : vector(0,0,1), "endBound" : BoundingType.BLIND, "endDepth" : 200 * millimeter });
+    ${drill("left", [62, -10, 185], [-62, -10, 185], 3)}
+    ${drill("right", [62, 10, 185], [-62, 10, 185], 3)}
+    ${drill("bottom", [0, -60, 15], [0, -57, 15], 1.5)}
+    const wall = qCreatedBy(id + "bottom", EntityType.FACE);
+    println(size(evaluateQuery(context, wall)));
+    println(size(evaluateQuery(context, qLoopEdges(wall))));
+    println(size(evaluateQuery(context, qAdjacent(wall, AdjacencyType.VERTEX, EntityType.VERTEX))));
+    println(size(evaluateQuery(context, qOwnedByBody(qCreatedBy(id + "channel", EntityType.BODY), EntityType.FACE))));
+  `,
+    },
+  ];
+  const result = studio.run(channel);
+  const last = result.features.at(-1)!;
+  expect(last.status, last.fault?.message).toBe("OK");
+  // The raw rims retain their seven spline segments and the vertices between them.
+  expect(last.console.map((text) => text.trim())).toEqual(["1", "7", "7", "11"]);
+  expect(solidVolumes(result)).toHaveLength(1);
+  // A recorded pick cannot assume these extra segments or their vertices exist in Onshape.
+  const pick = (query: string, use = "selected") =>
+    studio
+      .run([
+        ...channel,
+        {
+          body: `
+    const wall = evaluateQuery(context, qCreatedBy(makeId("Feature1") + "bottom", EntityType.FACE))[0];
+    const selected = mergeMaps(${query}, { "replayedPick" : "test/input 1" }) as Query;
+    println(size(evaluateQuery(context, ${use})));
+  `,
+        },
+      ])
+      .features.at(-1)!;
+  const rim = "qAdjacent(wall, AdjacencyType.EDGE, EntityType.EDGE)";
+  const near = (edges: string) => `qClosestTo(${edges}, vector(0,-60,15) * millimeter)`;
+  expect(pick(near(rim)).fault?.message).toMatch(/curved rim/i);
+  expect(pick(rim, near("selected")).fault?.message).toMatch(/curved rim/i);
+  const straight = pick(
+    "qParallelEdges(qOwnedByBody(qOwnerBody(wall), EntityType.EDGE), vector(0,0,1))",
+  );
+  expect(
+    straight.console.map((s) => s.trim()),
+    straight.fault?.message,
+  ).toEqual(["4"]);
+  const wallPick = pick("wall");
+  expect(
+    wallPick.console.map((s) => s.trim()),
+    wallPick.fault?.message ?? wallPick.statusEnum ?? "",
+  ).toEqual(["1"]);
+  expect(pick(rim).fault?.message).toMatch(/curved rim/i);
+  expect(pick("qAdjacent(wall, AdjacencyType.VERTEX, EntityType.VERTEX)").fault?.message).toMatch(
+    /curved rim/i,
+  );
+});
+
 describe("cutting several parts at once", () => {
   it("cuts overlapping parts as if each were alone", () => {
     for (const order of [

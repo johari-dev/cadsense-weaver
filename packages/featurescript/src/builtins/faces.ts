@@ -1,3 +1,4 @@
+import { matrixOf } from "../geometry/Reuse.ts";
 import { distance } from "../geometry/Query.ts";
 import { EdgeWalk, isReversed } from "./edges.ts";
 import {
@@ -1551,6 +1552,27 @@ export function patternFaces(
   for (const [seedBody, seeds] of byBody(model, faces)) {
     if (seedBody.bodyType !== "SOLID")
       return call.unsupported("Patterning faces of a surface is not supported locally yet.");
+    // seedEdgeOf searches across the studio. A touching body can own the
+    // very same edge, so keep the pattern only if those edges are local.
+    const reusable = () => {
+      if (!model.rebuilding) return;
+      const edges = new ShapeSet<true>(oc);
+      for (const seed of seeds)
+        for (const edge of subShapes(oc, seed.shape, "EDGE")) edges.set(edge, true);
+      for (const entity of model.geometry.entities.values())
+        if (entity.type === "EDGE" && entity.body !== seedBody.id && edges.has(entity.shape))
+          return;
+      return model.rebuilding.start(model.geometry, idOf(id), seeds, {
+        faces: instances.map(({ name }) => name),
+        transforms: instances.map(({ trsf }) => matrixOf(trsf)),
+        copy: copyAttributes,
+      });
+    };
+    const step = reusable();
+    if (step?.kept) {
+      model.geometry = step.kept;
+      continue;
+    }
     const swept = sweptRegions(
       oc,
       seedBody.shape,
@@ -1663,5 +1685,6 @@ export function patternFaces(
         },
       }).state;
     }
+    step?.save(model.geometry);
   }
 }

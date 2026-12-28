@@ -61,6 +61,8 @@ export interface BodyMesh {
 }
 
 export interface TessellateOptions {
+  /** Restrict drawing to these body ids when the caller already has the other meshes. */
+  readonly bodyIds?: ReadonlySet<string>;
   /** Faces drawn in the highlight material, e.g. the ones the previewed feature created. */
   readonly highlight?: (face: Entity) => boolean;
   /** Faces drawn in the error material; it wins over the highlight. */
@@ -139,7 +141,7 @@ const groupsOf = (buckets: readonly Bucket[]): BodyMesh["groups"] =>
   );
 
 /**
- * Meshes every body {@link isDrawnBody} accepts. OpenCascade objects made per vertex and triangle
+ * Meshes the selected bodies {@link isDrawnBody} accepts. OpenCascade objects made per vertex and triangle
  * are freed as soon as they're read, so meshing doesn't grow the WASM heap by the triangle count.
  */
 export function tessellate(
@@ -149,7 +151,11 @@ export function tessellate(
 ): BodyMesh[] {
   const deflection = options.deflection ?? DEFLECTION;
   const entitiesOf = entitiesByBody(state);
-  return ordered(state, (body) => isDrawnBody(state, body)).map((body) => {
+  const bodies = ordered(
+    state,
+    (body) => (!options.bodyIds || options.bodyIds.has(body.id)) && isDrawnBody(state, body),
+  );
+  return bodies.map((body) => {
     const meshed = options.meshed?.(body);
     if (meshed) return meshed;
     mesh(oc, body.shape, deflection);

@@ -9,6 +9,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { onshapeStatusAtom } from "../state/onshape";
+import { useAtomCommand } from "../state/use-atom-command";
 import { useEnvironmentQuery } from "../state/query";
 import {
   decideOn,
@@ -61,6 +62,7 @@ export function useChatLink({
 } {
   const gt = useGT();
   const openStartLink = useOpenStartLink();
+  const preload = useAtomCommand(cadEnvironment.preloadAssembly, { reportFailure: false });
   const opening = useOpeningLink(threadRef);
   const decided = useDecidedLinks(threadRef);
   const links = chat === null ? [] : onshapeLinksIn(prompt);
@@ -84,6 +86,8 @@ export function useChatLink({
     const { current } = pasted;
     pasted.current = null;
     if (current === null || !links.includes(current)) return;
+    if (appAtomRegistry.get(onshapeStatusAtom)._tag === "signed-in")
+      void preload({ environmentId: threadRef.environmentId, input: { url: current } });
     reconsider(threadRef, current);
     if (chat === "empty" && hasCad === false && canAutoOpenCad()) openLink(threadRef, current);
   });

@@ -28,7 +28,10 @@ export interface BuildRequest extends Omit<DraftToBuild, "references"> {
    * For a part that this computer does not rebuild as Onshape has it: the features before the draft, and
    * Onshape's shape of them. The draft is then built part by part, and nothing is compared.
    */
-  readonly original?: Pick<BuildRequest, "features" | "variables" | "mayFail" | "sketchText"> & {
+  readonly original?: Pick<
+    BuildRequest,
+    "features" | "variables" | "mayFail" | "sketchText" | "mateQueries"
+  > & {
     readonly onshapePath: string;
   };
 }

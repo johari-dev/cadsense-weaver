@@ -45,6 +45,7 @@ import {
 
 export const CAD_WS_METHODS = {
   subscribeSession: "cad.subscribeSession",
+  preloadAssembly: "cad.preloadAssembly",
   readLink: "cad.readLink",
   openLink: "cad.openLink",
   importPartStudio: "cad.importPartStudio",
@@ -329,6 +330,12 @@ export const CadImportInput = Schema.Struct({
 });
 export type CadImportInput = typeof CadImportInput.Type;
 
+/** A pasted link, or the last robot at desktop startup or after a long pause. */
+export const CadPreloadAssemblyInput = Schema.Struct({
+  url: Schema.optionalKey(CadImportInput.fields.url),
+});
+export type CadPreloadAssemblyInput = typeof CadPreloadAssemblyInput.Type;
+
 export const CadReadLinkInput = Schema.Struct({ url: CadImportInput.fields.url });
 export type CadReadLinkInput = typeof CadReadLinkInput.Type;
 
@@ -583,7 +590,11 @@ const CadOpenLinkRpc = Rpc.make(CAD_WS_METHODS.openLink, {
 });
 
 /** Links before a thread has anything open. Served by `apps/server/src/cad/links`. */
-export const CadLinkRpcGroup = RpcGroup.make(CadReadLinkRpc, CadOpenLinkRpc);
+export const CadLinkRpcGroup = RpcGroup.make(
+  CadReadLinkRpc,
+  CadOpenLinkRpc,
+  Rpc.make(CAD_WS_METHODS.preloadAssembly, { payload: CadPreloadAssemblyInput }),
+);
 
 export const CadReadModelInput = Schema.Struct({
   ...CadThreadInput.fields,
