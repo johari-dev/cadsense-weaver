@@ -54,6 +54,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
+import type { SizePicture } from "../local/afterSendPicture.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { cadModelPath } from "../models/modelPath.ts";
@@ -154,7 +155,9 @@ export class CadAssemblies extends Context.Service<
      */
     readonly cancel: (input: CadCancelAssemblyInput) => Effect.Effect<void, CadLocalError>;
     /** Local snapshot. Shared edits can join the current size load without waiting for shapes. */
-    readonly read: (input: CadThreadInput & { readonly waitForSizes?: boolean }) => Effect.Effect<
+    readonly read: (
+      input: CadThreadInput & { readonly waitForSizes?: boolean; readonly forDrawing?: boolean },
+    ) => Effect.Effect<
       {
         readonly revision: number;
         readonly assembly: CadAssembly;
@@ -162,6 +165,8 @@ export class CadAssemblies extends Context.Service<
         readonly sizes?: "loading" | "incomplete";
         /** Only for shared size edits crossing the last checked merge. */
         readonly mergedFrom?: MergedFrom;
+        /** A complete, unmodified assembly. Only local drawing can ask for the file ids. */
+        readonly original?: { readonly robot: string; readonly shapes: readonly string[] };
       },
       CadLocalError
     >;
@@ -231,6 +236,7 @@ export class CadAssemblies extends Context.Service<
     /** The drawing approved at the click, before a later edit can replace its file. */
     readonly holdDrawing: (
       input: Omit<DraftInput, "baseModelId"> & {
+        readonly picture?: SizePicture;
         readonly localModelId: string | null;
         readonly isBlocked: () => boolean;
       },
@@ -370,6 +376,7 @@ interface DraftInput extends CadThreadInput {
 }
 
 interface HeldDrawing {
+  readonly fromOriginal: boolean;
   draft: NonNullable<Opened["draft"]>;
   file: ReturnType<CadModels.CadShapes["Service"]["holdDraft"]>;
   readonly isBlocked: () => boolean;
@@ -839,13 +846,43 @@ const make = Effect.gen(function* () {
     tab,
     draftRevision,
     localModelId,
+    picture,
     isBlocked,
   }) => {
     const opened = threads.get(threadId);
-    const draft = opened?.draft;
+    if (!opened?.saved?.robot) return null;
+    const { robot, assembly } = opened.saved;
+    // A picture made from the retained original occupies no draft slot.
+    // Bind only its file to this click, never its bodies to the current part.
+    const fromOriginal =
+      picture &&
+      !(opened.draft?.drawing.exact && opened.draft.drawing.draftRevision === draftRevision) &&
+      picture.robot === assembly.ref.elementId &&
+      picture.draftRevision === draftRevision &&
+      sameJson(picture.source, tab) &&
+      tab.documentId === assembly.ref.documentId &&
+      tab.workspaceId === assembly.ref.workspaceId &&
+      tab.microversionId === assembly.ref.microversionId &&
+      robot.isWhole &&
+      !robot.isUnconfirmed &&
+      robot.revision === opened.saved.revision;
+    const draft = fromOriginal
+      ? {
+          tab,
+          robot,
+          assembly,
+          drawing: {
+            draftRevision,
+            baseModelId: robot.modelId,
+            modelId: picture.modelId,
+            partModelId: picture.partModelId,
+            replacements: picture.replacements,
+            exact: false,
+          },
+        }
+      : opened.draft;
     if (
       !draft ||
-      !opened.saved?.robot ||
       opened.isLoading ||
       opened.saved.isDrawingBroken ||
       draft.robot !== opened.saved.robot ||
@@ -859,6 +896,7 @@ const make = Effect.gen(function* () {
     )
       return null;
     const held: HeldDrawing = {
+      fromOriginal: !!fromOriginal,
       draft,
       file: models.holdDraft(threadId, draft.drawing.baseModelId, draft.drawing.modelId),
       isBlocked,
@@ -889,7 +927,7 @@ const make = Effect.gen(function* () {
       // Only a newer edit can displace the clicked drawing. A replacement of
       // the same revision must still pass the live approval check.
       const draft =
-        opened.draft && opened.draft.drawing.draftRevision > draftRevision
+        held?.fromOriginal || (opened.draft && opened.draft.drawing.draftRevision > draftRevision)
           ? held?.draft
           : opened.draft;
       if (
@@ -1855,6 +1893,7 @@ const make = Effect.gen(function* () {
   const read: CadAssemblies["Service"]["read"] = Effect.fn("CadAssemblies.read")(function* ({
     threadId,
     waitForSizes,
+    forDrawing,
   }) {
     const opened = yield* find(threadId);
     if (waitForSizes && opened.saved && (!opened.saved.studios || opened.saved.missingSizes))
@@ -1863,6 +1902,18 @@ const make = Effect.gen(function* () {
     if (saved === null) return yield* refuse("no-assembly");
     return {
       revision: saved.revision,
+      ...(forDrawing &&
+        !opened.isLoading &&
+        !opened.extra.pieces.length &&
+        !saved.isDrawingBroken &&
+        saved.robot?.isWhole &&
+        !saved.robot.isUnconfirmed &&
+        saved.robot.revision === saved.revision &&
+        !saved.robot.placed.length &&
+        !saved.robot.missing.length &&
+        saved.shapes.every((s) => s.state === "ready" && s.modelId) && {
+          original: { robot: saved.robot.modelId, shapes: saved.shapes.map((s) => s.modelId!) },
+        }),
       ...(waitForSizes &&
         opened.lastRead?.mergedFrom && { mergedFrom: opened.lastRead.mergedFrom }),
       ...((!saved.studios || saved.missingSizes) && {

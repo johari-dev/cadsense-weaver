@@ -513,7 +513,7 @@ const make = Effect.gen(function* () {
     function* (
       threadId: ThreadId,
       baseModelId: string,
-      { result, preview, rebuilding }: DraftStatus,
+      { result, preview, rebuilding, picture }: DraftStatus,
     ) {
       const draftRevision = rebuilding ?? result?.draftRevision;
       if (draftRevision === undefined) return null;
@@ -677,6 +677,17 @@ const make = Effect.gen(function* () {
         ...(ready?.microversionId && { preview: ready.microversionId }),
       });
       if (!drawn) return null;
+      // A size picture is local to this subscription. Its poses are
+      // absolute, since its original can predate the assembly being shown.
+      const held =
+        picture?.draftRevision === draftRevision &&
+        picture.robot === assembly.ref.elementId &&
+        sameJson(picture.source, tab) &&
+        picture.partly?.level &&
+        picture.positions
+          ? picture
+          : undefined;
+      const previous = held ?? current;
       if (
         drawn.exact &&
         ready?.microversionId &&
@@ -686,29 +697,33 @@ const make = Effect.gen(function* () {
         ready.partIds.length === partIds.size &&
         nextModel.parts.length === partIds.size &&
         ready.partIds.every((id) => partIds.has(id)) &&
-        current &&
-        !current.exact &&
-        partly?.level &&
-        !incomplete &&
-        current.partModelId === partly.modelId &&
-        result?.draftRevision === draftRevision
+        previous &&
+        (held ||
+          (current &&
+            !current.exact &&
+            partly?.level &&
+            !incomplete &&
+            current.partModelId === partly.modelId &&
+            result?.draftRevision === draftRevision))
       ) {
         // The local solver also moves parent assemblies. Onshape lists only
         // visible parts, so compare those by occurrence, in assembly space.
         const positions = (drawing: CadDraftDrawing) =>
           new Map(drawing.moved?.map(({ id, place }) => [id, place]));
-        const before = positions(current);
+        const before = held
+          ? new Map(held.positions?.map((piece) => [pieceId(piece.path), piece.transform]))
+          : positions(current!);
         const after = positions(drawn);
         const moved = assembly.pieces.some((piece) => {
           if (piece.kind !== "part" || piece.state !== "shown") return false;
           const id = pieceId(piece.path);
-          const a = before.get(id) ?? piece.transform;
+          const a = held ? before.get(id) : (before.get(id) ?? piece.transform);
           const b = after.get(id) ?? piece.transform;
           return !a || !b || a.some((n, i) => Math.abs(n - b[i]!) > 1e-6);
         });
         return yield* stillCurrent(threadId, {
           ...drawn,
-          comparison: { localModelId: current.modelId, same: moved ? false : null },
+          comparison: { localModelId: previous.modelId, same: moved ? false : null },
         });
       }
       return yield* stillCurrent(threadId, drawn);
@@ -868,6 +883,8 @@ const make = Effect.gen(function* () {
             if (
               matches(preview) &&
               (checking === drawing ||
+                (state.picture?.modelId === drawing.comparison.localModelId &&
+                  state.picture.partly?.level) ||
                 (rebuilding === null &&
                   result?.draftRevision === drawing.draftRevision &&
                   original &&
@@ -877,10 +894,10 @@ const make = Effect.gen(function* () {
             const { comparison: _, ...exact } = drawing;
             return { ...state, drawing: exact };
           }),
-          Stream.tap(({ drawing, result, preview }) => {
+          Stream.tap(({ drawing, result, preview, picture }) => {
             if (preview?._tag !== "ready" || preview.checking) return Effect.void;
             const comparison = drawing?.comparison;
-            const partly = result?.partly;
+            const partly = picture?.partly ?? result?.partly;
             if (!drawing || !comparison || checking === drawing || !partly) return Effect.void;
             checking = drawing;
             const { comparison: _, ...exact } = drawing;
@@ -907,7 +924,7 @@ const make = Effect.gen(function* () {
           }),
         );
         return Stream.zipLatestAll(updates, SubscriptionRef.changes(finished)).pipe(
-          Stream.map(([state, done]) => {
+          Stream.map(([{ picture: _picture, ...state }, done]) => {
             const shown =
               done && state.drawing === done.drawing ? { ...state, drawing: done.checked } : state;
             if (!shown.preview?.partIds) return shown;

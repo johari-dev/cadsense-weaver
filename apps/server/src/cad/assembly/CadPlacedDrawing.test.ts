@@ -677,6 +677,70 @@ live("a stopped size edit needs a level even for a fixed part with no warnings",
   }),
 );
 
+// The held picture is separate from the verdict. Compare it only once the
+// whole exact studio is available, and keep its evidence off the wire.
+live("compares a retained size picture against the finished branch drawing", (world) =>
+  Effect.gen(function* () {
+    const drawing = yield* world.inRobot;
+    yield* world.drawAsUser(threadId, bracket);
+    const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
+    const { assembly } = yield* world.assemblies.read({ threadId });
+    const afterSend = {
+      source: { ...assembly.ref, elementId: OnshapeElementId.make(PLATE) },
+      robot: assembly.ref.elementId,
+      draftRevision,
+      modelId: "held",
+      baseModelId: "original",
+    };
+    const partly = {
+      level: "probable" as const,
+      modelId: yield* world.saveSynced(BASE),
+      features: [],
+      leftOut: [],
+      made: [{ name: "Plate", partId: "OLD", syncedPartId: "PART" }],
+      doubtful: [],
+    };
+    const state = {
+      rebuilding: null,
+      result: {
+        draftRevision,
+        modelId: null,
+        features: [],
+        leftOut: [],
+        stop: { featureId: null, reason: "not-supported" as const, message: "Custom" },
+      },
+      picture: {
+        ...afterSend,
+        partly,
+        partModelId: partly.modelId,
+        replacements: [],
+        positions: assembly.pieces,
+      },
+      afterSend,
+      preview: {
+        _tag: "ready" as const,
+        draftRevision,
+        batchId: CadBatchId.make("checked"),
+        partIds: ["PART"],
+        featureIds: {},
+        modelId: yield* world.saveSynced(BASE, "PART"),
+        microversionId: OnshapeMicroversionId.make(world.onshape.now),
+      },
+    };
+    world.gate.comparison = "differs";
+    const answer = yield* drawing.withDraft({ threadId }, Stream.make(state)).pipe(
+      Stream.filter((state) => state.drawing?.comparison?.same === false),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+      Effect.timeout("5 seconds"),
+    );
+    expect(answer.drawing?.comparison?.localModelId).toBe("held");
+    expect(answer).not.toHaveProperty("picture");
+    expect(world.gate.comparisons).toBe(1);
+    expect(world.gate.positionsDiffer).toBe(false);
+  }),
+);
+
 for (const [level, outcome] of [
   ["proven", "same"],
   ["probable", "same"],

@@ -284,6 +284,9 @@ export class CadShapes extends Context.Service<
         /** Serialize just publication with Send, after the worker has finished. */
         readonly whileCurrent: <E>(save: Effect.Effect<void, E>) => Effect.Effect<boolean, E>;
       };
+      /** A display-only size edit. The last shape comes from the worker's temporary file.
+       * No saved draft or assembly record is changed. */
+      readonly picture?: { readonly path: string; readonly visible: { modelId: string | null } };
       /** Runs in the same step as the change, which nothing can cut in two. */
       readonly whenSaved: (answer: RobotAnswer) => Effect.Effect<void>;
     }) => Effect.Effect<RobotAnswer, CadLocalError>;
@@ -491,14 +494,18 @@ const make = Effect.gen(function* () {
    * What happened to each thread's assembly, and when, so that a slow save undoes nothing that came after
    * it began. `asked` are the shapes the thread asked for since its last save began.
    */
-  const assemblies = new Map<
-    ThreadId,
-    { droppedAt: number; savedAt: number; readonly asked: Map<string, number> }
-  >();
+  type AssemblyUse = {
+    droppedAt: number;
+    savedAt: number;
+    readonly asked: Map<string, number>;
+    /** Only the open viewer can publish a temporary size drawing. */
+    picture?: { modelId: string | null };
+  };
+  const assemblies = new Map<ThreadId, AssemblyUse>();
   let lastTurn = 0;
   /** The shapes of each assembly that is being put together, which no cleanup may take meanwhile. */
   const building = new Set<ReadonlyArray<string | null>>();
-  const assemblyOf = (threadId: ThreadId) => {
+  const assemblyOf = (threadId: ThreadId): AssemblyUse => {
     const known = assemblies.get(threadId);
     if (known) return known;
     const fresh = { droppedAt: 0, savedAt: 0, asked: new Map<string, number>() };
@@ -653,6 +660,12 @@ const make = Effect.gen(function* () {
       if (total <= SIZE_LIMIT_BYTES && !isOld) break;
       if (!isOld && isDownloading(filePath)) continue;
       // Asked right before, because a build can begin at any time.
+      if (
+        [...assemblies.values()].some(
+          ({ picture }) => picture?.modelId && modelPath(picture.modelId) === filePath,
+        )
+      )
+        continue;
       if ([...building].some((shapes) => shapes.some((id) => id && modelPath(id) === filePath)))
         continue;
       // Before the file, or a panel that asks for it would hear of a broken disk and not of a lost shape.
@@ -1225,7 +1238,17 @@ const make = Effect.gen(function* () {
   );
 
   const saveAssembly: CadShapes["Service"]["saveAssembly"] = Effect.fn("CadShapes.saveAssembly")(
-    function* ({ threadId, pieces, shapes, movable, isWhole, isUnconfirmed, draftOf, whenSaved }) {
+    function* ({
+      threadId,
+      pieces,
+      shapes,
+      movable,
+      isWhole,
+      isUnconfirmed,
+      draftOf,
+      picture,
+      whenSaved,
+    }) {
       const startedAt = ++lastTurn;
       // An older save may end during this one, and drop them. They become this thread's only with the result.
       const given = [...shapes];
@@ -1238,7 +1261,9 @@ const make = Effect.gen(function* () {
       const wanted: RobotRequest = {
         pieces,
         movable,
-        shapes: shapes.map((modelId) => modelId && modelPath(modelId)),
+        shapes: shapes.map((modelId, index) =>
+          picture && index === shapes.length - 1 ? picture.path : modelId && modelPath(modelId),
+        ),
       };
       yield* fs.writeFileString(request!, yield* encodeDetails(wanted));
       const printed = yield* runWorker(["robot", request!, output!]);
@@ -1248,6 +1273,19 @@ const make = Effect.gen(function* () {
       if (draftOf && answer.missing.some((id) => !draftOf.missing.includes(id)))
         return { ...answer, modelId: null };
       const { modelId } = answer;
+      if (picture) {
+        if (!modelId || answer.missing.length) return { ...answer, modelId: null };
+        yield* files.withPermit(
+          Effect.gen(function* () {
+            const now = assemblyOf(threadId);
+            if (now.droppedAt > startedAt)
+              return yield* new CadRequestError({ reason: "no-model" });
+            yield* publish(output!, modelPath(modelId));
+            now.picture = picture.visible;
+          }),
+        );
+        return answer;
+      }
       if (modelId === null && isUnconfirmed) return answer;
       const commit = Effect.gen(function* () {
         const now = assemblyOf(threadId);
@@ -1311,6 +1349,8 @@ const make = Effect.gen(function* () {
       const record = (yield* fs.exists(recordPath)) ? yield* readThreadModels(recordPath) : null;
       const modelId =
         draftModelId === undefined ? record?.assembly?.modelId : record?.assembly?.draftModelId;
+      if (draftModelId !== undefined && draftModelId === assemblies.get(threadId)?.picture?.modelId)
+        return { ...(yield* locate(draftModelId)), source: { _tag: "assembly" as const } };
       if (draftModelId !== undefined && draftModelId !== modelId)
         return yield* new CadRequestError({ reason: "no-model" });
       if (!modelId) return yield* new CadRequestError({ reason: "no-model" });
@@ -1325,6 +1365,7 @@ const make = Effect.gen(function* () {
       yield* Effect.gen(function* () {
         const now = assemblyOf(threadId);
         if (now.savedAt > droppedAt) return;
+        delete now.picture;
         now.droppedAt = droppedAt;
         now.asked.clear();
         yield* update(threadId, (models) =>

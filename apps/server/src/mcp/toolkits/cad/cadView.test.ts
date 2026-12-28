@@ -216,6 +216,7 @@ const connect = Effect.fn("connect")(function* (
               }),
           }),
           Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
+            current: () => Effect.die("unused"),
             watch: () => Stream.never,
             releaseAssembly: Effect.void,
             preparePart: () => Effect.die("unused"),

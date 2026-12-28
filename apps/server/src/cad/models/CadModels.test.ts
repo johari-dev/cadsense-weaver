@@ -1784,6 +1784,80 @@ it.layer(layerTest)("CadModels", (it) => {
     }),
   );
 
+  it.effect("a temporary size picture belongs only to its open chat and never replaces Main", () =>
+    Effect.gen(function* () {
+      const shapes = yield* CadModels.CadShapes;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      yield* TestClock.setTime(yield* realNow);
+      const threadId = thread("robot");
+      const rail = yield* saveShape("robot", "RAIL");
+      const path = cadModelPath(yield* Path.Path, stateDir, rail);
+      const saveRobot = {
+        whenSaved,
+        threadId,
+        movable: [],
+        isWhole: true,
+        pieces: [pieceOf("Rail", 0, "RAIL", 0)],
+        shapes: [rail],
+      };
+      const main = yield* shapes.saveAssembly(saveRobot);
+      const visible: { modelId: string | null } = { modelId: null };
+      const { modelId } = yield* shapes.saveAssembly({
+        ...saveRobot,
+        pieces: [pieceOf("Rail", 0, "RAIL", 3)],
+        picture: { path, visible },
+      });
+      if (!modelId || modelId === main.modelId) throw new Error("Expected a different robot");
+      const readPicture = shapes.readAssembly({ threadId, draftModelId: modelId });
+      expect(yield* reasonOf(readPicture)).toBe("no-model");
+      visible.modelId = modelId;
+      yield* age;
+      yield* save("someone", synthetic([{ ...plate, id: "NEXT" }]));
+      expect((yield* readPicture).modelId).toBe(modelId);
+      expect((yield* shapes.readAssembly({ threadId })).modelId).toBe(main.modelId);
+      expect(
+        yield* reasonOf(
+          shapes.readAssembly({ threadId: thread("another"), draftModelId: modelId }),
+        ),
+      ).toBe("no-model");
+      visible.modelId = null;
+      expect(yield* reasonOf(readPicture)).toBe("no-model");
+      yield* age;
+      yield* save("someone", synthetic([{ ...plate, id: "LAST" }]));
+      expect(yield* modelFiles).not.toContain(modelId);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  // An old worker may finish after closing the assembly. Its display file
+  // must not give a reopened chat access to the previous assembly.
+  it.effect("dropping the robot cancels a late size picture", () =>
+    Effect.gen(function* () {
+      const held = yield* holdSaves("robot.json");
+      yield* Effect.gen(function* () {
+        const shapes = yield* CadModels.CadShapes;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const threadId = thread("robot");
+        const rail = yield* saveShape("robot", "RAIL");
+        const path = cadModelPath(yield* Path.Path, stateDir, rail);
+        const slow = yield* shapes
+          .saveAssembly({
+            whenSaved,
+            threadId,
+            movable: [],
+            isWhole: true,
+            pieces: [pieceOf("Rail", 0, "RAIL", 0)],
+            shapes: [rail],
+            picture: { path, visible: { modelId: null } },
+          })
+          .pipe(reasonOf, Effect.forkChild({ startImmediately: true }));
+        yield* held.reached();
+        yield* shapes.dropAssembly({ threadId });
+        yield* held.release();
+        expect(yield* Fiber.join(slow)).toBe("no-model");
+      }).pipe(Effect.provide(held.layer));
+    }),
+  );
+
   it.effect("S11 an older robot takes no shape from a newer one that is still being built", () =>
     Effect.gen(function* () {
       const held = yield* holdSaves("robot.json", 3);

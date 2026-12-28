@@ -950,6 +950,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
+        current: () => SubscriptionRef.get(local),
         watch: () => SubscriptionRef.changes(local),
         rebuild: () => Effect.die("A batch needs no preview."),
         rebuildMilestone: () => Effect.die("A batch needs no milestone."),
@@ -1089,6 +1090,8 @@ const startWorld = Effect.fn("startWorld")(function* (
         ...(original && { original }),
       }),
     localDrawing: SubscriptionRef.changes(local),
+    originalDrawing: (picture: NonNullable<CadLocalRebuilds.RebuildState["picture"]>) =>
+      SubscriptionRef.set(local, { rebuilding: draft.revision, result: null, picture }),
     withdrawDrawing: SubscriptionRef.update(local, (state) => {
       if (!state.result?.partly) return state;
       const { partly, ...result } = state.result;
@@ -15160,6 +15163,8 @@ for (const delay of [
   "withdrawn",
   "withdraw then edit",
   "edit then blocked",
+  "retained original",
+  "retained then blocked",
   "exact then withdraw",
   "withdraw then exact",
 ] as const) {
@@ -15257,11 +15262,37 @@ for (const delay of [
         };
         const local = yield* assemblies.drawDraft({ ...input, modelId });
         assert.isNotNull(local);
+        const retained = delay === "retained original" || delay === "retained then blocked";
+        const approved = Option.getOrThrow(yield* Stream.runHead(world.localDrawing))!.result!
+          .partly!;
+        if (retained) {
+          // The reused picture need not occupy the draft slot. Only its
+          // display file and size inputs are available at the click.
+          yield* assemblies.drawDraft({
+            ...input,
+            draftRevision: input.draftRevision - 1,
+            modelId: yield* save(0.27),
+          });
+          yield* world.originalDrawing({
+            source: tab,
+            baseModelId: before.robot!.modelId,
+            robot: before.ref.elementId,
+            draftRevision: input.draftRevision,
+            modelId: local!.modelId,
+            partModelId: modelId,
+            replacements: local!.replacements,
+            partly: approved,
+          });
+        }
         let expected = local!.modelId;
         let finishDrawing = Effect.void;
-        const rejected = delay === "withdraw then edit" || delay === "edit then blocked";
+        const rejected =
+          delay === "withdraw then edit" ||
+          delay === "edit then blocked" ||
+          delay === "retained then blocked";
         const corrected = delay === "exact then withdraw" || delay === "withdraw then exact";
         const editing =
+          retained ||
           rejected ||
           corrected ||
           ["editing", "twice", "queued local", "queued exact"].includes(delay);
@@ -15338,8 +15369,6 @@ for (const delay of [
         }
         if (editing) {
           yield* Deferred.await(reached).pipe(Effect.timeout("3 seconds"));
-          const original = Option.getOrThrow(yield* Stream.runHead(world.localDrawing))!.result!
-            .partly!;
           if (delay === "exact then withdraw") yield* correct;
           if (delay === "withdraw then edit" || corrected) yield* world.withdrawDrawing;
           if (delay === "withdraw then exact") yield* correct;
@@ -15362,7 +15391,8 @@ for (const delay of [
             assert.isNotNull(next);
             assert.notStrictEqual(next!.modelId, expected);
           }
-          if (delay === "edit then blocked") world.comparing.withdrawn.add(original);
+          if (delay === "edit then blocked" || delay === "retained then blocked")
+            world.comparing.withdrawn.add(approved);
           if (delay === "queued exact" || delay === "queued local")
             yield* world.queueAfter(sent.batchId);
           yield* Deferred.succeed(release, undefined);

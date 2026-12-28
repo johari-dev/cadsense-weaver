@@ -371,6 +371,7 @@ export const selectForEdit = Effect.fn("selectForEdit")(function* (
       else return yield* invalid(changed);
     } else if (
       sent &&
+      sent.before !== null &&
       revision === `A${seen.revision}-${sent.before}` &&
       sent.base.microversionId === microversionId
     ) {

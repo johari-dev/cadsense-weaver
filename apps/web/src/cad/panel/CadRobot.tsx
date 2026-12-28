@@ -116,6 +116,10 @@ type RobotPicture = {
   retired?: boolean;
   confirmed?: boolean;
   needsLevel: boolean;
+  earlyId?: string;
+  rebased?: Pick<RobotPicture, "part" | "ref" | "base" | "draftRevision"> & {
+    assemblyRevision: number;
+  };
   draftRevision: number;
   batchId: CadBatch["batchId"] | null;
   drawing: NonNullable<CadLocalRebuild["drawing"]> | null;
@@ -148,6 +152,7 @@ function stillShowsSizes(
     !before ||
     !last.drawing ||
     last.retired ||
+    (last.rebased && last.rebased.draftRevision !== copy.draftRevision) ||
     !part ||
     !robot ||
     !draft ||
@@ -268,7 +273,7 @@ function waitingForMain(
       ? unfinished
       : ref.microversionId === last.ref.microversionId &&
           (robot?.modelId === last.base.modelId ||
-            (!!robot?.isUnconfirmed && robot.modelId === last.drawing?.modelId));
+            (!!robot?.isUnconfirmed && robot.modelId === (last.drawing?.modelId ?? last.earlyId)));
   }
   if (state._tag === "merged-unverified") {
     if (
@@ -325,16 +330,38 @@ export function CadRobot(props: {
     );
   }
   const { assembly, revision } = pieces.data;
-  const { drawing, preview, result } = props.rebuild ?? {};
+  const { drawing, preview, result, afterSend } = props.rebuild ?? {};
   // A gap during sign-in can keep the picture. A withdrawn size preview
   // cannot stay visible while waiting for Onshape or a merge.
+  const rebased = lastPicture?.rebased;
+  const sendingAgain =
+    rebased &&
+    batch &&
+    batch.plan.draftRevision === rebased.draftRevision &&
+    isFromSameBase(batch, rebased.part) &&
+    !batch.plan.operations.length &&
+    !batch.plan.partLooks?.length &&
+    !batch.plan.placed &&
+    !batch.plan.otherParts?.length &&
+    lastPicture.sizes &&
+    batch.plan.variableChanges?.length === lastPicture.sizes.length &&
+    batch.plan.variableChanges.every((row, i) => {
+      const before = lastPicture.sizes![i]!;
+      return (
+        row.name === before.name &&
+        row.elementId === before.elementId &&
+        row.expression === before.expression
+      );
+    });
   const previous =
     lastPicture?.needsLevel &&
     result?.draftRevision === lastPicture.draftRevision &&
     result.stop &&
     !result.partly?.level
       ? null
-      : lastPicture;
+      : sendingAgain && lastPicture.draftRevision !== rebased.draftRevision
+        ? { ...lastPicture, ...rebased }
+        : lastPicture;
   const changed =
     copy && copy.operationCount > 0 && copy.onshape?.source.documentId === assembly.ref.documentId;
   const current =
@@ -347,6 +374,23 @@ export function CadRobot(props: {
       : null;
   const part = copy?.onshape?.source;
   const { robot, ref } = status;
+  const early =
+    changed &&
+    !current &&
+    afterSend &&
+    part &&
+    afterSend.draftRevision === copy.draftRevision &&
+    afterSend.robot === ref.elementId &&
+    isSamePart(afterSend.source, part) &&
+    part.microversionId === afterSend.source.microversionId &&
+    ref.documentId === part.documentId &&
+    ref.workspaceId === part.workspaceId &&
+    ref.microversionId === part.microversionId &&
+    !robot?.placed.length &&
+    !status.isDrawingBroken &&
+    preview?._tag !== "failed"
+      ? afterSend
+      : null;
   const sameBase =
     previous &&
     part &&
@@ -360,6 +404,7 @@ export function CadRobot(props: {
     !current &&
     changed &&
     previous &&
+    !early &&
     batch &&
     // A missing reference prevents comparison. A withdrawn preview has the
     // same stop but no pending reference and must give up the frame.
@@ -374,6 +419,22 @@ export function CadRobot(props: {
   const keeping = carryingSize
     ? previous
     : previous &&
+        !early &&
+        // A missing subscription can keep the frame. An update for the
+        // same revision without its temporary picture withdraws it.
+        !(
+          previous.earlyId &&
+          (preview?._tag === "failed" ||
+            (props.rebuild?.rebuilding ?? result?.draftRevision) === previous.draftRevision)
+        ) &&
+        !(
+          sendingAgain &&
+          (preview?._tag === "failed" ||
+            (result?.draftRevision === previous.draftRevision &&
+              result.stop &&
+              !result.partly?.level &&
+              !result.referencePending))
+        ) &&
         batch &&
         part &&
         (!current ||
@@ -416,9 +477,60 @@ export function CadRobot(props: {
       ? previous
       : null;
   const marking = keeping ?? (confirmed?.drawing?.modelId === robot?.modelId ? confirmed : null);
+  // Undo can reveal the sent file again while its exact replacement loads.
+  // Quiet only that particular read, and only while that file is on screen.
+  const undone =
+    rebased?.base.isUnconfirmed &&
+    !changed &&
+    part &&
+    batch &&
+    exactMerge(batch) === ref.microversionId &&
+    ref.microversionId === rebased.ref.microversionId &&
+    part.microversionId === ref.microversionId &&
+    isSamePart(rebased.part, part) &&
+    isSamePart(rebased.ref, ref) &&
+    rebased.assemblyRevision === status.revision
+      ? rebased.base.modelId
+      : null;
   // Losing the retained file changes what we can show, not what we can measure.
   const shown = keeping ? (keeping.retired ? null : keeping.drawing) : (current ?? older);
-  if (confirmed && !confirmed.confirmed) setPrevious({ ...confirmed, confirmed: true });
+  if (
+    carryingSize &&
+    robot &&
+    part &&
+    batch &&
+    props.draft?.revision === copy.draftRevision &&
+    part.microversionId === exactMerge(batch) &&
+    ref.microversionId === part.microversionId &&
+    previous.rebased?.draftRevision !== copy.draftRevision
+  ) {
+    setPrevious({
+      ...previous,
+      rebased: {
+        part,
+        ref,
+        base: robot,
+        assemblyRevision: status.revision,
+        draftRevision: copy.draftRevision,
+      },
+    });
+  } else if (early && part && robot) {
+    if (
+      !sameBase ||
+      previous.earlyId !== early.modelId ||
+      previous.draftRevision !== early.draftRevision
+    )
+      setPrevious({
+        ref,
+        part,
+        base: robot,
+        draftRevision: early.draftRevision,
+        drawing: null,
+        earlyId: early.modelId,
+        needsLevel: false,
+        batchId: null,
+      });
+  } else if (confirmed && !confirmed.confirmed) setPrevious({ ...confirmed, confirmed: true });
   else if (
     !keeping &&
     !onMain &&
@@ -449,21 +561,28 @@ export function CadRobot(props: {
       needsLevel: !!current && !current.exact && !!result?.partly?.level,
       batchId,
     });
-  } else if (previous && !keeping && !confirmed && (!changed || status.isLoading || !sameBase))
+  } else if (
+    previous &&
+    !keeping &&
+    !confirmed &&
+    !undone &&
+    (!changed || status.isLoading || !sameBase)
+  )
     setPrevious(null);
   const retained = keeping && !keeping.retired ? keeping.base : null;
   const baseId = retained?.modelId;
-  const visibleId = shown?.modelId ?? baseId ?? robot?.modelId;
+  const earlyId = early?.modelId ?? (keeping?.retired ? undefined : keeping?.earlyId);
+  const visibleId = earlyId ?? shown?.modelId ?? baseId ?? robot?.modelId;
   // A sync can change both the copy and revision before the drawing changes.
   const edit = marking?.draftRevision ?? (changed && !onMain ? copy.draftRevision : undefined);
   const revised = edit === result?.draftRevision ? result?.partly : undefined;
   // A size preview reports bodies before their placements. Painting the old robot
   // orange first can block the viewer from loading the new one.
   const made = props.rebuild?.placingDraft ? undefined : revised?.made;
-  const heldId = shown?.modelId ?? (robot?.modelId !== baseId ? baseId : null);
+  const heldId = earlyId ?? shown?.modelId ?? (robot?.modelId !== baseId ? baseId : null);
   // A proven drawing can finish the progress line even if a check is already running.
   const partly = result?.partly;
-  const provisional = current && !current.exact && revised?.level === "probable";
+  const provisional = !!early || (current && !current.exact && revised?.level === "probable");
   const comparison = current?.exact ? current.comparison : undefined;
   const complete =
     current &&
@@ -486,6 +605,7 @@ export function CadRobot(props: {
         }
       : (keeping || confirmed) &&
           !(keeping ?? confirmed)?.drawing &&
+          !(keeping ?? confirmed)?.earlyId &&
           batch &&
           exactMerge(batch) &&
           !status.shapes.includes("failed")
@@ -545,7 +665,7 @@ export function CadRobot(props: {
             hasNewShape={!!current || !!marking?.drawing}
             selectWhileLoading={selectWhileLoading}
             framingRobot={retained ?? robot}
-            confirming={!!keeping}
+            confirming={!!keeping || !!early}
             liveSizes={
               current &&
               !current.exact &&
@@ -561,17 +681,19 @@ export function CadRobot(props: {
               if (keeping && heldId) setPrevious({ ...keeping, retired: true });
             }}
             pendingShape={pendingShape(phase)}
-            isDraft={!!shown}
+            isDraft={!!shown || !!early}
             assembly={assembly}
             // The list comes a moment after the status, whose states are for the pieces of its own revision.
             isListCurrent={revision === status.revision}
             phase={phase}
             hasPicture={onScreen !== null}
             showingSentPreview={
-              phase === "loading" &&
-              !!confirmed?.drawing?.exact &&
-              !status.shapes.includes("waiting") &&
-              onScreen === confirmed.drawing.modelId
+              (undone !== null && (phase === "live" ? visibleId : onScreen) === undone) ||
+              (phase === "loading" &&
+                !!(confirmed?.drawing?.exact || confirmed?.earlyId) &&
+                onScreen !== null &&
+                !status.shapes.includes("waiting") &&
+                onScreen === (confirmed.drawing?.modelId ?? confirmed.earlyId))
             }
             failure={failure}
             viewer={viewer}
