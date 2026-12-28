@@ -90,6 +90,7 @@ interface Engine {
 
 /** A feature that ran: what decided how, how it went, and the context after it. */
 interface Kept {
+  readonly featureId: string;
   readonly steps: readonly SavedGeometry[];
   readonly key: string;
   readonly run: FeatureRun;
@@ -179,8 +180,10 @@ export class PartStudio {
     const end = leaveOut ? -1 : unchanged.findIndex(({ run }, index) => fails(run, index));
     const kept = end < 0 ? unchanged : unchanged.slice(0, end + 1);
     const reused = kept.length;
+    // A table edit can insert rows ahead of the entire studio. Match candidates by feature,
+    // then let GeometryReuse check the resolved inputs and history of every operation.
+    const previous = new Map(this.kept.map(({ featureId, steps }) => [featureId, steps]));
     // A rebuild a crash cuts short leaves only what was true before it.
-    const previous = this.kept.map(({ steps }) => steps);
     this.kept = kept;
     let ended = end >= 0;
     for (let index = reused; index < features.length && !ended; index++) {
@@ -192,7 +195,7 @@ export class PartStudio {
         (one, at) => fails(one.run, at) && repeats(given.get(featureId), features[at]!.featureId),
       );
       const model = modelIn(context);
-      const rebuilding = new GeometryReuse(previous[index]);
+      const rebuilding = new GeometryReuse(previous.get(featureId));
       model.rebuilding = rebuilding;
       const run =
         missing < 0
@@ -202,7 +205,13 @@ export class PartStudio {
       const isLeftOut = fails(run, index);
       // What a variable was before isn't what a feature that would have set it left.
       if (isLeftOut) for (const name of setBy(featureId)) model.unset(name);
-      kept.push({ key: keys[index]!, run, context, steps: isLeftOut ? [] : rebuilding.built });
+      kept.push({
+        featureId,
+        key: keys[index]!,
+        run,
+        context,
+        steps: isLeftOut ? [] : rebuilding.built,
+      });
       ended = isLeftOut && !leaveOut;
     }
     const leftOut = kept.flatMap((one, index) =>
