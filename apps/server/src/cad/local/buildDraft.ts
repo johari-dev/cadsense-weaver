@@ -401,6 +401,15 @@ export const makeBuilder = (
       drawn,
       original: original.features,
       features: input.features,
+      sizeOnly:
+        !input.mayFail.length &&
+        !original.mayFail.length &&
+        JSON.stringify(input.features) === JSON.stringify(original.features) &&
+        JSON.stringify(input.references) === JSON.stringify(original.references) &&
+        JSON.stringify(input.variables) !== JSON.stringify(original.variables) &&
+        [...original.variables, ...input.variables].every(
+          (v) => inputOf(v) !== null && !("mayChange" in v && v.mayChange),
+        ),
       changes,
     });
     const leftOut = new Set(draft.rebuild.leftOut);

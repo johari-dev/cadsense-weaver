@@ -892,3 +892,226 @@ it("meshes only replacements and keeps the other synced parts", () => {
     mesh.mockRestore();
   }
 });
+
+// The worker can confuse an implicit custom-feature read with an explicit size
+// dependency, a missing standard input, or an unverified body in a cut's scope.
+// Exercise both a warm build and a worker restarted from the saved comparison.
+const opaque = custom({
+  btType: "BTMFeature-134",
+  featureId: "Opaque",
+  featureType: "externalFeature",
+  name: "From a studio",
+  suppressed: false,
+  parameters: [],
+});
+const resized = (features: object[], synced: Uint8Array, missing = false) => {
+  const size = (value: string) => ({
+    ...given(features),
+    variables: [
+      { name: "depth", value },
+      ...(missing ? [{ name: "gap", value: null, mayChange: true as const }] : []),
+    ],
+  });
+  const base = { ...size("0.01 meter"), onshape: synced };
+  const next = size("0.012 meter");
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const warm = worker.buildPartly(next, base, prepared);
+  const cold = builder().buildPartly(next, base, structuredClone(prepared));
+  expect(cold?.level).toBe(warm?.level);
+  return warm;
+};
+
+it("distinguishes a complete size edit from one waiting only on a custom feature", () => {
+  const a = disc("A", 0, "#depth");
+  const synced = asOnshape(disc("A", 0, "10 mm"));
+  expect(resized(a, synced)?.level).toBe("proven");
+  const likely = resized([opaque, ...a], synced);
+  expect(likely?.level).toBe("probable");
+  expect(likely?.made).toMatchObject([{ syncedPartId: "JA" }]);
+  expect(likely?.features[0]?.status).toBe("NOT_BUILT");
+  expect(resized([opaque, ...a], synced, true)?.level).toBeUndefined();
+});
+
+it("withholds the exception for changed failed inputs or an unmatched changed part", () => {
+  const a = disc("A", 0, "#depth");
+  const synced = asOnshape(disc("A", 0, "10 mm"));
+  const dependent = {
+    btType: "BTMParameterQuantity-147",
+    parameterId: "length",
+    expression: "#depth",
+  };
+  expect(resized([...a, { ...opaque, parameters: [dependent] }], synced)?.level).toBeUndefined();
+  const failed = {
+    ...opaque,
+    namespace: "",
+    featureType: "extrude",
+    parameters: [query("entities", bodyOf("A"))],
+  };
+  expect(resized([opaque, ...a, failed], synced)?.level).toBeUndefined();
+  const wrong = asOnshape([...disc("A", 0, "10 mm"), ...disc("B", 30, "20 mm")]);
+  const sizeEdit = [opaque, ...a, ...disc("B", 30, "#depth")];
+  const partial = resized(sizeEdit, wrong);
+  expect(partial?.made).toHaveLength(1);
+  expect(partial?.level).toBeUndefined();
+});
+
+it("checks all cut targets, including a mismatched part outside the local cutter", () => {
+  const synced = asOnshape([...disc("A", 0, "10 mm"), ...disc("B", 30, "20 mm")]);
+  const solids = [opaque, ...disc("A", 0, "10 mm"), ...disc("B", 30, "25 mm")];
+  const cut = (cuts: string) => disc("Hole", 0, "#depth / 2", { cuts, radius: 2 });
+  const withCut = asOnshape([
+    ...disc("A", 0, "10 mm"),
+    ...disc("B", 30, "20 mm"),
+    ...disc("Hole", 0, "5 mm", { cuts: "A", radius: 2 }),
+  ]);
+  expect(resized([...solids, ...cut("A")], withCut)?.level).toBe("probable");
+  expect(resized([...solids, ...cut("all")], withCut)?.level).toBeUndefined();
+  expect(resized([...solids, ...cut("A")], synced)?.level).toBeUndefined();
+});
+
+// A constant tool cuts each target separately. A change to the other target
+// must not infect it, but a change to the tool must block both.
+it("checks the tool and the unmatched target independently in a multi-part cut", () => {
+  const drill = (depth: string) => {
+    const [sketch, cut] = disc("Drill", 0, depth, { cuts: "A", radius: 2 });
+    return [
+      sketch!,
+      {
+        ...cut,
+        parameters: cut!.parameters.map((p) =>
+          p.parameterId === "booleanScope"
+            ? query("booleanScope", `qUnion([${bodyOf("A")}, ${bodyOf("B")}])`)
+            : p,
+        ),
+      },
+    ];
+  };
+  const synced = asOnshape([...disc("A", 0, "10 mm"), ...disc("B", 30, "20 mm"), ...drill("5 mm")]);
+  const bodies = [opaque, ...disc("A", 0, "#depth"), ...disc("B", 30, "25 mm")];
+  expect(resized([...bodies, ...drill("5 mm")], synced)?.level).toBe("probable");
+  expect(resized([...bodies, ...drill("#depth / 2")], synced)?.level).toBeUndefined();
+});
+
+// A changing cutter can leave a thin local solid unchanged and still deepen
+// the blind hole on the thicker synced version. A miss can hide the same change.
+it.each([
+  ["overshoots the local part", 30, "B"],
+  ["misses the local part", 40, "B"],
+  ["misses everything with default scope", 40, "all"],
+] as const)("rejects a deeper cut that %s", (_, x, scope) => {
+  const synced = asOnshape([
+    ...disc("A", 0, "10 mm"),
+    ...disc("B", x, "20 mm"),
+    ...disc("Hole", x, "10 mm", { cuts: "B", radius: 2 }),
+  ]);
+  const result = resized(
+    [
+      opaque,
+      ...disc("A", 0, "#depth"),
+      ...disc("B", 30, "8 mm"),
+      ...disc("Hole", x, "#depth", { cuts: scope, radius: 2 }),
+    ],
+    synced,
+  );
+  expect(result?.made).toHaveLength(1);
+  expect(result?.level).toBeUndefined();
+});
+
+// A pick by creator still finds the same tool id after another feature moves
+// the cutter. It misses the thin local target on both builds but would reach
+// the thicker synced one only after the edit.
+it("checks the tool as a boolean found it after an intervening move", () => {
+  const list = (height: string, travel: string) => [
+    ...disc("Target", 30, height),
+    ...disc("Tool", 30, "10 mm", { radius: 2 }),
+    {
+      btType: "BTMFeature-134",
+      featureId: "Move",
+      featureType: "transform",
+      name: "Move",
+      suppressed: false,
+      parameters: [
+        query("entities", bodyOf("Tool")),
+        choice("transformType", "TransformType", "TRANSLATION_DISTANCE"),
+        query("transformDirection", TOP),
+        { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: travel },
+        flag("oppositeDirection", false),
+        flag("makeCopy", false),
+      ],
+    },
+    {
+      btType: "BTMFeature-134",
+      featureId: "Cut",
+      featureType: "booleanBodies",
+      name: "Cut",
+      suppressed: false,
+      parameters: [
+        choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+        query("tools", bodyOf("Tool")),
+        query("targets", bodyOf("Target")),
+        flag("keepTools", true),
+      ],
+    },
+  ];
+  const synced = asOnshape(list("20 mm", "21 mm"));
+  const result = resized([opaque, ...list("8 mm", "41 mm - 2 * #depth")], synced);
+  expect(result?.made).toMatchObject([{ syncedPartId: "JTool" }]);
+  expect(result?.level).toBeUndefined();
+});
+
+// The pattern itself has no scope. Its moving copy cuts A on both runs, but
+// reaches B only at the synced radius and only after the size change.
+it("withholds a feature pattern that repeats a cut on an unmatched solid", () => {
+  const list = (radius: number, depth: string) => {
+    const [sketch, cut] = disc("Drill", 0, "5 mm", { cuts: "A", radius: 2 });
+    return [
+      ...disc("A", 0, depth, { radius: 50 }),
+      ...disc("B", 30, "8 mm", { radius }),
+      sketch!,
+      {
+        ...cut,
+        parameters: cut!.parameters.map((p) =>
+          p.parameterId === "booleanScope"
+            ? query("booleanScope", `qUnion([${bodyOf("A")}, ${bodyOf("B")}])`)
+            : p,
+        ),
+      },
+      {
+        btType: "BTMFeature-134",
+        featureId: "Row",
+        featureType: "linearPattern",
+        name: "Row",
+        suppressed: false,
+        parameters: [
+          choice("patternType", "PatternType", "FEATURE"),
+          {
+            btType: "BTMParameterFeatureList-1749",
+            parameterId: "instanceFunction",
+            featureIds: ["DrillSketch", "Drill"],
+          },
+          query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+          {
+            btType: "BTMParameterQuantity-147",
+            parameterId: "distance",
+            expression: depth + " * 5 - 38 mm",
+          },
+          {
+            btType: "BTMParameterQuantity-147",
+            parameterId: "instanceCount",
+            expression: "2",
+            isInteger: true,
+          },
+          flag("oppositeDirection", false),
+          flag("isCentered", false),
+          flag("hasSecondDir", false),
+          flag("fullFeaturePattern", true),
+        ],
+      },
+    ];
+  };
+  const result = resized([opaque, ...list(5, "#depth")], asOnshape(list(8, "10 mm")));
+  expect(["OK", "INFO"]).toContain(result?.features.at(-1)?.status);
+  expect(result?.made).toMatchObject([{ syncedPartId: "JA" }]);
+  expect(result?.level).toBeUndefined();
+});
