@@ -3,6 +3,7 @@ import {
   CadAssembly,
   OnshapeDocumentId,
   OnshapeElementId,
+  OnshapeMicroversionId,
   OnshapeSignedOutError,
   OnshapeTooLargeError,
   OnshapeUserId,
@@ -16,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { readAssembly } from "../assembly/readAssembly.ts";
+import { mateQueries, solvePositions } from "./solvePositions.ts";
 import recorded from "./fixtures/broken-mate.json" with { type: "json" };
 
 // Most answers are in the shape of Onshape's public API description, and of published samples where that says
@@ -642,5 +644,168 @@ it.effect("can hold a part to one that hangs on a module, whose own mates have n
     assert.isObject(yield* targetWith({}));
     // Of one at the top itself it has to be known.
     assert.strictEqual(yield* targetWith({ status: undefined }), "mates-not-known");
+  }),
+);
+
+// A stale feature list, two candidate connectors, a variable offset, or a query on a different
+// occurrence must never authorize movement. A placed subassembly moves once, including its children.
+// A second constraint, a fixed member, missing geometry or a changed axis must stop the whole solve.
+const axle = (kind = "REVOLUTE", offset = "10 mm", extra: Json[] = [], path = "Post") => {
+  const connector = (id: string, on: string, transform: Json[] = []) => ({
+    featureType: "mateConnector",
+    implicit: false,
+    featureId: id,
+    suppressed: false,
+    namespace: "",
+    parameters: [
+      { parameterId: "originType", value: "ON_ENTITY" },
+      {
+        parameterId: "originQuery",
+        queries: [
+          {
+            btType: "BTMInferenceQueryWithOccurrence-1083",
+            inferenceType: "CENTER",
+            path: [on],
+            deterministicIds: ["edge"],
+            secondEntityQuery: "",
+            secondDeterministicId: "",
+            entityQuery: 'query=qCompressed(1.0,"' + id + '",id);',
+          },
+        ],
+      },
+      ...transform,
+    ],
+  });
+  const features = [
+    connector("base", path, [
+      { parameterId: "transform", value: true },
+      { parameterId: "translationX", expression: "0 m" },
+      { parameterId: "translationY", expression: "0 m" },
+      { parameterId: "translationZ", expression: offset },
+      { parameterId: "rotationType", value: "ABOUT_Z" },
+      { parameterId: "rotation", expression: "0 rad" },
+    ]),
+    connector("cap", "Wheel"),
+    {
+      featureType: "mate",
+      featureId: "Axle",
+      suppressed: false,
+      namespace: "",
+      parameters: [
+        { parameterId: "mateType", value: kind },
+        {
+          parameterId: "mateConnectorsQuery",
+          queries: ["base", "cap"].map((featureId) => ({
+            btType: "BTMFeatureQueryWithOccurrence-157",
+            featureId,
+            path: [],
+          })),
+        },
+      ],
+    },
+    { featureType: "mateGroup", featureId: "Together" },
+  ];
+  const def = definitionOf({
+    instances: [
+      part("Post", { partId: "post" }),
+      part("Wheel"),
+      module("Kit"),
+      part("Other", { partId: "other" }),
+    ],
+    occurrences: [
+      at("Post"),
+      at("Wheel"),
+      at("Kit"),
+      at("Kit Bolt", UNMOVED.with(3, 0.2)),
+      at("Other"),
+    ],
+    inside: { instances: [part("Bolt")] },
+    features: [
+      mate("Axle", kind, ["Post", "Wheel"]),
+      group("Together", ["Wheel", "Kit"]),
+      ...extra,
+    ],
+  });
+  return readWith(
+    () => Effect.succeed(def),
+    Effect.succeed({
+      isComplete: true,
+      microversionSkew: false,
+      sourceMicroversion: NOW,
+      features,
+      featureStates: Object.fromEntries(
+        features.map((f) => [f.featureId, { featureStatus: "OK", inactive: false }]),
+      ),
+    }),
+  ).pipe(Effect.flatMap(decodeAssembly));
+};
+const made = [{ partId: "new", syncedPartId: "post" }];
+const circle = {
+  query: 'qCompressed(1.0,"base",id)',
+  partId: "new",
+  at: [0, 0, 0.04],
+  z: CS.zAxis,
+  x: CS.xAxis,
+};
+
+it.effect(
+  "moves the wheel and its nested bolt once, preserving the angle and the axial offset",
+  () =>
+    Effect.gen(function* () {
+      const assembly = yield* axle();
+      const source = { ...assembly.ref, elementId: OnshapeElementId.make(PLATE) };
+      assert.deepEqual(mateQueries(assembly, source), [circle.query, 'qCompressed(1.0,"cap",id)']);
+      assert.deepEqual(
+        mateQueries(assembly, { ...source, microversionId: OnshapeMicroversionId.make(id("2")) }),
+        [],
+      );
+      assert.deepEqual(solvePositions(assembly, 0, made, [circle]), [
+        { id: "Wheel", place: UNMOVED.with(14, 0.05) },
+        { id: "Kit", place: UNMOVED.with(14, 0.05) },
+        { id: "Kit Bolt", place: UNMOVED.with(12, 0.2).with(14, 0.05) },
+      ]);
+      assert.deepEqual(solvePositions(assembly, 0, made, [{ ...circle, at: [0, 0, -0.01] }]), []);
+      assert.strictEqual(
+        solvePositions({ ...assembly, mates: { ...assembly.mates!, fixed: [["Kit"]] } }, 0, made, [
+          circle,
+        ]),
+        null,
+      );
+    }),
+);
+
+it.effect("waits for Onshape on a slider or an unproven connector", () =>
+  Effect.gen(function* () {
+    for (const assembly of [
+      yield* axle("SLIDER"),
+      yield* axle("REVOLUTE", "#length"),
+      yield* axle("REVOLUTE", "0 m", [], "Other"),
+    ])
+      assert.strictEqual(solvePositions(assembly, 0, made, [circle]), null);
+  }),
+);
+
+it.effect("waits if the edge is missing, ambiguous, on another body or tilted", () =>
+  Effect.gen(function* () {
+    const assembly = yield* axle();
+    for (const centers of [
+      [],
+      [circle, circle],
+      [{ ...circle, partId: "another" }],
+      [{ ...circle, z: [0, 1, 0] }],
+    ])
+      assert.strictEqual(solvePositions(assembly, 0, made, centers), null);
+  }),
+);
+
+it.effect("waits when the group is also tied to a second changing part", () =>
+  Effect.gen(function* () {
+    const assembly = yield* axle("REVOLUTE", "10 mm", [
+      mate("Second", "REVOLUTE", ["Other", "Kit Bolt"]),
+    ]);
+    assert.strictEqual(
+      solvePositions(assembly, 0, [...made, { partId: "new2", syncedPartId: "other" }], [circle]),
+      null,
+    );
   }),
 );
