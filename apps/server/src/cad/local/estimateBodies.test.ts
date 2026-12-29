@@ -6,6 +6,7 @@ import { readShapeFile } from "../models/joinParts.ts";
 import type { TessellatedBody } from "../models/readTessellation.ts";
 import { writeModelFile } from "../models/writeModelFile.ts";
 import { estimateBodies } from "./estimateBodies.ts";
+import { fullEstimate, compareEstimate } from "./estimateFile.ts";
 
 const isHeader = Schema.is(CadModelHeader);
 
@@ -128,4 +129,23 @@ it("declines the entire picture for one unaccounted end, taper, lost span or amb
       ],
     }),
   ).toBeNull();
+});
+
+// Estimates may leave out a body or get an end wrong. Compare in part space,
+// including moved instances, and ignore small tessellation changes.
+it("joins the full picture and checks the changed bodies by their synced identities", () => {
+  const base = model();
+  const build = (target: number) => fullEstimate(base, 1, target, context(target))!;
+  const sample = build(1.25);
+  expect(readShapeFile(sample.file).header.parts.map((p) => p.partId)).toEqual(
+    readShapeFile(base).header.parts.map((p) => p.partId),
+  );
+  const made = ["cap", "post", "bar"].map((partId) => ({ partId, syncedPartId: partId }));
+  const check = (target: number, list = made) =>
+    compareEstimate(sample.boxes, build(target).file, list);
+  expect(check(1.2505).matches).toBe(true);
+  expect(check(1.253).matches).toBe(false);
+  expect(check(1.25, made.slice(1)).matches).toBe(false);
+  expect(check(1.25, [...made, { partId: "fixed", syncedPartId: "fixed" }]).matches).toBe(false);
+  expect(check(1.25, [made[0]!, made[0]!, made[2]!]).matches).toBe(false);
 });

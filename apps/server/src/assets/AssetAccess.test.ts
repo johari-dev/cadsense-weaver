@@ -39,7 +39,13 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
-import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  issueAssetUrl,
+  issueCadEstimate,
+  readMcpAppHtml,
+  resolveAsset,
+} from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -175,6 +181,23 @@ const layerTest = Layer.mergeAll(
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) => {
+  it.effect("serves a size estimate only at its temporary URL until withdrawn", () =>
+    Effect.gen(function* () {
+      const bytes = new Uint8Array([5, 8, 13]);
+      const first = yield* issueCadEstimate(bytes);
+      const second = yield* issueCadEstimate(bytes);
+      const token = (url: string) => url.slice(ASSET_ROUTE_PREFIX.length + 1).split("/")[0]!;
+      const read = (url: string) => resolveAsset(token(url), "estimate.cadm");
+      expect(first.relativeUrl).not.toEqual(second.relativeUrl);
+      expect(yield* read(first.relativeUrl)).toMatchObject({ kind: "cad-estimate", bytes });
+      expect(yield* resolveAsset(token(first.relativeUrl), "model.cadm")).toBeNull();
+      first.release();
+      expect(yield* read(first.relativeUrl)).toBeNull();
+      expect(yield* read(second.relativeUrl)).toMatchObject({ kind: "cad-estimate", bytes });
+      second.release();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   describe("readMcpAppHtml", () => {
     it.effect("rejects snapshots one byte past the limit and much larger files", () =>
       Effect.gen(function* () {
