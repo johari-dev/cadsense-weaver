@@ -1,6 +1,7 @@
 import type {
   CadDraft,
   CadDraftCause,
+  CadModelBase,
   CadDraftVerdict,
   CadLocalResult,
   ThreadId,
@@ -10,6 +11,8 @@ import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import type * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import type * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import type { McpThreadCaller } from "../../McpInvocationContext.ts";
+import { sameJson } from "../../../cad/mirror/featureList.ts";
+import { identify, partChanges } from "./partChanges.ts";
 import { inTime } from "./inTime.ts";
 import { matchesDraft } from "./rebuilt.ts";
 
@@ -106,19 +109,125 @@ export const sketchNotice = (
   ];
 };
 
+type Drawing = {
+  model: string | CadModelBase | null;
+  made: NonNullable<CadLocalResult["partly"]>["made"];
+  doubtful: string[];
+  missing: string[];
+  incomplete: boolean;
+};
+
+const drawingOf = (
+  draft: CadDraft,
+  result: CadLocalResult | null,
+  local: CadLocalRebuilds.CadLocalRebuilds["Service"],
+): Drawing | null => {
+  if (!result || !matchesDraft(result, draft) || result.referencePending) return null;
+  const { partly, coverage } = result;
+  if (partly ? local.isBlocked(partly) : result.stop) return null;
+  return {
+    model: partly?.modelId ?? result.modelId,
+    made: partly?.made ?? [],
+    doubtful: partly?.doubtful.map((p) => p.partId) ?? [],
+    missing: coverage?.sizes.flatMap((size) => size.missingParts ?? []) ?? [],
+    incomplete: !!(
+      partly?.missesParts ||
+      partly?.leftOut.length ||
+      coverage?.features.some((f) => !f.drawn) ||
+      coverage?.sizes.some((s) => !s.drawn)
+    ),
+  };
+};
+
+const pending = new WeakMap<McpThreadCaller, { revision: number; before: Drawing }>();
+
+export function trackEdit(
+  caller: McpThreadCaller,
+  local: CadLocalRebuilds.CadLocalRebuilds["Service"],
+  previous: CadLocalResult | null,
+  draft: CadDraft,
+  after: CadDraft,
+) {
+  pending.delete(caller);
+  if (
+    draft.historySince !== after.historySince ||
+    !sameJson(draft.manifest?.source, after.manifest?.source) ||
+    draft.manifest?.accountId !== after.manifest?.accountId ||
+    draft.manifest?.apiVersion !== after.manifest?.apiVersion
+  )
+    return;
+  // Only an untouched copy has the sync as its preceding drawing.
+  const before =
+    drawingOf(draft, previous, local) ??
+    (draft.manifest &&
+    !draft.operations.length &&
+    !draft.variableChanges.length &&
+    !draft.partLooks?.length
+      ? { model: draft.manifest.source, made: [], doubtful: [], missing: [], incomplete: false }
+      : null);
+  if (before) pending.set(caller, { revision: after.revision, before });
+}
+
+export const changedParts = Effect.fnUntraced(function* (
+  caller: McpThreadCaller,
+  local: CadLocalRebuilds.CadLocalRebuilds["Service"],
+  result: CadLocalResult | null,
+  draft: CadDraft,
+  budget: number,
+  late = false,
+) {
+  const edit = pending.get(caller);
+  if (!edit || edit.revision !== draft.revision || budget <= 0) return [];
+  const after = drawingOf(draft, result, local);
+  if (!after) return [];
+  const read = ({ model, made }: Drawing) =>
+    model === null
+      ? Effect.succeed([])
+      : local
+          .partsOfDrawing(caller.threadId, model)
+          .pipe(Effect.map((parts) => parts && identify(parts, made)));
+  const pair = yield* inTime(
+    Effect.all([read(edit.before), read(after)], { concurrency: 2 }),
+    budget,
+  );
+  if (!pair || pending.get(caller) !== edit) return [];
+  pending.delete(caller);
+  const [beforeParts, afterParts] = pair;
+  if (!beforeParts || !afterParts) return [];
+  return [
+    (late ? `Draft revision ${edit.revision}: ` : "") +
+      partChanges(
+        beforeParts,
+        afterParts,
+        [...edit.before.doubtful, ...after.doubtful],
+        [...edit.before.missing, ...after.missing],
+        edit.before.incomplete || after.incomplete,
+      ),
+  ];
+});
+
 /** Sample a finished drawing only. Reopen the draft only to verify an unseen warning. */
-export const lateSketch = Effect.fnUntraced(function* (
+export const lateDrawing = Effect.fnUntraced(function* (
   caller: McpThreadCaller,
   local: CadLocalRebuilds.CadLocalRebuilds["Service"],
   mirror: CadMirror.CadMirror["Service"],
+  includeChanges: boolean,
 ) {
   const input = { threadId: caller.threadId };
-  const { result } = yield* local.current(input);
-  if (!result?.partly?.sketchMoves?.length) return [];
+  const { result, rebuilding } = yield* local.current(input);
+  if (!result) return [];
   const seen = delivered.get(caller);
-  if (seen?.revision === result.draftRevision && seen.causes.has("sketchMoves")) return [];
+  const hasSketch =
+    result.partly?.sketchMoves?.length &&
+    !(seen?.revision === result.draftRevision && seen.causes.has("sketchMoves"));
+  // An early body preview can already have this revision while the worker is running.
+  const hasEdit =
+    includeChanges && rebuilding === null && pending.get(caller)?.revision === result.draftRevision;
+  if (!hasSketch && !hasEdit) return [];
   const draft = yield* inTime(mirror.readDraft(input).pipe(Effect.orElseSucceed(() => null)), 100);
-  return draft ? sketchNotice(caller, result, draft) : [];
+  if (!draft) return [];
+  const changes = hasEdit ? yield* changedParts(caller, local, result, draft, 250, true) : [];
+  return [...changes, ...sketchNotice(caller, result, draft)];
 });
 
 const describe = (cause: CadDraftCause) => {

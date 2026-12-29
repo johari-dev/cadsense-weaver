@@ -99,7 +99,10 @@ export const rebuildDraft = Effect.fn("CadToolkit.rebuildDraft")(function* (
       : yield* inTime(Effect.result(rebuilds.rebuild({ threadId })), waitMs);
   if (built && Result.isFailure(built))
     return { lines: ["Saved in the draft. This computer could not draw it."], result: null };
-  const result = built?.success ?? (yield* rebuilds.current({ threadId })).result;
+  const timedOut = waitMs !== undefined && built === null;
+  const current = built ? null : yield* rebuilds.current({ threadId });
+  const result =
+    built?.success ?? (timedOut && current?.rebuilding !== null ? null : current?.result);
   if (result && matchesDraft(result, draft))
     return { lines: describeRebuild(draft, result), result };
   return {
@@ -109,5 +112,6 @@ export const rebuildDraft = Effect.fn("CadToolkit.rebuildDraft")(function* (
         : "Saved in the draft. The picture follows.",
     ],
     result: null,
+    timedOut,
   };
 });

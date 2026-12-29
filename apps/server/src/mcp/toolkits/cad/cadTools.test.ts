@@ -29,6 +29,8 @@ import * as Deferred from "effect/Deferred";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -45,6 +47,7 @@ import { makeOnshapeShape } from "../../../cad/local/onshapeShape.testkit.ts";
 import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import { draftBodies } from "../../../cad/assembly/draftBodies.ts";
+import { cadModelPath } from "../../../cad/models/modelPath.ts";
 import { readModelHeader } from "../../../cad/models/readModelHeader.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
@@ -149,6 +152,15 @@ const connect = Effect.fn("connect")(function* (
   );
   let authorization = yield* newAgent;
   const onshapeShape = yield* makeOnshapeShape(mirror);
+  const config = yield* Layer.build(
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-" }),
+  );
+  const { stateDir } = Context.get(config, ServerConfig.ServerConfig);
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs
+    .makeDirectory(path.join(stateDir, "cad-models"), { recursive: true })
+    .pipe(Effect.orDie);
   /** How the part stands to the robot. Brings it up to date first where the real one could. */
   let lag: Effect.Effect<CadPartAndRobot.PartLag | null> = Effect.succeed(null);
   let localRevision: number | null = null;
@@ -158,6 +170,7 @@ const connect = Effect.fn("connect")(function* (
   let batch: CadBatch | null = null;
   const scheduled: number[] = [];
   let picture = (result: CadLocalResult) => result;
+  let rebuilding = false;
   let verdict: CadDraftVerdict | null = null;
   const finished = yield* Queue.unbounded<number>();
   let build: Effect.Effect<void> = Effect.die("No local rebuild service.");
@@ -212,13 +225,17 @@ const connect = Effect.fn("connect")(function* (
       Layer.updateService(CadLocalRebuilds.CadLocalRebuilds, (local) => ({
         ...local,
         current: (input) =>
-          local
-            .current(input)
-            .pipe(
-              Effect.map((state) =>
-                state.result ? { ...state, result: picture(state.result) } : state,
-              ),
+          local.current(input).pipe(
+            Effect.map((state) =>
+              state.result
+                ? {
+                    ...state,
+                    result: picture(state.result),
+                    ...(rebuilding && { rebuilding: state.result.draftRevision }),
+                  }
+                : state,
             ),
+          ),
         rebuild: (input) =>
           isDiskFull
             ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
@@ -252,6 +269,9 @@ const connect = Effect.fn("connect")(function* (
                   yield* beforeRebuilt;
                   if (source._tag === "local") localRevision = source.draftRevision;
                   shapeId = source.modelId;
+                  yield* fs
+                    .copyFile(modelPath, cadModelPath(path, stateDir, source.modelId))
+                    .pipe(Effect.orDie);
                   shape = yield* readModelHeader(modelPath).pipe(
                     Effect.provide(NodeServices.layer),
                     Effect.orDie,
@@ -281,7 +301,7 @@ const connect = Effect.fn("connect")(function* (
                 ),
             }),
           ),
-          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-" })),
+          Layer.provide(Layer.succeedContext(config)),
           Layer.provide(NodeServices.layer),
         ),
       ),
@@ -456,7 +476,10 @@ const connect = Effect.fn("connect")(function* (
             : null;
       }),
     scheduled,
-    picture: (change: typeof picture) => void (picture = change),
+    picture: (change: typeof picture, inProgress = false) => {
+      picture = change;
+      rebuilding = inProgress;
+    },
     judge: (state: CadDraftVerdict) => void (verdict = state),
     build,
     finished: Queue.take(finished),
@@ -528,6 +551,27 @@ const update = (featureId: string, ...parameters: ReadonlyArray<object>) => ({
   featureId,
   changes: { parameters },
 });
+
+// A rebuild can make the very same drawing again. Compare adjacent files, even
+// when the second edit only renames a feature. A late answer belongs to one caller
+// and revision, and a doubtful part cannot be counted as unchanged.
+live("cad_edit compares the drawing to the one immediately before each edit", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    yield* agent.build;
+    const first = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update(ids.thickness, quantity("lengthValue", "14 mm"))],
+    });
+    expect(first.rebuilt.join(" ")).toContain("Changed:");
+    const second = yield* agent.call("cad_edit", {
+      revision: first.revision,
+      edits: [{ action: "update", featureId: ids.bore, changes: { name: "Renamed bore" } }],
+    });
+    expect(second.rebuilt).toContain("Nothing changed in the drawing.");
+    expect((yield* agent.call("cad_read")).preview).toBeUndefined();
+  }),
+);
 
 live("quoted draft revisions keep the same edit, stale and milestone checks", () =>
   Effect.gen(function* () {
@@ -965,7 +1009,7 @@ live("a slow build outlives the edit, and a check never measures the previous dr
       }),
     );
     yield* Deferred.await(started);
-    yield* TestClock.adjust("2 seconds");
+    yield* TestClock.adjust("8 seconds");
     const saved = yield* Fiber.join(edit);
     expect(saved.revision).toBe(2);
     expect(agent.scheduled).toEqual([saved.revision]);
@@ -975,12 +1019,66 @@ live("a slow build outlives the edit, and a check never measures the previous dr
     expect(before.parts).toEqual([]);
     expect(before.revision).toBe(2);
     expect(agent.scheduled).toEqual([saved.revision]);
-    agent.picture(movedPoints);
     yield* Deferred.succeed(gate, undefined);
     expect(yield* agent.finished).toBe(saved.revision);
+    // The viewer can get a body preview while the worker still has this revision.
+    agent.picture(
+      (result) => ({
+        ...result,
+        partly: {
+          modelId: result.modelId!,
+          bodyPreview: true,
+          features: [],
+          made: [],
+          doubtful: [],
+          leftOut: [],
+        },
+      }),
+      true,
+    );
+    expect((yield* agent.call("cad_read")).preview).toBeUndefined();
+    agent.picture(movedPoints);
     const after = yield* agent.call("cad_check");
     expect(after.parts.join(" ")).toContain("96 x");
     expect(after.preview?.join(" ")).toContain("pin");
+    expect(after.preview?.join(" ")).toContain("Draft revision 2: Changed:");
+    expect((yield* agent.call("cad_read")).preview).toBeUndefined();
+  }),
+);
+
+// When edits overlap, a rebuild can finish during the second save. Dropping it
+// loses both the late answer and the baseline for the second comparison.
+live("the previous drawing finishes during the next edit", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    yield* agent.build;
+    const gate = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<void>();
+    agent.holdStart(
+      Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(gate))),
+    );
+    const edit = yield* Effect.forkChild(
+      agent.call("cad_edit", {
+        revision: 1,
+        edits: [update(ids.thickness, quantity("lengthValue", "14 mm"))],
+      }),
+    );
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("8 seconds");
+    const saved = yield* Fiber.join(edit);
+    expect(saved.preview).toBeUndefined();
+    agent.afterSave(
+      Effect.gen(function* () {
+        yield* Deferred.succeed(gate, undefined);
+        expect(yield* agent.finished).toBe(saved.revision);
+      }),
+    );
+    const next = yield* agent.call("cad_edit", {
+      revision: saved.revision,
+      edits: [{ action: "update", featureId: ids.bore, changes: { name: "Renamed bore" } }],
+    });
+    expect(next.preview?.join(" ")).toContain("Draft revision 2: Changed:");
+    expect(next.rebuilt).toContain("Nothing changed in the drawing.");
     expect((yield* agent.call("cad_read")).preview).toBeUndefined();
   }),
 );
@@ -1101,6 +1199,48 @@ const naming = (featureId: string, name: string, more: object = {}) => ({
   name,
   ...more,
 });
+
+live("cad_edit names new and gone parts, and never counts doubtful parts as unchanged", () =>
+  Effect.gen(function* () {
+    const agent = yield* emptyPart();
+    const first = yield* agent.call("cad_edit", {
+      revision: agent.revision,
+      edits: adding(...blocks("rail", "Rail", [0])),
+    });
+    const second = yield* agent.call("cad_edit", {
+      revision: first.revision,
+      edits: adding(...blocks("lid", "Lid", [0.2])),
+    });
+    expect(second.rebuilt).toContain(
+      "Changed: Lid (1 of 2 parts). The other part looks as before.",
+    );
+    const rail = agent.drawnParts().find(({ name }) => name === "Rail")!;
+    agent.picture((result) =>
+      result.draftRevision === second.revision
+        ? result
+        : {
+            ...result,
+            modelId: null,
+            stop: { reason: "not-supported", featureId: null, message: "Incomplete" },
+            partly: {
+              modelId: result.modelId!,
+              made: [],
+              features: [],
+              leftOut: [],
+              doubtful: [{ partId: rail.partId, name: rail.name }],
+            },
+          },
+    );
+    const third = yield* agent.call("cad_edit", {
+      revision: second.revision,
+      edits: [{ action: "delete", featureId: "lid" }],
+    });
+    expect(third.rebuilt).toContain(
+      "Changed: Lid (1 of 2 parts). The other part looks as before. It couldn’t be recalculated here.",
+    );
+    expect(third.rebuilt.join(" ")).not.toMatch(/the same|Nothing changed/);
+  }),
+);
 
 live("V1 draws a part and names it in one call, and one undo takes back both", () =>
   Effect.gen(function* () {
@@ -2807,6 +2947,135 @@ const setSpan = (expression: string, more = {}) => ({
   expression,
   ...more,
 });
+
+// Returning at two seconds hides the size result. Waiting eight for every
+// edit stalls ordinary work. A timed-out edit can only name synced uses.
+for (const [kind, seconds, deadline] of [
+  ["shared", 3, 3],
+  ["local", 7, 7],
+  ["shared", 9, 8],
+  ["feature", 3, 2],
+  ["mixed", 3, 2],
+] as const)
+  live(`cad_edit local deadline for ${kind} at ${seconds}s`, () =>
+    Effect.gen(function* () {
+      const shared = kind === "shared" || kind === "mixed";
+      const agent = yield* connect(
+        shared ? bracket.features.slice(1) : bracket.features,
+        shared ? [{ ...sizes, variables: [size("width", "80 mm"), size("thk", "3 mm")] }] : [],
+      );
+      yield* agent.build;
+      const started = yield* Deferred.make<void>();
+      agent.holdStart(
+        Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.sleep(seconds * 1000))),
+      );
+      const edits = [
+        ...(shared ? [setSpan("96 mm", { name: "#width" })] : []),
+        // The synced part defines its own #thk before the extrusions that use it.
+        ...(seconds === 9 ? [setSpan("5 mm", { name: "thk" })] : []),
+        ...(kind === "local" ? [update(ids.width, quantity("lengthValue", "96 mm"))] : []),
+        ...(kind === "feature" || kind === "mixed"
+          ? [{ action: "update", featureId: ids.bore, changes: { name: "Renamed bore" } }]
+          : []),
+      ];
+      const running = yield* Effect.forkChild(
+        Effect.gen(function* () {
+          const answer = yield* agent.call("cad_edit", { revision: 1, edits });
+          return { answer, at: yield* Clock.currentTimeMillis };
+        }),
+      );
+      yield* Deferred.await(started);
+      const start = yield* Clock.currentTimeMillis;
+      yield* TestClock.adjust(deadline * 1000);
+      const { answer, at } = yield* Fiber.join(running);
+      expect(at - start).toBe(deadline * 1000);
+      if (seconds <= deadline) {
+        expect(answer.rebuilt.join(" ")).toContain("Changed: Boss (1 of 1 part)");
+        expect(answer.rebuilt.join(" ")).not.toContain("is used by");
+      } else {
+        expect(answer.rebuilt[0]).toContain("picture follows");
+        expect(answer.rebuilt.join(" ")).not.toContain("#thk is used by");
+        expect(answer.rebuilt.join(" ").includes("#width is used by Base sketch")).toBe(
+          deadline === 8,
+        );
+        yield* TestClock.adjust((seconds - deadline) * 1000);
+        expect(yield* agent.finished).toBe(answer.revision);
+        if (deadline === 8)
+          expect((yield* agent.call("cad_read")).preview?.join(" ")).toContain("Changed: Boss");
+      }
+    }),
+  );
+
+// A named part still uses the assembly budget. A variable can be listed
+// for editing even when the part imports that name from another table.
+live("a named assembly part keeps the two-second local budget", () =>
+  Effect.gen(function* () {
+    let robot:
+      | Effect.Success<ReturnType<CadAssemblies.CadAssemblies["Service"]["read"]>>
+      | undefined;
+    const agent = yield* connect(bracket.features, [sizes], () =>
+      robot ? Effect.succeed(robot) : Effect.die("no robot"),
+    );
+    const source = agent.drafts.get(mine)!.manifest!.source;
+    robot = {
+      revision: 7,
+      assembly: {
+        formatVersion: 1,
+        name: "Robot",
+        ref: { ...source, elementId: OnshapeElementId.make("b".repeat(24)) },
+        sources: [{ ...source, versionId: null, configuration: "default" }],
+        pieces: [
+          {
+            name: "Bracket",
+            path: ["bracket"],
+            state: "shown",
+            kind: "part",
+            transform: null,
+            isHidden: false,
+            shape: { source: 0, partId: "body" },
+          },
+        ],
+      },
+    };
+    yield* agent.build;
+    agent.holdStart(Effect.sleep("10 seconds"));
+    const [answer, elapsed] = yield* timed(
+      agent.call("cad_edit", {
+        revision: 1,
+        part: "Bracket",
+        edits: [update(ids.width, quantity("lengthValue", "96 mm"))],
+      }),
+    );
+    yield* TestClock.adjust("10 seconds");
+    expect(answer.rebuilt).toEqual(["Saved in the draft. The picture follows."]);
+    expect(elapsed).toBeLessThan(5000);
+  }),
+);
+live("the size fallback ignores an identically named row in a different table", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features.slice(1), [
+      {
+        ...sizes,
+        variables: [size("span", "80 mm")],
+        whole: [size("span", "80 mm"), size("width", "20 mm")],
+      },
+      {
+        variableStudioReference: { referenceElementId: "b".repeat(24) },
+        variables: [size("width", "80 mm")],
+      },
+    ]);
+    yield* agent.build;
+    agent.holdStart(Effect.sleep("10 seconds"));
+    const [answer] = yield* timed(
+      agent.call("cad_edit", {
+        revision: 1,
+        edits: [setSpan("36 mm", { table: SIZES, name: "width" })],
+      }),
+    );
+    yield* TestClock.adjust("10 seconds");
+    expect(answer.rebuilt).toEqual(["Saved in the draft. The picture follows."]);
+  }),
+);
 
 for (const order of ["numeric", "robot first", "draft first", "both", "next send"] as const)
   live(`cad_edit carries a shared size across its own checked merge only (${order})`, () =>
