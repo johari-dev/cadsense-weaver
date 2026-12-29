@@ -154,6 +154,32 @@ describe("points and dimensions", () => {
       ).toEqual(near([12, 16]));
   });
 
+  // A signed expression can cross zero after an edit. Neither the drawn
+  // side nor an absolute value may override the specified alignment.
+  it("reverses the aligned direction for a negative point distance", () => {
+    for (const direction of ["HORIZONTAL", "VERTICAL"]) {
+      for (const alignment of ["ALIGNED", "ANTI_ALIGNED"]) {
+        const signed = alignment === "ALIGNED" ? -7 : 7;
+        const [side] = solved(
+          [line("side", [0, 0], [3, 4])],
+          [
+            fix("side.start"),
+            distance("3 mm - 10 mm", "side.start", "side.end", { direction, alignment }),
+          ],
+        );
+        expect(side!.end).toEqual(near(direction === "HORIZONTAL" ? [signed, 4] : [3, signed]));
+      }
+    }
+  });
+
+  it("declines a negative point distance with no alignment to reverse", () => {
+    const { why } = solve(
+      [line("side", [0, 0], [3, 4])],
+      [fix("side.start"), distance("-7 mm", "side.start", "side.end", { direction: "VERTICAL" })],
+    );
+    expect(why).toContain("negative VERTICAL");
+  });
+
   it("takes a distance of zero along an axis with either alignment", () => {
     for (const alignment of ["ALIGNED", "ANTI_ALIGNED"])
       expect(
