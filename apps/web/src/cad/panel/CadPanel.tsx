@@ -1389,7 +1389,14 @@ function OpenedPartStudio(props: {
       : null;
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
-  const cutting = cutPart === openPart && !provisional;
+  const cutting = cutPart === openPart;
+  // The worker highlights hits even without a listener in the editor.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- switch the shared viewer's pick mode before it can receive input
+  useLayoutEffect(() => {
+    if (!viewer || !savedSizePending) return;
+    viewer.setPickMode("none");
+    return () => viewer.setPickMode("geometry");
+  }, [viewer, savedSizePending]);
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
   // A milestone is not the draft, so there is nothing on it to edit. What is only there while a button is
   // held is not for editing either.
@@ -1629,7 +1636,7 @@ function OpenedPartStudio(props: {
       {cutting ? (
         <CadSection
           key={openPart}
-          viewer={viewer}
+          viewer={provisional ? null : viewer}
           unit={draft === null ? "mm" : lengthUnit(draft.workingFeatures)}
           bar={sectionBar}
           onClose={() => setCutPart(null)}

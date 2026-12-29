@@ -915,7 +915,7 @@ function receive(message: CadViewerMessage) {
   if (fitFrom && (message.type === "drag" || message.type === "wheel")) fitFrom = null;
   switch (message.type) {
     case "click": {
-      if (showing && !showing.drawn) return;
+      if (pickMode === "none" || (showing && !showing.drawn)) return;
       const picture = visiblePicture();
       if (!picture) return;
       const hit = pick(message.at, picture.size, covered ? picture : shown);

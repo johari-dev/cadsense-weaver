@@ -381,6 +381,7 @@ export function pickModel(
     readonly edgeReach: number;
   },
 ): CadHit | null {
+  if (view.mode === "none") return null;
   const { parts, meshes } = geometry.header;
   const { near, far } = uncut(ray, view.section);
 
