@@ -52,6 +52,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -118,6 +119,9 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  S16: "A queued or newer preview writes ahead of the clicked Send and holds the only desktop write slot.",
+  S17: "Waiting for Send blocks its own preview, loses the next edit or writes a stale draft after refresh.",
+  S18: "A slow drawing after the receipt keeps a fresh preview waiting for a finished Send.",
   S15: "The pinned tab directory lacks per-tab versions, so the check never reaches dependent studios.",
   S14: "A fast receipt omits checked shared tabs, names unrelated ones, or adds late details to a newer Send.",
   S9: "The desktop serializes a preview feature read on the write queue, so a ready merge still waits.",
@@ -373,6 +377,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     null;
   let beforeSyncReads = () => {};
   let beforeImport = Effect.void;
+  let settling = Effect.void;
   let robotStatus: Stream.Stream<CadAssemblyStatus | null> = Stream.make(null);
   let resumed = 0;
   let resumedShapes = 0;
@@ -486,7 +491,11 @@ const startWorld = Effect.fn("startWorld")(function* (
   });
   let signedIn = accountId;
   let sessions: Stream.Stream<OnshapeSession> = Stream.empty;
+  const sessionStarted = yield* Deferred.make<void>();
+  let sessionReads = 0;
+  let immediateSize: number | undefined;
   let listVersions = false;
+  let desktopQueue: Semaphore.Semaphore | undefined;
   const accounts = new Set([accountId]);
   const bridge: OnshapeBridge.OnshapeBridge["Service"] = {
     call: (call) =>
@@ -495,7 +504,9 @@ const startWorld = Effect.fn("startWorld")(function* (
         if (signedIn !== accountId && call.accountId !== signedIn)
           return Effect.fail(new OnshapeSignedOutError());
         const isElsewhere = call.path.includes(places.elsewhere.documentId);
-        const answer = (isElsewhere ? elsewhere : onshape).call(call);
+        const request = (isElsewhere ? elsewhere : onshape).call(call);
+        const answer =
+          desktopQueue && call.route === "apply" ? desktopQueue.withPermit(request) : request;
         if (!listVersions || !isListRead(call)) return answer;
         return answer.pipe(
           Effect.map((reply) => ({
@@ -508,7 +519,11 @@ const startWorld = Effect.fn("startWorld")(function* (
           })),
         );
       }),
-    session: Stream.suspend(() => sessions),
+    session: Stream.suspend(() => {
+      sessionReads++;
+      Deferred.doneUnsafe(sessionStarted, Effect.void);
+      return sessions;
+    }),
   };
   const on = {
     documentId: OnshapeDocumentId.make(places.here.documentId),
@@ -641,7 +656,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     Layer.provide(
       Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
         syncPart,
-        settled: () => Effect.void,
+        settled: () => settling,
         followMerge: ({ source }) =>
           Effect.sync(() => {
             const isMain = source.microversionId === places[place].onshape.main().microversion;
@@ -782,6 +797,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
+        committedSizes: () => Stream.empty,
         sizesBeforeSend: () => undefined,
         hasPart: () => Effect.die("unused"),
         hasSmallPart: () => Effect.die("unused"),
@@ -974,7 +990,12 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
-        current: () => SubscriptionRef.get(local),
+        current: () =>
+          SubscriptionRef.get(local).pipe(
+            Effect.map((state) =>
+              immediateSize === undefined ? state : { ...state, immediateSize },
+            ),
+          ),
         watch: () => SubscriptionRef.changes(local),
         rebuild: () => Effect.die("A batch needs no preview."),
         rebuildMilestone: () => Effect.die("A batch needs no milestone."),
@@ -1124,11 +1145,17 @@ const startWorld = Effect.fn("startWorld")(function* (
       accounts.add(signedIn);
       draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
     },
+    sessionStarted: Deferred.await(sessionStarted),
+    sessionReads: () => sessionReads,
+    immediateSize: () => {
+      immediateSize = draft.revision;
+    },
     watch: () => batches().watchDraft({ threadId }),
     previewStatus: (result?: CadLocalResult) =>
       batches()
         .previewStatus({ threadId }, result)
         .pipe(Stream.runHead, Effect.map(Option.getOrThrow)),
+    placementPreview: () => batches().previewFor(threadId, draft.revision),
     preview: () => batches().previewFor(threadId, draft.revision).pipe(Stream.runLast),
     previewSignedOut: () => {
       sessions = Stream.make({ _tag: "signed-out" });
@@ -1178,6 +1205,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     includeListVersions: () => {
       listVersions = true;
+    },
+    serializeDesktopWrites: (queue: Semaphore.Semaphore) => {
+      desktopQueue = queue;
     },
     keepLaterEdits: () => {
       keepLater = true;
@@ -1521,6 +1551,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     pauseImport: (until: Effect.Effect<void>) => {
       beforeImport = until;
+    },
+    pauseDrawing: (until: Effect.Effect<void>) => {
+      settling = until;
     },
     beforeSync: (act: () => void) => {
       beforeSyncReads = act;
@@ -5754,6 +5787,149 @@ scenario("Preview: an agent sees a branch refusal hidden by a complete local dra
   }),
 );
 
+const withRefusedPost = (world: World, depth = "4 mm") => {
+  world.change(
+    all(
+      addLast(extrude("base", "Base", "Sketch", depth)),
+      addLast(extrude("post", "Post", "Sketch", "8 mm")),
+      addLast(extrude("cap", "Cap", "post", "1 mm")),
+    ),
+  );
+  refuseAdd(world, "Post");
+};
+
+for (const slow of ["features", "geometry", "named body"] as const)
+  scenario(`Preview: checked partial drawing keeps the refusal (${slow})`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      withRefusedPost(world);
+      const release = yield* Deferred.make<void>();
+      if (slow === "named body") world.look(lookOf("base", { name: "Mount" }));
+      else if (slow === "geometry")
+        onshape.interfere({ on: isFaces, before: Deferred.await(release) });
+      else {
+        onshape.interfere({ on: isFaces, after: Deferred.succeed(release, undefined) });
+        onshape.interfere({ on: isListRead, after: Deferred.await(release) });
+      }
+      yield* world.built();
+      const drawing = yield* world.watch().pipe(
+        Stream.map(({ preview }) => preview),
+        Stream.tap((preview) =>
+          Effect.gen(function* () {
+            assert.notStrictEqual(preview?._tag, "ready");
+            if (preview?._tag !== "failed") return;
+            assert.include(preview.problems[0], { name: "Post", reason: "No such option" });
+            assert.strictEqual((yield* world.previewStatus())?._tag, "failed");
+            yield* Deferred.succeed(release, undefined);
+          }),
+        ),
+        Stream.filter((preview) => preview?._tag === "failed" && !!preview.partial),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+        Effect.timeout("5 seconds"),
+      );
+      if (drawing?._tag !== "failed" || !drawing.partial) return assert.fail("missing drawing");
+      assert.strictEqual(drawing.partial.modelId, "what Onshape rebuilt");
+      assert.strictEqual(drawing.partial.omitted, 2);
+      assert.deepEqual(onshape.calls.filter(isAdd).map(addedName), ["Base", "Post"]);
+      assert.strictEqual(onshape.branches()[0]!.studio.features.at(-1)?.name, "Base");
+      assert.isTrue(onshape.calls.some(isListRead));
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(world.tryMerge(drawing.partial.batchId))));
+      assert.isNull(yield* world.read);
+      refuseAdd(world, "Post");
+      const sent = yield* applyAndSettle(world);
+      assert.notStrictEqual(sent.batchId, drawing.partial.batchId);
+      assert.strictEqual(sent.state._tag, "failed");
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+      yield* neverMerges(world);
+    }),
+  );
+
+scenario("Preview: Back to draft keeps a checked partial drawing for the same refusal", (world) =>
+  Effect.gen(function* () {
+    withRefusedPost(world);
+    yield* world.built();
+    let sent = false;
+    const shown = yield* world.watch().pipe(
+      Stream.map(({ preview }) => preview),
+      Stream.filter((preview) => preview?._tag === "failed"),
+      Stream.filter((preview) => sent || !!preview.partial),
+      Stream.tap(() =>
+        Effect.gen(function* () {
+          if (sent) return;
+          sent = true;
+          refuseAdd(world, "Post");
+          assert.strictEqual((yield* applyAndSettle(world)).state._tag, "failed");
+          yield* world.discard;
+        }),
+      ),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.timeout("6 seconds"),
+    );
+    assert.isDefined(shown[0]?.partial);
+    assert.deepEqual(shown[1]?.partial, shown[0]?.partial);
+    assert.isFalse(world.onshape.calls.some(isMerge));
+  }),
+);
+
+for (const action of ["Send", "edit"] as const)
+  scenario(`Preview: ${action} can leave a refused preview behind while geometry loads`, (world) =>
+    Effect.gen(function* () {
+      withRefusedPost(world);
+      const refused = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      world.onshape.interfere({
+        on: isFaces,
+        before: Effect.never.pipe(Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined))),
+      });
+      yield* world.built();
+      const watching = yield* world.watch().pipe(
+        Stream.tap(({ preview }) =>
+          preview?._tag === "failed" ? Deferred.succeed(refused, undefined) : Effect.void,
+        ),
+        Stream.filter(({ preview }) => preview?._tag === "ready"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(refused).pipe(Effect.timeout("6 seconds"));
+      if (action === "Send") {
+        refuseAdd(world, "Post");
+        const sent = yield* applyAndSettle(world).pipe(Effect.timeout("6 seconds"));
+        assert.strictEqual(sent.state._tag, "failed");
+        yield* Deferred.await(cancelled).pipe(Effect.timeout("3 seconds"));
+        assert.strictEqual((yield* world.previewStatus())?._tag, "failed");
+        yield* Fiber.interrupt(watching);
+        yield* neverMerges(world);
+      } else {
+        world.change(setValue("Boss", "depth", "7 mm"));
+        yield* world.built();
+        const next = Option.getOrThrow(
+          yield* Fiber.join(watching).pipe(Effect.timeout("6 seconds")),
+        );
+        assert.strictEqual(next.preview?.draftRevision, world.draft().revision);
+        yield* Deferred.await(cancelled).pipe(Effect.timeout("3 seconds"));
+      }
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 2);
+    }),
+  );
+
+scenario(
+  "Preview: a refused preview with a broken earlier feature has no partial drawing",
+  (world) =>
+    Effect.gen(function* () {
+      withRefusedPost(world, "999 mm");
+      yield* world.built();
+      const shown = yield* previewed(world);
+      if (shown._tag !== "failed") return assert.fail(shown._tag);
+      assert.notProperty(shown, "partial");
+      assert.includeMembers(
+        shown.problems.map(({ name }) => name),
+        ["Post", "Base"],
+      );
+    }),
+);
+
 scenario("Preview: an agent follows a refusal without starting a second branch", (world) =>
   Effect.gen(function* () {
     world.change(addLast(extrude("post", "Post", "Sketch", "8 mm")));
@@ -5762,6 +5938,7 @@ scenario("Preview: an agent follows a refusal without starting a second branch",
     const answer = yield* previewed(world);
     if (answer._tag !== "failed") return assert.fail(answer._tag);
     assert.include(answer.problems[0], { name: "Post", reason: "No such option" });
+    assert.notProperty(answer, "partial");
     const calls = world.onshape.calls.length;
     assert.deepEqual(yield* world.previewStatus(), answer);
     world.change(setValue("Boss", "depth", "6 mm"));
@@ -5919,6 +6096,61 @@ scenario("Preview: early rebuild ends locally before typing settles", (world) =>
     assert.deepEqual(world.onshape.calls, []);
   }).pipe(Effect.provide(TestClock.layer())),
 );
+
+// Both automatic previews share the same quiet time. A slow rebuild
+// already waited 650 ms, an unmatched assembly asks directly.
+for (const slow of [false, true]) {
+  scenario(
+    `Preview: a saved size gives Undo time before remote work (slow: ${slow})`,
+    (world) =>
+      Effect.gen(function* () {
+        if (slow) world.change(setValue("Boss", "depth", "6 mm"));
+        world.changeVariable();
+        world.immediateSize();
+        yield* world.rebuilding("incomplete");
+        const requests = slow
+          ? world.watch().pipe(Stream.map((s) => s.preview ?? null))
+          : world.placementPreview();
+        const building = yield* Deferred.make<void>();
+        const seen = yield* Deferred.make<void>();
+        // Recovery subscribes once on startup, independently of any preview.
+        yield* world.sessionStarted;
+        const reads = world.sessionReads();
+        const watch = yield* requests.pipe(
+          Stream.runForEach((p) =>
+            Deferred.succeed(p?._tag === "building" ? building : seen, undefined),
+          ),
+          Effect.forkScoped,
+        );
+        if (slow) {
+          yield* Deferred.await(seen);
+          yield* TestClock.adjust("650 millis");
+        }
+        yield* Deferred.await(building);
+        yield* TestClock.adjust(slow ? "250 millis" : "900 millis");
+        assert.strictEqual(world.sessionReads(), reads);
+        world.undoVariable();
+        yield* world.built(true);
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.interrupt(watch);
+        assert.deepEqual(world.onshape.calls, []);
+        world.changeVariable();
+        world.immediateSize();
+        const started = yield* Deferred.make<void>();
+        const next = yield* world.placementPreview().pipe(
+          Stream.tap(() => Deferred.succeed(started, undefined)),
+          Stream.runLast,
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("1100 millis");
+        assert.strictEqual(Option.getOrThrow(yield* Fiber.join(next))?._tag, "ready");
+        assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+    plate,
+    withSizes,
+  );
+}
 
 // A slow local build must not hold up the exact preview. A late local answer, even
 // a complete one, must neither cancel the branch already in use nor start another.
@@ -18978,6 +19210,73 @@ const onBranch =
 
 const rebuildRead = (call: OnshapeCall) =>
   isListRead(call) || isFaces(call) || call.path.endsWith("/parts");
+tableScenario("Size Send: S16 S17 S18 a newer preview waits for the receipt only", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.keepLaterEdits();
+    world.serializeDesktopWrites(yield* Semaphore.make(1));
+    const reading = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const previewWrite = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const drawing = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    world.pauseDrawing(
+      Deferred.succeed(drawing, undefined).pipe(Effect.andThen(Deferred.await(finish))),
+    );
+    // The branch's first table read runs outside the desktop apply queue.
+    onshape.interfere({
+      on: onBranch(world, isTableRead),
+      after: Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+    });
+    onshape.interfere({
+      on: (call) => isTableWrite(call) && JSON.stringify(call).includes("48 mm"),
+      before: Deferred.succeed(previewWrite, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      ),
+    });
+    world.changeVariable("width", "60 mm");
+    yield* world.built(true);
+    yield* world.sendAll;
+    yield* Deferred.await(reading).pipe(Effect.timeout("3 seconds"));
+    world.undoVariable();
+    world.changeVariable("width", "48 mm");
+    yield* world.built();
+    const pending = yield* Effect.forkScoped(world.preview());
+    // Prove the preview reached the document lock while Send was still reading.
+    yield* world
+      .duringPreviewLookup(() => onshape.events.push("Preview: looking up the workspace for 48 mm"))
+      .pipe(Effect.timeout("3 seconds"));
+    yield* Deferred.await(previewWrite).pipe(Effect.timeoutOption("1 second"));
+    yield* Deferred.succeed(resume, undefined);
+    const receipt = yield* world.rested.pipe(
+      Effect.timeoutOption("2 seconds"),
+      Effect.ensuring(Deferred.succeed(release, undefined)),
+    );
+    assert.strictEqual(
+      Option.getOrNull(receipt)?.state._tag,
+      "merged",
+      JSON.stringify(onshape.events),
+    );
+    yield* world.refreshed;
+    yield* Deferred.await(drawing).pipe(Effect.timeout("3 seconds"));
+    // The old request is stale. The preview of the rebased edit may proceed
+    // even though the previous robot is still downloading.
+    const ready = yield* Fiber.join(pending).pipe(
+      Effect.tap(() => Effect.sync(() => assert.lengthOf(onshape.calls.filter(isTableWrite), 1))),
+      Effect.andThen(world.built()),
+      Effect.andThen(Effect.suspend(() => previewed(world))),
+      Effect.timeoutOption("3 seconds"),
+      Effect.ensuring(Deferred.succeed(finish, undefined)),
+    );
+    assert.strictEqual(sizesIn(world)?.[0], "width 60 mm");
+    assert.strictEqual(world.draft().variableChanges[0]?.expression, "48 mm");
+    assert.lengthOf(onshape.calls.filter(isMerge), 1);
+    assert.strictEqual(Option.getOrNull(ready)?._tag, "ready", JSON.stringify(onshape.events));
+    assert.isTrue(yield* Deferred.isDone(previewWrite));
+    assert.lengthOf(onshape.calls.filter(isTableWrite), 2);
+  }),
+);
 for (const late of ["branch rows", "Main rows", "Main tip"] as const)
   tableScenario(`Size Send: S1 S2 confirm ${late} before reporting success`, (world) =>
     Effect.gen(function* () {
@@ -19008,6 +19307,9 @@ for (const late of ["branch rows", "Main rows", "Main tip"] as const)
       assert.isNotOk(batch.checkedModelId);
       assert.deepEqual(sizesIn(world), newSizes);
       assert.lengthOf(calls.filter(isMerge), 1);
+      yield* world.refreshed;
+      assert.strictEqual(world.lastSent()?.readBackSizesAt, onshape.main().microversion);
+      assert.isUndefined(world.lastSent()?.merged);
     }),
   );
 tableScenario("Size Send: S2 never merge a write the table still lacks", (world) =>

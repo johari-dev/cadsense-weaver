@@ -31,6 +31,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -38,12 +39,21 @@ import { TooltipScrollDismissArea } from "../../components/ui/tooltip";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
+import { IconButton } from "../edit/CadFeatureCard";
+import { isSendProgress, isSendResult } from "./CadBatchCard";
+import { CAD_NOTE_CLASS } from "./surface";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
 import { CadPreviewNote } from "./CadPreviewNote";
 import { differs } from "./CadShapeCheck";
 import { stopText } from "./cadErrorText";
-import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
+import {
+  type CadShape,
+  finishedLocalResult,
+  isFromSameBase,
+  missingFeatures,
+  modelRevision,
+} from "./cadStage";
 import { moveAlong } from "../moveAlong";
 import {
   CompareMilestone,
@@ -68,9 +78,13 @@ const NO_IDS: ReadonlyArray<string> = [];
 /** One timeline for main, saved milestones, the local draft and the temporary branch. */
 export function CadShapeRow(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly statusLine: HTMLDivElement | null;
+  readonly closedWarning: string | null;
+  readonly onCloseWarning: (key: string) => void;
   readonly copy: LocalCopy;
   readonly batch: CadBatch | null;
   readonly rebuild: CadLocalRebuild;
+  readonly repeatedResult: CadLocalResult | null;
   /** Of this Part Studio, oldest first. */
   readonly milestones: ReadonlyArray<CadMilestone>;
   readonly lookingAt: LookedAtMilestone | null;
@@ -81,15 +95,27 @@ export function CadShapeRow(props: {
   readonly isMerging: boolean;
   /** All changes went to Onshape, or are on the way, and are not merged and read into the part yet. */
   readonly isSent: boolean;
+  /** The synced file is the restored draft while its replacement is pending. */
+  readonly restoredRevision: string | null;
   readonly shapes: ReadonlyArray<CadModelSource>;
   readonly shown: CadShape;
+  readonly pickedVersion: boolean;
   readonly seen: Seen;
   readonly onShow: (shape: CadShape) => void;
   readonly retryPreview: (() => void) | null;
 }) {
-  const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes, shown } = props;
+  const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes } = props;
+  const shown = props.restoredRevision && props.shown === "synced" ? "local" : props.shown;
+  const tile = (shape: CadShape) =>
+    props.restoredRevision && shape === "synced" ? "local" : shape;
   const gt = useGT();
-  const news = useLocalNews(copy, batch, rebuild, shapes, shown, props.seen);
+  const result =
+    props.repeatedResult?.draftRevision === copy.draftRevision
+      ? props.repeatedResult
+      : finishedLocalResult(rebuild, copy.draftRevision);
+  const preview =
+    rebuild.preview?.draftRevision === copy.draftRevision ? rebuild.preview : undefined;
+  const news = useLocalNews(copy, batch, result, preview, shapes, shown, props.seen);
   const milestoneName = useMilestoneName();
   const [folded, setFolded] = useShapesFolded();
   /** Milestones whose saved previews leave features out. */
@@ -175,9 +201,10 @@ export function CadShapeRow(props: {
   });
 
   const now = shapes.find((shape) => shape._tag === "local");
-  const isExact = !!now?.preview;
-  const waitingForExact =
-    isExact &&
+  const fromOnshape = !!now?.preview;
+  const partialPreview = now?.preview?._tag === "partial";
+  const waitingForPreview =
+    fromOnshape &&
     shown === "local" &&
     (props.seen?.source._tag !== "local" ||
       props.seen.source.preview?.batchId !== now.preview?.batchId);
@@ -189,8 +216,8 @@ export function CadShapeRow(props: {
   const isOffered =
     shown === "milestone"
       ? milestones.some(({ milestoneId }) => milestoneId === openedId)
-      : shapes.some(({ _tag }) => _tag === shown);
-  const tabStop = isOffered ? shown : shapes[0]?._tag;
+      : shapes.some(({ _tag }) => tile(_tag) === shown);
+  const tabStop = isOffered ? shown : shapes[0] && tile(shapes[0]._tag);
 
   const version = (
     shape: "synced" | "local" | "batch",
@@ -198,14 +225,15 @@ export function CadShapeRow(props: {
     label: string,
     badge?: ReactNode,
   ) => {
-    const source = shapes.find(({ _tag }) => _tag === shape);
+    const source = shapes.find(({ _tag }) => tile(_tag) === shape);
     const retry = shape === "local" ? props.retryPreview : null;
     return (
       <Version
         name={retry ? gt`Try again` : name}
+        shape={shape}
         icon={
           shape === "local"
-            ? isExact
+            ? fromOnshape
               ? CloudIcon
               : LaptopIcon
             : shape === "synced"
@@ -213,7 +241,7 @@ export function CadShapeRow(props: {
               : GitBranchIcon
         }
         aria-label={retry ? gt`Try again` : label}
-        aria-pressed={!retry && shape === shown && !(shape === "local" && waitingForExact)}
+        aria-pressed={!retry && shape === shown && !(shape === "local" && waitingForPreview)}
         // One stop for the Tab key, because there can be a hundred milestones. Arrows do the rest.
         tabIndex={shape === tabStop ? 0 : -1}
         disabled={!retry && source === undefined}
@@ -222,7 +250,10 @@ export function CadShapeRow(props: {
           source && {
             threadRef: props.threadRef,
             source,
-            revision: modelRevision(source, copy, batch),
+            revision:
+              shape === "local" && props.restoredRevision
+                ? props.restoredRevision
+                : modelRevision(source, copy, batch),
           }
         }
         behind={shape === "local" && isBehind}
@@ -236,28 +267,43 @@ export function CadShapeRow(props: {
   // A merge that is under way says nothing about whether the two agree.
   const isReady = batch?.state._tag === "ready-to-merge";
   const isAnother = isReady && differs(batch.state.shape);
-  const { partly } = rebuild.result ?? {};
+  const partly = result?.partly;
   const isAllShown =
     partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts;
-  const isWithoutPreview = rebuild.result?.originalStop !== undefined && partly === undefined;
+  const isWithoutPreview = result?.originalStop !== undefined && partly === undefined;
   const isIncomplete =
-    !rebuild.preview &&
-    rebuild.result !== null &&
-    rebuild.result.stop !== null &&
-    !isWithoutPreview &&
-    !isAllShown;
+    partialPreview ||
+    (!preview && result !== null && result.stop !== null && !isWithoutPreview && !isAllShown);
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
-  // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
-  const isOnshapesTurn = (isWithoutPreview || !!rebuild.preview) && props.isSent;
+  // Send owns progress, but a partial picture still needs its warning until Main arrives.
+  const showingSend = batch && (isSendProgress(batch) || isSendResult(batch));
+  const showingPartial = shown === "local" && isIncomplete;
+  const isOnshapesTurn =
+    props.isSent && (isWithoutPreview || !!preview || (showingSend && !showingPartial));
+  // Only a warning with a way back to it on Now can be closed.
+  const warningKey =
+    now && isIncomplete && news?.text
+      ? JSON.stringify([scopedThreadKey(props.threadRef), now.draftRevision, news.text])
+      : null;
   const shownNews =
-    !isDraftShown || isOnshapesTurn || (isOpen && !folded)
+    !isDraftShown ||
+    isOnshapesTurn ||
+    (isOpen && !folded) ||
+    (warningKey && warningKey === props.closedWarning)
       ? null
-      : waitingForExact && !props.seen?.isCurrent && !showsLocalDraft(props.seen, copy)
+      : waitingForPreview &&
+          result &&
+          !result.modelId &&
+          !partly &&
+          !partialPreview &&
+          !props.seen?.isCurrent &&
+          !props.pickedVersion &&
+          !showsLocalDraft(props.seen, copy)
         ? { title: <CadPreviewNote />, isProblem: false, text: null }
         : news;
-  // Warnings, forms and comparisons need their own space below the model.
-  const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
+  // Only an open form or comparison takes space below the model.
+  const floats = !isOpen;
   /** The buttons beside the shapes stand level with their words, which are the first line of the card. */
   const level = floats ? "self-center" : "mt-0.5 sm:mt-1 pointer-coarse:mt-0.5";
 
@@ -335,18 +381,14 @@ export function CadShapeRow(props: {
               {version(
                 "local",
                 gt`Now`,
-                isExact
-                  ? isBehind
-                    ? [gt`Now, from Onshape`, gt`Without your latest changes`].join(". ")
-                    : gt`Now, from Onshape`
-                  : [
-                      gt`Now, from this computer`,
-                      isBehind ? gt`Without your latest changes` : null,
-                      isIncomplete ? gt`Incomplete` : null,
-                      gt`Not checked by Onshape`,
-                    ]
-                      .filter((each) => each !== null)
-                      .join(". "),
+                [
+                  fromOnshape ? gt`Now, from Onshape` : gt`Now, from this computer`,
+                  isBehind ? gt`Without your latest changes` : null,
+                  isIncomplete ? gt`Incomplete` : null,
+                  fromOnshape ? null : gt`Not checked by Onshape`,
+                ]
+                  .filter((each) => each !== null)
+                  .join(". "),
                 isIncomplete ? (
                   <TileMark icon={TriangleAlertIcon} className="bg-warning text-black" />
                 ) : null,
@@ -379,27 +421,47 @@ export function CadShapeRow(props: {
             </div>
           </TooltipScrollDismissArea>
         )}
-        {/* In the page before it has anything to say, or screen readers miss the first news. */}
-        <div
-          role="status"
-          className={cn("flex shrink-0 flex-col gap-0.5 px-1", !folded && "empty:-mt-2")}
-        >
-          {shownNews === null ? null : (
-            <p
-              className={cn(
-                "font-medium",
-                folded && "truncate leading-8 pointer-coarse:leading-12",
-                shownNews.isProblem && "text-warning-foreground",
+        {/* Keep the live region mounted even when there is nothing to announce. */}
+        {props.statusLine &&
+          createPortal(
+            <>
+              <div
+                role="status"
+                className={cn(
+                  shownNews && CAD_NOTE_CLASS,
+                  "relative flex flex-col gap-0.5 wrap-anywhere empty:sr-only",
+                )}
+              >
+                {shownNews && (
+                  <p
+                    className={cn(
+                      "font-medium",
+                      warningKey && "px-4",
+                      shownNews.isProblem && "text-warning-foreground",
+                    )}
+                  >
+                    {shownNews.title}
+                  </p>
+                )}
+                {shownNews === news && warningKey && (
+                  <div className="absolute top-1 right-1">
+                    <IconButton
+                      label={gt`Close`}
+                      icon={XIcon}
+                      onClick={() => props.onCloseWarning(warningKey)}
+                    />
+                  </div>
+                )}
+                {folded || !shownNews?.text ? null : (
+                  <p className="text-muted-foreground">{shownNews.text}</p>
+                )}
+              </div>
+              {folded || !props.milestonesProblem ? null : (
+                <div className={CAD_NOTE_CLASS}>{props.milestonesProblem}</div>
               )}
-            >
-              {shownNews.title}
-            </p>
+            </>,
+            props.statusLine,
           )}
-          {folded || shownNews === null || shownNews.text === null ? null : (
-            <p className="wrap-anywhere text-muted-foreground">{shownNews.text}</p>
-          )}
-        </div>
-        {folded ? null : props.milestonesProblem}
         {folded && !isAsked ? null : isSaving && canSave ? (
           <SaveMilestone
             threadRef={props.threadRef}
@@ -465,6 +527,7 @@ export function CadShapeRow(props: {
 /** Only opening a tooltip subscribes to the last picture saved by the model viewer. */
 function Version({
   icon: Icon,
+  shape,
   name,
   picture,
   behind,
@@ -473,6 +536,7 @@ function Version({
   ...button
 }: {
   readonly icon: LucideIcon;
+  readonly shape?: "synced" | "local" | "batch";
   readonly name: string;
   readonly picture: CadPictureSlotProps | undefined;
   readonly behind?: boolean;
@@ -512,7 +576,11 @@ function Version({
           type="button"
           {...button}
           aria-description={detail}
-          className="relative flex h-7 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border first:before:hidden hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60 aria-expanded:bg-accent aria-expanded:text-foreground aria-pressed:bg-info/15 aria-pressed:font-medium aria-pressed:text-info-foreground pointer-coarse:h-11"
+          className={cn(
+            shape === "batch" && "w-35 justify-center",
+            shape === "local" && "w-21 justify-center",
+            "relative flex h-7 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border first:before:hidden hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60 aria-expanded:bg-accent aria-expanded:text-foreground aria-pressed:bg-info/15 font-medium aria-pressed:text-info-foreground pointer-coarse:h-11",
+          )}
         >
           <Icon aria-hidden className={cn("size-3.5 shrink-0", behind && "opacity-40")} />
           <span className="truncate">{name}</span>
@@ -545,6 +613,7 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
     switch (batch?.state._tag) {
       case "draft":
       case "applying":
+      case "merging":
         return gt`Sending`;
       case "checking":
         return gt`Checking`;
@@ -565,9 +634,15 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
     }
   };
   const destination = gt`Onshape`;
-  const status = name();
+  // The active one-click send has its own timer and Stop button above the strip.
+  const progress = batch && isSendProgress(batch);
+  const status = !progress
+    ? name()
+    : batch.state._tag === "draft" || batch.state._tag === "applying"
+      ? destination
+      : gt`Sending`;
   const showDestination =
-    batch !== null && (batch.state._tag !== "discarded" || batch.state.mayBeInMain);
+    batch !== null && !progress && (batch.state._tag !== "discarded" || batch.state.mayBeInMain);
   return (
     <SharedTooltipTrigger
       label={destination}
@@ -575,14 +650,14 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
         <div
           role="group"
           aria-label={destination}
-          className="relative flex shrink-0 items-center gap-1.5 px-2 text-muted-foreground before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border"
+          className="relative flex w-35 shrink-0 items-center justify-center gap-1.5 px-2 text-muted-foreground before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border"
         >
           {showDestination ? (
             <span>{destination} ·</span>
           ) : (
             <GitBranchIcon aria-hidden className="size-3.5" />
           )}
-          <span>{status}</span>
+          <span className="truncate">{status}</span>
           {isFailed ? <TileMark icon={XIcon} className="bg-destructive text-white" /> : null}
         </div>
       }
@@ -605,41 +680,36 @@ interface LocalNews {
 function useLocalNews(
   copy: LocalCopy,
   batch: CadBatch | null,
-  { result, preview }: CadLocalRebuild,
+  result: CadLocalResult | null,
+  preview: CadLocalRebuild["preview"],
   shapes: ReadonlyArray<CadModelSource>,
   shown: CadShape,
   seen: Seen,
 ): LocalNews | null {
   const gt = useGT();
   const messages = useMessages();
-  if (copy.operationCount === 0) return null;
-  // Keep the newest visible local drawing quiet while the exact one loads.
-  if (
-    preview &&
-    (preview._tag === "building" || preview.draftRevision < copy.draftRevision) &&
-    showsLocalDraft(seen, copy)
-  )
-    return null;
-  if (preview?.draftRevision === copy.draftRevision) {
-    if (preview._tag === "ready") return null;
+  if (copy.operationCount === 0 || !result) return null;
+  if (preview) {
+    // The local file can be ready before its first frame. Only an actual
+    // refusal or loss of the exact preview needs to interrupt that drawing.
+    if (
+      preview._tag === "ready" ||
+      (preview._tag === "building" &&
+        (result.modelId || result.partly || showsLocalDraft(seen, copy)))
+    )
+      return null;
     return {
       title: <CadPreviewNote key={preview.draftRevision} preview={preview} />,
       text: null,
       isProblem: preview._tag === "failed",
     };
   }
-  if (preview && preview.draftRevision < copy.draftRevision)
-    return { title: <CadPreviewNote key={copy.draftRevision} />, text: null, isProblem: false };
-  // No change to such a part can be shown here. So it is said once, and stays as it is while more are made.
-  const originalStop = result?.originalStop;
-  if (originalStop !== undefined && result?.partly === undefined) {
-    const { stop } = result!;
-    // Its text ends with why the original has no shape. An older draft's can be gone by now.
+  const { originalStop, stop } = result;
+  if (originalStop !== undefined && result.partly === undefined) {
     // One that was not compared was built to its end, so only the original has a stop.
     const isDraftsOwn =
       stop !== null &&
       stop.reason !== "not-compared" &&
-      result!.draftRevision === copy.draftRevision &&
       (stop.featureId !== originalStop.featureId || stop.reason !== originalStop.reason);
     return {
       title: gt`No preview of changes for this part`,
@@ -660,11 +730,6 @@ function useLocalNews(
       isProblem: false,
     };
   }
-  const hasShape = Boolean(result?.modelId ?? result?.partly);
-  if (result === null || (!hasShape && result.draftRevision !== copy.draftRevision)) {
-    return { title: <CadPreviewNote key={copy.draftRevision} />, text: null, isProblem: false };
-  }
-  const { stop } = result;
   const hasModel = result.modelId !== null;
   if (stop === null) {
     if (hasModel) return null;
@@ -755,23 +820,24 @@ function useLocalNews(
 
 /** Says above the model where the shape on screen comes from and what it leaves out. */
 export function CadShapeLabel(props: {
+  readonly onRevealWarning: (() => void) | null;
   readonly shown: CadModelSource;
   readonly merged: boolean;
   readonly isBehind: boolean;
   readonly isPreviewing: boolean;
-  readonly copy: LocalCopy;
+  readonly updating: boolean;
   /** The rebuild that made this computer's shape on screen. */
   readonly result: CadLocalResult | null;
   readonly milestone: CadMilestone | null;
   /** The row below has this shape marked. Then only what it leaves out is seen here. */
   readonly isSaidBelow: boolean;
 }) {
-  const { copy, result, shown, milestone, isSaidBelow } = props;
+  const { result, shown, milestone, isSaidBelow } = props;
   const milestoneName = useMilestoneName();
   const gt = useGT();
   const isDraft = shown._tag === "local";
-  const isExact = isDraft && !!shown.preview;
-  const isLocal = (isDraft && !isExact) || shown._tag === "milestone";
+  const isPreview = isDraft && !!shown.preview;
+  const isLocal = (isDraft && !isPreview) || shown._tag === "milestone";
   const Icon =
     milestone !== null
       ? FlagIcon
@@ -782,14 +848,20 @@ export function CadShapeLabel(props: {
           : CloudIcon;
   const doubtful = isLocal ? (result?.partly?.doubtful.length ?? 0) : 0;
   const count =
-    isLocal && result !== null ? (result.partly?.leftOut ?? missingFeatures(result)).length : 0;
-  const isOlder = props.isBehind || (isDraft && shown.draftRevision !== copy.draftRevision);
+    isDraft && shown.preview?._tag === "partial"
+      ? shown.preview.omitted
+      : isLocal && result !== null
+        ? (result.partly?.leftOut ?? missingFeatures(result)).length
+        : 0;
+  // A previous frame stays visible while Now changes. Its age and uncertain
+  // bodies say nothing about the result still being built or sent.
+  const updating = props.updating && !milestone;
   const leavesOut =
-    props.isPreviewing && !milestone && !isOlder
+    props.isPreviewing && !milestone && !props.isBehind
       ? []
       : [
-          isOlder ? gt`Without your latest changes` : null,
-          doubtful === 0
+          props.isBehind && !updating ? gt`Without your latest changes` : null,
+          doubtful === 0 || updating
             ? null
             : gt`${plural(
                 { count: doubtful },
@@ -815,7 +887,7 @@ export function CadShapeLabel(props: {
       ? isOld
         ? milestoneName(milestone)
         : gt`${{ name: milestoneName(milestone) }} · Local only`
-      : isExact
+      : isPreview
         ? gt`Onshape preview`
         : isLocal
           ? gt`Local only`
@@ -862,11 +934,22 @@ export function CadShapeLabel(props: {
           </span>
         }
       />
-      {leavesOut.map((each) => (
-        <span key={each} className="text-warning-foreground">
-          {each}
-        </span>
-      ))}
+      {leavesOut.map((each) =>
+        props.onRevealWarning && !milestone ? (
+          <button
+            key={each}
+            type="button"
+            className="cursor-pointer text-warning-foreground hover:underline"
+            onClick={props.onRevealWarning}
+          >
+            {each}
+          </button>
+        ) : (
+          <span key={each} className="text-warning-foreground">
+            {each}
+          </span>
+        ),
+      )}
     </p>
   );
 }

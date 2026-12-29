@@ -164,6 +164,8 @@ export class CadModels extends Context.Service<
       readonly modelPath: string;
       readonly base: CadModelBase | null;
       readonly comparedWith: string | null;
+      /** Display only. Never put a retained drawing in the compared draft slot. */
+      readonly picture?: { modelId: string | null };
       /**
        * What to say of the shape when it is needed again, and a name for all that it was made of. One of a
        * milestone then stays for `keptMilestone` beside those of others, up to a limit. One of the draft
@@ -503,6 +505,13 @@ const make = Effect.gen(function* () {
     /** Only the open viewer can publish a temporary size drawing. */
     picture?: { modelId: string | null };
   };
+  const studios = new Map<
+    ThreadId,
+    {
+      source: Extract<LocalSource, { _tag: "local" }>;
+      visible: { modelId: string | null };
+    }
+  >();
   const assemblies = new Map<ThreadId, AssemblyUse>();
   let lastTurn = 0;
   /** The shapes of each assembly that is being put together, which no cleanup may take meanwhile. */
@@ -591,7 +600,7 @@ const make = Effect.gen(function* () {
     );
 
   /** Runs at startup, every hour and after each change. */
-  const cleanUp = Effect.gen(function* () {
+  const startCleanup = Effect.gen(function* () {
     if (!(yield* fs.exists(modelsDir))) return;
     const now = yield* Clock.currentTimeMillis;
     const deletedThreads = new Set(
@@ -663,6 +672,9 @@ const make = Effect.gen(function* () {
       if (!isOld && isDownloading(filePath)) continue;
       // Asked right before, because a build can begin at any time.
       if (
+        [...studios.values()].some(
+          ({ visible }) => visible.modelId && modelPath(visible.modelId) === filePath,
+        ) ||
         [...assemblies.values()].some(
           ({ picture }) => picture?.modelId && modelPath(picture.modelId) === filePath,
         )
@@ -686,8 +698,8 @@ const make = Effect.gen(function* () {
     // Of its own, so that whoever began it can leave at once and it still ends with the permit. Node goes on
     // removing a file for someone who has left, and by then another one could have saved it again.
     Effect.forkIn(scope),
-    Effect.flatMap(Fiber.join),
   );
+  const cleanUp = startCleanup.pipe(Effect.flatMap(Fiber.join));
 
   type SaveInput = Parameters<CadModels["Service"]["save"]>[0];
 
@@ -1039,9 +1051,15 @@ const make = Effect.gen(function* () {
     modelPath: output,
     base,
     comparedWith,
+    picture,
     keep,
   }) {
     const isSaved = yield* Effect.gen(function* () {
+      if (picture && source._tag === "local") {
+        yield* publish(output, modelPath(source.modelId));
+        studios.set(threadId, { source, visible: picture });
+        return true;
+      }
       if ((yield* readShapes(threadId, base)).onshapePath !== comparedWith) return false;
       // Before a thread's first model there is no folder yet.
       yield* fs.makeDirectory(modelsDir, { recursive: true });
@@ -1067,7 +1085,12 @@ const make = Effect.gen(function* () {
       });
       return true;
     }).pipe(files.withPermit);
-    yield* cleanUp;
+    // The local reference already protects this file. Reclaim old previews
+    // under the same permit without holding up a partial drawing.
+    if (!picture) {
+      if (source._tag === "local" && !keep) yield* startCleanup;
+      else yield* cleanUp;
+    }
     return isSaved;
   }, Effect.catch(localFailed));
 
@@ -1158,6 +1181,14 @@ const make = Effect.gen(function* () {
         return yield* new CadRequestError({ reason: "no-model" });
       if (source._tag === "local" || source._tag === "milestone") {
         const { modelId } = source;
+        const studio = studios.get(threadId);
+        if (
+          source._tag === "local" &&
+          studio?.source.draftRevision === source.draftRevision &&
+          studio.source.modelId === modelId &&
+          studio.visible.modelId === modelId
+        )
+          return yield* describe({ modelId, source });
         const kept =
           source._tag === "local"
             ? local

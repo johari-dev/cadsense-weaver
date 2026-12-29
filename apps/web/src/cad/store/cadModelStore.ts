@@ -30,6 +30,8 @@ export interface CadModelRequest {
   readonly comparing?: string | undefined;
   /** Only for as long as a button is held, to compare. */
   readonly isHeld?: boolean;
+  /** A version chosen explicitly keeps the camera even when the two sizes differ. */
+  readonly keepView?: boolean;
 }
 
 export type CadModelState =
@@ -39,6 +41,8 @@ export type CadModelState =
    */
   | {
       readonly phase: "loading";
+      /** The replacement is already on the GPU. Only the draw is outstanding. */
+      readonly resident?: boolean;
       readonly onScreen: CadModelRequest | null;
       /** The visible robot can still have a selection while its new file loads. */
       readonly select?: (ids: readonly string[]) => void;
@@ -223,7 +227,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
   ) => {
     const file = await input.readModel(thread, source, signal);
     const version = versionOf(source, revision);
-    if (file === null || !isAheadOf({ source, revision }, file))
+    if (!signal?.aborted && (file === null || !isAheadOf({ source, revision }, file)))
       known.set(stillKey(thread, source), { version, modelId: file?.modelId ?? null });
     return file;
   };
@@ -285,8 +289,19 @@ export function createCadModelStore(input: CadModelStoreInput) {
     panels.at(-1)?.pause();
     let attempt = new AbortController();
     let asked: CadModelRequest | null = null;
+    /** Once sent to the viewer, a swap cannot be cancelled. */
+    let swapping: CadModelRequest | null = null;
     let lostDownloads = 0;
     let still: CadStill | null = null;
+    // Only the two versions in this open part, and only as long as the GPU keeps them.
+    const versions = new Map<"synced" | "local", { version: string; file: ModelFile }>();
+    const versionOfPart = ({ source, revision, modelId }: CadModelRequest) =>
+      JSON.stringify([source, revision, modelId]);
+    const remember = (request: CadModelRequest, file: ModelFile) => {
+      const part = request.source._tag;
+      if (part === "local" || part === "synced")
+        versions.set(part, { version: versionOfPart(request), file });
+    };
     /** What the canvas shows, while it is visible. */
     let live: {
       readonly viewer: CadViewer;
@@ -304,7 +319,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
     let drawn: {
       readonly viewer: CadViewer;
       readonly key: string;
-      readonly modelId: string;
+      readonly file: ModelFile;
       readonly stopCapturing: () => void;
     } | null = null;
 
@@ -327,6 +342,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       drawn = null;
     };
     const hideLive = () => {
+      versions.clear();
       forgetDrawn();
       if (live === null) return;
       view = live.viewer.camera() ?? view;
@@ -345,22 +361,23 @@ export function createCadModelStore(input: CadModelStoreInput) {
 
     const capture = async () => {
       if (drawn === null) return;
-      const { viewer, key, modelId } = drawn;
+      const { viewer, key, file } = drawn;
       // Take pictures at once, but put them in order even if the worker answers out of order.
       const previous = capturing.get(key);
       const ready = Promise.withResolvers<void>();
       capturing.set(key, ready.promise);
       const [, view] = await Promise.all([previous, viewer.capture().catch(() => null)]);
       // put adds the picture to memory at once. Reopening needn't wait for encoding or disk.
-      const saving = view && stills.put(key, modelId, view);
+      const saving = view && stills.put(key, file.modelId, view);
       ready.resolve();
       if (capturing.get(key) === ready.promise) capturing.delete(key);
       await saving;
     };
 
-    const waitForNext = () =>
+    const waitForNext = (resident = false) =>
       onState({
         phase: "loading",
+        resident,
         onScreen: live?.request ?? null,
         select: (ids) => {
           if (live?.request.source._tag === "assembly") live.viewer.select(ids);
@@ -370,10 +387,18 @@ export function createCadModelStore(input: CadModelStoreInput) {
     const start = async (request: CadModelRequest, signal: AbortSignal) => {
       const { source, revision } = request;
       const key = stillKey(thread, source);
-      const [file, last] = await Promise.all([
-        ask(thread, source, revision, signal),
-        lastStill(key),
-      ]);
+      const part = source._tag === "local" || source._tag === "synced" ? source._tag : null;
+      const previous = part && versions.get(part);
+      const reuse =
+        live &&
+        request.keepView &&
+        !request.isHeld &&
+        !live.request.isHeld &&
+        previous?.version === versionOfPart(request) &&
+        previous.file.modelId === known.get(key)?.modelId;
+      const [file, last] = reuse
+        ? ([previous.file, null] as const)
+        : await Promise.all([ask(thread, source, revision, signal), lastStill(key)]);
       if (signal.aborted) return;
       if (file === null) {
         hideLive();
@@ -400,6 +425,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       const download = (model: ModelFile) => input.download(thread, model, signal);
       await models.load(file, download, signal);
       if (signal.aborted) return;
+      if (live && part) waitForNext(true);
       // It may have been turned meanwhile, and dropped only now that the new one's real size is known.
       if (live) view = viewer.camera() ?? view;
       // Laid out but hidden, because it still holds the previous thread's picture.
@@ -412,7 +438,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // A draft only needs a fit if the previous robot fit and the new one does not.
       const assembling = source._tag === "assembly" && !source.draftModelId;
       const handOver =
-        request.isHeld || assembling || (source._tag === "local" && source.preview)
+        request.isHeld || request.keepView || assembling
           ? "current"
           : source._tag === "assembly"
             ? "assembly-draft"
@@ -431,7 +457,12 @@ export function createCadModelStore(input: CadModelStoreInput) {
         lookedFrom !== null &&
         looksSame(lookedFrom, last.camera);
       const keepSelection = source._tag === "assembly" && live?.request.source._tag === "assembly";
-      await viewer.show(file.modelId, from, wasInView, keepSelection);
+      swapping = request;
+      try {
+        await viewer.show(file.modelId, from, wasInView, keepSelection);
+      } finally {
+        if (swapping === request) swapping = null;
+      }
       if (signal.aborted) {
         // Another one was asked for meanwhile, but this one is on the canvas by now.
         if (live?.viewer !== viewer) return;
@@ -459,17 +490,19 @@ export function createCadModelStore(input: CadModelStoreInput) {
         signal.addEventListener("abort", remove, { once: true });
       } else setStill(null);
       live = { viewer, modelId: file.modelId, request, resident: true };
+      remember(request, file);
       view = null;
       lostDownloads = 0;
       drawingSince = Math.min(drawingSince, performance.now());
       drawn = {
         viewer,
         key,
-        modelId: file.modelId,
+        file,
         stopCapturing: viewer.onCameraSettled(() => void capture()),
       };
       followSize();
-      onState({ phase: "live", viewer, modelId: file.modelId });
+      if (asked === request) onState({ phase: "live", viewer, modelId: file.modelId });
+      else waitForNext();
       // The view may also have come from the thread's other model, and the still can be from before the
       // clay view was turned on or off. It was shown even so, because an empty panel would be worse, but
       // only this once.
@@ -561,6 +594,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
       fail,
       // Even a superseded upload can make the viewer forget this panel's camera.
       dropping: (viewer: CadViewer, modelId: string) => {
+        for (const [part, entry] of versions) {
+          if (entry.file.modelId === modelId) versions.delete(part);
+        }
         if (live?.viewer !== viewer || !live.resident || live.modelId !== modelId) return;
         view = viewer.camera() ?? view;
         forgetDrawn();
@@ -597,15 +633,41 @@ export function createCadModelStore(input: CadModelStoreInput) {
           onState({ phase: "live", viewer: live.viewer, modelId: live.modelId });
           return;
         }
+        // Undo can return to a local file the server already retired while
+        // its replacement is downloading. The visible copy is still usable.
+        const returning =
+          live &&
+          live.request !== asked &&
+          live.request.source._tag === "local" &&
+          !live.request.source.preview &&
+          request.source._tag === "local" &&
+          !request.source.preview &&
+          live.request.source.draftRevision === request.source.draftRevision &&
+          live.request.source.modelId === request.source.modelId;
+        // A receipt can ask to keep the visible size after the next one has
+        // already reached the viewer. Report that frame under its own request
+        // when painted, so the panel can retain it without rereading either file.
+        if (
+          returning &&
+          swapping &&
+          swapping === asked &&
+          swapping.source._tag === "local" &&
+          !swapping.source.preview &&
+          isCurrent()
+        ) {
+          asked = request;
+          return waitForNext();
+        }
         // A preview can become the checked shape, then Main, without changing a byte.
         // Only hand over a settled live file. An in-flight viewer.show can still replace it.
         if (
           live &&
           drawn &&
-          live.request === asked &&
-          live.modelId === request.modelId &&
+          ((returning && live.resident) ||
+            (live.request === asked && live.modelId === request.modelId)) &&
           isCurrent()
         ) {
+          if (returning) attempt.abort();
           asked = request;
           live = { ...live, request };
           const key = stillKey(thread, request.source);
@@ -614,6 +676,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
             modelId: live.modelId,
           });
           drawn = { ...drawn, key };
+          remember(request, drawn.file);
           onState({ phase: "live", viewer: live.viewer, modelId: live.modelId });
           return;
         }

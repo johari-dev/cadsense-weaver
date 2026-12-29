@@ -298,7 +298,7 @@ async function openRobot(
   stack.defer(() => void (startSlots.isOffered = offered));
   Object.assign(cadPanelSlots, {
     readEditBody: async () => null,
-    Robot: ({ revision, children }: CadRobotSlotProps) => {
+    Robot: ({ revision, facts, children }: CadRobotSlotProps) => {
       if (asked.models.at(-1) !== revision) asked.models.push(revision);
       const isLate = useLate(({ late }) => late === revision);
       const previous = useLate(({ previous }) => previous);
@@ -318,7 +318,7 @@ async function openRobot(
             {children(
               phase,
               isLive ? viewer : null,
-              isLate ? (previous ?? null) : null,
+              isLive ? facts : isLate ? (previous ?? null) : null,
               failure,
               isLate ? viewer.select : undefined,
             )}
@@ -563,6 +563,7 @@ it("P1.1 shows nothing of a robot before all of it is here, and can be cancelled
 
 // A picture can obscure Cancel, disappear before the viewer is ready, or stay for the next assembly.
 it("P1.14 the tab picture stays through browser loading and leaves with the wait", async () => {
+  const opening = robot({ isLoading: true, shapes: ["ready", "waiting", "waiting"], robot: null });
   const first = robot({ isLoading: true, shapes: ["ready", "waiting", "waiting"], robot: null });
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 300;
@@ -575,10 +576,17 @@ it("P1.14 the tab picture stays through browser loading and leaves with the wait
   }
   context.fill("evenodd");
   const thumbnail = canvas.toDataURL();
-  await using app = await openRobot({ assembly: { ...first, thumbnail } }, 360);
+  await using app = await openRobot({ assembly: opening }, 360);
+  await expect.element(button("Cancel")).toBeVisible();
+  await document.fonts.ready;
+  const cancel = button("Cancel").element();
+  const before = cancel.getBoundingClientRect().toJSON();
+  await act(() => app.cad.set({ assembly: { ...first, thumbnail } }));
   const image = page.getByRole("img", { name: "Practice robot" });
   await expect.element(image).toBeVisible();
   await expect.element(image).toHaveAttribute("src", thumbnail);
+  expect(button("Cancel").element()).toBe(cancel);
+  expect(cancel.getBoundingClientRect().toJSON()).toEqual(before);
   const progress = page.getByRole("progressbar", { name: "Loading parts" });
   expect(image.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
     progress.element().getBoundingClientRect().top,
@@ -1519,6 +1527,12 @@ it("slides only a covered pick out from under the card, without resizing or fitt
   expect(app.asked.fits).toBe(0);
 });
 
+const awaitingPreview = (draftRevision: number) => ({
+  rebuilding: null,
+  result: rebuiltHere(draftRevision, "outline", { modelId: null }),
+  preview: { _tag: "building", draftRevision } as const,
+});
+
 it("shows only the selected body’s sizes, with changes first and a searchable full list", async () => {
   const elementId = OnshapeElementId.make(id("b"));
   const variables = [
@@ -1545,7 +1559,11 @@ it("shows only the selected body’s sizes, with changes first and a searchable 
     variableStudios: [{ elementId, name: "Robot", variables }],
     variableChanges: [{ elementId, name: "length", expression: "90 mm" }],
   };
-  await using app = await openRobot({ ...withNew([]), draft });
+  await using app = await openRobot({
+    ...withNew([]),
+    draft,
+    rebuild: awaitingPreview(draft.revision),
+  });
   Object.assign(cadPanelSlots, {
     readEditBody: async () => ({
       faceIds: ["top"],
@@ -5724,6 +5742,22 @@ it("clears the selection on Escape even while the replacement downloads", async 
   expect(app.asked.lit).toEqual([]);
 });
 
+it("keeps the assembly wait through a second local run of the same edit", async () => {
+  const draft = partOf("4", 302);
+  const result = rebuiltHere(302, "outline", { modelId: null });
+  const finished = { rebuilding: null, result };
+  const preview = { _tag: "building", draftRevision: 302 } as const;
+  await using app = await openRobot({ assembly: robot(), draft, rebuild: finished });
+  await act(() => app.cad.set({ rebuild: { ...finished, preview } }));
+  const waiting = page.getByText(/exact shape is coming/i);
+  await expect.element(waiting).toBeVisible();
+  const line = waiting.element();
+  await act(() => app.cad.set({ rebuild: { rebuilding: 302, result: null, preview } }));
+  expect.soft(waiting.query()).toBe(line);
+  await act(() => app.cad.set({ rebuild: { ...finished, preview } }));
+  expect(waiting.query()).toBe(line);
+});
+
 it("starts the countdown when the exact shape estimate arrives after a local rebuild", async () => {
   await using app = await openRobot({
     assembly: robot(),
@@ -5732,21 +5766,18 @@ it("starts the countdown when the exact shape estimate arrives after a local reb
   await expect.element(robotSource).toBeVisible();
   // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- Advance the countdown while the shared socket keeps its real timeouts.
   using _timers = fakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
-  await act(() =>
-    app.cad.set({ draft: partOf("4", 302), rebuild: { rebuilding: 302, result: null } }),
-  );
+  const draft = partOf("4", 302);
+  const previous = rebuiltHere(301, "outline", { modelId: null });
+  const preview = { _tag: "building", draftRevision: 302, estimateSeconds: 41 } as const;
   const waiting = page.getByText(/Exact shape is coming/);
-  await expect.element(waiting).toBeVisible();
+  await act(() => app.cad.set({ draft, rebuild: { rebuilding: null, result: previous } }));
+  await expect.element(robotSource).not.toBeInTheDocument();
+  expect.soft(waiting.query()).toBeNull();
+  await act(() => app.cad.set({ rebuild: { rebuilding: 302, result: previous, preview } }));
   await act(() => vi.advanceTimersByTime(30_000));
-  await expect.element(waiting).toBeVisible();
+  expect.soft(page.getByText(/Exact shape/i).query()).toBeNull();
   await act(() =>
-    app.cad.set({
-      rebuild: {
-        rebuilding: null,
-        result: rebuiltHere(302),
-        preview: { _tag: "building", draftRevision: 302, estimateSeconds: 41 },
-      },
-    }),
+    app.cad.set({ rebuild: { rebuilding: null, result: rebuiltHere(302), preview } }),
   );
   const countdown = page.getByText(/Exact shape in about/);
   await expect.element(countdown).toBeVisible();
@@ -5785,7 +5816,7 @@ it("keeps the same selected occurrence as its local and exact drawings arrive", 
   await act(() => useLate.setState({ late: null }));
   expect(app.asked.lit).toEqual(lit);
   await act(() => app.cad.set({ draft: partOf("4", 303) }));
-  await expect.element(page.getByText(/Exact shape is coming/)).toBeVisible();
+  await expect.element(page.getByText(/Exact shape is coming/)).not.toBeInTheDocument();
   expect(app.asked.models.at(-1)).toBe("exact robot");
   await act(() =>
     app.cad.set({
@@ -5852,6 +5883,169 @@ const previewedRobot = () => {
   return { assembly, draft, batch, rebuild, loading };
 };
 
+// A failed preview can leave an ordinary edit without a drawing indefinitely.
+// The confirmed assembly on the draft's own base must still be measurable.
+it("keeps the synced robot measurable when an unsent size preview fails", async () => {
+  const { assembly, draft } = previewedRobot();
+  const variableChanges = [
+    { elementId: OnshapeElementId.make(id("8")), name: "height", expression: "42 mm" },
+  ];
+  await using app = await openRobot({
+    assembly,
+    draft: { ...draft, operations: [], variableChanges },
+    rebuild: {
+      rebuilding: null,
+      result: rebuiltHere(draft.revision),
+      preview: { _tag: "failed", draftRevision: draft.revision, problems: [] },
+    },
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  await expect.element(button("Measure")).toBeVisible();
+  expect.soft(button("Measure").element()).toBeEnabled();
+  expect.soft(button("Section").element()).toBeEnabled();
+});
+
+// Keep the old robot for Undo if available. If the refreshed file already
+// replaced it, don't relabel or measure the sent size as the restored draft,
+// even through rebase and a second Send. The replacement must unlock the tools.
+it.each(["Undo", "typed", "Undo while loading", "Undo after robot", "different value"])(
+  "shows the restored size through fast Send in the robot (%s)",
+  async (action) => {
+    const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+    const elementId = OnshapeElementId.make(id("8"));
+    const size = (expression: string) => [{ elementId, name: "height", expression }];
+    const tables = (expression: string) => [
+      {
+        elementId,
+        name: "Sizes",
+        variables: [
+          { name: "height", expression, type: "LENGTH", value: expression, description: "" },
+        ],
+      },
+    ];
+    const start = {
+      ...draft,
+      operations: [],
+      variableStudios: tables("36 mm"),
+      variableChanges: size("60 mm"),
+    };
+    const sent = batchOf(batch.state, {
+      plan: { ...batch.plan, operations: [], variableChanges: start.variableChanges },
+      checkedAgainst: batch.checkedAgainst,
+      finishing: "updating",
+      agreed: {},
+    });
+    await using app = await openRobot({ assembly, draft: start, rebuild });
+    await expect.poll(() => app.asked.models.at(-1)).toBe(rebuild.drawing.modelId);
+    await act(() => app.cad.set({ batch: sent }));
+    const next = robot({ ref: loading.status.ref });
+    const adopt = () => act(() => app.cad.set({ assembly: next }));
+    const replaced = action === "Undo after robot";
+    if (replaced) {
+      await adopt();
+      await expect.poll(() => app.asked.models.at(-1)).toBe(next.status.robot!.modelId);
+      await button("Measure").click();
+    }
+    // The refresh can publish its new ref with the old, complete file before Undo.
+    if (action === "Undo while loading") await act(() => app.cad.set({ assembly: loading }));
+    await act(() =>
+      app.cad.set({
+        draft: { ...start, revision: 303, variableChanges: [] },
+        rebuild: { rebuilding: null, result: null },
+      }),
+    );
+    const fallback = replaced ? next : assembly;
+    await expect.poll(() => app.asked.models.at(-1)).toBe(fallback.status.robot!.modelId);
+    expect.soft(robotSource.elements()).toHaveLength(0);
+    if (replaced) {
+      expect.soft(button("Measure").element()).toBeDisabled();
+      expect.soft(button("Measure").element()).toHaveAttribute("aria-pressed", "false");
+      expect.soft(button("Section").element()).toBeDisabled();
+    }
+    const since = app.asked.models.length;
+    if (action === "typed") await adopt();
+    const source = { ...draft.manifest.source, microversionId: batch.state.microversionId };
+    await act(() =>
+      app.cad.set({
+        draft: {
+          ...start,
+          revision: 305,
+          manifest: { ...draft.manifest, source },
+          variableStudios: tables("60 mm"),
+          variableChanges: size(action === "different value" ? "52 mm" : "36 mm"),
+        },
+        rebuild: { rebuilding: 305, result: null },
+      }),
+    );
+    if (action !== "typed" && !replaced) await adopt();
+    if (action === "different value") {
+      await expect.poll(() => app.asked.models.at(-1)).toBe(next.status.robot!.modelId);
+      return;
+    }
+    expect.soft(robotSource.elements()).toHaveLength(0);
+    if (replaced) expect.soft(button("Measure").element()).toBeDisabled();
+    const again = {
+      batchId: CadBatchId.make("return"),
+      plan: { ...sent.plan, source, draftRevision: 305, variableChanges: size("36 mm") },
+      checkedAgainst: source.microversionId,
+      agreed: {},
+    };
+    if (replaced) {
+      // The second Send replaces the receipt before checking. Its applying
+      // state must not unlock the still-visible 60 mm file for a 36 mm draft.
+      await act(() =>
+        app.cad.set({ batch: batchOf({ _tag: "applying", appliedOperations: 0 }, again) }),
+      );
+      expect(app.asked.models.at(-1)).toBe(next.status.robot!.modelId);
+      expect.soft(button("Measure").element()).toBeDisabled();
+      expect.soft(button("Section").element()).toBeDisabled();
+    }
+    await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, again) }));
+    expect.soft(robotSource.elements()).toHaveLength(0);
+    if (replaced) expect.soft(button("Measure").element()).toBeDisabled();
+    const drawing = {
+      ...rebuild.drawing,
+      exact: false,
+      baseModelId: next.status.robot!.modelId,
+      draftRevision: 305,
+      modelId: "rebuilt 36",
+      partModelId: "part 36",
+    };
+    await act(() =>
+      app.cad.set({ rebuild: { rebuilding: null, result: rebuiltHere(305), drawing } }),
+    );
+    await expect.poll(() => app.asked.models.at(-1)).toBe(drawing.modelId);
+    expect(app.asked.models.slice(since)).toEqual([drawing.modelId]);
+    const end = {
+      ...batch.state,
+      mergedInto: source.microversionId,
+      microversionId: OnshapeMicroversionId.make(id("9")),
+    };
+    await act(() => app.cad.set({ batch: batchOf(end, again) }));
+    expect(app.asked.models.at(-1)).toBe(drawing.modelId);
+    const confirmed = robot({ ref: { ...next.status.ref, microversionId: end.microversionId } });
+    await act(() =>
+      app.cad.set({
+        assembly: confirmed,
+        draft: {
+          ...start,
+          revision: 306,
+          manifest: {
+            ...draft.manifest,
+            source: { ...source, microversionId: end.microversionId },
+          },
+          variableChanges: [],
+        },
+        rebuild: { rebuilding: null, result: null },
+      }),
+    );
+    await expect.poll(() => app.asked.models.at(-1)).toBe(confirmed.status.robot!.modelId);
+    await expect.element(robotSource).toBeVisible();
+    await expect.element(button("Measure")).toBeEnabled();
+    await expect.element(button("Section")).toBeEnabled();
+  },
+);
+
 it.each([
   ["probable", true],
   ["probable", false],
@@ -5885,23 +6079,24 @@ it.each([
     });
     await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
     using _timers = fakeTimers();
-    // The worker reports the new bodies before the assembly has their placements.
-    await act(() => app.cad.set({ rebuild: { rebuilding: null, result, placingDraft: true } }));
+    const waiting = page.getByText(/Onshape is checking|exact shape (is coming|in about)/i);
+    const placing = {
+      rebuilding: null,
+      result,
+      preview: { _tag: "building", draftRevision: 302 } as const,
+    };
+    // The worker reports the new bodies before placement, then the file precedes its first frame.
+    await act(() => app.cad.set({ rebuild: { ...placing, placingDraft: true } }));
     expect(app.asked.focus).toBeNull();
     expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
-    await act(() =>
-      app.cad.set({
-        rebuild: {
-          rebuilding: null,
-          result,
-          drawing: local,
-          preview: { _tag: "building", draftRevision: 302 },
-        },
-      }),
-    );
+    expect.soft(waiting.query()).toBeNull();
+    await act(() => useLate.setState({ late: local.modelId, previous: local.baseModelId }));
+    await act(() => app.cad.set({ rebuild: { ...placing, drawing: local } }));
+    await expect.poll(() => app.asked.models.at(-1)).toBe(local.modelId);
+    expect.soft(waiting.query()).toBeNull();
+    await act(() => useLate.setState({ late: null }));
     await expect.poll(() => app.asked.focus?.marked).toContain("arm p1");
     expect(app.asked.focus?.marked).toContain("arm");
-    const waiting = page.getByText(/Onshape is checking|exact shape (is coming|in about)/i);
     await expect.element(waiting).not.toBeInTheDocument();
     const initiallyMarked = app.asked.focus?.marked;
     await act(() => vi.advanceTimersByTime(2000));
@@ -5927,7 +6122,14 @@ it.each([
     );
     await expect.element(waiting).not.toBeInTheDocument();
     expect(app.asked.focus?.marked).toEqual(initiallyMarked);
+    // Only a different exact model needs a new read. Keep the local picture quiet until it draws.
+    if (!same)
+      await act(() => useLate.setState({ late: checked.drawing.modelId, previous: local.modelId }));
     await act(() => app.cad.set({ rebuild: checked }));
+    if (!same) {
+      expect(waiting.query()).toBeNull();
+      await act(() => useLate.setState({ late: null }));
+    }
     await expect
       .element(page.getByText("Onshape is checking this preview."))
       .not.toBeInTheDocument();
@@ -5972,49 +6174,59 @@ it("marks the old robot when the new bodies could not be placed", async () => {
   expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
 });
 
-it("drops a withdrawn size preview but keeps it through a gap in rebuild updates", async () => {
-  const { assembly, rebuild } = previewedRobot();
-  const draft = {
-    ...partOf("4", 302, []),
-    variableChanges: [
-      { elementId: OnshapeElementId.make(id("8")), name: "width", expression: "60 mm" },
-    ],
-  };
-  const stopped = rebuiltHere(302, "outline", { modelId: null });
-  const preview = { _tag: "building", draftRevision: 302 } as const;
-  await using app = await openRobot({
-    assembly,
-    draft,
-    rebuild: {
-      rebuilding: null,
-      preview,
-      result: {
-        ...stopped,
-        partly: {
-          level: "probable",
-          modelId: "local part",
-          features: [],
-          leftOut: [],
-          doubtful: [],
-          made: [{ name: "Arm", partId: "rebuilt", syncedPartId: "JHD" }],
+it.each(["early", "checked"])(
+  "drops a withdrawn %s size preview but keeps it through a gap in rebuild updates",
+  async (phase) => {
+    const { assembly, rebuild } = previewedRobot();
+    const draft = {
+      ...partOf("4", 302, []),
+      variableChanges: [
+        { elementId: OnshapeElementId.make(id("8")), name: "width", expression: "60 mm" },
+      ],
+    };
+    const stopped = rebuiltHere(302, "outline", { modelId: null });
+    const preview = { _tag: "building", draftRevision: 302 } as const;
+    const partial = {
+      ...stopped,
+      partly: {
+        level: "probable",
+        modelId: "local part",
+        features: [],
+        leftOut: [],
+        doubtful: [],
+        made: [{ name: "Arm", partId: "rebuilt", syncedPartId: "JHD" }],
+      },
+    } as const;
+    await using app = await openRobot({
+      assembly,
+      draft,
+      rebuild: {
+        rebuilding: null,
+        preview,
+        ...(phase === "early"
+          ? {
+              rebuilding: 302,
+              result: null,
+              partPicture: { source: draft.manifest!.source, result: partial },
+            }
+          : { result: partial }),
+        drawing: {
+          ...rebuild.drawing,
+          exact: false,
+          modelId: "local robot",
+          partModelId: "local part",
         },
       },
-      drawing: {
-        ...rebuild.drawing,
-        exact: false,
-        modelId: "local robot",
-        partModelId: "local part",
-      },
-    },
-  });
-  await expect.poll(() => app.asked.models.at(-1)).toBe("local robot");
-  await act(() => app.cad.set({ rebuild: { rebuilding: 302, result: null } }));
-  expect(app.asked.models.at(-1)).toBe("local robot");
-  await act(() => app.cad.set({ rebuild: { rebuilding: null, result: stopped, preview } }));
-  expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
-  await act(() => app.cad.set({ rebuild }));
-  expect(app.asked.models.at(-1)).toBe("exact robot");
-});
+    });
+    await expect.poll(() => app.asked.models.at(-1)).toBe("local robot");
+    await act(() => app.cad.set({ rebuild: { rebuilding: 302, result: null } }));
+    expect(app.asked.models.at(-1)).toBe("local robot");
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: stopped, preview } }));
+    expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+    await act(() => app.cad.set({ rebuild }));
+    expect(app.asked.models.at(-1)).toBe("exact robot");
+  },
+);
 
 it("keeps the exact robot when the panel reopens after Send took its preview", async () => {
   const { assembly, draft, rebuild, batch, loading } = previewedRobot();
@@ -6085,6 +6297,17 @@ it("explains a missing draft shape while signed out until the restored assembly 
     rebuild: { rebuilding: draft.revision, result: null },
   });
   const missing = page.getByText(/Some changes may not be visible/);
+  // Even signed out, the local rebuild can still supply the drawing.
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  await expect.element(missing).not.toBeInTheDocument();
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        rebuilding: null,
+        result: rebuiltHere(draft.revision, "outline", { modelId: null }),
+      },
+    }),
+  );
   await expect.element(missing).toBeVisible();
   await expect.element(page.getByText(/Exact shape is coming/i)).not.toBeInTheDocument();
   await act(() => app.cad.set({ rebuild }));
@@ -6319,8 +6542,7 @@ it("ends the wait when the part is ready but the assembly positions could not be
     assembly,
     draft,
     rebuild: {
-      rebuilding: 302,
-      result: null,
+      ...awaitingPreview(302),
       preview: { ...rebuild.preview, assemblyUnavailable: true },
     },
   });
@@ -6338,7 +6560,7 @@ it("keeps explaining the old height after a quick Send until the new robot arriv
     rebuild: { rebuilding: 302, result: null },
   });
   const wait = page.getByText(/exact shape is coming/i);
-  await expect.element(wait).toBeVisible();
+  await expect.element(wait).not.toBeInTheDocument();
   using _timers = fakeTimers();
   await act(() =>
     app.cad.set({
@@ -6540,6 +6762,8 @@ it("names a single feature size and clears progress when the partial build cover
     rebuild: { rebuilding: 302, result: null },
   });
   const size = page.getByText(/Plate depth 0.1875 in → 0.250 in/);
+  await expect.element(size).not.toBeInTheDocument();
+  await act(() => app.cad.set({ rebuild: awaitingPreview(302) }));
   await expect.element(size).toBeVisible();
   await act(() => app.cad.set({ rebuild: { result, drawing, rebuilding: null } }));
   await expect.element(size).not.toBeInTheDocument();
@@ -6561,7 +6785,13 @@ it("keeps details open when a newer draft survives cleanup, then shows its shape
   const source = { ...draft.manifest.source, microversionId: sent.state.microversionId };
   const newer = { ...draft, revision: 303, manifest: { ...draft.manifest, source } };
   const { finishing: _, ...done } = sent;
-  await act(() => app.cad.set({ draft: newer, batch: { ...done, branchWorkspaceId: null } }));
+  await act(() =>
+    app.cad.set({
+      draft: newer,
+      rebuild: awaitingPreview(303),
+      batch: { ...done, branchWorkspaceId: null },
+    }),
+  );
   await act(() => vi.advanceTimersByTime(6000));
   await expect.element(details).toHaveAttribute("aria-expanded", "true");
   await expect.element(send).toBeEnabled();
@@ -6714,7 +6944,7 @@ it("shows one bottom line, clearing success four seconds into a slow assembly re
   await using app = await openRobot({
     assembly,
     draft,
-    rebuild: { rebuilding: null, result: null },
+    rebuild: awaitingPreview(302),
   });
   const shape = page.getByText(/Exact shape is coming/);
   await expect.element(shape).toBeVisible();
@@ -6743,7 +6973,7 @@ it("shows one bottom line, clearing success four seconds into a slow assembly re
   await expect.element(shape).toBeVisible();
   await expect.element(send).not.toBeInTheDocument();
   await expect.element(button(/Sync$/)).toBeDisabled();
-  await act(() => app.cad.set({ draft: partOf("4", 303) }));
+  await act(() => app.cad.set({ draft: partOf("4", 303), rebuild: awaitingPreview(303) }));
   await expect.element(shape).toBeVisible();
   const { finishing: _, ...stopped } = sent;
   await act(() => app.cad.set({ batch: stopped }));
@@ -7480,4 +7710,162 @@ it("shows the newest size while the last Send is loading, only on the matching t
   // A comparison withdrew the picture while the same edit was being checked.
   await act(() => app.cad.set({ rebuild: { rebuilding: 304, result: null } }));
   expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+});
+
+it.each([380, 760, 840])(
+  "keeps the same assembly tools in place through preview and Send at %i px",
+  async (width) => {
+    const { assembly, draft, batch, rebuild, loading } = previewedRobot();
+    const syncedAt = "2026-12-28T21:00:00.000Z";
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse(syncedAt));
+    const { pieces } = assembly;
+    await using app = await openRobot(
+      {
+        assembly: {
+          ...assembly,
+          pieces: { ...pieces, assembly: { ...pieces.assembly, mates: MATES } },
+        },
+        rebuild: { rebuilding: null, result: null },
+      },
+      width,
+    );
+    await expect.element(button("Mates that need a look")).toBeVisible();
+    await act(() => app.cad.set({ draft: partOf("4", 301, []) }));
+    await expect.element(button("Back to Bracket")).toBeVisible();
+    await expect.element(button("Measure")).toBeEnabled();
+    await document.fonts.ready;
+    const controls = ["Measure", "Section", "Clay view", "Views", "Back to Bracket", /Sync$/].map(
+      (name) => {
+        const node = button(name).element();
+        return { name, node, rect: node.getBoundingClientRect().toJSON() };
+      },
+    );
+    const check = (step: string) => {
+      for (const { name, node, rect } of controls) {
+        expect(button(name).query(), `${step} ${name}`).toBe(node);
+        expect(node.getBoundingClientRect().toJSON(), `${step} ${name}`).toEqual(rect);
+      }
+      expect(button("Clay view").element()).toBeEnabled();
+      expect(button("Views").element()).toBeEnabled();
+    };
+    const batchId = CadBatchId.make(`tool-rail-${width}`);
+    const picture = { ...rebuild, preview: { ...rebuild.preview, batchId } };
+    const sent = { ...batch, batchId };
+    await act(() =>
+      useLate.setState({ late: rebuild.drawing.modelId, previous: assembly.status.robot!.modelId }),
+    );
+    await act(() => app.cad.set({ draft, rebuild: picture }));
+    await expect.poll(() => app.asked.models.at(-1)).toBe(rebuild.drawing.modelId);
+    check("downloading");
+    await button("Measure").click();
+    expect(app.asked.mode).toBe("geometry");
+    await button("Section").click();
+    const fits = app.asked.fits;
+    await button("Views").click();
+    await page.getByRole("menuitem", { name: /Fit to panel/ }).click();
+    expect(app.asked.fits).toBe(fits + 1);
+    await act(() => useLate.setState({ late: null }));
+    check("preview");
+    for (const name of ["Measure", "Section"]) {
+      await expect.element(button(name)).toHaveAttribute("aria-pressed", "true");
+      await button(name).click();
+    }
+    await act(() =>
+      app.cad.set({ batch: { ...sent, state: { _tag: "applying", appliedOperations: 1 } } }),
+    );
+    await expect.element(button("Stop")).toBeVisible();
+    check("sending");
+    await act(() => app.cad.set({ batch: sent, assembly: loading }));
+    await expect.element(button("In Onshape")).toBeVisible();
+    check("receipt");
+    await expect.element(button("Mates that need a look")).not.toBeInTheDocument();
+    const main = partOf("4", 303, []);
+    const source = { ...main.manifest.source, microversionId: sent.state.microversionId };
+    const status = {
+      ...loading.status,
+      syncedAt,
+      isLoading: false,
+      shapes: assembly.status.shapes,
+      robot: { ...assembly.status.robot!, modelId: "next base", revision: loading.status.revision },
+    };
+    await act(() => useLate.setState({ late: "next base", previous: rebuild.drawing.modelId }));
+    await act(() =>
+      app.cad.set({
+        draft: { ...main, manifest: { ...main.manifest, source } },
+        assembly: { ...loading, status },
+      }),
+    );
+    await expect.poll(() => app.asked.models.at(-1)).toBe("next base");
+    check("new base loading");
+    await expect.element(button("Measure")).toBeDisabled();
+    await expect.element(button("Section")).toBeDisabled();
+    await act(() => useLate.setState({ late: null }));
+    await expect.element(button("Measure")).toBeEnabled();
+    check("new base");
+    await shot(`steady-assembly-tools-${width}`);
+  },
+);
+
+it.each([380, 760])("keeps the assembly still under bottom notices at %i px", async (width) => {
+  const { assembly, draft, batch } = previewedRobot();
+  await using app = await openRobot({ assembly, draft, rebuild: awaitingPreview(302) }, width);
+  await app.click("arm p1");
+  const plate = sizesCard.getByRole("button", { name: /^Plate (?!outline)/ });
+  await plate.click();
+  const depth = sizesCard.getByRole("textbox", { name: /^Plate Depth/ });
+  await expect.element(depth).toBeVisible();
+  await document.fonts.ready;
+  const measure = () =>
+    [
+      document.querySelector("[data-cad-frame]")!,
+      app.viewer.canvas,
+      depth.element(),
+      plate.element(),
+      button("Measure").element(),
+      page.getByTestId("composer-editor").element(),
+    ].map((node) => node.getBoundingClientRect().toJSON());
+  const before = measure();
+  const check = () => {
+    expect(measure()).toEqual(before);
+    const box = document.querySelector("[data-cad-status]")!.getBoundingClientRect();
+    expect(box.top).toBeGreaterThan(depth.element().getBoundingClientRect().bottom);
+  };
+  await expect.element(page.getByText(/exact shape is coming/i)).toBeVisible();
+  check();
+  const sent = { ...batch, batchId: CadBatchId.make(`notice-${width}`) };
+  const progress = page.getByRole("region", { name: "Send to Onshape and merge" });
+  const start = Date.parse(sent.createdAt);
+  using _now = vi.spyOn(Date, "now");
+  const at = async (seconds: number) => {
+    _now.mockReturnValue(start + seconds * 1000);
+    await act(() =>
+      app.cad.set({
+        batch: { ...sent, state: { _tag: "applying", appliedOperations: 1 } },
+      }),
+    );
+    await expect.element(progress.getByText(`Sending to Onshape, ${seconds} s`)).toBeVisible();
+    check();
+    return [progress.element(), button("Stop").element()].map((node) =>
+      node.getBoundingClientRect().toJSON(),
+    );
+  };
+  const nine = await at(9);
+  expect(await at(10)).toEqual(nine);
+  expect(await at(100)).toEqual(nine);
+  await act(() => app.cad.set({ draft: partOf("4", 303) }));
+  await expect.element(progress.getByText(/Your draft has newer changes/)).toBeVisible();
+  expect(button("Stop").element().getBoundingClientRect().toJSON()).toEqual(nine[1]);
+  await expect
+    .element(progress.getByRole("button", { name: "Send to Onshape and merge" }))
+    .toBeVisible();
+  check();
+  await act(() => app.cad.set({ batch: sent }));
+  const receipt = button("In Onshape");
+  await receipt.click();
+  await expect.element(page.getByText("Updating the panel")).toBeVisible();
+  await shot(`steady-assembly-${width}-details`);
+  check();
+  await act(() => app.cad.set({ batch: { ...sent, finishing: "restoring" } }));
+  await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  check();
 });

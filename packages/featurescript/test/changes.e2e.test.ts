@@ -170,6 +170,44 @@ describe("what a change made different", () => {
     expect(descriptions.match(/FACE Cylinder/g)).toHaveLength(1);
   });
 
+  // A retained run can belong to the last edit, not the saved original.
+  // Its effect is still different. A fresh run must be measured even if
+  // the feature's own text and its position in the list haven't changed.
+  it("compares retained feature runs against the saved original without rescanning them", () => {
+    const studio = runtime.partStudio();
+    const run = (a: string, b: string) => {
+      const list = { features: [...sizes(a, b), ...rods] };
+      return { list, rebuild: studio.rebuild(list) };
+    };
+    const saved = structuredClone(prepareComparison(run("10 mm", "20 mm")));
+    const first = run("12 mm", "20 mm");
+    expect(changesSince(saved, first)?.features).toEqual(new Set(["V_a", "Rod_1"]));
+    const second = run("12 mm", "24 mm");
+    const { models, features } = second.rebuild;
+    const rod = features.findIndex((one) => one.featureId === "Rod_1");
+    expect(features[rod]!.execution).toBeDefined();
+    expect(features[rod]!.execution).toBe(first.rebuild.features[rod]!.execution);
+    const kept = vi.spyOn(models[rod + 1]!, "variablesWithDescriptions");
+    const changed = vi.spyOn(models.at(-1)!, "variablesWithDescriptions");
+    try {
+      const result = changesSince(saved, second);
+      expect(result?.features).toEqual(new Set(["V_a", "V_b", "Rod_1", "Rod_2"]));
+      expect(changed).toHaveBeenCalled();
+      expect(kept).not.toHaveBeenCalled();
+      const unmarked = features.map(({ execution: _, ...feature }) => feature);
+      expect(
+        changesSince(saved, {
+          ...second,
+          rebuild: { ...second.rebuild, features: unmarked },
+        }),
+      ).toEqual(result);
+      expect(kept).toHaveBeenCalled();
+    } finally {
+      kept.mockRestore();
+      changed.mockRestore();
+    }
+  });
+
   // A new solid can have the same transient IDs as before. Measure its
   // faces afresh, but don't ask the kernel again about the unchanged rod.
   it("measures only new faces when comparing a warm edit", () => {

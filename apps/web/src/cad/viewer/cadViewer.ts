@@ -49,9 +49,10 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
   const offscreen = canvas.transferControlToOffscreen();
   send({ type: "start", canvas: offscreen }, [offscreen]);
 
-  let drawn: Extract<CadViewerReply, { type: "drawn" }> | null = null;
+  type Drawn = Extract<CadViewerReply, { type: "drawn" }>;
+  let drawn: Drawn | null = null;
   /** Of the last picture that showed another model than before. */
-  let model: Extract<CadViewerReply, { type: "drawn" }>["model"] = null;
+  let model: Drawn["model"] = null;
   const viewChange = createListeners<[]>();
   const settled = createListeners<[]>();
   const lost = createListeners<[]>();
@@ -80,6 +81,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       send({ type: "call", call: id, name, input } as CadViewerMessage, transfer);
     });
   const end = (reason: CadViewerFailure) => {
+    uncover();
     ended ??= reason;
     for (const { reject } of pending.values()) reject(new CadViewerError({ reason }));
     pending.clear();
@@ -106,6 +108,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       case "drawn":
         drawn = data;
         model = data.model ?? model;
+        cover?.drawn();
         viewChange.emit();
         if (captureAfterResize && sizeIsDrawn()) {
           captureAfterResize = false;
@@ -113,6 +116,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
         }
         return;
       case "blank":
+        uncover();
         drawn = null;
         return viewChange.emit();
       case "focused": {
@@ -152,10 +156,106 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       drawn.height === size.height / size.ratio
     );
   };
+  // Chromium can stretch the previous worker surface to the next surface's bounds
+  // for one composite, even with object-fit:none. Cover just that handoff with the
+  // last native bitmap. Ordinary orbit and zoom still go straight to the compositor.
+  let suspended = false;
+  let cover: {
+    canvas: HTMLCanvasElement;
+    snapshot: Drawn;
+    model: Drawn["model"];
+    finished: PromiseWithResolvers<void>;
+    arrived: () => boolean;
+    drawn: () => void;
+    cancel: () => void;
+  } | null = null;
+  const visible = () => cover?.snapshot ?? drawn;
+  function uncover() {
+    if (!cover) return;
+    const changed = cover.snapshot !== drawn;
+    cover.finished.resolve();
+    cover.cancel();
+    cover.canvas.remove();
+    cover.canvas.width = 0;
+    cover = null;
+    canvas.style.removeProperty("opacity");
+    send({ type: "uncover" });
+    if (changed) viewChange.emit();
+  }
+  function coverResize({ view, told }: NonNullable<typeof sizes>) {
+    if (
+      !drawn ||
+      suspended ||
+      !told ||
+      !told.width ||
+      !told.height ||
+      !canvas.parentElement ||
+      !canvas.checkVisibility({ visibilityProperty: true })
+    )
+      return uncover();
+    // During a continuous drag, advance the cover as soon as another complete frame is available.
+    if (cover?.arrived()) uncover();
+    const matches = () => canvas.width === told.width && canvas.height === told.height;
+    // Even a round trip to the original width may still have another surface on its way.
+    if (!cover && matches()) return;
+    const next = cover?.canvas ?? canvas.ownerDocument.createElement("canvas");
+    if (!cover) {
+      next.dataset.resize = "";
+      next.style.cssText =
+        "position:absolute;inset:0;width:100%;height:100%;object-fit:none;pointer-events:none";
+      next.style.zoom = canvas.style.zoom;
+      next.width = canvas.width;
+      next.height = canvas.height;
+      const context = next.getContext("2d");
+      if (!context) return;
+      context.drawImage(canvas, 0, 0);
+      canvas.after(next);
+      canvas.style.setProperty("opacity", "0", "important");
+    }
+    cover?.cancel();
+    // The store hides the shared canvas when leaving a thread, even if no draw follows.
+    const visibility = new MutationObserver(() => {
+      if (!canvas.checkVisibility({ visibilityProperty: true })) uncover();
+    });
+    visibility.observe(canvas, { attributes: true, attributeFilter: ["style"] });
+    // A failed GPU allocation can leave the worker with no new frame to report.
+    const timeout = view.setTimeout(uncover, 10_000);
+    let frame = 0;
+    const ready = () => {
+      if (
+        next.parentElement !== canvas.parentElement ||
+        !canvas.checkVisibility({ visibilityProperty: true })
+      )
+        return uncover();
+      // The surface can also arrive after the worker's message. Allow it to composite.
+      frame = view.requestAnimationFrame(matches() ? uncover : ready);
+    };
+    cover = {
+      canvas: next,
+      snapshot: cover?.snapshot ?? drawn,
+      model: cover?.model ?? model,
+      finished: cover?.finished ?? Promise.withResolvers<void>(),
+      arrived: () => !!frame && matches(),
+      drawn: () => {
+        if (
+          !frame &&
+          drawn?.width === told.width / told.ratio &&
+          drawn.height === told.height / told.ratio
+        )
+          frame = view.requestAnimationFrame(ready);
+      },
+      cancel: () => {
+        visibility.disconnect();
+        view.clearTimeout(timeout);
+        view.cancelAnimationFrame(frame);
+      },
+    };
+  }
   const flushSize = () => {
     if (!resizePending || !sizes?.told) return;
     resizePending = false;
-    send({ type: "resize", ...sizes.told, margin: fitMargin?.(canvas) ?? null });
+    coverResize(sizes);
+    send({ type: "resize", ...sizes.told, covered: !!cover, margin: fitMargin?.(canvas) ?? null });
   };
   /** Whether the canvas has the size that was reported last. A report comes only in the next frame. */
   const isAsTold = ({ view, told }: NonNullable<typeof sizes>) => {
@@ -221,12 +321,12 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     ] as const;
   };
   // Translate between panel coordinates and the last complete, centered picture.
-  const bitmapOffset = () => {
+  const bitmapOffset = (picture: Drawn) => {
     const size = sizes?.told;
-    return size && drawn
+    return size
       ? {
-          x: (size.width / size.ratio - drawn.width) / 2,
-          y: (size.height / size.ratio - drawn.height) / 2,
+          x: (size.width / size.ratio - picture.width) / 2,
+          y: (size.height / size.ratio - picture.height) / 2,
         }
       : { x: 0, y: 0 };
   };
@@ -296,6 +396,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       captureAfterResize = false;
       watchSize();
       flushSize();
+      if (cover && cover.canvas.parentElement !== canvas.parentElement) uncover();
       const margin = fitMargin?.(canvas) ?? null;
       if (!keepSelection) selectedParts = [];
       const sample = ++picture;
@@ -310,6 +411,12 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
         margin,
         selectedParts,
       });
+      // The replacement is ready in the worker but its surface may still be in transit.
+      if (cover && !owner.hidden) {
+        await cover.finished.promise;
+        if (ended || sample !== picture)
+          throw new CadViewerError({ reason: ended ?? "superseded" });
+      }
       const current = () =>
         !ended && sample === picture && canvas.ownerDocument === owner && !owner.hidden;
       if (!view || !report || readyAt === null || !current()) return;
@@ -326,8 +433,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
         });
       });
     },
-    camera: () => drawn && drawn.camera,
-    model: () => drawn && model,
+    camera: () => visible()?.camera ?? null,
+    model: () => cover?.model ?? (drawn && model),
     pickInside: (outline) => call("pickInside", { outline: centered(outline) }),
     spotsInside: (outline) => call("spotsInside", { outline: centered(outline) }),
     cornersOfPart: (partId) => call("cornersOfPart", { partId }),
@@ -336,12 +443,19 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       call("crossings", { partId, rays: rays.map(({ from, toward }) => ({ from, toward })) }),
     capture: () => (captureAfterResize ? Promise.resolve(null) : call("capture", null)),
     suspend: () => {
+      suspended = true;
+      uncover();
       picture++;
       send({ type: "suspend" });
     },
-    resume: () => send({ type: "resume" }),
-    release: (modelId, how) =>
-      send({ type: "release", modelId, keepPicture: how === "keep-picture" }),
+    resume: () => {
+      suspended = false;
+      send({ type: "resume" });
+    },
+    release: (modelId, how) => {
+      if (drawn?.modelId === modelId) uncover();
+      send({ type: "release", modelId, keepPicture: how === "keep-picture" });
+    },
     dispose: () => {
       end("disposed");
       sizes?.observer.disconnect();
@@ -383,13 +497,14 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     setExplode: (amount) => send({ type: "explode", amount }),
     setMeasuring: (on) => send({ type: "measuring", on }),
     project: (point, partId) => {
-      if (!drawn) return null;
-      const { camera, explode, width, height } = drawn;
-      const offset = partId === undefined ? null : model?.partOffsets.get(partId);
+      const picture = visible();
+      if (!picture) return null;
+      const { camera, explode, width, height } = picture;
+      const offset = partId === undefined ? null : (cover?.model ?? model)?.partOffsets.get(partId);
       if (offset === undefined || (!offset && explode > 0)) return null;
       const at = projectPoint(camera, offset ? add(point, offset, explode) : point, width, height);
       if (!at) return null;
-      const shift = bitmapOffset();
+      const shift = bitmapOffset(picture);
       return { x: at.x + shift.x, y: at.y + shift.y };
     },
     onViewChange: viewChange.subscribe,

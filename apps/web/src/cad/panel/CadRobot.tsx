@@ -66,11 +66,14 @@ import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
 import {
   exactMerge,
+  finishedLocalResult,
   hasBranches,
   isFromSameBase,
   isOfOtherPart,
   isSamePart,
   mayHaveLanded,
+  showsRebasedSizes,
+  sizesOf,
 } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { isOpenHere, linkOf, PartSizes, useLoadPicked } from "./CadPartInRobot";
@@ -89,7 +92,7 @@ import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { OtherAccount } from "./OtherAccount";
 import { SignInButton } from "./SignInButton";
 import { type CadModelFailure, type CadModelPhase, cadPanelSlots } from "./slots";
-import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
+import { CAD_NOTE_CLASS, CAD_STATUS_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type CadActions, useCadActions, useIsMerging } from "./useCadActions";
 
 const SHOWN = { _tag: "assembly" } as const;
@@ -113,6 +116,7 @@ type RobotPicture = {
   part: CadPartStudioRef;
   base: NonNullable<CadAssemblyStatus["robot"]>;
   sizes?: CadDraft["variableChanges"];
+  restored?: CadBatch;
   retired?: boolean;
   confirmed?: boolean;
   needsLevel: boolean;
@@ -124,16 +128,6 @@ type RobotPicture = {
   batchId: CadBatch["batchId"] | null;
   drawing: NonNullable<CadLocalRebuild["drawing"]> | null;
 };
-
-function sizesOf(draft: CadDraft | null) {
-  return draft?.variableChanges.length &&
-    !draft.operations.length &&
-    !draft.partLooks?.length &&
-    !draft.otherParts?.length &&
-    !draft.workingFilesProblem
-    ? draft.variableChanges
-    : undefined;
-}
 
 /** Keep only the frame already on screen. The sent file remains the fallback
  * if this viewer closes or the next draft no longer describes these sizes. */
@@ -150,7 +144,7 @@ function stillShowsSizes(
   const { ref, robot } = status;
   if (
     !before ||
-    !last.drawing ||
+    (!last.drawing && !last.restored) ||
     last.retired ||
     (last.rebased && last.rebased.draftRevision !== copy.draftRevision) ||
     !part ||
@@ -189,28 +183,7 @@ function stillShowsSizes(
   if (part.microversionId === last.part.microversionId)
     return copy.draftRevision === last.draftRevision;
   if (part.microversionId !== merged || copy.draftRevision <= last.draftRevision) return false;
-  // The copy status triggers the read of the rebased draft. Leave its
-  // existing frame alone during that read, then check every changed row.
-  if (draft.revision === last.draftRevision) return true;
-  // A row the user reverted before Send landed can disappear from the old
-  // list. Matching the remaining rows alone would then miss its new base.
-  if (
-    !plan.variableChanges.every((row) =>
-      before.some((size) => size.elementId === row.elementId && size.name === row.name),
-    )
-  )
-    return false;
-  const sizes = sizesOf(draft);
-  return (
-    draft.revision === copy.draftRevision &&
-    draft.manifest?.source.microversionId === merged &&
-    isSamePart(draft.manifest.source, part) &&
-    sizes?.length === before.length &&
-    sizes.every(({ elementId, name, expression }, i) => {
-      const row = before[i]!;
-      return row.elementId === elementId && row.name === name && row.expression === expression;
-    })
-  );
+  return showsRebasedSizes(before, last.draftRevision, plan, copy, draft);
 }
 
 /** The assembly can report loading before the batch reports the merge. A
@@ -291,8 +264,10 @@ export function CadRobot(props: {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
   readonly status: CadAssemblyStatus;
+  readonly restored: CadDraft["variableChanges"] | null;
   readonly draft: CadDraft | null;
   readonly rebuild: CadLocalRebuild | null;
+  readonly repeatingRevision: number | undefined;
   readonly batch: CadBatch | null;
   /** The part that is open beside it, null when there is none. */
   readonly copy: CadLocalCopyStatus["copy"];
@@ -364,6 +339,7 @@ export function CadRobot(props: {
         : lastPicture;
   const changed =
     copy && copy.operationCount > 0 && copy.onshape?.source.documentId === assembly.ref.documentId;
+  const showingDraft = copy && (changed || props.restored);
   const current =
     changed &&
     !status.isLoading &&
@@ -391,18 +367,31 @@ export function CadRobot(props: {
     preview?._tag !== "failed"
       ? afterSend
       : null;
+  // Loading can advance the assembly ref before replacing its whole file.
+  // Undo may still use that exact file with its original ref.
+  const restoringBase =
+    props.restored &&
+    batch &&
+    status.isLoading &&
+    previous &&
+    robot &&
+    robot.revision === previous.base.revision &&
+    robot.isWhole &&
+    !robot.isUnconfirmed &&
+    previous.ref.microversionId === batch.checkedAgainst &&
+    exactMerge(batch) === ref.microversionId;
   const sameBase =
     previous &&
     part &&
     robot &&
     previous.base.modelId === robot.modelId &&
     isSamePart(previous.ref, ref) &&
-    previous.ref.microversionId === ref.microversionId &&
+    (previous.ref.microversionId === ref.microversionId || restoringBase) &&
     isSamePart(previous.part, part) &&
     previous.part.microversionId === part.microversionId;
   const carryingSize =
     !current &&
-    changed &&
+    showingDraft &&
     previous &&
     !early &&
     batch &&
@@ -415,7 +404,7 @@ export function CadRobot(props: {
       !result.referencePending
     ) &&
     !(preview?.draftRevision === copy.draftRevision && preview._tag === "failed") &&
-    stillShowsSizes(previous, batch, copy, props.draft, status);
+    stillShowsSizes(previous, previous.restored ?? batch, copy, props.draft, status);
   const keeping = carryingSize
     ? previous
     : previous &&
@@ -442,6 +431,7 @@ export function CadRobot(props: {
             ((previous.drawing?.exact &&
               (!current.exact || current.modelId === previous.drawing.modelId)) ||
               (!current.exact && previous.drawing?.modelId === current.modelId)))) &&
+        !props.restored &&
         waitingForMain(previous, batch, part, status)
       ? previous
       : null;
@@ -455,6 +445,7 @@ export function CadRobot(props: {
       ? previous.drawing
       : null;
   const onMain =
+    !props.restored &&
     batch &&
     exactMerge(batch) === ref.microversionId &&
     part &&
@@ -496,6 +487,7 @@ export function CadRobot(props: {
   const shown = keeping ? (keeping.retired ? null : keeping.drawing) : (current ?? older);
   if (
     carryingSize &&
+    !previous.restored &&
     robot &&
     part &&
     batch &&
@@ -534,14 +526,15 @@ export function CadRobot(props: {
   else if (
     !keeping &&
     !onMain &&
-    changed &&
+    showingDraft &&
     part &&
     robot &&
-    !status.isLoading &&
-    robot.revision === status.revision &&
+    ((restoringBase && sameBase) ||
+      (!status.isLoading &&
+        robot.revision === status.revision &&
+        ref.microversionId === part.microversionId)) &&
     robot.isWhole &&
     !robot.isUnconfirmed &&
-    ref.microversionId === part.microversionId &&
     (!sameBase || current !== previous.drawing || copy.draftRevision !== previous.draftRevision) &&
     !older
   ) {
@@ -553,12 +546,15 @@ export function CadRobot(props: {
         ? preview.batchId
         : null;
     setPrevious({
-      ref,
+      ref: restoringBase ? previous.ref : ref,
       part,
       base: robot,
       draftRevision: copy.draftRevision,
       drawing: current,
-      needsLevel: !!current && !current.exact && !!result?.partly?.level,
+      needsLevel:
+        !!current &&
+        !current.exact &&
+        (result?.draftRevision !== current.draftRevision || !!result.partly?.level),
       batchId,
     });
   } else if (
@@ -566,7 +562,7 @@ export function CadRobot(props: {
     !keeping &&
     !confirmed &&
     !undone &&
-    (!changed || status.isLoading || !sameBase)
+    (!showingDraft || (status.isLoading && !restoringBase) || !sameBase)
   )
     setPrevious(null);
   const retained = keeping && !keeping.retired ? keeping.base : null;
@@ -585,24 +581,52 @@ export function CadRobot(props: {
     preview?._tag === "ready" && preview.assemblyUnavailable
       ? { _tag: "unavailable", reason: "unknown", draftRevision: preview.draftRevision }
       : preview;
-  const pending =
+  const pendingEdit =
     changed &&
     !onMain &&
-    (!keeping || copy.draftRevision > (batch?.plan.draftRevision ?? keeping.draftRevision))
-      ? {
-          revision: copy.draftRevision,
-          preview: picture?.draftRevision === copy.draftRevision ? picture : undefined,
-        }
-      : (keeping || confirmed) &&
-          !(keeping ?? confirmed)?.drawing &&
-          !(keeping ?? confirmed)?.earlyId &&
-          batch &&
-          exactMerge(batch) &&
-          !status.shapes.includes("failed")
-        ? { revision: batch.plan.draftRevision, preview: undefined }
-        : null;
+    (!keeping || copy.draftRevision > (batch?.plan.draftRevision ?? keeping.draftRevision));
+  // An unsent size may never draw. Its confirmed base is still measurable.
+  // A Send can replace the receipt before the restored size draws, so keep
+  // the previous file provisional through both the refresh and that click.
+  const syncedBase =
+    sameBase &&
+    !heldId &&
+    !batch?.finishing &&
+    batch?.queuedRevision === undefined &&
+    batch?.plan.draftRevision !== copy.draftRevision;
+  const sizeFallback = props.restored
+    ? !sameBase
+    : !!pendingEdit &&
+      !syncedBase &&
+      !current &&
+      (props.draft?.revision !== copy.draftRevision || !!props.draft.variableChanges.length);
+  const restored = sizeFallback ? null : props.restored;
+  const pending = pendingEdit
+    ? {
+        revision: copy.draftRevision,
+        preview: picture?.draftRevision === copy.draftRevision ? picture : undefined,
+      }
+    : (keeping || confirmed) &&
+        !(keeping ?? confirmed)?.drawing &&
+        !(keeping ?? confirmed)?.earlyId &&
+        batch &&
+        exactMerge(batch) &&
+        !status.shapes.includes("failed")
+      ? { revision: batch.plan.draftRevision, preview: undefined }
+      : null;
   const pendingShape = (phase: CadModelPhase) => {
-    if (phase !== "live" || !pending || pending.preview?._tag === "failed") return pending;
+    if (!pending) return null;
+    // Placement and the first frame are part of showing the local drawing.
+    // A merged Send waiting for Main has its own progress, independent of the worker.
+    if (
+      pendingEdit &&
+      props.repeatingRevision !== pending.revision &&
+      (!finishedLocalResult(props.rebuild, pending.revision) || props.rebuild?.placingDraft)
+    )
+      return null;
+    if (pending.preview?._tag === "failed") return pending;
+    if (phase !== "live")
+      return (current && !current.exact) || comparison || early ? null : pending;
     if (
       carryingSize &&
       !pending.preview &&
@@ -625,6 +649,7 @@ export function CadRobot(props: {
   };
   return (
     <CadModelArea
+      reserveSource
       another={<CadOpenAnother threadRef={threadRef} />}
       back={copy === null ? null : <ShowPartButton compact copy={copy} onClick={onShowPart} />}
     >
@@ -650,28 +675,40 @@ export function CadRobot(props: {
             hasNewShape={!!current || !!marking?.drawing}
             selectWhileLoading={selectWhileLoading}
             framingRobot={retained ?? robot}
-            confirming={!!keeping || !!early}
+            confirming={!!keeping || !!early || sizeFallback}
             liveSizes={
-              current &&
-              !current.exact &&
-              props.draft?.revision === current.draftRevision &&
-              !previous?.sizes
-                ? sizesOf(props.draft)
-                : undefined
+              restored?.length &&
+              sameBase &&
+              !previous.sizes &&
+              !previous.earlyId &&
+              !previous.drawing &&
+              !current
+                ? restored
+                : current &&
+                    !current.exact &&
+                    props.draft?.revision === current.draftRevision &&
+                    !previous?.sizes
+                  ? sizesOf(props.draft)
+                  : undefined
             }
             onSizesShown={(sizes) => {
-              if (previous && current === previous.drawing) setPrevious({ ...previous, sizes });
+              if (previous && current === previous.drawing)
+                setPrevious({
+                  ...previous,
+                  sizes,
+                  ...(!current && restored && batch && { restored: batch }),
+                });
             }}
             onRetired={() => {
               if (keeping && heldId) setPrevious({ ...keeping, retired: true });
             }}
             pendingShape={pendingShape(phase)}
-            isDraft={!!shown || !!early}
+            isDraft={!!restored || !!shown || !!early}
             assembly={assembly}
             // The list comes a moment after the status, whose states are for the pieces of its own revision.
             isListCurrent={revision === status.revision}
             phase={phase}
-            hasPicture={onScreen !== null}
+            onScreen={onScreen}
             showingSentPreview={
               (undone !== null && (phase === "live" ? visibleId : onScreen) === undone) ||
               (phase === "loading" &&
@@ -810,7 +847,7 @@ function OpenedRobot(props: {
   readonly assembly: CadAssembly;
   readonly isListCurrent: boolean;
   readonly phase: CadModelPhase;
-  readonly hasPicture: boolean;
+  readonly onScreen: string | null;
   readonly showingSentPreview: boolean;
   readonly failure: CadModelFailure | null;
   readonly viewer: CadViewer | null;
@@ -859,17 +896,34 @@ function OpenedRobot(props: {
   }, [props.confirming, phase]);
   /** Else parts on screen can turn out to have another size, so nothing may go by them. */
   const isConfirmed = !props.confirming && status.robot?.isUnconfirmed !== true;
+  // A replacement can be downloading while the previous drawing is still interactive.
+  // Only the view tools can use it. Picks and placements need the requested revision.
+  const [lastView, setLastView] = useState({ viewer, id: props.onScreen, isConfirmed });
+  const retaining =
+    (phase === "loading" || phase === "switching") &&
+    props.onScreen !== null &&
+    props.onScreen === lastView.id;
+  if (
+    !retaining &&
+    (lastView.viewer !== viewer ||
+      lastView.id !== props.onScreen ||
+      lastView.isConfirmed !== isConfirmed)
+  )
+    setLastView({ viewer, id: props.onScreen, isConfirmed });
+  const toolViewer = retaining ? lastView.viewer : viewer;
+  const canMeasure = isConfirmed && (!retaining || lastView.isConfirmed);
+  const showTools = phase !== "empty" && phase !== "failed";
   const [wantsToMeasure, setMeasuring] = useState(false);
-  const measuring = wantsToMeasure && isConfirmed;
+  const measuring = wantsToMeasure && canMeasure;
   const [wantsToCut, setCutting] = useState(false);
-  const cutting = wantsToCut && isConfirmed;
+  const cutting = wantsToCut && canMeasure;
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
   /** A robot that nobody has seen yet is being read, and then loaded by the browser. */
   const isReading = !props.confirming && isBeingOpened(status);
   const [isOpening, setOpening] = useState(isReading || props.isFirstRead);
   // Not whenever it loads: one that is here already must not make room for this when the thread opens.
-  const waitingForFrame = phase === "loading" && !props.hasPicture;
+  const waitingForFrame = phase === "loading" && props.onScreen === null;
   if (isReading ? !isOpening : isOpening && !waitingForFrame && phase !== "live")
     setOpening(isReading);
 
@@ -917,12 +971,6 @@ function OpenedRobot(props: {
   }, [isOpening, isReading, phase]);
   const inspector = useRef<HTMLDivElement>(null);
   const [statusLine, setStatusLine] = useState<HTMLDivElement | null>(null);
-  const tellNotes = useStableCallback((notes: HTMLDivElement | null) => {
-    if (!notes) return;
-    return observeResize(notes, () =>
-      root.current?.style.setProperty("--cad-notes", `${notes.offsetHeight}px`),
-    );
-  });
   const pickPlaced = useStableCallback((id: string, of: string) => {
     if (hasPicked || pickedBoughtId !== of) return;
     setPickedBoughtId(null);
@@ -1247,7 +1295,7 @@ function OpenedRobot(props: {
       if (isHolding) setHolding(null);
       else if (isListOpen || hasPick) closePanel();
       // Without a robot it only waits to go on.
-      else if (measuring && viewer !== null) setMeasuring(false);
+      else if (measuring && toolViewer !== null) setMeasuring(false);
       else if (cutting) setCutting(false);
       else if (drive && driveOpen) setDriveOpen(false);
       else return false;
@@ -1288,9 +1336,9 @@ function OpenedRobot(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a setting of the viewer, which a Part Studio after this one needs back as it was
   useEffect(() => {
     // A face's id says nothing here, because every copy of a part has the same ones.
-    viewer?.setPickMode(measuring ? "geometry" : "part");
-    return () => viewer?.setPickMode("geometry");
-  }, [viewer, measuring]);
+    toolViewer?.setPickMode(measuring ? "geometry" : "part");
+    return () => toolViewer?.setPickMode("geometry");
+  }, [toolViewer, measuring]);
 
   const { documentId, elementId } = assembly.ref;
   const viewed = `${scopedThreadKey(props.threadRef)} ${documentId} ${elementId}`;
@@ -1406,7 +1454,7 @@ function OpenedRobot(props: {
       >
         {session?._tag === "signed-out" ? <SignInButton /> : null}
       </Notices>
-      {measuring && viewer !== null ? (
+      {measuring && toolViewer !== null ? (
         <p role="status" className={CAD_NOTE_CLASS}>
           <T>Click one or two faces or edges. Curves are approximate.</T>
         </p>
@@ -1472,11 +1520,6 @@ function OpenedRobot(props: {
       ) : (
         <RobotLabel status={status} />
       )}
-      <div
-        ref={setStatusLine}
-        data-cad-status
-        className="mr-(--cad-rail) scrollbar-gutter-both flex max-h-[45cqh] max-w-[calc(100%-var(--cad-rail))] flex-col items-center gap-1.5 overflow-y-auto empty:hidden"
-      />
       {cutting ? (
         <div ref={setSectionBar} className="flex max-w-full flex-col items-center gap-1.5" />
       ) : null}
@@ -1492,7 +1535,10 @@ function OpenedRobot(props: {
             ? "picked"
             : undefined) satisfies InUse
       }
-      className={cn("pointer-events-none absolute inset-0", cutting && "[--cad-compass:84px]")}
+      className={cn(
+        "pointer-events-none absolute inset-0 [--cad-notes:min(10rem,35%)]",
+        cutting && "[--cad-compass:84px]",
+      )}
     >
       {opening.question}
       <div className="absolute inset-0 [translate:var(--cad-slide,0px)] motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out">
@@ -1501,13 +1547,15 @@ function OpenedRobot(props: {
         ) : null}
         {cutting ? (
           <CadSection
-            viewer={viewer}
+            viewer={toolViewer}
             unit="mm"
             bar={sectionBar}
             onClose={() => setCutting(false)}
           />
         ) : null}
-        {measuring && viewer !== null ? <CadMeasure viewer={viewer} unit="mm" /> : null}
+        {measuring && toolViewer !== null ? (
+          <CadMeasure key={props.onScreen} viewer={toolViewer} unit="mm" />
+        ) : null}
         {move !== null && viewer !== null && !measuring ? (
           <MoveArrows key={move.id} viewer={viewer} move={move} />
         ) : null}
@@ -1528,7 +1576,7 @@ function OpenedRobot(props: {
       <div
         ref={inspector}
         data-assembly-panel
-        className="pointer-events-auto absolute right-2.5 top-2.5 z-20 flex max-h-[calc(100%-1.25rem-var(--cad-notes,0px)-var(--cad-compass,0px))] w-64 max-w-[calc(100%-var(--cad-rail)-1.25rem)] flex-col overflow-y-auto overscroll-contain rounded-xl border bg-card/95 shadow-xl has-[>[data-robot-send]:only-child:empty]:hidden"
+        className="pointer-events-auto absolute right-2.5 top-2.5 z-20 flex max-h-[calc(100%-1.25rem-var(--cad-notes)-var(--cad-compass,0px))] w-64 max-w-[calc(100%-var(--cad-rail)-1.25rem)] flex-col overflow-y-auto overscroll-contain rounded-xl border bg-card/95 shadow-xl has-[>[data-robot-send]:only-child:empty]:hidden"
       >
         {isListOpen || (hasList && picked) ? (
           <CadPartsList
@@ -1568,13 +1616,13 @@ function OpenedRobot(props: {
           />
         ) : null}
         <InModelHeader at="end">
-          {/* Before the changes and Send, whichever of them comes first. */}
-          <div className="order-first">
+          {/* Keep Sync against the edge when Send appears. */}
+          <div className="order-last">
             <SyncRobot status={status} actions={actions} isUpdating={isFollowing} />
           </div>
         </InModelHeader>
         <InModelHeader at="start">
-          <div aria-live="polite" className="flex items-center">
+          <div aria-live="polite" className="order-last flex items-center">
             <PartsCount
               {...counts}
               list={{
@@ -1707,19 +1755,17 @@ function OpenedRobot(props: {
           />
         </div>
       </div>
-      <div
-        ref={tellNotes}
-        className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto"
-      >
+      <div className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 scrollbar-gutter-both flex max-h-(--cad-notes) flex-col-reverse items-center gap-2 overflow-y-auto overscroll-contain *:pointer-events-auto *:shrink-0">
+        <div ref={setStatusLine} data-cad-status className={CAD_STATUS_CLASS} />
         {notes}
       </div>
-      {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (
+      {!showTools && !newParts.canUndo && !newParts.canRedo ? null : (
         <CadToolRail>
-          {viewer === null ? null : (
+          {!showTools ? null : (
             <CadViewTools
-              viewer={viewer}
+              viewer={toolViewer}
               measuring={measuring}
-              isConfirmed={isConfirmed}
+              isConfirmed={canMeasure}
               onMeasure={setMeasuring}
               cutting={cutting}
               onCut={setCutting}
@@ -1801,7 +1847,7 @@ function SyncRobot(props: {
       {isBusy ? (
         <T>Syncing</T>
       ) : time === null ? null : (
-        <span className="hidden @3xl:inline">
+        <span className="hidden min-w-28 text-start @3xl:inline">
           <T>
             Synced <Var>{time}</Var>
           </T>
@@ -1833,7 +1879,7 @@ function FirstLoad(props: { readonly status: CadAssemblyStatus; readonly actions
       alt={name}
       draggable={false}
       hidden={shown !== data}
-      className="max-h-[min(300px,max(0px,100cqh-15rem))] max-w-full object-contain"
+      className="size-full object-contain"
       onLoad={({ currentTarget }) => {
         if (currentTarget.naturalWidth === 300 && currentTarget.naturalHeight === 300)
           setShown(data);
@@ -1847,7 +1893,7 @@ function FirstLoad(props: { readonly status: CadAssemblyStatus; readonly actions
       title={gt`Opening ${{ name }}`}
       text={gt`It appears as a whole once every part is here.`}
     >
-      {picture}
+      <div className="size-[min(300px,max(0px,100cqh-15rem))] max-w-full">{picture}</div>
       <LoadingTag status={status} />
       {/* Reserve its space so the picture stays still until the first frame. */}
       <Button

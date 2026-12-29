@@ -621,6 +621,41 @@ const names = (features: ReadonlyArray<OnshapeFeature>) => features.map((feature
 const layerTest = Layer.merge(NodeServices.layer, Logger.layer([]));
 
 it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
+  // If the app exits as soon as a size reaches the worker, its value and
+  // undo history must survive without any further action from the panel.
+  it.effect("can restart and undo at the first committed size notification", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      const revision = yield* world.import();
+      const saved = yield* world.mirror
+        .committedSizes({ threadId })
+        .pipe(
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      yield* world.setValues(revision, change("width", "65 mm"));
+      const draft = yield* Fiber.join(saved);
+      const again = yield* world.restart;
+      expect(yield* again.readDraft({ threadId })).toEqual(draft);
+      expect(draft.variableChanges).toEqual([change("width", "65 mm")]);
+      const [latest] = yield* again.readHistory({ threadId });
+      expect(latest?.undoTo).toBe(revision);
+      const old = yield* again.readDraftVersion({ threadId, revision });
+      yield* again.updateDraft(
+        {
+          threadId,
+          revision: draft.revision,
+          operations: [],
+          variableChanges: old.variableChanges ?? [],
+        },
+        "user",
+      );
+      expect((yield* again.readDraft({ threadId })).variableChanges).toEqual([]);
+    }),
+  );
+
   // A switch must not overwrite a newer edit, mix feature ids, lose a version on restart,
   // or fork a shared value. A step on a hidden tab must not undo a later, unrelated edit.
   it.effect("keeps each assembly tab and one history through switches and a restart", () =>
@@ -2057,6 +2092,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       featureIds = {},
       others: CadDraft[] = [],
       merged?: import("./afterSend.ts").Sent["merged"],
+      readBackSizesAt?: import("./afterSend.ts").CheckedMerge["microversionId"],
     ) => {
       const { source, accountId, apiVersion } = click.manifest!;
       return world.mirror.sync({
@@ -2065,6 +2101,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expectedMicroversionId: world.onshape.microversion,
         sent: {
           ...(merged && { merged }),
+          ...(readBackSizesAt && { readBackSizesAt }),
           plan: {
             source,
             draftRevision: click.revision,
@@ -2091,6 +2128,58 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         },
       });
     };
+
+    // Going back to the old value leaves no rows until the new base arrives.
+    // Losing the old picture flashes the sent size. A readback for another
+    // version must not retain it, and a picture must never permit a stale write.
+    it.effect.each(["Undo", "typed", "other receipt"] as const)(
+      "retains only the picture of the restored size after fast Send (%s)",
+      (action) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+          const click = yield* world.draft;
+          world.onshape.editTable([row("width", "60 mm"), ...SIZES.slice(1)]);
+          if (action === "Undo") {
+            const old = yield* world.version((yield* world.history)[0]!.undoTo!);
+            yield* world.mirror.updateDraft(
+              {
+                threadId,
+                revision: click.revision,
+                operations: [],
+                variableChanges: old.variableChanges,
+              },
+              "user",
+            );
+          } else yield* world.setValues(click.revision, change("width", "40 mm"));
+          const restored = yield* world.draft;
+          expect(restored.variableChanges).toEqual([]);
+          yield* refresh(
+            world,
+            click,
+            {},
+            [],
+            undefined,
+            action === "other receipt"
+              ? click.manifest!.source.microversionId
+              : world.onshape.microversion,
+          );
+          const next = yield* world.draft;
+          expect(next.variableChanges).toEqual([change("width", "40 mm")]);
+          const picture = world.mirror.sizesBeforeSend(threadId, next.revision);
+          if (action === "other receipt") expect(picture).toBeUndefined();
+          else
+            expect(picture).toMatchObject({
+              drawingTarget: next.manifest!.source,
+              before: null,
+              originals: [],
+            });
+          expect(
+            yield* Effect.flip(world.setValues(restored.revision, change("width", "75 mm"))),
+          ).toEqual(requestError("draft-changed"));
+        }),
+    );
 
     const checkedWidth = (world: Effect.Success<typeof makeWorld>, click: CadDraft) => {
       const { source, featureStatuses, syncedAt } = click.manifest!;
@@ -2490,6 +2579,25 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(fresh.baseFeatures[1]?.name).toBe("Outside");
         expect(fresh.manifest?.source.microversionId).toBe(world.onshape.microversion);
       }),
+    );
+
+    it.effect(
+      "keeps sketch references across a checked size-only Send without another download",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          const { onshape, mirror, fs } = world;
+          onshape.edit([wordless("Pin")]);
+          onshape.table = SIZES;
+          yield* world.setValues(yield* world.import(), change("width", "60 mm"));
+          const first = yield* mirror.sketchText({ threadId });
+          const text = yield* fs.readFileString(first!);
+          yield* checkedWidth(world, yield* world.draft);
+          const next = yield* mirror.sketchText({ threadId });
+          assert.notStrictEqual(next, first);
+          assert.strictEqual(yield* fs.readFileString(next!), text);
+          expect(onshape.calls.filter(isTextRead)).toHaveLength(1);
+        }),
     );
 
     it.effect("keeps the text of an unchanged sketch but reads it again after a Send", () =>

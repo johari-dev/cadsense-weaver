@@ -43,6 +43,7 @@ import {
   OnshapeWorkspaceId,
   ThreadId,
   CadDraftPreview,
+  type CadLocalRebuild,
   type CadLocalResult,
   OnshapeDocumentId,
   OnshapeApiVersion,
@@ -62,6 +63,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -155,9 +157,13 @@ import { listParts } from "../readGeometry.ts";
 
 /** Server-only evidence for comparing the complete studio, including parts absent from the robot. */
 export type BranchPreview = CadDraftPreview & { readonly partIds?: readonly string[] };
-export type DraftStatus = Omit<CadLocalRebuilds.RebuildState, "original"> & {
-  readonly preview?: BranchPreview;
-};
+export type DraftStatus = CadLocalRebuild &
+  Pick<CadLocalRebuilds.RebuildState, "picture"> & {
+    readonly partPicture?: NonNullable<CadLocalRebuild["partPicture"]> & {
+      readonly currentBase?: true;
+    };
+    readonly preview?: BranchPreview;
+  };
 
 /**
  * Sends a thread's draft to a temporary Onshape branch, checks it, then merges or discards it.
@@ -3326,6 +3332,7 @@ const make = Effect.gen(function* () {
     const sent = yield* SubscriptionRef.get(job.ref);
     if (
       sent?.batch.batchId !== batchId ||
+      sent.notApplied?.length ||
       sent.versionAfter !== microversionId ||
       !isAllProven(sent) ||
       sent.batch.checkedAgainst !== plan.source.microversionId ||
@@ -3371,9 +3378,12 @@ const make = Effect.gen(function* () {
     joined?: Pick<Drawing, "reads" | "verified" | "pending" | "early">,
   ) {
     yield* job.setState({ _tag: "checking" });
+    // A refused write stops the check before names or colors can be applied.
+    // The same geometry read can still show the earlier edits in that case.
     const drawing =
       job.saved.previewThread !== undefined &&
-      !job.saved.batch.plan.partLooks?.length &&
+      (!job.saved.batch.plan.partLooks?.length ||
+        (!!job.saved.notApplied?.length && !job.saved.siblings?.length)) &&
       !job.saved.siblings?.some((tab) => tab.plan.partLooks?.length);
     const microversionId =
       alreadyRead?.microversionId ??
@@ -3571,6 +3581,18 @@ const make = Effect.gen(function* () {
 
     const { problems } = verified ?? (yield* findProblems(job, branchId, now, stillLost));
     if (problems.some(blocks)) {
+      // Only the omitted steps failed. The branch and every earlier edit have been
+      // checked above. Keep the mesh separate from the evidence Send can adopt.
+      const omitted = saved.notApplied;
+      if (
+        faces &&
+        active?.job === job &&
+        !saved.siblings?.length &&
+        omitted?.[0] &&
+        omitted[0].index > 0 &&
+        problems.filter(blocks).length === omitted.length
+      )
+        active.partial = { faces, omitted: omitted.length };
       return yield* new BatchStopped({
         failure: { _tag: "rebuild-failed", problems: problemsIn(job, problems) },
       });
@@ -4541,6 +4563,11 @@ const make = Effect.gen(function* () {
             ? { ...saved.batch.plan, variableChanges: [] }
             : saved.batch.plan,
           ...(merged && { merged }),
+          ...(saved.sizeBranch &&
+            saved.mergedAs &&
+            needsFinishing(saved) && {
+              readBackSizesAt: saved.mergedAs,
+            }),
           ...(saved.siblings && {
             siblings: saved.siblings.map(({ plan, workingFeatures, featureIds, historySince }) => ({
               plan,
@@ -5144,6 +5171,12 @@ const make = Effect.gen(function* () {
   const inBackground = (effect: Effect.Effect<void>) =>
     Effect.forkIn(Effect.interruptible(effect), scope);
 
+  // All chats share the desktop's single apply queue. Keep the click ahead of
+  // speculative work through the handoff from apply to the verified receipt.
+  const sends = yield* FiberSet.make<void, never>();
+  const runSend = (work: Effect.Effect<void>) =>
+    FiberSet.run(sends, Effect.interruptible(work), { startImmediately: false });
+
   /** Saves `next` and starts the work on it, or does neither. */
   const startWork = (job: Job, next: SavedBatch, work: Effect.Effect<void>) =>
     holdDrawing(job.threadId, next).pipe(
@@ -5153,7 +5186,7 @@ const make = Effect.gen(function* () {
           if (next.agreed) takeDrawing(next.agreed.yesId)?.release();
         }),
       ),
-      Effect.tap(() => inBackground(work)),
+      Effect.tap(() => runSend(work)),
       Effect.map(published),
       Effect.uninterruptible,
     );
@@ -5701,6 +5734,7 @@ const make = Effect.gen(function* () {
       >;
     };
     pending?: PendingDrawing;
+    partial?: { readonly faces: PendingDrawing["faces"]; readonly omitted: number };
     readonly finished: Deferred.Deferred<boolean>;
     release?: Deferred.Deferred<boolean>;
   }
@@ -6052,6 +6086,8 @@ const make = Effect.gen(function* () {
       return kept;
     }
     if (old) {
+      // A cache hit is local, but replacing an old preview can delete its workspace.
+      if (yield* FiberSet.size(sends)) return "sending" as const;
       if (old.threadId === threadId) replacement = onPreviousBranch(old.saved, part);
       if (
         replacement &&
@@ -6088,6 +6124,7 @@ const make = Effect.gen(function* () {
           sent.batch.state._tag !== "discarded"
         )
           return { sent: sent.batch.batchId };
+        if (yield* FiberSet.size(sends)) return "sending" as const;
         const next = withState(
           {
             ...withEarlierTabs(replacement ?? part, sent),
@@ -6111,13 +6148,36 @@ const make = Effect.gen(function* () {
         return active;
       }),
     );
-    if (!drawing || "sent" in drawing) return drawing;
+    if (!drawing || drawing === "sending" || "sent" in drawing) return drawing;
     const { job } = drawing;
     return yield* Effect.gen(function* () {
       yield* job.set(job.saved);
       const start = yield* Clock.currentTimeMillis;
       if (!job.obsolete || !(yield* Deferred.isDone(job.obsolete)))
         yield* settle(job, applyBatch(job, 0));
+      let result = previewResult(job.saved);
+      if (result._tag === "failed" && drawing.partial && !drawing.release) {
+        // The refusal is final even while the picture downloads. A click or a new
+        // revision can leave the download behind without waiting for it.
+        yield* remember(threadId, result);
+        for (const panel of panels.get(threadId) ?? []) yield* SubscriptionRef.set(panel, result);
+        const read = yield* Effect.race(
+          Fiber.await(drawing.partial.faces),
+          Deferred.await(drawing.joining).pipe(Effect.as(null)),
+        );
+        if (read?._tag === "Success" && read.value)
+          result = {
+            ...result,
+            partial: {
+              _tag: "partial",
+              draftRevision: result.draftRevision,
+              batchId: job.saved.batch.batchId,
+              modelId: read.value.modelId,
+              omitted: drawing.partial.omitted,
+              featureIds: job.saved.batch.featureIds,
+            },
+          };
+      }
       const end = yield* Clock.currentTimeMillis;
       drawingNow.delete(documentId);
       // A superseded preview was never claimed by Send. Retire it under the
@@ -6128,19 +6188,21 @@ const make = Effect.gen(function* () {
         return null;
       }
       lastUse.set(documentId, end);
-      const result = previewResult(job.saved);
       if (result._tag === "ready")
         previewSeconds.set(
           partKey(part.batch.plan.source),
           Math.max(1, Math.round((end - start) / 1000)),
         );
       yield* Deferred.succeed(drawing.finished, true);
-      if (drawing.release && !(yield* Deferred.await(drawing.release)))
+      if (drawing.release && !(yield* Deferred.await(drawing.release))) {
+        // Send retired the file, but the verified refusal still belongs to this edit.
+        if (drawing.partial && result._tag === "failed") return Struct.omit(result, ["partial"]);
         return {
           _tag: "unavailable",
           reason: "unknown",
           draftRevision: current.revision,
         } satisfies CadDraftPreview;
+      }
       if (drawing.pending) {
         const { batch } = job.saved;
         const read = yield* Fiber.await(drawing.pending.faces);
@@ -6209,6 +6271,10 @@ const make = Effect.gen(function* () {
         return Stream.make(null);
       const work = Effect.gen(function* () {
         if (!early) yield* Effect.sleep("650 millis");
+        // A saved size starts locally before the mirror settles. Keep that
+        // time for Undo on both worker and assembly requests to Onshape.
+        if ((yield* rebuilds.current({ threadId })).immediateSize === draftRevision)
+          yield* Effect.sleep(CadLocalRebuilds.SETTLE_TIME);
         // Wait for sign-in outside the workspace lock. Local pictures never wait for it.
         const session = Option.getOrNull(yield* Stream.runHead(bridge.session));
         if (session?._tag === "signed-out") {
@@ -6218,11 +6284,16 @@ const make = Effect.gen(function* () {
         }
         // Cancelling a listener must never interrupt a write between Onshape's reply and our
         // record of it. Queued jobs re-read the revision under the lock before doing anything.
-        const running = yield* Effect.forkIn(
+        const attempt = Effect.forkIn(
           previews.withLock(manifest.source.documentId, preview(threadId, part)),
           scope,
-        );
-        const result = yield* Fiber.join(running);
+        ).pipe(Effect.flatMap(Fiber.join));
+        let result = yield* attempt;
+        while (result === "sending") {
+          // Wait outside both locks. A refresh or another edit may replace this revision.
+          yield* FiberSet.awaitEmpty(sends);
+          result = yield* attempt;
+        }
         let answer: BranchPreview | null;
         if (result && "sent" in result) {
           // Send won the race with the local worker. Follow its check outside the
@@ -6503,12 +6574,19 @@ const make = Effect.gen(function* () {
           SubscriptionRef.changes(panel),
           refusals,
         ).pipe(
-          Stream.map(([{ rebuilding, result, picture }, preview, sent, refused]) => {
+          Stream.map(([{ rebuilding, result, picture, partPicture }, preview, sent, refused]) => {
             if (kept && !refused && sent === kept && rebuilding === null && !result)
               return { rebuilding: kept.draftRevision, result, preview: kept };
             const local = {
               rebuilding,
               result,
+              ...(partPicture && {
+                partPicture: {
+                  source: partPicture.source,
+                  result: partPicture.result,
+                  ...(partPicture.currentBase && { currentBase: true as const }),
+                },
+              }),
               ...(picture && {
                 picture,
                 afterSend: {
@@ -6521,8 +6599,14 @@ const make = Effect.gen(function* () {
               }),
             };
             const revision = rebuilding ?? result?.draftRevision;
-            if (refused && refused.draftRevision === revision)
-              return { ...local, preview: refused };
+            if (refused && refused.draftRevision === revision) {
+              // Back to draft can report the same failure as the drawing still on screen.
+              const matches =
+                preview?._tag === "failed" &&
+                preview.partial &&
+                sameJson(Struct.omit(preview, ["partial"]), refused);
+              return { ...local, preview: matches ? preview : refused };
+            }
             const shown =
               sent && sent.draftRevision === revision && (!preview || preview._tag === "building")
                 ? sent
@@ -7246,7 +7330,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-    yield* whileFinishing(
+    const finish = whileFinishing(
       input.threadId,
       "checking",
       verify.pipe(
@@ -7262,6 +7346,10 @@ const make = Effect.gen(function* () {
         Effect.ensuring(clearQueue(input)),
       ),
     );
+    // The merge still owns refresh and cleanup. Only the write and its
+    // readback take priority over previews in the shared desktop queue.
+    yield* inBackground(finish);
+    yield* Deferred.await(verified);
   });
 
   /** Transfer only a proven table write to the user's existing merge path. */
@@ -7344,7 +7432,7 @@ const make = Effect.gen(function* () {
             if (running && late) yield* requirePreview(yield* Fiber.join(running));
             return;
           }
-          yield* inBackground(mergeInBackground(job, input, branchId, null, false));
+          yield* runSend(mergeInBackground(job, input, branchId, null, false));
         }).pipe(Effect.uninterruptible);
         return !!job.saved.sizeBranch;
       }),

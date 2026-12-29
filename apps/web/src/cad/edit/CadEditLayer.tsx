@@ -5,7 +5,7 @@ import type {
   CadDraft,
   CadDraftVersionSummary,
   CadLocalResult,
-  CadReadyPreview,
+  CadPreviewModel,
   OnshapeFeature,
   OnshapeFeatureId,
   ScopedThreadRef,
@@ -115,7 +115,7 @@ export interface CadEditLayerProps {
   /** The thread's latest batch. */
   readonly batch: CadBatch | null;
   /** The model on screen: as last synced, or as that batch rebuilt it, or as this computer did. */
-  readonly shows: "synced" | "batch" | CadReadyPreview | CadLocalResult;
+  readonly shows: "synced" | "batch" | CadPreviewModel | CadLocalResult;
   /** False while there is no model to use it on. */
   readonly toolbar: boolean;
   /** For the assembly, which has its own toolbar. Undo and redo are in the card then. */
@@ -227,7 +227,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const setCardOpen = props.card?.onOpen ?? setOwnCardOpen;
   const [lastSelection, setSelection] = useState<Selection | null>(null);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | { tool: FeatureToolKind; refusal: string } | null>(
+    null,
+  );
   const [open, setOpen] = useState<OpenTool | null>(null);
   /** This computer's shape that a tool went to in vain. The next one does not go there again. */
   const [missed, setMissed] = useState<string | null>(null);
@@ -409,7 +411,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   };
   const chooseTool = (kind: FeatureToolKind | null) => {
     const refusal = kind === null ? null : refusalOf(kind);
-    if (refusal !== null) return setNotice(refusal);
+    if (kind !== null && refusal !== null) return setNotice({ tool: kind, refusal });
     props.onStopMeasuring();
     const picked = selection?.from === "model" ? selection.pick : null;
     select(null);
@@ -572,7 +574,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   // A toast, because the field is gone and maybe this whole layer with it.
   const reportLost = (problem: string) =>
     void toastManager.add(stackedThreadToast({ type: "warning", title: problem }));
-  if (!props.toolbar && notice !== null) setNotice(null);
+  // A refusal belongs to the shape on which the tool was tried. Save failures survive a switch.
+  if (
+    notice !== null &&
+    (!props.toolbar || (typeof notice !== "string" && refusalOf(notice.tool) !== notice.refusal))
+  )
+    setNotice(null);
   const hasToolbar = useRef(props.toolbar);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets an edit that took a while see whether the toolbar is still there
   useEffect(() => {
@@ -1031,7 +1038,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             role="alert"
           >
             <TriangleAlertIcon className="size-3.5 shrink-0 text-warning-foreground" />
-            <span>{notice}</span>
+            <span>{typeof notice === "string" ? notice : notice.refusal}</span>
             <IconButton icon={XIcon} label={gt`Dismiss`} onClick={() => setNotice(null)} />
           </div>
         )}

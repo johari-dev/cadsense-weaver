@@ -642,6 +642,37 @@ live("a stopped size edit needs a level even for a fixed part with no warnings",
     const calls = world.onshape.calls;
     expect(yield* drawing.latestDraft({ threadId })).toBeNull();
     const allowed = { ...result, partly: { ...result.partly, level: "probable" as const } };
+    // A partial file may be ready first. It may move the assembly only for
+    // this revision, and must never make a waiting agent see a finished result.
+    const early = {
+      rebuilding: draftRevision,
+      result: null,
+      partPicture: {
+        currentBase: true as const,
+        draftRevision,
+        source: {
+          ...(yield* world.assemblies.read({ threadId })).assembly.ref,
+          elementId: OnshapeElementId.make(PLATE),
+        },
+        modelId: allowed.partly.modelId,
+        partly: allowed.partly,
+        result: allowed,
+      },
+    };
+    const staged = yield* drawing.withDraft({ threadId }, Stream.make(early)).pipe(
+      Stream.takeUntil((state) => !!state.drawing),
+      Stream.runCollect,
+      Effect.timeout("5 seconds"),
+    );
+    expect(staged.at(-1)).toMatchObject({
+      rebuilding: draftRevision,
+      result: null,
+      drawing: { draftRevision, exact: false, partModelId: allowed.partly.modelId },
+    });
+    const stale = yield* drawing
+      .withDraft({ threadId }, Stream.make({ ...early, rebuilding: draftRevision + 1 }))
+      .pipe(Stream.take(1), Stream.runCollect, Effect.timeout("5 seconds"));
+    expect(stale.some((state) => state.drawing)).toBe(false);
     const painted = yield* Deferred.make<void>();
     const updates = yield* drawing
       .withDraft(
@@ -755,6 +786,7 @@ for (const [level, outcome] of [
   ["probable", "moved"],
   ["probable", "unknown"],
   ["probable", "early"],
+  ["probable", "pending verdict"],
   ["probable", "missing shape"],
   ["probable", "no list"],
   ["probable", "failed"],
@@ -785,6 +817,23 @@ for (const [level, outcome] of [
           partly,
         },
       } satisfies CadLocalRebuild;
+      // The exact branch can arrive between the preview and the strict
+      // verdict. Its comparison must survive that change of status.
+      const pending =
+        outcome === "pending verdict"
+          ? {
+              rebuilding: draftRevision,
+              result: null,
+              partPicture: {
+                currentBase: true as const,
+                result: local.result,
+                source: {
+                  ...(yield* world.assemblies.read({ threadId })).assembly.ref,
+                  elementId: OnshapeElementId.make(PLATE),
+                },
+              },
+            }
+          : undefined;
       const early = outcome === "early" || outcome === "failed";
       const unavailable =
         outcome === "missing shape" || outcome === "no list" || outcome === "failed";
@@ -794,7 +843,7 @@ for (const [level, outcome] of [
       // A slow surface comparison must not keep the checked drawing from the viewer.
       world.gate.beforeComparison = Deferred.await(repeated);
       world.gate.comparison =
-        outcome === "unknown" ? null : outcome === "differs" ? "differs" : "same";
+        outcome === "unknown" ? null : outcome === "differs" || pending ? "differs" : "same";
       const exact = Effect.gen(function* () {
         yield* Deferred.await(painted);
         if (outcome === "moved") world.onshape.offset = 0.048;
@@ -816,7 +865,7 @@ for (const [level, outcome] of [
       const states = yield* drawing
         .withDraft(
           { threadId },
-          Stream.make(local).pipe(
+          Stream.make({ ...local, ...pending }).pipe(
             Stream.concat(
               Stream.fromEffect(
                 Effect.orDie(exact).pipe(
@@ -826,7 +875,7 @@ for (const [level, outcome] of [
                           ...state,
                           preview: { ...state.preview, checking: true as const },
                         }
-                      : state,
+                      : { ...state, ...pending },
                   ),
                 ),
               ),
@@ -872,7 +921,8 @@ for (const [level, outcome] of [
           Stream.takeUntil(
             (state) =>
               state.drawing?.exact === true &&
-              state.result?.partly !== partly &&
+              state.result !== null &&
+              state.result.partly !== partly &&
               (outcome === "moved" || state.drawing.comparison?.same !== null),
           ),
           Stream.runCollect,

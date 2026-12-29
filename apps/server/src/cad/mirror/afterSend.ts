@@ -44,6 +44,8 @@ export type Sent = SentTab &
   Pick<CadManifest, "accountId" | "apiVersion"> & {
     readonly siblings?: readonly SentTab[];
     readonly merged?: CheckedMerge;
+    /** Main's size rows and tip were read back. This says nothing about the feature list. */
+    readonly readBackSizesAt?: CheckedMerge["microversionId"];
     /** The cutoff for a second click, in the freshly numbered undo history. */
     readonly onRebased?: (revisionAt: (before: number) => number) => void;
   };

@@ -377,17 +377,31 @@ it("keeps every tool within reach in a small window", async () => {
   await expect.element(page.getByRole("menuitem", { name: "Top" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
 
+  await expect.element(views).toHaveFocus();
   const touch = (enabled: boolean) =>
     cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
   await touch(true);
   onTestFinished(async () => {
     await touch(false);
   });
+  // The touch targets grow and the rail gets shorter. Keep the focused tool in reach.
+  await vi.waitFor(() => {
+    const rail = tools.element().getBoundingClientRect();
+    const box = views.element().getBoundingClientRect();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.top).toBeGreaterThanOrEqual(rail.top);
+    expect(box.bottom).toBeLessThanOrEqual(rail.bottom);
+    expect(isOnTop(views)).toBe(true);
+  });
+  await page.screenshot({ path: "__screenshots__/cad-panel/tools-touch-views.png" });
+  // Select scrolled out of view while navigating to Views. Bring it back before probing beside it.
+  await select.element().focus();
   await vi.waitFor(() => {
     const bar = tools.element();
     const box = select.element().getBoundingClientRect();
     expect(box.width).toBeGreaterThanOrEqual(44);
     expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(isOnTop(select)).toBe(true);
     expect(bar.scrollWidth).toBe(bar.clientWidth);
     const canvas = sheet.element().querySelector("canvas")!;
     const rail = bar.getBoundingClientRect();
@@ -1212,9 +1226,12 @@ it("leaves the toolbar, zooming, circling and Escape alone while the model is cu
   await button("Circle an area to ask about").click();
   const prompt = page.getByText("Draw around part of the model.");
   await expect.element(prompt).toBeVisible();
-  expect(prompt.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
-    bar.element().getBoundingClientRect().bottom,
+  // The prompt sits above the fixed bottom controls, leaving the cut accessible.
+  expect(prompt.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    bar.element().getBoundingClientRect().top,
   );
+  expect(isOnTop(button("Close section"))).toBe(true);
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/section-circle.png" });
   // From the middle of the arrow, which must not take it for a drag.
   await drawAround(at, { x: at.x + 40, y: at.y + 40 });
   await expect.element(page.getByRole("textbox", { name: "Request" }), SLOW).toBeVisible();

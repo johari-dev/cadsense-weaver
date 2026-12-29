@@ -58,10 +58,111 @@ export const exactMerge = ({ state, checkedAgainst, checkedBranch, plan }: CadBa
     ? state.microversionId
     : null;
 
+// Only for the local viewer and its labels. Send, placement and editing on
+// synced faces still use the independent result checked against the new base.
+export function studioDrawing(
+  partNow: LocalCopy,
+  picture: CadLocalRebuild["partPicture"],
+): CadLocalResult | null {
+  const partSource = partNow.onshape?.source;
+  if (
+    !picture ||
+    !partSource ||
+    !isSamePart(picture.source, partSource) ||
+    picture.source.microversionId !== partSource.microversionId ||
+    picture.result.draftRevision !== partNow.draftRevision ||
+    !partNow.operationCount ||
+    partNow.workingFilesProblem
+  )
+    return null;
+  return picture.result;
+}
+
+export function sizesOf(draft: CadDraft | null) {
+  return draft?.variableChanges.length &&
+    !draft.operations.length &&
+    !draft.partLooks?.length &&
+    !draft.otherParts?.length &&
+    !draft.workingFilesProblem
+    ? draft.variableChanges
+    : undefined;
+}
+
+export function showsRebasedSizes(
+  before: CadDraft["variableChanges"],
+  revision: number,
+  plan: CadBatch["plan"],
+  copy: LocalCopy,
+  draft: CadDraft,
+) {
+  const part = copy.onshape?.source;
+  if (!part || !plan.variableChanges?.length) return false;
+  // The copy status triggers the read of the rebased draft. Leave its
+  // existing frame alone during that read, then check every changed row.
+  if (draft.revision === revision) return true;
+  // A row the user reverted before Send landed can disappear from the old
+  // list. Matching the remaining rows alone would then miss its new base.
+  if (
+    !plan.variableChanges.every((row) =>
+      before.some((size) => size.elementId === row.elementId && size.name === row.name),
+    )
+  )
+    return false;
+  const sizes = sizesOf(draft);
+  return (
+    draft.revision === copy.draftRevision &&
+    draft.manifest?.source.microversionId === part.microversionId &&
+    isSamePart(draft.manifest.source, part) &&
+    sizes?.length === before.length &&
+    sizes.every(({ elementId, name, expression }, i) => {
+      const row = before[i]!;
+      return row.elementId === elementId && row.name === name && row.expression === expression;
+    })
+  );
+}
+
 /** The local copy at `source` still starts from the version the batch was made from. */
 export const isFromSameBase = (batch: CadBatch, source: CadPartStudioRef) =>
   isSamePart(source, batch.plan.source) &&
   source.microversionId === batch.plan.source.microversionId;
+
+/** Returning to the previous values leaves an empty list until the copy catches
+ * up. Its synced file is Now. Only compare values actually read on that file. */
+export function restoredSizes(
+  batch: CadBatch | null,
+  copy: LocalCopy | null,
+  draft: CadDraft | null,
+) {
+  const part = copy?.onshape?.source;
+  const landed = batch && exactMerge(batch);
+  if (
+    !batch ||
+    !copy ||
+    !part ||
+    !landed ||
+    landed === part.microversionId ||
+    !isFromSameBase(batch, part) ||
+    copy.draftRevision <= batch.plan.draftRevision ||
+    copy.operationCount ||
+    copy.workingFilesProblem ||
+    !batch.plan.variableChanges?.length ||
+    batch.plan.operations.length ||
+    batch.plan.partLooks?.length
+  )
+    return null;
+  if (
+    draft?.revision !== copy.draftRevision ||
+    !draft.manifest ||
+    !isFromSameBase(batch, draft.manifest.source)
+  )
+    return [];
+  // Follow the saved changes' order. Onshape can return the studios in any order.
+  return batch.plan.variableChanges.flatMap(({ elementId, name }) => {
+    const studio = draft.variableStudios.find((table) => table.elementId === elementId);
+    const row = studio?.variables.find((variable) => variable.name === name);
+    return row ? [{ elementId, name, expression: row.expression.trim() }] : [];
+  });
+}
 
 /**
  * Importing or starting a part can leave an unfinished batch of another one behind. A batch newer than
@@ -191,6 +292,13 @@ const isComingUp = (batch: CadBatch, { onshape }: LocalCopy) =>
   onshape !== null &&
   isFromSameBase(batch, onshape.source);
 
+/** The copy can arrive before its rebuild starts. The previous result keeps its
+ * drawing available, but says nothing about whether this edit can be shown. */
+export const finishedLocalResult = (rebuild: CadLocalRebuild | null, revision: number) =>
+  rebuild?.rebuilding === null && rebuild.result?.draftRevision === revision
+    ? rebuild.result
+    : null;
+
 /** Main, this computer's rebuild of the draft or of a milestone, or the temporary branch. */
 export type CadShape = CadModelSource["_tag"];
 
@@ -221,10 +329,11 @@ export const shapesOf = (
   const local = rebuild?.result;
   // Where this computer cannot rebuild the whole part, what it has of the changes on Onshape's last shape.
   const modelId = local?.modelId ?? local?.partly?.modelId;
-  const preview = rebuild?.preview;
+  const verdict = rebuild?.preview;
+  const preview = verdict?._tag === "failed" ? verdict.partial : verdict;
   if (
     copy.operationCount > 0 &&
-    preview?._tag === "ready" &&
+    (preview?._tag === "ready" || preview?._tag === "partial") &&
     preview.draftRevision === copy.draftRevision &&
     (rebuild?.rebuilding ?? local?.draftRevision) === copy.draftRevision
   ) {
@@ -237,7 +346,7 @@ export const shapesOf = (
   } else if (
     copy.operationCount > 0 &&
     previous?._tag === "local" &&
-    previous.preview &&
+    previous.preview?._tag === "ready" &&
     previous.draftRevision < copy.draftRevision &&
     (!modelId || !local || local.draftRevision <= previous.draftRevision)
   ) {

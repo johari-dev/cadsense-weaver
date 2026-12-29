@@ -174,7 +174,7 @@ export function CadFeatureCard(props: CardProps) {
         "pointer-events-auto flex w-74 flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl",
         props.isInColumn
           ? "min-h-24 w-full shrink rounded-none border-0 bg-transparent shadow-none"
-          : "absolute top-2.5 left-2.5 ml-(--cad-rail) max-h-[calc(100%-7rem-var(--cad-row,0px))] max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] @max-2xl:z-10",
+          : "absolute top-2.5 left-2.5 ml-(--cad-rail) max-h-[calc(100%-1.75rem-var(--cad-notes,5.25rem)-var(--cad-row,0px))] max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] @max-2xl:z-10",
       )}
     >
       <div className="flex items-center gap-1 border-b px-2 py-1.5 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11">
@@ -323,11 +323,7 @@ function VariableRow(props: {
         <span className="truncate leading-snug">{props.description}</span>
       ) : null}
       <span
-        className={cn(
-          "font-mono text-2xs",
-          props.description !== undefined ? "truncate" : "wrap-anywhere",
-          props.description && "text-muted-foreground",
-        )}
+        className={cn("truncate font-mono text-2xs", props.description && "text-muted-foreground")}
       >
         #{props.name}
       </span>
@@ -339,23 +335,20 @@ function VariableRow(props: {
       {props.description ? null : (
         <VariableIcon className="size-3.5 shrink-0 text-muted-foreground" />
       )}
-      {props.description === undefined ? (
-        name
-      ) : (
-        <PartDetail
-          label={`${props.description} #${props.name}`.trim()}
-          className="min-w-0 flex-1 font-normal"
-        >
-          {name}
-        </PartDetail>
-      )}
-      {props.description === undefined ? (
-        props.children
-      ) : (
-        <div className="flex min-w-0 max-w-[min(7rem,50%)] justify-end wrap-anywhere [&_s]:max-w-12 [&_s]:shrink-0 [&_s]:truncate [&>div]:min-w-0">
-          {props.children}
-        </div>
-      )}
+      <PartDetail
+        label={`${props.description ?? ""} #${props.name}`.trim()}
+        className="min-w-0 flex-1 font-normal"
+      >
+        {name}
+      </PartDetail>
+      <div
+        className={cn(
+          "flex min-w-0 justify-end wrap-anywhere [&_s]:max-w-12 [&_s]:shrink-0 [&_s]:truncate [&>div]:min-w-0",
+          props.description === undefined ? "max-w-[55%]" : "max-w-[min(7rem,50%)]",
+        )}
+      >
+        {props.children}
+      </div>
     </li>
   );
 }

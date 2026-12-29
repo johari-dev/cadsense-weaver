@@ -71,8 +71,16 @@ export type CadViewerMessage =
   | CadViewerCall
   | { type: "start"; canvas: OffscreenCanvas }
   | { type: "sizeChanged" }
+  | { type: "uncover" }
   /** In device pixels. `ratio` is how many make a CSS pixel. */
-  | { type: "resize"; width: number; height: number; ratio: number; margin: FitMargin }
+  | {
+      type: "resize";
+      covered?: boolean;
+      width: number;
+      height: number;
+      ratio: number;
+      margin: FitMargin;
+    }
   | { type: "suspend" }
   | { type: "resume" }
   | { type: "release"; modelId: string; keepPicture: boolean }

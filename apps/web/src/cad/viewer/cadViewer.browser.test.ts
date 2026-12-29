@@ -6,10 +6,11 @@ import {
   type CadPart,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, commands, userEvent } from "vite-plus/test/browser";
+import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 
 import { stubGlobal } from "../../../test/render";
 import { createCadViewer } from "./cadViewer";
+import type { CadViewerReply } from "./cadViewerProtocol";
 import {
   CAMERA_MOVED_BY_USER,
   type CadCamera,
@@ -3051,6 +3052,168 @@ it.each([1, 1.25, 1.5])(
   },
 );
 
+function holdDraw(to: number) {
+  const delayed = Promise.withResolvers<() => void>();
+  const post = Worker.prototype.postMessage;
+  const start = vi.spyOn(Worker.prototype, "postMessage").mockImplementationOnce(function (
+    this: Worker,
+    ...args
+  ) {
+    // The compositor can get the resized surface before the page hears from the worker.
+    this.addEventListener("message", function hold(event: MessageEvent<CadViewerReply>) {
+      if (event.data.type !== "drawn" || event.data.width !== to) return;
+      event.stopImmediatePropagation();
+      this.removeEventListener("message", hold);
+      delayed.resolve(() => this.dispatchEvent(new MessageEvent("message", { data: event.data })));
+    });
+    return Reflect.apply(post, this, args);
+  });
+  return { promise: delayed.promise, [Symbol.dispose]: () => start.mockRestore() };
+}
+
+// Surface widths on the three stretched frames of the desktop drag, and their predecessors.
+it.each([
+  [893, 955],
+  [812, 730],
+  [831, 881],
+])(
+  "keeps the last bitmap at native size from %i to %i across both orders of resize and delivery",
+  async (from, to) => {
+    await page.viewport(1100, 680);
+    using delayed = holdDraw(to);
+    using opened = open();
+    const { host, viewer } = opened;
+    host.style.width = from + "px";
+    await viewer.load("cube", cubes(THREE_CUBES.slice(0, 1)));
+    await viewer.show("cube", FRONT_CAMERA);
+    await until(() => expect(viewer.canvas.width).toBe(from * devicePixelRatio));
+    const check = async (name: string, width: number) => {
+      const cube = await redCube(host, from + "-" + name);
+      const visible = host.querySelector<HTMLCanvasElement>("canvas[data-resize]") ?? viewer.canvas;
+      expect.soft(visible.width, name).toBe(width * devicePixelRatio);
+      expect.soft(Math.abs(cube.width - cube.height), name).toBeLessThanOrEqual(2);
+      expect.soft(Math.abs(cube.height - 60 * devicePixelRatio), name).toBeLessThanOrEqual(3);
+      expect.soft(Math.abs(cube.offset), name).toBeLessThanOrEqual(3);
+    };
+    host.style.width = to + "px";
+    const deliver = await delayed.promise;
+    await until(() => expect(viewer.canvas.width).toBe(to * devicePixelRatio));
+    await check("before-delivery", from);
+    deliver();
+    await until(() => expect(host.querySelector("[data-resize]")).toBeNull());
+    await check("after-delivery", to);
+    // On the way back, let the worker report before the placeholder exposes its new width.
+    const resized = Promise.withResolvers<void>();
+    const stop = viewer.onViewChange(() => {
+      if (host.querySelector("[data-resize]")) resized.resolve();
+    });
+    using width = vi.spyOn(viewer.canvas, "width", "get").mockReturnValue(to * devicePixelRatio);
+    host.style.width = from + "px";
+    await resized.promise;
+    stop();
+    await check("before-surface", to);
+    width.mockRestore();
+    await until(() => {
+      expect(viewer.canvas.width).toBe(from * devicePixelRatio);
+      expect(host.querySelector("[data-resize]")).toBeNull();
+    });
+    await check("after-surface", from);
+  },
+);
+
+it("picks the visible copy while the worker has already restored a wider view", async () => {
+  using delayed = holdDraw(420);
+  using opened = await openCubes(pair(0.025));
+  const { host, viewer, picks } = opened;
+  await narrow(opened, 120);
+  const left = viewer.project([-0.025, 0, 0])!;
+  const narrowView = viewer.camera()!;
+  host.style.width = "420px";
+  const deliver = await delayed.promise;
+  await until(() => expect(viewer.canvas.width).toBe(420 * devicePixelRatio));
+  const x = left.x + 150;
+  await click(viewer, x, left.y);
+  await until(() => expect(picks.select).toHaveBeenCalled());
+  expect.soft(picks.select.mock.lastCall![0]?.partId).toBe("one");
+  const area = boxAround(x - 5, left.y - 5, 10, 10);
+  expect.soft((await viewer.pickInside(area))[0]?.partId).toBe("one");
+  using width = vi.spyOn(viewer.canvas, "width", "get").mockReturnValue(120 * devicePixelRatio);
+  deliver();
+  expect(viewer.camera()).toEqual(narrowView);
+  expect(viewer.project([-0.025, 0, 0])!.x).toBeCloseTo(x);
+  const changes = vi.fn<() => void>();
+  viewer.onViewChange(changes);
+  width.mockRestore();
+  await until(() => expect(host.querySelector("[data-resize]")).toBeNull());
+  expect(changes).toHaveBeenCalled();
+  expect(viewer.camera()!.distance).toBeLessThan(narrowView.distance);
+  expect(viewer.project([-0.025, 0, 0])!.x).toBeLessThan(x);
+});
+
+it("does not apply a covered part to the model replacing it", async () => {
+  using delayed = holdDraw(420);
+  using opened = await openCubes(pair(0.01));
+  const { host, viewer, picks } = opened;
+  await viewer.load("single", cubes(THREE_CUBES.slice(0, 1)));
+  const right = viewer.project([0.01, 0, 0])!;
+  const previous = viewer.model();
+  host.style.width = "420px";
+  const shown = viewer.show("single", FRONT_CAMERA);
+  const deliver = await delayed.promise;
+  expect(host.querySelector("[data-resize]")).not.toBeNull();
+  await click(viewer, right.x + 10, right.y);
+  expect(await viewer.pickInside(boxAround(right.x + 5, right.y - 5, 10, 10))).toEqual([]);
+  expect(picks.select).not.toHaveBeenCalled();
+  using width = vi.spyOn(viewer.canvas, "width", "get").mockReturnValue(400 * devicePixelRatio);
+  deliver();
+  expect(host.querySelector("[data-resize]")).not.toBeNull();
+  expect(viewer.model()).toBe(previous);
+  viewer.release("cubes", "keep-picture");
+  await click(viewer, 210, 150);
+  expect(await viewer.pickInside(boxAround(205, 145, 10, 10))).toEqual([]);
+  expect(picks.select).not.toHaveBeenCalled();
+  width.mockRestore();
+  await shown;
+  expect(viewer.model()).not.toBe(previous);
+  await until(() => expect(host.querySelector("[data-resize]")).toBeNull());
+  await click(viewer, 210, 150);
+  await until(() => expect(picks.select.mock.lastCall?.[0]?.partId).toBe("near"));
+});
+
+it("returns to the live canvas after resizing during an orbit", async () => {
+  using opened = await openCubes(THREE_CUBES.slice(0, 1));
+  const { host, viewer } = opened;
+  const settled = vi.fn<() => void>();
+  viewer.onCameraSettled(settled);
+  const client = cdp();
+  const frame = window.frameElement!.getBoundingClientRect();
+  const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number) =>
+    client.send("Input.dispatchMouseEvent", {
+      type,
+      x: frame.x + x,
+      y: frame.y + 150,
+      button: "right",
+      buttons: type === "mouseReleased" ? 0 : 2,
+      clickCount: 1,
+    });
+  await mouse("mousePressed", 200);
+  await mouse("mouseMoved", 220);
+  host.style.width = "340px";
+  await mouse("mouseMoved", 245);
+  await mouse("mouseReleased", 245);
+  await until(() => {
+    expect(settled).toHaveBeenCalled();
+    expect(viewer.canvas.width).toBe(340 * devicePixelRatio);
+    expect(viewer.canvas.style.opacity).toBe("");
+    expect(host.querySelector("[data-resize]")).toBeNull();
+  });
+  expect(viewer.camera()!.azimuth).toBeCloseTo(FRONT_CAMERA.azimuth - 45 * 0.007);
+  const turned = await redCube(host, "turned");
+  expect(turned.width).toBeGreaterThan(turned.height);
+  expect(turned.height).toBeGreaterThan(55 * devicePixelRatio);
+  expect((await viewer.pickInside(boxAround(160, 140, 20, 20)))[0]?.partId).toBe("near");
+});
+
 // A panel that is made narrower. The failures (W1 to W13) are in the lane's list.
 const narrow = async (opened: ReturnType<typeof open>, width: number) => {
   const drawn = vi.fn<() => void>();
@@ -3059,6 +3222,7 @@ const narrow = async (opened: ReturnType<typeof open>, width: number) => {
   await until(() => {
     expect(drawn).toHaveBeenCalled();
     expect(opened.viewer.canvas.width).toBe(Math.round(width * devicePixelRatio));
+    expect(opened.host.querySelector("[data-resize]")).toBeNull();
   });
 };
 /** Whether the middles of the cubes are in a picture this wide. */

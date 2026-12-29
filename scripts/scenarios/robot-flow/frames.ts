@@ -29,7 +29,6 @@ interface Event {
   modelId?: string;
   drawMs?: number;
   bottom?: string;
-  status?: string;
   sendVisible?: boolean;
   workspaceMs?: number;
   budgetMs?: number;
@@ -46,23 +45,18 @@ function progressError(events: Event[], start: number, draw: number, pixels: num
   const screens = events.filter((e) => e.event === "screen" && e.ms >= start && e.ms < pixels);
   const first = screens.findIndex((e) => e.sendVisible);
   if (first < 0) return;
-  for (const [i, screen] of screens.entries()) {
-    if (i < first) continue;
+  let started = false;
+  for (const screen of screens.slice(first)) {
     const line = screen.bottom ?? "";
+    // The old robot stays visible without a message during the local rebuild.
+    // Once Onshape or Send has taken over, progress must stay until the handoff.
+    if (!started && !line && screen.sendVisible) continue;
     const pending = shapeProgress.test(line);
     const active = /Sending to Onshape|In Onshape/.test(line);
-    if (pending !== active) continue;
-    // Send reads the saved draft. The copy status that replaces Main with shape progress
-    // can arrive separately, so allow one second for that first transition only.
-    const next = screens[i + 1];
-    if (
-      i === first &&
-      !line &&
-      screen.status === "Onshape Main" &&
-      next &&
-      next.ms - screen.ms <= (shapeProgress.test(next.bottom ?? "") ? 1000 : 250)
-    )
+    if (pending !== active) {
+      started = true;
       continue;
+    }
     if (
       !line &&
       model &&

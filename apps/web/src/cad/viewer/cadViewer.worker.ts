@@ -117,10 +117,16 @@ let replaced: {
   nextView: typeof nextView;
 } | null = null;
 /** What the canvas holds, and the size it was drawn for. */
-let onCanvas:
-  | (Omit<CadScene, "highlights" | "clay"> &
-      Pick<Shown, "modelId" | "model"> & { readonly size: typeof size })
-  | null = null;
+type Picture = Omit<CadScene, "highlights" | "clay"> &
+  Pick<Shown, "modelId" | "model"> & { readonly size: typeof size };
+let onCanvas: Picture | null = null;
+/** The surface still visible on the page during a resize. */
+let covered: Picture | "released" | null = null;
+// The old bitmap can outlast a model replacement. Its part indices only belong to that model.
+const visiblePicture = () => {
+  if (covered === "released" || (covered && covered.model !== shown?.model)) return null;
+  return covered ?? onCanvas;
+};
 /** Where the camera is headed. The scene's own camera follows it. */
 let goal: CadCamera | null = null;
 let ease = EASE.view;
@@ -355,14 +361,18 @@ function abandonShow(cause: unknown) {
   requestFrame();
 }
 
-function pick([x, y]: readonly [number, number], frame = size): CadHit | null {
-  if (!shown || !hasSize()) return null;
+function pick(
+  [x, y]: readonly [number, number],
+  frame = size,
+  picture: Pick<Shown, "camera" | "explode" | "model" | "section"> | null = shown,
+): CadHit | null {
+  if (!picture || !hasSize()) return null;
   const [width, height] = [frame.width / frame.ratio, frame.height / frame.ratio];
-  const ray = cameraRay(shown.camera, (x / width) * 2, (-y / height) * 2, width / height);
-  return pickModel(shown.model.geometry, ray, {
+  const ray = cameraRay(picture.camera, (x / width) * 2, (-y / height) * 2, width / height);
+  return pickModel(picture.model.geometry, ray, {
     mode: pickMode,
-    explode: shown.explode,
-    section: shown.section,
+    explode: picture.explode,
+    section: picture.section,
     edgeReach: (EDGE_REACH * 2 * TAN_HALF_FOV) / height,
   });
 }
@@ -661,17 +671,19 @@ function answer(message: CadViewerCall) {
       return show(message.input, call);
     case "pickInside": {
       // The outline was drawn over the picture on the canvas, which `shown` can already be ahead of.
-      const rows = onCanvas && outlineRows(message.input.outline, onCanvas.size);
-      if (!onCanvas || !rows?.length) return post({ type: "answer", call, output: [] });
-      const { model, size: drawn } = onCanvas;
-      const output = describeCorners(model.geometry, renderer.look(model, onCanvas, drawn, rows));
+      const picture = visiblePicture();
+      const rows = picture && outlineRows(message.input.outline, picture.size);
+      if (!picture || !rows?.length) return post({ type: "answer", call, output: [] });
+      const { model, size: drawn } = picture;
+      const output = describeCorners(model.geometry, renderer.look(model, picture, drawn, rows));
       return post({ type: "answer", call, output });
     }
     case "spotsInside": {
-      const rows = onCanvas && outlineRows(message.input.outline, onCanvas.size);
+      const picture = visiblePicture();
+      const rows = picture && outlineRows(message.input.outline, picture.size);
       const output =
-        onCanvas && rows?.length
-          ? findSpots(onCanvas.model.geometry, onCanvas, onCanvas.size, rows)
+        picture && rows?.length
+          ? findSpots(picture.model.geometry, picture, picture.size, rows)
           : [];
       return post({ type: "answer", call, output });
     }
@@ -761,7 +773,11 @@ function receive(message: CadViewerMessage) {
       return;
     case "sizeChanged":
       return readSize();
+    case "uncover":
+      covered = null;
+      return;
     case "resize":
+      if (message.covered) covered ??= onCanvas;
       size = message;
       return requestFrame();
     case "suspend":
@@ -779,6 +795,8 @@ function receive(message: CadViewerMessage) {
       upload(message.modelId, true);
       const model = models.get(message.modelId);
       if (!model) return;
+      // The bitmap is still on screen. Free its geometry without accepting picks behind it.
+      if (covered !== "released" && covered?.modelId === message.modelId) covered = "released";
       models.delete(message.modelId);
       renderer?.forget(model);
       if (replaced?.scene.modelId === message.modelId) replaced = null;
@@ -898,7 +916,9 @@ function receive(message: CadViewerMessage) {
   switch (message.type) {
     case "click": {
       if (showing && !showing.drawn) return;
-      const hit = pick(message.at, onCanvas?.size);
+      const picture = visiblePicture();
+      if (!picture) return;
+      const hit = pick(message.at, picture.size, covered ? picture : shown);
       if (shown.measuring) {
         const first = shown.measured.length === 1 ? shown.measured : [];
         return setMeasured(true, hit ? [...first, hit] : []);

@@ -7,10 +7,11 @@ import type {
   CadDraftVersion,
   CadDraftVersionSummary,
   CadLocalResult,
-  CadReadyPreview,
+  CadPreviewModel,
   CadMilestone,
   CadMilestoneId,
   CadModelSource,
+  CadPartStudioRef,
   CadUpdateDraftInput,
   CadUpdateDraftResult,
   ScopedThreadRef,
@@ -28,7 +29,7 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
  * `still` is a stored picture of the last view, shown until the live model can take its place.
  * `empty` means the server has no model for that source.
  */
-export type CadModelPhase = "loading" | "still" | "live" | "empty" | "failed";
+export type CadModelPhase = "loading" | "switching" | "still" | "live" | "empty" | "failed";
 
 /** Why a model could not be shown, once the store has given up on it. */
 export interface CadModelFailure {
@@ -40,6 +41,17 @@ export interface CadModelFailure {
 /** A shape, and what the panel says about it. */
 export interface CadShapeFacts {
   readonly source: CadModelSource;
+  /** The copy that requested this picture can change before the viewer finishes drawing it. */
+  readonly base: string;
+  readonly part: CadPartStudioRef | undefined;
+  readonly sizes: CadDraft["variableChanges"] | undefined;
+  readonly restored?: {
+    receipt: CadBatch;
+    draftRevision: number;
+    revision: string;
+    modelId: string | undefined;
+  };
+  readonly studioPicture: boolean;
   /** A batch can be checked again while its previous file is still on screen. */
   readonly checkedBranch?: CadBatch["checkedBranch"];
   /** The rebuild that made this computer's shape. */
@@ -67,6 +79,8 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   readonly facts: Facts;
   /** It is there only while a button is held, so the view stays as it is. */
   readonly isHeld?: boolean;
+  /** The user picked this version for comparison, rather than editing the part. */
+  readonly keepView?: boolean;
   /**
    * Everything that floats over the model. `viewer` is there while exactly this model is live.
    * `onScreen` is what can be seen, which is the model before this one while this one loads.
@@ -100,7 +114,7 @@ export interface CadEditSlotProps {
   /** The thread's latest batch, null when there is none. */
   readonly batch: CadBatch | null;
   /** The model on screen: as last synced, or as that batch rebuilt it, or as this computer did. */
-  readonly shows: "synced" | "batch" | CadReadyPreview | CadLocalResult;
+  readonly shows: "synced" | "batch" | CadPreviewModel | CadLocalResult;
   /** Newest first. Empty until it is known. */
   readonly history: ReadonlyArray<CadDraftVersionSummary>;
   /** What an earlier version holds, null if it could not be read. */

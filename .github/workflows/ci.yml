@@ -415,21 +415,19 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # The web suite is the largest outside the server. In the shared Test job it
-  # started last and ran alone for about 40s after everything else finished.
-  # Browser tests are bound by the Vite server transforming modules for each
-  # file, not by Chromium, so a second runner (and Vite server) halves the job.
+  # CAD browser tests render 3D in software. With two shards the slower job
+  # can exceed 15 minutes. Split the suite across three runners and leave
+  # room for uneven file durations.
   test_web:
     name: Test Web ${{ matrix.shard }}
     needs: changes
     if: needs.changes.outputs.test_web != 'false'
     runs-on: ubuntu-24.04
-    # The CAD tests draw 3D without a graphics card, which takes most of the job: up to 10 minutes in all.
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

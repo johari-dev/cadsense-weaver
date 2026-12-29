@@ -202,6 +202,15 @@ export const CadLocalResult = Schema.Struct({
 );
 export type CadLocalResult = typeof CadLocalResult.Type;
 
+/** The branch passed the checks for its applied edits only. It cannot be sent. */
+export const CadPartialPreview = Schema.TaggedStruct("partial", {
+  draftRevision: NonNegativeInt,
+  batchId: CadBatchId,
+  modelId: TrimmedNonEmptyString,
+  omitted: NonNegativeInt,
+  featureIds: CadBatch.fields.featureIds,
+});
+
 export const CadReadyPreview = Schema.TaggedStruct("ready", {
   /** The mesh is available before the feature verdict. It never authorizes a merge. */
   checking: Schema.optionalKey(Schema.Literal(true)),
@@ -227,6 +236,7 @@ export const CadDraftPreview = Schema.Union([
     draftRevision: NonNegativeInt,
     problems: Schema.Array(CadFeatureProblem),
     studio: Schema.optionalKey(Schema.String),
+    partial: Schema.optionalKey(CadPartialPreview),
   }),
   Schema.TaggedStruct("unavailable", {
     draftRevision: NonNegativeInt,
@@ -275,6 +285,13 @@ export const CadLocalRebuild = Schema.Struct({
   placingDraft: Schema.optionalKey(Schema.Literal(true)),
   /** The assembly drawing with the draft's solids substituted, for this assembly and edit only. */
   drawing: Schema.optionalKey(CadDraftDrawing),
+  /** Display only. A size drawn on the retained studio, separate from the new base's verdict. */
+  partPicture: Schema.optionalKey(
+    Schema.Struct({
+      source: CadPartStudioRef,
+      result: CadLocalResult,
+    }),
+  ),
   /** Display only. The drawing base can predate this edit's actual Send base. */
   afterSend: Schema.optionalKey(
     Schema.Struct({

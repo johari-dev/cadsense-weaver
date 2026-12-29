@@ -236,6 +236,8 @@ export class CadMirror extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<CadDraft>, CadLocalError>;
     /** The previous revision, only when Send made its visible sizes the current base. */
     readonly sizesBeforeSend: (threadId: ThreadId, revision: number) => SentSizes | undefined;
+    /** Internal only. A panel can start drawing as soon as the draft and its undo version are saved. */
+    readonly committedSizes: (input: CadThreadInput) => Stream.Stream<CadDraft>;
     readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
     /**
      * With `joinsLast`, it belongs to the edit that made `revision`, and one undo takes back both. That one
@@ -548,6 +550,12 @@ const make = Effect.gen(function* () {
     { readonly revision: number; readonly messageId: MessageId | null }
   >();
   const changes = yield* PubSub.unbounded<ThreadId>();
+  const sizes = yield* PubSub.unbounded<{ threadId: ThreadId; draft: CadDraft }>();
+  const committedSizes: CadMirror["Service"]["committedSizes"] = ({ threadId }) =>
+    Stream.fromPubSub(sizes).pipe(
+      Stream.filter((saved) => saved.threadId === threadId),
+      Stream.map(({ draft }) => draft),
+    );
   const syncing = new Map<ThreadId, { copy: number; shape: number }>();
   const scope = yield* Effect.scope;
   const readingText = new Map<ThreadId, Fiber.Fiber<void>>();
@@ -1776,9 +1784,12 @@ const make = Effect.gen(function* () {
           Effect.uninterruptible,
         );
       if (
-        checked &&
         latest &&
         input.sent?.plan.variableChanges?.length &&
+        (checked ||
+          (input.sent.readBackSizesAt === manifest.source.microversionId &&
+            !input.sent.plan.placed &&
+            canMoveEdits(latest, input.sent))) &&
         !input.sent.plan.operations.length &&
         !input.sent.plan.otherParts?.length &&
         !input.sent.plan.partLooks?.length &&
@@ -1796,10 +1807,13 @@ const make = Effect.gen(function* () {
         sentSizes.set(threadId, {
           ...(!input.sent.plan.placed && { drawingTarget: manifest.source }),
           carried: input.sent.plan.draftRevision !== latest.revision,
-          before: latest.revision,
+          // The row readback can carry a picture, never a stale edit or discard.
+          before: checked ? latest.revision : null,
           after: revision,
           base: input.sent.plan.source,
-          originals: originalsOf(latest.variableStudios, input.sent.plan.variableChanges),
+          originals: checked
+            ? originalsOf(latest.variableStudios, input.sent.plan.variableChanges)
+            : [],
         });
       } else sentSizes.delete(threadId);
       if (input.sent?.onRebased && latest && typeof versions !== "string") {
@@ -1821,7 +1835,14 @@ const make = Effect.gen(function* () {
         manifest.source,
         baseFeatures,
         manifest.accountId,
-        unchanged ? source : undefined,
+        // A verified size-only merge rewrites the table, not the sketch references.
+        unchanged ||
+          (checked &&
+            sentSizes.get(threadId)?.drawingTarget &&
+            latest &&
+            sameJson(latest.baseFeatures, baseFeatures))
+          ? source
+          : undefined,
         saved?.text,
         link?.text
           ? Fiber.join(link.text)
@@ -2373,12 +2394,13 @@ const make = Effect.gen(function* () {
         };
         const request =
           author === "agent" ? yield* noteRequest(threadId, copy, next, messageId) : null;
-        const now = yield* copies.save(threadId, copy, next, {
+        const committed = yield* copies.saveAndOpen(threadId, copy, next, {
           author,
           history: "continue",
           request,
           ...about,
         });
+        const now = committed.revision;
         if (sent && wanted && !operations.length && !partLooks?.length) {
           // Keep the drawing separately from the right to cross the merge.
           // An undo, a stale write, or a change to a carried draft consumes it.
@@ -2396,6 +2418,8 @@ const make = Effect.gen(function* () {
         } else sentSizes.delete(threadId);
         if (author === "agent" && running.has(threadId))
           lastByAgent.set(threadId, { revision: now, messageId });
+        if (wanted && !operations.length && !partLooks?.length)
+          PubSub.publishUnsafe(sizes, { threadId, draft: draftOf(committed) });
         return now;
       }).pipe((edit) => copyLock.withLock(threadId, edit));
       yield* announce(threadId);
@@ -2630,8 +2654,10 @@ const make = Effect.gen(function* () {
         yield* kept.add(folder, yield* describe(copy, id, null, "agent"), REQUEST_LIMIT);
         // On its own, because the edit must not wait for it. The draft's next shape takes longer.
         yield* Effect.suspend(() => noteShape(threadId, copy, id)).pipe(Effect.forkIn(scope));
+        // We just stored this exact version under the copy lock.
+        return { messageId, stateId: id, before: copy.revision, changes: changesSince(copy, next) };
       }
-      const revision = known?.before ?? copy.revision;
+      const revision = known.before;
       const before = yield* kept.read(folder, id);
       if (before?.milestone.draftRevision !== revision)
         return { messageId, before: null, changes: null };
@@ -2991,6 +3017,7 @@ const make = Effect.gen(function* () {
     sync,
     learnTabVersion,
     resumeShape,
+    committedSizes,
     readDraft,
     sizesBeforeSend,
     readDocument,

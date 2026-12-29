@@ -269,8 +269,8 @@ const startWorld = Effect.fn("startWorld")(function* (
               Stream.concat(Stream.never),
             ),
           read: () =>
-            Effect.sync(() => {
-              if (!original) throw new Error("Missing assembly");
+            Effect.gen(function* () {
+              if (!original) return yield* new CadRequestError({ reason: "no-assembly" });
               const own = referencePending ? null : saved.get(other)!.modelId;
               return {
                 assembly: original,
@@ -436,6 +436,9 @@ const startWorld = Effect.fn("startWorld")(function* (
   const edit = copies.editAsUser;
   return {
     ...copies,
+    showStudio: (source: CadPartStudioRef) => {
+      base = source;
+    },
     showRobot: (source: CadPartStudioRef, partId: string) => {
       base = source;
       original = {
@@ -468,7 +471,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     checked: (target: CadPartStudioRef, neighbourModel: string | null, stale: boolean) => {
       sent = target;
-      if (!original) throw new Error("Missing assembly");
+      if (!original) return;
       side = neighbourModel;
       original = {
         ...original,
@@ -761,6 +764,63 @@ it.live("mirrors and deletes whole bodies while the real rebuild stops on a cust
         -32767,
       );
       assert.strictEqual(world.onshapeCalls(), 0);
+    }),
+  ),
+);
+
+it.live("keeps the mirrored body readable when the worker can only rebuild the plate", () =>
+  run(
+    Effect.gen(function* () {
+      const tool = custom("tool");
+      const world = yield* startWorld(
+        [
+          [mine, [...plate, tool]],
+          [other, plate],
+        ],
+        { atEnd: true },
+      );
+      yield* world.rebuild(other);
+      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const part = from.header.parts[0]!;
+      const extra = readShapeFile(exampleBodies());
+      const synced = joinParts([
+        { from, part },
+        { from: extra, part: extra.header.parts[1]! },
+      ])!;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(""),
+        withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+          solids: [part.partId, "two"],
+          createdBy: { tool: ["two"] },
+        }),
+      );
+      const saves: string[] = [];
+      world.afterSave(
+        Effect.sync(() => {
+          saves.push(world.saved.get(mine)!.modelId);
+        }),
+      );
+      yield* world.edit(mine, [addLast(mirrorOf(madeBy("tool")), tool.featureId)]);
+      const interim = yield* world
+        .until(mine, (s) => s.rebuilding !== null && !!s.result?.partly?.bodyPreview)
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const result = yield* world.rebuild();
+      const first = (yield* Fiber.join(interim)).result!;
+      assert.strictEqual(first.draftRevision, result.draftRevision);
+      assert.strictEqual(first.stop?.reason, "not-compared");
+      assert.strictEqual(result.stop?.reason, "not-supported");
+      assert.strictEqual(result.partly, first.partly);
+      assert.deepEqual(saves, [result.partly!.modelId]);
+      assert.lengthOf(readIds(world.saved.get(mine)!.bytes), 3);
+
+      // Changing the plate itself needs a new drawing, even if it is incomplete.
+      yield* world.edit(mine, [thickness("20 mm")]);
+      const next = yield* world.rebuild();
+      assert.isAbove(next.draftRevision, result.draftRevision);
+      assert.isUndefined(next.partly?.bodyPreview);
+      assert.isTrue(CadLocalRebuilds.isIncompleteDrawing(next));
+      assert.deepEqual(saves, [first.partly!.modelId, next.partly!.modelId]);
     }),
   ),
 );
@@ -2513,6 +2573,201 @@ const readIds = (model: string | undefined) => {
   return header.parts.map(({ partId }) => partId);
 };
 
+// A committed size must start from the saved snapshot, even if the panel's
+// next disk read stalls. Only a checked picture may precede the strict verdict.
+it.live.each(["agent", "user"] as const)(
+  "starts a saved size from the %s before rereading, then checks the feature list",
+  (author) =>
+    run(
+      Effect.gen(function* () {
+        const unknown = decodeFeature({
+          ...custom("opaque"),
+          featureType: "external",
+          parameters: [],
+        });
+        const world = yield* startWorld(
+          [
+            [mine, [unknown, ...withoutSizes.slice(0, 2)]],
+            [other, withoutSizes.slice(0, 2)],
+          ],
+          {
+            robot: true,
+            variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+          },
+        );
+        yield* world.rebuild(other);
+        yield* world.onshapeHas(other);
+        const input = { threadId: mine };
+        const initial = yield* world.mirror.readDraft(input);
+        if (author === "agent") world.showStudio(initial.manifest!.source);
+        else world.showRobot(initial.manifest!.source, readIds(world.saved.get(other)?.bytes)[0]!);
+        let builds = 0;
+        const events: string[] = [];
+        const tracer = Tracer.make({
+          span(options) {
+            if (options.name === "LocalBuilder.build") builds++;
+            if (options.name === "CadLocalRebuilds.buildInParts") events.push("partial");
+            if (options.name === "CadLocalRebuilds.build") events.push("strict");
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const watch = world.rebuilds.watch(input);
+        yield* watch.pipe(Stream.runDrain, Effect.withTracer(tracer), Effect.forkScoped);
+        yield* world.until(mine, (state) => state.result?.draftRevision === initial.revision);
+        events.length = 0;
+        world.beforeReads(
+          Effect.sync(() => {
+            events.push("read");
+          }),
+        );
+        const { revision } = yield* world.mirror.updateDraft(
+          {
+            ...input,
+            revision: initial.revision,
+            operations: [],
+            variableChanges: [{ elementId: SIZES, name: "thk", expression: "20 mm" }],
+          },
+          author,
+        );
+        const first = yield* watch.pipe(
+          Stream.filter(
+            (state) =>
+              state.partPicture?.draftRevision === revision ||
+              state.result?.draftRevision === revision,
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("12 seconds"),
+        );
+        assert.strictEqual(events[0], "partial", events.join(", "));
+        assert.strictEqual((yield* world.rebuilds.current(input)).immediateSize, revision);
+        assert.strictEqual(first.rebuilding, revision);
+        assert.notStrictEqual(first.result?.draftRevision, revision);
+        assert.isDefined(first.partPicture?.partly?.level);
+        assert.isTrue(isResult(first.partPicture!.result));
+        const verdict = yield* world.rebuild();
+        assert.strictEqual(verdict.draftRevision, revision);
+        assert.strictEqual(verdict.partly?.modelId, first.partPicture?.modelId);
+        assert.isNotNull(verdict.stop);
+        assert.deepEqual(
+          events.filter((event) => event !== "read"),
+          ["partial", "strict"],
+        );
+        const changed = Effect.fnUntraced(function* (thk: string) {
+          events.length = 0;
+          builds = 0;
+          yield* setValues(world, { thk });
+          const { revision } = yield* world.mirror.readDraft(input);
+          const state = yield* world.until(mine, (s) => s.result?.draftRevision === revision);
+          return state.result!.partly!.modelId;
+        });
+        const second = yield* changed("22 mm");
+        assert.notStrictEqual(second, verdict.partly!.modelId);
+        assert.strictEqual(builds, 2);
+        assert.strictEqual(yield* changed("20 mm"), verdict.partly!.modelId);
+        assert.strictEqual(builds, 1);
+        assert.include(events, "strict");
+        assert.strictEqual(yield* changed("22 mm"), second);
+        assert.strictEqual(builds, 1);
+      }),
+    ),
+);
+
+// A link opens the studio alone. Its first edit after Send must still draw
+// while the checked model is in flight, without becoming a feature verdict.
+it.live(
+  "draws a standalone size after Send before the exact reference, then withdraws it on Undo",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const unknown = decodeFeature({
+          ...custom("opaque"),
+          featureType: "external",
+          parameters: [],
+        });
+        const world = yield* startWorld(
+          [
+            [mine, [unknown, ...withoutSizes.slice(0, 2)]],
+            [other, withoutSizes.slice(0, 2)],
+          ],
+          {
+            robot: true,
+            variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+          },
+        );
+        yield* world.rebuild(other);
+        yield* world.onshapeHas(other);
+        const draft = world.mirror.readDraft({ threadId: mine });
+        world.showStudio((yield* draft).manifest!.source);
+        yield* setValues(world, { thk: "22 mm" });
+        const earlier = yield* draft;
+        const draws: Tracer.NativeSpan[] = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "CadLocalRebuilds.drawSize") draws.push(span);
+            return span;
+          },
+        });
+        const until = (isSo: (state: CadLocalRebuild) => boolean) =>
+          world.until(mine, isSo).pipe(Effect.withTracer(tracer));
+        yield* world.rebuilds
+          .watch({ threadId: mine })
+          .pipe(Stream.runDrain, Effect.withTracer(tracer), Effect.forkScoped);
+        const before = yield* until(({ result }) => result?.draftRevision === earlier.revision);
+        yield* setValues(world, { thk: "20 mm" });
+        const first = yield* draft;
+        yield* until(({ result }) => result?.draftRevision === first.revision);
+        world.onshapeHasNone();
+        world.waitForReference(true);
+        yield* world.syncTables(mine, thicker, first.revision);
+        world.checked((yield* draft).manifest!.source, null, false);
+        yield* setValues(world, { thk: "22 mm" });
+        const next = yield* draft;
+        const state = yield* until(({ result }) => result?.draftRevision === next.revision);
+        assert.isTrue(state.result?.referencePending);
+        assert.isNull(state.result?.modelId);
+        assert.isUndefined(state.afterSend);
+        assert.deepInclude(state.partPicture, {
+          source: next.manifest!.source,
+          draftRevision: next.revision,
+        });
+        assert.notStrictEqual(
+          state.partPicture?.result.partly?.modelId,
+          world.saved.get(other)!.modelId,
+        );
+        assert.strictEqual(world.pictures(), 0);
+        assert.isTrue(isResult(state.partPicture!.result));
+        yield* setValues(world, { thk: "24 mm" });
+        const later = yield* draft;
+        const second = yield* until(
+          (state) => state.partPicture?.result.draftRevision === later.revision,
+        );
+        assert.notStrictEqual(
+          second.partPicture?.result.partly?.modelId,
+          state.partPicture?.result.partly?.modelId,
+        );
+        assert.strictEqual(draws[0]?.attributes.get("repeated"), true);
+        assert.strictEqual(state.partPicture?.modelId, before.result?.partly?.modelId);
+        assert.strictEqual(draws[1]?.attributes.get("prepared"), true);
+        yield* setValues(world, { thk: "22 mm" });
+        const repeated = yield* draft;
+        const again = yield* until(
+          (state) => state.partPicture?.result.draftRevision === repeated.revision,
+        );
+        assert.strictEqual(again.partPicture?.modelId, state.partPicture?.modelId);
+        assert.strictEqual(draws.at(-1)?.attributes.get("repeated"), true);
+        yield* setValues(world, {});
+        const undone = yield* draft;
+        const clean = yield* until(
+          (state) => !state.partPicture && state.result?.draftRevision !== repeated.revision,
+        );
+        assert.isUndefined(clean.partPicture);
+        assert.deepEqual(undone.variableChanges, []);
+      }),
+    ),
+);
+
 // A Send can change a second studio. Its old mesh cannot follow the next size.
 // With independent neighbours, a missing mesh still needs a verdict. Another
 // chat opening a robot or a concurrent agent check cannot erase either result.
@@ -2541,9 +2796,8 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
         const draft = world.mirror.readDraft({ threadId: mine });
         const part = readIds(world.saved.get(other)?.bytes)[0]!;
         world.showRobot((yield* draft).manifest!.source, part);
-        yield* setValues(world, { thk: "20 mm" });
-        const first = yield* draft;
         const watch = world.rebuilds.watch({ threadId: mine });
+        const draws: Tracer.NativeSpan[] = [];
         let released = false;
         let fallback = false;
         let replaced = false;
@@ -2554,10 +2808,19 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
               world.retireWorker();
             }
             if (released && options.name === "LocalBuilder.prepare") replaced = true;
-            return new Tracer.NativeSpan(options);
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "CadLocalRebuilds.drawSize") draws.push(span);
+            return span;
           },
         });
+        yield* setValues(world, { thk: mode === "independent" ? "22 mm" : "20 mm" });
         yield* watch.pipe(Stream.runDrain, Effect.withTracer(tracer), Effect.forkScoped);
+        if (mode === "independent") {
+          const earlier = yield* draft;
+          yield* world.until(mine, ({ result }) => result?.draftRevision === earlier.revision);
+          yield* setValues(world, { thk: "20 mm" });
+        }
+        const first = yield* draft;
         yield* world.until(mine, ({ result }) => result?.draftRevision === first.revision);
         world.onshapeHasNone();
         world.waitForReference(true);
@@ -2636,6 +2899,7 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
           return;
         }
         assert.strictEqual(observed.picture?.modelId, "picture 1");
+        assert.strictEqual(draws[0]?.attributes.get("repeated"), true);
         const current = world.rebuilds.current({ threadId: mine });
         const settled = yield* watch.pipe(
           Stream.filter(
@@ -2680,6 +2944,9 @@ it.live.each(["shared", "unconfirmed", "stale", "independent", "clean"])(
         );
         assert.isUndefined((yield* current).picture);
         yield* setValues(world, { thk: "23 mm" });
+        yield* world.rebuild();
+        assert.isUndefined((yield* current).picture);
+        yield* setValues(world, { thk: "22 mm" });
         yield* world.rebuild();
         assert.isUndefined((yield* current).picture);
         assert.strictEqual(world.pictures(), 1);
@@ -2777,7 +3044,33 @@ it.live("compares each saved preview part by id and remembers only the checked e
       assert.strictEqual(yield* compare(args), "same");
       assert.strictEqual((yield* resize("21 mm")).partly?.level, "probable");
       assert.isNull(yield* compare(args));
-      const repeat = yield* resize("20 mm");
+      // Pause a comparison after it took the proven picture. A strict
+      // result can reassess the very same bodies while the file is read.
+      const different = yield* save(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const watch = world.rebuilds.watch({ threadId: mine });
+      yield* watch.pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
+      yield* setValues(world, { thk: "20 mm" });
+      const shown = yield* watch.pipe(
+        Stream.filter((state) => state.partPicture?.partly?.level === "proven"),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+        Effect.timeout("5 seconds"),
+      );
+      const draftRevision = shown.partPicture!.draftRevision;
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      world.beforeReads(
+        Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(release)),
+      );
+      const checking = yield* compare({ ...args, draftRevision, onshapeModelId: different }).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Deferred.await(reading).pipe(Effect.timeout("5 seconds"));
+      world.beforeReads(Effect.void);
+      const repeat = (yield* world.until(
+        mine,
+        (state) => state.result?.draftRevision === draftRevision,
+      )).result!;
       assert.strictEqual(repeat.partly?.level, "proven");
       assert.strictEqual(repeat.partly?.features[0]?.status, "NOT_BUILT");
       assert.isNull(repeat.modelId);
@@ -2785,11 +3078,8 @@ it.live("compares each saved preview part by id and remembers only the checked e
         _tag: "not-compared",
         reason: "not-built-here",
       });
-      const different = yield* save(Buffer.from(world.saved.get(other)!.bytes, "base64"));
-      assert.strictEqual(
-        yield* compare({ ...args, draftRevision: repeat.draftRevision, onshapeModelId: different }),
-        "differs",
-      );
+      yield* Deferred.succeed(release, undefined);
+      assert.strictEqual(yield* Fiber.join(checking), "differs");
       // A live mismatch strips the picture. The next rebuild is also blocked.
       for (const stopped of [yield* world.rebuild(), yield* resize("22 mm")]) {
         assert.isUndefined(stopped.partly);
