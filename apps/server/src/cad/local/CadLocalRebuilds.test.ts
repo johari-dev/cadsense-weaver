@@ -3327,6 +3327,83 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
   ),
 );
 
+// On a later failed rebuild, keep the old picture only for unchanged
+// edits still in this draft. Undo and a different base both invalidate it.
+it.live.each(["undo", "new base"])("keeps a better previous drawing until %s", (end) =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, withoutSizes.slice(0, 2)]], {
+        robot: true,
+        variableTables: [
+          studioTable(width, ["thk", "12 mm", "0.012 meter"], ["gap", "4 mm", "0.004 meter"]),
+          ownTable(),
+        ],
+      });
+      world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+      yield* world.onshapeHas(other);
+      const input = { threadId: mine };
+      const draft = world.mirror.readDraft(input);
+      const source = (yield* draft).manifest!.source;
+      world.showStudio(source);
+      const status = yield* SubscriptionRef.make<CadLocalRebuild>({
+        rebuilding: null,
+        result: null,
+      });
+      const seen = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
+      yield* world.rebuilds
+        .withEstimates(input, SubscriptionRef.changes(status), () => Effect.die("no estimate"))
+        .pipe(
+          Stream.runForEach((s) => SubscriptionRef.set(seen, s)),
+          Effect.forkScoped,
+        );
+      const until = (revision?: number) =>
+        SubscriptionRef.changes(seen).pipe(
+          Stream.filter((s) => !!s && s.result?.draftRevision === revision),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("3 seconds"),
+        );
+      yield* until();
+      const publish = Effect.fnUntraced(function* (drawn: boolean) {
+        const { revision, variableChanges } = yield* draft;
+        yield* SubscriptionRef.set(status, {
+          rebuilding: null,
+          result: {
+            draftRevision: revision,
+            features: [],
+            leftOut: [],
+            stop: null,
+            modelId: drawn ? "plate" : null,
+            coverage: {
+              source,
+              features: [],
+              sizes: variableChanges.map(({ elementId, name }) => ({ elementId, name, drawn })),
+            },
+          },
+        });
+        return (yield* until(revision))!;
+      });
+      yield* setValues(world, { thk: "22 mm" });
+      const before = yield* publish(true);
+      yield* setValues(world, { thk: "22 mm", gap: "8 mm" });
+      const after = yield* publish(false);
+      assert.strictEqual(after.retained?.draftRevision, before.result!.draftRevision);
+      assert.strictEqual(after.retained?.modelId, "plate");
+      assert.deepEqual(
+        after.retained?.coverage.sizes.map((s) => s.drawn),
+        [true, false],
+      );
+      assert.deepEqual(
+        after.result!.coverage?.sizes.map((s) => s.drawn),
+        [false, false],
+      );
+      if (end === "new base") world.saved.set(other, { modelId: "other", revision: 2, bytes: "" });
+      yield* setValues(world, end === "undo" ? { gap: "10 mm" } : { thk: "22 mm", gap: "10 mm" });
+      assert.isUndefined((yield* publish(false)).retained);
+    }),
+  ),
+);
+
 // A second Enter can reach the estimate stream before the worker sees the edit.
 // Dropping the first estimate in that gap looks like a rejection to the viewer.
 it.live("keeps the visible estimate until rebuilding advances after a second Enter", () =>

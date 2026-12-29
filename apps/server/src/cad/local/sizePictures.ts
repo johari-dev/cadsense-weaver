@@ -252,6 +252,101 @@ export const sizePictures = Effect.fnUntraced(function* (
           Effect.orElseSucceed(() => null),
         );
 
+        // Only the current subscriber can still have these pixels. Never
+        // reissue the old file or attach the older drawing to the new result.
+        let prior:
+          | {
+              picture: NonNullable<CadLocalRebuild["retained"]>;
+              base: string;
+              operations: CadDraft["operations"];
+              sizes: CadDraft["variableChanges"];
+            }
+          | undefined;
+        const keepPrevious = Effect.fnUntraced(function* (
+          state: CadLocalRebuild,
+        ): Effect.fn.Return<CadLocalRebuild> {
+          const { result, preview, estimate: picture } = state;
+          const revision = picture?.draftRevision ?? result?.draftRevision;
+          if (state.rebuilding !== null && !picture) return state;
+          const coverage = picture?.coverage ?? result?.coverage;
+          if (
+            revision === undefined ||
+            !coverage ||
+            state.partPicture ||
+            state.drawing ||
+            state.afterSend ||
+            (state.verdict && state.verdict.draftRevision >= revision) ||
+            (preview &&
+              preview.draftRevision >= revision &&
+              (preview._tag === "ready" || preview._tag === "failed"))
+          ) {
+            prior = undefined;
+            return state;
+          }
+          const draft = yield* mirror.readDraft(input).pipe(Effect.orElseSucceed(() => null));
+          if (!draft || draft.revision !== revision) return state;
+          const { source } = coverage;
+          const base = yield* models
+            .shapesOf(input.threadId, source)
+            .pipe(Effect.orElseSucceed(() => null));
+          const previous = prior;
+          prior = undefined;
+          if (
+            !sameJson(draft.manifest?.source, source) ||
+            base?.synced !== "same" ||
+            !base.shapeModelId ||
+            draft.workingFilesProblem ||
+            draft.partLooks?.length ||
+            draft.otherParts?.length ||
+            deliveryFor(input.threadId, draft) === "withdraw"
+          )
+            return state;
+          if (
+            !picture &&
+            previous &&
+            previous.picture.draftRevision < revision &&
+            previous.base === base.shapeModelId &&
+            losesEdits(previous.picture.coverage, coverage) &&
+            previous.operations.every((op) => draft.operations.some((now) => sameJson(op, now))) &&
+            previous.sizes.every((size) => draft.variableChanges.some((now) => sameJson(size, now)))
+          ) {
+            prior = previous;
+            const before = previous.picture.coverage;
+            const retained = {
+              ...previous.picture,
+              coverage: {
+                source,
+                features: coverage.features.map(
+                  (f) =>
+                    before.features.find((g) => g.featureId === f.featureId) ?? {
+                      featureId: f.featureId,
+                      ...(f.name && { name: f.name }),
+                      drawn: false,
+                    },
+                ),
+                sizes: coverage.sizes.map(
+                  (s) =>
+                    before.sizes.find((t) => t.elementId === s.elementId && t.name === s.name) ?? {
+                      elementId: s.elementId,
+                      name: s.name,
+                      drawn: false,
+                    },
+                ),
+              },
+            };
+            return { ...state, retained };
+          }
+          const modelId = picture?.modelId ?? result?.partly?.modelId ?? result?.modelId;
+          if (modelId && (!picture || picture.baseModelId === base.shapeModelId))
+            prior = {
+              picture: { modelId, draftRevision: revision, coverage },
+              base: base.shapeModelId,
+              operations: draft.operations,
+              sizes: draft.variableChanges,
+            };
+          return state;
+        });
+
         // Only edits committed during this subscription can start work. Once a
         // real picture arrives, even a retry of that revision must not undo it.
         let finished = -1;
@@ -336,6 +431,7 @@ export const sizePictures = Effect.fnUntraced(function* (
             );
           }),
           Stream.changes,
+          Stream.mapEffect(keepPrevious),
         );
       }),
     );
