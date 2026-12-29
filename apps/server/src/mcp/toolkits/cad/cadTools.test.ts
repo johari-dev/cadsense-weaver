@@ -2054,6 +2054,11 @@ live("a read waits also for an edit that begins while it waits for another", () 
 // An edit answers what came of it. Ways to fail: a saved edit looks like a failed one because the rebuild is slow,
 // hangs or has a defect of Weaver's own, an older shape passes for the new one, a name is said to be set and not
 // to be, or a size is wrong.
+const pendingFeatureReply = [
+  "Saved in the draft. The picture follows.",
+  "Call cad_check once before answering. If the drawing is still pending, describe only the saved edits.",
+];
+
 live("an edit answers how its rebuild went, and what came out and how large", () =>
   Effect.gen(function* () {
     const { call, beforeBodies, holdRebuild, loseShape, revision } = yield* emptyPart();
@@ -2108,7 +2113,7 @@ live("an edit answers how its rebuild went, and what came out and how large", ()
         edits: adding(...blocks("lid", "Lid", [1.1])),
       }),
     );
-    expect(slow.rebuilt).toEqual([expect.stringContaining("Saved")]);
+    expect(slow.rebuilt).toEqual(pendingFeatureReply);
     expect(slow.parts).toEqual([]);
     expect(took).toBeLessThan(50_000);
   }),
@@ -2150,7 +2155,7 @@ live("a saved edit never looks failed when looking at what came of it breaks or 
         edits: adding(...blocks("foot", "Foot", [0.2])),
       }),
     );
-    expect(third.rebuilt).toEqual([expect.stringContaining("Saved")]);
+    expect(third.rebuilt).toEqual(pendingFeatureReply);
     expect(took).toBeLessThan(56_000);
   }),
 );
