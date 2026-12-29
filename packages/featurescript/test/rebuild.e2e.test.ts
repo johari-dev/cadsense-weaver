@@ -1051,6 +1051,48 @@ describe("replaying after a variable table edit", () => {
     return { ...result, ran };
   };
 
+  // A different part's height must not rebuild the revolve. The same revolve text can
+  // still pick a moved or reversed axis, including one that now crosses the profile.
+  // A changed sweep or profile must replace the old solid and its cap history too.
+  it("keeps an independent revolve only while its resolved axis, sweep and profile match", () => {
+    const studio = runtime.partStudio();
+    const turn = (height: string, x = 0, angle = 90, width = 5, reverse = false) => {
+      const start: [number, number] = [x, 0];
+      const end: [number, number] = [x, 20];
+      const result = run(studio, [
+        variable("thk", height),
+        outline,
+        plate,
+        sketchOn("Axis", TOP, [line("a", reverse ? end : start, reverse ? start : end)]),
+        sketchOn("Profile", TOP, [circle("rim", [80, 10], width)]),
+        feature("Turn", "revolve", [
+          choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+          choice("operationType", "NewBodyOperationType", "NEW"),
+          regionsOf("Profile"),
+          picks("axis", curve("Axis", "a")),
+          flag("fullRevolve", false),
+          choice("endBound", "RevolveBoundingType", "BLIND"),
+          amount("angle", `${angle} deg`),
+        ]),
+      ]);
+      expect(result.leftOut).toEqual(x === 80 ? ["Turn"] : []);
+      return [...result.geometry!.entities.values()].find(
+        (entity) => entity.type === "BODY" && entity.createdBy[0] === "Turn",
+      )?.shape;
+    };
+    const first = turn("5 mm");
+    expect(first).toBeDefined();
+    expect(turn("7 mm") === first).toBe(true);
+    const moved = turn("7 mm", 2);
+    expect(moved === first).toBe(false);
+    const shorter = turn("7 mm", 2, 45);
+    expect(shorter === moved).toBe(false);
+    const wider = turn("7 mm", 2, 45, 6);
+    expect(wider === shorter).toBe(false);
+    expect(turn("7 mm", 2, 45, 6, true) === wider).toBe(false);
+    expect(turn("7 mm", 80)).toBeUndefined();
+  });
+
   it("keeps both seeds and their full feature pattern across insertion and removal", () => {
     const studio = runtime.partStudio();
     const pattern = {
