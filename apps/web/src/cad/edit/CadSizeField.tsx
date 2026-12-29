@@ -59,8 +59,9 @@ export function CadSizeField(props: {
   const warned = useRef(false);
   /** The text the field is asking about. Only Enter may then save it. */
   const doubted = useRef<string | null>(null);
-  /** `seen` is the saved value the user was looking at when they started typing. */
-  const [typed, setTyped] = useState<{ text: string; seen: string } | null>(null);
+  /** The value being replaced, including any earlier save that succeeded while typing. */
+  const seen = useRef(size.expression);
+  const [typed, setTyped] = useState<{ text: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   const read = typed === null ? null : typedExpression(typed.text, size);
@@ -93,7 +94,7 @@ export function CadSizeField(props: {
     else if (problem !== null) lose(problem);
     else if (
       typed !== null &&
-      (queued.current !== null || typed.text.trim() !== typed.seen.trim())
+      (queued.current !== null || typed.text.trim() !== seen.current.trim())
     ) {
       const next = typedExpression(typed.text, replaced());
       // A value on its way to the draft reports for itself.
@@ -122,7 +123,7 @@ export function CadSizeField(props: {
 
   const save = async (by: "enter" | "blur") => {
     if (typed === null || (warned.current && by === "blur")) return;
-    if (queued.current === null && typed.text.trim() === typed.seen.trim()) {
+    if (queued.current === null && typed.text.trim() === seen.current.trim()) {
       setTyped(null);
       setProblem(null);
       return;
@@ -151,9 +152,9 @@ export function CadSizeField(props: {
       setProblem(doubt);
       return;
     }
-    if (queued.current === null && typed.seen !== size.expression) {
+    if (queued.current === null && seen.current !== size.expression) {
       warned.current = true;
-      setTyped({ ...typed, seen: size.expression });
+      seen.current = size.expression;
       setProblem(
         gt`This changed to ${{ value: size.expression }} while you were typing. Press Enter to replace it.`,
       );
@@ -166,6 +167,7 @@ export function CadSizeField(props: {
     const mine = { expression, text: typed.text };
     queued.current = mine;
     const failure = await props.onSave(expression, expected, (revision) => {
+      seen.current = expression;
       if (queued.current === mine) setCommitted({ typed, revision });
     });
     // A newer value is on its way, and reports for both.
@@ -180,9 +182,8 @@ export function CadSizeField(props: {
     }
     // Anything typed since is newer, and starts from the value just saved.
     if (failure === null) {
-      setTyped((now) =>
-        now === null || now.text === mine.text ? null : { ...now, seen: expression },
-      );
+      seen.current = expression;
+      setTyped((now) => (now?.text === mine.text ? null : now));
     }
   };
 
@@ -222,7 +223,8 @@ export function CadSizeField(props: {
               savedText.current = null;
               warned.current = false;
               doubted.current = null;
-              setTyped({ text: event.target.value, seen: typed?.seen ?? size.expression });
+              if (typed === null) seen.current = size.expression;
+              setTyped({ text: event.target.value });
               setProblem(null);
             }}
             onFocus={(event) => {

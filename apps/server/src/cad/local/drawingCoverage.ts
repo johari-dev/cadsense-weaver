@@ -14,7 +14,9 @@ export function drawingCoverage(
   draft: CadDraft,
   result?: CadLocalResult,
   reasons?: ReadonlyMap<OnshapeFeatureId, string>,
-  worker?: Pick<BuiltPartly, "drawnVariables" | "missingParts">,
+  worker?: Pick<BuiltPartly, "drawnVariables" | "missingParts"> & {
+    removed?: ReadonlySet<OnshapeFeatureId>;
+  },
   estimate?: { change: CadVariableChange; edits: readonly OnshapeFeature[] },
 ) {
   if (!draft.manifest || (!draft.operations.length && !draft.variableChanges.length)) return {};
@@ -33,20 +35,21 @@ export function drawingCoverage(
     const status = (part ?? result)?.features.find((f) => f.featureId === featureId);
     // Deletions have no status row. An omission can hide a missing solid
     // (missesParts is only sent when leftOut is empty).
-    const uncertainDeletion =
-      op._tag === "delete-feature" &&
+    const uncertainRemoval =
+      (op._tag === "delete-feature" || (op._tag === "update-feature" && op.feature.suppressed)) &&
       part &&
+      !worker?.removed?.has(featureId) &&
       (part.doubtful.length > 0 || part.missesParts || part.leftOut.length > 0);
     const drawn =
       picture &&
-      !uncertainDeletion &&
+      !uncertainRemoval &&
       !absent.has(featureId) &&
       (!estimated || estimated.has(featureId)) &&
       status?.status !== "ERROR" &&
       status?.status !== "NOT_BUILT";
     const reason =
-      (uncertainDeletion
-        ? "The partial drawing cannot confirm the effect of this deletion."
+      (uncertainRemoval
+        ? "The partial drawing cannot confirm the effect of this removal."
         : undefined) ??
       reasons?.get(featureId) ??
       status?.message ??
