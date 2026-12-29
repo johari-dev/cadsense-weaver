@@ -895,6 +895,175 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial",
     ),
 );
 
+// A removal must not erase a neighbour, leave copies of the deleted body,
+// claim an unrelated size, or turn a partial drawing into a successful rebuild.
+// A missing, shared or contradicted answer, or a later pick, keeps the warning.
+it.live.each(["delete", "suppress"])(
+  "draws an independent %s before the worker finishes",
+  (action) =>
+    run(
+      Effect.gen(function* () {
+        const tool = decodeFeature({ ...custom("tool"), featureType: "external", parameters: [] });
+        const otherPart = decodeFeature({
+          ...custom("other"),
+          featureType: "external",
+          parameters: [],
+        });
+        const world = yield* startWorld([[mine, [otherPart, tool]]], { atEnd: true });
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFile(
+          yield* world.onshapeHasText(""),
+          exampleBodies({ other: ["one"], tool: ["two"] }),
+        );
+        yield* world.edit(mine, [
+          action === "delete"
+            ? { _tag: "delete-feature", featureId: tool.featureId }
+            : { _tag: "update-feature", feature: { ...tool, suppressed: true } },
+        ]);
+        const first = yield* world
+          .until(
+            mine,
+            (s) => !!s.result?.partly?.bodyPreview || (s.rebuilding === null && !!s.result),
+          )
+          .pipe(Effect.forkScoped);
+        const result = yield* world.rebuild();
+        assert.isTrue(result.partly?.bodyPreview);
+        const early = yield* Fiber.join(first);
+        assert.strictEqual(early.rebuilding, result.draftRevision);
+        assert.isTrue(early.result?.coverage?.features[0]?.drawn);
+        assert.isTrue(result.coverage?.features[0]?.drawn);
+        assert.deepEqual(result.partly?.leftOut, []);
+        assert.isNull(result.modelId);
+        assert.isNotNull(result.stop);
+        assert.deepEqual(
+          readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64")).header.parts.map(
+            (p) => p.partId,
+          ),
+          ["one"],
+        );
+        assert.isUndefined(world.saidOfDraft.get(mine));
+        assert.strictEqual(world.onshapeCalls(), 0);
+      }),
+    ),
+);
+
+it.live.each(
+  (
+    [
+      ["no body answer", exampleBodies(), []],
+      ["shared body", exampleBodies({ tool: ["two"], later: ["two"] }), []],
+      ["other maker", exampleBodies({ tool: ["one"], later: ["two"] }), []],
+      ["missing sibling", exampleBodies({ tool: ["two", "gone"], later: [] }), []],
+      [
+        "later pick",
+        exampleBodies({ tool: ["two"], later: ["one"] }),
+        [bodyPick("entities", madeBy("tool"))],
+      ],
+      [
+        "later face",
+        exampleBodies({ tool: ["two"], later: ["one"] }),
+        [{ parameterId: "entities", queries: [{ deterministicIds: ["twoF"] }] }],
+      ],
+      [
+        "unreadable",
+        exampleBodies({ tool: ["two"], later: ["one"] }),
+        [bodyPick("entities", 'qCompressed(1.0,"bad",id)')],
+      ],
+    ] as const
+  ).map(([label, file, parameters]) => ({ label, file, parameters })),
+)("keeps an uncertain removal out of the drawing with $label", ({ label, file, parameters }) =>
+  run(
+    Effect.gen(function* () {
+      const tool = decodeFeature({ ...custom("tool"), featureType: "external", parameters: [] });
+      const fs = yield* FileSystem.FileSystem;
+      const later = decodeFeature({ ...custom("later"), featureType: "external", parameters: [] });
+      const world = yield* startWorld([[mine, [tool, decodeFeature({ ...later, parameters })]]], {
+        atEnd: true,
+      });
+      yield* fs.writeFile(yield* world.onshapeHasText(""), file);
+      yield* world.edit(mine, [{ _tag: "delete-feature", featureId: tool.featureId }]);
+      const result = yield* world.rebuild();
+      assert.isFalse(result.coverage?.features[0]?.drawn, label);
+      assert.isFalse(world.saved.has(mine), label);
+    }),
+  ),
+);
+
+it.live("removes just the mirrored copy of a deleted creator on a resized plate", () =>
+  run(
+    Effect.gen(function* () {
+      const tool = decodeFeature({ ...custom("tool"), featureType: "external", parameters: [] });
+      const panel = withoutSizes.slice(0, 2);
+      const world = yield* startWorld(
+        [
+          [mine, [...panel, tool]],
+          [other, panel],
+        ],
+        {
+          atEnd: true,
+          variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+        },
+      );
+      yield* world.rebuild(other);
+      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const part = from.header.parts[0]!;
+      const extra = readShapeFile(exampleBodies());
+      const synced = joinParts([
+        { from, part },
+        { from: extra, part: extra.header.parts[1]! },
+      ])!;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(""),
+        withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+          solids: [part.partId, "two"],
+          createdBy: { [panel.at(-1)!.featureId]: [part.partId], tool: ["two"] },
+        }),
+      );
+      const all = "qBodyType(qEverything(EntityType.BODY), BodyType.SOLID)";
+      const copy = mirrorOf(all);
+      yield* setValues(world, { thk: "20 mm" });
+      yield* world.edit(mine, [
+        addLast(copy, tool.featureId),
+        addLast(removeBodies(`qSubtraction(${all}, ${madeBy("copy")})`), copy.featureId),
+      ]);
+      const original = yield* world.rebuild();
+      assert.lengthOf(original.partly!.made, 2);
+      const first = yield* world
+        .until(mine, (s) => !!s.result && s.result.draftRevision > original.draftRevision)
+        .pipe(Effect.forkScoped);
+      yield* world.edit(mine, [{ _tag: "delete-feature", featureId: tool.featureId }]);
+      const result = yield* world.rebuild();
+      assert.isTrue(result.partly?.bodyPreview);
+      const early = yield* Fiber.join(first);
+      assert.strictEqual(early.rebuilding, result.draftRevision);
+      assert.strictEqual(early.result?.partly?.modelId, result.partly?.modelId);
+      assert.deepEqual(
+        result.coverage?.features.map((f) => f.drawn),
+        [true, true, true],
+      );
+      assert.isTrue(result.coverage?.sizes[0]?.drawn);
+      assert.lengthOf(result.partly!.made, 1);
+      const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+      assert.lengthOf(header.parts, 1);
+      assert.notStrictEqual(header.parts[0]!.name, "Plate two");
+      assert.closeTo(header.bounds.max[2] - header.bounds.min[2], 0.02, 1e-6);
+
+      // With no matching cached drawing the worker must use the new size,
+      // still without the removed solid or its mirrored occurrence.
+      yield* setValues(world, { thk: "24 mm" });
+      const changed = yield* world.rebuild();
+      assert.notStrictEqual(changed.partly?.modelId, result.partly?.modelId);
+      assert.isTrue(changed.coverage?.features.every((f) => f.drawn));
+      assert.isTrue(changed.coverage?.sizes[0]?.drawn);
+      const cold = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64")).header;
+      assert.lengthOf(cold.parts, 1);
+      assert.closeTo(cold.bounds.max[2] - cold.bounds.min[2], 0.024, 1e-6);
+      assert.strictEqual(world.onshapeCalls(), 0);
+    }),
+  ),
+);
+
 // A deleted custom feature has no status row. Its retained solid is still
 // present even if a different edit has a usable replacement.
 it.live("does not claim a deleted feature when its solid remains doubtful", () =>

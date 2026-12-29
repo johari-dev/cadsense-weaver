@@ -415,13 +415,13 @@ export function previewBodies(
   const ids = new Map(resized?.made.map((p) => [p.syncedPartId, p.partId]));
   if (ids.has(undefined) || ids.size !== (resized?.made.length ?? 0)) return null;
   const current = new Map(source.header.parts.map((p) => [p.partId, p]));
-  const live = new Map<string, { part: CadPart; from: ShapeFile }>();
+  const live = new Map<string, { part: CadPart; from: ShapeFile; origin: string }>();
   for (const { partId } of parts) {
     const id = ids.get(partId) ?? partId;
     const part = current.get(id);
     if (!part) return null;
     current.delete(id);
-    live.set(partId, { part, from: source });
+    live.set(partId, { part, from: source, origin: partId });
   }
   if (live.size !== parts.length || current.size) return null;
   // This path runs on the server. Bound the work even for nested mirrors of
@@ -510,7 +510,7 @@ export function previewBodies(
     const copies: string[] = [];
     for (const offset of offsets)
       for (const id of picked) {
-        const { part, from } = live.get(id)!;
+        const { part, from, origin } = live.get(id)!;
         const partId = "local:" + featureId + ":" + copies.length;
         if (!fits(part) || live.has(partId) || deleted.has(partId)) return null;
         copies.push(partId);
@@ -521,6 +521,7 @@ export function previewBodies(
         if (doubtful.has(id)) doubtful.add(key);
         solids.add(key);
         live.set(key, {
+          origin,
           from: mirror === null ? from : from === source ? reflected : source,
           part: placed(part, partId, featureId, mirror, offset, copy),
         });
@@ -533,6 +534,9 @@ export function previewBodies(
   return (
     joined && {
       file: joined,
+      origins: Object.fromEntries(
+        [...live.values()].map(({ part, origin }) => [part.partId, origin]),
+      ),
       doubtful: [...live].flatMap(([id, { part }]) =>
         doubtful.has(id) ? [{ partId: part.partId, name: part.name }] : [],
       ),

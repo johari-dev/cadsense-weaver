@@ -14,7 +14,9 @@ export function drawingCoverage(
   draft: CadDraft,
   result?: CadLocalResult,
   reasons?: ReadonlyMap<OnshapeFeatureId, string>,
-  worker?: Pick<BuiltPartly, "drawnVariables" | "missingParts">,
+  worker?: Pick<BuiltPartly, "drawnVariables" | "missingParts"> & {
+    removed?: ReadonlySet<OnshapeFeatureId>;
+  },
   estimate?: { change: CadVariableChange; edits: readonly OnshapeFeature[] },
 ) {
   if (!draft.manifest || (!draft.operations.length && !draft.variableChanges.length)) return {};
@@ -36,6 +38,7 @@ export function drawingCoverage(
     const uncertainDeletion =
       op._tag === "delete-feature" &&
       part &&
+      !worker?.removed?.has(featureId) &&
       (part.doubtful.length > 0 || part.missesParts || part.leftOut.length > 0);
     const drawn =
       picture &&

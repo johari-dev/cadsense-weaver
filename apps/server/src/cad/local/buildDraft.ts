@@ -96,6 +96,8 @@ export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
     readonly solved: readonly [number, number];
   }>;
   readonly bodyPreview?: true;
+  /** Original solid for each occurrence, including copies in a body drawing. */
+  readonly origins?: Readonly<Record<string, string>>;
   readonly drawnVariables?: readonly string[];
   readonly missingParts?: Readonly<Record<string, readonly string[]>>;
   readonly centers?: ReadonlyArray<CadMateCenter>;
