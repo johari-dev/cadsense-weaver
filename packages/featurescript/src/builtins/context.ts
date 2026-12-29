@@ -11,7 +11,7 @@ import {
   untag,
   type FsValue,
 } from "../runtime/Value.ts";
-import { array, context, map, string } from "./args.ts";
+import { array, checkStored, context, map, string } from "./args.ts";
 import { idOf, kernel, resolve, vector } from "./geometryArgs.ts";
 import { stdEnum, stdTagged } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
@@ -133,6 +133,7 @@ export const contextBuiltins = (oc: Oc | null) =>
     },
     setVariable: ([ctx, args], call) => {
       const definition = map(call, args, "definition");
+      checkStored(call, definition);
       context(call, ctx).setVariable(
         string(call, definition.getField("name"), "name"),
         definition.getField("value"),
@@ -154,6 +155,7 @@ export const contextBuiltins = (oc: Oc | null) =>
       const definition = map(call, args, "definition");
       const value = definition.getField("value");
       if (!(untag(value) instanceof FsMap)) return call.fail("value must be a Query.");
+      checkStored(call, definition);
       context(call, ctx).setQueryVariable(
         string(call, definition.getField("name"), "name"),
         value,
@@ -173,6 +175,7 @@ export const contextBuiltins = (oc: Oc | null) =>
     },
 
     functionReportFeatureStatus: ([ctx, id, status], call) => {
+      checkStored(call, status);
       context(call, ctx).setStatus(id, plainStatus(map(call, status, "status")));
       return undefined;
     },

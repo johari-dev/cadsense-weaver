@@ -357,3 +357,55 @@ it("leaves out a cyclic dialog nested under a standard feature", () => {
   expect(result.leftOut).toEqual(["parent"]);
   expect(solidVolumes(result).map(Math.round)).toEqual([24]);
 });
+
+// Context snapshots share stored values. A box, even one behind a closure,
+// would let a later feature overwrite its own retained input or leak a write
+// through rollback. Immutable values must still reach the next feature.
+it("keeps mutable references out of retained variables and attributes", () => {
+  const studio = runtime.partStudio();
+  const source = (store: string) =>
+    block(4).replace(
+      "const w =",
+      `
+    const n = new box(1);
+    ${store}
+    const w =`,
+    );
+  const read = block(4).replace(
+    "const w = definition.mode == Size.WIDE ? 4 : 1;",
+    `
+    var n = getVariable(context, "saved", new box(2));
+    n[] += 1;
+    const w = n[];`,
+  );
+  for (const store of [
+    'setVariable(context, "saved", n);',
+    'setVariable(context, "saved", { "items" : [n] });',
+    'setVariable(context, "saved", function() { return n; });',
+    'setAttribute(context, { "entities" : qEverything(EntityType.FACE), "name" : "test", "attribute" : { "items" : [n] } });',
+  ]) {
+    const customFeatures = [
+      { namespace: first, source: source(store) },
+      { namespace: second, source: read },
+      { namespace: namespace("3"), source: block(4) },
+    ];
+    const run = (height: string) =>
+      studio.rebuild(
+        {
+          features: [
+            make("seed", namespace("3")),
+            make("store", first),
+            make("read", second, height),
+          ],
+        },
+        { leaveOut: true, customFeatures },
+      );
+    const initial = run("4 mm");
+    const warm = run("5 mm");
+    expect(initial.leftOut, store).toEqual(["store"]);
+    expect(initial.features[1]?.fault?.message).toMatch(/mutable/);
+    expect(warm.reused).toBe(2);
+    expect(warm.leftOut).toEqual(["store"]);
+    expect(solidVolumes(warm).map(Math.round)).toEqual([24, 30]);
+  }
+});

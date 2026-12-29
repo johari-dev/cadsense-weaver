@@ -422,6 +422,33 @@ describe("a feature that goes by a part's edge", () => {
     expect([...run.geometry!.entities.values()].filter((e) => e.createdBy[0] === last)).toEqual([]);
   });
 
+  // A direction retry forks the context. A shared mutable variable would
+  // make the two outcomes appear identical, even for opposite directions.
+  it("cannot hide an ambiguous direction in a saved box", () => {
+    const namespace = "saved";
+    const source = `FeatureScript 3095;
+      import(path : "onshape/std/geometry.fs", version : "3095.0");
+      export const save = defineFeature(function(context is Context, id is Id, definition is map)
+        precondition {} { setVariable(context, "cell", new box(0)); });
+      export const write = defineFeature(function(context is Context, id is Id, definition is map)
+        precondition {} {
+          var n = getVariable(context, "cell");
+          n[] = evAxis(context, { "axis" : ${edge} }).direction[0];
+        });`;
+    const result = runtime.partStudio().rebuild(
+      {
+        features: [
+          ...wedge,
+          feature("Save", "save", [], { namespace }),
+          feature("Write", "write", [], { namespace }),
+        ],
+      },
+      { customFeatures: [{ namespace, source }], leaveOut: true },
+    );
+    expect(result.leftOut).toEqual(["Save", "Write"]);
+    expect(result.features.at(-2)?.fault?.message).toMatch(/mutable/);
+  });
+
   // Six ways at once, one of which decides together with all others.
   const bySix = (goal: number) => `var count = 0;
         for (var edge in [${[

@@ -1,6 +1,14 @@
 import type { BuiltinCall } from "../runtime/Interpreter.ts";
 import { ModelContext } from "../runtime/ModelContext.ts";
-import { FsBuiltin, FsMap, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
+import {
+  FsBox,
+  FsBuiltin,
+  FsFunction,
+  FsMap,
+  untag,
+  type FsArray,
+  type FsValue,
+} from "../runtime/Value.ts";
 
 /** Argument readers for builtins. Each raises a catchable FeatureScript error on a bad argument. */
 export const number = (call: BuiltinCall, value: FsValue, what: string): number => {
@@ -47,3 +55,26 @@ export const real = (call: BuiltinCall, value: number, what: string): number => 
   if (Number.isNaN(value)) call.fail(`${what} is not a number.`);
   return value;
 };
+
+// Context snapshots share their values. A box, closure or kernel handle
+// could change an earlier snapshot even after a failed feature rolls back.
+export function checkStored(call: BuiltinCall, value: FsValue) {
+  if (!call.interpreter.ranSavedStudio) return;
+  const seen = new Set<object>();
+  const visit = (one: FsValue): void => {
+    const item = untag(one);
+    if (typeof item !== "object" || seen.has(item)) return;
+    seen.add(item);
+    if (item instanceof FsBox || item instanceof FsFunction || item instanceof FsBuiltin)
+      return call.unsupported(
+        "A custom feature cannot store a potentially mutable value in the model.",
+      );
+    if (item instanceof FsMap) {
+      for (const [key, entry] of item.entries()) {
+        visit(key);
+        visit(entry);
+      }
+    } else item.forEach(visit);
+  };
+  visit(value);
+}
