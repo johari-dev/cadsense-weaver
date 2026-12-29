@@ -64,30 +64,70 @@ export function losesEdits(before?: CadDrawingCoverage, after?: CadDrawingCovera
   );
 }
 
-// Inserting a feature changes the next addition's afterFeatureId. Check the
-// order of surviving features separately from the edits that created them.
-function keepsEdits(
-  previous: Pick<CadDraft, "operations" | "workingFeatures" | "variableChanges">,
-  draft: CadDraft,
-) {
+type Previous = {
+  picture: NonNullable<CadLocalRebuild["retained"]>;
+  base: string;
+  estimate: boolean;
+  partly: CadLocalResult["partly"];
+  edits: Pick<CadDraft, "operations" | "workingFeatures" | "variableChanges">;
+};
+
+// Describe the pixels we already have against the current edits. A removed
+// edit needs a notice, but never counts against a new drawing. A replacement
+// under the same id or size name must not inherit the old edit's status.
+function retainedCoverage(previous: Previous, draft: CadDraft): CadDrawingCoverage | undefined {
+  const before = previous.picture.coverage;
+  const current = drawingCoverage(draft).coverage;
+  if (!current || !sameJson(before.source, current.source)) return undefined;
+
+  // Inserting a feature changes the next addition's afterFeatureId. Compare
+  // its definition and the relative order of surviving features instead.
   const positions = new Map(draft.workingFeatures.map((f, i) => [f.featureId, i]));
   let last = -1;
-  for (const f of previous.workingFeatures) {
+  const ordered = previous.edits.workingFeatures.every((f) => {
     const index = positions.get(f.featureId);
-    if (index === undefined) continue;
+    if (index === undefined) return true;
     if (index <= last) return false;
     last = index;
+    return true;
+  });
+  const features = current.features.map(({ featureId, name }, index) => {
+    const op = draft.operations[index]!;
+    const unchanged =
+      ordered &&
+      previous.edits.operations.some((old) =>
+        op._tag === "add-feature" && old._tag === "add-feature"
+          ? sameJson(op.feature, old.feature)
+          : sameJson(op, old),
+      );
+    const old = unchanged && before.features.find((f) => f.featureId === featureId);
+    return old || { featureId, ...(name && { name }), drawn: false };
+  });
+  const sizes = current.sizes.map(({ elementId, name }, index) => {
+    const unchanged = previous.edits.variableChanges.some((old) =>
+      sameJson(old, draft.variableChanges[index]),
+    );
+    const old = unchanged && before.sizes.find((s) => s.elementId === elementId && s.name === name);
+    return old || { elementId, name, drawn: false };
+  });
+  for (const { featureId, name, drawn } of before.features) {
+    // An uncertain deletion can still have removed a solid from the worker
+    // drawing. Estimates never apply deletions of synced features.
+    const deleted =
+      !previous.estimate &&
+      previous.edits.operations.some(
+        (op) => op._tag === "delete-feature" && op.featureId === featureId,
+      );
+    if ((drawn || deleted) && !features.some((f) => f.featureId === featureId))
+      features.push({ featureId, ...(name && { name }), drawn: false, removed: true });
   }
-  return (
-    previous.operations.every((op) =>
-      draft.operations.some((now) =>
-        op._tag === "add-feature" && now._tag === "add-feature"
-          ? sameJson(op.feature, now.feature)
-          : sameJson(op, now),
-      ),
-    ) &&
-    previous.variableChanges.every((s) => draft.variableChanges.some((now) => sameJson(s, now)))
-  );
+  for (const { elementId, name, drawn, missingParts } of before.sizes)
+    if (
+      (drawn || missingParts?.length) &&
+      !sizes.some((s) => s.elementId === elementId && s.name === name)
+    )
+      sizes.push({ elementId, name, drawn: false, removed: true });
+  return { source: current.source, features, sizes };
 }
 
 // The panel owns the estimate. It is never written into the state observed by
@@ -99,12 +139,16 @@ export const sizePictures = Effect.fnUntraced(function* (
   estimate: Estimate,
   warm: Effect.Effect<void>,
   read: (id: string) => Effect.Effect<Uint8Array, PlatformError.PlatformError>,
+  blocked: (partly: NonNullable<CadLocalResult["partly"]>) => boolean,
   scope: Scope.Scope,
 ) {
   // Saving stops new estimates. A picture already shown stays until the
   // same update that delivers its replacement, unless the drawing was rejected.
   type Done = { source: CadPartStudioRef; revision: number };
   type Delivery = "publish" | "withdraw";
+  // Another chat can reject the same custom feature and size even after
+  // the original drawing has disappeared from this thread's worker state.
+  const rejections = yield* SubscriptionRef.make(0);
   const settled = yield* SubscriptionRef.make(new Map<ThreadId, Done & { delivery: Delivery }>());
   const deliveryFor = (id: ThreadId, draft: CadDraft) => {
     const last = SubscriptionRef.getUnsafe(settled).get(id);
@@ -258,9 +302,9 @@ export const sizePictures = Effect.fnUntraced(function* (
                     disabled.has(key) ||
                     checking.has(key) ||
                     (prior &&
+                      !(prior.partly && blocked(prior.partly)) &&
                       prior.base === baseModelId &&
-                      losesEdits(prior.picture.coverage, picture.coverage) &&
-                      keepsEdits(prior.edits, draft)) ||
+                      losesEdits(retainedCoverage(prior, draft), picture.coverage)) ||
                     finished >= draft.revision ||
                     deliveryFor(input.threadId, draft)
                   ) {
@@ -286,20 +330,15 @@ export const sizePictures = Effect.fnUntraced(function* (
 
         // Only the current subscriber can still have these pixels. Never
         // reissue the old file or attach the older drawing to the new result.
-        let prior:
-          | {
-              picture: NonNullable<CadLocalRebuild["retained"]>;
-              base: string;
-              edits: Pick<CadDraft, "operations" | "workingFeatures" | "variableChanges">;
-            }
-          | undefined;
+        let prior: Previous | undefined;
         const replacedThrough = (state: CadLocalRebuild) =>
           Math.max(
-            state.verdict?.draftRevision ?? -1,
+            state.verdict?.models ? state.verdict.draftRevision : -1,
             state.partPicture?.result.draftRevision ?? -1,
             state.drawing?.draftRevision ?? -1,
             state.afterSend?.draftRevision ?? -1,
-            state.preview?._tag === "ready" || state.preview?._tag === "failed"
+            state.preview?._tag === "ready" ||
+              (state.preview?._tag === "failed" && state.preview.partial)
               ? state.preview.draftRevision
               : -1,
           );
@@ -315,17 +354,17 @@ export const sizePictures = Effect.fnUntraced(function* (
           if (
             visible &&
             (replaced >= visible.draftRevision ||
-              (last?.delivery === "withdraw" &&
+              (prior?.partly && blocked(prior.partly)) ||
+              (prior?.estimate &&
+                last?.delivery === "withdraw" &&
                 last.revision === visible.draftRevision &&
                 sameJson(last.source, visible.coverage.source)))
           )
             prior = undefined;
           // A synced-body drawing is already visible while the strict pass runs.
           if (state.rebuilding !== null && state.rebuilding !== revision && !picture) return state;
-          const coverage = picture?.coverage ?? result?.coverage;
           if (
             revision === undefined ||
-            !coverage ||
             state.partPicture ||
             state.drawing ||
             state.afterSend ||
@@ -336,79 +375,60 @@ export const sizePictures = Effect.fnUntraced(function* (
           }
           const draft = yield* mirror.readDraft(input).pipe(Effect.orElseSucceed(() => null));
           if (!draft || draft.revision !== revision) return state;
-          const { source } = coverage;
+          const coverage = picture?.coverage ?? result?.coverage;
+          const source = draft.manifest?.source;
+          if (!source || (!draft.operations.length && !draft.variableChanges.length)) {
+            prior = undefined;
+            return state;
+          }
           const base = yield* models
             .shapesOf(input.threadId, source)
             .pipe(Effect.orElseSucceed(() => null));
           const previous = prior;
           prior = undefined;
           if (
-            !sameJson(draft.manifest?.source, source) ||
+            (coverage && !sameJson(coverage.source, source)) ||
             base?.synced !== "same" ||
             !base.shapeModelId ||
             draft.workingFilesProblem ||
             draft.partLooks?.length ||
-            draft.otherParts?.length ||
-            deliveryFor(input.threadId, draft) === "withdraw"
+            draft.otherParts?.length
           )
             return state;
+          const modelId = picture?.modelId ?? result?.partly?.modelId ?? result?.modelId;
           if (
             !picture &&
             previous &&
             previous.picture.draftRevision < revision &&
             previous.base === base.shapeModelId &&
-            losesEdits(previous.picture.coverage, coverage) &&
-            keepsEdits(previous.edits, draft)
+            !(previous.partly && blocked(previous.partly))
           ) {
-            // Undoing an omitted change does not invalidate what is still on screen.
-            prior = previous;
-            const before = previous.picture.coverage;
-            const retained = {
-              ...previous.picture,
-              coverage: {
-                source,
-                features: coverage.features.map(
-                  (f) =>
-                    before.features.find((g) => g.featureId === f.featureId) ?? {
-                      featureId: f.featureId,
-                      ...(f.name && { name: f.name }),
-                      drawn: false,
-                    },
-                ),
-                sizes: coverage.sizes.map(
-                  (s) =>
-                    before.sizes.find((t) => t.elementId === s.elementId && t.name === s.name) ?? {
-                      elementId: s.elementId,
-                      name: s.name,
-                      drawn: false,
-                    },
-                ),
-              },
-            };
-            return { ...state, retained };
+            const held = retainedCoverage(previous, draft);
+            if (held && (!modelId || losesEdits(held, coverage))) {
+              prior = previous;
+              return { ...state, retained: { ...previous.picture, coverage: held } };
+            }
           }
-          const modelId = picture?.modelId ?? result?.partly?.modelId ?? result?.modelId;
-          if (modelId && (!picture || picture.baseModelId === base.shapeModelId))
+          // Withdrawal of a quick estimate is independent of a later
+          // partial result that passed the worker's own checks.
+          const partly = picture ? undefined : result?.partly;
+          if (
+            modelId &&
+            coverage &&
+            !(partly && blocked(partly)) &&
+            (!picture ||
+              (picture.baseModelId === base.shapeModelId &&
+                deliveryFor(input.threadId, draft) !== "withdraw"))
+          )
             prior = {
               picture: { modelId, draftRevision: revision, coverage },
               base: base.shapeModelId,
+              partly,
+              estimate: !!picture,
               edits: {
-                // A partial drawing can remove a solid even if it cannot
-                // certify the entire deletion. Undo must restore that solid.
-                operations: draft.operations.filter(
-                  (op) =>
-                    op._tag === "delete-feature" ||
-                    coverage.features.some((f) => f.drawn && f.featureId === op.feature.featureId),
-                ),
+                operations: draft.operations,
                 workingFeatures: draft.workingFeatures,
-                variableChanges: draft.variableChanges.filter((v) =>
-                  coverage.sizes.some(
-                    (s) =>
-                      (s.drawn || s.missingParts?.length) &&
-                      s.name === v.name &&
-                      s.elementId === v.elementId,
-                  ),
-                ),
+                variableChanges: draft.variableChanges,
               },
             };
           return state;
@@ -422,7 +442,7 @@ export const sizePictures = Effect.fnUntraced(function* (
           Stream.map((map) => map.get(input.threadId)),
           Stream.changes,
         );
-        return Stream.zipLatestAll(results, edits, local).pipe(
+        const states = Stream.zipLatestAll(results, edits, local).pipe(
           Stream.switchMap(([state, draft, last]) => {
             const replaced = Math.max(replacedThrough(state), (state.rebuilding ?? 0) - 1);
             finished = Math.max(finished, replaced, state.result?.draftRevision ?? -1);
@@ -491,9 +511,12 @@ export const sizePictures = Effect.fnUntraced(function* (
             );
           }),
           Stream.changes,
-          Stream.mapEffect(keepPrevious),
+        );
+        return Stream.zipLatestAll(states, SubscriptionRef.changes(rejections)).pipe(
+          Stream.mapEffect(([state]) => keepPrevious(state)),
+          Stream.changes,
         );
       }),
     );
-  return { settle, withEstimates };
+  return { settle, withEstimates, recheck: SubscriptionRef.update(rejections, (n) => n + 1) };
 });

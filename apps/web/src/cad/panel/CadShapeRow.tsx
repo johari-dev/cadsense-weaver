@@ -187,26 +187,39 @@ export function CadShapeRow(props: {
             : undefined,
       )
     : [];
+  const visibleRows = saved.rows.filter((row) => !hidden.some((edit) => editKey(edit) === row.key));
   const names = pending
-    ? saved.rows
-        .filter((row) => !hidden.some((edit) => editKey(edit) === row.key))
-        .map((row) => row.name)
+    ? visibleRows.map((row) => row.name)
     : missing.map((edit) => omittedName(edit, current));
   const parts = pending
     ? []
     : missing.map((edit) => ("missingParts" in edit ? edit.missingParts : undefined));
-  const deleted = pending
-    ? saved.rows.map((row) => row.deleted)
-    : missing.map(
-        (edit) =>
-          "featureId" in edit &&
-          !!current?.operations.some(
+  const actions = pending
+    ? visibleRows.map((row) => (row.deleted ? "deleted" : undone ? "undone" : null))
+    : missing.map((edit) => {
+        if (props.retained && "removed" in edit && edit.removed) {
+          // Removing an addition deletes it. Reverting an existing feature
+          // or a size undoes the edit, not the feature itself.
+          return "featureId" in edit &&
+            current &&
+            !current.baseFeatures.some((f) => f.featureId === edit.featureId)
+            ? "deleted"
+            : "undone";
+        }
+        return "featureId" in edit &&
+          current?.operations.some(
             (op) => op._tag === "delete-feature" && op.featureId === edit.featureId,
-          ),
-      );
+          )
+          ? "deleted"
+          : null;
+      });
+  const newRemoval = actions[0] && missing[0] && rank(missing[0]) === copy.draftRevision;
   const omission =
     !checkedOnScreen &&
     !cause &&
+    // The retained file can arrive before the draft that identifies a
+    // deletion and ranks it against the other omissions.
+    (!props.retained || current !== null) &&
     names.length > 0 &&
     (!undone || painted?.draftRevision === saved.undoFrom);
   const issue =
@@ -216,17 +229,18 @@ export function CadShapeRow(props: {
       gt`Onshape built “${{ name: cause.name }}” differently.`
     ) : omission ? (
       <UndrawnEdits
-        undone={undone}
-        deleted={deleted}
+        actions={actions}
         names={names}
         parts={parts}
-        deadline={interim ? saved.deadline : null}
+        deadline={interim || newRemoval ? saved.deadline : null}
       />
     ) : !estimated && props.check.missesParts && preview && !checkedOnScreen ? (
       gt`Some of your changes are not shown`
     ) : null;
   const news: LocalNews | null =
-    !copy.operationCount || copy.workingFilesProblem || (pending && props.seen?.repainted)
+    !copy.operationCount ||
+    copy.workingFilesProblem ||
+    ((pending || props.retained) && props.seen?.repainted)
       ? null
       : issue
         ? { title: issue, text: null, isProblem: !!cause }
@@ -824,22 +838,22 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
       : null;
     const { features, sizes } = changedRows(draft, before);
     const changes = [...features, ...sizes];
-    // Undo can remove every changed row from the delta. Read it in reverse
-    // only for the pending notice, never for ranking current omissions.
+    // Undo can remove every changed row from the delta. A retained picture
+    // still names those rows, so rank their removal as the latest save.
     const reverted =
       !changes.length && before && before.historySince === draft.historySince
         ? changedRows(before, draft)
         : undefined;
     const rows = reverted ? [...reverted.sizes, ...reverted.features] : changes;
     const changed = new Map(before ? saved.changed : undefined);
-    for (const edit of changes) changed.set(editKey(edit), revision);
+    for (const edit of rows) changed.set(editKey(edit), revision);
     setSaved({
       ...saved,
       draft,
       rows: rows.map((edit) => ({
         name: edit.name,
         key: editKey(edit),
-        deleted: !reverted && "kind" in edit && edit.kind === "deleted",
+        deleted: "kind" in edit && edit.kind === (reverted ? "added" : "deleted"),
       })),
       undoFrom: reverted ? before?.revision : undefined,
       changed,
@@ -865,14 +879,12 @@ function changedRows(draft: CadDraft, before: CadDraft | null) {
 }
 
 function UndrawnEdits({
-  undone,
-  deleted,
+  actions,
   names,
   parts,
   deadline,
 }: {
-  readonly undone: boolean;
-  readonly deleted: readonly boolean[];
+  readonly actions: readonly ("deleted" | "undone" | null)[];
   readonly names: readonly string[];
   readonly parts: readonly (readonly string[] | undefined)[];
   readonly deadline: number | null;
@@ -891,26 +903,27 @@ function UndrawnEdits({
           const omitted = parts[index];
           return omitted?.length ? `${label} (${omitted.join(", ")})` : label;
         });
-  const mixedDeletion = deleted[0] && !deleted.every(Boolean);
-  const text = undone
-    ? count
-      ? gt`“${{ name }}” and ${{ count }} more are undone but still shown here.`
-      : gt`“${{ name }}” is undone but still shown here.`
-    : deleted[0]
-      ? count && !mixedDeletion
-        ? gt`“${{ name }}” and ${{ count }} more are deleted but still shown here.`
-        : gt`“${{ name }}” is deleted but still shown here.`
-      : missing
-        ? count
-          ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
-          : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
-        : deadline !== null
+  const mixed = actions[0] && actions.some((action) => action !== actions[0]);
+  const text =
+    actions[0] === "undone"
+      ? count && !mixed
+        ? gt`“${{ name }}” and ${{ count }} more are undone but still shown here.`
+        : gt`“${{ name }}” is undone but still shown here.`
+      : actions[0] === "deleted"
+        ? count && !mixed
+          ? gt`“${{ name }}” and ${{ count }} more are deleted but still shown here.`
+          : gt`“${{ name }}” is deleted but still shown here.`
+        : missing
           ? count
-            ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
-            : gt`“${{ name }}” isn’t drawn yet.`
-          : count
-            ? gt`“${{ name }}” and ${{ count }} more can’t be shown yet. They appear once Onshape has built them.`
-            : gt`“${{ name }}” can’t be shown yet. It appears once Onshape has built it.`;
+            ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
+            : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
+          : deadline !== null
+            ? count
+              ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
+              : gt`“${{ name }}” isn’t drawn yet.`
+            : count
+              ? gt`“${{ name }}” and ${{ count }} more can’t be shown yet. They appear once Onshape has built them.`
+              : gt`“${{ name }}” can’t be shown yet. It appears once Onshape has built it.`;
   return (
     <p className="flex h-14 items-center justify-center font-medium">
       <SharedTooltipTrigger
@@ -918,7 +931,7 @@ function UndrawnEdits({
         render={<span tabIndex={0} className="line-clamp-3 leading-4" />}
       >
         {text}
-        {(missing || mixedDeletion) && names.length > 1 ? ` +${names.length - 1}` : null}
+        {(missing || mixed) && names.length > 1 ? ` +${names.length - 1}` : null}
       </SharedTooltipTrigger>
     </p>
   );

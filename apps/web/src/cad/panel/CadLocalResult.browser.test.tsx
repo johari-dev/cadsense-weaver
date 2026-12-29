@@ -946,6 +946,66 @@ it("names the deletion separately from a missing size", async () => {
   await expect.element(page.getByText("Bolt holes, width"), { timeout: 4000 }).toBeVisible();
 });
 
+// A fast refusal can retain a drawing with a now-deleted addition or
+// an undone size. The newest removal takes precedence over old omissions.
+it.each(["size", "addition", "update"])(
+  "names the newest removal on a retained picture after one second (%s)",
+  async (kind) => {
+    const sized = sizeDraft(5, "24 in");
+    const width = { ...sized.variableChanges[0]!, drawn: kind === "size" };
+    const addition = kind === "addition";
+    const plate = { featureId: OnshapeFeatureId.make("plate"), name: "Plate", drawn: true };
+    const changed = kind === "size" ? { ...feature, drawn: false } : addition ? feature : plate;
+    const before = {
+      ...sized,
+      revision: 4,
+      operations: kind === "update" ? CHANGES.slice(0, 1) : CHANGES.slice(2),
+    };
+    const after = kind === "size" ? { ...before, revision: 5, variableChanges: [] } : sized;
+    const local = rebuiltHere(4, null, {
+      coverage: { source, features: [changed], sizes: [width] },
+    });
+    await using app = await openPanel(
+      { draft: before, rebuild: { result: local, rebuilding: null } },
+      { on: threadWithHistory("removed-" + kind, 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    const removed = { drawn: false, removed: true } as const;
+    const retained = {
+      draftRevision: 4,
+      modelId: local.modelId!,
+      coverage: {
+        source,
+        features: [changed.drawn ? { ...changed, ...removed } : changed],
+        sizes: [width.drawn ? { ...width, ...removed } : width],
+      },
+    };
+    // The copy and the refusal can both arrive before the feature list.
+    const read = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => read.resolve() };
+    if (addition) app.cad.holdDrafts(read.promise);
+    using _clock = fakeTimers();
+    await act(() =>
+      app.cad.set({
+        draft: after,
+        rebuild: { result: withoutPreview(5), rebuilding: null, retained },
+      }),
+    );
+    await act(() => vi.advanceTimersByTime(999));
+    expect.soft(app.panel.element().textContent).not.toMatch(/still shown here|can’t be shown yet/);
+    await act(() => read.resolve());
+    await act(() => vi.advanceTimersByTime(1));
+    const latest = addition
+      ? "“Hole 4” is deleted but still shown here. +1"
+      : `“${kind === "size" ? "width" : "Plate"}” is undone but still shown here. +1`;
+    expect(page.getByText(latest).elements()).toHaveLength(1);
+    expect(app.model()).toBe("local");
+    await act(() => app.cad.set({ rebuild: { result: rebuiltHere(5), rebuilding: null } }));
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    expect(page.getByText(latest).elements()).toHaveLength(0);
+  },
+);
+
 // Undo can leave no new rows at all. Name only the reverted rows, after
 // one second, and keep them through download. A cache hit must stay quiet.
 it.each(["size", "size and feature", "cached", "partial", "estimate"])(

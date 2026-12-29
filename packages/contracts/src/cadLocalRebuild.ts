@@ -76,7 +76,12 @@ const CadLeftOut = Schema.Struct({
   change: Schema.Literals(["added", "edited", "deleted"]),
 });
 
-const drawnEdit = { drawn: Schema.Boolean, reason: Schema.optionalKey(Schema.String) };
+const drawnEdit = {
+  drawn: Schema.Boolean,
+  reason: Schema.optionalKey(Schema.String),
+  /** A retained picture still shows an edit since removed from the draft. */
+  removed: Schema.optionalKey(Schema.Literal(true)),
+};
 
 /** Which changes the enclosing result or estimate represents at its draftRevision.
  * Only the viewer knows whether that drawing is already on screen. */

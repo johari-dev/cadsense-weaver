@@ -118,9 +118,11 @@ it("S1 to S4 names the shape above the model only where the row does not, and wa
   await vi.waitFor(() => expect(isSeen(source)).toBe(true));
   await button("Show shapes").click();
   await vi.waitFor(() => expect(isSeen(source)).toBe(false));
-  // The shape is of the draft before the last edit.
-  await act(() => app.cad.set({ draft: { ...later, revision: 31 } }));
-  const warning = page.getByText("Without your latest changes");
+  // An incomplete rebuild must still warn above the model even with Now visible.
+  await act(() =>
+    app.cad.set({ draft: { ...later, revision: 31 }, ...rebuilt(rebuiltHere(31, "bolts")) }),
+  );
+  const warning = page.getByText("3 features not shown");
   await expect.element(warning).toBeVisible();
   expect(isSeen(warning)).toBe(true);
   expect(isSeen(source)).toBe(false);
@@ -590,9 +592,10 @@ it.each([
     };
     const draftRect = await liveRect();
     if (state === "behind and incomplete") {
-      await expect
-        .element(label)
-        .toHaveTextContent("Local onlyWithout your latest changes3 features not shown");
+      // The row identifies the older draft. The canvas reports its omissions
+      // without also warning about the new revision while it is being drawn.
+      await expect.element(now).toHaveAccessibleName(/Without your latest changes/);
+      await expect.element(label).toHaveTextContent("Local only3 features not shown");
       await app.panel.screenshot({ path: "__screenshots__/cad-panel/hold-behind.png" });
     }
     const controls = [button("6 features"), label];

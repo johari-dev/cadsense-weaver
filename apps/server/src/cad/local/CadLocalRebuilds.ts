@@ -355,6 +355,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   // What a server that was killed left behind. Without it, nothing is lost but some space.
   yield* fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore({ log: true }));
 
+  const checks = yield* previewChecks(path.join(stateDir, "cad", "preview-checks.json"));
   const worker = yield* estimateWorker();
   const estimates = Option.isSome(assemblies)
     ? yield* sizePictures(
@@ -364,11 +365,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         estimate ?? worker.estimate,
         estimate ? Effect.void : worker.warm,
         (id) => fs.readFile(cadModelPath(path, stateDir, id)),
+        checks.blocked,
         scope,
       )
     : undefined;
 
-  const checks = yield* previewChecks(path.join(stateDir, "cad", "preview-checks.json"));
   const built = yield* LocalBuilder.builtEngine();
   /** From source any edit can change the engine, so no shape from before this start counts. */
   const thisStart = NodeCrypto.randomUUID();
@@ -2209,6 +2210,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       if (!verdict) return null;
       yield* checks.remember(partly, verdict);
       if (verdict === "differs") {
+        if (estimates) yield* estimates.recheck;
         if (partly.bodyPreview)
           yield* Effect.logWarning("Onshape corrected a drawing made from synced bodies.", {
             draftRevision,
