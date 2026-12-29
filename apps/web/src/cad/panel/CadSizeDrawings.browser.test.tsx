@@ -172,8 +172,10 @@ it.each(["48 mm", "36 mm"])("checks late size rows against %s after Send", async
   await act(() => read.resolve());
   await expect.poll(() => live.size).toBe("48 mm");
   await expect.element(button("Measure")).toBeEnabled();
-  await page.elementLocator(viewer.canvas).click();
+  // Clear the hover and selection before reading the model's center color below.
+  await page.elementLocator(viewer.canvas).click({ position: { x: 8, y: 300 } });
   await expect.poll(() => picked.mock.calls.length).toBe(1);
+  await viewer.capture();
   const count = app.asked.length;
   await act(() =>
     app.cad.set({
