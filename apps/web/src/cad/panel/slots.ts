@@ -150,7 +150,7 @@ export interface CadEditSlotProps {
   /** Call this for Escape when no editing tool is on. Returns whether there was something to close. */
   readonly onEscape?: () => boolean;
   /** Whether something is in use that would be lost if the panel showed another model now. */
-  readonly onHoldModel: (isHeld: boolean) => void;
+  readonly onHoldModel: (hold: boolean | "typing") => void;
   /** A field has text that is not saved, until what this returns is called. */
   readonly onTyping: (isSaving: () => boolean) => () => void;
   /** Runs an edit that saves with what it is given, for whoever has to know of it from its beginning. */

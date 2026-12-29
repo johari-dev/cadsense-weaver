@@ -188,6 +188,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly source: CadModelSource;
     readonly rowsRevision: number | null;
     readonly estimateRevision: number | undefined;
+    readonly byTool: boolean;
     readonly result: CadLocalResult | null;
     readonly provisional: boolean;
   } | null>(null);
@@ -909,7 +910,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             isFlipped={isFlipped}
             isMilestoneChosen={isMilestoneChosen}
             pickedVersion={pickedVersion}
-            heldByTool={!!isHeld}
+            heldByTool={!!isHeld && held.byTool}
             hasRow={row !== null}
             restored={!!restored}
             setStatusLine={setStatusLine}
@@ -987,6 +988,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                       source,
                       rowsRevision,
                       estimateRevision: onScreen?.estimate?.draftRevision,
+                      byTool: isOn === true,
                       result,
                       provisional,
                     }
@@ -1346,7 +1348,7 @@ function OpenedPartStudio(props: {
   readonly onSee: (shape: SeenShape | null) => void;
   /** Null while there is only one model to show, or the row of shapes to choose from. */
   readonly onCompare: ((next: CadShape) => void) | null;
-  readonly onHoldModel: (isHeld: boolean) => void;
+  readonly onHoldModel: (hold: boolean | "typing") => void;
   readonly openEdits: OpenEdits;
   /** The new parts on the robot, to send with this part. Null without any that can go together with it. */
   readonly newOnRobot: CadPlacing | null;
