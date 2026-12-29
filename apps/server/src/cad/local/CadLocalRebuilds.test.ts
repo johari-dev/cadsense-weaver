@@ -19,6 +19,8 @@ import {
   CadRequestError,
   type CadShapeCheck,
   OnshapeElementId,
+  type OnshapeSession,
+  OnshapeUserId,
   OnshapeFeature,
   OnshapeFeatureId,
   ThreadId,
@@ -44,6 +46,7 @@ import agentHole from "../batch/fixtures/agent-hole.json" with { type: "json" };
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 import { importParts, type TestTable } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { withPartDetails } from "../models/partLooks.ts";
 import { writeModelFile } from "../models/writeModelFile.ts";
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
@@ -110,13 +113,24 @@ import * as fs from "node:fs";
 import * as readline from "node:readline";
 const send = (answer) => fs.writeSync(1, JSON.stringify(answer) + "\\n");
 for await (const line of readline.createInterface({ input: process.stdin })) {
-  const { id, features, modelPath, onshape, original, prepareOnly } = JSON.parse(line);
+  const { id, features, modelPath, onshape, original, prepareOnly, customFeatures } = JSON.parse(line);
   const file = process.argv[1];
   if (original && !prepareOnly && fs.existsSync(file + ".partial")) {
     fs.writeFileSync(modelPath, "partial");
     send({ type: "built", id, features: [], stop: null, modelId: "partial", memoryBytes: 1,
       partly: { made: [{ partId: "part" }], features: [], doubtful: [], missesParts: true } });
     continue;
+  }
+  if (modelPath.endsWith(".picture")) {
+    fs.writeFileSync(file + ".retained", original?.customFeatures?.[0]?.namespace ?? "none");
+  }
+  if (prepareOnly === "assembly" && original) {
+    fs.writeFileSync(file + ".assembly", original.customFeatures?.[0]?.namespace ?? "none");
+  }
+  if (onshape?.path && customFeatures?.[0]?.source === "FeatureScript 3000; export const size = 1;") {
+    fs.writeFileSync(file + ".writing", customFeatures[0].namespace);
+    fs.renameSync(file + ".writing", file + ".module");
+    onshape.path = null;
   }
   if (modelPath.endsWith(".picture") && fs.existsSync(file + ".incomplete")) {
     while (!fs.existsSync(file + ".answer")) await new Promise(resolve => setTimeout(resolve, 5));
@@ -184,6 +198,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   parts: ReadonlyArray<readonly [ThreadId, ReadonlyArray<OnshapeFeature>]> = [[mine, bracket]],
   {
     puppet = false,
+    bridge,
     atEnd = false,
     brokenState = false,
     variableTables = [],
@@ -191,6 +206,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     estimate,
   }: {
     readonly puppet?: boolean;
+    readonly bridge?: OnshapeBridge.OnshapeBridge["Service"];
     readonly atEnd?: boolean;
     readonly brokenState?: boolean;
     readonly variableTables?: ReadonlyArray<TestTable>;
@@ -352,6 +368,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const context = yield* Layer.build(
     CadLocalRebuilds.layerWith(options, estimate).pipe(
       Layer.provide(robotLayer),
+      Layer.provide(bridge ? Layer.succeed(OnshapeBridge.OnshapeBridge)(bridge) : Layer.empty),
       Layer.provide(
         Layer.succeed(CadMirror.CadMirror)({
           ...copies.mirror,
@@ -649,6 +666,102 @@ const run = <A, E>(test: Effect.Effect<A, E, NodeServices.NodeServices | Scope.S
   test.pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 const changesOf = ({ leftOut }: CadLocalResult) =>
   leftOut.map(({ name, change }) => `${change} ${name}`);
+
+const namespace = `e${"2".repeat(24)}::m${"3".repeat(24)}`;
+const heel = decodeFeature({ ...custom("heel"), name: "Heel", namespace });
+const signedIn = {
+  _tag: "signed-in",
+  accountId: OnshapeUserId.make("4".padStart(24, "0")),
+  name: "Someone",
+} as const;
+const studio = {
+  status: 200,
+  headers: {},
+  body: {
+    contents: "FeatureScript 3000; export const size = 1;",
+    sourceMicroversion: "3".padStart(24, "0"),
+  },
+};
+
+it.live("loads custom code only after the picture and refreshes the worker without an edit", () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const asked = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let reads = 0;
+      const world = yield* startWorld([[mine, [heel]]], {
+        puppet: true,
+        bridge: {
+          session: Stream.succeed(signedIn),
+          call: (call) =>
+            Effect.gen(function* () {
+              assert.include(call.path, "/featurestudios/");
+              reads++;
+              yield* Deferred.succeed(asked, undefined);
+              yield* Deferred.await(release);
+              return studio;
+            }),
+        },
+      });
+      yield* world.until(mine, (state) => !!state.result);
+      assert.strictEqual(reads, 0);
+      const seen = yield* world.watchForFile(".module");
+      const file = yield* world.onshapeHasText("");
+      yield* world.rebuilds.watch({ threadId: mine }).pipe(Stream.runDrain, Effect.forkScoped);
+      yield* Deferred.await(asked);
+      yield* world.rebuild();
+      assert.strictEqual(yield* world.timesCompared(file), 1);
+      yield* Deferred.succeed(release, undefined);
+      yield* seen;
+      assert.strictEqual(yield* fs.readFileString(world.worker + ".module"), namespace);
+      yield* world.rebuild();
+      const draft = yield* world.mirror.readDraft({ threadId: mine });
+      const prepare = (accountId: OnshapeUserId) =>
+        world.rebuilds.preparePart({
+          accountId,
+          threadId: mine,
+          source: draft.manifest!.source,
+          features: draft.baseFeatures,
+          featureStatuses: draft.manifest!.featureStatuses,
+          variableTables: draft.variableTables,
+          text: null,
+          prime: false,
+          shape: Effect.succeed("assembly"),
+        });
+      yield* world.onshapeHasText("", "assembly");
+      yield* prepare(signedIn.accountId);
+      assert.strictEqual(yield* fs.readFileString(world.worker + ".assembly"), namespace);
+      yield* prepare(OnshapeUserId.make("b".repeat(24)));
+      assert.strictEqual(yield* fs.readFileString(world.worker + ".assembly"), "none");
+      assert.strictEqual(reads, 1);
+    }),
+  ),
+);
+
+it.live("recovers an open panel after sign-in and a temporary studio failure", () =>
+  run(
+    Effect.gen(function* () {
+      const session = yield* SubscriptionRef.make<OnshapeSession>({ _tag: "signed-out" });
+      let reads = 0;
+      const world = yield* startWorld([[mine, [heel]]], {
+        puppet: true,
+        bridge: {
+          session: SubscriptionRef.changes(session),
+          call: () => Effect.sync(() => (++reads === 1 ? { status: 503, headers: {} } : studio)),
+        },
+      });
+      yield* world.onshapeHasText("");
+      const seen = yield* world.watchForFile(".module");
+      yield* world.rebuilds.watch({ threadId: mine }).pipe(Stream.runDrain, Effect.forkScoped);
+      yield* world.until(mine, (state) => !!state.result);
+      assert.strictEqual(reads, 0);
+      yield* SubscriptionRef.set(session, signedIn);
+      yield* seen.pipe(Effect.timeout("8 seconds"));
+      assert.strictEqual(reads, 2);
+    }),
+  ),
+);
 
 // A custom feature makes a body and paints a face of its neighbour. Only the body query
 // distinguishes them. A missing answer or a later unsupported operation must replay everything.
@@ -1787,6 +1900,64 @@ it.live("S2 S3 a stop names its feature, and every change that is not in the sha
   ),
 );
 
+it.live("requires a baseline match even when the downloaded feature builds a solid", () =>
+  run(
+    Effect.gen(function* () {
+      const customPart = decodeFeature({ ...heel, featureType: "block", parameters: [] });
+      const contents = `FeatureScript 2045;
+        import(path : "onshape/std/geometry.fs", version : "2045.0");
+        export const block = defineFeature(function(context is Context, id is Id, definition is map)
+        precondition {}
+        {
+          fCuboid(context, id + "box", {
+            "corner1" : vector(0, 0, 0) * millimeter,
+            "corner2" : vector(7, 2, 3) * millimeter
+          });
+        });`;
+      let reads = 0;
+      // The standard parent has no namespace of its own. Only its active
+      // child needs a library. Suppressed children must not start reads.
+      const skipped = {
+        ...customPart,
+        featureId: "hidden",
+        namespace: `e${"9".repeat(24)}::m${"8".repeat(24)}`,
+      };
+      const parent = decodeFeature({
+        ...named("#width"),
+        subFeatures: [customPart, { ...skipped, suppressed: true }],
+      });
+      const hidden = decodeFeature({
+        ...named("#thk"),
+        suppressed: true,
+        subFeatures: [skipped],
+      });
+      const world = yield* startWorld([[mine, [parent, hidden]]], {
+        bridge: {
+          session: Stream.succeed(signedIn),
+          call: () =>
+            Effect.sync(() => {
+              reads++;
+              return { ...studio, body: { ...studio.body, contents } };
+            }),
+        },
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const file = yield* world.onshapeHasText("");
+      yield* fs.writeFile(file, exampleBodies());
+      const { result } = yield* world.until(
+        mine,
+        (state) => state.result?.stop?.reason === "differs-from-onshape",
+      );
+      assert.strictEqual(result?.features[0]?.status, "OK");
+      assert.strictEqual(result?.originalStop?.reason, "differs-from-onshape");
+      assert.isNull(result?.modelId);
+      assert.notProperty(result, "syncedFaces");
+      assert.isFalse(world.saved.has(mine));
+      assert.strictEqual(reads, 1);
+    }),
+  ),
+);
+
 it.live("W3 shows no shape when the unedited part is not built as Onshape has it", () =>
   run(
     Effect.gen(function* () {
@@ -1897,6 +2068,7 @@ it.effect("headerForSend cuts short an assembly comparison even when a preview a
       const stuck = yield* world.watchForFile(".stuck");
       const warm = yield* Effect.forkScoped(
         world.rebuilds.preparePart({
+          accountId: draft.manifest!.accountId,
           threadId: mine,
           source: draft.manifest!.source,
           features: draft.baseFeatures,
@@ -3302,6 +3474,7 @@ it.live("R2 R3 a value that cannot be worked out is named, and no feature is bla
 /** The draft as it is now, sent, with what this computer builds of `parts` as Onshape's answer. */
 const sendNow = Effect.fn("sendNow")(function* (
   world: Effect.Success<ReturnType<typeof startWorld>>,
+  supplied?: Uint8Array,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -3310,9 +3483,11 @@ const sendNow = Effect.fn("sendNow")(function* (
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   /** Onshape's shape is the one last built for `mine`. */
   const answer = Effect.suspend(() =>
-    fs.writeFile(file, Buffer.from(world.saved.get(mine)!.bytes, "base64")),
+    fs.writeFile(file, supplied ?? Buffer.from(world.saved.get(mine)!.bytes, "base64")),
   );
-  const ids = readIds(world.saved.get(mine)?.bytes);
+  const ids = readIds(
+    supplied ? Buffer.from(supplied).toString("base64") : world.saved.get(mine)?.bytes,
+  );
   const { revision, workingFeatures, operations, variableChanges } = draft;
   const sent = {
     threadId: mine,
@@ -4180,6 +4355,56 @@ it.live("keeps the final partial drawing after the early pass could not publish 
   ),
 );
 
+it.live.each(["late", "signed-out"])(
+  "retained drawing checks the current source on %s delivery",
+  (mode) =>
+    run(
+      Effect.gen(function* () {
+        const session = yield* SubscriptionRef.make<OnshapeSession>(signedIn);
+        const release = yield* Deferred.make<void>();
+        const world = yield* startWorld([[mine, [...withoutSizes.slice(0, 2), heel]]], {
+          puppet: true,
+          robot: true,
+          variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+          bridge: {
+            session: SubscriptionRef.changes(session),
+            call: () => Deferred.await(release).pipe(Effect.as(studio)),
+          },
+        });
+        const fs = yield* FileSystem.FileSystem;
+        world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+        yield* world.onshapeHas(other);
+        const input = { threadId: mine };
+        const draft = world.mirror.readDraft(input);
+        world.showStudio((yield* draft).manifest!.source);
+        const seen = yield* world.watchForFile(".module");
+        yield* world.rebuilds.watch(input).pipe(Stream.runDrain, Effect.forkScoped);
+        if (mode === "signed-out") {
+          yield* Deferred.succeed(release, undefined);
+          yield* seen;
+        }
+        yield* setValues(world, { thk: "20 mm" });
+        const first = yield* draft;
+        yield* world.until(mine, (s) => s.result?.draftRevision === first.revision);
+        if (mode === "late") {
+          yield* Deferred.succeed(release, undefined);
+          yield* seen;
+          yield* world.until(mine, (s) => s.result?.draftRevision === first.revision);
+        }
+        yield* world.syncTables(mine, thicker, first.revision);
+        world.checked((yield* draft).manifest!.source, null, false);
+        if (mode === "signed-out") yield* SubscriptionRef.set(session, { _tag: "signed-out" });
+        yield* setValues(world, { thk: "22 mm" });
+        const next = yield* draft;
+        yield* world.until(mine, (s) => s.result?.draftRevision === next.revision);
+        assert.strictEqual(
+          yield* fs.readFileString(world.worker + ".retained"),
+          mode === "late" ? namespace : "none",
+        );
+      }),
+    ),
+);
+
 // After Send the retained worker can finish without a publishable picture.
 // Do not wait for the slower rebuild against the new reference to withdraw it.
 it.live("an incomplete retained drawing withdraws the estimate before the strict pass", () =>
@@ -4757,34 +4982,59 @@ it.live("S1 S3 what was sent is compared, whatever became of the draft since", (
 
 // The user can switch after seeing a trusted preview. Losing the selected model slot
 // must not hide a different shape in the checked version of the original part.
-it.live("document Send: compares a hidden part with its own trusted base", () =>
-  run(
-    Effect.gen(function* () {
-      const world = yield* startWorld([
-        [mine, bracket],
-        [other, plate],
-      ]);
-      yield* world.edit(mine, [thickness("20 mm")]);
-      yield* world.rebuild();
-      const { answer, compare } = yield* sendNow(world);
-      yield* world.edit(mine, [thickness("25 mm")]);
-      yield* world.rebuild();
-      yield* answer;
-      const { revision } = yield* world.mirror.readDraft({ threadId: mine });
-      const { manifest } = yield* world.mirror.readDraft({ threadId: other });
-      const { documentId, workspaceId, elementId } = manifest!.source;
-      yield* world.mirror.importPartStudio(
-        {
-          threadId: mine,
-          url: `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
-        },
-        { revision, picked: true, during: (replace) => replace },
-      );
-      yield* world.rebuild();
-      world.onshapeIsOfAnother(true);
-      assert.strictEqual((yield* compare())._tag, "differs");
-    }),
-  ),
+it.live.each([false, true])(
+  "document Send: compares a hidden part with its own trusted base (custom %s)",
+  (customCode) =>
+    run(
+      Effect.gen(function* () {
+        let reads = 0;
+        const world = yield* startWorld(
+          [
+            [mine, customCode ? [...bracket, heel] : bracket],
+            [other, plate],
+          ],
+          customCode
+            ? {
+                puppet: true,
+                bridge: {
+                  session: Stream.succeed(signedIn),
+                  call: () =>
+                    Effect.sync(() => {
+                      reads++;
+                      return studio;
+                    }),
+                },
+              }
+            : {},
+        );
+        if (customCode) {
+          const seen = yield* world.watchForFile(".module");
+          yield* world.onshapeHasText("");
+          yield* world.rebuilds.watch({ threadId: mine }).pipe(Stream.runDrain, Effect.forkScoped);
+          yield* seen;
+        }
+        yield* world.edit(mine, [thickness("20 mm")]);
+        yield* world.rebuild();
+        const { answer, compare } = yield* sendNow(world, customCode ? exampleBodies() : undefined);
+        yield* world.edit(mine, [thickness("25 mm")]);
+        yield* world.rebuild();
+        yield* answer;
+        const { revision } = yield* world.mirror.readDraft({ threadId: mine });
+        const { manifest } = yield* world.mirror.readDraft({ threadId: other });
+        const { documentId, workspaceId, elementId } = manifest!.source;
+        yield* world.mirror.importPartStudio(
+          {
+            threadId: mine,
+            url: `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
+          },
+          { revision, picked: true, during: (replace) => replace },
+        );
+        yield* world.rebuild();
+        world.onshapeIsOfAnother(true);
+        assert.strictEqual((yield* compare())._tag, customCode ? "same" : "differs");
+        assert.strictEqual(reads, customCode ? 1 : 0);
+      }),
+    ),
 );
 
 it.live("S2 nothing is called the same that was not compared", () =>

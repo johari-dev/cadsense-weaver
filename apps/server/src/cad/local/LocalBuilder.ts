@@ -106,6 +106,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
       const lines = yield* Queue.unbounded<string>();
       const answers = yield* Queue.unbounded<BuildAnswer | { readonly type: "gone" }>();
       let errors = "";
+      let privateInput = false;
       yield* Stream.fromQueue(lines).pipe(
         Stream.encodeText,
         Stream.run(child.stdin),
@@ -128,7 +129,12 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
         Effect.forkScoped,
       );
       return {
-        send: (request: BuildRequest | CompareRequest) => Queue.offer(lines, toLine(request)),
+        send: (request: BuildRequest | CompareRequest) => {
+          if ("features" in request && (request.customFeatures || request.original?.customFeatures))
+            privateInput = true;
+          return Queue.offer(lines, toLine(request));
+        },
+        logErrors: () => (privateInput ? undefined : errors),
         next: Queue.take(answers),
         errors: () => errors,
         close: Scope.close(running, Exit.void),
@@ -186,7 +192,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
         yield* Effect.logWarning("The local CAD rebuild ended early.", {
           reason,
           featureId,
-          errors: running.errors(),
+          errors: running.logErrors(),
         });
         return { type: "ended", reason, featureId } satisfies BuildEnded;
       }

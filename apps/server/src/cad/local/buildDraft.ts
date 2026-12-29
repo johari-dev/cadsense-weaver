@@ -10,6 +10,7 @@ import type {
 import { VARIABLE_REFERENCE } from "@t3tools/shared/cadVariables";
 import { shownName } from "@t3tools/shared/cadNames";
 import {
+  type CustomFeatureSource,
   changesBetween,
   curveKind,
   type Expression,
@@ -66,6 +67,7 @@ export interface DraftToBuild {
   readonly bodyEdits?: readonly OnshapeFeature[];
   /** Names the draft. Another draft than the last one is built from its first feature. */
   readonly draft: string;
+  readonly customFeatures?: readonly CustomFeatureSource[];
   readonly features: ReadonlyArray<OnshapeFeature>;
   /** What the part's Variable Studios give it. Of two with one name, the last counts. */
   readonly variables: ReadonlyArray<TableVariable>;
@@ -84,7 +86,7 @@ export interface DraftToBuild {
 /** The part as it was synced, for one that this computer does not rebuild as Onshape has it. */
 export interface Original extends Pick<
   DraftToBuild,
-  "features" | "variables" | "references" | "mayFail" | "mateQueries" | "okMoves"
+  "features" | "variables" | "references" | "mayFail" | "customFeatures" | "mateQueries" | "okMoves"
 > {
   /** Onshape's shape of it, as a model file. */
   readonly onshape: Uint8Array;
@@ -490,9 +492,12 @@ export const makeBuilder = (
     return current.studio;
   };
   /** Of its own: the other one ends at the first stop, and would keep nothing after it for this one. */
-  type Inputs = Pick<DraftToBuild, "features" | "variables" | "references" | "mayFail" | "okMoves">;
+  type Inputs = Pick<
+    DraftToBuild,
+    "features" | "variables" | "references" | "mayFail" | "customFeatures" | "okMoves"
+  >;
   const keyOf = (
-    { features, variables, references, mayFail, okMoves }: Inputs,
+    { features, variables, references, mayFail, okMoves, customFeatures }: Inputs,
     moves: JudgedOriginal["moves"],
   ) =>
     JSON.stringify([
@@ -501,6 +506,7 @@ export const makeBuilder = (
       references,
       mayFail,
       okMoves,
+      customFeatures,
       moves?.size ? [...moves] : [],
     ]);
   let inParts: {
@@ -536,6 +542,7 @@ export const makeBuilder = (
     if (!assembly) inParts = { draft, studio };
     else if (!inParts) inParts = { draft, studio, key: keyOf(base, moves) };
     const rebuild = studio.rebuild(list, {
+      ...(base.customFeatures && { customFeatures: base.customFeatures }),
       arcNames,
       references,
       mayFail: new Set<string>(mayFail),
@@ -885,6 +892,7 @@ export const makeBuilder = (
     references,
     mayFail,
     looks,
+    customFeatures,
   }: DraftToBuild): BuiltDraft => {
     const {
       table,
@@ -905,6 +913,7 @@ export const makeBuilder = (
         : `This computer cannot read the value of #${missing.name}, which comes from a Variable Studio.`;
     };
     const rebuild = studioOf(draft).rebuild(list, {
+      ...(customFeatures && { customFeatures }),
       references: sketchReferences,
       mayFail: new Set<string>(mayFail),
       onFeature: (index, featureId) => {
