@@ -1424,7 +1424,10 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
     { agreed: {}, branchWorkspaceId: null },
   );
   // Cross a minute on the click, then keep the four-second receipt open through the screenshots.
-  using _timers = fakeTimers({ now: Date.parse(sending.createdAt) + 59_000 });
+  const start = Date.parse(sending.createdAt);
+  using _timers = fakeTimers({ now: start + 59_000 });
+  // Vitest advances timers while polling for stable layout. Only the click crosses the minute.
+  using clock = vi.spyOn(Date, "now").mockReturnValue(start + 59_000);
   await act(() => app.cad.set({ batch: sending }));
   const stop = button("Stop");
   const next = button("Send to Onshape and merge");
@@ -1463,6 +1466,7 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await shot("newer");
   // Reject the next Send while the warning about the current drawing is still open.
   app.cad.refuse(new CadRequestError({ reason: "storage-failed" }));
+  clock.mockReturnValue(start + 60_000);
   await act(() => vi.advanceTimersByTime(1000));
   await next.click();
   const failure = page.getByRole("alert").filter({ hasText: "Could not send." });
