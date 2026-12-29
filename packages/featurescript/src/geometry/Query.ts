@@ -809,6 +809,7 @@ export function evaluateBodyQuery(
     readonly ids: Iterable<string>;
     readonly solids: ReadonlySet<string>;
     readonly createdBy: ReadonlyMap<string, readonly string[]>;
+    readonly omitted?: ReadonlySet<string>;
     readonly deleted: ReadonlySet<string>;
     readonly unsupported: (message: string) => never;
   },
@@ -855,6 +856,8 @@ export function evaluateBodyQuery(
       );
     if (type === "CREATED_BY") {
       const [feature, ...rest] = idOf(map.getField("featureId"));
+      if (feature && table.omitted?.has(feature))
+        return unsupported("This selection needs an earlier edit that could not be drawn.");
       const ids = feature && !rest.length ? createdBy.get(feature) : undefined;
       if (!ids) return unsupported("Waiting for the synced list of bodies made by this feature.");
       return ids.filter((id) => !deleted.has(id)).map(body);

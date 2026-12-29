@@ -824,6 +824,8 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial",
         const result = yield* world.rebuild();
         assert.isTrue(result.partly?.bodyPreview);
         assert.isNull(result.modelId);
+        if (order === "partial")
+          assert.match(result.coverage!.features[1]!.reason!, /earlier edit/);
         assert.deepEqual(
           result.partly?.leftOut.map((f) => f.featureId),
           order === "partial"
@@ -3413,7 +3415,7 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
 
 // On a later failed rebuild, keep the old picture only for unchanged
 // edits still in this draft. Undo and a different base both invalidate it.
-const endings = ["undo", "undo last edit", "new base", "insertion"];
+const endings = ["undo", "undo last edit", "new base", "insertion", "undo omission"];
 it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
   run(
     Effect.gen(function* () {
@@ -3468,7 +3470,11 @@ it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
               features: workingFeatures
                 .filter((f) => !baseFeatures.some((b) => b.featureId === f.featureId))
                 .map(({ featureId }) => ({ featureId, drawn })),
-              sizes: variableChanges.map(({ elementId, name }) => ({ elementId, name, drawn })),
+              sizes: variableChanges.map(({ elementId, name }) => ({
+                elementId,
+                name,
+                drawn: drawn && name !== "gap",
+              })),
             },
           },
         });
@@ -3476,8 +3482,16 @@ it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
       });
       if (end === "insertion")
         yield* world.edit(mine, [addLast(reflect, (yield* draft).baseFeatures.at(-1)!.featureId)]);
-      yield* setValues(world, { thk: "22 mm" });
+      yield* setValues(
+        world,
+        end === "undo omission" ? { thk: "22 mm", gap: "8 mm" } : { thk: "22 mm" },
+      );
       const before = yield* publish(true, end === "undo");
+      if (end === "undo omission") {
+        yield* setValues(world, { thk: "22 mm" });
+        assert.strictEqual((yield* publish(false)).retained?.modelId, "plate");
+        return;
+      }
       if (end === "insertion")
         yield* world.edit(mine, [
           addLast(custom("insert"), (yield* draft).baseFeatures.at(-1)!.featureId),

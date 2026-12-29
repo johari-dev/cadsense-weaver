@@ -665,7 +665,7 @@ export const makeBuilder = (
             continue;
           if (f.parameters) read(JSON.stringify(f.parameters));
           // A pattern may pick a sketch line as an axis. Its length is unrelated to the copies.
-          if (!f.namespace && f.featureType !== "extrude") continue;
+          if (!f.namespace && f.featureType !== "extrude" && f.featureType !== "revolve") continue;
           for (const parent of changes.shapedBy.get(id) ?? []) {
             const sketch = byId.get(parent);
             if (

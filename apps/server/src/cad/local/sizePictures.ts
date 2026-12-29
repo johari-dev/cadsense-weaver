@@ -50,7 +50,7 @@ export type WithEstimates = (
 
 // Only an explicit omission for the same source proves a regression.
 // An unrelated missing feature does not invalidate the normal bounds check.
-function losesEdits(before?: CadDrawingCoverage, after?: CadDrawingCoverage) {
+export function losesEdits(before?: CadDrawingCoverage, after?: CadDrawingCoverage) {
   if (!before || !after || !sameJson(before.source, after.source)) return false;
   return (
     before.features.some(
@@ -392,9 +392,23 @@ export const sizePictures = Effect.fnUntraced(function* (
               picture: { modelId, draftRevision: revision, coverage },
               base: base.shapeModelId,
               edits: {
-                operations: draft.operations,
+                operations: draft.operations.filter((op) =>
+                  coverage.features.some(
+                    (f) =>
+                      f.drawn &&
+                      f.featureId ===
+                        (op._tag === "delete-feature" ? op.featureId : op.feature.featureId),
+                  ),
+                ),
                 workingFeatures: draft.workingFeatures,
-                variableChanges: draft.variableChanges,
+                variableChanges: draft.variableChanges.filter((v) =>
+                  coverage.sizes.some(
+                    (s) =>
+                      (s.drawn || s.missingParts?.length) &&
+                      s.name === v.name &&
+                      s.elementId === v.elementId,
+                  ),
+                ),
               },
             };
           return state;

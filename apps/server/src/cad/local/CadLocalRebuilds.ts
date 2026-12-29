@@ -62,7 +62,7 @@ import {
   type StudioPicture,
 } from "./afterSendPicture.ts";
 import { estimateWorker } from "./estimateWorker.ts";
-import { sizePictures, type WithEstimates, type Estimate } from "./sizePictures.ts";
+import { losesEdits, sizePictures, type WithEstimates, type Estimate } from "./sizePictures.ts";
 export type { Estimate } from "./sizePictures.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
@@ -1098,12 +1098,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const inPlace = <A, E>(change: Effect.Effect<A, E>) =>
       of._tag === "local" ? change : mirror.whileRestorable({ threadId, ...of }, change);
     if (drawing?.partly && !isWhole) {
-      // Keep the complete drawing with the actual stop when the worker
-      // could only draw part of the edit. A comparison may have withdrawn it.
+      // A worker drawing may still be missing edits but include everything
+      // visible in the early drawing. Only keep the latter if it shows more.
       const verdict = resultOf(isThere);
       if (
         verdict.stop &&
-        (!inParts || isIncompleteDrawing(verdict)) &&
+        (!verdict.partly || losesEdits(drawing.coverage, verdict.coverage)) &&
         (yield* isCurrent(threadId, draft)) &&
         !checks.blocked(drawing.partly)
       )

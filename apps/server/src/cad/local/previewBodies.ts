@@ -422,6 +422,7 @@ export function previewBodies(
   const reflected = mirrored(source);
   const doubtful = new Set(resized?.doubtful?.map((p) => p.partId));
   const deleted = new Set<string>();
+  const omitted = new Set<string>();
   const made = new Set<string>();
   for (const { syncedPartId } of resized?.made ?? []) {
     if (!syncedPartId || !live.has(syncedPartId)) return null;
@@ -451,6 +452,7 @@ export function previewBodies(
         ids: live.keys(),
         solids,
         createdBy: byFeature,
+        omitted,
         deleted,
         unsupported(reason) {
           refusal = reason;
@@ -474,6 +476,7 @@ export function previewBodies(
     const step = prepare(feature);
     if (!step) {
       if (!unavailable) return null;
+      omitted.add(featureId);
       unavailable(feature, refusal);
       continue;
     }
