@@ -403,13 +403,18 @@ export function createCadModelStore(input: CadModelStoreInput) {
       const key = stillKey(thread, source);
       const part = source._tag === "local" || source._tag === "synced" ? source._tag : null;
       const previous = part && versions.get(part);
+      // Undo can request the exact local version behind an estimate after
+      // the server has already replaced it, before its successor is drawn.
+      const restoring = live?.request.estimate && source._tag === "local" && !source.preview;
       const reuse =
         live &&
         (request.keepView || live.request.estimate) &&
         !request.isHeld &&
         !live.request.isHeld &&
         previous?.version === versionOfPart(request) &&
-        previous.file.modelId === known.get(key)?.modelId;
+        (restoring || previous.file.modelId === known.get(key)?.modelId);
+      if (!estimate && reuse && restoring)
+        known.set(key, { version: versionOf(source, revision), modelId: previous.file.modelId });
       const [file, last] = estimate
         ? ([estimate, null] as const)
         : reuse
