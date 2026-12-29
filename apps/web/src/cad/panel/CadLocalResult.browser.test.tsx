@@ -698,3 +698,32 @@ it.each(["local", "estimate", "undo", "base"])(
     expect(selected.element()).toHaveAttribute("aria-pressed", "true");
   },
 );
+
+// Coverage follows model order, not save order. An older missing feature
+// must not hide the newest failed edit, nor should Undo keep its name.
+it("leads with the newest undrawn edit and drops its name on Undo", async () => {
+  const floor = { featureId: OnshapeFeatureId.make("plate"), name: "Floor", drawn: false };
+  const screws = { ...feature, name: "Screw holes", drawn: false };
+  const previous = { ...draft, operations: CHANGES.slice(0, 2) };
+  const state = (revision: number, features: (typeof floor)[]) => ({
+    rebuilding: null,
+    result: rebuiltHere(revision, null, { coverage: { source, features, sizes: [] } }),
+  });
+  await using app = await openPanel(
+    { draft: previous, rebuild: state(3, [floor]) },
+    { on: threadWithHistory("newest-omission", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const older = page.getByText(/“Floor” can’t be shown yet/);
+  await expect.element(older).toBeVisible();
+  await act(() =>
+    app.cad.set({ draft: { ...draft, revision: 4 }, rebuild: state(4, [floor, screws]) }),
+  );
+  const latest = page.getByText(/“Screw holes” and 1 more can’t be shown yet/);
+  await expect.element(latest, { timeout: 4000 }).toBeVisible();
+  await latest.hover();
+  await expect.element(page.getByText("Screw holes, Floor"), { timeout: 4000 }).toBeVisible();
+  await act(() => app.cad.set({ draft: { ...previous, revision: 5 }, rebuild: state(5, [floor]) }));
+  await expect.element(older, SLOW).toBeVisible();
+  expect(app.panel.element().textContent).not.toContain("Screw holes");
+});

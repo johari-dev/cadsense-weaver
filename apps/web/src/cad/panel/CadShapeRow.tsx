@@ -151,7 +151,11 @@ export function CadShapeRow(props: {
   const coverage =
     props.retained?.coverage ??
     (estimated ? drawingCoverage(copy, props.shownEstimate) : props.check.coverage);
-  const missing = estimated || props.retained ? undrawnEdits(coverage) : props.check.missing;
+  const omissions = estimated || props.retained ? undrawnEdits(coverage) : props.check.missing;
+  // Coverage is in model order. Lead with the latest save still missing
+  // from this picture, but only ever name rows in its actual coverage.
+  const rank = (edit: Omissions[number]) => saved.changed.get(editKey(edit)) ?? -1;
+  const missing = omissions.toSorted((a, b) => rank(b) - rank(a));
   const interim =
     !result ||
     !!result.referencePending ||
@@ -751,6 +755,9 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
 
 type Omissions = ReturnType<typeof studioCheck>["missing"];
 
+const editKey = (edit: { featureId: string } | { elementId: string; name: string }) =>
+  "featureId" in edit ? edit.featureId : JSON.stringify([edit.elementId, edit.name]);
+
 // Copy and draft can arrive in either order. Start the clock with the saved
 // revision and compare its rows only once, when the matching draft arrives.
 function useSavedEdits(revision: number, draft: CadDraft | null) {
@@ -758,6 +765,7 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
     revision,
     draft: null as CadDraft | null,
     names: NO_IDS,
+    changed: new Map<string, number>(),
     deadline: deadlineAfter(1000),
   }));
   if (revision !== saved.revision) {
@@ -772,8 +780,10 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
     const sizes = draft.variableChanges.filter(
       (size) => !before?.variableChanges.some((old) => Equal.equals(old, size)),
     );
-    const names = [...cadChanges(edits, draft.baseFeatures), ...sizes].map((edit) => edit.name);
-    setSaved({ ...saved, draft, names });
+    const changes = [...cadChanges(edits, draft.baseFeatures), ...sizes];
+    const changed = new Map(before ? saved.changed : undefined);
+    for (const edit of changes) changed.set(editKey(edit), revision);
+    setSaved({ ...saved, draft, names: changes.map((edit) => edit.name), changed });
   }
   return saved;
 }
