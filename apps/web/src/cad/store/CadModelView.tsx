@@ -197,6 +197,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
     revision,
     props.comparing,
   ]);
+  const estimateId = props.estimate?.modelId;
   const requested = useRef(request);
   /** Counts the times the user asked for it again after it failed. */
   const [attempt, setAttempt] = useState(0);
@@ -214,6 +215,9 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   // this one: children label and measure what they are told is live.
   const state: CadModelState =
     reported?.request === request ||
+    (reported?.thread === thread &&
+      reported.state.phase === "loading" &&
+      reported.state.estimating) ||
     (reported?.thread === thread &&
       (reported.state.phase === "live" || reported.state.phase === "still") &&
       (reported.state.modelId === props.modelId ||
@@ -251,6 +255,8 @@ export function CadModelView<Source extends CadShownSource, Facts>(
       source: props.source,
       revision,
       modelId: props.modelId,
+      estimate: props.estimate,
+      replacesEstimate: props.replacesEstimate,
       matches: props.matches,
       comparing: props.comparing,
       isHeld: props.isHeld ?? false,
@@ -270,7 +276,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
     requested.current = request;
     show();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another attempt asks for the same again
-  }, [request, props.isHeld, attempt]);
+  }, [request, estimateId, props.isHeld, attempt]);
 
   return (
     <div className="relative size-full">
@@ -286,6 +292,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
           ? { error: state.error, retry: () => setAttempt(attempt + 1) }
           : null,
         state.phase === "loading" ? state.select : undefined,
+        state.phase === "loading" && state.estimating,
       )}
     </div>
   );

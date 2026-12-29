@@ -5,9 +5,13 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
 /** A part or a robot: only its id and its size matter here. */
 export type ModelFile = CadModelFile | CadAssemblyModelFile;
 
+export type DownloadFile = Pick<ModelFile, "modelId" | "relativeUrl" | "byteLength">;
+
 interface LoadedModel {
   /** Zero while downloading, then the file's size until the viewer reports what it used. */
   bytes: number;
+  /** A later request can take over a temporary file while the first upload finishes. */
+  owner: AbortSignal;
   ready: Promise<void>;
 }
 
@@ -23,33 +27,39 @@ export function createGpuModels(
   // In the order they were last shown, oldest first.
   const models = new Map<string, LoadedModel>();
 
+  const drop = (id: string, owner?: AbortSignal) => {
+    if (owner && models.get(id)?.owner !== owner) return;
+    if (!models.delete(id)) return;
+    beforeRelease(id);
+    viewer.release(id, "keep-picture");
+  };
+
   /** Drops the oldest until the rest fit, but never the newest, which is the one being shown. */
   const makeRoom = () => {
     let used = 0;
     for (const { bytes } of models.values()) used += bytes;
     for (const [id, { bytes }] of models) {
       if (used <= limitBytes || models.size === 1) return;
-      models.delete(id);
-      beforeRelease(id);
-      viewer.release(id, "keep-picture");
+      drop(id);
       used -= bytes;
     }
   };
 
   /** Resolves once the model can be shown. Aborting stops a download, not an upload. */
   const load = (
-    file: ModelFile,
-    download: (file: ModelFile, signal: AbortSignal) => Promise<ArrayBuffer>,
+    file: DownloadFile,
+    download: (file: DownloadFile, signal: AbortSignal) => Promise<ArrayBuffer>,
     signal: AbortSignal,
   ): Promise<void> => {
     const { modelId } = file;
     const loaded = models.get(modelId);
     if (loaded) {
+      loaded.owner = signal;
       models.delete(modelId);
       models.set(modelId, loaded);
       return loaded.ready;
     }
-    const model: LoadedModel = { bytes: 0, ready: Promise.resolve() };
+    const model: LoadedModel = { bytes: 0, owner: signal, ready: Promise.resolve() };
     models.set(modelId, model);
     const forget = () => {
       if (models.get(modelId) === model) models.delete(modelId);
@@ -78,5 +88,5 @@ export function createGpuModels(
     return model.ready;
   };
 
-  return { load, has: (modelId: string) => models.has(modelId) };
+  return { load, drop, has: (modelId: string) => models.has(modelId) };
 }

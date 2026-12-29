@@ -94,8 +94,9 @@ let clay = false;
 
 interface Shown extends Omit<CadScene, "clay"> {
   readonly modelId: string;
-  /** Took over from another version with "current". */
+  /** Keeps the previous reference for fitting later growth. */
   readonly isLookedAt: boolean;
+  readonly estimating: boolean;
   /** With its parts at `places`. */
   readonly model: CadGpuModel;
   readonly places: CadPlaces | null;
@@ -118,14 +119,16 @@ let replaced: {
 } | null = null;
 /** What the canvas holds, and the size it was drawn for. */
 type Picture = Omit<CadScene, "highlights" | "clay"> &
-  Pick<Shown, "modelId" | "model"> & { readonly size: typeof size };
+  Pick<Shown, "modelId" | "model" | "estimating"> & { readonly size: typeof size };
 let onCanvas: Picture | null = null;
 /** The surface still visible on the page during a resize. */
 let covered: Picture | "released" | null = null;
 // The old bitmap can outlast a model replacement. Its part indices only belong to that model.
 const visiblePicture = () => {
-  if (covered === "released" || (covered && covered.model !== shown?.model)) return null;
-  return covered ?? onCanvas;
+  if (shown?.estimating || covered === "released" || (covered && covered.model !== shown?.model))
+    return null;
+  const picture = covered ?? onCanvas;
+  return picture?.estimating ? null : picture;
 };
 /** Where the camera is headed. The scene's own camera follows it. */
 let goal: CadCamera | null = null;
@@ -323,14 +326,14 @@ function onFrame(now: number) {
 }
 
 /** To be called with what was just drawn, because it decides what the canvas is asked about. */
-function reportPicture({ modelId, model, camera, explode, section }: Shown) {
+function reportPicture({ modelId, model, camera, explode, section, estimating }: Shown) {
   const newModel = onCanvas?.model !== model;
   const news =
     newModel ||
     onCanvas?.camera !== camera ||
     onCanvas.explode !== explode ||
     onCanvas.size !== size;
-  onCanvas = { modelId, model, camera, explode, section, size };
+  onCanvas = { modelId, model, camera, explode, section, estimating, size };
   if (!news) return;
   const [width, height] = [size.width / size.ratio, size.height / size.ratio];
   const { header, explodeOffsets } = model.geometry;
@@ -366,7 +369,7 @@ function pick(
   frame = size,
   picture: Pick<Shown, "camera" | "explode" | "model" | "section"> | null = shown,
 ): CadHit | null {
-  if (!picture || !hasSize()) return null;
+  if (shown?.estimating || !picture || !hasSize()) return null;
   const [width, height] = [frame.width / frame.ratio, frame.height / frame.ratio];
   const ray = cameraRay(picture.camera, (x / width) * 2, (-y / height) * 2, width / height);
   return pickModel(picture.model.geometry, ray, {
@@ -546,6 +549,18 @@ function focused(
   };
 }
 
+/** A small correction at an edge of the viewport must not cause a second camera jump. */
+function closeToEstimate(estimate: CadGpuModel, actual: CadGpuModel) {
+  const { min, max } = estimate.geometry.header.bounds;
+  const bounds = actual.geometry.header.bounds;
+  return min.every((low, i) => {
+    const tolerance = (max[i]! - low) * 0.02;
+    return (
+      Math.abs(bounds.min[i]! - low) <= tolerance && Math.abs(bounds.max[i]! - max[i]!) <= tolerance
+    );
+  });
+}
+
 function show(input: CadViewerCalls["show"]["input"], call: number) {
   const { modelId, camera: asked, wasInView, margin } = input;
   const keeps = typeof asked === "string";
@@ -563,7 +578,15 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
   const last = neverDrawn && !showing?.keeps ? (replaced?.scene ?? null) : shown;
   const kept = keeps ? last : null;
   const camera = keeps ? null : asked;
-  const isLookedAt = kept !== null && asked === "current";
+  const corrected =
+    asked === "rebuilt" &&
+    kept?.estimating === true &&
+    onCanvas?.model === kept.model &&
+    closeToEstimate(kept.model, model);
+  // A tiny correction can cross the edge. Keep judging later growth against the
+  // estimate that fit until a new edit or the user's own movement replaces it.
+  const isLookedAt = kept !== null && (asked === "current" || corrected);
+  const { estimating } = input;
   showing = { call, drawn: false, keeps: kept !== null };
   fitFrom = null;
   if (!kept || kept !== shown) {
@@ -574,16 +597,18 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
   }
   const before = kept ?? shown;
   if (before?.modelId !== modelId) {
-    const [places, focus] = [kept?.places ?? null, kept?.focus ?? null];
+    const places = estimating ? null : (kept?.places ?? null);
+    const focus = estimating ? null : (kept?.focus ?? null);
     shown = {
       modelId,
       isLookedAt,
+      estimating,
       original: kept?.original ?? null,
       model: placed(model, places),
       places,
       focus,
       explode: kept?.explode ?? 0,
-      section: kept?.section ?? null,
+      section: estimating ? null : (kept?.section ?? null),
       hint: null,
       highlights: {
         ...NO_HIGHLIGHTS,
@@ -601,12 +626,13 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
     shown = {
       ...before,
       isLookedAt,
+      estimating,
       original: kept?.original ?? null,
       camera: camera ?? before.camera,
     };
   // Local and assembly drafts can be replaced again immediately. Fit the first frame, never
   // a later animation. A comparison ("current") does not replace the last working version.
-  if (kept && asked !== "current" && !dragging && !nextView) {
+  if (kept && !isLookedAt && !dragging && !nextView) {
     const from = goal ?? kept.camera;
     // Judge the camera and geometry of the same finished frame. Either may already
     // have changed for a pending resize or a draft that never made it to the canvas.
@@ -653,6 +679,19 @@ function outlineRows(
 function answer(message: CadViewerCall) {
   const { call } = message;
   if (!renderer) throw unavailable ?? new CadViewerError({ reason: "unsupported" });
+  if (shown?.estimating) {
+    switch (message.name) {
+      case "capture":
+      case "boundsOf":
+      case "crossings":
+      case "outlineOf":
+        return post({ type: "answer", call, output: null });
+      case "cornersOfPart":
+      case "pickInside":
+      case "spotsInside":
+        return post({ type: "answer", call, output: [] });
+    }
+  }
   switch (message.name) {
     case "load": {
       const { modelId, bytes } = message.input;
@@ -834,8 +873,15 @@ function receive(message: CadViewerMessage) {
       if (shown && !moving()) post({ type: "settled" });
       return;
   }
-  // The rest act on the model on screen.
+  // The rest act on the model on screen. Temporary shapes allow navigation only.
   if (!shown) return;
+  if (
+    shown.estimating &&
+    message.type !== "view" &&
+    message.type !== "drag" &&
+    message.type !== "wheel"
+  )
+    return;
   switch (message.type) {
     case "view": {
       if (!hasSize() || showing) {

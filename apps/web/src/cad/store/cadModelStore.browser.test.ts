@@ -3,6 +3,11 @@ import {
   EnvironmentId,
   type CadModelFile,
   type CadModelSource,
+  type CadSizeEstimate,
+  OnshapeDocumentId,
+  OnshapeElementId,
+  OnshapeMicroversionId,
+  OnshapeWorkspaceId,
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -72,6 +77,7 @@ function createFakeViewer(
   let isClay = false;
   let answers: Promise<void> = Promise.resolve();
   const uploads = new Set<string>();
+  const heldUploads = new Map<string, Promise<void>>();
   const paint = (painted: Color) => {
     context.fillStyle = `rgb(${COLORS[painted].join()})`;
     context.fillRect(0, 0, canvas.width, canvas.height);
@@ -81,6 +87,11 @@ function createFakeViewer(
   };
   const fake = {
     uploads,
+    holdUpload: (modelId: string) => {
+      const held = Promise.withResolvers<void>();
+      heldUploads.set(modelId, held.promise);
+      return held.resolve;
+    },
     /** Holds back the news that a model was drawn. */
     holdAnswers: () => {
       let release = () => {};
@@ -114,6 +125,7 @@ function createFakeViewer(
     canvas,
     load: async (modelId, bytes) => {
       uploads.add(modelId);
+      await heldUploads.get(modelId);
       if (diesOnLoad()) {
         queueMicrotask(fake.lose);
         throw new Error("lost");
@@ -259,6 +271,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
   const broken = { viewer: false, refusal: null as CadViewerFailure | null, downloads: 0 };
   const models = new Map<string, Color>();
   const downloads: Array<string> = [];
+  const revoked = new Set<string>();
   /** The threads that the server was asked for a model of. */
   const reads: Array<string> = [];
   let holdReads: Promise<void> | undefined;
@@ -288,6 +301,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
         await holdDownloads;
         await frame();
         signal.throwIfAborted();
+        if (revoked.delete(file.modelId)) throw new Error("The model download failed with 404.");
         return new TextEncoder().encode(file.modelId.padEnd(MODEL_BYTES)).buffer;
       },
       stills: createCadStills(),
@@ -301,7 +315,9 @@ async function setUp(options: { readonly limit?: number } = {}) {
   const states: Array<CadModelState["phase"]> = [];
   /** The revision that the store says is on screen, and the last one it was asked for. */
   const told: { onScreen: string | null; asked: string } = { onScreen: null, asked: "" };
+  let estimating = false;
   const listen = (state: CadModelState) => {
+    estimating = state.phase === "loading" && !!state.estimating;
     states.push(state.phase);
     const isAsked = state.phase === "live" || state.phase === "still";
     told.onScreen = isAsked
@@ -312,16 +328,39 @@ async function setUp(options: { readonly limit?: number } = {}) {
   };
   const show = (source: CadShownSource, revision: string, isHeld = false) => {
     told.asked = revision;
-    opened!.show({ source, revision, isHeld });
+    opened!.show({
+      source,
+      revision,
+      isHeld,
+      modelId: source._tag === "local" ? source.modelId : undefined,
+    });
   };
   return {
     told,
+    get estimating() {
+      return estimating;
+    },
+    estimate: (estimate: CadSizeEstimate, source: CadModelSource = synced) =>
+      opened!.show({
+        source,
+        revision: source._tag === "local" ? source.modelId : "1",
+        modelId: "red",
+        estimate,
+      }),
+    replace: (replacesEstimate: CadSizeEstimate) =>
+      opened!.show({
+        source: { _tag: "local", draftRevision: replacesEstimate.draftRevision, modelId: "blue" },
+        revision: "2",
+        modelId: "blue",
+        replacesEstimate,
+      }),
     host,
     models,
     fakeSizes,
     broken,
     viewers,
     downloads,
+    revoked,
     reads,
     uploading: async (modelId: string) => {
       while (!viewers.at(-1)?.uploads.has(modelId)) await frame();
@@ -377,9 +416,9 @@ async function setUp(options: { readonly limit?: number } = {}) {
     /** As long as a button is held. */
     lookAt: (source: CadModelSource) => show(source, "1", true),
     /** The color of the thread's thumbnail. */
-    tile: (id: string) =>
+    tile: (id: string, source: CadModelSource = synced, revision = "1") =>
       new Promise<Color | undefined>((resolve) => {
-        const stop = store.watchTile(thread(id), synced, "1", (tile) => {
+        const stop = store.watchTile(thread(id), source, revision, (tile) => {
           if (tile === null) return;
           const pixel = new OffscreenCanvas(1, 1).getContext("2d")!;
           pixel.drawImage(tile, -tile.width / 2, -tile.height / 2);
@@ -414,6 +453,180 @@ async function setUp(options: { readonly limit?: number } = {}) {
     },
   };
 }
+
+// A temporary file must never become a saved view, displace a newer result,
+// enable picking, or leave an empty frame while handing over to the real file.
+const estimateOf = (modelId: Color, draftRevision = 2): CadSizeEstimate => ({
+  source: {
+    documentId: OnshapeDocumentId.make("1".repeat(24)),
+    workspaceId: OnshapeWorkspaceId.make("2".repeat(24)),
+    elementId: OnshapeElementId.make("3".repeat(24)),
+    microversionId: OnshapeMicroversionId.make("4".repeat(24)),
+  },
+  draftRevision,
+  baseModelId: "red",
+  modelId,
+  relativeUrl: "/temporary",
+  byteLength: MODEL_BYTES,
+});
+
+it("shows an estimate through the real draw, without a blank, a second fit or a saved estimate", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  const estimate = estimateOf("green");
+  app.estimate(estimate);
+  await vi.waitFor(() => expect(app.seen()).toBe("green"));
+  expect(app.estimating).toBe(true);
+  expect(app.reads).toEqual(["a"]);
+  app.fake.orbit(3);
+  expect(await app.tile("a")).toBe("red");
+  app.models.set("a", "blue");
+  const release = app.holdReads();
+  app.replace(estimate);
+  expect(app.estimating).toBe(true);
+  release();
+  expect(await app.until("live")).toEqual(["green", "blue"]);
+  expect(app.fake.shows.map(({ camera }) => camera)).toEqual([null, "in-view", "rebuilt"]);
+  expect(app.fake.viewer.camera()).toEqual(view(3));
+  expect(app.estimating).toBe(false);
+  expect(app.fake.loaded.has("green")).toBe(false);
+});
+
+it("drops a slow estimate when another size and then its real file overtake the uploads", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  const second = estimateOf("green", 3);
+  const firstUpload = app.fake.holdUpload("black");
+  const secondUpload = app.fake.holdUpload("green");
+  app.estimate(estimateOf("black"));
+  await app.uploading("black");
+  app.estimate(second);
+  await app.uploading("green");
+  app.models.set("a", "blue");
+  app.replace(second);
+  expect(await app.until("live")).toEqual(["red", "blue"]);
+  secondUpload();
+  firstUpload();
+  await app.saved();
+  expect(app.fake.shows.map(({ modelId }) => modelId)).toEqual(["red", "blue"]);
+  expect([...app.fake.loaded.keys()]).toEqual(["red", "blue"]);
+});
+
+it("returns from a withdrawn estimate to the previous real frame and releases it on close", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  app.estimate(estimateOf("green"));
+  await vi.waitFor(() => expect(app.seen()).toBe("green"));
+  app.show(synced);
+  expect(await app.until("live")).toEqual(["green", "red"]);
+  expect(app.fake.loaded.has("green")).toBe(false);
+  app.estimate(estimateOf("blue", 3));
+  await vi.waitFor(() => expect(app.seen()).toBe("blue"));
+  app.close();
+  expect(app.fake.loaded.has("blue")).toBe(false);
+});
+
+// Reading B changes the server's latest answer before B is drawn. Undo must
+// still recover resident A, even when the server no longer has its file.
+it("restores the previous local model on Undo while the estimate’s replacement downloads", async () => {
+  await using app = await setUp();
+  const local = { _tag: "local", draftRevision: 1, modelId: "red" } as const;
+  app.models.set("a", "red");
+  app.open("a", local, local.modelId);
+  await app.until("live");
+  const estimate = estimateOf("green");
+  app.estimate(estimate, local);
+  await app.fake.drew("green");
+  app.models.set("a", "blue");
+  const release = app.holdDownloads();
+  app.replace(estimate);
+  await vi.waitFor(() => expect(app.downloads).toContain("blue"));
+  app.models.delete("a");
+  app.show(local, local.modelId);
+  release();
+  expect(app.reads).toEqual(["a", "a"]);
+  expect(await app.until("live")).toEqual(["green", "red"]);
+  expect(app.estimating).toBe(false);
+  expect([...app.fake.loaded.keys()]).toEqual(["red"]);
+  expect(await app.tile("a", local, local.modelId)).toBe("red");
+  expect(app.reads).toEqual(["a", "a"]);
+});
+
+it("keeps the real file live after a temporary URL returns 404 until the rebuild draws", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  const estimate = estimateOf("green");
+  const release = app.holdDownloads();
+  app.estimate(estimate);
+  await vi.waitFor(() => expect(app.downloads).toContain("green"));
+  app.revoked.add("green");
+  release();
+  await vi.waitFor(() => expect(app.revoked.size).toBe(0));
+  expect(new Set(app.states.slice(app.states.indexOf("live")))).toEqual(new Set(["live"]));
+  expect(app.reads).toEqual(["a"]);
+  expect(app.seen()).toBe("red");
+  app.models.set("a", "blue");
+  app.replace(estimate);
+  expect(await app.until("live")).toEqual(["red", "blue"]);
+  expect(app.fake.shows.map(({ camera }) => camera)).toEqual([null, "in-view"]);
+});
+
+it("does not start or restore an estimate on reopen or when a popout takes the viewer", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("b", "blue");
+  const estimate = estimateOf("green");
+  app.open("a");
+  app.estimate(estimate);
+  await vi.waitFor(() => expect(app.states.at(-1)).toBe("live"));
+  expect(app.seen()).toBe("red");
+  expect(app.downloads).toEqual(["red"]);
+  app.estimate(estimate);
+  await app.fake.drew("green");
+  const other = app.openBeside("b");
+  await other.until("live");
+  expect(app.fake.loaded.has("green")).toBe(false);
+  other.close();
+  await vi.waitFor(() => expect(app.states.at(-1)).toBe("live"));
+  expect(app.seen()).toBe("red");
+  expect(app.downloads).toEqual(["red", "green", "blue"]);
+});
+
+it("drops the estimate when its upload evicts the live model", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES });
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  app.estimate(estimateOf("green"));
+  await vi.waitFor(() => expect(app.downloads).toContain("green"));
+  await vi.waitFor(() => expect(app.downloads.at(-1)).toBe("red"));
+  await app.until("live");
+  expect(app.fake.shows.map(({ modelId }) => modelId)).toEqual(["red", "red"]);
+  expect([...app.fake.loaded.keys()]).toEqual(["red"]);
+});
+
+it("restores live tools when an expired estimate cancels a pending switch", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  const release = app.holdReads();
+  app.show(batch);
+  expect(app.states.at(-1)).toBe("loading");
+  app.broken.downloads = 1;
+  app.estimate(estimateOf("green"));
+  release();
+  await vi.waitFor(() => expect(app.downloads).toContain("green"));
+  expect(app.states.at(-1)).toBe("live");
+  expect(app.seen()).toBe("red");
+});
 
 it("never shows another thread's model while switching", async () => {
   await using app = await setUp();
