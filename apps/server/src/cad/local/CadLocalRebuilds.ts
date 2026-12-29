@@ -1122,7 +1122,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       doubtful,
       missesParts,
       modelId,
-    }: NonNullable<typeof inParts>) => {
+    }: NonNullable<typeof builtParts>) => {
       const there = new Set(
         features.flatMap(({ featureId, status }) => (status === "NOT_BUILT" ? [] : [featureId])),
       );

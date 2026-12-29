@@ -780,7 +780,7 @@ const bodyPick = (parameterId: string, text: string) => ({
 });
 const madeBy = (id: string) => `qCreatedBy(makeId("${id}"), EntityType.BODY)`;
 const solids = `qBodyType(qUnion([${madeBy("tool")}, ${madeBy("tool")}, ${madeBy("spent")}]), BodyType.SOLID)`;
-const mirrorOf = (pick: string) =>
+const mirrorOf = (pick: string, plane = 'qCreatedBy(makeId("Right"), EntityType.FACE)') =>
   decodeFeature({
     btType: "BTMFeature-134",
     featureId: "copy",
@@ -800,7 +800,7 @@ const mirrorOf = (pick: string) =>
         value: "NEW",
       },
       bodyPick("entities", pick),
-      bodyPick("mirrorPlane", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+      bodyPick("mirrorPlane", plane),
     ],
   });
 const reflect = mirrorOf(solids);
@@ -839,7 +839,7 @@ const reverseSolids = [
   removeBodies(`qSubtraction(${otherSolids}, ${madeBy("copy")})`),
 ];
 
-it.live.each([
+const resizeOrders = [
   "first",
   "last",
   "insert",
@@ -848,185 +848,194 @@ it.live.each([
   "partial",
   "pattern",
   "after",
-])("keeps the mirror on a plate resized %s", (order) =>
-  run(
-    Effect.gen(function* () {
-      const fixed = decodeFeature({
-        ...custom("fixed"),
-        featureType: "external",
-        parameters: [],
-      });
-      const panel = withoutSizes.slice(0, 2);
-      const world = yield* startWorld(
-        [
-          [mine, [fixed, ...panel]],
-          [other, panel],
-        ],
-        {
-          atEnd: true,
-          variableTables: [
-            studioTable(width, ["thk", "12 mm", "0.012 meter"], ["unused", "4 mm", "0.004 meter"]),
-            ...(order === "shadowed" ? [tableOf({ referenceElementId: OUTER }, [width])] : []),
-            ownTable(),
-          ],
-        },
-      );
-      yield* world.rebuild(other);
-      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
-      const part = from.header.parts[0]!;
-      const extra = readShapeFile(exampleBodies());
-      const synced = joinParts([
-        { from, part },
-        { from: extra, part: extra.header.parts[1]! },
-      ])!;
-      const fs = yield* FileSystem.FileSystem;
-      yield* fs.writeFile(
-        yield* world.onshapeHasText(""),
-        withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
-          solids: [part.partId, "two"],
-          createdBy: { fixed: ["two"] },
-        }),
-      );
-      // An earlier insertion with no geometry and a second unused size must
-      // neither cancel the mirror nor be counted as shown.
-      if (order.startsWith("insert")) {
-        yield* world.edit(mine, [
-          addLast({ ...fixed, featureId: OnshapeFeatureId.make("missing") }, fixed.featureId),
-        ]);
-        yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
-      }
-      if (order === "first" || order === "partial" || order === "after")
-        yield* setValues(world, { thk: "20 mm" });
-      if (order === "shadowed") yield* setValues(world, { width: "90 mm", thk: "20 mm" });
-      if (order === "pattern") yield* setValues(world, { thk: "20 mm", unused: "20 mm" });
-      yield* world.edit(mine, [
-        addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
-        addLast(reverseSolids[1]!, reflect.featureId),
-      ]);
-      if (order === "after") {
-        const next = custom("cut");
-        yield* world.edit(mine, [
-          addLast(next, reverseSolids[1]!.featureId),
-          addLast(decodeFeature({ ...reflect, featureId: "late" }), next.featureId),
-        ]);
-      }
-      if (order === "partial") {
-        const unavailable = decodeFeature({
-          ...mirrorOf(madeBy("unknown")),
-          featureId: "missing",
+];
+it.live.each(resizeOrders)(
+  "keeps the mirror on a plate resized %s",
+  // A later engine feature has to wait for the mirrored bodies.
+  (order) =>
+    run(
+      Effect.gen(function* () {
+        const fixed = decodeFeature({
+          ...custom("fixed"),
+          featureType: "external",
+          parameters: [],
         });
-        const dependent = decodeFeature({ ...mirrorOf(madeBy("missing")), featureId: "depends" });
-        yield* world.edit(mine, [
-          addLast(unavailable, panel.at(-1)!.featureId),
-          addLast(dependent, unavailable.featureId),
-        ]);
-      }
-      if (order === "pattern") {
-        const row = decodeFeature({
-          btType: "BTMFeature-134",
-          featureId: "row",
-          featureType: "linearPattern",
-          name: "Row",
-          parameters: [
-            {
-              btType: "BTMParameterEnum-145",
-              enumName: "PatternType",
-              value: "PART",
-              parameterId: "patternType",
-            },
-            {
-              btType: "BTMParameterEnum-145",
-              enumName: "NewBodyOperationType",
-              value: "NEW",
-              parameterId: "operationType",
-            },
-            bodyPick("entities", otherSolids),
-            bodyPick("directionOne", 'qCreatedBy(makeId("Top"), EntityType.FACE)'),
-            {
-              btType: "BTMParameterQuantity-147",
-              parameterId: "distance",
-              expression: "2 * #unused",
-            },
-            {
-              btType: "BTMParameterQuantity-147",
-              parameterId: "instanceCount",
-              isInteger: true,
-              expression: "floor((#width / #unused - 1) / 2) + 1",
-            },
+        const panel = withoutSizes.slice(0, 2);
+        const world = yield* startWorld(
+          [
+            [mine, [fixed, ...panel]],
+            [other, panel],
           ],
-        });
-        yield* world.edit(mine, [addLast(row, panel.at(-1)!.featureId)]);
-      }
-      if (order === "last") {
-        const mirror = yield* world.rebuild();
-        assert.isTrue(mirror.partly?.bodyPreview);
-        yield* setValues(world, { thk: "20 mm" });
-      }
-      const updated = order === "insert + edit";
-      if (updated) {
-        yield* world.edit(mine, [
           {
-            _tag: "update-feature",
-            feature: decodeFeatureText(
-              JSON.stringify(panel.at(-1)).replace('"#thk"', '"#thk + 1 mm"'),
-            ),
+            atEnd: true,
+            variableTables: [
+              studioTable(
+                width,
+                ["thk", "12 mm", "0.012 meter"],
+                ["unused", "4 mm", "0.004 meter"],
+              ),
+              ...(order === "shadowed" ? [tableOf({ referenceElementId: OUTER }, [width])] : []),
+              ownTable(),
+            ],
           },
-        ]);
-      }
-      const result = yield* world.rebuild();
-      assert.isTrue(result.partly?.bodyPreview);
-      assert.isNull(result.modelId);
-      if (order === "partial") assert.match(result.coverage!.features[1]!.reason!, /earlier edit/);
-      assert.deepEqual(
-        result.partly?.leftOut.map((f) => f.featureId),
-        order === "partial"
-          ? ["missing", "depends"]
-          : order === "after"
-            ? ["cut", "late"]
-            : order.startsWith("insert")
-              ? ["missing"]
-              : [],
-      );
-      assert.deepEqual(
-        result.coverage?.features.map((f) => f.drawn),
-        order === "partial"
-          ? [false, false, true, true]
-          : order === "after"
-            ? [true, true, false, false]
-            : updated
-              ? [false, true, true, true]
-              : order === "pattern"
-                ? [true, true, true]
-                : order === "insert"
-                  ? [false, true, true]
-                  : [true, true],
-      );
-      assert.deepEqual(
-        result.coverage?.sizes.map((s) => s.drawn),
-        order === "pattern"
-          ? [true, true]
-          : order === "shadowed"
-            ? [false, true]
-            : order.startsWith("insert")
-              ? [true, false]
-              : [true],
-      );
-      const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
-      assert.lengthOf(header.parts, order === "pattern" ? 3 : 2);
-      if (order === "pattern")
-        assert.closeTo(
-          header.parts[2]!.transform[14]! - header.parts[1]!.transform[14]!,
-          0.04,
-          1e-6,
         );
-      assert.strictEqual(header.parts[0]!.partId, "two");
-      const moved = header.parts[1]!;
-      assert.match(moved.partId, /^local:copy:/);
-      const { min, max } = header.meshes[moved.mesh]!.bounds;
-      assert.closeTo(max[2] - min[2], updated ? 0.021 : 0.02, 1e-6);
-      assert.strictEqual(world.onshapeCalls(), 0);
-    }),
-  ),
+        yield* world.rebuild(other);
+        const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+        const part = from.header.parts[0]!;
+        const extra = readShapeFile(exampleBodies());
+        const synced = joinParts([
+          { from, part },
+          { from: extra, part: extra.header.parts[1]! },
+        ])!;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFile(
+          yield* world.onshapeHasText(""),
+          withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+            solids: [part.partId, "two"],
+            createdBy: { fixed: ["two"] },
+          }),
+        );
+        // An earlier insertion with no geometry and a second unused size must
+        // neither cancel the mirror nor be counted as shown.
+        if (order.startsWith("insert")) {
+          yield* world.edit(mine, [
+            addLast({ ...fixed, featureId: OnshapeFeatureId.make("missing") }, fixed.featureId),
+          ]);
+          yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
+        }
+        if (order === "first" || order === "partial" || order === "after")
+          yield* setValues(world, { thk: "20 mm" });
+        if (order === "shadowed") yield* setValues(world, { width: "90 mm", thk: "20 mm" });
+        if (order === "pattern") yield* setValues(world, { thk: "20 mm", unused: "20 mm" });
+        yield* world.edit(mine, [
+          addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
+          addLast(reverseSolids[1]!, reflect.featureId),
+        ]);
+        if (order === "after") {
+          const next = custom("cut");
+          yield* world.edit(mine, [
+            addLast(next, reverseSolids[1]!.featureId),
+            addLast(decodeFeature({ ...reflect, featureId: "late" }), next.featureId),
+          ]);
+        }
+        if (order === "partial") {
+          const unavailable = decodeFeature({
+            ...mirrorOf(madeBy("unknown")),
+            featureId: "missing",
+          });
+          const dependent = decodeFeature({ ...mirrorOf(madeBy("missing")), featureId: "depends" });
+          yield* world.edit(mine, [
+            addLast(unavailable, panel.at(-1)!.featureId),
+            addLast(dependent, unavailable.featureId),
+          ]);
+        }
+        if (order === "pattern") {
+          const row = decodeFeature({
+            btType: "BTMFeature-134",
+            featureId: "row",
+            featureType: "linearPattern",
+            name: "Row",
+            parameters: [
+              {
+                btType: "BTMParameterEnum-145",
+                enumName: "PatternType",
+                value: "PART",
+                parameterId: "patternType",
+              },
+              {
+                btType: "BTMParameterEnum-145",
+                enumName: "NewBodyOperationType",
+                value: "NEW",
+                parameterId: "operationType",
+              },
+              bodyPick("entities", otherSolids),
+              bodyPick("directionOne", 'qCreatedBy(makeId("Top"), EntityType.FACE)'),
+              {
+                btType: "BTMParameterQuantity-147",
+                parameterId: "distance",
+                expression: "2 * #unused",
+              },
+              {
+                btType: "BTMParameterQuantity-147",
+                parameterId: "instanceCount",
+                isInteger: true,
+                expression: "floor((#width / #unused - 1) / 2) + 1",
+              },
+            ],
+          });
+          yield* world.edit(mine, [addLast(row, panel.at(-1)!.featureId)]);
+        }
+        if (order === "last") {
+          const mirror = yield* world.rebuild();
+          assert.isTrue(mirror.partly?.bodyPreview);
+          yield* setValues(world, { thk: "20 mm" });
+        }
+        const updated = order === "insert + edit";
+        if (updated) {
+          yield* world.edit(mine, [
+            {
+              _tag: "update-feature",
+              feature: decodeFeatureText(
+                JSON.stringify(panel.at(-1)).replace('"#thk"', '"#thk + 1 mm"'),
+              ),
+            },
+          ]);
+        }
+        const result = yield* world.rebuild();
+        assert.isTrue(result.partly?.bodyPreview);
+        assert.isNull(result.modelId);
+        if (order === "partial")
+          assert.match(result.coverage!.features[1]!.reason!, /earlier edit/);
+        assert.deepEqual(
+          result.partly?.leftOut.map((f) => f.featureId),
+          order === "partial"
+            ? ["missing", "depends"]
+            : order === "after"
+              ? ["cut", "late"]
+              : order.startsWith("insert")
+                ? ["missing"]
+                : [],
+        );
+        assert.deepEqual(
+          result.coverage?.features.map((f) => f.drawn),
+          order === "partial"
+            ? [false, false, true, true]
+            : order === "after"
+              ? [true, true, false, false]
+              : updated
+                ? [false, true, true, true]
+                : order === "pattern"
+                  ? [true, true, true]
+                  : order === "insert"
+                    ? [false, true, true]
+                    : [true, true],
+        );
+        assert.deepEqual(
+          result.coverage?.sizes.map((s) => s.drawn),
+          order === "pattern"
+            ? [true, true]
+            : order === "shadowed"
+              ? [false, true]
+              : order.startsWith("insert")
+                ? [true, false]
+                : [true],
+        );
+        const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+        assert.lengthOf(header.parts, order === "pattern" ? 3 : 2);
+        if (order === "pattern")
+          assert.closeTo(
+            header.parts[2]!.transform[14]! - header.parts[1]!.transform[14]!,
+            0.04,
+            1e-6,
+          );
+        assert.strictEqual(header.parts[0]!.partId, "two");
+        const moved = header.parts[1]!;
+        assert.match(moved.partId, /^local:copy:/);
+        const { min, max } = header.meshes[moved.mesh]!.bounds;
+        assert.closeTo(max[2] - min[2], updated ? 0.021 : 0.02, 1e-6);
+        assert.strictEqual(world.onshapeCalls(), 0);
+      }),
+    ),
 );
 
 // A removal must not erase a neighbour, leave copies of the deleted body,
@@ -1190,14 +1199,7 @@ it.live.each(["tool", "plate", "largest", "indexed", "unsupported", "spacing", "
                 ),
               ],
             });
-            const copy = decodeFeature({
-              ...reflect,
-              parameters: [
-                ...reflect.parameters!.slice(0, 2),
-                bodyPick("entities", all),
-                bodyPick("mirrorPlane", 'qCreatedBy(makeId("plane"), EntityType.FACE)'),
-              ],
-            });
+            const copy = mirrorOf(all, 'qCreatedBy(makeId("plane"), EntityType.FACE)');
             yield* world.edit(mine, [
               addLast(plane, tool.featureId),
               addLast(copy, plane.featureId),
