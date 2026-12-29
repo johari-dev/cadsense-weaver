@@ -94,7 +94,7 @@ let clay = false;
 
 interface Shown extends Omit<CadScene, "clay"> {
   readonly modelId: string;
-  /** Took over from another version with "current". */
+  /** Keeps the previous reference for fitting later growth. */
   readonly isLookedAt: boolean;
   readonly estimating: boolean;
   /** With its parts at `places`. */
@@ -119,7 +119,7 @@ let replaced: {
 } | null = null;
 /** What the canvas holds, and the size it was drawn for. */
 type Picture = Omit<CadScene, "highlights" | "clay"> &
-  Pick<Shown, "modelId" | "model"> & { readonly size: typeof size };
+  Pick<Shown, "modelId" | "model" | "estimating"> & { readonly size: typeof size };
 let onCanvas: Picture | null = null;
 /** The surface still visible on the page during a resize. */
 let covered: Picture | "released" | null = null;
@@ -127,7 +127,8 @@ let covered: Picture | "released" | null = null;
 const visiblePicture = () => {
   if (shown?.estimating || covered === "released" || (covered && covered.model !== shown?.model))
     return null;
-  return covered ?? onCanvas;
+  const picture = covered ?? onCanvas;
+  return picture?.estimating ? null : picture;
 };
 /** Where the camera is headed. The scene's own camera follows it. */
 let goal: CadCamera | null = null;
@@ -325,14 +326,14 @@ function onFrame(now: number) {
 }
 
 /** To be called with what was just drawn, because it decides what the canvas is asked about. */
-function reportPicture({ modelId, model, camera, explode, section }: Shown) {
+function reportPicture({ modelId, model, camera, explode, section, estimating }: Shown) {
   const newModel = onCanvas?.model !== model;
   const news =
     newModel ||
     onCanvas?.camera !== camera ||
     onCanvas.explode !== explode ||
     onCanvas.size !== size;
-  onCanvas = { modelId, model, camera, explode, section, size };
+  onCanvas = { modelId, model, camera, explode, section, estimating, size };
   if (!news) return;
   const [width, height] = [size.width / size.ratio, size.height / size.ratio];
   const { header, explodeOffsets } = model.geometry;
@@ -577,7 +578,14 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
   const last = neverDrawn && !showing?.keeps ? (replaced?.scene ?? null) : shown;
   const kept = keeps ? last : null;
   const camera = keeps ? null : asked;
-  const isLookedAt = kept !== null && asked === "current";
+  const corrected =
+    asked === "rebuilt" &&
+    kept?.estimating === true &&
+    onCanvas?.model === kept.model &&
+    closeToEstimate(kept.model, model);
+  // A tiny correction can cross the edge. Keep judging later growth against the
+  // estimate that fit until a new edit or the user's own movement replaces it.
+  const isLookedAt = kept !== null && (asked === "current" || corrected);
   const { estimating } = input;
   showing = { call, drawn: false, keeps: kept !== null };
   fitFrom = null;
@@ -624,12 +632,7 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
     };
   // Local and assembly drafts can be replaced again immediately. Fit the first frame, never
   // a later animation. A comparison ("current") does not replace the last working version.
-  const corrected =
-    asked === "rebuilt" &&
-    kept?.estimating &&
-    onCanvas?.model === kept.model &&
-    closeToEstimate(kept.model, model);
-  if (kept && asked !== "current" && !corrected && !dragging && !nextView) {
+  if (kept && !isLookedAt && !dragging && !nextView) {
     const from = goal ?? kept.camera;
     // Judge the camera and geometry of the same finished frame. Either may already
     // have changed for a pending resize or a draft that never made it to the canvas.

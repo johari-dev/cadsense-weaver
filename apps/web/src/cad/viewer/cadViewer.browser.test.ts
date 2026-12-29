@@ -2774,9 +2774,30 @@ it("fits a growing estimate once, keeps its camera for the correction and picks 
   await viewer.show("large", tight, false, false, true);
   await viewer.show("near", "rebuilt");
   expect(viewer.camera()).toEqual(tight);
-  await viewer.show("large", "in-view", false, false, true);
-  await viewer.show("huge", "rebuilt");
+  await viewer.show("huge", "in-view", false, false, true);
   expect(isInPicture(viewer, pair(0.2))).toBe(true);
+});
+
+it("cannot outline an estimate while its replacement has yet to draw", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  const outline = [
+    { x: 0, y: 0 },
+    { x: 400, y: 0 },
+    { x: 400, y: 300 },
+    { x: 0, y: 300 },
+  ];
+  await viewer.show("large", "in-view", false, false, true);
+  viewer.suspend();
+  const real = viewer.show("huge", "rebuilt");
+  const picks = await viewer.pickInside(outline);
+  const spots = await viewer.spotsInside(outline);
+  viewer.resume();
+  await real;
+  expect(picks).toEqual([]);
+  expect(spots).toEqual([]);
+  expect(isInPicture(viewer, pair(0.2))).toBe(true);
+  expect(await viewer.pickInside(outline)).not.toHaveLength(0);
 });
 
 // A part that outgrows the view. The failures (V1 to V24) are in the lane's list.

@@ -544,6 +544,35 @@ it("starts a new thread's estimate from its own camera even with another model r
   expect(app.fake.viewer.camera()).toEqual(view(0));
 });
 
+it("keeps the prepared still and its view until the estimate is drawn", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES });
+  app.models.set("a", "red").set("b", "blue");
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(2);
+  await app.saved();
+  app.open("b");
+  await app.until("live");
+  await app.prepare("a");
+  app.open("a");
+  expect(app.seen()).toBe("red");
+  app.estimate(estimateOf("green"));
+  expect(app.seen()).toBe("red");
+  await app.fake.drew("green");
+  expect(app.fake.viewer.camera()).toEqual(view(2));
+});
+
+it("carries a whole automatic view to an estimate that evicts the original file", async () => {
+  await using app = await setUp({ limit: MODEL_BYTES });
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  app.estimate(estimateOf("green"));
+  await app.fake.drew("green");
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: view(0), wasInView: true });
+});
+
 it("never shows another thread's model while switching", async () => {
   await using app = await setUp();
   app.models.set("a", "red").set("b", "blue");

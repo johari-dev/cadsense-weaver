@@ -411,7 +411,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
         previous?.version === versionOfPart(request) &&
         previous.file.modelId === known.get(key)?.modelId;
       const [file, last] = estimate
-        ? ([estimate, null] as const)
+        ? ([
+            estimate,
+            still ?? (live && stills.peek(stillKey(thread, live.request.source))),
+          ] as const)
         : reuse
           ? ([previous.file, null] as const)
           : await Promise.all([ask(thread, source, revision, signal), lastStill(key)]);
@@ -426,7 +429,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // What is on screen stays there until then, and so does what was said of it.
       if (isAheadOf(request, file)) return runLater(signal);
       const hasStill = last?.modelId === file.modelId;
-      if (live === null) {
+      if (live === null && !estimate) {
         const current = still?.modelId === file.modelId ? still : hasStill ? last : null;
         if (current !== still) setStill(current);
         if (current === null) waitForNext();
@@ -479,10 +482,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
       const hasChanged = !hasStill && !assembling;
       const wasInView =
         hasChanged &&
-        last !== null &&
-        last.isWhole &&
         lookedFrom !== null &&
-        looksSame(lookedFrom, last.camera);
+        (last && looksSame(lookedFrom, last.camera)
+          ? last.isWhole
+          : !!estimate && !lookedFrom.manual);
       const keepSelection = source._tag === "assembly" && live?.request.source._tag === "assembly";
       swapping = request;
       if (estimate) {
