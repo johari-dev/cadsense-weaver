@@ -221,6 +221,10 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const m = useMessages();
   const root = useRef<HTMLDivElement>(null);
   const [writer] = useState(() => props.writer ?? new DraftWriter({ draft, history }));
+  // A save can outlast the field (switching tabs) and finish before its rows arrive.
+  const [accepted, setAccepted] = useState<
+    Record<string, { revision: number; expression: string }>
+  >({});
   const [versions] = useState(() => new VersionCache());
   const [isOwnCardOpen, setOwnCardOpen] = useState(false);
   const cardOpen = props.card?.isOpen ?? isOwnCardOpen;
@@ -876,25 +880,36 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const renderShared = (
     studio: CadVariableStudio,
     { name, was, size }: ReturnType<typeof sharedSizes>[number],
-  ) => (
-    <CadSizeField
-      key={`${studio.elementId} ${name}`}
-      featureName={`#${name}`}
-      isShared
-      onLost={reportLost}
-      onTyping={(isSaving) => startTyping(isSaving, `${studio.elementId} ${name}`)}
-      // Only a feature's own size can be drawn on the model while it is typed.
-      onSizeChange={() => {}}
-      newestRevision={props.card === undefined ? props.newestRevision : undefined}
-      onSave={(expression, expected, onCommitted) =>
-        saveShared(studio, name, expression, expected, onCommitted)
-      }
-      readOnly={readOnly}
-      size={size}
-      unknownVariable={(expression) => unknownInTable(studio, name, expression)}
-      was={was}
-    />
-  );
+  ) => {
+    const key = `${studio.elementId} ${name}`;
+    const saved = accepted[key];
+    return (
+      <CadSizeField
+        key={key}
+        featureName={`#${name}`}
+        isShared
+        onLost={reportLost}
+        onTyping={(isSaving) => startTyping(isSaving, key)}
+        // Only a feature's own size can be drawn on the model while it is typed.
+        onSizeChange={() => {}}
+        newestRevision={props.card === undefined ? props.newestRevision : undefined}
+        onSave={(expression, expected, onCommitted) =>
+          saveShared(studio, name, expression, expected, (revision) => {
+            setAccepted((last) => ({ ...last, [key]: { revision, expression } }));
+            onCommitted(revision);
+          })
+        }
+        readOnly={readOnly}
+        size={
+          saved && saved.revision > draft.revision
+            ? { ...size, expression: saved.expression }
+            : size
+        }
+        unknownVariable={(expression) => unknownInTable(studio, name, expression)}
+        was={was}
+      />
+    );
+  };
 
   const renderSizes = (feature: OnshapeFeature) => {
     const { sizes, typeKnown } = sizesOf(feature);

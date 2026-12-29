@@ -11,10 +11,14 @@ import { VARIABLE_REFERENCE } from "@t3tools/shared/cadVariables";
 import { shownName } from "@t3tools/shared/cadNames";
 import {
   changesBetween,
+  curveKind,
+  type Expression,
+  FsTagged,
   changesSince,
   movesWithoutDeletedFaces,
   prepareComparison,
   entitiesByBody,
+  type BodyMesh,
   type Entity,
   type FeatureListJson,
   type FeatureScriptRuntime,
@@ -96,6 +100,12 @@ export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
     readonly solved: readonly [number, number];
   }>;
   readonly bodyPreview?: true;
+  /** Original solid for each occurrence, including copies in a body drawing. */
+  readonly origins?: Readonly<Record<string, string>>;
+  readonly sketchSigns?: Readonly<Record<string, readonly [number, number]>>;
+  /** Synced sources selected by each successful body operation. */
+  readonly targets?: Readonly<Record<string, readonly string[]>>;
+  readonly variablesByBody?: Readonly<Record<string, readonly string[]>>;
   readonly drawnVariables?: readonly string[];
   readonly missingParts?: Readonly<Record<string, readonly string[]>>;
   readonly centers?: ReadonlyArray<CadMateCenter>;
@@ -127,23 +137,47 @@ const makersOf = ({ createdBy, alsoCreatedBy = [] }: Entity) => {
   return [...new Set(features)] as Array<OnshapeFeatureId>;
 };
 
+type Drawing = Map<
+  Entity["shape"],
+  { readonly mesh: BodyMesh; readonly owned: ReturnType<ReturnType<typeof entitiesByBody>> }
+>;
+
 /** The shape so far as a model file. Its face and edge ids are the engine's own. */
 const modelOf = (
   { geometry, oc }: Rebuild,
   nameOf: (featureId: string) => string,
   bodyIds?: ReadonlySet<string>,
+  previous?: Drawing,
 ) => {
   if (geometry === null || oc === null) return null;
-  const meshes = tessellate(oc, geometry, bodyIds && { bodyIds });
+  const entitiesOf = entitiesByBody(geometry);
+  // The mesh indexes faces, edges and vertices by position. IDs can shift, so check
+  // the exact oriented shapes in order and always write today's IDs and makers below.
+  const meshed = (body: Entity) => {
+    const prior = previous?.get(body.shape);
+    if (!prior) return;
+    const owned = entitiesOf(body.id);
+    for (const kind of ["FACE", "EDGE", "VERTEX"] as const) {
+      const was = prior.owned[kind];
+      if (
+        owned[kind].length !== was.length ||
+        owned[kind].some((e, i) => e.shape !== was[i]!.shape)
+      )
+        return;
+    }
+    return { ...prior.mesh, bodyId: body.id, name: `${body.createdBy.join(".")} (${body.id})` };
+  };
+  const meshes = tessellate(oc, geometry, bodyIds && { bodyIds, meshed });
+  previous?.clear();
   if (meshes.length === 0) return null;
   // Leaving one out would pass for a part that is not there.
   if (meshes.some(({ groups }) => groups.length === 0)) return "undrawable";
-  const entitiesOf = entitiesByBody(geometry);
   const edges = new Map<string, TessellatedEdges>();
   const faceFeatureIds: Record<string, ReadonlyArray<OnshapeFeatureId>> = {};
   const solidParts: Record<string, boolean> = {};
 
-  const bodies = meshes.map(({ bodyId, groups, outline }): TessellatedBody => {
+  const bodies = meshes.map((mesh): TessellatedBody => {
+    const { bodyId, groups, outline } = mesh;
     const owned = entitiesOf(bodyId);
     for (const face of owned.FACE) faceFeatureIds[face.id] = makersOf(face);
     // Nothing is highlighted, so there is one group, with the faces one after another.
@@ -159,6 +193,7 @@ const modelOf = (
     }
     edges.set(bodyId, linesOf(owned.EDGE, outline));
     const body = geometry.entities.get(bodyId);
+    if (body) previous?.set(body.shape, { mesh, owned });
     solidParts[bodyId] = body?.bodyType === "SOLID";
     const maker = body?.createdBy[0] ?? "";
     return {
@@ -394,6 +429,45 @@ function reversedDimensions(
   return moves;
 }
 
+function sketchDirection(
+  runtime: FeatureScriptRuntime,
+  rebuild: Rebuild,
+  id: string,
+  query: Expression,
+): readonly [number, number, number] | null {
+  const { geometry, oc } = rebuild;
+  if (!geometry || !oc || !/^[\w+/]+$/.test(id)) return null;
+  try {
+    // Use the same signed direction as the standard pattern, and
+    // only when exactly one solved straight sketch edge supplies it.
+    const ids = rebuild.find(
+      rebuild.features.length,
+      `qCreatedBy(makeId(${JSON.stringify(id)}), EntityType.EDGE)`,
+    );
+    const edge = ids?.length === 1 ? geometry.entities.get(ids[0]!) : undefined;
+    if (
+      edge?.type !== "EDGE" ||
+      edge.sketch?.sketchId[0] !== id ||
+      !rebuild.models.at(-1)?.knowsWay(edge)
+    )
+      return null;
+    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge.shape));
+    if (curveKind(curve) !== "Line") return null;
+    const pick = runtime.interpreter.evaluate(query, runtime.load("onshape/std/query.fs"));
+    const v = runtime.callStd("topologyUtils.fs", "extractDirection", [rebuild.context, pick]);
+    if (!(v instanceof FsTagged) || !Array.isArray(v.value) || v.value.length !== 3) return null;
+    const [x, y, z] = v.value;
+    return typeof x === "number" &&
+      typeof y === "number" &&
+      typeof z === "number" &&
+      Math.abs(Math.hypot(x, y, z) - 1) < 1e-8
+      ? [x, y, z]
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
 export const makeBuilder = (
   runtime: FeatureScriptRuntime,
@@ -551,11 +625,14 @@ export const makeBuilder = (
   // long as the worker keeps the checked original, even across size edits.
   const strictOriginals = new WeakMap<JudgedOriginal, JudgedOriginal>();
 
+  // Only the previous partial mesh is reusable. Coverage is still relative to the synced model.
+  const previousDrawing: Drawing = new Map();
   /** Null when nothing of the change can be shown for certain: then there is only the original. */
   const buildPartly = (
     input: DraftToBuild,
     original: Original,
     judged = prepare(input.draft, original),
+    restored?: ReadonlySet<string>,
   ): BuiltPartly | null => {
     const sameSelections =
       JSON.stringify(input.features) === JSON.stringify(original.features) &&
@@ -601,7 +678,14 @@ export const makeBuilder = (
         const features = input.features.flatMap((f) =>
           omitted.has(f.featureId) ? (prior.get(f.featureId) ?? []) : f,
         );
-        const partial = buildPartly({ ...input, features }, original, judged);
+        // The old sketch can support a retained body but cannot prove a
+        // direction for new copies after the user edited its axis.
+        const partial = buildPartly(
+          { ...input, features },
+          original,
+          judged,
+          new Set([...(restored ?? []), ...omitted]),
+        );
         if (!partial) return null;
         const { level: _, ...picture } = partial;
         const byId = new Map(partial.features.map((f) => [f.featureId, f]));
@@ -618,7 +702,7 @@ export const makeBuilder = (
     }
     on.onDrawing();
     // partByPart takes every unchanged mesh straight from the synced file.
-    const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made);
+    const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made, previousDrawing);
     if (drawn === "undrawable") return null;
     const { withheld, ...shown } = partByPart({
       onshape: original.onshape,
@@ -669,9 +753,25 @@ export const makeBuilder = (
             .map((f) => f.featureId),
         },
         (f, reason) => issues.set(f.featureId, reason),
-        (text, kind) => runtime.dialogQuantity(draft.rebuild.context, text, kind),
+        {
+          quantity: (text, kind) => runtime.dialogQuantity(draft.rebuild.context, text, kind),
+          line(id, query) {
+            const sketch = byId.get(id);
+            if (
+              !sketch ||
+              sketch.featureType !== "newSketch" ||
+              sketch.namespace ||
+              sketch.suppressed ||
+              restored?.has(id) ||
+              !built.has(id)
+            )
+              return null;
+            return sketchDirection(runtime, draft.rebuild, id, query);
+          },
+        },
       );
-      const namesIn = (ids: Iterable<string>, drawn: boolean) => {
+      const namesIn = (ids: Iterable<string>, origin?: string) => {
+        const drawn = origin !== undefined;
         const used = new Set<string>();
         const read = (text: string) => {
           for (const [, name] of text.matchAll(VARIABLE_REFERENCE)) used.add(name!);
@@ -699,6 +799,7 @@ export const makeBuilder = (
             if (
               f.featureType !== "linearPattern" ||
               issues.has(f.featureId) ||
+              !combined.targets[f.featureId]?.includes(origin) ||
               !Array.isArray(f.parameters)
             )
               continue;
@@ -716,16 +817,20 @@ export const makeBuilder = (
         return used;
       };
       const parts = readShapeFile(shown.file).header.parts;
-      const made = new Set(shown.made.map((p) => p.partId));
-      const used = namesIn(
-        parts.filter((p) => made.has(p.partId)).flatMap((p) => p.faceFeatureIds.flat()),
-        true,
+      const made = new Map(shown.made.map((p) => [p.partId, p.syncedPartId]));
+      const variablesByBody = Object.fromEntries(
+        parts.map((p) => {
+          const origin = made.get(p.partId) ?? p.partId;
+          const ids = made.has(p.partId) ? p.faceFeatureIds.flat() : [];
+          return [origin, [...namesIn(ids, origin)]] as const;
+        }),
       );
+      const used = new Set(Object.values(variablesByBody).flat());
       const missing = new Map<string, Set<string>>();
       const doubtful = new Set(shown.doubtful.map((p) => p.partId));
       for (const p of parts) {
         if (!doubtful.has(p.partId) || !p.name.trim()) continue;
-        for (const name of namesIn(p.faceFeatureIds.flat(), false)) {
+        for (const name of namesIn(p.faceFeatureIds.flat())) {
           if (!used.has(name)) continue;
           const names = missing.get(name) ?? new Set<string>();
           names.add(p.name);
@@ -748,6 +853,7 @@ export const makeBuilder = (
       if (combined)
         return {
           ...combined,
+          variablesByBody,
           drawnVariables,
           missingParts,
           features,
@@ -755,7 +861,7 @@ export const makeBuilder = (
           ...(shown.level && { level: shown.level }),
           missesParts: shown.missesParts,
         };
-      return { ...shown, drawnVariables, missingParts, features };
+      return { ...shown, variablesByBody, drawnVariables, missingParts, features };
     }
     // Resolve while the kernel still has the draft. Never place an assembly on a
     // withheld body or on one whose original occurrence is ambiguous.

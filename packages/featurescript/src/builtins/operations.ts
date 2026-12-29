@@ -1338,6 +1338,16 @@ export const OPERATION_BUILTINS = {
     const swept = (((to - from) % turn) + turn) % turn;
     const full = swept < 1e-12 || turn - swept < 1e-12;
     const total = full ? turn : swept;
+    const step = model.rebuilding?.start(model.geometry, idOf(id), faces, {
+      revolve: direction,
+      origin,
+      from,
+      to,
+    });
+    if (step?.kept) {
+      model.geometry = step.kept;
+      return undefined;
+    }
     const caps = new ShapeSet<"START" | "END">(oc);
     // A profile reaching both sides of the axis would sweep through itself.
     const across = (p: Vec3) => {
@@ -1391,6 +1401,7 @@ export const OPERATION_BUILTINS = {
         annotate: (s: Shape) => ({ cap: caps.get(s) ?? null }),
       })),
     ).state;
+    step?.save(model.geometry);
     return undefined;
   },
 

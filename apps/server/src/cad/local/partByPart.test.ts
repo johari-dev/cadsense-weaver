@@ -1160,6 +1160,42 @@ it("meshes only replacements and keeps the other synced parts", () => {
   }
 });
 
+// A second edit must still include the first replacement. Reusing by ID can show an old
+// depth, while indexing solely by ID loses an unchanged mesh when earlier features vanish.
+it("keeps the previous drawing's unchanged triangles but rebuilds its current picks", () => {
+  const worker = builder();
+  const base = { ...given(here), onshape };
+  const prepared = worker.prepare("test", base);
+  const mesh = vi.spyOn(engine, "tessellate");
+  try {
+    const draw = (features: ReadonlyArray<object>) => {
+      const input = given(features);
+      const cold = builder().buildPartly(input, base, prepared);
+      mesh.mockClear();
+      const warm = worker.buildPartly(input, base, prepared);
+      expect(warm?.file).toBeDefined();
+      expect(warm).toEqual(cold);
+      const result = mesh.mock.results.at(-1);
+      if (result?.type !== "return") throw new Error("No drawing");
+      return result.value;
+    };
+    const b = changed("B", "14 mm");
+    const [first] = draw(b);
+    const both = changed("A", "12 mm", b);
+    const [a, second] = draw(both);
+    expect(second!.groups === first!.groups).toBe(true);
+    const [edited, third] = draw(changed("A", "13 mm", both));
+    expect(edited!.bodyId).toBe(a!.bodyId);
+    expect(edited!.groups === a!.groups).toBe(false);
+    expect(third!.groups === first!.groups).toBe(true);
+    const [shifted] = draw(b.slice(2));
+    expect(shifted!.bodyId).not.toBe(first!.bodyId);
+    expect(shifted!.groups === first!.groups).toBe(true);
+  } finally {
+    mesh.mockRestore();
+  }
+});
+
 // The worker can confuse an implicit custom-feature read with an explicit size
 // dependency, a missing standard input, or an unverified body in a cut's scope.
 // Exercise both a warm build and a worker restarted from the saved comparison.
@@ -2131,4 +2167,88 @@ it("keeps a dependent cut suppressed when a sketch edit is withheld", () => {
   expect(result.sketchMoves).toHaveLength(1);
   expect(result.features.at(-1)?.status).toBe("OK");
   expect(result.file).toEqual(worker.buildPartly(given(resized), base, prepared)?.file);
+});
+
+// A sketch line runs in the solved plane and in the direction the user drew.
+// A non-unique or failed pick must leave the new seed alone.
+it("uses the rebuilt sketch line for a part pattern and declines ambiguous axes", () => {
+  const line = (entityId: string, dirX: number, dirY: number) => ({
+    btType: "BTMSketchCurveSegment-155",
+    entityId,
+    startPointId: entityId + ".start",
+    endPointId: entityId + ".end",
+    startParam: 0,
+    endParam: 0.02,
+    geometry: { btType: "BTCurveGeometryLine-117", pntX: 0, pntY: 0, dirX, dirY },
+  });
+  const sketch = {
+    btType: "BTMSketch-151",
+    featureId: "Axis",
+    featureType: "newSketch",
+    name: "Axis",
+    suppressed: false,
+    parameters: [query("sketchPlane", 'qCreatedBy(makeId("Front"), EntityType.FACE)')],
+    constraints: [],
+    entities: [line("guide", 0, 1)],
+  };
+  const original = [...disc("Pin", 0, "10 mm"), sketch];
+  const onshape = withPartDetails(asOnshape(original), (p) => ({ ...p, isSolid: true }), {
+    solids: ["JPin"],
+    createdBy: { Pin: ["JPin"] },
+  });
+  const base = { ...given(original), onshape };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const row = (reverse: boolean) => ({
+    btType: "BTMFeature-134",
+    featureId: "Row",
+    featureType: "linearPattern",
+    name: "Row",
+    suppressed: false,
+    parameters: [
+      choice("patternType", "PatternType", "PART"),
+      choice("operationType", "NewBodyOperationType", "NEW"),
+      query("entities", bodyOf("Pin")),
+      query("directionOne", 'qCreatedBy(makeId("Axis"), EntityType.EDGE)'),
+      { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "30 mm" },
+      {
+        btType: "BTMParameterQuantity-147",
+        parameterId: "instanceCount",
+        expression: "3",
+        isInteger: true,
+      },
+      flag("oppositeDirection", reverse),
+      flag("isCentered", false),
+      flag("hasSecondDir", false),
+    ],
+  });
+  const resized = disc("Pin", 0, "15 mm");
+  const show = (axis: object, reverse = false) =>
+    worker.buildPartly(
+      { ...given([...resized, axis]), bodyEdits: decodeFeatures([row(reverse)]) },
+      base,
+      prepared,
+    )!;
+  expect(previewBodies(onshape, decodeFeatures([row(false)]))).toBeNull();
+  for (const axis of [sketch, { ...sketch, entities: [line("guide", 0.6, -0.8)] }]) {
+    for (const reverse of [false, true]) {
+      const expected = asOnshape([...resized, axis, row(reverse)]);
+      const result = show(axis, reverse);
+      expect(result.features.at(-1)?.status).toBe("OK");
+      expect(result.made).toHaveLength(3);
+      expect(shapeDifference(result.file!, expected)).toBeNull();
+    }
+  }
+  for (const axis of [
+    { ...located(-3, "3 mm")[0]!, featureId: "Axis" },
+    { ...sketch, suppressed: true },
+    { ...sketch, entities: [line("a", 0, 1), line("b", 1, 0)] },
+    { ...sketch, entities: disc("Arc", 0, "10 mm")[0]!.entities },
+    custom(sketch),
+  ]) {
+    const result = show(axis);
+    expect(result.features.at(-1)?.status).toBe("NOT_BUILT");
+    expect(result.made).toHaveLength(1);
+    expect(sizeOf(readShapeFile(result.file!).header, 0)).toBe(15);
+  }
 });

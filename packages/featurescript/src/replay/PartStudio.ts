@@ -1,4 +1,4 @@
-import { GeometryReuse, type SavedGeometry } from "../geometry/Reuse.ts";
+import { GeometryReuse, ShiftedGeometry, type SavedGeometry } from "../geometry/Reuse.ts";
 import type { GeometryState } from "../geometry/Model.ts";
 import type { Oc } from "../geometry/occt.ts";
 import type { FeatureRun, FeatureStep } from "../Runtime.ts";
@@ -196,6 +196,7 @@ export class PartStudio {
     // A table edit can insert rows ahead of the entire studio. Match candidates by feature,
     // then let GeometryReuse check the resolved inputs and history of every operation.
     const previous = new Map(this.kept.map(({ featureId, steps }) => [featureId, steps]));
+    const shifted = new ShiftedGeometry();
     const last = this.kept;
     const first = features.findIndex((f) => f.featureType !== "assignVariable");
     const prior = last.findIndex((f) => f.featureType !== "assignVariable");
@@ -238,7 +239,7 @@ export class PartStudio {
       onFeature?.(index, featureId);
       const reads = new TableReads();
       model.tableReads = reads;
-      const rebuilding = new GeometryReuse(previous.get(featureId));
+      const rebuilding = new GeometryReuse(previous.get(featureId), shifted);
       model.rebuilding = rebuilding;
       const outlines: Kept["outlines"][number][] = [];
       model.acceptsOutline = (pick, outline) => {

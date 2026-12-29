@@ -473,3 +473,110 @@ it.each(["first edit", "restore", "restore before save reply"])(
     await expect.element(measure, SLOW).toBeEnabled();
   },
 );
+
+// A different chat can reject the worker file underlying an estimate
+// after the next edit has already started and the old lease is gone.
+it.each([false, true])(
+  "withdraws a derived estimate across saves when its source is rejected (typing %s)",
+  async (typing) => {
+    const source = withoutPreview(2, {
+      partly: {
+        modelId: "source",
+        features: [],
+        made: [],
+        doubtful: [],
+        leftOut: [],
+        bodyPreview: true,
+      },
+    });
+    await using app = await openPanel({ ...world, ...rebuilt(source, 3) });
+    await expect.poll(app.model, SLOW).toBe("local");
+    // A saved still has the same color. Only a live viewer accepts an estimate.
+    await expect.element(button("Clay view"), SLOW).toBeEnabled();
+    const building = withEstimate(app);
+    const estimate = {
+      ...building.estimate,
+      sourceDrawing: { draftRevision: 2, modelId: "source" },
+    };
+    await act(() => app.cad.set({ rebuild: { ...building, result: source, estimate } }));
+    await expect.poll(app.model, SLOW).toBe("batch");
+    await act(() =>
+      app.cad.set({
+        draft: {
+          ...sizeDraft(4, "48 mm"),
+          variableStudios: draft.variableStudios,
+          variableTables: draft.variableTables,
+        },
+        ...rebuilt(source, 4),
+      }),
+    );
+    await expect.element(measure).toBeDisabled();
+    expect(app.model()).toBe("batch");
+    const field = page.getByLabelText("#width Value");
+    if (typing) {
+      await button(/^\d+ features$/).click();
+      await button("Variables").click();
+      await expect.element(field).toHaveValue("48 mm");
+      await userEvent.fill(field, "42 mm");
+      expect(app.model()).toBe("batch");
+    }
+    await act(() => app.cad.set(rebuilt(withoutPreview(2), 4)));
+    await expect.poll(app.model, SLOW).toBe("synced");
+    if (typing) await expect.element(field).toHaveValue("42 mm");
+    else await expect.element(measure).toBeEnabled();
+    await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
+    await expect.poll(app.model, SLOW).toBe("local");
+    if (typing) await expect.element(field).toHaveValue("42 mm");
+  },
+);
+
+// Typing must not let the cached local file undo a worker withdrawal.
+it.each(["worker drawing", "height estimate", "worker drawing with a pending milestone"])(
+  "withdraws a held worker file while typing on a %s",
+  async (mode) => {
+    const source = withoutPreview(2, {
+      partly: {
+        modelId: "source",
+        features: [],
+        made: [],
+        doubtful: [],
+        leftOut: [],
+        bodyPreview: true,
+      },
+    });
+    const pending = mode === "worker drawing with a pending milestone";
+    await using app = await openPanel({
+      ...world,
+      ...rebuilt(source, 3),
+      milestones: pending ? [milestoneOf("Gears", 2)] : [],
+    });
+    await expect.poll(app.model, SLOW).toBe("local");
+    if (pending) await button(/^Gears, a milestone/).click();
+    await button(/^\d+ features$/).click();
+    await button("Variables").click();
+    const field = page.getByLabelText("#width Value");
+    await expect.element(field).toHaveValue("60 mm");
+    if (mode === "height estimate") {
+      await expect.element(button("Clay view"), SLOW).toBeEnabled();
+      await act(() => app.cad.set({ rebuild: { ...withEstimate(app), result: source } }));
+      await expect.poll(app.model, SLOW).toBe("batch");
+    }
+    await userEvent.fill(field, "42 mm");
+    expect(app.model()).toBe(mode === "height estimate" ? "batch" : "local");
+    if (pending) {
+      await act(() => app.cad.set({ milestoneShapes: { "milestone-2": rebuiltHere(2) } }));
+      await expect
+        .element(page.getByRole("region", { name: "Gears compared with now" }))
+        .toMatchTextContent(/Press the milestone to see its own/);
+    }
+    await act(() => app.cad.set(rebuilt(withoutPreview(2), 3)));
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(field).toHaveValue("42 mm");
+    // A requested milestone must wait until the field releases its hold.
+    await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
+    await expect.element(field).toHaveValue("42 mm");
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(app.model, SLOW).toBe(pending ? "milestone" : "local");
+    if (!pending) expect(app.asked.at(-1)).toMatchObject({ _tag: "local", draftRevision: 3 });
+  },
+);

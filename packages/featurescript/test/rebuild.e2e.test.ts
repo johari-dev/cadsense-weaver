@@ -376,6 +376,36 @@ describe("independent solids after an edit", () => {
     ]),
   ];
 
+  // A rollback shifts later IDs into the old pin's range. Replaying old IDs or orders breaks
+  // picks and history. Refusing every shifted operation rebuilds the independent plate, while
+  // ignoring even one changed input keeps its old hole. Check both directions and another edit.
+  it("keeps independent shapes under new ids after an earlier extrusion is left out", () => {
+    const studio = runtime.partStudio();
+    const build = (missing: boolean, radius = 2) => {
+      const features = studioParts("5 mm", radius);
+      if (missing)
+        features[2] = { ...features[2]!, namespace: "d0123456789abcdef01234567::v1::m2" };
+      const result = studio.rebuild({ features }, { leaveOut: true });
+      const fresh = runtime.partStudio().rebuild({ features }, { leaveOut: true });
+      expect(result.leftOut).toEqual(missing ? ["Pin_2"] : []);
+      expect(outcomes(result)).toEqual(outcomes(fresh));
+      expect(shapeOf(result)).toEqual(shapeOf(fresh));
+      const state = result.geometry!;
+      for (const key of ["origins", "lineage", "continued"] as const)
+        expect([...state[key]]).toEqual([...fresh.geometry![key]]);
+      expect(tessellate(oc!, state)).toEqual(tessellate(oc!, fresh.geometry!));
+      return [...state.entities.values()].find(
+        (e) => e.type === "BODY" && e.createdBy[0] === "Plate_2",
+      )!;
+    };
+    const first = build(false);
+    const shifted = build(true);
+    expect(shifted.id).not.toBe(first.id);
+    expect(shifted.shape === first.shape).toBe(true);
+    expect(build(false).shape === first.shape).toBe(true);
+    expect(build(true, 3).shape === first.shape).toBe(false);
+  });
+
   // A shared cutter can leave a wall on both targets. Changing one target
   // must keep the other cut, but the wall IDs and histories still depend on
   // both results. A different cutter must invalidate both, even with the same ID.
@@ -1020,6 +1050,48 @@ describe("replaying after a variable table edit", () => {
     expect(history(result)).toEqual(history(fresh));
     return { ...result, ran };
   };
+
+  // A different part's height must not rebuild the revolve. The same revolve text can
+  // still pick a moved or reversed axis, including one that now crosses the profile.
+  // A changed sweep or profile must replace the old solid and its cap history too.
+  it("keeps an independent revolve only while its resolved axis, sweep and profile match", () => {
+    const studio = runtime.partStudio();
+    const turn = (height: string, x = 0, angle = 90, width = 5, reverse = false) => {
+      const start: [number, number] = [x, 0];
+      const end: [number, number] = [x, 20];
+      const result = run(studio, [
+        variable("thk", height),
+        outline,
+        plate,
+        sketchOn("Axis", TOP, [line("a", reverse ? end : start, reverse ? start : end)]),
+        sketchOn("Profile", TOP, [circle("rim", [80, 10], width)]),
+        feature("Turn", "revolve", [
+          choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+          choice("operationType", "NewBodyOperationType", "NEW"),
+          regionsOf("Profile"),
+          picks("axis", curve("Axis", "a")),
+          flag("fullRevolve", false),
+          choice("endBound", "RevolveBoundingType", "BLIND"),
+          amount("angle", `${angle} deg`),
+        ]),
+      ]);
+      expect(result.leftOut).toEqual(x === 80 ? ["Turn"] : []);
+      return [...result.geometry!.entities.values()].find(
+        (entity) => entity.type === "BODY" && entity.createdBy[0] === "Turn",
+      )?.shape;
+    };
+    const first = turn("5 mm");
+    expect(first).toBeDefined();
+    expect(turn("7 mm") === first).toBe(true);
+    const moved = turn("7 mm", 2);
+    expect(moved === first).toBe(false);
+    const shorter = turn("7 mm", 2, 45);
+    expect(shorter === moved).toBe(false);
+    const wider = turn("7 mm", 2, 45, 6);
+    expect(wider === shorter).toBe(false);
+    expect(turn("7 mm", 2, 45, 6, true) === wider).toBe(false);
+    expect(turn("7 mm", 80)).toBeUndefined();
+  });
 
   it("keeps both seeds and their full feature pattern across insertion and removal", () => {
     const studio = runtime.partStudio();

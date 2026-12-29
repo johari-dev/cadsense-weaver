@@ -14,6 +14,7 @@ import {
   now,
   openPanel,
   ready,
+  row,
   sizeDraft,
   SLOW,
   withoutPreview,
@@ -84,7 +85,7 @@ it.each(["same", "different", "missing", "extra"] as const)(
       await act(() => app.cad.set({ rebuild: { ...rebuild, preview, verdict } }));
       await expect.element(show).toBeEnabled();
       expect(app.asked.map((s) => s._tag)).toEqual(["local"]);
-      expect(page.getByText("Onshape built “Plate” differently.").elements()).toHaveLength(1);
+      await expect.element(page.getByText("Onshape built “Plate” differently.")).toBeVisible();
       if (kind === "different")
         await app.panel.screenshot({ path: "__screenshots__/cad-panel/studio-difference.png" });
       await show.click();
@@ -92,7 +93,7 @@ it.each(["same", "different", "missing", "extra"] as const)(
     expect(app.model()).toBe("local");
     file.resolve();
     await expect.poll(app.model, SLOW).toBe("batch");
-    expect(show.elements()).toHaveLength(0);
+    await expect.element(show, SLOW).not.toBeInTheDocument();
     await act(() =>
       app.cad.set({
         draft: { ...draft, revision: 4 },
@@ -100,7 +101,7 @@ it.each(["same", "different", "missing", "extra"] as const)(
       }),
     );
     await expect.poll(app.model, SLOW).toBe("local");
-    expect(show.elements()).toHaveLength(0);
+    await expect.element(show, SLOW).not.toBeInTheDocument();
     expect(app.cad.calls).toEqual([]);
   },
 );
@@ -126,9 +127,11 @@ it("names a confirmed feature failure even when there is no Onshape file", async
     result,
   ]) {
     await act(() => app.cad.set({ rebuild: { ...rebuild, result: drawing, ...refusal } }));
-    expect
-      .soft(message.elements())
-      .toHaveLength(drawing.coverage?.source.microversionId === MOVED ? 0 : 1);
+    if (drawing.coverage?.source.microversionId === MOVED) {
+      await expect.element(message).not.toBeInTheDocument();
+    } else {
+      await expect.element(message).toBeVisible();
+    }
     expect(show.elements()).toHaveLength(0);
     expect(app.model()).toBe("local");
   }
@@ -304,7 +307,7 @@ it("reports only the current estimate's missing feature until the next edit", as
     app.cad.set({ rebuild: { rebuilding: null, result: rebuiltHere(4, null, { coverage }) } }),
   );
   await expect.poll(app.model, SLOW).toBe("local");
-  expect(gap.elements()).toHaveLength(0);
+  await expect.element(gap, SLOW).not.toBeInTheDocument();
 });
 
 it("ignores an earlier comparison while the local file replaces Main", async () => {
@@ -327,7 +330,7 @@ it("ignores an earlier comparison while the local file replaces Main", async () 
   await expect.element(show).toBeEnabled();
   await main.click();
   await expect.poll(app.model, SLOW).toBe("synced");
-  expect.soft(show.elements()).toHaveLength(0);
+  await expect.element(show, SLOW).not.toBeInTheDocument();
   await now.click();
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(show).toBeEnabled();
@@ -357,7 +360,7 @@ it("keeps the omitted edit named through a background check and its download", a
   await expect.poll(app.model, SLOW).toBe("local");
   const warning = (name: string) =>
     page.getByText("“" + name + "” can’t be shown yet.", { exact: false });
-  expect.soft(warning("Hole 4").elements()).toHaveLength(1);
+  await expect.element(warning("Hole 4"), SLOW).toBeVisible();
   for (const id of ["hole-4", "deleted-id"]) {
     const gap = {
       source,
@@ -365,7 +368,7 @@ it("keeps the omitted edit named through a background check and its download", a
       sizes: [],
     };
     await act(() => app.cad.set({ rebuild: { ...state, result: { ...partial, coverage: gap } } }));
-    expect.soft(warning(id === "hole-4" ? "Hole 4" : id).elements()).toHaveLength(1);
+    await expect.element(warning(id === "hole-4" ? "Hole 4" : id)).toBeVisible();
   }
   const file = Promise.withResolvers<void>();
   using _release = { [Symbol.dispose]: () => file.resolve() };
@@ -373,7 +376,7 @@ it("keeps the omitted edit named through a background check and its download", a
   app.waiting.for = file.promise;
   await act(() => app.cad.set({ rebuild: { ...state, preview } }));
   await expect.poll(() => app.asked.at(-1)?._tag).toBe("batch");
-  expect.soft(warning("Hole 4").elements()).toHaveLength(1);
+  await expect.element(warning("Hole 4")).toBeVisible();
   file.resolve();
   await expect.poll(app.model, SLOW).toBe("batch");
   await expect.element(warning("Hole 4")).not.toBeInTheDocument();
@@ -385,15 +388,25 @@ it("retries the chosen Onshape drawing after a comparison download fails", async
     { on: threadWithHistory("retry-comparison", 1) },
   );
   await expect.poll(app.model, SLOW).toBe("local");
+  // Retry becomes available before the local model and its comparison return.
+  await expect.element(show, SLOW).toBeEnabled();
+  const fallback = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => fallback.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = fallback.promise;
   app.inaccessible.add(ready.batchId);
   await show.click();
-  const retry = button("Try again");
+  const retry = row.getByRole("button", { name: "Try again" });
   await expect.element(retry, SLOW).toBeEnabled();
-  expect.soft(page.getByText("Onshape built “Plate” differently.").elements()).toHaveLength(1);
+  fallback.resolve();
+  await expect.poll(app.model, SLOW).toBe("local");
+  const mismatch = page.getByText("Onshape built “Plate” differently.");
+  await expect.element(mismatch, SLOW).toBeVisible();
   app.inaccessible.clear();
   await retry.click();
   await expect.poll(app.model, SLOW).toBe("batch");
-  expect(show.elements()).toHaveLength(0);
+  await expect.element(mismatch, SLOW).not.toBeInTheDocument();
+  await expect.element(show).not.toBeInTheDocument();
 });
 
 it("keeps the partial picture and notice steady when local work ends with several edits missing", async () => {
@@ -651,6 +664,7 @@ it.each(["local", "estimate", "undo", "base"])(
     const selected = page.getByRole("button", { name: /^Now,/ });
     const location = () =>
       [button("Measure"), selected].map((b) => b.element().getBoundingClientRect().toJSON());
+    await expect.element(selected, SLOW).toHaveAttribute("aria-pressed", "true");
     const before = location();
     app.asked.length = 0;
     await act(() => app.cad.set({ draft: next }));
@@ -678,7 +692,7 @@ it.each(["local", "estimate", "undo", "base"])(
         ),
       );
       await expect.poll(app.model, SLOW).toBe("synced");
-      expect(warning.elements()).toHaveLength(0);
+      await expect.element(warning, SLOW).not.toBeInTheDocument();
       return;
     }
     const file = Promise.withResolvers<void>();
@@ -852,6 +866,7 @@ it.each(["worker first", "copy first", "worker finishes"])(
       { on: threadWithHistory("retained-twice-" + order.replace(" ", "-"), 1) },
     );
     await expect.poll(app.model, SLOW).toBe("local");
+    await expect.element(now, SLOW).toHaveAttribute("aria-pressed", "true");
     app.asked.length = 0;
     const steady = () => {
       expect.soft(app.model()).toBe("local");
@@ -911,7 +926,7 @@ it.each(["worker first", "copy first", "worker finishes"])(
     }
     await act(() => app.cad.set({ rebuild: { rebuilding: null, result: kept(9).result } }));
     await expect.poll(app.model, SLOW).toBe("synced");
-    expect(message.elements()).toHaveLength(0);
+    await expect.element(message, SLOW).not.toBeInTheDocument();
   },
 );
 

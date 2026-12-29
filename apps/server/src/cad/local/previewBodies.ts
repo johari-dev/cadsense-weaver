@@ -129,7 +129,7 @@ const member = (expr: Expression | undefined, type: string, value: string) =>
   expr.object.name === type &&
   expr.property === value;
 
-function creator(expr: Expression, type: "BODY" | "FACE") {
+function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE") {
   const args = call(expr, "qCreatedBy", 2);
   const id = args && call(args[0], "makeId", 1)?.[0];
   return args && id?.kind === "String" && member(args[1], "EntityType", type) ? id.value : null;
@@ -204,7 +204,12 @@ export function literalLength(expression: string) {
 
 type Quantity = (expression: string, kind: "distance" | "count") => number | null;
 
-function placements(type: string, params: ParametersById, quantity?: Quantity) {
+type Solved = {
+  quantity: Quantity;
+  line: (id: string, query: Expression) => Offset | null;
+};
+
+function placements(type: string, params: ParametersById, solved?: Solved) {
   // A new parameter can change the meaning of the operation. Only accept
   // the options read on this branch, even if the others look harmless.
   const used = new Set(["entities"]);
@@ -222,7 +227,8 @@ function placements(type: string, params: ParametersById, quantity?: Quantity) {
     return p.btType === "BTMParameterBoolean-144" && typeof p.value === "boolean" ? p.value : null;
   };
   const direction = (key: string, suffix: string): Offset | null => {
-    const axis = planeOf(read(key));
+    const selection = read(key);
+    const axis = planeOf(selection);
     const param = read("distance" + suffix);
     const distance =
       lengthOf(param) ??
@@ -230,10 +236,19 @@ function placements(type: string, params: ParametersById, quantity?: Quantity) {
       param?.btType === "BTMParameterQuantity-147" &&
       !param.isInteger &&
       param.expression
-        ? (quantity?.(param.expression, "distance") ?? null)
+        ? (solved?.quantity(param.expression, "distance") ?? null)
         : null);
     const reverse = flag("oppositeDirection" + suffix);
-    if (axis === null || distance === null || distance < 1e-5 || reverse === null) return null;
+    if (distance === null || distance < 1e-5 || reverse === null) return null;
+    if (axis === null) {
+      if (type !== "linearPattern" || !solved) return null;
+      const query = pick(selection);
+      const id = query && creator(query, "EDGE");
+      if (!query || !id) return null;
+      const unit = solved.line(id, query);
+      const scale = reverse ? -distance : distance;
+      return unit && [unit[0] * scale, unit[1] * scale, unit[2] * scale];
+    }
     // The Front plane's normal is -Y.
     const delta: [number, number, number] = [0, 0, 0];
     delta[axis] = reverse !== (axis === 1) ? -distance : distance;
@@ -280,7 +295,7 @@ function placements(type: string, params: ParametersById, quantity?: Quantity) {
       n?.btType === "BTMParameterQuantity-147" && /^\d+$/.test(n.expression?.trim() ?? "")
         ? Number(n.expression)
         : n?.btType === "BTMParameterQuantity-147" && n.isInteger && n.expression
-          ? (quantity?.(n.expression, "count") ?? 0)
+          ? (solved?.quantity(n.expression, "count") ?? 0)
           : 0;
     const centered = flag("isCentered" + suffix);
     if (!offset || count < 1 || count > 2500 || centered === null) return null;
@@ -386,7 +401,7 @@ export function previewBodies(
     omitted?: readonly string[];
   },
   unavailable?: (feature: OnshapeFeature, reason: string) => void,
-  quantity?: Quantity,
+  solved?: Solved,
 ) {
   const base = readShapeFile(file);
   const { bodyQueries, parts } = base.header;
@@ -415,13 +430,19 @@ export function previewBodies(
   const ids = new Map(resized?.made.map((p) => [p.syncedPartId, p.partId]));
   if (ids.has(undefined) || ids.size !== (resized?.made.length ?? 0)) return null;
   const current = new Map(source.header.parts.map((p) => [p.partId, p]));
-  const live = new Map<string, { part: CadPart; from: ShapeFile }>();
+  // Only untranslated occurrences can be matched to sketch coordinates.
+  // A translated copy can have exactly the same center as a reflection.
+  type Signs = readonly [number, number];
+  const live = new Map<
+    string,
+    { part: CadPart; from: ShapeFile; origin: string; signs: Signs | null }
+  >();
   for (const { partId } of parts) {
     const id = ids.get(partId) ?? partId;
     const part = current.get(id);
     if (!part) return null;
     current.delete(id);
-    live.set(partId, { part, from: source });
+    live.set(partId, { part, from: source, origin: partId, signs: [1, 1] });
   }
   if (live.size !== parts.length || current.size) return null;
   // This path runs on the server. Bound the work even for nested mirrors of
@@ -479,9 +500,10 @@ export function previewBodies(
     }
     if (!picked.size || [...picked].some((id) => !solids.has(id) || !live.has(id))) return null;
     if (featureType === "deleteBodies" && params.size === 1) return { picked, operation: null };
-    const operation = placements(featureType, params, quantity);
+    const operation = placements(featureType, params, solved);
     return operation && { picked, operation };
   };
+  const targets = new Map<string, readonly string[]>();
   let applied = false;
   let refusal: string;
   for (const feature of edits) {
@@ -497,6 +519,7 @@ export function previewBodies(
     }
     applied = true;
     const { picked, operation } = step;
+    targets.set(featureId, [...new Set([...picked].map((id) => live.get(id)!.origin))]);
     if (!operation) {
       for (const id of picked) {
         live.delete(id);
@@ -510,7 +533,7 @@ export function previewBodies(
     const copies: string[] = [];
     for (const offset of offsets)
       for (const id of picked) {
-        const { part, from } = live.get(id)!;
+        const { part, from, origin, signs } = live.get(id)!;
         const partId = "local:" + featureId + ":" + copies.length;
         if (!fits(part) || live.has(partId) || deleted.has(partId)) return null;
         copies.push(partId);
@@ -521,6 +544,11 @@ export function previewBodies(
         if (doubtful.has(id)) doubtful.add(key);
         solids.add(key);
         live.set(key, {
+          origin,
+          signs:
+            !signs || offset[0] || offset[1]
+              ? null
+              : [mirror === 0 ? -signs[0] : signs[0], mirror === 1 ? -signs[1] : signs[1]],
           from: mirror === null ? from : from === source ? reflected : source,
           part: placed(part, partId, featureId, mirror, offset, copy),
         });
@@ -533,6 +561,15 @@ export function previewBodies(
   return (
     joined && {
       file: joined,
+      targets: Object.fromEntries(targets),
+      sketchSigns: Object.fromEntries(
+        [...live.values()].flatMap(({ part, signs }) =>
+          signs ? [[part.partId, signs] as const] : [],
+        ),
+      ),
+      origins: Object.fromEntries(
+        [...live.values()].map(({ part, origin }) => [part.partId, origin]),
+      ),
       doubtful: [...live].flatMap(([id, { part }]) =>
         doubtful.has(id) ? [{ partId: part.partId, name: part.name }] : [],
       ),
