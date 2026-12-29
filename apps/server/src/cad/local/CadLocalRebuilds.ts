@@ -935,6 +935,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       });
       if (!saved) return false;
       if (ahead) {
+        if (yield* mirror.isCurrentSize(threadId, draft)) return true;
         const now = yield* mirror.readDraft({ threadId });
         if (
           now.revision === draft.revision &&
@@ -1091,7 +1092,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ? null
         : yield* mirror.sketchText({
             threadId,
-            ...(hidden && manifest && { source: manifest.source }),
+            ...(manifest && (hidden ? { source: manifest.source } : { selected: manifest.source })),
           });
     return {
       features,

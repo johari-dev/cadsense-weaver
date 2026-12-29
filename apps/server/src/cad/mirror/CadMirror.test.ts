@@ -621,6 +621,42 @@ const names = (features: ReadonlyArray<OnshapeFeature>) => features.map((feature
 const layerTest = Layer.merge(NodeServices.layer, Logger.layer([]));
 
 it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
+  it.effect("keeps the same feature list across sizes but notices a direct file edit", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      const revision = yield* world.import();
+      const savedSize = Effect.fnUntraced(function* (revision: number, width: string) {
+        const saved = yield* world.mirror
+          .committedSizes({ threadId })
+          .pipe(
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        yield* world.setValues(revision, change("width", width));
+        return yield* Fiber.join(saved);
+      });
+      const first = yield* savedSize(revision, "65 mm");
+      const other = yield* savedSize(first.revision, "75 mm");
+      expect(other.workingFeatures).toBe(first.workingFeatures);
+      expect(yield* world.mirror.isCurrentSize(threadId, first)).toBe(false);
+      expect(yield* world.mirror.isCurrentSize(threadId, other)).toBe(true);
+      const back = yield* savedSize(other.revision, "65 mm");
+      const versions = yield* world.history;
+      expect(versions[0]?.contentId).toBe(versions[2]?.contentId);
+      expect(versions[0]?.contentId).not.toBe(versions[1]?.contentId);
+      yield* world.editWorking((features) => [...features, added("Later")]);
+      expect(yield* world.mirror.isCurrentSize(threadId, back)).toBe(false);
+      const edited = yield* world.draft;
+      const next = yield* savedSize(edited.revision, "65 mm");
+      expect(next.workingFeatures.at(-1)?.name).toBe("Later");
+      expect((yield* world.history)[0]?.contentId).not.toBe(versions[0]?.contentId);
+      const again = yield* world.restart;
+      expect(yield* again.readDraft({ threadId })).toEqual(next);
+    }),
+  );
+
   // If the app exits as soon as a size reaches the worker, its value and
   // undo history must survive without any further action from the panel.
   it.effect("can restart and undo at the first committed size notification", () =>

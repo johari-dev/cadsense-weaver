@@ -2640,6 +2640,11 @@ it.live.each(["agent", "user"] as const)(
           Effect.timeout("12 seconds"),
         );
         assert.strictEqual(events[0], "partial", events.join(", "));
+        assert.notInclude(
+          events,
+          "read",
+          "a committed size can publish before reopening the draft",
+        );
         assert.strictEqual((yield* world.rebuilds.current(input)).immediateSize, revision);
         assert.strictEqual(first.rebuilding, revision);
         assert.notStrictEqual(first.result?.draftRevision, revision);

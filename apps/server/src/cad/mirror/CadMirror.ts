@@ -238,6 +238,8 @@ export class CadMirror extends Context.Service<
     readonly sizesBeforeSend: (threadId: ThreadId, revision: number) => SentSizes | undefined;
     /** Internal only. A panel can start drawing as soon as the draft and its undo version are saved. */
     readonly committedSizes: (input: CadThreadInput) => Stream.Stream<CadDraft>;
+    /** Fast confirmation of a saved snapshot. Otherwise reopen the copy normally. */
+    readonly isCurrentSize: (threadId: ThreadId, draft: CadDraft) => Effect.Effect<boolean>;
     readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
     /**
      * With `joinsLast`, it belongs to the edit that made `revision`, and one undo takes back both. That one
@@ -320,7 +322,10 @@ export class CadMirror extends Context.Service<
      * a while when an import or sync has only just finished.
      */
     readonly sketchText: (
-      input: CadThreadInput & { readonly source?: CadManifest["source"] },
+      input: CadThreadInput & {
+        readonly source?: CadManifest["source"];
+        readonly selected?: CadManifest["source"];
+      },
     ) => Effect.Effect<string | null>;
   }
 >()("t3/cad/mirror/CadMirror") {}
@@ -2988,10 +2993,11 @@ const make = Effect.gen(function* () {
     following(threadId, readRequests);
 
   const sketchText: CadMirror["Service"]["sketchText"] = Effect.fn("CadMirror.sketchText")(
-    function* ({ threadId, source }) {
+    function* ({ threadId, source, selected }) {
       if (source) return yield* copies.sketchTextPath(threadId, source);
       const reading = readingText.get(threadId);
       if (reading !== undefined) yield* Fiber.await(reading);
+      if (selected) return yield* copies.sketchTextPath(threadId, selected);
       const { manifest } = yield* copyLock.withLock(threadId, openExisting(threadId));
       // A part started here has no sketches that Onshape listed.
       if (manifest === null) return null;
@@ -3046,6 +3052,9 @@ const make = Effect.gen(function* () {
     learnTabVersion,
     resumeShape,
     committedSizes,
+    isCurrentSize: Effect.fn("CadMirror.isCurrentSize")((threadId, draft) =>
+      copyLock.withLock(threadId, copies.isCurrentSize(threadId, draft)),
+    ),
     readDraft,
     sizesBeforeSend,
     readDocument,
