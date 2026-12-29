@@ -17,6 +17,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { part, plural, T, useGT, useMessages } from "gt-react";
@@ -1367,6 +1368,24 @@ function OpenedPartStudio(props: {
   const from = copy?.onshape?.source;
   // Identify the visible file even while the viewer is fetching a replacement.
   const mergedAt = latest && exactMerge(latest);
+  // The copy clears before the rows catch up, and Main can arrive after
+  // the receipt closes. The visible local drawing already shows these sizes.
+  const showsSentSizes =
+    copy?.operationCount === 0 &&
+    !copy.workingFilesProblem &&
+    from &&
+    mergedAt === from.microversionId &&
+    latest &&
+    isSamePart(from, latest.plan.source) &&
+    !latest.plan.operations.length &&
+    !latest.plan.partLooks?.length &&
+    onScreen?.source._tag === "local" &&
+    !onScreen.source.preview &&
+    onScreen.source.draftRevision === latest.plan.draftRevision &&
+    onScreen.part &&
+    isFromSameBase(latest, onScreen.part) &&
+    onScreen.sizes &&
+    Equal.equals(onScreen.sizes, latest.plan.variableChanges);
   // Rebasing can advance the revision without changing any size on screen.
   const sameSizes =
     labelled?.source._tag === "local" &&
@@ -1487,6 +1506,7 @@ function OpenedPartStudio(props: {
   const notes = (
     <>
       {(isPreview && (isGone || (phase === "loading" && !props.pickedVersion))) ||
+      (showsSentSizes && source._tag === "synced" && phase === "loading") ||
       (floatingSend && isLoading(phase)) ? null : (
         <ModelNote
           threadRef={threadRef}
@@ -1514,6 +1534,7 @@ function OpenedPartStudio(props: {
         </p>
       ) : props.onCompare === null &&
         !props.hasRow &&
+        !(showsSentSizes && draft?.revision === latest.plan.draftRevision) &&
         !savedSizePending &&
         draft !== null &&
         changeCount(draft) > 0 &&
