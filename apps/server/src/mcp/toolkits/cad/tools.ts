@@ -182,7 +182,7 @@ raw {"featureId": "p1", ...}    any other feature, as in \`edits\`
 Each step has a name of its own, and later steps use it. "Text" at the end is what people read.`;
 
 const ANSWER =
-  "After a successful save, answer immediately unless cad_edit asks for one cad_check. Answer in one or two sentences. Say what changed, including old and new values when known. Omit variable names for shared sizes. A saved, locally drawn edit is complete. If cad_check has no local result yet, say what you saved in the draft and that you have not seen the result yet. Otherwise omit routine checks and previews. Do not wait, poll, advise delaying Send, or ask the user to check again. A missing picture or local limitation is not a failed edit. If a real problem is reported, fix it if possible or name the affected feature and explain the problem. Only the user can send the draft to main.";
+  "After a successful save, answer immediately unless cad_edit asks for one cad_check. Answer in one or two sentences. Say what changed, including old and new values when known. Omit variable names for shared sizes. A saved, locally drawn edit is complete. If cad_check has no local result yet, say what you saved in the draft and that you have not seen the result yet. Pass on any warning that a size may not show on every part yet. Keep the word “may”. Otherwise omit routine checks and previews. Do not wait, poll, advise delaying Send, or ask the user to check again. A missing picture or local limitation is not a failed edit. If a real problem is reported, fix it if possible or name the affected feature and explain the problem. Only the user can send the draft to main.";
 
 const CadEditTool = Tool.make("cad_edit", {
   ...shared,

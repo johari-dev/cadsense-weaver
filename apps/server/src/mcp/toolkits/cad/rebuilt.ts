@@ -7,14 +7,25 @@ import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import { sameJson } from "../../../cad/mirror/featureList.ts";
 import { undrawnReferences } from "./check.ts";
 import { inTime } from "./inTime.ts";
+import { partialSize, uncertainSize } from "./sizeNotes.ts";
 
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 const coverageLines = (coverage: CadDrawingCoverage) =>
-  [...coverage.features, ...coverage.sizes].map((edit) => {
+  // The caller caps its reply. A partial size may have no separate
+  // comparison to report it before a long list of feature statuses.
+  [
+    ...coverage.sizes.filter(partialSize),
+    ...coverage.features,
+    ...coverage.sizes.filter((size) => !partialSize(size)),
+  ].flatMap((edit) => {
     const name = "featureId" in edit ? edit.name || edit.featureId : edit.name;
-    if (!edit.drawn && "missingParts" in edit && edit.missingParts?.length)
-      return `Partly drawn locally: "${name}". Not drawn for "${edit.missingParts.join('", "')}".`;
+    if (!("featureId" in edit) && partialSize(edit)) {
+      const missing = edit.missingParts?.length
+        ? [`Partly drawn locally: "${name}". Not drawn for "${edit.missingParts.join('", "')}".`]
+        : [];
+      return [...missing, ...uncertainSize(edit)];
+    }
     return `${edit.drawn ? "Drawn locally" : "Not drawn locally"}: "${name}"`;
   });
 

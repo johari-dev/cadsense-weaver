@@ -998,14 +998,11 @@ const withPreviewNotice = Effect.fnUntraced(function* (
     ],
     { concurrency: "unbounded" },
   );
-  // The next tool can be cad_view describing the same partial drawing.
-  // Keep the comparison and any warnings the picture didn't already give.
-  const shown =
-    Predicate.isObject(result.structuredContent) &&
-    Predicate.hasProperty(result.structuredContent, "notes") &&
-    isPreviewLines(result.structuredContent.notes)
-      ? result.structuredContent.notes
-      : [];
+  // A picture or a check can already describe the same partial drawing.
+  const content = result.structuredContent;
+  const shown = ["notes", "rebuilt"].flatMap((key) =>
+    Predicate.hasProperty(content, key) && isPreviewLines(content[key]) ? content[key] : [],
+  );
   const preview = [
     ...drawing.filter((line) => !shown.includes(line)),
     ...previewNotice(thread, verdict),

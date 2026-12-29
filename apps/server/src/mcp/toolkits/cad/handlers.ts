@@ -745,10 +745,12 @@ const handlersWith = (
                 ? ["Which parts came out could not be seen now."]
                 : []),
               ...rebuilt.slice(0, 1),
-              ...changed,
+              // Keep the first copy of a warning. Its later occurrence
+              // can fall beyond the limit after a long feature list.
+              ...changed.filter((line) => line !== rebuilt[0]),
               ...(timedOut && ready.sizes.length ? sizeUsers(after, ready.sizes) : []),
               ...(timedOut && !ready.sizeOnly ? pendingDrawing(after, operations) : []),
-              ...rebuilt.slice(1),
+              ...rebuilt.slice(1).filter((line) => !changed.includes(line)),
             ]),
             parts: bounded([
               // Without any, nobody knows where the names go.
@@ -824,7 +826,13 @@ const handlersWith = (
         : partLines(draft, bodies, modelId !== null);
       const notChecked = [
         ...(result?.partly && bodies.length ? ["Sizes measure the local drawing only."] : []),
-        ...(result?.partly?.missesParts ? ["Some parts are missing from the drawing."] : []),
+        ...(result?.partly?.missesParts
+          ? [
+              result.coverage?.sizes.some((size) => !size.drawn && size.uncertainParts?.length)
+                ? "The drawing may be incomplete."
+                : "Some parts are missing from the drawing.",
+            ]
+          : []),
         ...(early === null ? [] : [early]),
         ...(lag === null ? [] : [lag.words]),
         ...(problems.length > MAX_LINES

@@ -12,6 +12,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 
 import { undrawnReferences } from "../../mcp/toolkits/cad/check.ts";
+import { partialSize } from "../../mcp/toolkits/cad/sizeNotes.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { sameJson } from "../mirror/featureList.ts";
@@ -112,7 +113,7 @@ const localDrawing = (
     missing: draft.operations.filter((one) => !isShown(one)),
     included: draft.operations.filter(isShown),
     outdated: [],
-    partialSizes: coverage?.sizes.filter((size) => !size.drawn && size.missingParts?.length) ?? [],
+    partialSizes: coverage?.sizes.filter(partialSize) ?? [],
     missingValues: coverage
       ? draft.variableChanges.filter(
           ({ elementId, name }) =>
@@ -120,7 +121,7 @@ const localDrawing = (
               (size) =>
                 size.elementId === elementId &&
                 size.name === name &&
-                (size.drawn || size.missingParts?.length),
+                (size.drawn || partialSize(size)),
             ),
         )
       : [],
@@ -136,12 +137,10 @@ const localDrawing = (
         .filter((s) => s.removed)
         .map((s) => `Still shown from an earlier draft: #${s.name}.`) ?? []),
       ...(coverage
-        ? [
-            ...coverage.features,
-            ...coverage.sizes.filter((size) => !size.missingParts?.length),
-          ].flatMap((one) =>
-            // Coverage can fall back to the full rebuild's stop, even for a later edit.
-            !one.drawn && one.reason && one.reason !== result?.stop?.message ? [one.reason] : [],
+        ? [...coverage.features, ...coverage.sizes.filter((size) => !partialSize(size))].flatMap(
+            (one) =>
+              // Coverage can fall back to the full rebuild's stop, even for a later edit.
+              !one.drawn && one.reason && one.reason !== result?.stop?.message ? [one.reason] : [],
           )
         : []),
     ],
