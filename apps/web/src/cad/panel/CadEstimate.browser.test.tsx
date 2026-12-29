@@ -557,6 +557,7 @@ it.each(["worker drawing", "height estimate", "worker drawing with a pending mil
     const field = page.getByLabelText("#width Value");
     await expect.element(field).toHaveValue("60 mm");
     if (mode === "height estimate") {
+      await expect.element(button("Clay view"), SLOW).toBeEnabled();
       await act(() => app.cad.set({ rebuild: { ...withEstimate(app), result: source } }));
       await expect.poll(app.model, SLOW).toBe("batch");
     }
