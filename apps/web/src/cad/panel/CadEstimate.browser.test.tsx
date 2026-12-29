@@ -3,7 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { milestoneOf, MOVED, rebuiltHere } from "../../../test/fakeCad";
 import type { DownloadReply, DownloadRequest } from "../store/downloadModel";
-import { act } from "../../../test/render";
+import { act, fakeTimers } from "../../../test/render";
 import { threadWithHistory } from "../../../test/fakeEnvironment";
 import { cadPanelSlots, type CadModelSlotProps } from "./slots";
 import {
@@ -319,13 +319,16 @@ it.each([
     return;
   }
   if (order === "during download") offered.length = 0;
-  await act(() => app.cad.set({ ...rebuilt(prior, 4), isSilent: false }));
-  file.resolve();
-  if (prior) {
-    // The cached real file can arrive well after the second Enter. Even a
-    // superseded request to show the old file can paint it in that interval.
-    await new Promise((resolve) => setTimeout(resolve, 450));
-    expect(app.model()).toBe("batch");
+  {
+    using _clock = prior ? fakeTimers() : undefined;
+    await act(() => app.cad.set({ ...rebuilt(prior, 4), isSilent: false }));
+    file.resolve();
+    if (prior) {
+      // The cached real file can arrive well after the second Enter. Even a
+      // superseded request to show the old file can paint it in that interval.
+      await act(() => vi.advanceTimersByTime(450));
+      expect(app.model()).toBe("batch");
+    }
   }
   expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
   expect(now.element()).toHaveAttribute("aria-pressed", "true");
