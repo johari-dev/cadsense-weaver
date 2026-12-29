@@ -8121,7 +8121,7 @@ const make = Effect.gen(function* () {
           yield* SubscriptionRef.update(yield* observationFor(job.threadId), (prior) =>
             prior && prior.draftRevision >= draftRevision
               ? prior
-              : { _tag: "unavailable", draftRevision, reason: "unknown" },
+              : ({ _tag: "unavailable", draftRevision, reason: "unknown" } as const),
           );
         return;
       }
