@@ -7,6 +7,7 @@ import type {
   CadPartStudioRef,
   CadSizeEstimate,
   CadThreadInput,
+  OnshapeFeatureId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as PlatformError from "effect/PlatformError";
@@ -16,6 +17,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { SecretStoreError } from "../../auth/ServerSecretStore.ts";
 import type { CadAssemblies } from "../assembly/CadAssemblies.ts";
+import { withFeatureIds } from "../batch/featureDiff.ts";
 import type { CadMirror } from "../mirror/CadMirror.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { insertedVariables } from "../mirror/variableChanges.ts";
@@ -80,7 +82,7 @@ type Previous = {
 // Describe the pixels we already have against the current edits. A removed
 // edit needs a notice, but never counts against a new drawing. A replacement
 // under the same id or size name must not inherit the old edit's status.
-function retainedCoverage(previous: Previous, draft: CadDraft): CadDrawingCoverage | undefined {
+function retainedCoverage(previous: Previous, draft: CadDraft) {
   const before = previous.picture.coverage;
   const current = drawingCoverage(draft).coverage;
   if (!current || !sameJson(before.source, current.source)) return undefined;
@@ -88,9 +90,35 @@ function retainedCoverage(previous: Previous, draft: CadDraft): CadDrawingCovera
   // Inserting a feature changes the next addition's afterFeatureId. Compare
   // its definition and the relative order of surviving features instead.
   const positions = new Map(draft.workingFeatures.map((f, i) => [f.featureId, i]));
+  // A rewrite can give each addition a fresh id. Walk in definition order
+  // so the plane's new id is known when comparing its mirror, and so on.
+  const additions = previous.edits.operations.flatMap(op => op._tag === "add-feature" ? [op.feature] : []);
+  const mapped = new Map<OnshapeFeatureId, OnshapeFeatureId>();
+  const original = new Map<OnshapeFeatureId, OnshapeFeatureId>();
+  const uncertain = new Set<OnshapeFeatureId>();
+  const drawn = new Set(before.features.filter(f => f.drawn).map(f => f.featureId));
+  for (const op of draft.operations) {
+    if (op._tag !== "add-feature") continue;
+    const {feature} = op;
+    const candidates = additions.filter(old => old.featureType === feature.featureType &&
+      (old.featureId === feature.featureId || (!positions.has(old.featureId) && !mapped.has(old.featureId))));
+    const matches = candidates.filter(old => {
+      const renamed = mapped.size ? withFeatureIds(old, Object.fromEntries(mapped)) : old;
+      return sameJson({...renamed, featureId: feature.featureId, name: feature.name}, feature);
+    });
+    if (matches.length === 1) {
+      const id = matches[0]!.featureId;
+      original.set(feature.featureId, id);
+      if (feature.featureId !== id) mapped.set(id, feature.featureId);
+    } else if (candidates.some(f => drawn.has(f.featureId) && !positions.has(f.featureId))) {
+      // Do not label an uncertain match drawn, or discard the old picture
+      // in favor of one that explicitly leaves that operation out.
+      uncertain.add(feature.featureId);
+    }
+  }
   let last = -1;
   const ordered = previous.edits.workingFeatures.every((f) => {
-    const index = positions.get(f.featureId);
+    const index = positions.get(mapped.get(f.featureId) ?? f.featureId);
     if (index === undefined) return true;
     if (index <= last) return false;
     last = index;
@@ -98,15 +126,11 @@ function retainedCoverage(previous: Previous, draft: CadDraft): CadDrawingCovera
   });
   const features = current.features.map(({ featureId, name }, index) => {
     const op = draft.operations[index]!;
-    const unchanged =
-      ordered &&
-      previous.edits.operations.some((old) =>
-        op._tag === "add-feature" && old._tag === "add-feature"
-          ? sameJson(op.feature, old.feature)
-          : sameJson(op, old),
-      );
-    const old = unchanged && before.features.find((f) => f.featureId === featureId);
-    return old || { featureId, ...(name && { name }), drawn: false };
+    const id = op._tag === "add-feature" ? original.get(featureId)
+      : previous.edits.operations.some(old => sameJson(op,old)) ? featureId : undefined;
+    if (id && !ordered && drawn.has(id)) uncertain.add(featureId);
+    const old = ordered && id && before.features.find(f => f.featureId === id);
+    return old ? {...old, featureId, ...(name && {name})} : {featureId, ...(name && {name}), drawn: false};
   });
   const sizes = current.sizes.map(({ elementId, name }, index) => {
     const unchanged = previous.edits.variableChanges.some((old) =>
@@ -123,7 +147,7 @@ function retainedCoverage(previous: Previous, draft: CadDraft): CadDrawingCovera
       previous.edits.operations.some(
         (op) => op._tag === "delete-feature" && op.featureId === featureId,
       );
-    if ((drawn || deleted) && !features.some((f) => f.featureId === featureId))
+    if ((drawn || deleted) && !(ordered && mapped.has(featureId)) && !features.some((f) => f.featureId === featureId))
       features.push({ featureId, ...(name && { name }), drawn: false, removed: true });
   }
   for (const { elementId, name, drawn, missingParts } of before.sizes)
@@ -132,7 +156,12 @@ function retainedCoverage(previous: Previous, draft: CadDraft): CadDrawingCovera
       !sizes.some((s) => s.elementId === elementId && s.name === name)
     )
       sizes.push({ elementId, name, drawn: false, removed: true });
-  return { source: current.source, features, sizes };
+  const coverage = { source: current.source, features, sizes };
+  return {
+    coverage,
+    loses: (next?: CadDrawingCoverage) =>
+      losesEdits(coverage, next) || next?.features.some(f => !f.drawn && uncertain.has(f.featureId)),
+  };
 }
 
 // The panel owns the estimate. It is never written into the state observed by
@@ -302,7 +331,7 @@ export const sizePictures = Effect.fnUntraced(function* (
               last.edits.operations.every((op) => draft.operations.some((now) => sameJson(op, now)))
                 ? previousFile(last.partly)
                 : undefined;
-            const incremental = previous && last && retainedCoverage(last, draft);
+            const incremental = previous && last && retainedCoverage(last, draft)?.coverage;
             const attempts = incremental
               ? [...extra, ...draft.variableChanges]
               : draft.variableChanges;
@@ -380,7 +409,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                     (prior &&
                       !(prior.partly && blocked(prior.partly)) &&
                       prior.base === baseModelId &&
-                      losesEdits(retainedCoverage(prior, draft), picture.coverage)) ||
+                      retainedCoverage(prior, draft)?.loses(picture.coverage)) ||
                     finished >= draft.revision ||
                     deliveryFor(input.threadId, draft)
                   ) {
@@ -483,9 +512,9 @@ export const sizePictures = Effect.fnUntraced(function* (
             !(previous.partly && blocked(previous.partly))
           ) {
             const held = retainedCoverage(previous, draft);
-            if (held && (!modelId || losesEdits(held, coverage))) {
+            if (held && (!modelId || held.loses(coverage))) {
               prior = previous;
-              return { ...state, retained: { ...previous.picture, coverage: held } };
+              return { ...state, retained: { ...previous.picture, coverage: held.coverage } };
             }
           }
           // Withdrawal of a quick estimate is independent of a later
