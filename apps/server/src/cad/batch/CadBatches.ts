@@ -6771,8 +6771,10 @@ const make = Effect.gen(function* () {
                 )
                   continue;
                 if (job.saved.batch.state._tag === "checking") {
-                  // Preserve the active check if Undo restores the input while typing.
-                  const check = Effect.delay(supersede(drawing, revision), "650 millis").pipe(
+                  // A shared size can already be visible while its feature list
+                  // is pending. Give Undo time to restore it without a new branch.
+                  const grace = drawing.reads ? "3 seconds" : "650 millis";
+                  const check = Effect.delay(supersede(drawing, revision), grace).pipe(
                     logOnly("Could not compare a changed preview"),
                   );
                   yield* Effect.forkIn(check, scope);

@@ -18548,7 +18548,8 @@ for (const when of [
       yield* world.built();
       assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
       const quick = when === "immediately" || when === "later";
-      yield* TestClock.adjust(quick ? "400 millis" : "5900 millis");
+      // The robot replay took 2.17 seconds from the extra edit through Undo.
+      yield* TestClock.adjust(quick ? "2200 millis" : "5900 millis");
       const undo = when !== "without Undo";
       if (undo) {
         world.undoVariable();
