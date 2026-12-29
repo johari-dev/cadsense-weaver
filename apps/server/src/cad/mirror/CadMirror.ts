@@ -2545,7 +2545,10 @@ const make = Effect.gen(function* () {
             threadId,
             saved: {
               draft: draftOf(committed),
-              before: { workingFeatures: copy.workingFeatures, variableChanges: copy.variableChanges },
+              before: {
+                workingFeatures: copy.workingFeatures,
+                variableChanges: copy.variableChanges,
+              },
             },
           });
         return now;

@@ -628,14 +628,12 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       world.onshape.table = SIZES;
       const revision = yield* world.import();
       const savedSize = Effect.fnUntraced(function* (revision: number, width: string) {
-        const saved = yield* world.mirror
-          .committedSizes({ threadId })
-          .pipe(
-            Stream.map(({ draft }) => draft),
-            Stream.runHead,
-            Effect.map(Option.getOrThrow),
-            Effect.forkScoped({ startImmediately: true }),
-          );
+        const saved = yield* world.mirror.committedSizes({ threadId }).pipe(
+          Stream.map(({ draft }) => draft),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.forkScoped({ startImmediately: true }),
+        );
         yield* world.setValues(revision, change("width", width));
         return yield* Fiber.join(saved);
       });
@@ -674,14 +672,12 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const world = yield* makeWorld;
       world.onshape.table = SIZES;
       const revision = yield* world.import();
-      const saved = yield* world.mirror
-        .committedSizes({ threadId })
-        .pipe(
-          Stream.map(({ draft }) => draft),
-          Stream.runHead,
-          Effect.map(Option.getOrThrow),
-          Effect.forkScoped({ startImmediately: true }),
-        );
+      const saved = yield* world.mirror.committedSizes({ threadId }).pipe(
+        Stream.map(({ draft }) => draft),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+        Effect.forkScoped({ startImmediately: true }),
+      );
       yield* world.setValues(revision, change("width", "65 mm"));
       const draft = yield* Fiber.join(saved);
       const again = yield* world.restart;

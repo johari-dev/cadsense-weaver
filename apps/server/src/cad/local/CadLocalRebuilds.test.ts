@@ -390,9 +390,9 @@ const startWorld = Effect.fn("startWorld")(function* (
               : copies.mirror.sizesBeforeSend(threadId, revision),
           readDraft: (input) => copies.mirror.readDraft(input).pipe(Effect.map(withManifest)),
           committedSizes: (input) =>
-            copies.mirror.committedSizes(input).pipe(
-              Stream.map(({ draft, before }) => ({ draft: withManifest(draft), before })),
-            ),
+            copies.mirror
+              .committedSizes(input)
+              .pipe(Stream.map(({ draft, before }) => ({ draft: withManifest(draft), before }))),
           sketchText: () => Effect.sync(() => text && text.path),
           whileRestorable: (input, save) =>
             Effect.suspend(() => beforeMilestone).pipe(
@@ -4513,14 +4513,15 @@ it.live.each(["checked cut", "inserted mirror", "earlier pattern"])(
         world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
         yield* world.onshapeHasText("");
         if (scenario !== "inserted mirror") {
-          const earlier = scenario === "checked cut"
-            ? decodeFeature({ featureId: "cut", name: "Cut", featureType: "extrude" })
-            : decodeFeature({
-                featureId: "pattern",
-                name: "Pattern",
-                featureType: "linearPattern",
-                parameters: [{ parameterId: "patternType", value: "PART" }],
-              });
+          const earlier =
+            scenario === "checked cut"
+              ? decodeFeature({ featureId: "cut", name: "Cut", featureType: "extrude" })
+              : decodeFeature({
+                  featureId: "pattern",
+                  name: "Pattern",
+                  featureType: "linearPattern",
+                  parameters: [{ parameterId: "patternType", value: "PART" }],
+                });
           yield* world.edit(mine, [addLast(earlier, base[1]!.featureId)]);
         }
         const before = yield* world.mirror.readDraft(input);
@@ -4535,9 +4536,9 @@ it.live.each(["checked cut", "inserted mirror", "earlier pattern"])(
         const started = yield* Deferred.make<void>();
         const done = yield* Deferred.make<void>();
         const issued: number[] = [];
-        const states = world.rebuilds.watch(input).pipe(
-          Stream.map((s) => ({ ...s, preview: checked })),
-        );
+        const states = world.rebuilds
+          .watch(input)
+          .pipe(Stream.map((s) => ({ ...s, preview: checked })));
         yield* world.rebuilds
           .withEstimates(input, states, () =>
             Effect.succeed({ modelId: "estimate", relativeUrl: "/temp", release: () => {} }),
@@ -4546,7 +4547,10 @@ it.live.each(["checked cut", "inserted mirror", "earlier pattern"])(
             Stream.runForEach((s) => {
               if (s.estimate) issued.push(s.estimate.draftRevision);
               if (s.rebuilding !== null || !s.result) return Effect.void;
-              return Deferred.succeed(s.result.draftRevision === before.revision ? started : done, undefined);
+              return Deferred.succeed(
+                s.result.draftRevision === before.revision ? started : done,
+                undefined,
+              );
             }),
             Effect.forkScoped({ startImmediately: true }),
           );
@@ -4555,7 +4559,8 @@ it.live.each(["checked cut", "inserted mirror", "earlier pattern"])(
           {
             ...input,
             revision: before.revision,
-            operations: scenario === "inserted mirror" ? [addLast(reflect, base[0]!.featureId)] : [],
+            operations:
+              scenario === "inserted mirror" ? [addLast(reflect, base[0]!.featureId)] : [],
             variableChanges: [{ elementId: SIZES, name: "width", expression: "90 mm" }],
           },
           "user",

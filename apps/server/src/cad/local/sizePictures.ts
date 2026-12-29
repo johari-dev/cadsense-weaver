@@ -271,8 +271,12 @@ export const sizePictures = Effect.fnUntraced(function* (
             // newly added features may be pending, and never a change of hand.
             const earlierIds = new Set(before.workingFeatures.map((f) => f.featureId));
             const required = draft.workingFeatures.filter(
-              (f) => !synced.has(f.featureId) && (earlierIds.has(f.featureId) ||
-                f.featureType === "mirror" || f.featureType === "transform" || f.featureType === "deleteBodies"),
+              (f) =>
+                !synced.has(f.featureId) &&
+                (earlierIds.has(f.featureId) ||
+                  f.featureType === "mirror" ||
+                  f.featureType === "transform" ||
+                  f.featureType === "deleteBodies"),
             );
             if (required.some((f) => !edits?.includes(f))) return null;
             if (yield* assemblies.readFrom(input)) return null;
