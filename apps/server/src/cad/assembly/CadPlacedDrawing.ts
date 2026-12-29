@@ -87,9 +87,9 @@ export class CadPlacedDrawing extends Context.Service<
       },
       CadLocalError
     >;
-    /** The bodies of just this rebuild, or `draft-changed` if the draft has gone on. Empty when it made none. */
+    /** The bodies of just this rebuild, or `draft-changed` if the draft has gone on. For a stopped build, includeSynced can supply the last synced bodies. */
     readonly bodiesIn: (
-      input: CadThreadInput & { readonly result: CadLocalResult },
+      input: CadThreadInput & { readonly result: CadLocalResult; readonly includeSynced?: boolean },
     ) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
     /** The bodies of the draft at that revision, or `draft-changed`. */
     readonly bodiesAt: (
@@ -470,8 +470,8 @@ const make = Effect.gen(function* () {
   const bodiesAt: CadPlacedDrawing["Service"]["bodiesAt"] = ({ threadId, draftRevision }) =>
     drawnAt(threadId, draftRevision).pipe(Effect.map((draft) => draft?.bodies ?? []));
 
-  const bodiesIn: CadPlacedDrawing["Service"]["bodiesIn"] = ({ threadId, result }) =>
-    result.modelId === null
+  const bodiesIn: CadPlacedDrawing["Service"]["bodiesIn"] = ({ threadId, result, includeSynced }) =>
+    result.modelId === null && !(includeSynced && result.stop)
       ? Effect.succeed([])
       : bodiesOf(threadId, result).pipe(
           Effect.filterOrFail(

@@ -10,6 +10,7 @@ import {
   type CadBatchState,
   type CadDraft,
   type CadDraftPreview,
+  type CadDraftVerdict,
   type CadModelHeader,
   type CadOperation,
   type CadShapeCheck,
@@ -30,7 +31,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
@@ -154,8 +154,10 @@ const connect = Effect.fn("connect")(function* (
   let beforeRebuilt: Effect.Effect<void> = Effect.void;
   /** What the user sent last. */
   let batch: CadBatch | null = null;
-  const preview = yield* SubscriptionRef.make<CadDraftPreview | null>(null);
-  const observed = yield* Deferred.make<void>();
+  let scheduled = 0;
+  let verdict: CadDraftVerdict | null = null;
+  const finished = yield* Queue.unbounded<number>();
+  let build: Effect.Effect<void> = Effect.die("No local rebuild service.");
   let afterSave: Effect.Effect<void> = Effect.void;
   let clicked: CadDraft | undefined;
   /** Of the last shape that this computer made. */
@@ -203,9 +205,22 @@ const connect = Effect.fn("connect")(function* (
           call: () => Effect.die("unexpected"),
         }),
       ),
+      Layer.updateService(CadLocalRebuilds.CadLocalRebuilds, (local) => ({
+        ...local,
+        rebuild: (input) =>
+          local
+            .rebuild(input)
+            .pipe(Effect.tap((result) => Queue.offer(finished, result.draftRevision))),
+      })),
       Layer.provide(
         // The real engine. Only where the models are kept is stood in for.
         CadLocalRebuilds.layer.pipe(
+          Layer.tap((services) =>
+            Effect.sync(() => {
+              const local = Context.get(services, CadLocalRebuilds.CadLocalRebuilds);
+              build = local.rebuild({ threadId: mine }).pipe(Effect.asVoid, Effect.orDie);
+            }),
+          ),
           Layer.provide(
             Layer.succeed(CadModels.CadModels)({
               read: () => Effect.die("unused"),
@@ -258,24 +273,23 @@ const connect = Effect.fn("connect")(function* (
         Layer.succeed(CadBatches.CadBatches)({
           sync: () => Effect.die("unused"),
           watchDraft: () => Stream.die("A tool must never open the panel."),
-          checkDraft: () => Effect.void,
-          currentVerdict: () => Effect.succeed(null),
-          previewStatus: ({ threadId }) => {
-            expect(threadId).toBe(mine);
-            return SubscriptionRef.changes(preview).pipe(
-              Stream.mapEffect((state) =>
-                state
-                  ? mirror.readDraft({ threadId }).pipe(
-                      Effect.map((draft) =>
-                        state.draftRevision === draft.revision ? state : null,
-                      ),
-                      Effect.orElseSucceed(() => null),
-                    )
-                  : Effect.succeed(null),
-              ),
-              Stream.tap(() => Deferred.succeed(observed, undefined)),
-            );
-          },
+          previewStatus: () => Stream.die("A tool must never subscribe to the preview."),
+          checkDraft: () =>
+            Effect.sync(() => {
+              scheduled++;
+            }),
+          currentVerdict: ({ threadId }) =>
+            Effect.suspend(() => {
+              expect(threadId).toBe(mine);
+              return verdict
+                ? mirror.readDraft({ threadId }).pipe(
+                    Effect.map(({ revision }) =>
+                      verdict?.draftRevision === revision ? verdict : null,
+                    ),
+                    Effect.orElseSucceed(() => null),
+                  )
+                : Effect.succeed(null);
+            }),
           previewFor: () => Stream.die("No assembly preview in a tool call."),
           betweenActions: (_, work) => work,
           latest: () => Stream.sync(() => batch),
@@ -302,8 +316,12 @@ const connect = Effect.fn("connect")(function* (
         Layer.succeed(CadPlacedDrawing.CadPlacedDrawing)({
           // Asks for a rebuild of its own, which can fail.
           bodiesAt: (input) => bodiesNow(input, () => (isDiskFull ? synced : (shape ?? synced))),
-          bodiesIn: ({ result, ...input }) =>
-            result.modelId === null || isShapeLost ? Effect.succeed([]) : bodiesNow(input),
+          bodiesIn: ({ result, includeSynced, ...input }) =>
+            result.modelId === null && includeSynced && result.stop
+              ? bodiesNow(input, () => synced)
+              : result.modelId === null || isShapeLost
+                ? Effect.succeed([])
+                : bodiesNow(input),
           bodies: () => Effect.die("unused"),
           inDraft: () => Effect.die("unused"),
           mateTargets: () => Effect.die("unused"),
@@ -408,8 +426,21 @@ const connect = Effect.fn("connect")(function* (
       authorization = yield* newAgent;
       session = yield* open;
     }),
-    show: (state: CadDraftPreview | null) => SubscriptionRef.set(preview, state),
-    observed: Deferred.await(observed),
+    show: (state: CadDraftPreview | null) =>
+      Effect.sync(() => {
+        verdict =
+          state?._tag === "failed"
+            ? {
+                _tag: "disagrees",
+                draftRevision: state.draftRevision,
+                causes: state.problems.map((problem) => ({ _tag: "failed", problem })),
+              }
+            : null;
+      }),
+    scheduled: () => scheduled,
+    judge: (state: CadDraftVerdict) => void (verdict = state),
+    build,
+    finished: Queue.take(finished),
     afterSave: (next: Effect.Effect<void>) => void (afterSave = next),
     looksForEdits,
     stands: (next: typeof lag) => void (lag = next),
@@ -666,26 +697,57 @@ live("the next CAD call reports a failed preview separately from the last sync",
     expect(answer.preview?.join(" ")).toMatch(
       /Onshape.*Round corners.*round.*radius.*Radius too large/,
     );
-    expect(answer.preview?.join(" ")).toMatch(/fix.*cad_check/i);
+    expect(answer.preview?.join(" ")).not.toContain("cad_check");
     const edited = yield* agent.call("cad_edit", {
       revision: 1,
       edits: [update(plateIds.plate, quantity("depth", "4 mm"))],
     });
     expect(edited.revision).toBe(2);
-    expect(edited.preview?.join(" ")).toMatch(/revision 1 before this edit.*Radius too large/i);
+    expect(edited.preview).toBeUndefined();
     expect((yield* agent.call("cad_read")).preview).toBeUndefined();
     expect((yield* agent.call("cad_check")).preview).toBeUndefined();
   }),
 );
 
-live("a cancelled preview does not count as a successful check", () =>
+// A pending check can hold the turn, an old picture can pass for this edit, and concurrent
+// calls can both report the same problem. A cancelled or successful preview says nothing.
+live("a late refusal reaches just one of two concurrent calls", () =>
   Effect.gen(function* () {
     const agent = yield* connect(plate);
-    yield* agent.show({ _tag: "building", draftRevision: 1 });
-    const checking = yield* Effect.forkChild(agent.call("cad_check"));
-    yield* agent.observed;
+    yield* agent.show(refusedPreview);
+    const answers = yield* Effect.all([agent.call("cad_check"), agent.call("cad_read")], {
+      concurrency: "unbounded",
+    });
+    expect(answers.filter(({ preview }) => preview)).toHaveLength(1);
     yield* agent.show(null);
-    expect((yield* Fiber.join(checking)).preview?.join(" ")).toMatch(/stopped|unavailable/i);
+    expect((yield* agent.call("cad_check")).preview).toBeUndefined();
+  }),
+);
+
+live("only a newly found problem is reported, by name, for this revision", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    const models = { localModelId: "local", onshapeModelId: "exact" };
+    agent.judge({ _tag: "agrees", draftRevision: 1, models });
+    expect((yield* agent.call("cad_check")).preview).toBeUndefined();
+    const different = {
+      _tag: "different",
+      partId: "plate",
+      name: "Base plate",
+      off: 0.004,
+    } as const;
+    agent.judge({ _tag: "disagrees", draftRevision: 1, models, causes: [different] });
+    expect((yield* agent.call("cad_check")).preview?.join(" ")).toMatch(/Base plate.*4 mm/);
+    agent.judge({
+      _tag: "disagrees",
+      draftRevision: 1,
+      models,
+      causes: [different, { _tag: "missing", partId: "cap", name: "Cap" }],
+    });
+    const next = (yield* agent.call("cad_read")).preview?.join(" ");
+    expect(next).toContain("Cap");
+    expect(next).not.toContain("Base plate");
+    expect((yield* agent.call("cad_read")).preview).toBeUndefined();
   }),
 );
 
@@ -702,67 +764,81 @@ live("the previous preview refusal survives a new check during cad_edit", () =>
   }),
 );
 
-live("cad_check waits for the preview verdict even after a complete local rebuild", () =>
+live("cad_check uses the current local result while the preview and its verdict are pending", () =>
   Effect.gen(function* () {
-    const agent = yield* connect(plate);
+    const agent = yield* connect(bracket.features);
+    yield* agent.build;
     yield* agent.show({ _tag: "building", draftRevision: 1 });
-    const checking = yield* Effect.forkChild(agent.call("cad_check"));
-    yield* Effect.raceFirst(
-      agent.observed,
-      Fiber.join(checking).pipe(Effect.andThen(Effect.die("answered without a verdict"))),
-    );
-    yield* agent.show(refusedPreview);
-    const checked = yield* Fiber.join(checking);
-    expect(checked.preview?.join(" ")).toContain("Radius too large");
-    expect(checked.rebuilt[0]).toContain("on this computer");
-    yield* agent.show({
+    const first = yield* agent.call("cad_check");
+    expect(first.rebuilt[0]).toContain("whole draft");
+    expect(first.preview).toBeUndefined();
+    const ready = {
       _tag: "ready",
       draftRevision: 1,
       batchId: CadBatchId.make("preview"),
       featureIds: {},
       modelId: "preview",
-    });
-    expect((yield* agent.call("cad_check")).preview?.join(" ")).toMatch(/Onshape.*rebuilt/);
+    } as const;
+    yield* agent.show({ ...ready, checking: true });
+    expect((yield* agent.call("cad_check")).preview).toBeUndefined();
+    yield* agent.show(ready);
+    expect((yield* agent.call("cad_check")).preview).toBeUndefined();
+    yield* agent.show(refusedPreview);
+    expect((yield* agent.call("cad_check")).preview?.join(" ")).toContain("Radius too large");
+    expect((yield* agent.call("cad_read")).preview).toBeUndefined();
   }),
 );
 
-live(
-  "an unfinished preview cannot turn into a successful check or hold the call past its deadline",
-  () =>
-    Effect.gen(function* () {
-      const agent = yield* connect(plate);
-      yield* agent.show({
-        _tag: "ready",
-        checking: true,
-        draftRevision: 1,
-        batchId: CadBatchId.make("preview"),
-        featureIds: {},
-        modelId: "preview",
-      });
-      const checking = yield* Effect.forkChild(agent.call("cad_check"));
-      yield* agent.observed;
-      yield* TestClock.adjust("56 seconds");
-      const checked = yield* Fiber.join(checking);
-      expect(checked.preview?.join(" ")).toMatch(/cad_check again/);
-      expect(yield* Clock.currentTimeMillis).toBeLessThan(60_000);
-    }),
-);
-
-live("a check ends within a minute, also when the part and its rebuild both take long", () =>
+live("cad_check skips slow metadata and never starts a build for a cold draft", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);
-    agent.holdRebuild();
-    agent.stands(Effect.sleep("15 seconds").pipe(Effect.as("being-read")));
-    const { notChecked, rebuilt } = yield* Effect.raceFirst(
-      agent.call("cad_check"),
-      TestClock.adjust("250 millis").pipe(
-        Effect.andThen(TestClock.withLive(Effect.sleep("20 millis"))),
-        Effect.forever,
-      ),
+    agent.holdStart(Effect.die("cad_check started a rebuild"));
+    const slow = yield* holdNext(agent.stands);
+    const check = yield* Effect.forkChild(agent.call("cad_check"));
+    yield* slow.isAsked;
+    yield* TestClock.adjust("900 millis");
+    const answer = yield* Fiber.join(check);
+    expect(answer.rebuilt).toEqual(["No local result for this revision yet."]);
+    expect(answer.parts).toEqual([]);
+    expect(answer.notChecked?.[0]).toContain("assembly");
+  }),
+);
+
+live("a slow build outlives the edit, and a check never measures the previous drawing", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    yield* agent.build;
+    yield* agent.refusal("cad_edit", {
+      revision: 1,
+      edits: [update("missing", quantity("lengthValue", "96 mm"))],
+    });
+    expect(agent.scheduled()).toBe(0);
+    const gate = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<void>();
+    agent.holdStart(
+      Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(gate))),
     );
-    expect(yield* Clock.currentTimeMillis).toBeLessThan(60_000);
-    expect(notChecked?.[0]).toMatch(/OLDER THAN THE ASSEMBLY/);
-    expect(rebuilt).toEqual(["Still being rebuilt on this computer. Use cad_check again later."]);
+    const edit = yield* Effect.forkChild(
+      agent.call("cad_edit", {
+        revision: 1,
+        edits: [update(ids.width, quantity("lengthValue", "96 mm"))],
+      }),
+    );
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("2 seconds");
+    const saved = yield* Fiber.join(edit);
+    expect(saved.revision).toBe(2);
+    expect(agent.scheduled()).toBe(1);
+    expect(saved.rebuilt[0]).toContain("Saved");
+    expect(saved.rebuilt.join(" ")).not.toMatch(/cad_check|Onshape/);
+    const before = yield* agent.call("cad_check");
+    expect(before.parts).toEqual([]);
+    expect(before.revision).toBe(2);
+    expect(agent.scheduled()).toBe(1);
+    yield* Deferred.succeed(gate, undefined);
+    expect(yield* agent.finished).toBe(saved.revision);
+    const after = yield* agent.call("cad_check");
+    expect(after.parts.join(" ")).toContain("96 x");
   }),
 );
 
@@ -770,6 +846,7 @@ live("names and colors a part, says which there are, and which name goes to none
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);
     const asked = agent.copies.calls.length;
+    yield* agent.build;
     const [part = ""] = (yield* agent.call("cad_check")).parts;
     const [, madeBy = ""] = /; part 1 of feature ([^\s;]+)/.exec(part) ?? [];
     const saved = yield* agent.call("cad_edit", {
@@ -1450,7 +1527,9 @@ live(
         }),
       );
       expect(all).toBeLessThan(60_000);
-      expect([read.revision, checked.revision]).toEqual([saved.revision, saved.revision]);
+      expect(read.revision).toBe(saved.revision);
+      expect(checked.revision).toBe(revision);
+      expect(checked.notChecked?.[0]).toContain("edit");
     }),
 );
 
@@ -1565,7 +1644,7 @@ live("an edit answers how its rebuild went, and what came out and how large", ()
       ],
     });
     expect(many.parts).toHaveLength(9);
-    expect(many.parts.at(-1)).toBe("2 more. cad_check lists more of them.");
+    expect(many.parts.at(-1)).toBe("2 more parts.");
     expect((yield* call("cad_check")).parts).toHaveLength(10);
     // Nobody may take an empty list for a shape without parts.
     beforeBodies(Effect.sleep("20 seconds"));
@@ -1592,7 +1671,7 @@ live("an edit answers how its rebuild went, and what came out and how large", ()
         edits: adding(...blocks("lid", "Lid", [1.1])),
       }),
     );
-    expect(slow.rebuilt).toEqual([expect.stringContaining("Still being rebuilt")]);
+    expect(slow.rebuilt).toEqual([expect.stringContaining("Saved")]);
     expect(slow.parts).toEqual([]);
     expect(took).toBeLessThan(50_000);
   }),
@@ -1634,7 +1713,7 @@ live("a saved edit never looks failed when looking at what came of it breaks or 
         edits: adding(...blocks("foot", "Foot", [0.2])),
       }),
     );
-    expect(third.rebuilt).toEqual([expect.stringContaining("Still being rebuilt")]);
+    expect(third.rebuilt).toEqual([expect.stringContaining("Saved")]);
     expect(took).toBeLessThan(56_000);
   }),
 );
@@ -2167,6 +2246,14 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
       "cad_read",
       "cad_start",
     ]);
+    for (const tool of listed.result.tools.filter(
+      ({ name }) => name === "cad_edit" || name === "cad_check",
+    )) {
+      expect(tool.description).toMatch(/one or two sentences/i);
+      expect(tool.description).not.toMatch(
+        /call again|until verified|wait for an active|use cad_check/i,
+      );
+    }
     const sendsNothing = ["cad_read", "cad_milestone", "cad_start"];
     for (const tool of listed.result.tools.filter(({ name }) => !sendsNothing.includes(name)))
       expect(tool.description).toMatch(/only the user can send/i);
@@ -2177,7 +2264,7 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
     });
     // Nothing here is certain before the user sends it, and a check of its own says what this edit just said.
     const checked = yield* agent.call("cad_check");
-    expect(checked.rebuilt.join(" ")).toContain("Only Onshape's own rebuild");
+    expect(checked.rebuilt.join(" ")).not.toMatch(/Onshape|cad_check/);
     expect(checked.notChecked).toBeUndefined();
     expect(checked.changes).toEqual(["As cad_edit just listed them."]);
     const { changes } = yield* agent.call("cad_check");
@@ -2261,10 +2348,8 @@ live("an agent finds the feature its edit broke, and fixes it, without Onshape",
     const agent = yield* connect(bracket.features);
     const asked = agent.copies.calls.length;
     const check = Effect.map(agent.call("cad_check"), ({ rebuilt }) => rebuilt);
-    expect(yield* check).toEqual([
-      "The whole draft was rebuilt on this computer.",
-      expect.stringContaining("Only Onshape's own rebuild"),
-    ]);
+    yield* agent.build;
+    expect(yield* check).toEqual(["The whole draft was rebuilt on this computer."]);
 
     // The boss no longer reaches the plate's top, so the fillet around its foot has no edge left.
     const saved = yield* agent.call("cad_edit", {
@@ -2273,7 +2358,7 @@ live("an agent finds the feature its edit broke, and fixes it, without Onshape",
     });
     const [broken = "", ...more] = yield* check;
     expect(broken).toMatch(/^The rebuild on this computer (?:failed|stopped) at "/);
-    expect(more.at(-1)).toContain("tell the user");
+    expect(more.join(" ")).not.toMatch(/cad_check|wait for/i);
     expect([broken, ...more].join(" ")).not.toMatch(/Onshape (?:rebuilt|failed|refused)/);
 
     yield* agent.call("cad_edit", {
@@ -2305,9 +2390,8 @@ live("says which changes this computer could not rebuild", () =>
       expect.stringContaining(
         'stopped at "Someone\'s feature" (FMine_1): A custom feature from another',
       ),
-      expect.stringMatching(/writing it another way does not get past this stop/),
-      expect.stringMatching(/^Keep the feature the way the user wants it/),
-      'Not rebuilt, so not checked: "Someone\'s feature" (added).',
+      expect.stringContaining("local limitation"),
+      'Not rebuilt locally: "Someone\'s feature" (added).',
     ]);
   }),
 );
@@ -2328,10 +2412,8 @@ live("tells an agent what the user sees of a part that is only built here in par
       edits: [update(ids.thickness, quantity("lengthValue", "14 mm"))],
     });
     const { rebuilt, parts } = yield* agent.call("cad_check");
-    const seen = rebuilt.filter((line: string) => line.startsWith("The user sees"));
-    expect(seen).toEqual([
-      expect.stringMatching(/May be out of date: none\. New, not checked by Onshape: "[^"]+"\.$/),
-    ]);
+    expect(rebuilt.join(" ")).toContain("1 part built locally");
+    expect(rebuilt.join(" ")).not.toMatch(/not checked by Onshape|May be out of date|cad_check/i);
     // It is no measurement of the draft: no part has a size.
     expect(parts.join(" ")).not.toMatch(/ mm/);
   }),
@@ -3709,7 +3791,7 @@ live("does not report another revision's changes as its own", () =>
       edits: [{ action: "delete", featureId: ids.boss }],
     });
     expect(saved).toMatchObject({ revision: 2, changes: [], problems: [] });
-    expect(saved.warning).toContain("Saved, but not checked");
+    expect(saved.warning).toContain("Saved, but");
   }),
 );
 

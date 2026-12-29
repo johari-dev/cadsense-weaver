@@ -246,9 +246,21 @@ const connect = Effect.fn("connect")(function* (
           Layer.succeed(CadBatches.CadBatches)({
             sync: () => Effect.die("unused"),
             watchDraft: () => Stream.never,
-            checkDraft: () => Effect.void,
-            currentVerdict: () => Effect.succeed(null),
-            previewStatus: () => Stream.make(world.preview),
+            previewStatus: () => Stream.die("Never wait on the preview."),
+            checkDraft: () => Effect.die("Looking starts no checks."),
+            currentVerdict: () =>
+              Effect.sync(() =>
+                world.preview?._tag === "failed"
+                  ? {
+                      _tag: "disagrees" as const,
+                      draftRevision: world.preview.draftRevision,
+                      causes: world.preview.problems.map((problem) => ({
+                        _tag: "failed" as const,
+                        problem,
+                      })),
+                    }
+                  : null,
+              ),
             previewFor: () => Stream.die("No assembly preview in a tool call."),
             betweenActions: (_, work) => work,
             latest: () => Stream.make(world.batch),

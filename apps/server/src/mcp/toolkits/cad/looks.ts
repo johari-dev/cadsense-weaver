@@ -83,7 +83,7 @@ const findKnown = (wanted: Wanted, bodies: Bodies): Meant | Refused => {
   if (bodies.length === 0)
     return {
       wanted,
-      why: "This computer has no shape of the draft now, so nobody can tell its parts apart. Use cad_check, which says why.",
+      why: "This computer has no shape of the draft now, so nobody can tell its parts apart.",
     };
   const own = madeBy(bodies, featureId);
   if (number === undefined && own.length > 1)
@@ -264,7 +264,7 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
       );
     if (!isWhole)
       return none(
-        "This computer did not build the shape to its end, so its parts can still change. cad_check says why. What it lists can still be named, in a call with names alone.",
+        "This computer did not build the shape to its end, so its parts can still change. What it lists can still be named, in a call with names alone.",
       );
     // Of this very rebuild: another one could fail, and older bodies would pass for these.
     const bodies = yield* drawing.bodiesIn({ threadId, result });
@@ -273,9 +273,7 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
   }).pipe(Effect.catch((error) => Effect.succeed(failed(error))));
   const ready =
     (yield* inTime(looking, waitMs.forShape)) ??
-    none(
-      "The shape was not built yet when it was time to name its parts. Use set_part once `parts` or cad_check lists it.",
-    );
+    none("The shape was not built yet when it was time to name its parts.");
   const { looks, bodies, refused } = ready;
   if (looks === null || refused.length === meant.length) return ready;
   const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
@@ -312,7 +310,7 @@ export const lookLines = (
     ...(others === 0
       ? []
       : [
-          `The draft ${shown.length === 0 ? "" : "also "}holds names or colors for ${others} ${others === 1 ? "part" : "parts"} that ${others === 1 ? "is" : "are"} not in a shape known here. cad_check lists the parts there are.`,
+          `The draft ${shown.length === 0 ? "" : "also "}holds names or colors for ${others} ${others === 1 ? "part" : "parts"} that ${others === 1 ? "is" : "are"} not in a shape known here.`,
         ]),
   ];
 };

@@ -47,7 +47,7 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { CadToolkit } from "./toolkits/cad/tools.ts";
 import * as CadView from "./toolkits/cad/view.ts";
 import * as CadHandlers from "./toolkits/cad/handlers.ts";
-import { previewNotice } from "./toolkits/cad/preview.ts";
+import { currentVerdict, previewNotice } from "./toolkits/cad/preview.ts";
 import * as CadLoaded from "./toolkits/cad/loaded.ts";
 import * as CadPlace from "./toolkits/cad/place.ts";
 import * as CadDrive from "./toolkits/cad/drive.ts";
@@ -977,9 +977,8 @@ const withPreviewNotice = Effect.fnUntraced(function* (
   if (isInputRequired(result)) return result;
   const caller = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
   if (Option.isNone(caller)) return result;
-  const preview = yield* previewNotice(batches, caller.value.thread.threadId).pipe(
-    Effect.catchDefect(() => Effect.succeed([])),
-  );
+  const verdict = yield* currentVerdict(batches, caller.value.thread);
+  const preview = previewNotice(caller.value.thread, verdict);
   if (!preview.length) return result;
   if (result.isError || !Predicate.isObject(result.structuredContent))
     return new McpSchema.CallToolResult({
@@ -1030,7 +1029,7 @@ const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, 
             },
             () => {
               const call = options.handle(payload);
-              return name.startsWith("cad_") && name !== "cad_check" && Option.isSome(batches)
+              return name.startsWith("cad_") && Option.isSome(batches)
                 ? Effect.flatMap(call, (result) => withPreviewNotice(batches.value, result))
                 : call;
             },
