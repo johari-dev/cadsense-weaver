@@ -1888,9 +1888,14 @@ chapter("Milestones", async () => {
       check("Milestones", await milestones(), all),
     ];
   });
+  // Compare two local drawings at the same scale, even if the quiet check starts mid-comparison.
+  const release = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => release.resolve() };
+  first.interfere({ on: isAdd, before: Effect.promise(() => release.promise) });
   await step("From before the last message, with the user's own words", async (page) => {
     await waitForDrawing(LOCAL_SHAPE);
-    const before = await widthOnScreen(page);
+    // The comparison card shortens the canvas. Leave room to keep the same scale.
+    const before = (await zoomOut(page)).zoomed;
     await sendMessage("Set #width to 80 mm");
     await untilWidth(page, 80);
     await agentSaid(page, "I set #width to 80 mm");
@@ -1931,6 +1936,7 @@ chapter("Milestones", async () => {
       check("The draft's width", await sizeInDraft(page, "#width"), 80),
     ];
   });
+  release.resolve();
   await step("Going back there takes it out, and brings it back on request", async (page) => {
     await button("Continue from here").click();
     await untilWidth(page, 100);
@@ -1943,6 +1949,22 @@ chapter("Milestones", async () => {
     await lineUnder(page, "Set #width to 80 mm")
       .getByRole("img", { name: "1 change to the model", exact: true })
       .waitFor();
+    // Finish this linked draft's background check before the next chapter
+    // counts every request to prove its unlinked part stays local.
+    const threadId = await currentThread(page);
+    await ask(page, (client) =>
+      Effect.gen(function* () {
+        const { revision } = yield* client["cad.readDraft"]({ threadId });
+        yield* client["cad.subscribeLocalRebuild"]({ threadId, preview: true }).pipe(
+          Stream.filter(
+            ({ preview }) =>
+              preview?._tag === "ready" && !preview.checking && preview.draftRevision === revision,
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+      }),
+    );
     return [check("The draft's width", await sizeInDraft(page, "#width"), 80)];
   });
 });

@@ -3,6 +3,8 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   type CadDraft,
+  type CadDraftVerdict,
+  type CadReadyPreview,
   type CadLocalError,
   type CadLocalFeature,
   type CadLocalRebuild,
@@ -110,8 +112,9 @@ export class CadLocalRebuilds extends Context.Service<
     /**
      * The current state, then every change. Rebuilds the draft after each edit while anyone listens.
      * Stays open without a local copy, or with one that cannot be read.
+     * Observe alone when checking an existing drawing. Never start or retain a rebuild then.
      */
-    readonly watch: (input: CadThreadInput) => Stream.Stream<RebuildState>;
+    readonly watch: (input: CadThreadInput, mode?: "observe") => Stream.Stream<RebuildState>;
     /** Read the click's drawing without starting or stopping a panel subscription. */
     readonly current: (
       input: CadThreadInput,
@@ -128,6 +131,13 @@ export class CadLocalRebuilds extends Context.Service<
     ) => Effect.Effect<CadLocalResult, CadLocalError>;
     /** A later comparison can withdraw an earlier drawing, even after another edit. */
     readonly isBlocked: (partly: NonNullable<CadLocalResult["partly"]>) => boolean;
+    /** Advisory only. Keep both saved shapes available to the viewer. */
+    readonly compareDraft: (
+      input: CadThreadInput & {
+        readonly result: CadLocalResult;
+        readonly preview: CadReadyPreview & { readonly partIds?: readonly string[] };
+      },
+    ) => Effect.Effect<CadDraftVerdict | null>;
     /** Check the two saved Part Studios for this preview. Assembly positions are checked separately. */
     readonly comparePreview: (input: {
       readonly threadId: ThreadId;
@@ -2123,10 +2133,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     return SubscriptionRef.changes(entry.state);
   });
 
-  const watch: CadLocalRebuilds["Service"]["watch"] = ({ threadId }) =>
+  const watch: CadLocalRebuilds["Service"]["watch"] = ({ threadId }, mode) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const entry = yield* entryOf(threadId);
+        if (mode === "observe") return SubscriptionRef.changes(entry.state);
         if (entry.listeners++ === 0) entry.previewClosed = yield* Deferred.make<void>();
         yield* Effect.addFinalizer(() =>
           starting.withLock(
@@ -2285,6 +2296,53 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const notCompared = (
     reason: Extract<CadShapeCheck, { readonly _tag: "not-compared" }>["reason"],
   ): CadShapeCheck => ({ _tag: "not-compared", reason });
+
+  // A surface comparison can take seconds. It must never hold the feature
+  // worker's permit when the next local edit arrives.
+  const comparisons = yield* LocalBuilder.make({ ...options, idleTimeout: "15 seconds" });
+  const compareDraft: CadLocalRebuilds["Service"]["compareDraft"] = Effect.fn(
+    "CadLocalRebuilds.compareDraft",
+  )(
+    function* ({ threadId, result, preview }): Effect.fn.Return<CadDraftVerdict | null> {
+      const { draftRevision, partly } = result;
+      const localModelId = partly?.modelId ?? (!result.stop ? result.modelId : null);
+      if (
+        !localModelId ||
+        preview.checking ||
+        draftRevision !== preview.draftRevision ||
+        ![localModelId, preview.modelId].every((id) => /^[0-9a-f]{64}$/.test(id))
+      )
+        return null;
+      const saved = (modelId: string) => ({ modelId, path: cadModelPath(path, stateDir, modelId) });
+      // Only compare inventories when this drawing accounts for every edit.
+      // A mapped replacement can still be measured when another body was left out.
+      const countParts =
+        !isIncompleteDrawing(result) &&
+        !result.coverage?.features.some((edit) => !edit.drawn) &&
+        !result.coverage?.sizes.some((edit) => !edit.drawn);
+      const answer = yield* comparisons.build({
+        draft: threadId,
+        comparePreview: {
+          local: saved(localModelId),
+          onshape: saved(preview.modelId),
+          made: partly?.made ?? [],
+          ...(partly?.bodyPreview && { bodyPreview: true }),
+          drawn: {
+            ...(!partly && { whole: true }),
+            ...(partly?.doubtful.length && { doubtful: partly.doubtful.map((p) => p.partId) }),
+            ...(countParts && preview.partIds && { partIds: preview.partIds }),
+          },
+        },
+      });
+      if (answer.type !== "built") return null;
+      const models = { localModelId, onshapeModelId: preview.modelId };
+      const { comparison } = answer;
+      if (comparison.result === "same") return { _tag: "agrees", draftRevision, models };
+      if (comparison.result !== "differs" || !comparison.causes?.length) return null;
+      return { _tag: "disagrees", draftRevision, models, causes: comparison.causes };
+    },
+    Effect.timeoutOrElse({ duration: COMPARE_TIMEOUT, orElse: () => Effect.succeed(null) }),
+  );
 
   const comparePreview: CadLocalRebuilds["Service"]["comparePreview"] = Effect.fn(
     "CadLocalRebuilds.comparePreview",
@@ -2549,6 +2607,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     headerForSend,
     rebuildMilestone,
     isBlocked: checks.blocked,
+    compareDraft,
     comparePreview,
     compareSent,
     whyNotCompared,

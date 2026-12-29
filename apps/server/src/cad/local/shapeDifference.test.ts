@@ -7,7 +7,7 @@ import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type:
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { writeModelFile } from "../models/writeModelFile.ts";
 import { makeBuilder } from "./buildDraft.ts";
-import { comparePreview } from "./comparePreview.ts";
+import { compareDrawn, comparePreview } from "./comparePreview.ts";
 import { shapeDifference } from "./shapeDifference.ts";
 
 // Failures these guard against: another size, place, turn or bend of any face passes, also on a long
@@ -1066,4 +1066,193 @@ it("keeps length and position differences on a bar with long straight edges", ()
   const before = file(0.5, 0);
   assert.strictEqual(comparePreview(before, file(0.5, 0.005), made).result, "differs");
   assert.strictEqual(comparePreview(before, file(0.505, 0), made).result, "differs");
+});
+
+// Different triangulations and doubtful bodies must not cause false alarms.
+// Keep independently measured changes even when an inventory is ambiguous.
+const drawnExample = () => {
+  const cylinder = { height: 0.02, outer: oval(0.05, 0.05) };
+  const studio = (sides: number, parts: readonly (readonly [string, number])[]) => {
+    const from = readShapeFile(solidOf(cylinder, sides));
+    const one = from.header.parts[0]!;
+    return joinParts(
+      parts.map(([partId, z]) => ({
+        from,
+        part: {
+          ...one,
+          partId,
+          name: partId,
+          transform: one.transform.map((v, i) => (i === 14 ? v + z : v)),
+        },
+      })),
+    )!;
+  };
+  const local = studio(24, [
+    ["ours", 0],
+    ["kept", 1],
+  ]);
+  const made = [{ partId: "ours", name: "Plate", syncedPartId: "there" }];
+  return { studio, local, made };
+};
+
+it("skips doubtful bodies after a move or copy but measures independent changes", () => {
+  const { studio, local, made } = drawnExample();
+  for (const copy of [false, true]) {
+    const evidence = {
+      made: [
+        copy ? { partId: "ours", name: "Plate" } : made[0]!,
+        { partId: "kept", name: "Boss", syncedPartId: "boss" },
+      ],
+      bodyPreview: true as const,
+      doubtful: ["ours"],
+      partIds: ["there", "boss"],
+    };
+    const result = (at: number) =>
+      compareDrawn(
+        local,
+        studio(24, [
+          ["there", 0.002],
+          ["boss", at],
+        ]),
+        evidence,
+      );
+    assert.strictEqual(result(1).result, "not-compared");
+    const moved = result(1.002);
+    if (moved.result !== "differs") return assert.fail("lost the known change");
+    assert.deepEqual(
+      moved.causes?.map((cause) => cause._tag === "different" && cause.name),
+      ["Boss"],
+    );
+  }
+});
+
+it("withholds agreement when a complete list gains or loses a synced neighbour", () => {
+  const { studio, local, made } = drawnExample();
+  const inventory = (parts: readonly (readonly [string, number])[]) =>
+    compareDrawn(local, studio(24, parts), { made, partIds: parts.map(([id]) => id) }).result;
+  assert.deepEqual(
+    [
+      inventory([
+        ["there", 0],
+        ["kept", 1],
+        ["extra", 2],
+      ]),
+      inventory([["there", 0]]),
+      inventory([
+        ["there", 0],
+        ["kept", 1],
+      ]),
+    ],
+    ["not-compared", "not-compared", "same"],
+  );
+});
+
+it("compares only drawn bodies and measures changes across different meshes", () => {
+  const { studio, local, made } = drawnExample();
+  const check = (
+    parts: readonly (readonly [string, number])[],
+    partIds = parts.map(([id]) => id),
+  ) => compareDrawn(local, studio(42, parts), { made, partIds });
+  assert.notStrictEqual(
+    check([
+      ["there", 0],
+      ["kept", 2],
+    ]).result,
+    "differs",
+  );
+  assert.deepEqual(
+    compareDrawn(
+      local,
+      studio(24, [
+        ["there", 0],
+        ["kept", 2],
+        ["other", 4],
+      ]),
+      { made },
+    ),
+    { result: "same" },
+  );
+  const moved = check([
+    ["there", 0.002],
+    ["kept", 1],
+  ]);
+  if (moved.result !== "differs") return assert.fail("missed the move");
+  const change = moved.causes?.[0];
+  if (change?._tag !== "different") return assert.fail("missing measurement");
+  assert.strictEqual(change.name, "Plate");
+  assert.closeTo(change.off, 0.002, 0.0001);
+  assert.deepInclude(check([["kept", 1]]), {
+    causes: [{ _tag: "missing", partId: "ours", name: "Plate" }],
+  });
+  assert.strictEqual(check([["kept", 1]], ["there", "kept"]).result, "not-compared");
+  // A changed body id alone proves neither a missing part nor an extra one.
+  assert.strictEqual(
+    check([
+      ["renamed", 0],
+      ["kept", 1],
+    ]).result,
+    "not-compared",
+  );
+  assert.strictEqual(
+    compareDrawn(
+      local,
+      studio(24, [
+        ["there", 0],
+        ["renamed", 1],
+      ]),
+      {
+        made,
+        bodyPreview: true,
+        partIds: ["there", "renamed"],
+      },
+    ).result,
+    "not-compared",
+  );
+  assert.strictEqual(
+    check([
+      ["there", 0],
+      ["there", 1],
+    ]).result,
+    "not-compared",
+  );
+  const copied = studio(24, [
+    ["copy", 0],
+    ["kept", 1],
+    ["unexpected", 2],
+  ]);
+  assert.deepInclude(
+    compareDrawn(local, copied, {
+      made: [{ partId: "ours", name: "Plate" }],
+      bodyPreview: true,
+      partIds: ["copy", "kept", "unexpected"],
+    }),
+    { causes: [{ _tag: "extra", partId: "unexpected", name: "unexpected" }] },
+  );
+  // When a copy cannot be paired because another edit was left out, we
+  // can still measure a known replacement. Don't count undrawn bodies.
+  const partial = compareDrawn(
+    local,
+    studio(24, [
+      ["there", 0.002],
+      ["copy", 1],
+      ["undrawn", 2],
+    ]),
+    { made: [...made, { partId: "kept", name: "Copy" }], bodyPreview: true },
+  );
+  if (partial.result !== "differs") return assert.fail("lost the known change");
+  assert.deepEqual(
+    partial.causes?.map((c) => c._tag),
+    ["different"],
+  );
+  assert.deepEqual(
+    compareDrawn(
+      local,
+      studio(24, [
+        ["a", 1],
+        ["b", 0],
+      ]),
+      { whole: true, made: [], partIds: ["a", "b"] },
+    ),
+    { result: "same" },
+  );
 });

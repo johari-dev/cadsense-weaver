@@ -10,7 +10,7 @@ import * as NodeURL from "node:url";
 import { FeatureScriptRuntime, sketchReferences } from "@t3tools/featurescript";
 
 import { type BuiltDraft, makeBuilder } from "./cad/local/buildDraft.ts";
-import { comparePreview } from "./cad/local/comparePreview.ts";
+import { compareDrawn, comparePreview } from "./cad/local/comparePreview.ts";
 import { keepOriginal } from "./cad/local/keepOriginal.ts";
 import { differingPlaces } from "./cad/local/differingPlaces.ts";
 import { endWithParent } from "./cad/local/endWithParent.ts";
@@ -98,6 +98,12 @@ const compareSaved = (request: CompareRequest["comparePreview"]): Comparison => 
   const exact = savedModel(request.onshape);
   if (local && exact) {
     try {
+      if (request.drawn)
+        return compareDrawn(local, exact, {
+          ...request.drawn,
+          made: request.made,
+          ...(request.bodyPreview && { bodyPreview: true }),
+        });
       return comparePreview(local, exact, request.made, request.bodyPreview);
     } catch {
       // An unreadable mesh cannot establish agreement or a mismatch.
