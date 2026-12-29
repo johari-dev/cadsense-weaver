@@ -608,9 +608,10 @@ it("drops the estimate when its upload evicts the live model", async () => {
   app.open("a");
   await app.until("live");
   app.estimate(estimateOf("green"));
-  await vi.waitFor(() => expect(app.downloads).toContain("green"));
-  await vi.waitFor(() => expect(app.downloads.at(-1)).toBe("red"));
-  await app.until("live");
+  // The panel stays live during the upload. Eviction starts a new load of the real model.
+  expect(await app.until("loading")).toEqual(["red"]);
+  expect(await app.until("live")).toEqual(["red"]);
+  expect(app.downloads).toEqual(["red", "green", "red"]);
   expect(app.fake.shows.map(({ modelId }) => modelId)).toEqual(["red", "red"]);
   expect([...app.fake.loaded.keys()]).toEqual(["red"]);
 });
