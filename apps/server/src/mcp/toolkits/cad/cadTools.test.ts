@@ -2439,6 +2439,34 @@ live("says which changes this computer could not rebuild", () =>
   }),
 );
 
+live("names only the missing parts of a partially drawn size", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    yield* agent.build;
+    const source = agent.drafts.get(mine)!.manifest!.source;
+    const size = { elementId: source.elementId, drawn: false };
+    agent.picture((result) => ({
+      ...result,
+      coverage: {
+        source,
+        features: [],
+        sizes: [
+          { ...size, name: "height", missingParts: ["Cap", "Bolt"], reason: "Unknown" },
+          { ...size, name: "depth", missingParts: [] },
+          { ...size, name: "width" },
+          { ...size, name: "radius", drawn: true, missingParts: ["Cap"] },
+        ],
+      },
+    }));
+    expect((yield* agent.call("cad_check")).rebuilt).toEqual([
+      'Partly drawn locally: "height". Not drawn for "Cap", "Bolt".',
+      'Not drawn locally: "depth"',
+      'Not drawn locally: "width"',
+      'Drawn locally: "radius"',
+    ]);
+  }),
+);
+
 live("tells an agent what the user sees of a part that is only built here in parts", () =>
   Effect.gen(function* () {
     // Onshape's shape is the bracket here: what is built before someone's feature, which does nothing.

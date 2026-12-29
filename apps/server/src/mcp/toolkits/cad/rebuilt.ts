@@ -12,6 +12,8 @@ const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 const coverageLines = (coverage: CadDrawingCoverage) =>
   [...coverage.features, ...coverage.sizes].map((edit) => {
     const name = "featureId" in edit ? edit.name || edit.featureId : edit.name;
+    if (!edit.drawn && "missingParts" in edit && edit.missingParts?.length)
+      return `Partly drawn locally: "${name}". Not drawn for "${edit.missingParts.join('", "')}".`;
     return `${edit.drawn ? "Drawn locally" : "Not drawn locally"}: "${name}"${edit.reason ? ". " + edit.reason : ""}`;
   });
 
