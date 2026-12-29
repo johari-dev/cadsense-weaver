@@ -889,7 +889,11 @@ it.each(["worker first", "copy first", "worker finishes"])(
       steady();
       expect
         .soft(
-          page.getByText(`“wallHeight” and ${extra.length} more can’t be shown yet.`).elements(),
+          page
+            .getByText(
+              `“wallHeight” and ${extra.length} more can’t be shown yet. They appear once Onshape has built them.`,
+            )
+            .elements(),
         )
         .toHaveLength(1);
       await act(() =>
@@ -934,8 +938,8 @@ it("names the deletion separately from a missing size", async () => {
       rebuild: state(4, [belt]),
     }),
   );
-  const notice = page.getByText(/“Bolt holes” is deleted but still shown here\./);
-  await expect.element(notice, SLOW).toHaveTextContent("+1");
+  const notice = page.getByText("“Bolt holes” is deleted but still shown here. +1");
+  await expect.element(notice, SLOW).toBeVisible();
   await notice.hover();
   await expect.element(page.getByText("Bolt holes, width"), { timeout: 4000 }).toBeVisible();
 });
