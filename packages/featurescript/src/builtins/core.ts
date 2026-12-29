@@ -269,7 +269,12 @@ export const CORE_BUILTINS = {
     const index = text.indexOf(string(call, sub, "substring"));
     return index === -1 ? -1 : chars(text.slice(0, index)).length;
   },
-  repeatString: ([s, count], call) => string(call, s, "s").repeat(integer(call, count, "count", 0)),
+  repeatString: ([s, count], call) => {
+    const text = string(call, s, "s");
+    const n = integer(call, count, "count", 0);
+    call.interpreter.checkSize(n * text.length, call);
+    return text.repeat(n);
+  },
   splitIntoCharacters: ([s], call) => chars(string(call, s, "s")),
   stringToNumber: ([s], call) => {
     const text = string(call, s, "s");
@@ -322,6 +327,7 @@ export const CORE_BUILTINS = {
   resize: ([arr, size, fill], call) => {
     const items = array(call, arr, "array");
     const n = integer(call, size, "size", 0);
+    call.interpreter.checkSize(n, call);
     return n <= items.length
       ? items.slice(0, n)
       : [...items, ...Array.from({ length: n - items.length }, () => fill)];
@@ -334,8 +340,15 @@ export const CORE_BUILTINS = {
       call.fail(`Subarray [${from}, ${to}) is out of range for an array of size ${items.length}.`);
     return items.slice(from, to);
   },
-  concatenateArrays: ([arrays], call) =>
-    array(call, arrays, "arrays").flatMap((inner) => array(call, inner, "each element")),
+  concatenateArrays: ([arrays], call) => {
+    let size = 0;
+    return array(call, arrays, "arrays").flatMap((inner) => {
+      const items = array(call, inner, "each element");
+      size += items.length;
+      call.interpreter.checkSize(size, call);
+      return items;
+    });
+  },
   reverse: ([arr], call) => array(call, arr, "array").toReversed(),
   indexOf: ([arr, value, start], call) => {
     const items = array(call, arr, "container");
@@ -368,6 +381,7 @@ export const CORE_BUILTINS = {
   },
   range: ([from, to, count], call) => {
     const n = integer(call, count, "count", 1);
+    call.interpreter.checkSize(n, call);
     const a = magnitude(call, from, "from");
     const b = magnitude(call, to, "to");
     return Array.from({ length: n }, (_, i) =>
@@ -449,6 +463,7 @@ export const CORE_BUILTINS = {
   },
   matrixIdentity: ([size], call) => {
     const n = integer(call, size, "size", 1);
+    call.interpreter.checkSize(n * n, call);
     return Array.from({ length: n }, (_, i) =>
       Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)),
     );

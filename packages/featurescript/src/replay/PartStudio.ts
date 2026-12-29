@@ -15,7 +15,19 @@ import {
   type SketchReferences,
 } from "./FeatureList.ts";
 
+/** Source pinned to the feature's namespace, including its non-standard Feature Studio imports. */
+export interface CustomFeatureSource {
+  readonly namespace: string;
+  readonly source: string;
+  readonly imports?: readonly {
+    readonly path: string;
+    readonly version: string;
+    readonly source: string;
+  }[];
+}
+
 export interface RebuildOptions {
+  readonly customFeatures?: readonly CustomFeatureSource[];
   /** Only the original synced list can establish ambiguous arc names. For size edits,
    * pass its recorded outlines. Use null to disable both interpretations after a selection edit. */
   readonly arcNames?: "sync" | ReadonlyMap<string, string | null>;
@@ -80,7 +92,7 @@ export interface Rebuild {
 }
 
 /** What a studio needs from the runtime. */
-interface Engine {
+export interface StudioEngine {
   /** A context with the default features only. */
   readonly start: FsValue;
   readonly load: (
@@ -164,16 +176,25 @@ export const forked = (context: FsValue): FsValue => {
  * geometry) comes from the features before, which are unchanged too.
  */
 export class PartStudio {
-  private readonly engine: Engine;
+  private readonly create: (sources: readonly CustomFeatureSource[]) => StudioEngine;
+  private current?: { readonly key: string; readonly engine: StudioEngine };
   private kept: readonly Kept[] = [];
 
-  constructor(engine: Engine) {
-    this.engine = engine;
+  constructor(create: (sources: readonly CustomFeatureSource[]) => StudioEngine) {
+    this.create = create;
   }
 
   rebuild(list: FeatureListJson, options: RebuildOptions = {}): Rebuild {
-    const { references, mayFail, onFeature, leaveOut = false } = options;
-    const { module, features } = this.engine.load(list, references);
+    const { references, mayFail, onFeature, leaveOut = false, customFeatures = [] } = options;
+    // The feature JSON can stay the same while its code changes or access is
+    // lost. Neither cached failures nor successful prefixes survive that.
+    const key = customFeatures.length ? JSON.stringify(customFeatures) : "";
+    if (this.current?.key !== key) {
+      this.kept = [];
+      this.current = { key, engine: this.create(customFeatures) };
+    }
+    const { engine } = this.current;
+    const { module, features } = engine.load(list, references);
     const allowed = (featureId: string) => mayFail?.has(featureId) === true;
     const given = new Map(list.features.map((feature) => [feature.featureId, feature]));
     const setBy = (featureId: string) => {
@@ -216,7 +237,7 @@ export class PartStudio {
     let ended = end >= 0;
     for (let index = reused; index < features.length && !ended; index++) {
       const { featureId } = features[index]!;
-      const context = forked(kept.at(-1)?.context ?? this.engine.start);
+      const context = forked(kept.at(-1)?.context ?? engine.start);
       const step = { module, feature: functionName(featureId), id: featureId, isStd: true };
       const missing = kept.findIndex(
         (one, at) => fails(one.run, at) && repeats(given.get(featureId), features[at]!.featureId),
@@ -250,7 +271,7 @@ export class PartStudio {
       };
       const run =
         missing < 0
-          ? this.engine.run(context, step, index)
+          ? engine.run(context, step, index)
           : withoutOne(features[missing]!.name || features[missing]!.featureId);
       model.tableReads = undefined;
       model.rebuilding = undefined;
@@ -274,7 +295,7 @@ export class PartStudio {
     const leftOut = kept.flatMap((one, index) =>
       leaveOut && fails(one.run, index) ? [features[index]!.featureId] : [],
     );
-    const contexts = [this.engine.start, ...kept.map((one) => one.context)];
+    const contexts = [engine.start, ...kept.map((one) => one.context)];
     const context = forked(contexts.at(-1)!);
     const model = modelIn(context);
     const arcNames = new Map<string, string>();
@@ -303,17 +324,22 @@ export class PartStudio {
             // A skipped feature contributes no new names, but the original still restricts it.
             return accepts(name, outline) && arcNames.get(name) === outline;
           };
-          return this.engine.find(at, query);
+          return engine.find(at, query);
         } catch (error) {
           if (error instanceof FsFault || error instanceof FsThrow) return null;
           throw error;
         }
       },
-      pick: (entityId, options) => this.pick(context, entityId, options),
+      pick: (entityId, options) => this.pick(engine, context, entityId, options),
     };
   }
 
-  private pick(context: FsValue, entityId: string, options?: PickOptions): WrittenPick {
+  private pick(
+    engine: StudioEngine,
+    context: FsValue,
+    entityId: string,
+    options?: PickOptions,
+  ): WrittenPick {
     const model = modelIn(context);
     const entity = model.geometry.entities.get(entityId);
     if (!entity) return { refused: "It isn't part of this shape." };
@@ -324,7 +350,7 @@ export class PartStudio {
     );
     if ("refused" in written) return written;
     try {
-      const found = this.engine.find(forked(context), written.query);
+      const found = engine.find(forked(context), written.query);
       return found.length === 1 && found[0] === entityId
         ? written
         : { refused: "Its description fits something else too." };

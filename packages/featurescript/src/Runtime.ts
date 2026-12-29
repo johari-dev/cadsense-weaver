@@ -6,19 +6,31 @@ import { updateEntities, type Entity, type GeometryState } from "./geometry/Mode
 import { loadOcct, wasmMemoryBytes, type Oc } from "./geometry/occt.ts";
 import { addConnectors } from "./geometry/Connectors.ts";
 import { importStep } from "./geometry/Step.ts";
-import { forked, PartStudio } from "./replay/PartStudio.ts";
+import {
+  forked,
+  PartStudio,
+  type StudioEngine,
+  type CustomFeatureSource,
+} from "./replay/PartStudio.ts";
 import {
   featureListModule,
   pickText,
   quantity,
   type FeatureListJson,
+  type FeatureStudio,
   type SketchReferences,
 } from "./replay/FeatureList.ts";
 import { dialogOf, type Dialog } from "./replay/SinglePicks.ts";
 import { FsFault, FsThrow, UNKNOWN_WAY, type FsFrame } from "./runtime/Errors.ts";
 import { Interpreter } from "./runtime/Interpreter.ts";
 import { ModelContext } from "./runtime/ModelContext.ts";
-import { ModuleLoader, STD_PREFIX, type ModuleInstance } from "./runtime/Modules.ts";
+import {
+  ModuleLoadError,
+  ModuleLoader,
+  STD_PREFIX,
+  studioImport,
+  type ModuleInstance,
+} from "./runtime/Modules.ts";
 import { formatValue, FsBuiltin, FsMap, untag, type FsValue } from "./runtime/Value.ts";
 import { sameResult, turnings } from "./runtime/ways.ts";
 import { formatDiagnostic, locate } from "./syntax/Diagnostic.ts";
@@ -165,8 +177,10 @@ export class FeatureScriptRuntime {
   readonly loader: ModuleLoader;
   readonly interpreter: Interpreter;
   private readonly oc: Oc | null;
+  private readonly options: RuntimeOptions;
 
   constructor(options: RuntimeOptions = {}) {
+    this.options = options;
     const { readModule, stdDir } = options;
     this.oc = options.oc ?? null;
     // A std path only ever reads the vendored std, so no other file can become std (which stays
@@ -174,11 +188,7 @@ export class FeatureScriptRuntime {
     this.loader = new ModuleLoader((path) =>
       path.startsWith(STD_PREFIX) ? readStd(path, stdDir) : readModule?.(path),
     );
-    this.interpreter = new Interpreter(
-      this.loader,
-      createBuiltins(options.oc ?? null),
-      options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps },
-    );
+    this.interpreter = new Interpreter(this.loader, createBuiltins(options.oc ?? null), options);
   }
 
   /** A runtime with the OpenCascade geometry kernel loaded. */
@@ -332,7 +342,11 @@ export class FeatureScriptRuntime {
       else throw error;
     }
     // A fault skips std's own rollback; undo what the feature got done the same way.
-    if (fault) model.undoFeature(before);
+    if (fault)
+      model.undoFeature(
+        before,
+        start && this.interpreter.ranSavedStudio ? modelOf(start) : undefined,
+      );
     const status = model.status(id);
     const statusType = untag(status.getField("statusType"));
     const statusEnum = untag(status.getField("statusEnum"));
@@ -393,9 +407,14 @@ export class FeatureScriptRuntime {
     const outcome = (one: ModelContext) => untag(one.status(id).getField("statusType"));
     // Taken the other way round, it may ask about others, which then have to be tried as well.
     const asked = new Map<string, boolean>();
+    let saved = this.interpreter.ranSavedStudio;
     const note = (one: ModelContext) => {
+      saved ||= this.interpreter.ranSavedStudio;
+      // A saved function can combine all the directions even when a standard
+      // feature ran it. Only the standard library alone can use samples.
+      const sample = isStd && !saved;
       for (const [id, inPick] of one.waysAsked)
-        asked.set(id, inPick || !isStd || asked.get(id) === true);
+        asked.set(id, inPick || !sample || asked.get(id) === true);
     };
     note(model);
     /** What it comes to with some of them turned round; null when that's something else. */
@@ -407,12 +426,13 @@ export class FeatureScriptRuntime {
         run(again);
         note(other);
         return outcome(other) === outcome(model)
-          ? sameResult(model.oc!, modelOf(start), model, other)
+          ? sameResult(model.oc!, modelOf(start), model, other, saved)
           : null;
       } catch (error) {
         if (!(error instanceof FsFault || error instanceof FsThrow)) throw error;
         return null;
       } finally {
+        this.interpreter.ranSavedStudio ||= saved;
         this.interpreter.console.length = consoleEnd;
         this.interpreter.notices.length = noticesEnd;
       }
@@ -449,7 +469,11 @@ export class FeatureScriptRuntime {
    * dialogs say about an input holds here too: which take one pick, and what type each is (see
    * `dialogOf`).
    */
-  readFeatureList(list: FeatureListJson, references?: SketchReferences) {
+  readFeatureList(
+    list: FeatureListJson,
+    references?: SketchReferences,
+    studios?: ReadonlyMap<string, FeatureStudio>,
+  ) {
     const scope = this.load("studio/scope.fs", SCOPE);
     return featureListModule(
       list,
@@ -465,6 +489,7 @@ export class FeatureScriptRuntime {
         },
       },
       references,
+      studios,
     );
   }
   private readonly dialogs = new Map<string, Dialog>();
@@ -502,19 +527,58 @@ export class FeatureScriptRuntime {
 
   /** A Part Studio to rebuild again and again as its feature list changes (see `PartStudio`). */
   partStudio(): PartStudio {
+    return new PartStudio((sources) => {
+      if (!sources.length) return this.studioEngine();
+      // Never give saved code the editor's file resolver or the runtime's
+      // mutable module cache. Reuse the geometry kernel, as for normal edits.
+      const isolated = new FeatureScriptRuntime({
+        oc: this.oc,
+        stdDir: this.options.stdDir ?? STD_DIR,
+        ...(this.options.maxSteps !== undefined && { maxSteps: this.options.maxSteps }),
+      });
+      return isolated.studioEngine(sources);
+    });
+  }
+
+  private studioEngine(sources: readonly CustomFeatureSource[] = []): StudioEngine {
+    const studios = new Map<string, FeatureStudio>();
+    // A generated alias is the only part interpolated into executable text.
+    // Retain the same module and type identities for every warm suffix.
+    for (const [i, { namespace, source, imports = [] }] of sources.entries()) {
+      if (!namespace || sources.some((s, j) => i !== j && s.namespace === namespace)) continue;
+      const alias = `custom${i}`;
+      const path = `studio/${alias}.fs`;
+      const libraries = new Map(
+        imports.map((lib) => [studioImport(path, lib.path, lib.version), lib.source] as const),
+      );
+      if (libraries.size !== imports.length) continue;
+      this.loader.useSources(libraries);
+      try {
+        const module = this.loader.load(path, source, path);
+        studios.set(namespace, {
+          alias,
+          namespace,
+          dialog: (name) => dialogOf(this.loader, module, name),
+        });
+      } catch (error) {
+        if (!(error instanceof ModuleLoadError || error instanceof RangeError)) throw error;
+        this.loader.unload((name) => name === path || name.startsWith(path + "/"));
+      }
+    }
     const start = this.newContext(true);
     // A saved pick takes only the empty root id. Keep its query value
     // for the next rebuild, but always resolve it in the requested model.
     let previous = new Map<string, FsValue>();
     let picks = new Map<string, FsValue>();
-    return new PartStudio({
+    return {
       start,
       load: (list, references) => {
         previous = picks;
         picks = new Map();
-        // The last rebuild's own, and nothing a caller loaded.
-        this.loader.unload((path) => path.startsWith("studio/"));
-        const { source, features } = this.readFeatureList(list, references);
+        this.loader.unload(
+          (path) => path.startsWith("studio/") && !this.loader.isSavedStudio(path),
+        );
+        const { source, features } = this.readFeatureList(list, references, studios);
         return { module: this.load("studio/features.fs", source), features };
       },
       run: (context, step, index) => {
@@ -539,6 +603,6 @@ export class FeatureScriptRuntime {
           String(untag((untag(one) as FsMap).getField("transientId"))),
         );
       },
-    });
+    };
   }
 }

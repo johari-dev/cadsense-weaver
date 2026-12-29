@@ -325,6 +325,12 @@ interface Asks {
   readonly each: boolean;
 }
 type AsksOf = (parameterId: string) => Asks | undefined;
+/** A namespace is the saved reference. Only a generated alias goes into the module. */
+export interface FeatureStudio {
+  readonly alias: string;
+  readonly namespace: string;
+  readonly dialog: (name: string) => Dialog;
+}
 /** What the replay asks std about its features (see `FeatureScriptRuntime.readFeatureList`). */
 export interface StdFeatures {
   readonly isEnum: (name: string) => boolean;
@@ -388,13 +394,14 @@ function parameterValue(
   owner: string,
   reference: (parameterId: string) => string | undefined = () => undefined,
   asksFor: AsksOf = () => undefined,
+  studio?: FeatureStudio,
 ): string {
   const input = `${owner}/${parameter.parameterId}`;
   switch (kindOf(parameter)) {
     case "ParameterEnum":
-      return parameter.namespace
-        ? unreplayable("An input from another document")
-        : `${identifier(parameter.enumName)}.${identifier(parameter.value)}`;
+      if (parameter.namespace && parameter.namespace !== studio?.namespace)
+        return unreplayable("An input from another document");
+      return `${parameter.namespace && studio ? identifier(studio.alias) + "::" : ""}${identifier(parameter.enumName)}.${identifier(parameter.value)}`;
     case "ParameterBoolean":
       return typeof parameter.value === "boolean"
         ? String(parameter.value)
@@ -429,7 +436,7 @@ function parameterValue(
     case "ParameterArray":
       return `[${(parameter.items ?? [])
         .map((item, index) =>
-          definition(item.parameters, `${input}/${index + 1}`, undefined, [], asksFor),
+          definition(item.parameters, `${input}/${index + 1}`, undefined, [], asksFor, studio),
         )
         .join(", ")}]`;
     case "ParameterLookupTablePath":
@@ -450,10 +457,11 @@ const definition = (
   reference?: (parameterId: string) => string | undefined,
   extra: readonly string[] = [],
   asksFor?: AsksOf,
+  studio?: FeatureStudio,
 ) =>
   `{${[
     ...parameters.map(
-      (p) => `${literal(p.parameterId)} : ${parameterValue(p, owner, reference, asksFor)}`,
+      (p) => `${literal(p.parameterId)} : ${parameterValue(p, owner, reference, asksFor, studio)}`,
     ),
     ...extra,
   ].join(", ")}}`;
@@ -825,6 +833,7 @@ export function featureListModule(
   list: FeatureListJson,
   std: StdFeatures,
   references: SketchReferences = new Map(),
+  studios: ReadonlyMap<string, FeatureStudio> = new Map(),
 ): { readonly source: string; readonly features: readonly ReplayFeature[] } {
   const current = (parameters: readonly ParameterJson[]) =>
     parameters.filter(
@@ -841,18 +850,23 @@ export function featureListModule(
     let body: string;
     let problem: string | null = null;
     let isFinal = false;
+    let custom = false;
     try {
       // Neither function could be called, and which one others mean isn't certain.
       if (named.get(functionName(featureId))! > 1)
         unreplayable(`An id two features have (${literal(featureId)})`);
       const run = (one: FeatureJson): string => {
-        if (one.namespace) unbuildable("A custom feature from another document");
-        checkEnums(std, one);
+        const studio = one.namespace ? studios.get(one.namespace) : undefined;
+        if (one.namespace && !studio)
+          unbuildable(`A custom feature from another document (${one.featureType})`);
+        if (studio) custom = true;
+        const library = studio ? { ...std, dialog: studio.dialog } : std;
+        checkEnums(library, one);
         return [
           ...(one.subFeatures ?? []).filter((sub) => !sub.suppressed).map(run),
-          kindOf(one) === "Sketch"
+          !studio && kindOf(one) === "Sketch"
             ? sketchBody(one, references)
-            : `${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(current(one.parameters), one.featureId, undefined, [], asksOf(std, one))});`,
+            : `${studio ? identifier(studio.alias) + "::" : ""}${identifier(one.featureType)}(context, id + ${literal(one.featureId)}, ${definition(studio ? one.parameters : current(one.parameters), one.featureId, undefined, [], asksOf(library, one), studio)});`,
         ].join("\n    ");
       };
       body = run(feature);
@@ -860,9 +874,13 @@ export function featureListModule(
       const { diagnostics } = parseModule(sourceFile("feature", `${HEADER}${written(body)}`));
       if (diagnostics.length) unreplayable("An input written this way");
     } catch (error) {
-      if (!(error instanceof UnreplayableError)) throw error;
-      problem = error.message;
-      isFinal = error.isFinal;
+      if (error instanceof RangeError && custom) {
+        problem = "The custom feature is too deeply nested.";
+      } else {
+        if (!(error instanceof UnreplayableError)) throw error;
+        problem = error.message;
+        isFinal = error.isFinal;
+      }
       body = `throw ${literal(problem)};`;
     }
     // One function for both of two features with one id, which stops either.
@@ -872,8 +890,11 @@ export function featureListModule(
     const source = running[again] === feature ? written(body) : "";
     return { featureId, name, featureType, unreplayable: problem, isFinal, source };
   });
+  const imports = [...studios.values()]
+    .map(({ alias }) => `${identifier(alias)}::import(path : "${alias}.fs", version : "1.0");\n`)
+    .join("");
   return {
-    source: `${HEADER}${features.map((feature) => feature.source).join("\n\n")}\n`,
+    source: `${HEADER}${imports}${features.map((feature) => feature.source).join("\n\n")}\n`,
     features,
   };
 }

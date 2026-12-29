@@ -104,6 +104,10 @@ export class ModuleLoadError extends Error {
 
 export const STD_PREFIX = "onshape/std/";
 
+/** Transitive imports share the root feature's bindings, never another version's. */
+export const studioImport = (root: string, path: string, version: string) =>
+  root + "/" + JSON.stringify([path, version]);
+
 /**
  * The module path an `import` in module `from` names. Std and Onshape element paths are absolute;
  * any other path is relative to the importing file's folder, so `wire-run.fs` imported by
@@ -127,6 +131,7 @@ function resolveImport(from: string, path: string): string | null {
 export class ModuleLoader {
   private readonly read: (path: string) => string | undefined;
   private readonly modules = new Map<string, ModuleInstance>();
+  private readonly saved = new WeakSet<ModuleInstance>();
   private readonly enumValues = new Map<TypeDef, FsMap>();
   private nextTypeOrder = 0;
   /** Operator overloads from every loaded module, by operator. */
@@ -139,7 +144,7 @@ export class ModuleLoader {
   }
 
   /** Loads `path` and everything it imports. Throws `ModuleLoadError` on syntax errors or missing imports. */
-  load(path: string, source?: string): ModuleInstance {
+  load(path: string, source?: string, savedRoot?: string): ModuleInstance {
     // Std is shared by every run of a warm runtime, so its source only ever comes from `read`.
     if (source !== undefined && path.startsWith(STD_PREFIX))
       throw new ModuleLoadError(
@@ -156,7 +161,7 @@ export class ModuleLoader {
       this.read(path);
     if (text === undefined) throw new ModuleLoadError(path, null, [], `Module ${path} not found.`);
     const file = sourceFile(path, text);
-    const { module: ast, diagnostics } = parseModule(file);
+    const { module: ast, diagnostics } = parseModule(file, savedRoot !== undefined);
     if (diagnostics.length)
       throw new ModuleLoadError(
         path,
@@ -167,6 +172,18 @@ export class ModuleLoader {
     const instance = new ModuleInstance(path, file, ast, path.startsWith(STD_PREFIX));
     // Register before loading imports: std's import graph has cycles.
     this.modules.set(path, instance);
+    if (savedRoot) {
+      // The operator registry is global to a loader. A saved definition
+      // must not change the meaning of a different feature in this studio.
+      if (ast.declarations.some((node) => node.kind === "Operator"))
+        throw new ModuleLoadError(
+          path,
+          file,
+          [],
+          "Custom operators are not supported in saved features.",
+        );
+      this.saved.add(instance);
+    }
     for (const node of ast.declarations) this.addDeclaration(instance, node);
     for (const node of ast.declarations) {
       if (node.kind !== "Import") continue;
@@ -175,7 +192,12 @@ export class ModuleLoader {
         const target = resolveImport(path, node.path);
         if (target === null)
           throw new ModuleLoadError(node.path, null, [], `${node.path} is outside the workspace.`);
-        imported = this.load(target);
+        if (savedRoot && !node.path.startsWith(STD_PREFIX) && !isOnshapeElementPath(node.path))
+          throw new ModuleLoadError(path, file, [], "Expected a pinned studio import.");
+        imported =
+          savedRoot && isOnshapeElementPath(node.path)
+            ? this.load(studioImport(savedRoot, node.path, node.version), undefined, savedRoot)
+            : this.load(target);
       } catch (error) {
         if (!(error instanceof ModuleLoadError && error.file === null)) throw error;
         // Icons, images and libraries from other Onshape documents can't be fetched here.
@@ -230,6 +252,11 @@ export class ModuleLoader {
     );
     this.modules.set(path, instance);
     return instance;
+  }
+
+  isSavedStudio(path: string): boolean {
+    const module = this.modules.get(path);
+    return module !== undefined && this.saved.has(module);
   }
 
   get loaded(): Iterable<ModuleInstance> {

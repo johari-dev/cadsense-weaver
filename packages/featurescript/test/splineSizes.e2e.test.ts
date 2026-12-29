@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { sameSurface } from "../src/builtins/faceEdit.ts";
 import { measureSolid } from "../src/builtins/edges.ts";
 import { integrated } from "../src/geometry/Measure.ts";
 import { ordered } from "../src/geometry/Model.ts";
@@ -276,6 +277,48 @@ describe("sizes of parts with a spline outline", () => {
       expect(center[0]).toBeCloseTo(((from === 1 ? -1 : 1) * 0.02) / Math.PI, 12);
       expect(center[1]).toBeCloseTo(0, 12);
     }
+  });
+
+  // Trims can be disjoint on the same underlying patch. Two offset patches
+  // can have overlapping boxes yet be separate. Projecting every such pair
+  // makes the kernel retain hundreds of megabytes on a single patterned part.
+  it("compares trimmed bilinear walls without projecting distant pairs", () => {
+    const { oc } = run(star("a", 5));
+    const knots = new oc.NCollection_Array1_double(1, 2);
+    const times = new oc.NCollection_Array1_int(1, 2);
+    for (const i of [1, 2]) {
+      knots.SetValue(i, i - 1);
+      times.SetValue(i, 2);
+    }
+    const wall = (height: number, start: number, end: number) => {
+      const poles = new oc.NCollection_Array2_gp_Pnt(1, 2, 1, 2);
+      const weights = new oc.NCollection_Array2_double(1, 2, 1, 2);
+      for (const i of [0, 1])
+        for (const j of [0, 1]) {
+          poles.SetValue(i + 1, j + 1, new oc.gp_Pnt(i, j, i + j + 0.01 * i * j + height));
+          weights.SetValue(i + 1, j + 1, 1);
+        }
+      const surface = new oc.Geom_BSplineSurface(
+        poles,
+        weights,
+        knots,
+        knots,
+        times,
+        times,
+        1,
+        1,
+        false,
+        false,
+      );
+      return new oc.BRepBuilderAPI_MakeFace(surface, start, end, 0, 1, 1e-9).Face();
+    };
+    const first = wall(0, 0, 0.3);
+    expect(sameSurface(oc, first, wall(0, 0.6, 1))).toBe(true);
+    expect(sameSurface(oc, first, wall(1e-8, 0, 1))).toBe(true);
+    const other = wall(0.1, 0, 1);
+    const initial = wasmMemoryBytes(oc);
+    for (let i = 0; i < 400; i++) expect(sameSurface(oc, first, other)).toBe(false);
+    expect(wasmMemoryBytes(oc) - initial).toBeLessThan(64 * 1024 ** 2);
   });
 
   it("measures lofts, cut aslant too", () => {

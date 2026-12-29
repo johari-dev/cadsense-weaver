@@ -151,7 +151,9 @@ export function sameResult(
   before: ModelContext,
   one: ModelContext,
   other: ModelContext,
+  saved: boolean,
 ): Same | null {
+  if (saved && !one.sameRecords(other)) return null;
   if (!sameValue(one.variables(), other.variables())) return null;
   if (!sameValue(one.queryVariables(), other.queryVariables())) return null;
   // A sketch may look the same and face the other way, which a hole at its points goes by.
@@ -171,6 +173,7 @@ export function sameResult(
   const nameOf = (model: ModelContext, { id, type, bodyType, construction, ...entity }: Entity) =>
     JSON.stringify([
       known.has(id) ? id : null,
+      saved ? [entity.order, model.lastModifyingOperation(id, entity.createdBy)] : null,
       [type, bodyType, construction, entity.createdBy, entity.alsoCreatedBy, entity.cap],
       entity.sketch,
       model.geometry.origins.get(id) ?? null,

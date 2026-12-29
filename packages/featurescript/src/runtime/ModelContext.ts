@@ -261,12 +261,39 @@ export class ModelContext {
     fork.exact = this.exact;
     fork.tableReads = this.tableReads;
     fork.acceptsOutline = this.acceptsOutline;
-    fork.lastActiveId = this.lastActiveId;
-    fork.nextToken = this.nextToken;
-    fork.instancesRun.push(...this.instancesRun);
-    for (const [id, status] of this.statuses) fork.statuses.set(id, status);
-    for (const [id, order] of this.started) fork.started.set(id, order);
+    fork.copyRecords(this);
     return fork;
+  }
+
+  private copyRecords(from: ModelContext) {
+    this.lastActiveId = from.lastActiveId;
+    this.nextToken = from.nextToken;
+    this.instancesRun.length = 0;
+    this.instancesRun.push(...from.instancesRun);
+    this.statuses.clear();
+    this.started.clear();
+    for (const [id, status] of from.statuses) this.statuses.set(id, status);
+    for (const [id, order] of from.started) this.started.set(id, order);
+  }
+
+  /** Even a status message or the order in which operations ran can
+   * determine what a later custom feature builds. */
+  sameRecords(other: ModelContext) {
+    if (
+      this.patternInstances !== other.patternInstances ||
+      this.statuses.size !== other.statuses.size ||
+      this.started.size !== other.started.size ||
+      !identical(this.instancesRun, other.instancesRun) ||
+      !identical(this.lastActiveId, other.lastActiveId) ||
+      !identical(this.lastOperation, other.lastOperation) ||
+      !identical(this.state.variables, other.state.variables) ||
+      !identical(this.state.queryVariables, other.state.queryVariables)
+    )
+      return false;
+    for (const [id, order] of this.started) if (other.started.get(id) !== order) return false;
+    for (const [id, status] of this.statuses)
+      if (!identical(status, other.statuses.get(id))) return false;
+    return true;
   }
 
   /** Reuse only when every input other than the variable table and start
@@ -363,7 +390,13 @@ export class ModelContext {
    */
   end(token: number | null, id: FsValue) {
     const found = this.find(token, id);
-    if (found !== undefined) this.closeFrom(found);
+    if (found === undefined) return;
+    // setFeaturePatternInstanceData scopes a transform to the parent.
+    // Finishing it drops outstanding transforms but keeps outer instances.
+    const { patternInstances } = this.transactions.get(found)!.state;
+    if (this.patternInstances !== patternInstances)
+      this.state = { ...this.state, patternInstances };
+    this.closeFrom(found);
   }
   /**
    * Rolls back a feature's changes, with any feature still open inside it, so a child's held-back
@@ -665,7 +698,10 @@ export class ModelContext {
     this.state = snapshot;
   }
   /** Undoes a top-level feature that stopped partway, with everything still open inside it. */
-  undoFeature(snapshot: ContextState) {
+  undoFeature(snapshot: ContextState, original?: ModelContext) {
+    // A stopped saved feature's status is untrusted too. Retaining it
+    // would let the next feature read an arbitrary direction.
+    if (original) this.copyRecords(original);
     this.state = snapshot;
     this.transactions.clear();
   }

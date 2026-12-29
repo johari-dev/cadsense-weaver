@@ -66,9 +66,12 @@ const BINARY_PRECEDENCE: Readonly<Partial<Record<string, number>>> = {
  * Parses one FeatureScript module. Always returns a module; syntax errors are reported as
  * diagnostics and the parser resumes at the next statement or declaration.
  */
-export function parseModule(file: SourceFile): { module: Module; diagnostics: Diagnostic[] } {
+export function parseModule(
+  file: SourceFile,
+  savedStudio = false,
+): { module: Module; diagnostics: Diagnostic[] } {
   const { tokens, diagnostics } = tokenize(file);
-  const result = new Parser(tokens, diagnostics).module();
+  const result = new Parser(tokens, diagnostics, savedStudio).module();
   // Lexer and parser diagnostics interleave; report them in source order.
   result.diagnostics.sort((a, b) => a.span.start - b.span.start);
   return result;
@@ -94,7 +97,11 @@ class Parser {
   private readonly tokens: readonly Token[];
   private readonly diagnostics: Diagnostic[];
 
-  constructor(tokens: readonly Token[], diagnostics: Diagnostic[]) {
+  // Published studios can contain a final separator in enums and arrays.
+  // Keep the editor's stricter syntax diagnostics for new code.
+  private readonly savedStudio: boolean;
+  constructor(tokens: readonly Token[], diagnostics: Diagnostic[], savedStudio = false) {
+    this.savedStudio = savedStudio;
     this.tokens = tokens;
     this.diagnostics = diagnostics;
   }
@@ -361,7 +368,7 @@ class Parser {
             annotations: memberAnnotations,
             span: this.spanFrom(memberStart),
           });
-        } while (this.eatPunct(","));
+        } while (this.eatPunct(",") && !(this.savedStudio && this.isPunct("}")));
       }
       this.expectPunct("}", "to close the enum");
       return { kind: "Enum", name, members, ...base() };
@@ -893,7 +900,7 @@ class Parser {
           const elements: Expression[] = [];
           if (!this.isPunct("]")) {
             do elements.push(this.expression());
-            while (this.eatPunct(","));
+            while (this.eatPunct(",") && !(this.savedStudio && this.isPunct("]")));
           }
           this.expectPunct("]", "to close the array");
           return { kind: "Array", elements, span: this.spanFrom(start) };

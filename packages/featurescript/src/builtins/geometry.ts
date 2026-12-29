@@ -33,7 +33,7 @@ import {
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import { equals, FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
-import { map } from "./args.ts";
+import { checkStored, map } from "./args.ts";
 import { properties } from "./edges.ts";
 import { distance, reach, wholes } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
@@ -623,6 +623,7 @@ export const GEOMETRY_BUILTINS = {
     if (entities.length === 0) return call.fail("setAttribute: entities resolve to nothing.");
     const name = untag(definition.getField("name"));
     const attribute = definition.getField("attribute");
+    checkStored(call, attribute);
     // Its axis is the kernel's, either way along the hole.
     const isThread =
       attribute instanceof FsTagged &&
@@ -700,6 +701,7 @@ export const GEOMETRY_BUILTINS = {
     const definition = map(call, value, "definition");
     const key = propertyKey(call, definition);
     const setTo = definition.getField("value");
+    checkStored(call, setTo);
     if (setTo === undefined) return call.fail("setProperty needs a value.");
     // Std: bodies take every property, faces only APPEARANCE and NAME.
     const entities = resolve(call, model, oc, definition.getField("entities"));

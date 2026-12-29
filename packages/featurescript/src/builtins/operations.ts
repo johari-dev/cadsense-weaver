@@ -1613,6 +1613,13 @@ export const OPERATION_BUILTINS = {
     const selected = resolve(call, model, oc, definition.getField("entities"));
     if (selected.some((entity) => entity.type !== "BODY" && entity.type !== "FACE"))
       return call.unsupported("Patterning edges or vertices is not supported locally yet.");
+    if (call.interpreter.inSavedStudio) {
+      const bodies = new Set(selected.filter((e) => e.type === "BODY").map((e) => e.id));
+      let faces = selected.filter((e) => e.type === "FACE").length;
+      for (const e of model.geometry.entities.values())
+        if (e.type === "FACE" && bodies.has(e.body)) faces++;
+      call.interpreter.chargePattern(faces, transforms.length, call);
+    }
     const placed = transforms.map((transform, i) => ({
       trsf: toTrsf(call, oc, transform),
       name: names[i]!,

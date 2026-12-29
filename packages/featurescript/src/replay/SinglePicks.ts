@@ -30,6 +30,7 @@ export function dialogOf(loader: ModuleLoader, scope: ModuleInstance, featureTyp
   const found = new Map<string, SinglePick>();
   const types = new Map<string, Set<string>>();
   const read = new Set<string>();
+  const constants = new Map<Expression, string | undefined>();
   /**
    * The text an expression stands for, if it's known without running it. `names` holds what a
    * predicate was called with: std declares a size's tolerance inputs as `definition[field ~
@@ -44,9 +45,14 @@ export function dialogOf(loader: ModuleLoader, scope: ModuleInstance, featureTyp
     if (node.kind !== "Identifier") return undefined;
     if (names.has(node.name)) return names.get(node.name);
     const [slot, ...others] = loader.lookup(module, node.name);
-    return slot?.kind === "const" && others.length === 0
-      ? textOf(slot.node.value, slot.module, new Map())
-      : undefined;
+    if (slot?.kind !== "const" || others.length) return undefined;
+    const { value } = slot.node;
+    if (!constants.has(value)) {
+      // A cycle has no statically known text.
+      constants.set(value, undefined);
+      constants.set(value, textOf(value, slot.module, new Map()));
+    }
+    return constants.get(value);
   };
   const statement = (
     node: Statement,

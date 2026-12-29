@@ -400,14 +400,61 @@ export function offsetFace(oc: Oc, face: Shape, distance: number): Shape | null 
   }
 }
 
+// Projecting a single point onto a spline can cost the kernel hundreds of
+// kilobytes. A nonperiodic two-by-two spline lies inside the convex hull
+// of its four corners. Use the full surface here, never the face's trim.
+function outsidePatch(oc: Oc, face: Shape, point: Vec3): boolean {
+  const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), false);
+  try {
+    if (
+      surfaceKind(surface) !== "BSplineSurface" ||
+      surface.NbUPoles() !== 2 ||
+      surface.NbVPoles() !== 2 ||
+      surface.IsUPeriodic() ||
+      surface.IsVPeriodic()
+    )
+      return false;
+    const corners = [surface.FirstUParameter(), surface.LastUParameter()].flatMap((u) =>
+      [surface.FirstVParameter(), surface.LastVParameter()].map((v) => {
+        const p = surface.Value(u, v);
+        const corner = xyz(p);
+        p.delete();
+        return corner;
+      }),
+    );
+    return corners.some((origin, i) => {
+      const axis = cross(sub(corners[i ^ 1]!, origin), sub(corners[i ^ 2]!, origin));
+      const length = Math.hypot(...axis);
+      if (!(length > 0)) return false;
+      const projections = corners.map((c) => dot(axis, sub(c, origin)));
+      const distance = dot(axis, sub(point, origin));
+      const margin = length * 1.01e-7;
+      return (
+        distance > Math.max(...projections) + margin || distance < Math.min(...projections) - margin
+      );
+    });
+  } finally {
+    surface.delete();
+  }
+}
+
 /** True when `moved` lies on `face`'s surface with the same normal: moving there changes nothing. */
 export function sameSurface(oc: Oc, face: Shape, moved: Shape): boolean {
   const { UMin, UMax, VMin, VMax } = oc.BRepTools.UVBounds(oc.TopoDS.Face(moved));
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(moved), true);
-  return [0.2, 0.5, 0.8].every((s) =>
-    [0.2, 0.5, 0.8].every((t) => {
+  const samples = [0.2, 0.5, 0.8];
+  return samples.every((s) =>
+    samples.every((t) => {
       const [u, v] = [UMin + s * (UMax - UMin), VMin + t * (VMax - VMin)];
-      const near = normalNear(oc, face, xyz(surface.Value(u, v)));
+      const point = xyz(surface.Value(u, v));
+      if (
+        s === 0.2 &&
+        t === 0.2 &&
+        surfaceKind(surface) === "BSplineSurface" &&
+        outsidePatch(oc, face, point)
+      )
+        return false;
+      const near = normalNear(oc, face, point);
       return near.distance < 1e-7 && dot(near.normal, normalAtUV(oc, moved, u, v)) > TANGENT_COSINE;
     }),
   );
