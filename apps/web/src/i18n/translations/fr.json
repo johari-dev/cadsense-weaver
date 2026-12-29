@@ -4692,8 +4692,60 @@
   "b9051a0c8a181f6a": "La fusion place la forme d'Onshape dans votre espace de travail principal. Regardez-la d'abord, ou laissez l'agent corriger le brouillon.",
   "c6382c9f960ca85f": "Onshape a construit la même forme que cet ordinateur.",
   "3a6493181d9b4b7d": "Weaver n'a pas pu comparer la forme d'Onshape à une forme de cet ordinateur. Regardez le modèle avant de fusionner.",
+  "baf28328121ce132": ["Onshape n’a pas pu générer « ", ["name"], " »."],
+  "91e670fba94cdf42": ["Onshape a généré « ", ["name"], " » différemment."],
+  "3650bdd848ded3ac": [
+    "Impossible d’afficher « ",
+    ["name"],
+    " » pour le moment. Le résultat apparaîtra une fois qu’Onshape l’aura généré."
+  ],
   "5ce0a9e744bc0d05": "Formes",
   "561cb97be847181e": "Onshape",
+  "c065fcf4f2c4ea5a": [
+    "Les modifications de « ",
+    ["name"],
+    " » et de ",
+    ["count"],
+    " autres éléments ont été annulées mais restent visibles ici."
+  ],
+  "a08720891050522a": [
+    "La modification de « ",
+    ["name"],
+    " » a été annulée mais reste visible ici."
+  ],
+  "7fd2ef0870b81c70": [
+    "« ",
+    ["name"],
+    " » et ",
+    ["count"],
+    " autres éléments ont été supprimés mais restent visibles ici."
+  ],
+  "709718f277476dd8": ["« ", ["name"], " » a été supprimé mais reste visible ici."],
+  "30a2223e423dd390": [
+    "« ",
+    ["missing"],
+    " » et ",
+    ["count"],
+    " autres pièces ne montrent pas encore « ",
+    ["name"],
+    " »."
+  ],
+  "6d19ddf0708e6f89": ["« ", ["missing"], " » ne montre pas encore « ", ["name"], " »."],
+  "1e856ca50b30c1cc": [
+    "« ",
+    ["name"],
+    " » et ",
+    ["count"],
+    " autres éléments ne sont pas encore dessinés."
+  ],
+  "5ff4daef15e9c082": ["« ", ["name"], " » n’est pas encore dessiné."],
+  "9d08a0bbb4ffd1db": [
+    "« ",
+    ["name"],
+    " » et ",
+    ["count"],
+    " autres éléments seront visibles une fois générés par Onshape."
+  ],
   "07666d7c51844529": "Principal",
   "2924c027ab8ca81d": "Principal, d'Onshape",
   "b33170f529f000d0": "Cet ordinateur",
@@ -4755,6 +4807,7 @@
   "69ad56722096e4e5": "Branche principale Onshape",
   "2e1718311bb9aea9": "Non vérifié par Onshape",
   "0774304ed5b088ed": "Tel que synchronisé",
+  "dbcb7f476fdf6f6e": "Afficher la forme d’Onshape",
   "e217dbc4deaaabfe": "Formes",
   "a994d4e4accede16": "Supprimé",
   "4f2eea92d1368cf3": "Modifié",
@@ -8232,7 +8285,6 @@
   "73d3bd417103914d": "Entourer une zone pour poser une question",
   "2c6d90db4a0cd599": "Arête",
   "c2412deb990b9f1f": "La forme affichée date peut-être d'avant vos dernières modifications.",
-  "0f566e6ac5f4978e": "Cet ordinateur ne peut pas afficher cette modification. Onshape ne l'a pas encore vérifiée.",
   "61de1d716de36d86": "Cet ordinateur ne peut pas afficher cette fonction.",
   "4fe6c79e85ce94cb": "Cette fonction n'a pas pu être construite sur cet ordinateur.",
   "fb467e9bb0361669": ["La nouvelle fonction n'a pas été enregistrée. ", ["reason"]],
@@ -8389,14 +8441,6 @@
   "5ce624b5f7b1f649": "Pas d’aperçu des modifications pour cette pièce",
   "c35722467ff7a304": "Vous voyez donc la pièce sans vos modifications.",
   "5a1fe631be0350ce": "Vos modifications sont conservées. Les envoyer les vérifie dans Onshape.",
-  "9bed2e42144cccc5": [
-    "Affiché comme avant vos modifications : ",
-    ["names"],
-    " et ",
-    ["count"],
-    " de plus."
-  ],
-  "7f82bf3ff3ec8601": ["Affiché comme avant vos modifications : ", ["names"], "."],
   "3feb3116800873f0": "Certaines de vos modifications ne sont pas affichées",
   "38a593840ccc8ebb": [
     [
@@ -8408,9 +8452,15 @@
       }
     ]
   ],
-  "c5e293804b6df582": "Envoyer vos modifications les vérifie dans Onshape.",
   "0af7f2aa07a7e954": "Configurez un agent pour envoyer un message",
-  "795a33e189ecbd90": ["Que faut-il changer sur ", { "i": 1, "v": "v" }, " ?"],
+  "795a33e189ecbd90": [
+    "Que faut-il changer sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ?"
+  ],
   "ebf64faa4e2faaed": "Ouvrir un autre CAD",
   "156fb2cf39d219ca": "Ouvrir le lien"
 }

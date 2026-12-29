@@ -380,7 +380,7 @@ const watchPictures = async (page: Page) => {
       return cadSeen.times;
     });
 };
-const LOCAL_SHAPE = "Local only. Not checked by Onshape";
+const LOCAL_SHAPE = "Local only";
 const BRANCH_SHAPE = "Onshape · Temporary branch";
 /** The selected tile can change while the old canvas stays live. The label follows the drawing,
  * and Views is enabled once the viewer has the requested model. */
@@ -1204,11 +1204,11 @@ const editDraft = async (
   ...edits: ReadonlyArray<(draft: CadDraft) => CadOperation>
 ) => {
   const threadId = await currentThread(page);
-  await ask(page, (client) =>
+  return ask(page, (client) =>
     Effect.gen(function* () {
       const draft = yield* client["cad.readDraft"]({ threadId });
       const { revision } = draft;
-      yield* client["cad.updateDraft"]({
+      return yield* client["cad.updateDraft"]({
         threadId,
         revision,
         operations: edits.map((edit) => edit(draft)),
@@ -1406,11 +1406,11 @@ chapter("A restart during a send", async () => {
   const draftWidthOnScreen = async (page: Page) => {
     await panel()
       .getByRole("button", {
-        name: /^Now, from (this computer\. Not checked by Onshape|Onshape)$/,
+        name: /^Now, from (this computer|Onshape)$/,
         pressed: true,
       })
       .waitFor();
-    await waitForDrawing(/^(Local only\. Not checked by Onshape|Onshape preview)$/);
+    await waitForDrawing(/^(Local only|Onshape preview)$/);
     return widthOnScreen(page);
   };
   await step("Open the bracket, zoom out and change its width", async (page) => {
@@ -1627,7 +1627,7 @@ const NEW_FEATURES = 13;
 const seesLocalShape = async (page: Page) => {
   await panel()
     .getByRole("button", {
-      name: /^Now, from this computer\. Not checked by Onshape$/,
+      name: /^Now, from this computer$/,
       pressed: true,
     })
     .waitFor();
@@ -1688,7 +1688,7 @@ const agentSaid = (page: Page, text: string | RegExp) => page.getByText(text).fi
 /** Its shape is on screen, and the label says whose it is. */
 const seesMilestone = async (page: Page, name: string) => {
   await button(`${name}, a milestone`).and(page.locator("[aria-pressed=true]")).waitFor();
-  await waitForDrawing(`${name} · ${LOCAL_SHAPE}`);
+  await waitForDrawing(`${name} · ${LOCAL_SHAPE}. Not checked by Onshape`);
   return widthOnScreen(page);
 };
 const withoutUnits = (feature: OnshapeFeature | undefined) =>
@@ -3154,12 +3154,20 @@ chapter("A new part for the robot", async () => {
     "Its name and color are in main, and still there for the next change",
     async (page) => {
       const [look] = Object.values(newRobot.fake.main().looks);
-      await editDraft(page, (draft) => ({
+      const next = await editDraft(page, (draft) => ({
         _tag: "update-feature",
         feature: withParameter(featureNamed(draft, "#width"), "lengthValue", {
           expression: "90 mm",
         }),
       }));
+      // cad_check samples the drawing. Let the local build reach this edit before asking for names.
+      const threadId = await currentThread(page);
+      await ask(page, (client) =>
+        client["cad.subscribeLocalRebuild"]({ threadId }).pipe(
+          Stream.filter(({ result }) => result?.draftRevision === next.revision),
+          Stream.runHead,
+        ),
+      );
       await sendMessage("What is the part called?");
       await agentSaid(page, /^The part is "Tower gusset"; part 1 of/);
       return [
@@ -3590,16 +3598,31 @@ chapter("An exact draft before Send", async () => {
       await button("14 features").waitFor();
       original = await widthOnScreen(page);
     });
-    await step("A chat edit waits on the preview branch and leaves main alone", async () => {
-      fake.interfere({ on: isTableWrite, before: Effect.promise(() => release.promise) });
-      await draftSize("plate_width", "60 mm");
-      await sees(/Exact shape is coming|Exact shape in about/);
-      await until("the preview branch", () => fake.branches().length === 1);
-      return [
-        check("Main's width", shared.width(), 80),
-        check("Merges", calls().filter(isMerge).length, 0),
-      ];
-    });
+    await step(
+      "Chat answers while the preview write is held and leaves main alone",
+      async (page) => {
+        const writing = Promise.withResolvers<void>();
+        fake.interfere({
+          on: isTableWrite,
+          before: Effect.promise(() => {
+            writing.resolve();
+            return release.promise;
+          }),
+        });
+        const progress = await watchWords(page, /Exact shape is coming|Exact shape in about/);
+        await draftSize("plate_width", "60 mm");
+        await agentSaid(page, "I set #plate_width to 60 mm in the draft.");
+        await Effect.runPromise(
+          Effect.promise(() => writing.promise).pipe(Effect.timeout("30 seconds")),
+        );
+        return [
+          check("Preview progress during the chat edit", await progress.all(), []),
+          check("Preview branches", fake.branches().length, 1),
+          check("Main's width", shared.width(), 80),
+          check("Merges", calls().filter(isMerge).length, 0),
+        ];
+      },
+    );
     await step("The actual drawing gets narrower without sending", async (page) => {
       release.resolve();
       await panel()

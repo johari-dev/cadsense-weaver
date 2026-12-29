@@ -237,7 +237,7 @@ const PAIR_FUNCTIONS = new Set("atan2 min max".split(" "));
  * (`2.5 mm`, `(32/2) mm`), units have short names, and `#name` reads a variable. Anything else a dialog accepts
  * (`1 1/2 in`) stops the feature rather than being read as something it isn't.
  */
-function quantity(expression: string): string {
+export function quantity(expression: string): string {
   const tokens = [
     ...expression.matchAll(
       /\s*(?:(?<number>(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)|#(?<variable>[A-Za-z_]\w*)|(?<word>[A-Za-z_]\w*)|(?<sign>[-+*/^(),]))\s*/gy,

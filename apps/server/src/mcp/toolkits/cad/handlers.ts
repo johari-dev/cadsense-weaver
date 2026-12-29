@@ -17,6 +17,7 @@ import type { Toolkit } from "effect/ai";
 
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
+import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
@@ -28,6 +29,7 @@ import {
   looksWith,
   nameAfter,
   notNamedLines,
+  partialPartLines,
   partLines,
   partsMeant,
 } from "./looks.ts";
@@ -47,7 +49,7 @@ import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { withObviousConstraints, withoutOutdated } from "./obviousConstraints.ts";
 import { incompleteInputs, newProblems, unknownName } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
-import { checkPreview, previewNotice } from "./preview.ts";
+import { currentVerdict, previewNotice, scheduleCheck, sketchNotice } from "./preview.ts";
 import { rebuildDraft } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
 import { settled } from "./settled.ts";
@@ -59,13 +61,8 @@ import * as UserWords from "./userWords.ts";
 
 const FEATURES_PER_PAGE = 60;
 const MAX_LINES = 60;
-/** Tools of agents end at about a minute, and cad_check still looks for the bodies after this. */
-const REBUILT_BY_MS = 50_000;
-/**
- * Names wait for the shape until then, counted from the start of the edit. A call that is cut off looks like a
- * failed edit, and would be sent again.
- */
-const NAMED_BY_MS = 30_000;
+/** One budget after the save for local geometry, names and dimensions. */
+const LOCAL_RESULT_MS = 2_000;
 /**
  * Until then a name waits for the parts that were there before the edit. After it, the robot is looked at once
  * more, which can take over 15 seconds. Features that come along get more room for that: a name can wait.
@@ -75,8 +72,6 @@ const BODIES_BY_MS = { withFeatures: 26_000, alone: 29_500 };
 const PREPARED_BY_MS = 45_000;
 /** By then it has an answer, also when the disk has none. */
 const ANSWERED_BY_MS = 50_000;
-/** So long it waits for the rebuild that its answer tells of. Large parts can take longer. */
-const TOLD_BY_MS = 35_000;
 /** Of the parts in its answer. cad_check lists more. */
 const MAX_PARTS_TOLD = 8;
 
@@ -330,7 +325,7 @@ const withUserWords = Effect.fn("CadToolkit.withUserWords")(function* <A extends
   const words = yield* UserWords.UserWords;
   const userSaid = yield* words
     .within(yield* threadId)
-    .pipe(Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.succeed(null) }));
+    .pipe(Effect.timeoutOrElse({ duration: 100, orElse: () => Effect.succeed(null) }));
   return userSaid === null ? answer : { ...answer, userSaid };
 });
 
@@ -515,7 +510,7 @@ const handlersWith = (
           // Looking for the bodies can take long, and the robot can have been synced meanwhile.
           const late = (yield* partLag) ?? lag;
           const looks = isOnlyNames ? looksWith(draft, meant, bodies).looks : null;
-          return { operations, held, variableChanges, meant, refused, late, looks, bodies };
+          return { draft, operations, held, variableChanges, meant, refused, late, looks, bodies };
         });
         const ready = yield* inTime(preparing, yield* left(PREPARED_BY_MS));
         if (ready === null)
@@ -524,7 +519,11 @@ const handlersWith = (
           );
         const { operations, held, variableChanges, meant, refused, late, looks, bodies } = ready;
         // This edit may be the first tool call since Onshape rejected the preceding draft.
-        const prior = yield* previewNotice(yield* CadBatches.CadBatches, thread, revision);
+        const batches = yield* CadBatches.CadBatches;
+        const caller = (yield* McpInvocationContext.McpInvocationContext).thread;
+        const verdict = yield* currentVerdict(batches, caller);
+        const local = yield* CadLocalRebuilds.CadLocalRebuilds;
+        const previous = yield* local.current({ threadId: thread });
         const drawn = yield* inTime(
           mirror
             .updateDraft(
@@ -537,7 +536,7 @@ const handlersWith = (
               },
               "agent",
             )
-            .pipe(Effect.catch(refusal)),
+            .pipe(Effect.catch(refusal), Effect.tap(scheduleCheck(thread))),
           yield* left(ANSWERED_BY_MS),
         );
         if (drawn === null)
@@ -545,19 +544,29 @@ const handlersWith = (
             "Saving takes very long on this computer, and nobody knows yet whether this edit is saved. Use cad_read before you send it again.",
           );
         // The edit is saved, so nothing after this may look like a failed edit, not even a defect.
+        const localBy = (yield* Clock.currentTimeMillis) - startedAt + LOCAL_RESULT_MS;
+        const notices = previewNotice(
+          caller,
+          (yield* currentVerdict(batches, caller, revision)) ?? verdict,
+          revision,
+        );
+        notices.push(...sketchNotice(caller, previous.result, ready.draft, true));
         let savedRevision = drawn.revision;
         return yield* Effect.gen(function* () {
           const named =
             looks !== null || meant.length === 0
               ? { ...drawn, refused: [], bodies: looks === null ? [] : bodies, isUnsure: false }
               : yield* nameAfter(thread, drawn.revision, operations, meant, {
-                  forShape: yield* left(NAMED_BY_MS),
+                  forShape: yield* left(localBy),
                   forAll: yield* left(ANSWERED_BY_MS),
                 });
           savedRevision = named.revision;
           const allRefused = [...refused, ...named.refused];
           const notNamed = bounded(notNamedLines(allRefused));
-          const after = yield* inTime(readDraft.pipe(Effect.orElseSucceed(() => null)), 4_000);
+          const after = yield* inTime(
+            readDraft.pipe(Effect.orElseSucceed(() => null)),
+            Math.max(100, yield* left(localBy)),
+          );
           if (named.isUnsure)
             return {
               // The last one that is sure. A later one may hold somebody else's edits.
@@ -566,7 +575,7 @@ const handlersWith = (
               problems: [],
               ...(notNamed.length > 0 && { notNamed }),
               warning:
-                "The features are saved. Saving the names takes very long, and nobody knows yet whether they are set. Use cad_read, then cad_check.",
+                "The features are saved. Saving the names takes very long, and nobody knows yet whether they are set.",
             };
           if (after?.revision !== named.revision)
             return {
@@ -574,11 +583,11 @@ const handlersWith = (
               changes: [],
               problems: [],
               ...(notNamed.length > 0 && { notNamed }),
-              warning: `Saved, but not checked: ${
+              warning: `Saved, but ${
                 after === null
                   ? "the draft could not be read again"
                   : "the draft changed again right after"
-              }. Use cad_read, then cad_check.`,
+              }.`,
             };
           // An assembly revision without a named part can only set shared sizes. The panel
           // follows the saved revision and builds its preview independently.
@@ -591,7 +600,7 @@ const handlersWith = (
               problems,
               rebuilt: [
                 "Saved in the draft. The panel previews separately.",
-                ...(!warning && problems.length === 0 && prior.length === 0
+                ...(!warning && problems.length === 0 && notices.length === 0
                   ? [
                       "Answer now without further reads or views. Give the old and new values without variable names.",
                     ]
@@ -603,14 +612,14 @@ const handlersWith = (
           const { lines: rebuilt, result } = yield* rebuildDraft(
             thread,
             after,
-            yield* left(TOLD_BY_MS),
+            yield* left(localBy),
           );
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
           const made =
             result &&
             (yield* inTime(
               drawing.bodiesIn({ threadId: thread, result }).pipe(Effect.orElseSucceed(() => null)),
-              Math.min(3_000, yield* left(ANSWERED_BY_MS)),
+              yield* left(localBy),
             ));
           const isOnlyNames = looks !== null;
           // Names alone can be for parts as Onshape had them, which are not what came of this edit.
@@ -624,6 +633,7 @@ const handlersWith = (
             looseSketches(operations, after.workingFeatures),
           ].flatMap((line) => (line === null ? [] : [clip(line)]));
           const stillNotNamed = allRefused.filter((one) => !isSetAlready(after, seen, one));
+          notices.push(...sketchNotice(caller, result, after));
           return {
             revision: named.revision,
             changes,
@@ -631,7 +641,7 @@ const handlersWith = (
             rebuilt: bounded([
               // There is a shape, so nobody may take an empty list for a draft without parts.
               ...(result !== null && result.modelId !== null && !made?.length
-                ? ["Which parts came out could not be seen now. Use cad_check for them."]
+                ? ["Which parts came out could not be seen now."]
                 : []),
               ...rebuilt,
             ]),
@@ -640,7 +650,7 @@ const handlersWith = (
               ...(cameOut.length === 0 ? [] : lost),
               ...parts.slice(0, MAX_PARTS_TOLD),
               ...(parts.length > MAX_PARTS_TOLD
-                ? [`${parts.length - MAX_PARTS_TOLD} more. cad_check lists more of them.`]
+                ? [`${parts.length - MAX_PARTS_TOLD} more parts.`]
                 : []),
             ]),
             ...(stillNotNamed.length > 0 && { notNamed: bounded(notNamedLines(stillNotNamed)) }),
@@ -655,11 +665,11 @@ const handlersWith = (
                 changes: [],
                 problems: [],
                 warning:
-                  "Saved, but this computer could not look at what came of it, and names of parts may not be set. Use cad_read, then cad_check.",
+                  "Saved, but this computer could not look at what came of it, and names of parts may not be set.",
               }),
             ),
           ),
-          Effect.map((answer) => (prior.length ? { ...answer, preview: prior } : answer)),
+          Effect.map((answer) => (notices.length ? { ...answer, preview: notices } : answer)),
         );
       }).pipe(withUserWords),
     // From the first moment, because agents ask for the result in the same one.
@@ -671,29 +681,45 @@ const handlersWith = (
   ),
   cad_check: McpToolAccess.reads(() =>
     Effect.gen(function* () {
-      const startedAt = yield* Clock.currentTimeMillis;
-      const { early, lag } = yield* settled;
-      const draft = yield* readDraft;
+      const id = yield* threadId;
+      const { early, lag } = yield* settled.pipe(
+        Effect.timeoutOrElse({
+          duration: 200,
+          orElse: () =>
+            Effect.succeed({
+              early:
+                "An edit or assembly update may still be in progress. This snapshot can predate it.",
+              lag: null,
+            }),
+        }),
+      );
+      const draft = yield* inTime(readDraft, 250);
+      if (!draft) return yield* invalid("The local draft is busy. No snapshot is available.");
       const { problems, withoutRules, untraceable } = checkDraft(draft);
-      const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
-      const { lines: rebuilt, result } = yield* rebuildDraft(
-        yield* threadId,
-        draft,
-        Math.max(0, REBUILT_BY_MS - spentMs),
-      );
+      const { lines: rebuilt, result } = yield* rebuildDraft(id, draft);
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-      const areOfDraft = result !== null && result.modelId !== null;
-      const bodies = yield* (
-        areOfDraft
-          ? drawing.bodiesIn({ threadId: yield* threadId, result })
-          : // Where this computer built nothing, as Onshape had them at the last sync, so without their sizes.
-            drawing.bodiesAt({ threadId: yield* threadId, draftRevision: draft.revision })
-      ).pipe(
-        Effect.timeout("5 seconds"),
-        Effect.orElseSucceed(() => []),
-      );
-      const { parts, lost } = partLines(draft, bodies, areOfDraft);
+      const modelId = result?.partly?.modelId ?? result?.modelId ?? null;
+      const includeSynced =
+        !draft.operations.length && !draft.variableChanges.length && !draft.partLooks?.length;
+      const bodies =
+        result === null
+          ? []
+          : ((yield* inTime(
+              drawing
+                .bodiesIn({
+                  threadId: id,
+                  result: { draftRevision: result.draftRevision, stop: result.stop, modelId },
+                  includeSynced,
+                })
+                .pipe(Effect.orElseSucceed(() => [])),
+              100,
+            )) ?? []);
+      const { parts, lost } = result?.partly
+        ? { parts: partialPartLines(bodies, result.partly), lost: [] }
+        : partLines(draft, bodies, modelId !== null);
       const notChecked = [
+        ...(result?.partly && bodies.length ? ["Sizes measure the local drawing only."] : []),
+        ...(result?.partly?.missesParts ? ["Some parts are missing from the drawing."] : []),
         ...(early === null ? [] : [early]),
         ...(lag === null ? [] : [lag.words]),
         ...(problems.length > MAX_LINES
@@ -712,12 +738,6 @@ const handlersWith = (
             ]),
       ];
       const changes = bounded([...lookLines(draft, bodies), ...changeLines(draft)]);
-      const preview = yield* checkPreview(
-        yield* threadId,
-        draft.revision,
-        result,
-        55_000 - ((yield* Clock.currentTimeMillis) - startedAt),
-      );
       const asked = yield* session;
       const isTold =
         changes.length > 0 &&
@@ -728,9 +748,10 @@ const handlersWith = (
       // Once, because later the agent may have lost the list.
       told.delete(asked);
       return {
-        ...(yield* lastSend(yield* threadId, draft)),
+        ...((yield* inTime(lastSend(id, draft), 100)) ?? {
+          sent: ["Last Send status unknown. Do not send again."],
+        }),
         revision: draft.revision,
-        ...(preview.length > 0 && { preview }),
         changes: isTold ? ["As cad_edit just listed them."] : changes,
         problems: boundedProblems(problems),
         rebuilt: bounded(rebuilt),

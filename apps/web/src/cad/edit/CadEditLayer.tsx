@@ -1285,7 +1285,7 @@ function LocalNote(props: {
   /** The draft has changed since. */
   readonly isOlder: boolean;
 }) {
-  const { features, leftOut } = props.result.partly ?? props.result;
+  const { features } = props.result.partly ?? props.result;
   const { featureId } = props.feature;
   const built = features.find((each) => each.featureId === featureId);
   if (built === undefined || props.isOlder) {
@@ -1298,11 +1298,7 @@ function LocalNote(props: {
   if (built.status === "NOT_BUILT") {
     return (
       <Note>
-        {leftOut.some((each) => each.featureId === featureId) ? (
-          <T>This computer cannot show this change. Onshape has not checked it yet.</T>
-        ) : (
-          <T>This computer cannot show this feature.</T>
-        )}
+        <T>This computer cannot show this feature.</T>
       </Note>
     );
   }

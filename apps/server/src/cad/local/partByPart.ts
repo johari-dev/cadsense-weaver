@@ -85,7 +85,7 @@ const workIn = (rebuild: Rebuild, featureId: string) => {
 /** Follow a swept body's boundary through the sketch region to the original drawn curves.
  * Split or overlapping curves do not identify a region uniquely. Never compare transient ids
  * across rebuilds. */
-const bodiesOf = ({ geometry }: Rebuild): Part[] => {
+const bodiesOf = ({ geometry }: Rebuild, unchangedSketches?: ReadonlySet<string>): Part[] => {
   if (!geometry) return [];
   const { entities, origins } = geometry;
   const pieces = new Map<string, number>();
@@ -121,6 +121,9 @@ const bodiesOf = ({ geometry }: Rebuild): Part[] => {
       if (pieces.get(source) !== 1) return;
       const curve = entities.get(source)?.sketch;
       if (!curve?.entityId) return;
+      // A pattern may repeat multiple seeds. Only this seed's own curves
+      // can prove or disqualify its profile.
+      if (unchangedSketches && !unchangedSketches.has(curve.sketchId[0] ?? "")) return;
       curves.add(JSON.stringify([curve.sketchId, curve.entityId]));
     }
     if (curves.size === sweep.from.length) return JSON.stringify([...curves].sort());
@@ -188,7 +191,17 @@ export const partByPart = ({
 }): PartByPart => {
   const theirs = readShapeFile(onshape);
   const ours = drawn && readShapeFile(drawn);
-  const [then, now] = [base.bodies, bodiesOf(draft)];
+  const keepsOutlines = sameOutlines(original, features);
+  const unchangedSketches = keepsOutlines
+    ? undefined
+    : new Set<string>(
+        original.flatMap((one) => {
+          if (one.featureType !== "newSketch") return [];
+          const current = features.find((f) => f.featureId === one.featureId);
+          return current && sameOutlines([one], [current]) ? [one.featureId] : [];
+        }),
+      );
+  const [then, now] = [base.bodies, bodiesOf(draft, unchangedSketches)];
   const twins = new Set(known.values());
   const unknown = theirs.header.parts
     .filter(({ partId }) => !twins.has(partId))
@@ -340,7 +353,30 @@ export const partByPart = ({
     )
       lower(doubtful, part.partId, -1);
   }
-  for (const { family, gone, made, isKnown } of sorted) {
+  for (const { family, old, current, gone, made, isKnown } of sorted) {
+    // A pair trading places can leave the set of shapes completely unchanged.
+    // Doubt only the matched occurrence here. Its geometry is still correct,
+    // and a different seed of this pattern may have a proven identity.
+    for (const part of old) {
+      const match = changes.sameShape.get(part.id);
+      if (match === undefined) continue;
+      const other = now.find((one) => one.id === match);
+      const twin = known.get(part.id);
+      if (!other || twin === undefined) continue;
+      const sibling = (one: Part) => wayOf(one) === wayOf(part);
+      // Split curves give neither sibling a usable profile. Equal geometry
+      // then only suffices while their source has not changed.
+      if (
+        !sibling(other) ||
+        other.profile !== part.profile ||
+        (!part.profile &&
+          (old.filter(sibling).length > 1 || current.filter(sibling).length > 1) &&
+          makersOf(part).some(
+            (maker) => changes.features.has(maker) || meet(madeWith(maker), changes.features),
+          ))
+      )
+        lower(doubtful, twin, -1);
+    }
     // A failed creator can lose its own outputs even when it never works on existing parts.
     const reaching = changed.filter(
       (one) =>
@@ -399,15 +435,6 @@ export const partByPart = ({
     });
   }
 
-  const keepsOutlines = sameOutlines(original, features);
-  // A new sketch can supply a cut without replacing any source curves.
-  // Across an insertion, require the actual profile on both sides of the match.
-  const keepsOriginals =
-    keepsOutlines ||
-    sameOutlines(
-      original,
-      features.filter((one) => before.has(one.featureId)),
-    );
   const replaced = new Set<string>();
   const withheld = new Set<string>();
   // What someone's feature did is not known here. Once it is gone or another, a part can be back that it took.
@@ -462,7 +489,7 @@ export const partByPart = ({
       const candidate =
         candidates.length === 1 && matching(after).length === 1 ? candidates[0] : undefined;
       const prior =
-        keepsOriginals && before.length === after.length && candidate && gone.includes(candidate)
+        before.length === after.length && candidate && gone.includes(candidate)
           ? known.get(candidate.id)
           : undefined;
       const syncedPartId =

@@ -24,6 +24,14 @@ import { describe, ellipsePoint, freeEnds, isFree } from "./Sketch.ts";
 
 type Vars = Float64Array;
 
+/** Positions in the sketch plane, in metres, for a directional dimension that reverses a point. */
+export interface SketchMove {
+  readonly constraintId: string;
+  readonly entityId: string;
+  readonly drawn: Vec2;
+  readonly solved: Vec2;
+}
+
 /** A sketch point as a function of the unknowns. */
 interface Point {
   readonly deps: readonly number[];
@@ -1470,6 +1478,7 @@ export function solveConstraints(
   unsupported: (message: string) => never = (message) => {
     throw new Error(message);
   },
+  moves?: SketchMove[],
 ): SketchEntity[] | null {
   if (constraints.length === 0) return [...entities];
   const layout = new Layout(entities, () =>
@@ -1784,6 +1793,30 @@ export function solveConstraints(
   for (const constraint of constraints) {
     if (constraint.type !== "DISTANCE" || !constraint.first || !constraint.second) continue;
     const [l, m] = [constraint.first, constraint.second].map((ref) => layout.resolve(ref));
+    // Record the contradiction, not every resize. One end stays in place and
+    // the other was drawn at the dimensioned distance on the opposite side.
+    if (
+      moves &&
+      l?.kind === "point" &&
+      m?.kind === "point" &&
+      constraint.direction !== "MINIMUM" &&
+      constraint.alignment !== "UNSPECIFIED"
+    ) {
+      const axis = constraint.direction === "HORIZONTAL" ? 0 : 1;
+      for (const [point, anchor] of [
+        [l, m],
+        [m, l],
+      ] as const) {
+        const drawn = point.point.at(x0);
+        const solved = point.point.at(x);
+        const origin = anchor.point.at(x0)[axis];
+        if (Math.abs(anchor.point.at(x)[axis] - origin) > ZERO_LENGTH) continue;
+        const start = drawn[axis] - origin;
+        const end = solved[axis] - origin;
+        if (Math.abs(start) > ZERO_LENGTH && start * end < 0 && Math.abs(start + end) <= 1e-7)
+          moves.push({ constraintId: constraint.id, entityId: point.owner, drawn, solved });
+      }
+    }
     // Measured around one center, a distance says nothing about its circles once they part.
     const centers = [l, m].map((g) =>
       g?.kind === "circle" ? g.center : g?.kind === "point" ? g.point : null,

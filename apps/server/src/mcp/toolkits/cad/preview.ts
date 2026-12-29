@@ -1,90 +1,167 @@
-import type { CadDraftPreview, CadLocalResult, ThreadId } from "@t3tools/contracts";
+import type {
+  CadDraft,
+  CadDraftCause,
+  CadDraftVerdict,
+  CadLocalResult,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
-
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
+import type * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
+import type * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import type { McpThreadCaller } from "../../McpInvocationContext.ts";
+import { inTime } from "./inTime.ts";
+import { matchesDraft } from "./rebuilt.ts";
 
-const waiting = (state: CadDraftPreview) =>
-  state._tag === "building" || (state._tag === "ready" && state.checking);
-const again =
-  "Onshape has not finished checking the preview. Use cad_check again before answering.";
-
-const failed = (state: Extract<CadDraftPreview, { _tag: "failed" }>, earlier = false) => {
-  const where = state.studio ? ` in "${state.studio}"` : "";
-  const problems = state.problems.filter(
-    (p) => !p.brokenBefore && (p.status === "ERROR" || p.status === "UNKNOWN"),
+export const currentVerdict = (
+  batches: CadBatches.CadBatches["Service"],
+  caller: McpThreadCaller,
+  draftRevision?: number,
+) =>
+  inTime(
+    batches
+      .currentVerdict({
+        threadId: caller.threadId,
+        ...(draftRevision === undefined ? {} : { draftRevision }),
+      })
+      .pipe(Effect.catchDefect(() => Effect.succeed(null))),
+    100,
   );
+
+/** Schedule inside the save fiber so a late disk write still gets checked. */
+export const scheduleCheck =
+  (threadId: ThreadId) =>
+  ({ revision }: { readonly revision: number }) =>
+    Effect.flatMap(CadBatches.CadBatches, (batches) =>
+      batches.checkDraft({ threadId, draftRevision: revision }),
+    ).pipe(
+      Effect.catchDefect((defect) =>
+        Effect.logWarning("Could not schedule the background draft check.", { defect }),
+      ),
+    );
+
+// The registry keeps this caller for the lifetime of its credential, across all CAD tools.
+const delivered = new WeakMap<McpThreadCaller, { revision: number; causes: Set<string> }>();
+
+const seenFor = (caller: McpThreadCaller, revision: number) => {
+  const seen = delivered.get(caller);
+  if (seen && seen.revision > revision) return null;
+  if (seen?.revision === revision) return seen.causes;
+  const causes = new Set<string>();
+  delivered.set(caller, { revision, causes });
+  return causes;
+};
+
+const mm = (value: number) => `${value > 0 ? "+" : ""}${Number((value * 1000).toPrecision(5))}`;
+
+/** These are solved sketch coordinates, independent of any Onshape refusal. */
+export const sketchNotice = (
+  caller: McpThreadCaller,
+  result: CadLocalResult | null,
+  draft: CadDraft,
+  beforeEdit = false,
+) => {
+  const moves = result?.partly?.sketchMoves;
+  if (!result || !moves?.length || !matchesDraft(result, draft)) return [];
+  const seen = seenFor(caller, draft.revision);
+  if (!seen || seen.has("sketchMoves")) return [];
+  const groups = new Map<string, { feature: string; points: Set<string>; change: string }>();
+  const hints = new Set<string>();
+  for (const { featureId, entityId, drawn, solved } of moves) {
+    for (const axis of [0, 1] as const) {
+      if (mm(drawn[axis]) === mm(solved[axis])) continue;
+      const change = `${axis === 0 ? "x" : "y"} ${mm(drawn[axis])} to ${mm(solved[axis])} mm`;
+      const key = `${featureId}/${change}`;
+      const group = groups.get(key) ?? { feature: featureId, points: new Set<string>(), change };
+      group.points.add(entityId);
+      groups.set(key, group);
+      // The fixed end can be another point, away from the origin.
+      if (drawn[axis] * solved[axis] >= 0 || Math.abs(drawn[axis] + solved[axis]) > 1e-7) continue;
+      const negative = drawn[axis] < 0;
+      const side =
+        axis === 0 ? (negative ? "on the left" : "on the right") : negative ? "below" : "above";
+      const order = negative
+        ? "the point first and the origin second"
+        : "the origin first and the point second";
+      hints.add(
+        `To put the point ${side} with a positive ALIGNED distance from the origin, name ${order}.`,
+      );
+    }
+  }
+  if (!groups.size) return [];
+  seen.add("sketchMoves");
   return [
-    `Onshape could not build draft revision ${state.draftRevision}${where}${earlier ? " before this edit" : ""}.`,
-    earlier
-      ? "Run cad_check on the new draft to verify the fix."
-      : "Fix the cause yourself, then run cad_check again.",
-    ...problems
+    `Check the sketch dimensions in draft revision ${draft.revision}${beforeEdit ? " before this edit" : ""}.`,
+    ...Array.from(groups.values())
       .slice(0, 12)
-      .map(({ name, featureId, parameterId, reason }) =>
-        `"${name}" (${featureId})${parameterId ? " input " + parameterId : ""}: ${reason ?? "No reason given."}`.slice(
+      .map(({ feature, points, change }) =>
+        `In ${feature} the dimensions put ${[...points].join(", ")} on the opposite side from where you drew them (${change}).`.slice(
           0,
           500,
         ),
       ),
+    ...(groups.size > 12 ? [`${groups.size - 12} more sketch movements.`] : []),
+    ...hints,
+    "Features that depend on these sketches are not drawn until the dimensions are corrected.",
   ];
 };
 
-/** The panel owns the branch. Even a complete local result cannot overrule a refusal. */
-export const checkPreview = Effect.fn("CadToolkit.checkPreview")(function* (
-  threadId: ThreadId,
-  revision: number,
-  local: CadLocalResult | null,
-  waitMs: number,
+/** Sample a finished drawing only. Reopen the draft only to verify an unseen warning. */
+export const lateSketch = Effect.fnUntraced(function* (
+  caller: McpThreadCaller,
+  local: CadLocalRebuilds.CadLocalRebuilds["Service"],
+  mirror: CadMirror.CadMirror["Service"],
 ) {
-  const batches = yield* CadBatches.CadBatches;
-  let started = false;
-  const answer = yield* batches.previewStatus({ threadId }, local).pipe(
-    Stream.filter((state) => {
-      if (!state || state.draftRevision !== revision || !waiting(state)) return true;
-      started = true;
-      return false;
-    }),
-    Stream.runHead,
-    Effect.map(Option.getOrNull),
-    Effect.timeoutOrElse({
-      duration: Math.max(0, waitMs),
-      orElse: () => Effect.succeed("timeout" as const),
-    }),
-  );
-  if (answer === "timeout" || answer?._tag === "building") return [again];
-  if (!answer || answer.draftRevision !== revision)
-    return started
-      ? ["The preview stopped before verification. Check the current draft again."]
-      : [];
-  if (answer._tag === "failed") return failed(answer);
-  if (answer._tag === "ready")
-    return [
-      "Onshape rebuilt this draft on the temporary preview branch. Only the user can send it to main.",
-    ];
-  return [
-    `The Onshape preview is unavailable (${answer.reason}). The local rebuild alone cannot confirm it.`,
-  ];
+  const input = { threadId: caller.threadId };
+  const { result } = yield* local.current(input);
+  if (!result?.partly?.sketchMoves?.length) return [];
+  const seen = delivered.get(caller);
+  if (seen?.revision === result.draftRevision && seen.causes.has("sketchMoves")) return [];
+  const draft = yield* inTime(mirror.readDraft(input).pipe(Effect.orElseSucceed(() => null)), 100);
+  return draft ? sketchNotice(caller, result, draft) : [];
 });
 
-/** Other tools report a refusal immediately, without waiting for an unfinished check. */
-export const previewNotice = Effect.fn("CadToolkit.previewNotice")(function* (
-  batches: CadBatches.CadBatches["Service"],
-  threadId: ThreadId,
+const describe = (cause: CadDraftCause) => {
+  switch (cause._tag) {
+    case "failed": {
+      const { name, featureId, parameterId, reason, status, brokenBefore } = cause.problem;
+      if (brokenBefore || status !== "ERROR") return null;
+      return `"${name || featureId}" (${featureId})${parameterId ? " input " + parameterId : ""}: ${reason ?? "Onshape could not build this feature."}`;
+    }
+    case "missing":
+      return `"${cause.name}" is missing in Onshape.`;
+    case "extra":
+      return `"${cause.name}" is an extra part in Onshape.`;
+    case "different":
+      return `"${cause.name}" differs from the local shape by ${Number((cause.off * 1000).toPrecision(4))} mm.`;
+  }
+};
+
+/** Claim each cause when returning a result, so racing tools cannot announce it twice. */
+export const previewNotice = (
+  caller: McpThreadCaller,
+  verdict: CadDraftVerdict | null,
   beforeEdit?: number,
-) {
-  const state = yield* batches
-    .previewStatus({ threadId })
-    .pipe(
-      Stream.runHead,
-      Effect.map(Option.getOrNull),
-      Effect.timeoutOrElse({ duration: "500 millis", orElse: () => Effect.succeed(null) }),
-    );
-  if (beforeEdit !== undefined)
-    return state?._tag === "failed" && state.draftRevision === beforeEdit
-      ? failed(state, true)
-      : [];
-  if (state?._tag === "failed") return failed(state);
-  return [];
-});
+) => {
+  if (!verdict || verdict._tag !== "disagrees") return [];
+  const revision = verdict.draftRevision;
+  if (beforeEdit !== undefined && revision !== beforeEdit) return [];
+  const seen = seenFor(caller, revision);
+  if (!seen) return [];
+  const lines: string[] = [];
+  for (const cause of verdict.causes) {
+    const id = cause._tag === "failed" ? cause.problem.featureId : cause.partId;
+    const key = `${cause._tag}/${id}`;
+    if (seen.has(key)) continue;
+    const line = describe(cause);
+    if (line === null) continue;
+    if (lines.length < 12) seen.add(key);
+    lines.push(line.slice(0, 500));
+  }
+  if (!lines.length) return [];
+  return [
+    `Onshape found a problem with draft revision ${revision}${beforeEdit === undefined ? "" : " before this edit"}.`,
+    ...lines.slice(0, 12),
+    ...(lines.length > 12 ? [`${lines.length - 12} more problems.`] : []),
+  ];
+};
