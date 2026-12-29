@@ -38,7 +38,7 @@ import { readShapeFile } from "../models/joinParts.ts";
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
-import { type MirrorPlane, previewBodies } from "./previewBodies.ts";
+import { type MirrorPlane, type Present, previewBodies } from "./previewBodies.ts";
 import { knownParts, originalParts, partByPart, type PartByPart } from "./partByPart.ts";
 
 export type TableVariable = { readonly name: string } & (
@@ -452,18 +452,25 @@ function placementGeometry(
   runtime: FeatureScriptRuntime,
   rebuild: Rebuild,
   available: (id: string) => boolean,
+  synced: ReadonlyMap<string, string>,
 ) {
-  const resolve = (query: string) => {
+  const resolve = (query: string, present: Present) => {
     const found = rebuild.find(rebuild.features.length, query);
     const entity = found?.length === 1 ? rebuild.geometry?.entities.get(found[0]!) : undefined;
     if (!entity || !entity.createdBy[0] || !available(entity.createdBy[0])) return null;
+    const body = rebuild.geometry?.entities.get(entity.body);
+    if (!body) return null;
+    if (!body.construction && !body.sketch) {
+      const id = synced.get(body.id);
+      if (!id || !present(id)) return null;
+    }
     const pick = runtime.callStd("query.fs", "qTransient", [entity.id]);
     return { entity, pick };
   };
   return {
-    plane(query: string): MirrorPlane | null {
+    plane(query: string, present: Present): MirrorPlane | null {
       try {
-        const selected = resolve(query);
+        const selected = resolve(query, present);
         if (!selected) return null;
         const plane = runtime.callStd("evaluate.fs", "evPlane", [
           rebuild.context,
@@ -479,9 +486,9 @@ function placementGeometry(
         return null;
       }
     },
-    direction(query: string) {
+    direction(query: string, present: Present) {
       try {
-        const selected = resolve(query);
+        const selected = resolve(query, present);
         if (!selected || !rebuild.oc) return null;
         const { entity, pick } = selected;
         if (entity.type === "EDGE") {
@@ -779,6 +786,13 @@ export const makeBuilder = (
       );
       const synced = new Set(original.features.map((f) => f.featureId));
       const issues = new Map<OnshapeFeatureId, string>();
+      const placed = new Map<string, string>();
+      for (const [before, after] of changes.sameShape) {
+        const id = known.get(before);
+        if (id) placed.set(after, id);
+      }
+      for (const part of shown.made)
+        if (part.syncedPartId) placed.set(part.partId, part.syncedPartId);
       const combined = previewBodies(
         original.onshape,
         input.bodyEdits,
@@ -798,6 +812,7 @@ export const makeBuilder = (
             runtime,
             draft.rebuild,
             (id) => built.has(id) && !byId.get(id)?.suppressed && !restored?.has(id),
+            placed,
           ),
         },
       );

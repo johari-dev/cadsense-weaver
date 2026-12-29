@@ -223,13 +223,15 @@ type Quantity = (expression: string, kind: "distance" | "count") => number | nul
 export type MirrorPlane = { normal: Offset; origin: Offset };
 type Reflection = number | MirrorPlane;
 
+export type Present = (syncedId: string) => boolean;
+
 type Solved = {
   quantity: Quantity;
-  direction: (query: string) => Offset | null;
-  plane: (query: string) => MirrorPlane | null;
+  direction: (query: string, present: Present) => Offset | null;
+  plane: (query: string, present: Present) => MirrorPlane | null;
 };
 
-function placements(type: string, params: ParametersById, solved?: Solved) {
+function placements(type: string, params: ParametersById, present: Present, solved?: Solved) {
   // A new parameter can change the meaning of the operation. Only accept
   // the options read on this branch, even if the others look harmless.
   const used = new Set(["entities"]);
@@ -264,7 +266,7 @@ function placements(type: string, params: ParametersById, solved?: Solved) {
       if (type !== "linearPattern" || !solved) return null;
       const query = pickText(selection);
       if (!query) return null;
-      const unit = solved.direction(query);
+      const unit = solved.direction(query, present);
       const scale = reverse ? -distance : distance;
       return unit && [unit[0] * scale, unit[1] * scale, unit[2] * scale];
     }
@@ -299,7 +301,7 @@ function placements(type: string, params: ParametersById, solved?: Solved) {
     const selection = read("mirrorPlane");
     const query = pickText(selection);
     if (!query || choice("patternType", "MirrorType") !== "PART") return null;
-    const plane = planeOf(selection) ?? solved?.plane(query);
+    const plane = planeOf(selection) ?? solved?.plane(query, present);
     return plane == null ? null : done([zero], true, plane);
   }
   if (
@@ -488,6 +490,10 @@ export function previewBodies(
   if (!source.header.parts.every(fits)) return null;
   const reflected = mirrored(source);
   const doubtful = new Set(resized?.doubtful?.map((p) => p.partId));
+  // A moved body still answers to its original id, but its old face
+  // no longer supplies the position of a subsequent mirror.
+  const present: Present = (id) =>
+    live.get(id)?.part.partId === (ids.get(id) ?? id) && !doubtful.has(id);
   const deleted = new Set<string>();
   const omitted = new Set(resized?.omitted);
   const made = new Set<string>();
@@ -531,7 +537,7 @@ export function previewBodies(
     }
     if (!picked.size || [...picked].some((id) => !solids.has(id) || !live.has(id))) return null;
     if (featureType === "deleteBodies" && params.size === 1) return { picked, operation: null };
-    const operation = placements(featureType, params, solved);
+    const operation = placements(featureType, params, present, solved);
     return operation && { picked, operation };
   };
   const targets = new Map<string, readonly string[]>();
