@@ -364,6 +364,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     };
     const restored = restoredSizes(batch, copy, draft);
     const robot = robotOnScreen(assembly, copy);
+    const waitingForRebuild = rebuildQuery.data === null && rebuildQuery.error === null;
     if (robot !== null) {
       return (
         <CadRobot
@@ -375,6 +376,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           draft={draft}
           batch={batch}
           rebuild={rebuildQuery.data}
+          waitingForRebuild={waitingForRebuild}
           repeatingRevision={repeat?.draftRevision}
           copy={copy}
           syncing={syncing}
@@ -435,8 +437,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const hasChanges = copy.operationCount > 0;
     // Null also means no batch, so only a first answer says which model to open on.
     const isBatchKnown = batchQuery.isSuccess || batchQuery.error !== null;
-    const isRebuildKnown = !hasChanges || rebuild !== null || rebuildQuery.error !== null;
-    if (!isBatchKnown || !isRebuildKnown) return <Centered title={gt`Loading`} />;
+    if (!isBatchKnown || (hasChanges && waitingForRebuild)) return <Centered title={gt`Loading`} />;
     const before = onScreen?.facts.base === base ? onScreen.facts.source : undefined;
     const check = studioCheck(copy, checked);
     const comparison =

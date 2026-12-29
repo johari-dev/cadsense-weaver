@@ -92,6 +92,7 @@ const makeWorld = Effect.gen(function* () {
     offset: 0,
     isEmpty: false,
     calls: 0,
+    beforePositions: Effect.void,
     recorded: null as Uint8Array | null,
     shaft: false,
     wheel: false,
@@ -239,7 +240,8 @@ const makeWorld = Effect.gen(function* () {
   };
   const layerBridge = Layer.succeed(OnshapeBridge.OnshapeBridge)({
     call: ({ path }) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        if (path.startsWith("/assemblies/") && path.includes("/m/")) yield* onshape.beforePositions;
         onshape.calls += 1;
         return { status: 200, headers: {}, ...answer(path) };
       }),
@@ -950,6 +952,54 @@ for (const [level, outcome] of [
     }),
   );
 
+// A saved part may have lost its assembly file. Release Main during a
+// remote placement, but keep waiting for an assembly found on disk.
+live("reports a missing saved assembly while Onshape is still solving its positions", (world) =>
+  Effect.gen(function* () {
+    const drawing = yield* world.inRobot;
+    yield* world.drawAsUser(threadId, bracket);
+    const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
+    const part = {
+      rebuilding: draftRevision,
+      result: null,
+      preview: {
+        _tag: "ready",
+        draftRevision,
+        batchId: CadBatchId.make("preview"),
+        microversionId: OnshapeMicroversionId.make(world.onshape.now),
+        featureIds: {},
+        modelId: yield* world.saveSynced(BASE, "PART"),
+      },
+    } satisfies CadLocalRebuild;
+    const started = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    world.onshape.beforePositions = Deferred.succeed(started, undefined).pipe(
+      Effect.andThen(Deferred.await(resume)),
+    );
+    const placing = yield* Deferred.make<void>();
+    const read = () =>
+      drawing.withDraft({ threadId }, Stream.make(part)).pipe(
+        Stream.tap((state) =>
+          state.placingDraft ? Deferred.succeed(placing, undefined) : Effect.void,
+        ),
+        Stream.takeUntil((state) => !!state.drawing),
+        Stream.runCollect,
+        Effect.timeout("5 seconds"),
+      );
+    const pending = yield* Effect.forkScoped(read());
+    yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"));
+    yield* Deferred.await(placing).pipe(Effect.timeout("2 seconds"));
+    yield* Deferred.succeed(resume, undefined);
+    const states = yield* Fiber.join(pending);
+    expect(states[0]).toEqual(part);
+    expect(states[1]).toEqual({ ...part, placingDraft: true });
+    expect(states[2]?.drawing?.exact).toBe(true);
+    const calls = world.onshape.calls;
+    expect(yield* read()).toEqual([part, states[2]]);
+    expect(world.onshape.calls).toBe(calls);
+  }),
+);
+
 // A local id is not a synced id. A late rebuild must not displace an exact drawing or follow an
 // edit. A lookup without the panel must not need a subscription or make any Onshape calls.
 // A missing drawing, a stale revision or an unmatched copy must never give picks on the old plate.
@@ -1079,10 +1129,12 @@ live("the assembly follows the partial and exact draft, never an old revision", 
       ...exact,
       preview: { ...exact.preview, microversionId: OnshapeMicroversionId.make(id("7")) },
     };
-    const failed = yield* drawing
-      .withDraft({ threadId }, Stream.make(wrong))
-      .pipe(Stream.take(2), Stream.runCollect, Effect.timeout("5 seconds"));
-    expect(failed[1]?.preview).toEqual({ ...wrong.preview, assemblyUnavailable: true });
+    const failed = yield* drawing.withDraft({ threadId }, Stream.make(wrong)).pipe(
+      Stream.takeUntil((s) => s.preview?._tag === "ready" && !!s.preview.assemblyUnavailable),
+      Stream.runCollect,
+      Effect.timeout("5 seconds"),
+    );
+    expect(failed.at(-1)?.preview).toEqual({ ...wrong.preview, assemblyUnavailable: true });
     world.onshape.offset = 0.048;
     // A late synced shape has restarted the local worker. The preview already has all the parts.
     const ready = yield* shown({ ...exact, rebuilding: draftRevision, result: null });

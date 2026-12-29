@@ -390,7 +390,7 @@ export const CadLocalRebuild = Schema.Struct({
   preview: Schema.optionalKey(CadDraftPreview),
   /** Absent until the check has evidence of agreement or a specific problem. */
   verdict: Schema.optionalKey(CadDraftVerdict),
-  /** The local size result is ready, but the assembly is still trying to place its bodies. */
+  /** The part is ready and the assembly is placing its bodies. For a ready preview, no saved assembly matched. */
   placingDraft: Schema.optionalKey(Schema.Literal(true)),
   /** The assembly drawing with the draft's solids substituted, for this assembly and edit only. */
   drawing: Schema.optionalKey(CadDraftDrawing),

@@ -261,6 +261,8 @@ export interface CadWorld {
   readonly batch: CadBatch | null;
   /** What this computer made of the draft. Null on a server that cannot rebuild one. */
   readonly rebuild: CadLocalRebuild | null;
+  /** The assembly can arrive before the first rebuild subscription answer. */
+  readonly waitingForRebuild?: boolean;
   /** Null when the server cannot read them. */
   readonly milestones: ReadonlyArray<SavedMilestone> | null;
   /** The messages that changed the draft, with the draft from before each. */
@@ -685,7 +687,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         Effect.map(SubscriptionRef.get(world), ({ rebuild }) =>
           rebuild === null
             ? Stream.fail(new CadNotAvailableError())
-            : pick((state) => state.rebuild).pipe(
+            : pick((state) => (state.waitingForRebuild ? null : state.rebuild)).pipe(
                 Stream.filter((one) => one !== null),
                 Stream.onStart(
                   Effect.sync(() => {

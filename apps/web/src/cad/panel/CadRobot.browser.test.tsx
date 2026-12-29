@@ -6228,6 +6228,71 @@ it.each(["early", "checked"])(
   },
 );
 
+// After restart, the assembly list can beat the saved preview. The ready
+// part then arrives before its saved assembly file has been validated.
+it.each(["saved", "missing"] as const)(
+  "opens the robot directly on the restored drawing when its file is %s",
+  async (file) => {
+    const { assembly, draft, rebuild } = previewedRobot();
+    const preview = { ...rebuild.preview, microversionId: OnshapeMicroversionId.make(id("9")) };
+    const part = { rebuilding: draft.revision, result: null, preview };
+    await using app = await openRobot(
+      {
+        assembly,
+        draft,
+        session: { _tag: "signed-out" },
+        waitingForRebuild: true,
+        rebuild: part,
+      },
+      760,
+      threadWithHistory("restore-robot-" + file, 1),
+    );
+    await expect.poll(() => app.cad.previewSubscriptions()).toBe(1);
+    expect.soft(app.asked.models).toEqual([]);
+    await act(() => app.cad.set({ waitingForRebuild: false }));
+    expect.soft(app.asked.models).toEqual([]);
+    await act(() =>
+      app.cad.set({
+        rebuild:
+          file === "saved"
+            ? { ...part, drawing: rebuild.drawing }
+            : { ...part, preview: { ...preview, assemblyUnavailable: true } },
+      }),
+    );
+    const expected = file === "saved" ? rebuild.drawing.modelId : assembly.status.robot!.modelId;
+    await expect.poll(() => app.asked.models.at(-1)).toBe(expected);
+    expect(app.asked.models).toEqual([expected]);
+  },
+);
+
+it("opens Main while the missing saved robot is being rebuilt remotely", async () => {
+  const { assembly, draft, rebuild } = previewedRobot();
+  const preview = { ...rebuild.preview, microversionId: OnshapeMicroversionId.make(id("9")) };
+  const part = { rebuilding: draft.revision, result: null, preview };
+  await using app = await openRobot({
+    assembly,
+    draft,
+    session: { _tag: "signed-in", accountId: OnshapeUserId.make(id("4")), name: "Test user" },
+    rebuild: part,
+  });
+  await expect.poll(() => app.cad.previewSubscriptions()).toBe(1);
+  expect(app.asked.models).toEqual([]);
+  await act(() => app.cad.set({ rebuild: { ...part, placingDraft: true } }));
+  expect.soft(app.asked.models).toEqual([assembly.status.robot!.modelId]);
+  await act(() => app.cad.set({ rebuild: { ...part, drawing: rebuild.drawing } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe(rebuild.drawing.modelId);
+});
+
+it("opens Main without a rebuild answer when the robot has no draft changes", async () => {
+  const assembly = robot();
+  await using app = await openRobot({
+    assembly,
+    draft: partOf("4", 302, []),
+    waitingForRebuild: true,
+  });
+  await expect.poll(() => app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+});
+
 it("keeps the exact robot when the panel reopens after Send took its preview", async () => {
   const { assembly, draft, rebuild, batch, loading } = previewedRobot();
   // The assembly still has the drawing, but Send removed the preview record.
