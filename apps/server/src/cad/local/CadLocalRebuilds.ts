@@ -47,6 +47,8 @@ import { withValues } from "../batch/tables.ts";
 import { isEdited } from "../batch/sameFeatureJson.ts";
 import { mateQueries } from "../mates/solvePositions.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { featureSources, studioRoots } from "./featureSources.ts";
 import { sameJson, wordlessReferences } from "../mirror/featureList.ts";
 import { hasSameTables, insertedVariables } from "../mirror/variableChanges.ts";
 import * as CadModels from "../models/CadModels.ts";
@@ -91,7 +93,7 @@ export const isIncompleteDrawing = ({ partly, stop }: CadLocalResult) =>
     : !!stop;
 
 /**
- * Rebuilds each thread's draft on this computer. Never contacts Onshape and never changes the draft.
+ * Rebuilds each thread's draft on this computer. Only the open panel may fetch pinned code after the synced picture is available. Edits never wait for it.
  * What it says is about this computer only: see `CadLocalResult`.
  */
 export class CadLocalRebuilds extends Context.Service<
@@ -188,7 +190,7 @@ type Features = ReadonlyArray<OnshapeFeature>;
 /** Everything the comparison of the unedited part with Onshape's shape depends on. */
 type BaseRequest = Pick<
   BuildRequest,
-  "features" | "variables" | "mayFail" | "sketchText" | "onshape" | "okMoves"
+  "features" | "variables" | "mayFail" | "sketchText" | "customFeatures" | "onshape" | "okMoves"
 >;
 
 type OnshapeShape = Pick<
@@ -225,6 +227,7 @@ interface Rebuilding {
   showing?: number;
   /** Survives an empty result after Undo or Send. Only used to discard late notifications. */
   lastStarted?: number;
+  preparingSources?: string;
   /** The size revision that bypassed the mirror's typing delay. */
   immediateSize?: number;
   /** Its own, because another thread may be building before this one's is stored. */
@@ -368,6 +371,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   yield* fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore({ log: true }));
 
   const checks = yield* previewChecks(path.join(stateDir, "cad", "preview-checks.json"));
+  const bridge = yield* Effect.serviceOption(OnshapeBridge.OnshapeBridge);
+  const readStudios = Option.isSome(bridge)
+    ? yield* featureSources(path.join(stateDir, "cad", "feature-studios"), bridge.value)
+    : null;
   const worker = yield* estimateWorker();
   const estimates = Option.isSome(assemblies)
     ? yield* sizePictures(
@@ -441,6 +448,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     readonly variables: BuildRequest["variables"];
     readonly mayFail: ReadonlyArray<OnshapeFeatureId>;
     readonly sketchText: BuildRequest["sketchText"];
+    readonly customFeatures?: NonNullable<BuildRequest["customFeatures"]>;
     readonly looks: BuildRequest["looks"];
   }
 
@@ -485,7 +493,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const toBuild = (
     threadId: ThreadId,
     modelPath: string,
-    { mayFail, sketchText }: BaseRequest,
+    { mayFail, sketchText, customFeatures }: BaseRequest,
     draft: CadDraft,
   ): Omit<ToBuild, "looks"> => {
     const inBase = wordlessReferences(draft.baseFeatures);
@@ -495,6 +503,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       threadId,
       modelPath,
       features: draft.workingFeatures,
+      ...(customFeatures && { customFeatures }),
       variables: insertedVariables(draft),
       mayFail: mayFail.filter((featureId) => !changed.has(featureId)),
       // The text says what the base referred to, which is wrong for a reference that was changed.
@@ -575,6 +584,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   )(
     function* ({
       threadId,
+      accountId,
       source,
       features,
       featureStatuses,
@@ -592,8 +602,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         yield* fs.writeFile(file, text);
         sketchText = { path: file, keys: [...wordlessReferences(features).keys()] };
       }
+      const customFeatures = readStudios
+        ? yield* readStudios({ accountId, source, features }, false)
+        : [];
       const inputs = {
         features,
+        ...(customFeatures.length && { customFeatures }),
         variables: insertedVariables({ variableTables, variableStudios: [], variableChanges: [] }),
         mayFail: allowedFailures(features, featureStatuses),
         okMoves: okMoves(features, featureStatuses),
@@ -725,6 +739,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         request.mayFail,
         request.sketchText?.keys,
         request.original.mateQueries ?? [],
+        request.original.customFeatures,
       ]);
     if (original && key) {
       const hit = recent.find((row) => row.owner === original.visible && row.key === key);
@@ -1322,8 +1337,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             threadId,
             ...(manifest && (hidden ? { source: manifest.source } : { selected: manifest.source })),
           });
+    const customFeatures =
+      readStudios && manifest && (hidden || (onshapePath && synced === "same"))
+        ? yield* readStudios({ ...manifest, features }, false)
+        : [];
     return {
       features,
+      ...(customFeatures.length && { customFeatures }),
       variables: insertedVariables({ ...draft, variableChanges: [] }),
       mayFail: allowedFailures(features, manifest?.featureStatuses),
       okMoves: okMoves(features, manifest?.featureStatuses),
@@ -1455,7 +1475,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         drawing?.original?.shapes[index] !== shapes.shapeModelId)
     )
       return;
-    const { onshape: _, sketchText, ...inputs } = base.request;
+    const { onshape: _, sketchText, customFeatures: _private, ...inputs } = base.request;
     const link = entry.modelPath + "." + source.microversionId + ".json";
     if (sketchText || !assembly) yield* fs.makeDirectory(folder, { recursive: true });
     if (sketchText) yield* fs.link(sketchText.path, link);
@@ -1541,8 +1561,22 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   ) {
     if (Option.isNone(shapesService) || !draft.manifest) return null;
     const modelPath = entry.modelPath + ".picture";
-    const { request } = original;
-    if (!(yield* fs.exists(request.onshapePath))) return null;
+    if (!(yield* fs.exists(original.request.onshapePath))) return null;
+    // A size preview can outlive sign-in or precede the final download.
+    // Recheck the account's cache at the original pin before replaying it.
+    const customFeatures = readStudios
+      ? yield* readStudios(
+          {
+            accountId: original.account,
+            source: original.source,
+            features: original.request.features,
+          },
+          false,
+        )
+      : [];
+    const request = customFeatures.length
+      ? { ...original.request, customFeatures }
+      : original.request;
     const answer = yield* drawParts(
       {
         draft: threadId,
@@ -1818,6 +1852,34 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const shapes = yield* models.shapesOf(threadId, draft.manifest?.source ?? null);
     const { localRevision } = shapes;
     const base: Base = yield* baseOf(threadId, entry, draft, shapes);
+    // The initial comparison, assembly preselection and Send cannot start downloads.
+    // A late answer must re-enter through the current draft, never a captured edit.
+    if (
+      readStudios &&
+      watching &&
+      entry.listeners &&
+      shapes.synced === "same" &&
+      shapes.onshapePath &&
+      draft.manifest &&
+      studioRoots(draft.manifest.source, draft.baseFeatures).size > 0
+    ) {
+      const { accountId, source } = draft.manifest;
+      const pin = encodeParts([accountId, source]);
+      if (entry.preparingSources !== pin) {
+        entry.preparingSources = pin;
+        yield* readStudios({ source, accountId, features: draft.baseFeatures }, true).pipe(
+          Effect.flatMap((answer): Effect.Effect<void> =>
+            entry.listeners &&
+            entry.preparingSources === pin &&
+            answer.length &&
+            !sameJson(answer, base.request.customFeatures)
+              ? start(threadId, true).pipe(Effect.ignore)
+              : Effect.void,
+          ),
+          Effect.forkIn(scope),
+        );
+      }
+    }
     if (watching) yield* rememberPicture(threadId, entry, draft, base, shapes).pipe(Effect.ignore);
     const isSameBase = base === entry.base;
     const selected = draft.manifest?.source;
@@ -2103,6 +2165,27 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     (effect, threadId) => starting.withLock(threadId, effect),
   );
 
+  // Sign-in can arrive after the synced model. Re-read the current draft
+  // on an account change so an open panel gains or loses its private code.
+  if (Option.isSome(bridge)) {
+    yield* bridge.value.session.pipe(
+      Stream.map((session) => (session._tag === "signed-in" ? session.accountId : null)),
+      Stream.changes,
+      Stream.drop(1),
+      Stream.runForEach(() =>
+        Effect.gen(function* () {
+          for (const [threadId, entry] of threads) {
+            if (!entry.listeners || !entry.preparingSources) continue;
+            delete entry.preparingSources;
+            yield* start(threadId, true).pipe(Effect.ignore);
+          }
+        }),
+      ),
+      Effect.ignore,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+  }
+
   // An agent can follow a queued edit after the panel closes. Its check
   // keeps the drawing alive, but must not keep preparing new workers.
   const follow = Effect.fnUntraced(function* (threadId: ThreadId, entry: Rebuilding) {
@@ -2144,6 +2227,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             threadId,
             Effect.suspend(() => {
               if (--entry.listeners) return Effect.void;
+              delete entry.preparingSources;
               return entry.checks ? closePreview(entry) : forgetPicture(entry);
             }),
           ),

@@ -67,3 +67,20 @@ it("reads just the small workspace tab thumbnail", () => {
     expect(isServerRead({ ...read, path: other })).toBe(false);
   }
 });
+
+it("reads Feature Studio source only at an immutable pin", () => {
+  const id = "a".repeat(24);
+  for (const kind of ["v", "m"]) {
+    const path = `/featurestudios/d/${id}/${kind}/${id}/e/${id}`;
+    const read = { route: "read", method: "GET", path } as const;
+    expect(isServerRead(read)).toBe(true);
+    expect(isServerRead({ ...read, method: "POST", body: {} })).toBe(false);
+    for (const other of [
+      path.replace("/" + kind + "/", "/w/"),
+      path.replace(id, "bad"),
+      path + "/features",
+      path + "?x=1",
+    ])
+      expect(isServerRead({ ...read, path: other })).toBe(false);
+  }
+});

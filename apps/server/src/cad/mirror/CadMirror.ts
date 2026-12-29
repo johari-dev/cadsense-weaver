@@ -132,6 +132,7 @@ export interface OnlyInPlaceOf {
 
 /** Inputs for a speculative rebuild only. Opening still verifies the workspace and reads the shape. */
 export interface PickInputs {
+  readonly accountId: OnshapeUserId;
   readonly savedModelId?: string;
   readonly source: CadPartStudioRef;
   readonly features: CadDraft["baseFeatures"];
@@ -1009,6 +1010,7 @@ const make = Effect.gen(function* () {
         }
         if (bridge.canReadAhead?.() === false) return null;
         return {
+          accountId,
           source,
           features: copy.features,
           featureStatuses: copy.manifest.featureStatuses,
@@ -1032,7 +1034,7 @@ const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => null),
           );
       if (needsText && text === null) return null;
-      return { source, features, featureStatuses, variableTables, text };
+      return { accountId, source, features, featureStatuses, variableTables, text };
     });
   });
 
@@ -1551,6 +1553,7 @@ const make = Effect.gen(function* () {
           const text = link.text ? yield* Fiber.join(link.text) : null;
           if (link.text && !text?.length) return;
           yield* prepare({
+            accountId: input.accountId,
             source: manifest.source,
             features,
             featureStatuses: manifest.featureStatuses,

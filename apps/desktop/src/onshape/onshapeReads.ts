@@ -39,6 +39,7 @@ const SERVER_READS: Record<ReadCall["method"], ReadonlyArray<RegExp>> = {
     `/assemblies/d/${ID}/m/${ID}/e/${ID}(?:/features)?`,
     `/parts/d/${ID}/[vm]/${ID}/e/${ID}`,
     `/elements/d/${ID}/m/${ID}/e/${ID}/configuration`,
+    `/featurestudios/d/${ID}/[vm]/${ID}/e/${ID}`,
     `/partstudios/d/${ID}/m/${ID}/e/${ID}/(?:features|featurescriptrepresentation)`,
     // At a version for a part that an assembly takes from another document.
     `/partstudios/d/${ID}/[vm]/${ID}/e/${ID}/(?:gltf|tessellatededges)`,

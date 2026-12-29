@@ -276,6 +276,17 @@ it.live("uses the prepared original after the worker exits, only for the same in
         { cache: { ...cache, engineId: "two" } },
         { original: { ...original, variables: request.variables } },
         { original: { ...original, okMoves: [id("Offset")] } },
+        {
+          original: {
+            ...original,
+            customFeatures: [
+              {
+                namespace: `e${"a".repeat(24)}::m${"b".repeat(24)}`,
+                source: "FeatureScript 3000; export const depth = 1;",
+              },
+            ],
+          },
+        },
         // A center requested by another assembly must never come from the old query list.
         { original: { ...original, mateQueries: ['qCreatedBy(makeId("Base"), EntityType.EDGE)'] } },
         { original: { ...original, onshapePath: request.modelPath } },

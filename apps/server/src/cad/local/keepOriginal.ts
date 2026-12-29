@@ -60,6 +60,7 @@ export const keepOriginal = (
           references,
           original.mateQueries,
           original.okMoves,
+          original.customFeatures,
           { ...header, parts },
         ]),
       )
