@@ -824,7 +824,15 @@ export function evaluateBodyQuery(
     if (!(map instanceof FsMap)) return unsupported("Expected a body query.");
     const type = text(map.getField("queryType"));
     const entityType = text(map.getField("entityType"));
-    if (entityType && entityType !== "BODY")
+    // An untyped creator can return a cut face even if its BODY answer is
+    // empty. Its owner would then be missing from a nested exclusion.
+    if (
+      entityType !== "BODY" &&
+      (entityType ||
+        type === "CREATED_BY" ||
+        type === "EVERYTHING" ||
+        (type === "OWNED_BY_PART" && map.getField("subquery") === undefined))
+    )
       return unsupported("This selection needs geometry other than whole bodies.");
     const kinds = untag(map.getField("bodyType"));
     if (Array.isArray(kinds) && kinds.some((kind) => text(kind) !== "SOLID"))

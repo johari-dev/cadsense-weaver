@@ -29,10 +29,12 @@ export function drawingCoverage(
         : op.feature
     )?.name;
     const status = (part ?? result)?.features.find((f) => f.featureId === featureId);
-    // Deleted features have no status. A doubtful solid can still be the
-    // very one the deletion was supposed to remove.
+    // Deletions have no status row. An omission can hide a missing solid
+    // (missesParts is only sent when leftOut is empty).
     const uncertainDeletion =
-      op._tag === "delete-feature" && part && (part.doubtful.length > 0 || part.missesParts);
+      op._tag === "delete-feature" &&
+      part &&
+      (part.doubtful.length > 0 || part.missesParts || part.leftOut.length > 0);
     const drawn =
       picture &&
       !uncertainDeletion &&
@@ -41,7 +43,9 @@ export function drawingCoverage(
       status?.status !== "ERROR" &&
       status?.status !== "NOT_BUILT";
     const reason =
-      (uncertainDeletion ? "A retained body may still show this deleted feature." : undefined) ??
+      (uncertainDeletion
+        ? "The partial drawing cannot confirm the effect of this deletion."
+        : undefined) ??
       reasons?.get(featureId) ??
       status?.message ??
       (estimated ? "This feature needs the local rebuild." : undefined) ??

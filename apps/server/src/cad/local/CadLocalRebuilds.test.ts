@@ -1058,6 +1058,14 @@ it.live("replays the whole draft without exact body picks or with an unsupported
       const remove = removeBodies(madeBy("tool"));
       for (const [makers, later, atEnd = true] of [
         [known, undefined, false],
+        // A cut can make faces without making a solid. Its empty body
+        // answer cannot identify which plate owns the faces to exclude.
+        [
+          known,
+          removeBodies(
+            'qSubtraction(qCreatedBy(makeId("tool"), EntityType.BODY), qOwnerBody(qCreatedBy(makeId("spent"))))',
+          ),
+        ],
         [known, decodeFeature({ ...remove, suppressionConfigured: true })],
         [
           known,
