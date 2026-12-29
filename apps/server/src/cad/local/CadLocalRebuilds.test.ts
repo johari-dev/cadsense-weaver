@@ -4078,6 +4078,8 @@ const endings = [
   "identical survivor",
   "updated pick",
   "ambiguous pick",
+  "same edge",
+  "changed edge",
 ];
 it.live.each(endings)("selects and labels the previous drawing after %s", (end) =>
   run(
@@ -4149,14 +4151,30 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         return (yield* until(revision))!;
       });
       const twin = { ...reflect, featureId: OnshapeFeatureId.make("twin") };
+      const edge = end === "same edge" || end === "changed edge";
       const update = (id: string): CadOperation => ({
         _tag: "update-feature",
-        feature: { ...withoutSizes[1]!, parameters: [bodyPick("entities", madeBy(id))] },
+        feature: {
+          ...withoutSizes[1]!,
+          parameters: [
+            bodyPick(
+              "entities",
+              edge
+                ? `sketchEntityQuery(makeId("${id}"), EntityType.EDGE, "${end === "same edge" ? "copy" : id}")`
+                : madeBy(id),
+            ),
+          ],
+        },
       });
-      if (end === "identical survivor" || end === "updated pick" || end === "ambiguous pick")
+      if (
+        edge ||
+        end === "identical survivor" ||
+        end === "updated pick" ||
+        end === "ambiguous pick"
+      )
         yield* world.edit(mine, [
           addLast(reflect, withoutSizes[0]!.featureId),
-          ...(end === "updated pick" ? [] : [addLast(twin, reflect.featureId)]),
+          ...(edge || end === "updated pick" ? [] : [addLast(twin, reflect.featureId)]),
           ...(end === "identical survivor" ? [] : [update("copy")]),
         ]);
       if (end === "insertion" || end === "recreated edits")
@@ -4196,7 +4214,7 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         );
         return;
       }
-      if (end === "updated pick" || end === "ambiguous pick") {
+      if (edge || end === "updated pick" || end === "ambiguous pick") {
         yield* world.edit(mine, [
           { _tag: "delete-feature", featureId: reflect.featureId },
           ...(end === "ambiguous pick"
@@ -4209,9 +4227,12 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
           update("replacement"),
         ]);
         yield* setValues(world, { thk: "30 mm" });
-        const held = (yield* publish(false, false, true)).retained;
+        const held = (yield* publish(false, false, !edge)).retained;
         assert.strictEqual(held?.modelId, "plate");
-        assert.strictEqual(held?.coverage.features[1]?.drawn, end === "updated pick");
+        assert.strictEqual(
+          held?.coverage.features[1]?.drawn,
+          end === "updated pick" || end === "same edge",
+        );
         return;
       }
       if (end === "renamed pair") {

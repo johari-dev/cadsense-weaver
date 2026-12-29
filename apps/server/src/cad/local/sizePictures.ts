@@ -8,8 +8,11 @@ import type {
   CadSizeEstimate,
   CadThreadInput,
   OnshapeFeatureId,
+  OnshapeFeature,
 } from "@t3tools/contracts";
+import { sourceFile, tokenize } from "@t3tools/featurescript";
 import * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 import type * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -17,7 +20,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { SecretStoreError } from "../../auth/ServerSecretStore.ts";
 import type { CadAssemblies } from "../assembly/CadAssemblies.ts";
-import { withFeatureIds } from "../batch/featureDiff.ts";
+import { isJsonObject } from "../batch/sameFeatureJson.ts";
 import type { CadMirror } from "../mirror/CadMirror.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { insertedVariables } from "../mirror/variableChanges.ts";
@@ -79,6 +82,41 @@ type Previous = {
   edits: Pick<CadDraft, "operations" | "workingFeatures" | "variableChanges" | "variableTables">;
 };
 
+// A sketch edge can have the same name as the feature. In query text only
+// the argument to makeId names the feature, never the edge name beside it.
+function sameDefinition(
+  old: OnshapeFeature,
+  current: OnshapeFeature,
+  ids: ReadonlyMap<string, string>,
+) {
+  const visit = (value: Schema.Json, key: string): Schema.Json => {
+    if (Array.isArray(value)) return value.map((item: Schema.Json) => visit(item, key));
+    if (isJsonObject(value))
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visit(v, k)]));
+    if (typeof value !== "string") return value;
+    if (key === "featureId" || key === "featureIds") return ids.get(value) ?? value;
+    if (key !== "queryString" && key !== "queryStatement") return value;
+    const { tokens, diagnostics } = tokenize(sourceFile("pick", value));
+    if (diagnostics.length) return value;
+    let text = value;
+    for (let i = tokens.length - 2; i >= 2; --i) {
+      const t = tokens[i]!;
+      if (
+        t.kind !== "string" ||
+        tokens[i - 2]?.value !== "makeId" ||
+        tokens[i - 1]?.value !== "(" ||
+        tokens[i + 1]?.value !== ")"
+      )
+        continue;
+      const id = ids.get(t.value);
+      if (id) text = text.slice(0, t.start) + JSON.stringify(id) + text.slice(t.end);
+    }
+    return text;
+  };
+  const renamed = { ...old, featureId: current.featureId, name: current.name };
+  return sameJson(ids.size ? visit(renamed, "") : renamed, current);
+}
+
 // Describe the pixels we already have against the current edits. A removed
 // edit needs a notice, but never counts against a new drawing. A replacement
 // under the same id or size name must not inherit the old edit's status.
@@ -110,10 +148,7 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
           ? old.featureId === feature.featureId
           : !positions.has(old.featureId) && !mapped.has(old.featureId)),
     );
-    const matches = candidates.filter((old) => {
-      const renamed = mapped.size ? withFeatureIds(old, Object.fromEntries(mapped)) : old;
-      return sameJson({ ...renamed, featureId: feature.featureId, name: feature.name }, feature);
-    });
+    const matches = candidates.filter((old) => sameDefinition(old, feature, mapped));
     if (matches.length === 1) {
       const id = matches[0]!.featureId;
       original.set(feature.featureId, id);
@@ -124,7 +159,6 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
       uncertain.add(feature.featureId);
     }
   }
-  const remapped = Object.fromEntries(mapped);
   const unresolved = additions.some((f) => !positions.has(f.featureId) && !mapped.has(f.featureId));
   let last = -1;
   const ordered = previous.edits.workingFeatures.every((f) => {
@@ -143,10 +177,7 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
               op._tag === "update-feature" &&
               old._tag === "update-feature" &&
               old.feature.featureId === featureId
-                ? sameJson(
-                    { ...withFeatureIds(old.feature, remapped), name: op.feature.name },
-                    op.feature,
-                  )
+                ? sameDefinition(old.feature, op.feature, mapped)
                 : sameJson(op, old),
             )
           ? featureId
