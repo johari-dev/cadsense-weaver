@@ -176,6 +176,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const [picked, setPicked] = useState<{
     readonly threadKey: string;
     readonly shape: CadShape;
+    readonly estimateId: string | undefined;
     readonly revision: string | null;
     readonly branch: string | null;
   }>();
@@ -655,7 +656,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       !isFlipped &&
       !!draft &&
       (draft.revision < copy.draftRevision ||
-        (draft.revision === copy.draftRevision && !!sizesOf(draft)));
+        (!!sizesOf(draft) &&
+          (draft.revision === copy.draftRevision ||
+            (priorEstimate && candidate?.modelId === priorEstimate.modelId))));
     const estimate =
       estimatingSize &&
       candidate &&
@@ -720,7 +723,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       if (shape === "local") setClosedWarning(null);
       const next = find(shape);
       const chosen = next ? modelRevision(next, copy, batch) : null;
-      setPicked({ threadKey, shape, branch, revision: chosen });
+      // Main can return to a temporary file only if it actually reached the
+      // viewer. A failed download can remain published until the rebuild ends.
+      const estimateId =
+        shape === "synced"
+          ? (priorEstimate?.modelId ?? (isWanted ? picked.estimateId : undefined))
+          : undefined;
+      setPicked({ threadKey, shape, branch, revision: chosen, estimateId });
       setLookingAt((now) => now && { ...now, isWanted: false });
       // The user chose another model, and whatever was in use on this one closes with it.
       if (next?._tag !== source._tag || chosen !== revision) setHeld(null);
@@ -740,7 +749,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           statusLine={statusLine}
           restoredRevision={original?.revision ?? (restored ? revision : null)}
           closedWarning={closedWarning}
-          estimate={onScreen?.estimating ? "shown" : estimate && !offered ? "available" : null}
+          estimate={
+            onScreen?.estimating
+              ? "shown"
+              : estimate && !offered && picked?.estimateId === estimate.modelId
+                ? "available"
+                : null
+          }
           savedSizePending={savedSizePending}
           repeatedResult={repeat}
           onCloseWarning={setClosedWarning}
