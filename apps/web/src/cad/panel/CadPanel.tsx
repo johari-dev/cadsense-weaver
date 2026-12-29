@@ -661,6 +661,18 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       milestone: false,
     };
     const isInUse = held?.threadKey === threadKey;
+    // A rejection removes the worker file from the same revision. Clear
+    // the hold permanently so the next update cannot restore it from cache.
+    if (
+      isInUse &&
+      held.source._tag === "local" &&
+      !held.source.preview &&
+      held.result?.partly?.modelId === held.source.modelId &&
+      rebuild?.result?.draftRevision === held.source.draftRevision &&
+      !rebuild.result.partly &&
+      !rebuild.result.modelId
+    )
+      setHeld(null);
     const isHeld =
       isInUse &&
       canCarry(held.estimate) &&

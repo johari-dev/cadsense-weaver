@@ -529,3 +529,42 @@ it.each([false, true])(
     if (typing) await expect.element(field).toHaveValue("42 mm");
   },
 );
+
+// Typing must not let the cached local file undo a worker withdrawal.
+it.each(["worker drawing", "height estimate"])(
+  "withdraws a held worker file while typing on a %s",
+  async (mode) => {
+    const source = withoutPreview(2, {
+      partly: {
+        modelId: "source",
+        features: [],
+        made: [],
+        doubtful: [],
+        leftOut: [],
+        bodyPreview: true,
+      },
+    });
+    await using app = await openPanel({ ...world, ...rebuilt(source, 3) });
+    await expect.poll(app.model, SLOW).toBe("local");
+    await button(/^\d+ features$/).click();
+    await button("Variables").click();
+    const field = page.getByLabelText("#width Value");
+    await expect.element(field).toHaveValue("60 mm");
+    if (mode === "height estimate") {
+      await act(() => app.cad.set({ rebuild: { ...withEstimate(app), result: source } }));
+      await expect.poll(app.model, SLOW).toBe("batch");
+    }
+    await userEvent.fill(field, "42 mm");
+    expect(app.model()).toBe(mode === "height estimate" ? "batch" : "local");
+    await act(() => app.cad.set(rebuilt(withoutPreview(2), 3)));
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(field).toHaveValue("42 mm");
+    // Ordinary typing can hold Main until the edit ends. On release
+    // only the new revision may replace it.
+    await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
+    await expect.element(field).toHaveValue("42 mm");
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(app.model, SLOW).toBe("local");
+    expect(app.asked.at(-1)).toMatchObject({ _tag: "local", draftRevision: 3 });
+  },
+);

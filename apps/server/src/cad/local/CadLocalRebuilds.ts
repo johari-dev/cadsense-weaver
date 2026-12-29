@@ -2366,8 +2366,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           : answer.comparison.result;
       const verdict = positionsDiffer ? "differs" : geometry;
       if (!verdict) return null;
-      yield* checks.remember(partly, verdict);
-      if (verdict === "differs") {
+      if (verdict === "same") {
+        yield* checks.remember(partly, verdict);
+        return geometry;
+      }
+      // The panel owns the comparison, but the rejection applies to every
+      // chat. Finish recording and withdrawing it even if that panel closes.
+      const reject = Effect.gen(function* () {
+        yield* checks.remember(partly, verdict);
         if (estimates) yield* estimates.recheck;
         if (partly.bodyPreview)
           yield* Effect.logWarning("Onshape corrected a drawing made from synced bodies.", {
@@ -2395,7 +2401,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             return { ...next, result: withoutDrawing(result) };
           });
         }
-      }
+      });
+      yield* Effect.uninterruptible(reject);
       return geometry;
     },
     Effect.timeoutOrElse({ duration: COMPARE_TIMEOUT, orElse: () => Effect.succeed(null) }),
