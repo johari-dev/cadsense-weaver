@@ -43,16 +43,17 @@ const feature = {
 };
 
 const accountId = "0123456789abcdef01234567";
+const source = {
+  documentId: accountId,
+  workspaceId: accountId,
+  elementId: accountId,
+  microversionId: accountId,
+};
 
 describe("CAD contracts", () => {
   it("carries a temporary size overlay separately from any readable model or rebuild result", () => {
     const estimate = {
-      source: {
-        documentId: accountId,
-        workspaceId: accountId,
-        elementId: accountId,
-        microversionId: accountId,
-      },
+      source,
       draftRevision: 4,
       baseModelId: "saved",
       relativeUrl: "/assets/temporary/estimate.cadm",
@@ -67,6 +68,70 @@ describe("CAD contracts", () => {
     });
     expect(Exit.isFailure(decodeLocalResult(estimate))).toBe(true);
     expect(Exit.isFailure(decodeModelFile(estimate))).toBe(true);
+  });
+
+  it("keeps each drawing’s edits with its own revision", () => {
+    const coverage = {
+      source,
+      features: [{ featureId: "F", name: "Mirror 1", drawn: false, reason: "No solid" }],
+      sizes: [{ elementId: accountId, name: "height", drawn: true }],
+    };
+    const state = {
+      rebuilding: 4,
+      result: {
+        draftRevision: 3,
+        features: [],
+        stop: null,
+        leftOut: [],
+        modelId: null,
+        coverage: { source, features: [], sizes: [] },
+      },
+      estimate: {
+        source,
+        draftRevision: 4,
+        baseModelId: "base",
+        modelId: "temp",
+        relativeUrl: "/temp",
+        byteLength: 10,
+        coverage,
+      },
+    };
+    const codec = Schema.toCodecJson(CadLocalRebuild);
+    expect(Schema.encodeSync(codec)(Schema.decodeSync(codec)(state))).toEqual(state);
+  });
+
+  it("binds shape comparisons to both models and accepts a failed feature without a shape", () => {
+    const state = { rebuilding: null, result: null };
+    const models = { localModelId: "local", onshapeModelId: "branch" };
+    const cause = { _tag: "different", partId: "p", name: "Plate", off: 0.001 };
+    const verdict = { _tag: "disagrees", draftRevision: 3, models, causes: [cause] };
+    const codec = Schema.toCodecJson(CadLocalRebuild);
+    const decode = Schema.decodeUnknownSync(codec);
+    const encode = Schema.encodeSync(codec);
+    const problem = {
+      featureId: "F",
+      featureType: "fillet",
+      name: "Fillet 1",
+      status: "ERROR",
+      parameterId: null,
+      operationIndex: 0,
+      reason: null,
+      brokenBefore: false,
+    };
+    const failed = { _tag: "disagrees", draftRevision: 3, causes: [{ _tag: "failed", problem }] };
+    for (const message of [
+      state,
+      { ...state, verdict },
+      { ...state, verdict: failed },
+      { ...state, verdict: { _tag: "agrees", draftRevision: 3, models } },
+    ]) {
+      expect(encode(decode(message))).toEqual(message);
+    }
+    expect(() => decode({ ...state, verdict: { ...verdict, causes: [] } })).toThrow();
+    expect(() => decode({ ...state, verdict: { ...failed, causes: [cause] } })).toThrow();
+    expect(() =>
+      decode({ ...state, verdict: { ...verdict, causes: [{ ...cause, name: "" }] } }),
+    ).toThrow();
   });
 
   it("keeps every field of a feature across the RPC", () => {
