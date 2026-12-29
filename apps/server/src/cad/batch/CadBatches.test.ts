@@ -5775,6 +5775,45 @@ scenario("Preview: P6 only the last quiet agent edit is checked without a panel"
   }).pipe(Effect.provide(TestClock.layer())),
 );
 
+// A quiet check is not a panel. Its progress and access failures must not
+// make a tool wait or blame a feature whose state was simply unavailable.
+scenario("Preview: P6 quiet progress and access errors stay silent", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    world.onshape.interfere({
+      on: isCreateBranch,
+      before: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      answer: { status: 403, body: {} },
+    });
+    yield* world.checkDraft();
+    yield* TestClock.adjust("10 seconds");
+    yield* Deferred.await(started);
+    const seen = yield* world
+      .previewStatus()
+      .pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+    assert.isNull(seen);
+    yield* TestClock.adjust("1 second");
+    assert.isNull(yield* world.previewStatus());
+    assert.isNull(yield* world.verdict());
+  }).pipe(Effect.provide(TestClock.layer())),
+);
+
+scenario("Preview: P6 no state is not a confirmed refusal", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    world.onshape.interfere({
+      on: isUpdate,
+      after: Effect.sync(() => world.onshape.hideState("Boss")),
+    });
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "failed");
+    assert.isNull(yield* world.verdict());
+  }),
+);
+
 scenario("Preview: P6 a quiet unchanged draft stays local", (world) =>
   Effect.gen(function* () {
     yield* world.built(true);
