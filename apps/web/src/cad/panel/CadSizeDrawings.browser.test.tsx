@@ -1,0 +1,861 @@
+import { CadBatchId, OnshapeElementId } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { batchOf, CHANGES, draftOf, MOVED, rebuiltHere, SYNCED } from "../../../test/fakeCad";
+import { threadWithHistory } from "../../../test/fakeEnvironment";
+import { act } from "../../../test/render";
+import type { CadViewer } from "../viewer/cadViewerTypes";
+import { type CadModelSlotProps, cadPanelSlots } from "./slots";
+import {
+  SLOW,
+  thread,
+  stuckThread,
+  openPanel,
+  button,
+  row,
+  main,
+  now,
+  label,
+  draft,
+  rebuilt,
+  ready,
+  merge,
+  sizeDraft,
+  withoutPreview,
+  isSeen,
+} from "./cadShapeTest";
+
+// An Undo and typing the old value both leave no rows on the old base. The
+// old file must not pass for Main, nor may its replacement flash the sent size.
+it.each(["Undo", "typed", "different value", "two studios"])(
+  "shows the restored size through fast Send in the part (%s)",
+  async (action) => {
+    // Changes are saved in ID order, but the studios can arrive in either order.
+    const height = { elementId: OnshapeElementId.make("9".repeat(24)), name: "height" };
+    const sizes = (revision: number, expression: string, version = SYNCED) => {
+      const draft = sizeDraft(revision, expression, version);
+      if (action === "two studios") draft.variableChanges.push({ ...height, expression });
+      return draft;
+    };
+    const sent = sizes(3, "60 mm");
+    const plan = { ...ready.plan, operations: [], variableChanges: sent.variableChanges };
+    const batch = batchOf(
+      { _tag: "merged", ...merge },
+      { plan, agreed: {}, finishing: "updating" },
+    );
+    const tables = (expression: string) =>
+      sent.variableChanges.toReversed().map(({ elementId, name }) => ({
+        elementId,
+        name: "Sizes",
+        variables: [{ name, expression, type: "LENGTH", value: expression, description: "" }],
+      }));
+    await using app = await openPanel(
+      { draft: { ...sent, variableStudios: tables("36 mm") }, ...rebuilt(rebuiltHere(3)) },
+      { on: threadWithHistory(`thread-restored-${action}`, 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    await act(() => app.cad.set({ batch }));
+    await act(() =>
+      app.cad.set({
+        draft: { ...draftOf([], 4), variableStudios: tables("36 mm") },
+        ...rebuilt(null),
+      }),
+    );
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    const count = app.asked.length;
+    const onMain = page.getByRole("img", { name: /^Onshape Main/ });
+    expect.soft(onMain.elements()).toHaveLength(0);
+    expect.soft(now.elements()[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect.soft(main.elements()[0]?.hasAttribute("disabled")).toBe(true);
+    const value = action === "different value" ? "52 mm" : "36 mm";
+    const next = { ...sizes(6, value, MOVED), variableStudios: tables("60 mm") };
+    if (action === "typed") await act(() => app.cad.set(rebuilt(null, 6)));
+    await act(() => app.cad.set({ draft: next, shapeStoredAt: "2026-03-18T09:00:00.000Z" }));
+    if (action === "different value") {
+      await expect
+        .poll(() => app.asked.at(-1), SLOW)
+        .toMatchObject({ _tag: "synced", base: { microversionId: MOVED } });
+      return;
+    }
+    if (action === "Undo") await act(() => app.cad.set(rebuilt(null, 6)));
+    await expect.element(row).toBeVisible();
+    expect.soft(onMain.elements()).toHaveLength(0);
+    expect
+      .soft(page.getByText(/Without your latest changes|parts? may be out of date/).elements())
+      .toHaveLength(0);
+    // A retained file has the right dimensions but its edge IDs belong to the old base.
+    expect.soft(button("Add fillet").element()).toHaveAttribute("aria-disabled", "true");
+    expect.soft(button("Circle an area to ask about").element()).toBeDisabled();
+    // The queued Send can replace the first receipt before the worker returns.
+    const again = {
+      batchId: CadBatchId.make("return"),
+      plan: {
+        ...plan,
+        source: next.manifest!.source,
+        draftRevision: 6,
+        variableChanges: next.variableChanges,
+      },
+      checkedAgainst: MOVED,
+      agreed: {},
+    };
+    await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, again) }));
+    expect.soft(now.elements()[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect.soft(onMain.elements()).toHaveLength(0);
+    await act(() => app.cad.set(rebuilt(rebuiltHere(6))));
+    await expect.poll(app.model, SLOW).toBe("local");
+    expect(app.asked.slice(count)).toMatchObject([{ _tag: "local", draftRevision: 6 }]);
+    await expect.element(main).toBeEnabled();
+    await expect.element(now).toHaveAttribute("aria-pressed", "true");
+    await act(() =>
+      app.cad.set({
+        batch: batchOf(
+          { _tag: "merged", ...merge, mergedInto: MOVED, microversionId: ready.checkedBranch! },
+          again,
+        ),
+      }),
+    );
+    expect(app.model()).toBe("local");
+    await act(() => app.cad.set({ draft: draftOf([], 7, ready.checkedBranch!), ...rebuilt(null) }));
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(onMain).toBeVisible();
+    await expect.element(button("Add fillet")).not.toHaveAttribute("aria-disabled", "true");
+  },
+);
+
+// The file can win the race with readDraft. A later receipt must not replace that file
+// with Main if the same sizes survive, or retain it if those sizes were changed.
+it.each(["48 mm", "36 mm"])("checks late size rows against %s after Send", async (expression) => {
+  const { Model } = cadPanelSlots;
+  using _slot = { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }) };
+  const live: { size: string | undefined } = { size: undefined };
+  Object.assign(cadPanelSlots, {
+    Model: (props: CadModelSlotProps) => (
+      <Model {...props}>
+        {(phase, viewer, facts, ...rest) => {
+          if (viewer && facts?.source._tag === "local" && facts.source.draftRevision === 4)
+            live.size = facts.sizes?.[0]?.expression;
+          return props.children(phase, viewer, facts, ...rest);
+        }}
+      </Model>
+    ),
+  });
+  const sent = sizeDraft(3, "60 mm");
+  const fields = {
+    plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges },
+    agreed: {},
+  };
+  await using app = await openPanel(
+    { draft: sent, batch: batchOf({ _tag: "checking" }, fields), ...rebuilt(rebuiltHere(3)) },
+    { on: threadWithHistory("late-sizes-" + expression, 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.cad.holdDrafts(read.promise);
+  await act(() => app.cad.set({ draft: sizeDraft(4, "48 mm"), ...rebuilt(rebuiltHere(4)) }));
+  await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 4 });
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  expect(live.size).toBeUndefined();
+  await act(() => read.resolve());
+  await expect.poll(() => live.size).toBe("48 mm");
+  const count = app.asked.length;
+  await act(() =>
+    app.cad.set({
+      batch: batchOf({ _tag: "merged", ...merge }, { ...fields, finishing: "updating" }),
+    }),
+  );
+  await act(() =>
+    app.cad.set({
+      draft: { ...sizeDraft(5, expression, MOVED), historySince: 5 },
+      shapeModelId: "synced",
+      ...rebuilt(withoutPreview(5, { referencePending: true })),
+    }),
+  );
+  if (expression === "48 mm") {
+    await expect.element(button("Measure")).toBeDisabled();
+    expect(app.model()).toBe("local");
+    expect(app.asked.slice(count)).toEqual([]);
+  } else {
+    await expect.poll(app.model, SLOW).toBe("synced");
+  }
+});
+
+const partialSize = (revision: number, doubtful = ["Belt", "Gear"]) =>
+  withoutPreview(revision, {
+    partly: {
+      modelId: "partial-" + revision,
+      features: [],
+      made: [{ partId: "plate", name: "Plate" }],
+      doubtful: doubtful.map((name) => ({ partId: name, name })),
+      leftOut: [],
+    },
+  });
+
+// The previous frame can still be visible before the copy status, during the next
+// rebuild and while the viewer reads its file. A real warning must return afterwards.
+it.each([false, true])("keeps the header quiet during a new size, sending %s", async (sending) => {
+  const sent = sizeDraft(3, "60 mm");
+  const previous = partialSize(3);
+  const batch = batchOf(
+    { _tag: "checking" },
+    { plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges }, agreed: {} },
+  );
+  await using app = await openPanel(
+    {
+      draft: sent,
+      batch: sending ? batch : null,
+      rebuild: {
+        result: previous,
+        rebuilding: null,
+        preview: { _tag: "building", draftRevision: 3 },
+      },
+    },
+    { on: threadWithHistory("header-size-" + sending, 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const quiet = () => {
+    expect.soft(label.element().textContent).toBe("Local only");
+    expect.soft(isSeen(label)).toBe(false);
+  };
+  quiet();
+  if (sending) await act(() => app.cad.set(rebuilt(previous, 4)));
+  quiet();
+  await act(() => app.cad.set({ draft: sizeDraft(4, "48 mm") }));
+  quiet();
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = read.promise;
+  await act(() => app.cad.set(rebuilt(partialSize(4))));
+  await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 4 });
+  quiet();
+  read.resolve();
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  if (sending) {
+    quiet();
+    await act(() => app.cad.set({ batch: null }));
+  }
+  await expect.element(label).toHaveTextContent("Local only2 parts may be out of date");
+  expect(isSeen(label)).toBe(true);
+});
+
+it("keeps the warning on a settled size while switching to Main", async () => {
+  await using app = await openPanel({ draft: sizeDraft(3, "60 mm"), ...rebuilt(partialSize(3)) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.waiting.for = read.promise;
+  await main.click();
+  await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("synced");
+  expect(app.model()).toBe("local");
+  expect(label.element().textContent).toBe("Local only2 parts may be out of date");
+  read.resolve();
+  await expect.poll(app.model, SLOW).toBe("synced");
+});
+
+it("keeps the header quiet from the receipt through a new size and its rebase", async () => {
+  const sent = sizeDraft(3, "60 mm");
+  const fields = {
+    plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges },
+    agreed: {},
+  };
+  await using app = await openPanel(
+    { draft: sent, batch: batchOf({ _tag: "checking" }, fields), ...rebuilt(partialSize(3)) },
+    { on: threadWithHistory("header-size-receipt", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const quiet = (step: string) => {
+    expect.soft(label.element().textContent, step).toBe("Local only");
+  };
+  const receipt = batchOf({ _tag: "merged", ...merge }, { ...fields, finishing: "updating" });
+  await act(() => app.cad.set({ batch: receipt }));
+  quiet("refreshing after Send");
+  await act(() => app.cad.set({ draft: sizeDraft(4, "42 mm") }));
+  quiet("waiting for the new size rebuild");
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = read.promise;
+  await act(() => app.cad.set(rebuilt(partialSize(4))));
+  await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 4 });
+  quiet("loading the new size");
+  read.resolve();
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await act(() =>
+    app.cad.set({
+      batch: batchOf({ _tag: "merged", ...merge }, fields),
+      draft: { ...sizeDraft(5, "42 mm", MOVED), historySince: 5 },
+      shapeStoredAt: null,
+      ...rebuilt(null),
+    }),
+  );
+  quiet("same size on the new base before rebuilding");
+  await act(() => app.cad.set(rebuilt(withoutPreview(5, { referencePending: true }))));
+  quiet("same size while waiting for the new base file");
+  // The old file is still the only drawing. Its doubts remain, but it shows 42.
+  await act(() => app.cad.set(rebuilt(withoutPreview(5))));
+  expect.soft(label.element().textContent).toBe("Local only2 parts may be out of date");
+  await act(() => app.cad.set(rebuilt(partialSize(5, ["Belt"]))));
+  await expect.element(label, SLOW).toHaveTextContent("Local only1 part may be out of date");
+});
+
+it.each([
+  "sent",
+  "edited during Send",
+  "immediate Undo",
+  "withdrawn",
+  "another Main",
+  "edit before draw",
+  "edit during download",
+  "Undo during download",
+])("keeps only our size picture while Main has no model, %s", async (mode) => {
+  const sent = sizeDraft(3, "60 mm");
+  const plan = { ...ready.plan, operations: [], variableChanges: sent.variableChanges };
+  const fields = { plan, agreed: {} };
+  await using app = await openPanel({ draft: sent, ...rebuilt(rebuiltHere(3)) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, fields) }));
+  const edited = mode !== "sent" && mode !== "another Main";
+  const result = rebuiltHere(edited ? 4 : 3);
+  if (edited) {
+    await act(() => app.cad.set({ draft: sizeDraft(4, "48 mm"), ...rebuilt(result) }));
+    await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 4 });
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+  }
+  const count = app.asked.length;
+  // Onshape confirms the write before the branch file exists. The copy drops
+  // both files, publishes the new version and only then adopts the exact file.
+  const batch = batchOf({ _tag: "merged", ...merge }, { ...fields, finishing: "updating" });
+  await act(() => app.cad.set({ batch }));
+  app.replaced.add(result.modelId!);
+  app.synced.isThere = false;
+  const version = mode === "another Main" ? ready.checkedBranch! : MOVED;
+  await act(() =>
+    app.cad.set({
+      draft: edited ? sizeDraft(5, "48 mm", version) : draftOf([], 4, version),
+      ...rebuilt(null),
+      syncing: true,
+      readingShapeOnly: true,
+      shapeStoredAt: null,
+    }),
+  );
+  if (mode === "another Main") {
+    await expect
+      .poll(() => app.asked.at(-1), SLOW)
+      .toMatchObject({
+        _tag: "synced",
+        base: { microversionId: version },
+      });
+    return;
+  }
+  if (edited) await expect.element(row).toBeVisible();
+  else await expect.element(row).not.toBeInTheDocument();
+  expect(app.asked.slice(count)).toEqual([]);
+  expect(app.model()).toBe("local");
+  await expect.element(button("Measure")).toBeDisabled();
+  if (mode === "edit during download" || mode === "Undo during download") {
+    const pending = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => pending.resolve() };
+    app.waiting.of = ["local"];
+    app.waiting.for = pending.promise;
+    const source = sizeDraft(5, "48 mm", MOVED).manifest!.source;
+    await act(() =>
+      app.cad.set({
+        rebuild: { rebuilding: 5, result: null, partPicture: studioPicture(source, 5, "loading") },
+      }),
+    );
+    await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ modelId: "loading" });
+    await act(() =>
+      app.cad.set(
+        mode === "Undo during download"
+          ? { draft: draftOf([], 6, MOVED), ...rebuilt(null) }
+          : { draft: sizeDraft(6, "36 mm", MOVED), ...rebuilt(null, 6) },
+      ),
+    );
+    expect(app.asked.slice(count)).toMatchObject([{ _tag: "local", modelId: "loading" }]);
+    expect(app.model()).toBe("local");
+    pending.resolve();
+    await expect.element(button("Measure")).toBeDisabled();
+    expect(app.asked.slice(count)).toHaveLength(1);
+    if (mode === "edit during download") {
+      await act(() => app.cad.set(rebuilt(rebuiltHere(6))));
+      await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 6 });
+      await expect.element(button("Measure")).toBeEnabled();
+    } else {
+      app.synced.isThere = true;
+      await act(() =>
+        app.cad.set({ shapeStoredAt: "2026-03-18T09:00:00.000Z", shapeModelId: "synced" }),
+      );
+      await expect.poll(app.model, SLOW).toBe("synced");
+    }
+    expect(app.asked.slice(count)).toHaveLength(2);
+    return;
+  }
+  if (mode === "immediate Undo") {
+    await act(() => app.cad.set({ draft: draftOf([], 6, MOVED), ...rebuilt(null) }));
+    await expect.element(row).not.toBeInTheDocument();
+    expect(app.asked.slice(count)).toEqual([]);
+    expect(app.model()).toBe("local");
+  }
+  const download = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => download.resolve() };
+  app.waiting.for = download.promise;
+  app.synced.isThere = true;
+  await act(() =>
+    app.cad.set({
+      shapeStoredAt: "2026-03-18T09:00:00.000Z",
+      shapeModelId: "synced",
+      syncing: false,
+      readingShapeOnly: false,
+    }),
+  );
+  if (mode === "withdrawn") {
+    await act(() => app.cad.set(rebuilt(withoutPreview(5, { referencePending: true }))));
+    expect(app.asked.slice(count)).toEqual([]);
+    await act(() => app.cad.set(rebuilt(withoutPreview(5))));
+  }
+  if (mode === "edited during Send" || mode === "edit before draw") {
+    const revision = mode === "edit before draw" ? 6 : 5;
+    if (revision === 6) {
+      await act(() => app.cad.set({ draft: sizeDraft(6, "36 mm", MOVED), ...rebuilt(null, 6) }));
+      expect(app.asked.slice(count)).toEqual([]);
+      expect(app.model()).toBe("local");
+      await expect.element(button("Measure")).toBeDisabled();
+    }
+    await act(() => app.cad.set(rebuilt(rebuiltHere(revision))));
+    await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: revision });
+    expect(app.asked.slice(count).some(({ _tag }) => _tag === "synced")).toBe(false);
+    return;
+  }
+  await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("synced");
+  expect(app.model()).toBe("local");
+  download.resolve();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  expect(app.asked.slice(count)).toHaveLength(1);
+});
+
+const studioPicture = (source: typeof ready.plan.source, revision: number, modelId: string) => ({
+  source,
+  result: withoutPreview(revision, {
+    partly: { modelId, features: [], made: [], doubtful: [], leftOut: [], level: "probable" },
+  }),
+});
+
+it.each([
+  { shown: 60, next: 48, hasMain: false, step: "download" },
+  { shown: 48, next: 36, hasMain: false, step: "download" },
+  { shown: 48, next: 36, hasMain: true, step: "download" },
+  { shown: 48, next: 36, hasMain: false, step: "swap" },
+  { shown: 48, next: 36, hasMain: false, step: "before clear" },
+  { shown: 48, next: 36, hasMain: true, step: "before clear" },
+  { shown: 48, next: 36, hasMain: false, step: "after clear" },
+  { shown: 48, next: 36, hasMain: true, step: "after clear" },
+  { shown: 48, next: 36, hasMain: true, step: "swap" },
+])(
+  "keeps a local drawing when the receipt interrupts the $next $step from $shown, Main ready $hasMain",
+  async ({ shown, next, hasMain, step }) => {
+    const { Model } = cadPanelSlots;
+    using _slot = { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }) };
+    const live: { viewer?: CadViewer; revision?: number } = {};
+    Object.assign(cadPanelSlots, {
+      Model: (props: CadModelSlotProps) => (
+        <Model {...props}>
+          {(phase, viewer, facts, ...rest) => {
+            if (viewer && facts?.source._tag === "local") {
+              live.viewer = viewer;
+              live.revision = facts.source.draftRevision;
+            }
+            return props.children(phase, viewer, facts, ...rest);
+          }}
+        </Model>
+      ),
+    });
+    const sent = sizeDraft(3, "60 mm");
+    const fields = {
+      plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges },
+      agreed: {},
+    };
+    await using app = await openPanel(
+      { draft: sent, ...rebuilt(rebuiltHere(3)) },
+      { on: threadWithHistory("receipt-" + step + shown + "-" + hasMain, 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, fields) }));
+    if (shown === 48) {
+      await act(() => app.cad.set({ draft: sizeDraft(4, "48 mm"), ...rebuilt(rebuiltHere(4)) }));
+      await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 4 });
+      await expect.element(button("Measure"), SLOW).toBeEnabled();
+    }
+    const revision = shown === 60 ? 4 : 5;
+    const pending = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => pending.resolve() };
+    await expect.poll(() => live.revision, SLOW).toBe(revision - 1);
+    const viewer = live.viewer!;
+    const show = viewer.show.bind(viewer);
+    using swap = vi.spyOn(viewer, "show");
+    if (step !== "download") {
+      swap.mockImplementationOnce(async (...args) => {
+        await pending.promise;
+        return show(...args);
+      });
+    } else {
+      app.waiting.of = ["local"];
+      app.waiting.for = pending.promise;
+    }
+    await act(() =>
+      app.cad.set({
+        draft: sizeDraft(revision, next + " mm"),
+        ...rebuilt(rebuiltHere(revision)),
+      }),
+    );
+    await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: revision });
+    if (step !== "download") await expect.poll(() => swap.mock.calls.length, SLOW).toBe(1);
+    const count = app.asked.length;
+    app.replaced.add(rebuiltHere(revision - 1).modelId!);
+    app.synced.isThere = hasMain;
+    await act(() =>
+      app.cad.set({
+        batch: batchOf({ _tag: "merged", ...merge }, { ...fields, finishing: "updating" }),
+      }),
+    );
+    const history = Promise.withResolvers<void>();
+    using _read = { [Symbol.dispose]: () => history.resolve() };
+    if (step === "after clear") app.cad.holdDrafts(history.promise);
+    await act(() =>
+      app.cad.set({
+        draft: { ...sizeDraft(revision + 1, next + " mm", MOVED), historySince: revision + 1 },
+        ...((step === "download" || step === "swap") && rebuilt(null, revision + 1)),
+        shapeStoredAt: hasMain ? "2026-03-18T09:00:00.000Z" : null,
+        ...(hasMain && { shapeModelId: "synced" }),
+      }),
+    );
+    if (step === "before clear") {
+      pending.resolve();
+      await expect.poll(() => live.revision, SLOW).toBe(revision);
+    }
+    if (step === "before clear" || step === "after clear")
+      await act(() => app.cad.set(rebuilt(null, revision + 1)));
+    expect(app.asked.slice(count)).toEqual([]);
+    expect(app.model()).toBe("local");
+    pending.resolve();
+    if (step !== "download") {
+      await expect.poll(() => live.revision, SLOW).toBe(revision);
+      expect(app.model()).toBe("local");
+      expect(app.asked.slice(count)).toEqual([]);
+    }
+    await act(() => history.resolve());
+    await expect.element(button("Measure")).toBeDisabled();
+    await act(() => app.cad.set(rebuilt(rebuiltHere(revision + 1))));
+    await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: revision + 1 });
+    await expect.element(button("Measure")).toBeEnabled();
+    expect(app.asked.slice(count)).toHaveLength(1);
+  },
+);
+
+it("keeps downloading the new base size through a later feature edit", async () => {
+  const sent = sizeDraft(3, "60 mm");
+  const fields = {
+    plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges },
+    agreed: {},
+  };
+  await using app = await openPanel(
+    {
+      draft: sizeDraft(4, "48 mm"),
+      ...rebuilt(rebuiltHere(4)),
+      batch: batchOf({ _tag: "checking" }, fields),
+    },
+    { on: threadWithHistory("feature-after-size", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const count = app.asked.length;
+  const pending = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => pending.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = pending.promise;
+  await act(() =>
+    app.cad.set({
+      batch: batchOf({ _tag: "merged", ...merge }, { ...fields, finishing: "updating" }),
+    }),
+  );
+  const moved = { ...sizeDraft(6, "48 mm", MOVED), historySince: 5 };
+  const size = rebuiltHere(6);
+  await act(() =>
+    app.cad.set({
+      draft: moved,
+      ...rebuilt(size),
+      shapeStoredAt: "2026-03-18T09:00:00.000Z",
+      shapeModelId: "synced",
+    }),
+  );
+  await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 6 });
+  await act(() =>
+    app.cad.set({ draft: { ...moved, revision: 7, operations: CHANGES }, ...rebuilt(size, 7) }),
+  );
+  expect(app.asked.slice(count)).toMatchObject([{ draftRevision: 6 }]);
+  expect(app.model()).toBe("local");
+  pending.resolve();
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await act(() => app.cad.set(rebuilt(rebuiltHere(7))));
+  await expect
+    .poll(() => app.asked.slice(count), SLOW)
+    .toMatchObject([{ draftRevision: 6 }, { draftRevision: 7 }]);
+});
+
+it("blocks picks and measurements on a temporary body until the real drawing arrives", async () => {
+  const partly = {
+    bodyPreview: true as const,
+    modelId: "temporary",
+    made: [{ name: "Plate", partId: "local:plate:0" }],
+    doubtful: [],
+    leftOut: [],
+    features: [],
+  };
+  await using app = await openPanel(
+    { draft, ...rebuilt(withoutPreview(3, { partly }), 3) },
+    { on: threadWithHistory("temporary-body", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  expect(button("Measure").element()).toBeDisabled();
+  expect(button("Section").element()).toBeDisabled();
+  expect(button("Circle an area to ask about").element()).toBeDisabled();
+  await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
+  await expect.element(button("Measure")).toBeEnabled();
+  await expect.element(button("Circle an area to ask about")).toBeEnabled();
+});
+
+it("keeps measurement off while Circle holds a provisional size through worker updates", async () => {
+  const first = sizeDraft(5, "42 mm", MOVED);
+  const source = first.manifest!.source;
+  const state = { rebuilding: 5, result: null, partPicture: studioPicture(source, 5, "first") };
+  await using app = await openPanel(
+    { draft: first, rebuild: state },
+    { on: threadWithHistory("held-size", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  await button("Circle an area to ask about").click();
+  await act(() => app.cad.set({ rebuild: { ...structuredClone(state), rebuilding: null } }));
+  expect(button("Measure").element()).toBeDisabled();
+  await act(() => app.cad.set({ draft: sizeDraft(6, "36 mm", MOVED), ...rebuilt(null, 6) }));
+  expect(button("Measure").element()).toBeDisabled();
+  expect(button("Section").element()).toBeDisabled();
+});
+
+it("keeps the previous size if the next worker cannot draw before Main arrives", async () => {
+  const first = sizeDraft(5, "42 mm", MOVED);
+  const partPicture = studioPicture(first.manifest!.source, 5, "first");
+  await using app = await openPanel(
+    { draft: first, shapeStoredAt: null, rebuild: { rebuilding: null, result: null, partPicture } },
+    { on: threadWithHistory("missing-next-size", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const count = app.asked.length;
+  app.synced.isThere = false;
+  await act(() =>
+    app.cad.set({
+      draft: sizeDraft(6, "36 mm", MOVED),
+      ...rebuilt(withoutPreview(6, { referencePending: true })),
+    }),
+  );
+  expect(app.asked.slice(count)).toEqual([]);
+  expect(app.model()).toBe("local");
+  app.synced.isThere = true;
+  await act(() =>
+    app.cad.set({ shapeStoredAt: "2026-03-18T09:00:00.000Z", shapeModelId: "synced" }),
+  );
+  await expect.poll(app.model, SLOW).toBe("synced");
+});
+
+it.each([false, true])(
+  "keeps a previous size through another edit and Undo, Main ready %s",
+  async (ready) => {
+    const first = sizeDraft(5, "42 mm", MOVED);
+    const source = first.manifest!.source;
+    const partPicture = studioPicture(source, 5, "first");
+    const appState = { rebuilding: null, result: null, partPicture };
+    await using app = await openPanel(
+      {
+        draft: first,
+        shapeStoredAt: ready ? "2026-03-18T09:00:00.000Z" : null,
+        rebuild: appState,
+      },
+      { on: threadWithHistory("second-size-" + ready, 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    const count = app.asked.length;
+    app.synced.isThere = ready;
+    await act(() => app.cad.set({ draft: sizeDraft(6, "36 mm", MOVED) }));
+    await act(() => app.cad.set(rebuilt(null, 6)));
+    expect(app.asked.slice(count)).toEqual([]);
+    expect(app.model()).toBe("local");
+    await act(() =>
+      app.cad.set({ rebuild: { ...appState, partPicture: studioPicture(source, 6, "second") } }),
+    );
+    await expect.poll(() => app.asked.at(-1)).toMatchObject({ modelId: "second" });
+    await expect.element(now).toHaveAttribute("aria-pressed", "true");
+    await expect.element(button("Measure")).toBeDisabled();
+    await act(() => app.cad.set({ draft: draftOf([], 7, MOVED), ...rebuilt(null) }));
+    if (!ready) {
+      await expect.element(row).not.toBeInTheDocument();
+      expect(app.asked.slice(count).map((source) => source._tag)).toEqual(["local"]);
+      expect(app.model()).toBe("local");
+      app.synced.isThere = true;
+      await act(() =>
+        app.cad.set({ shapeStoredAt: "2026-03-18T09:00:00.000Z", shapeModelId: "synced" }),
+      );
+    }
+    await expect.poll(app.model, SLOW).toBe("synced");
+  },
+);
+
+it("shows only the retained studio picture of the new size, then gives way to its exact preview", async () => {
+  const changed = sizeDraft(5, "42 mm", MOVED);
+  const source = changed.manifest!.source;
+  const partPicture = studioPicture(source, 5, "early");
+  const result = withoutPreview(5, { referencePending: true });
+  const state = { rebuilding: null, result };
+  await using app = await openPanel(
+    {
+      draft: changed,
+      rebuild: { ...state, partPicture: { ...partPicture, source: ready.plan.source } },
+    },
+    { on: threadWithHistory("retained-studio", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await act(() => app.cad.set({ rebuild: { ...state, partPicture } }));
+  await expect.poll(app.model, SLOW).toBe("local");
+  expect(app.asked.at(-1)).toMatchObject({ modelId: "early", draftRevision: 5 });
+  await expect.element(button("Measure")).toBeDisabled();
+  await expect
+    .element(page.getByText("No preview of changes for this part"))
+    .not.toBeInTheDocument();
+  const preview = {
+    _tag: "ready",
+    draftRevision: 5,
+    batchId: ready.batchId,
+    modelId: "batch",
+    featureIds: {},
+  } as const;
+  await act(() => app.cad.set({ rebuild: { ...state, partPicture, preview } }));
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await expect.element(button("Measure")).toBeEnabled();
+  await act(() => app.cad.set({ draft: draftOf([], 6, MOVED) }));
+  await expect.poll(app.model, SLOW).toBe("synced");
+});
+
+it("keeps a selected exact preview through checking and a slower Main download", async () => {
+  const result = rebuiltHere(3, "bolts");
+  const preview = {
+    _tag: "ready",
+    draftRevision: 3,
+    batchId: ready.batchId,
+    modelId: "batch",
+    featureIds: {},
+  } as const;
+  await using app = await openPanel({
+    draft,
+    rebuild: { result, rebuilding: null, preview },
+  });
+  // A cached picture can have the right color before the viewer is live.
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await row.getByRole("button", { name: "Now, from Onshape" }).click();
+  await act(() =>
+    app.cad.set({
+      batch: batchOf({ _tag: "checking" }, { checkedBranch: null }),
+      ...rebuilt(result),
+    }),
+  );
+  await expect.element(page.getByText("Onshape preview")).toBeInTheDocument();
+  expect(app.model()).toBe("batch");
+  const merged = batchOf(
+    { _tag: "merged", mergedInto: SYNCED, microversionId: MOVED, unchecked: false },
+    { agreed: {}, finishing: "updating", hasBranchShape: true, checkedModelId: "batch" },
+  );
+  await act(() => app.cad.set({ batch: merged, ...rebuilt(null) }));
+  await expect.element(label).toHaveTextContent("Onshape Main");
+  const download = Promise.withResolvers<void>();
+  app.waiting.for = download.promise;
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4, MOVED), shapeModelId: "synced" }));
+  await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("synced");
+  expect(app.model()).toBe("batch");
+  await expect.element(label).toHaveTextContent("Onshape MainWithout your latest changes");
+  download.resolve();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(label).toHaveTextContent("Onshape MainWithout your latest changes");
+});
+
+it.each([false, true])(
+  "keeps a reopened preview through Send after Undo, late partial rebuild %s",
+  async (partial) => {
+    const shared = (revision: number, expression: string) => ({
+      ...draftOf([], revision),
+      variableChanges: [
+        { elementId: OnshapeElementId.make("8".repeat(24)), name: "width", expression },
+      ],
+    });
+    // Dismissing a receipt persists across visits to this thread.
+    const batchId = CadBatchId.make(`reopened-preview-${partial}`);
+    const preview = {
+      _tag: "ready",
+      draftRevision: 3,
+      batchId,
+      modelId: "batch",
+      featureIds: {},
+    } as const;
+    await using app = await openPanel({
+      draft: shared(3, "90 mm"),
+      rebuild: { result: rebuiltHere(3, "bolts"), rebuilding: null, preview },
+    });
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await expect.poll(app.model, SLOW).toBe("batch");
+    await app.goTo(stuckThread);
+    const download = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => download.resolve() };
+    app.waiting.for = download.promise;
+    app.waiting.of = ["batch"];
+    await app.goTo(thread);
+    const still = page.getByText("Loading the model. This is your last view of it.");
+    await expect.element(still, SLOW).toBeVisible();
+    await row.getByRole("button", { name: "Now, from Onshape" }).click();
+    const count = app.asked.length;
+    const restored = shared(5, "90 mm");
+    await act(() => app.cad.set({ draft: shared(4, "100 mm"), ...rebuilt(null, 4) }));
+    await act(() => app.cad.set({ draft: restored, ...rebuilt(null, 5) }));
+    const plan = {
+      ...ready.plan,
+      operations: [],
+      draftRevision: 5,
+      variableChanges: restored.variableChanges,
+    };
+    await act(() =>
+      app.cad.set({
+        batch: batchOf({ _tag: "checking" }, { batchId, plan, agreed: {}, checkedBranch: null }),
+      }),
+    );
+    if (partial) {
+      await act(() => app.cad.set(rebuilt(rebuiltHere(5, "bolts"))));
+      expect(app.model()).toBe("batch");
+    }
+    const checked = { batchId, plan, agreed: {}, checkedModelId: "batch" };
+    await act(() => app.cad.set({ batch: batchOf({ _tag: "merging" }, checked) }));
+    expect(app.model()).toBe("batch");
+    const merged = batchOf(
+      { _tag: "merged", mergedInto: SYNCED, microversionId: MOVED, unchecked: false },
+      { ...checked, hasBranchShape: true, finishing: "updating" },
+    );
+    await act(() => app.cad.set({ batch: merged, ...rebuilt(null) }));
+    await expect.element(label).toHaveTextContent("Onshape Main");
+    // The receipt replaces the loading message, while the saved picture stays in place.
+    await expect.element(button("In Onshape")).toBeVisible();
+    await expect.element(still).not.toBeInTheDocument();
+    expect(app.model()).toBe("batch");
+    download.resolve();
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    expect(app.model()).toBe("batch");
+    expect(app.asked.slice(count).some(({ _tag }) => _tag === "synced")).toBe(false);
+    await act(() => app.cad.set({ draft: draftOf([], 6, MOVED), shapeModelId: "synced" }));
+    await expect.poll(app.model, SLOW).toBe("synced");
+  },
+);
