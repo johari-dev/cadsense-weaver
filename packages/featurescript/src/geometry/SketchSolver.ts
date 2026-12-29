@@ -1314,7 +1314,7 @@ function distance(
     const [p, q] = [a.point, b.point];
     if (constraint.direction === "MINIMUM")
       return only(residual([p, q], (x) => norm(sub(q.at(x), p.at(x))) - length));
-    if (length < 0)
+    if (length < 0 && constraint.alignment === "UNSPECIFIED")
       return {
         unsupported: `Which way Onshape takes a negative ${constraint.direction} sketch distance isn't known. Make it positive, and set its alignment for the other side.`,
       };
