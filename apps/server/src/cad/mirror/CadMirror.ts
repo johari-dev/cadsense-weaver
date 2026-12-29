@@ -818,6 +818,11 @@ const make = Effect.gen(function* () {
   // Live answers need two sightings of the same Main version. The assembly supplies the
   // first and variables checks again. Saved answers were already checked at import.
   class Pick extends Data.Class<CadPartStudioRef & { readonly accountId: OnshapeUserId }> {}
+  const matchesPin = (manifest: CadManifest, source: CadPartStudioRef, accountId: OnshapeUserId) =>
+    manifest.accountId === accountId &&
+    manifest.apiVersion === OnshapeApiVersion.literal &&
+    sameJson(manifest.source, source);
+
   // Older copies know who made the faces but not the bodies. If the first
   // matching chat still has the old file, another can already have the answer.
   const bodyAnswers = yield* Cache.makeWith(
@@ -828,8 +833,7 @@ const make = Effect.gen(function* () {
         for (const { syncedThreadId, modelId } of yield* models.syncedCopies(source)) {
           if (seen.has(modelId)) continue;
           const copy = yield* copies.stored(syncedThreadId).pipe(Effect.orElseSucceed(() => null));
-          if (copy?.manifest?.accountId !== accountId || !sameJson(copy.manifest.source, source))
-            continue;
+          if (!copy?.manifest || !matchesPin(copy.manifest, source, accountId)) continue;
           const shape = yield* models.shapesOf(syncedThreadId, source);
           if (shape.shapeModelId !== modelId || !shape.onshapePath) continue;
           seen.add(modelId);
@@ -867,8 +871,7 @@ const make = Effect.gen(function* () {
       if (!bodyQueries) return;
       yield* Effect.gen(function* () {
         const copy = yield* copies.stored(threadId);
-        if (copy?.manifest?.accountId !== accountId || !sameJson(copy.manifest.source, source))
-          return;
+        if (!copy?.manifest || !matchesPin(copy.manifest, source, accountId)) return;
         if ((yield* models.shapesOf(threadId, source)).shapeModelId !== shape.shapeModelId) return;
         if (
           yield* models.noteFaceMakers({
@@ -929,12 +932,7 @@ const make = Effect.gen(function* () {
       const copy = yield* copies.stored(from.syncedThreadId).pipe(Effect.orElseSucceed(() => null));
       if (!copy?.manifest) continue;
       const { unseenReferences: _, ...manifest } = copy.manifest;
-      if (
-        manifest.accountId !== accountId ||
-        manifest.apiVersion !== OnshapeApiVersion.literal ||
-        !sameJson(manifest.source, source)
-      )
-        continue;
+      if (!matchesPin(manifest, source, accountId)) continue;
       // The synced shape still belongs to this version even when an earlier
       // sync recovered a pick id or could not reach every Variable Studio.
       shape ??= { from, faceMakersKnown: copy.faceMakersKnown };
