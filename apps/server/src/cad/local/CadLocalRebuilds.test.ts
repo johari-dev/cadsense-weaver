@@ -698,7 +698,7 @@ const reverseSolids = [
   removeBodies(`qSubtraction(${otherSolids}, ${madeBy("copy")})`),
 ];
 
-it.live.each(["first", "last", "with inserts", "with inserts and an update"])(
+it.live.each(["first", "last", "with inserts", "with inserts and an update", "shadowed"])(
   "keeps the mirror on a plate resized %s",
   (order) =>
     run(
@@ -722,6 +722,7 @@ it.live.each(["first", "last", "with inserts", "with inserts and an update"])(
                 ["thk", "12 mm", "0.012 meter"],
                 ["unused", "4 mm", "0.004 meter"],
               ),
+              ...(order === "shadowed" ? [tableOf({ referenceElementId: OUTER }, [width])] : []),
               ownTable(),
             ],
           },
@@ -751,6 +752,7 @@ it.live.each(["first", "last", "with inserts", "with inserts and an update"])(
           yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
         }
         if (order === "first") yield* setValues(world, { thk: "20 mm" });
+        if (order === "shadowed") yield* setValues(world, { width: "90 mm", thk: "20 mm" });
         yield* world.edit(mine, [
           addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
           addLast(reverseSolids[1]!, reflect.featureId),
@@ -788,7 +790,11 @@ it.live.each(["first", "last", "with inserts", "with inserts and an update"])(
         );
         assert.deepEqual(
           result.coverage?.sizes.map((s) => s.drawn),
-          order.startsWith("with inserts") ? [true, false] : [true],
+          order === "shadowed"
+            ? [false, true]
+            : order.startsWith("with inserts")
+              ? [true, false]
+              : [true],
         );
         const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
         assert.lengthOf(header.parts, 2);
@@ -3329,7 +3335,8 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
 
 // On a later failed rebuild, keep the old picture only for unchanged
 // edits still in this draft. Undo and a different base both invalidate it.
-it.live.each(["undo", "new base"])("keeps a better previous drawing until %s", (end) =>
+const endings = ["undo", "undo last edit", "new base"];
+it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
   run(
     Effect.gen(function* () {
       const world = yield* startWorld([[mine, withoutSizes.slice(0, 2)]], {
@@ -3364,10 +3371,10 @@ it.live.each(["undo", "new base"])("keeps a better previous drawing until %s", (
           Effect.timeout("3 seconds"),
         );
       yield* until();
-      const publish = Effect.fnUntraced(function* (drawn: boolean) {
+      const publish = Effect.fnUntraced(function* (drawn: boolean, building = false) {
         const { revision, variableChanges } = yield* draft;
         yield* SubscriptionRef.set(status, {
-          rebuilding: null,
+          rebuilding: building ? revision : null,
           result: {
             draftRevision: revision,
             features: [],
@@ -3384,7 +3391,7 @@ it.live.each(["undo", "new base"])("keeps a better previous drawing until %s", (
         return (yield* until(revision))!;
       });
       yield* setValues(world, { thk: "22 mm" });
-      const before = yield* publish(true);
+      const before = yield* publish(true, end === "undo");
       yield* setValues(world, { thk: "22 mm", gap: "8 mm" });
       const after = yield* publish(false);
       assert.strictEqual(after.retained?.draftRevision, before.result!.draftRevision);
@@ -3398,7 +3405,14 @@ it.live.each(["undo", "new base"])("keeps a better previous drawing until %s", (
         [false, false],
       );
       if (end === "new base") world.saved.set(other, { modelId: "other", revision: 2, bytes: "" });
-      yield* setValues(world, end === "undo" ? { gap: "10 mm" } : { thk: "22 mm", gap: "10 mm" });
+      yield* setValues(
+        world,
+        end === "undo"
+          ? { gap: "10 mm" }
+          : end === "undo last edit"
+            ? { thk: "22 mm" }
+            : { thk: "22 mm", gap: "10 mm" },
+      );
       assert.isUndefined((yield* publish(false)).retained);
     }),
   ),

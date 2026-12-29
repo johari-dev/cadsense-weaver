@@ -570,10 +570,11 @@ export const makeBuilder = (
     }
     const { base, comparison, known, baseCenters, arcNames, moves } = judged;
     if (known.size === 0) return null;
+    const inputs = inputsOf(input);
     const draft = rebuiltPast(
       input.draft,
       original,
-      inputsOf(input),
+      inputs,
       sameSelections ? arcNames : new Map([...arcNames.keys()].map((name) => [name, null])),
       false,
       moves,
@@ -647,22 +648,33 @@ export const makeBuilder = (
       return stateOf(featureId, ran.get(featureId));
     });
     if (input.bodyEdits && shown.file && shown.made.length) {
-      // Trace the makers of the actual replaced and retained bodies. A size
-      // can reach an extrusion through its sketch constraints alone.
+      // Only the maker and its input sketches describe this body's dimensions.
+      // Following every upstream pick also counts unrelated sizes on other bodies.
       const byId = new Map<string, OnshapeFeature>(input.features.map((f) => [f.featureId, f]));
-      const namesIn = (ids: Iterable<string>) => {
+      const built = new Set<string>(
+        states.filter((s) => s.status === "OK").map((s) => s.featureId),
+      );
+      const namesIn = (ids: Iterable<string>, drawn: boolean) => {
         const used = new Set<string>();
         const read = (text: string) => {
           for (const [, name] of text.matchAll(VARIABLE_REFERENCE)) used.add(name!);
         };
-        const makers = new Set(ids);
-        for (const id of makers) {
+        for (const id of new Set(ids)) {
           const f = byId.get(id);
-          if (!f || f.suppressed) continue;
-          read(JSON.stringify([f.parameters, f.constraints]));
-          for (const parent of changes.shapedBy.get(id) ?? []) makers.add(parent);
+          if (!f || f.suppressed || (drawn && (!built.has(id) || !changes.features.has(id))))
+            continue;
+          if (f.parameters) read(JSON.stringify(f.parameters));
+          for (const parent of changes.shapedBy.get(id) ?? []) {
+            const sketch = byId.get(parent);
+            if (
+              sketch?.featureType === "newSketch" &&
+              !sketch.suppressed &&
+              (!drawn || built.has(parent))
+            )
+              read(JSON.stringify([sketch.parameters, sketch.constraints]));
+          }
         }
-        for (const v of input.variables.toReversed())
+        for (const v of inputs.table.toReversed())
           if (used.has(v.name) && "formula" in v) read(v.formula);
         return used;
       };
@@ -670,12 +682,13 @@ export const makeBuilder = (
       const made = new Set(shown.made.map((p) => p.partId));
       const used = namesIn(
         parts.filter((p) => made.has(p.partId)).flatMap((p) => p.faceFeatureIds.flat()),
+        true,
       );
       const missing = new Map<string, Set<string>>();
       const doubtful = new Set(shown.doubtful.map((p) => p.partId));
       for (const p of parts) {
         if (!doubtful.has(p.partId) || !p.name.trim()) continue;
-        for (const name of namesIn(p.faceFeatureIds.flat())) {
+        for (const name of namesIn(p.faceFeatureIds.flat(), false)) {
           if (!used.has(name)) continue;
           const names = missing.get(name) ?? new Set<string>();
           names.add(p.name);

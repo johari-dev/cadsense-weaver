@@ -267,7 +267,8 @@ export const sizePictures = Effect.fnUntraced(function* (
         ): Effect.fn.Return<CadLocalRebuild> {
           const { result, preview, estimate: picture } = state;
           const revision = picture?.draftRevision ?? result?.draftRevision;
-          if (state.rebuilding !== null && !picture) return state;
+          // A synced-body drawing is already visible while the strict pass runs.
+          if (state.rebuilding !== null && state.rebuilding !== revision && !picture) return state;
           const coverage = picture?.coverage ?? result?.coverage;
           if (
             revision === undefined ||
@@ -310,7 +311,9 @@ export const sizePictures = Effect.fnUntraced(function* (
             previous.operations.every((op) => draft.operations.some((now) => sameJson(op, now))) &&
             previous.sizes.every((size) => draft.variableChanges.some((now) => sameJson(size, now)))
           ) {
-            prior = previous;
+            // Compare the next edit with this draft too, so undoing an omitted
+            // change ends retention even when the visible edits are unchanged.
+            prior = { ...previous, operations: draft.operations, sizes: draft.variableChanges };
             const before = previous.picture.coverage;
             const retained = {
               ...previous.picture,
