@@ -55,13 +55,16 @@ export const sizePictures = Effect.fnUntraced(function* (
   read: (id: string) => Effect.Effect<Uint8Array, PlatformError.PlatformError>,
   scope: Scope.Scope,
 ) {
-  // The local drawing can be incomplete and never become public. Even then
-  // the estimate must disappear, and a late one must never be issued.
+  // Saving stops new estimates. A picture already shown stays until the
+  // same update that delivers its replacement, unless the drawing was rejected.
   type Done = { source: CadPartStudioRef; revision: number };
-  const settled = yield* SubscriptionRef.make(new Map<ThreadId, Done>());
+  type Delivery = "publish" | "withdraw";
+  const settled = yield* SubscriptionRef.make(new Map<ThreadId, Done & { delivery: Delivery }>());
   const done = (id: ThreadId, draft: CadDraft) => {
     const last = SubscriptionRef.getUnsafe(settled).get(id);
-    return last && last.revision >= draft.revision && sameJson(last.source, draft.manifest?.source);
+    if (!last || last.revision < draft.revision || !sameJson(last.source, draft.manifest?.source))
+      return undefined;
+    return last.revision === draft.revision ? last.delivery : "withdraw";
   };
   // A checked preview can replace the image before the local worker finishes.
   // Keep only its bounds until the real rebuild for that edit is available.
@@ -71,13 +74,14 @@ export const sizePictures = Effect.fnUntraced(function* (
   const settle = Effect.fnUntraced(function* (
     threadId: ThreadId,
     draft: CadDraft,
+    delivery: Delivery,
     actual?: NonNullable<CadLocalResult["partly"]>,
   ) {
     if (!draft.manifest || draft.variableChanges.length !== 1) return;
     const { source } = draft.manifest;
     const { revision } = draft;
     yield* SubscriptionRef.update(settled, (map) =>
-      new Map(map).set(threadId, { source, revision }),
+      new Map(map).set(threadId, { source, revision, delivery }),
     );
     // A rejected retained picture has no saved file to compare. Leave the
     // bounds for the following rebuild against the current reference.
@@ -225,7 +229,7 @@ export const sizePictures = Effect.fnUntraced(function* (
               !draft ||
               draft.revision <= finished ||
               state.rebuilding !== draft.revision ||
-              done(input.threadId, draft)
+              done(input.threadId, draft) === "withdraw"
             ) {
               clear();
               return Stream.make(state);
@@ -233,6 +237,7 @@ export const sizePictures = Effect.fnUntraced(function* (
             if (shown?.picture.draftRevision === draft.revision)
               return Stream.make({ ...state, estimate: shown.picture });
             clear();
+            if (done(input.threadId, draft)) return Stream.make(state);
             return Stream.make(state).pipe(
               Stream.concat(
                 Stream.fromEffect(draw(draft)).pipe(
