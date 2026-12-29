@@ -1,5 +1,6 @@
 import * as NodeUtil from "node:util";
 import type { SavedCuts } from "../builtins/cuts.ts";
+import { identical as sameValue } from "../runtime/ModelContext.ts";
 import type { Entity, GeometryState, Origin } from "./Model.ts";
 import type { Oc } from "./occt.ts";
 import type { SketchEntity, SketchPlane, Vec3 } from "./Sketch.ts";
@@ -60,6 +61,23 @@ function apply<T>(
 
 const identical = (a: readonly unknown[], b: readonly unknown[]) =>
   a.length === b.length && a.every((item, i) => item === b[i]);
+
+// setProperty copies the body even when the feature writes the same name
+// and appearance again. Require every other field, including the kernel shape,
+// to be shared. History and the actual picked edges still match by identity.
+function sameInput(now: Input, was: Input): boolean {
+  if (now === was) return true;
+  if (!now || !was || !("type" in now) || !("type" in was)) return false;
+  if (now.type !== "BODY" || now.shape !== was.shape) return false;
+  const keys = Object.keys(now) as (keyof Entity)[];
+  return (
+    keys.length === Object.keys(was).length &&
+    keys.every(
+      (key) => key === "properties" || (Object.hasOwn(was, key) && Object.is(now[key], was[key])),
+    ) &&
+    sameValue([...now.properties], [...was.properties])
+  );
+}
 
 /**
  * A failed or inserted feature can shift every later allocation. Start at an operation
@@ -123,7 +141,7 @@ export class ShiftedGeometry {
  * One feature, one rebuild. Always run the feature and resolve its picks and bounds afresh.
  * Only the geometric step may be kept. It must read just the supplied parameters and bodies,
  * and only replace those bodies or append new ones, preserving history. Compare the input
- * bodies' entities and history by identity in iteration order. Transient ids alone can refer
+ * bodies' entities and history in order, allowing equal property writes. Transient ids can refer
  * to different shapes on an edit.
  */
 export class GeometryReuse {
@@ -159,7 +177,12 @@ export class GeometryReuse {
     if (old && identical(old.id, id) && NodeUtil.isDeepStrictEqual(old.parameters, parameters)) {
       if (old.next !== before.next)
         match = this.shifted.replay(old, before.next, selection, inputs);
-      else if (identical(old.selection, selection) && identical(old.inputs, inputs)) match = old;
+      else if (
+        identical(old.selection, selection) &&
+        inputs.length === old.inputs.length &&
+        inputs.every((input, i) => sameInput(input, old.inputs[i]))
+      )
+        match = old;
     }
     if (match) {
       this.built.push(match);

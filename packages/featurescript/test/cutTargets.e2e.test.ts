@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { ShapeSet, type Shape } from "../src/geometry/occt.ts";
 import { partStudio, solidVolumes, type Step } from "./partStudio.ts";
 
 /**
@@ -55,6 +56,69 @@ function run(ids: readonly string[], ...body: string[]) {
 /** A 30 x 20 x 10 block with a pin of radius 3 through it that stands 6 out. */
 const PIN = Math.PI * 9;
 const withPin = [block("block", [0, 0, 0], [30, 20, 10]), pin("pin", [15, 10], 3, [2, 16])];
+
+// Each finished face already has an entry listing its result bodies.
+// Extra membership tables used to index each face twice more.
+it("uses one result index for the cut's new faces", () => {
+  const index = vi.spyOn(ShapeSet.prototype, "set");
+  try {
+    const { run: result, volumes } = run(
+      ["block"],
+      block("block", [0, 0, 0], [30, 20, 10]),
+      pin("tool", [15, 10], 3, [-1, 11]),
+      cut(["block"]),
+    );
+    expect(volumes).toEqual([expect.closeTo(6000 - 10 * PIN, 5)]);
+    const faces = [...result.geometry!.entities.values()].filter(
+      (entity) => entity.type === "FACE" && entity.bodyType === "SOLID",
+    );
+    expect(faces).toHaveLength(7);
+    for (const face of faces) {
+      // One entry for subShapes to keep the first occurrence.
+      const entries = index.mock.calls.filter(
+        ([shape, value]) => shape === face.shape && value === true,
+      );
+      expect(entries).toHaveLength(1);
+    }
+  } finally {
+    index.mockRestore();
+  }
+});
+
+// A grid queried every preceding cutter for each wall. Indexing a wall
+// just once must still find both targets when the drill passes through two.
+it("finds a drill's history without probing every tool for the same shape", () => {
+  const holes = 16;
+  const ids = Array.from({ length: holes }, (_, i) => "bit" + i);
+  const probes = vi.spyOn(ShapeSet.prototype, "has");
+  try {
+    const result = studio.run([
+      {
+        body: [
+          block("bottom", [0, 0, 0], [80, 10, 2]),
+          block("top", [0, 0, 3], [40, 10, 5]),
+          ...ids.map((id, i) => pin(id, [2 + i * 5, 5], 1, [-1, 6])),
+          `opBoolean(context, id + "cut", { "tools" : ${targets(ids)}, "targets" : ${targets(["bottom", "top"])}, "operationType" : BooleanOperationType.SUBTRACTION });`,
+          ...ids.map(
+            (id) =>
+              `println(size(evaluateQuery(context, qGeometry(qCreatedBy(id + "${id}", EntityType.FACE), GeometryType.CYLINDER))));`,
+          ),
+        ].join("\n"),
+      },
+    ]);
+    expect(result.features[0]!.status).toBe("OK");
+    expect(result.features[0]!.console.map(Number)).toEqual(ids.map((_, i) => (i < 8 ? 2 : 1)));
+    expect(solidVolumes(result)).toEqual([
+      expect.closeTo(1600 - 32 * Math.PI, 5),
+      expect.closeTo(800 - 16 * Math.PI, 5),
+    ]);
+    const counts = new Map<Shape, number>();
+    for (const [part] of probes.mock.calls) counts.set(part, (counts.get(part) ?? 0) + 1);
+    expect(Math.max(...counts.values())).toBeLessThan(holes);
+  } finally {
+    probes.mockRestore();
+  }
+});
 
 // Merging spline edges from a radial cut can invalidate a cylinder that already has
 // cross holes. The result must retain both holes, and the last drill must still own its face.

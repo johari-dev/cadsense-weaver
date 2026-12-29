@@ -15,7 +15,7 @@ export class TableReads {
 
 // Numeric equality in FeatureScript folds signed zero. A replay must also
 // preserve its sign, tags, and map keys. Never reuse a box or closure.
-function identical(a: FsValue, b: FsValue): boolean {
+export function identical(a: FsValue, b: FsValue): boolean {
   if (a instanceof FsTagged)
     return b instanceof FsTagged && a.tag === b.tag && identical(a.value, b.value);
   if (a instanceof FsMap) {

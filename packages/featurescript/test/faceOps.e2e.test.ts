@@ -1,7 +1,12 @@
 // oxlint-disable t3code/no-wall-clock-in-tests -- compares the kernel's real time for two workloads as a ratio.
-import { beforeAll, describe, expect, it } from "vite-plus/test";
-import { ordered, type Entity, type GeometryState } from "../src/geometry/Model.ts";
-import type { Oc } from "../src/geometry/occt.ts";
+import { beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import {
+  loosestTolerance,
+  ordered,
+  type Entity,
+  type GeometryState,
+} from "../src/geometry/Model.ts";
+import { subShapes, type Oc, type Shape } from "../src/geometry/occt.ts";
 import { FeatureScriptRuntime, type PartStudioRun } from "../src/Runtime.ts";
 import { untag } from "../src/runtime/Value.ts";
 
@@ -1643,6 +1648,84 @@ describe("review round 1", () => {
 // guard is a catchable error, so std's `try` hides it; the fault doesn't name the operation; an
 // open or inside-out solid passes because its faces are each fine.
 describe("invalid shapes", () => {
+  it("checks a clean cut for splits without first indexing all its raw vertices", () => {
+    const oc = runtime.runFeatures([]).oc!;
+    const Explorer = oc.TopExp_Explorer;
+    const walks: Shape[] = [];
+    oc.TopExp_Explorer = new Proxy(Explorer, {
+      construct(target, args: ConstructorParameters<typeof Explorer>) {
+        const [shape, kind] = args;
+        if (String(kind) === "TopAbs_VERTEX" && String(shape.ShapeType()) === "TopAbs_COMPOUND")
+          walks.push(shape);
+        return new target(...args);
+      },
+    });
+    try {
+      const result = runtime.runFeatures([{ module: feature(plateWithHole), feature: "test" }]);
+      const [plate] = ordered(result.geometry!, (e) => e.type === "BODY" && e.bodyType === "SOLID");
+      close(bodies(oc, result.geometry!)[0]!.volume, PLATE - Math.PI * 25 * 10);
+      expect(
+        walks.filter((shape) =>
+          subShapes(oc, shape, "SOLID").some((solid) => solid.IsEqual(plate!.shape)),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      oc.TopExp_Explorer = Explorer;
+    }
+  });
+
+  // Check both kinds, including seam edges and vertices that aren't model
+  // entities. Pulling every tolerance across the WASM boundary slows big cuts.
+  it("checks the full cut's tolerances without fetching each edge and vertex", () => {
+    const result = runtime.runFeatures([{ module: feature(plateWithHole), feature: "test" }]);
+    const oc = result.oc!;
+    const [plate] = ordered(result.geometry!, (e) => e.type === "BODY" && e.bodyType === "SOLID");
+    const shapes = [plate!.shape, ...subShapes(oc, plate!.shape, "EDGE")];
+    const expected = shapes.map((shape) =>
+      Math.max(
+        0,
+        ...subShapes(oc, shape, "EDGE").map((e) => oc.BRep_Tool.Tolerance(oc.TopoDS.Edge(e))),
+        ...subShapes(oc, shape, "VERTEX").map((v) => oc.BRep_Tool.Tolerance(oc.TopoDS.Vertex(v))),
+      ),
+    );
+    const read = vi.spyOn(oc.BRep_Tool, "Tolerance");
+    try {
+      expect(shapes.map((shape) => loosestTolerance(oc, shape))).toEqual(expected);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  // A clean cut can return its raw shape unchanged. Checking both versions
+  // before looking for a repair duplicates work. Dropping the final solid
+  // check instead would allow a broken kernel result into the model.
+  it("checks a clean through cut once, when the finished solid enters the model", () => {
+    const oc = runtime.runFeatures([]).oc!;
+    const Check = oc.BRepCheck_Analyzer;
+    const checks: ConstructorParameters<typeof Check>[] = [];
+    oc.BRepCheck_Analyzer = new Proxy(Check, {
+      construct(target, args: ConstructorParameters<typeof Check>) {
+        checks.push(args);
+        return new target(...args);
+      },
+    });
+    try {
+      const result = runtime.runFeatures([{ module: feature(plateWithHole), feature: "test" }]);
+      const [plate] = ordered(result.geometry!, (e) => e.type === "BODY" && e.bodyType === "SOLID");
+      expect(plate).toBeDefined();
+      close(bodies(oc, result.geometry!)[0]!.volume, PLATE - Math.PI * 25 * 10);
+      const final = checks.filter(([shape]) =>
+        subShapes(oc, shape, "SOLID").some((solid) => solid.IsEqual(plate!.shape)),
+      );
+      expect(final).toHaveLength(1);
+      expect(final[0]![0].IsEqual(plate!.shape)).toBe(true);
+      expect(final[0]![1]).toBe(true);
+    } finally {
+      oc.BRepCheck_Analyzer = Check;
+    }
+  });
+
   it("stops a run whose operation made an invalid body", () => {
     // A 4 x 2 mm rectangle swept round a sharp corner: OpenCascade folds it into an invalid solid.
     // The sweep may raise its own error first; it must never report OK.
@@ -1670,7 +1753,6 @@ describe("invalid shapes", () => {
     const { addBodies, emptyGeometry } = await import("../src/geometry/Model.ts");
     const { FsFault } = await import("../src/runtime/Errors.ts");
     const { shellOf } = await import("../src/builtins/faceEdit.ts");
-    const { subShapes } = await import("../src/geometry/occt.ts");
     const oc = runtime.runFeatures([]).oc!;
     const box = new oc.BRepPrimAPI_MakeBox(0.01, 0.01, 0.01).Shape();
     const open = new oc.BRepBuilderAPI_MakeSolid(

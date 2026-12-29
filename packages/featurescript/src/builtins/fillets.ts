@@ -43,7 +43,13 @@ export function roundEdges(oc: Oc, shape: Shape, edges: readonly Shape[], radius
   const round = (shape: Shape, edges: readonly Shape[], radius: number, length: number | null) => {
     const fillet = new oc.BRepFilletAPI_MakeFillet(shape);
     if (length) fillet.SetParams(ANGLE, length, PARAMETER, length, PARAMETER, DEFLECTION);
-    for (const edge of edges) fillet.Add(radius, oc.TopoDS.Edge(edge));
+    for (const edge of edges) {
+      const selected = oc.TopoDS.Edge(edge);
+      fillet.Add(radius, selected);
+      // The strict attempts need a generated face for every upright edge.
+      // Add ignores smooth joins, so only the fallback can use this selection.
+      if (length && !fillet.Contour(selected)) throw new Error("No contour for this edge.");
+    }
     return { shape: fillet.Shape(), history: historyOf(oc, fillet) };
   };
   const corners = uprightAmong(oc, shape, edges);
