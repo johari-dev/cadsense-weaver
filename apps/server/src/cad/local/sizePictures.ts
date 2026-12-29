@@ -259,14 +259,20 @@ export const sizePictures = Effect.fnUntraced(function* (
               draft.workingFilesProblem ||
               draft.otherParts?.length ||
               draft.documentHistory ||
-              draft.variableChanges.length !== 1
+              !draft.variableChanges.length
             )
               return null;
-            // The synced file cannot reproduce an earlier size or feature edit.
-            // Only a trailing set of body operations can be applied in full.
-            const edits = bodyEdits(draft, "estimate");
-            if (!sameJson(draft.workingFeatures, [...draft.baseFeatures, ...(edits ?? [])]))
+            // An estimate can name other sizes as pending on their first save.
+            // Never undo a size that was already in the preceding draft.
+            if (draft.variableChanges.length > 1) {
+              const [, before] = yield* mirror.readHistory(input);
+              if (before?.revision !== draft.revision - 1 || before.changesVariables) return null;
+            }
+            const synced = new Set(draft.baseFeatures.map((f) => f.featureId));
+            const kept = draft.workingFeatures.filter((f) => synced.has(f.featureId));
+            if (!sameJson(kept, draft.baseFeatures))
               return null;
+            const edits = bodyEdits(draft, "estimate");
             if (yield* assemblies.readFrom(input)) return null;
             const { source } = draft.manifest;
             const base = yield* models.shapesOf(input.threadId, source);
@@ -288,7 +294,7 @@ export const sizePictures = Effect.fnUntraced(function* (
               last?.partly?.bodyPreview &&
               !last.estimate &&
               last.base === baseModelId &&
-              last.picture.draftRevision < draft.revision &&
+              last.picture.draftRevision === draft.revision - 1 &&
               !blocked(last.partly) &&
               earlier.length &&
               extra.length === 1 &&
@@ -340,7 +346,10 @@ export const sizePictures = Effect.fnUntraced(function* (
                   variableChanges: held ? draft.variableChanges : [change],
                 }),
               });
-              if (!drawn || drawn.omitted?.length || disabled.has(key) || checking.has(key))
+              if (!drawn || disabled.has(key) || checking.has(key)) continue;
+              // A row pattern may need the other size. Never lose the mirror,
+              // transform or deletion that placed the existing parts.
+              if (edits?.some((f) => f.featureType !== "linearPattern" && drawn.omitted?.includes(f.featureId)))
                 continue;
               const { file, boxes } = drawn;
               const now = yield* mirror.readDraft(input);
@@ -370,7 +379,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                       ? { coverage: held }
                       : drawingCoverage(draft, undefined, undefined, undefined, {
                           change,
-                          edits: edits ?? [],
+                          edits: edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ?? [],
                         })),
                   };
                   if (
