@@ -74,7 +74,12 @@ function circles(sketch: OnshapeFeature, before: Map<string, number>, after: Map
   return found;
 }
 
-function adjust(from: ShapeFile, part: CadPart, profile: Circle[]) {
+function adjust(
+  from: ShapeFile,
+  part: CadPart,
+  profile: Circle[],
+  [sx, sy]: readonly [number, number],
+) {
   const mesh = from.header.meshes[part.mesh]!,
     t = part.transform;
   const positions = new Float32Array(new Uint8Array(from.bytesOf("positions", mesh)).buffer);
@@ -83,27 +88,21 @@ function adjust(from: ShapeFile, part: CadPart, profile: Circle[]) {
   const first = profile[0]!;
   if (profile.every((c) => near(c.r, c.next) && near(c.dx, first.dx) && near(c.dy, first.dy))) {
     if (Math.hypot(first.dx, first.dy) < 1e-6) return null;
-    // Copies can be mirrored. The present cylinder, including its center
-    // and radius, has to identify just one placement of the sketch.
-    const candidates = [];
+    // Check the cylinder in the placement recorded by the body operation.
     const radius = Math.max(...profile.map((c) => c.r));
-    for (const c of profile.filter((c) => near(c.r, radius)))
-      for (const sx of [-1, 1])
-        for (const sy of [-1, 1]) {
-          let rim = 0,
-            i = 0;
-          for (; i < positions.length; i += 3) {
-            const d = Math.hypot(
-              world(positions, i, 0) - sx * c.x,
-              world(positions, i, 1) - sy * c.y,
-            );
-            if (d > radius + 1e-6) break;
-            if (near(d, radius)) rim++;
-          }
-          if (i === positions.length && rim >= 12) candidates.push([sx * c.dx, sy * c.dy] as const);
-        }
-    if (candidates.length !== 1) return null;
-    const [dx, dy] = candidates[0]!;
+    const fits = profile.some((c) => {
+      if (!near(c.r, radius)) return false;
+      let rim = 0;
+      for (let i = 0; i < positions.length; i += 3) {
+        const d = Math.hypot(world(positions, i, 0) - sx * c.x, world(positions, i, 1) - sy * c.y);
+        if (d > radius + 1e-6) return false;
+        if (near(d, radius)) rim++;
+      }
+      return rim >= 12;
+    });
+    if (!fits) return null;
+    const dx = sx * first.dx,
+      dy = sy * first.dy;
     return {
       from,
       part: { ...part, transform: t.map((v, i) => (i === 12 ? v + dx : i === 13 ? v + dy : v)) },
@@ -164,9 +163,8 @@ function adjust(from: ShapeFile, part: CadPart, profile: Circle[]) {
 export function estimateSketches(
   synced: Uint8Array,
   file: Uint8Array,
-  input: Pick<EstimateInput, "features" | "variables" | "original"> & {
-    origins: Readonly<Record<string, string>>;
-  },
+  input: Pick<EstimateInput, "features" | "variables" | "original"> &
+    NonNullable<EstimateInput["previous"]>,
 ) {
   const { bodyQueries } = readShapeFile(synced).header;
   if (!bodyQueries) return null;
@@ -203,7 +201,9 @@ export function estimateSketches(
       continue;
     for (const p of from.header.parts) {
       if (!ids.includes(input.origins[p.partId] ?? "")) continue;
-      const change = adjust(from, p, profile);
+      const signs = input.sketchSigns[p.partId];
+      if (!signs) return null;
+      const change = adjust(from, p, profile, signs);
       if (!change || changed.has(p.partId)) return null;
       changed.set(p.partId, change);
       const { min, max } = boundsOf(

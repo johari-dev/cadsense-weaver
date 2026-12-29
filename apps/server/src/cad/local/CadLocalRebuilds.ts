@@ -369,9 +369,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         (id) => fs.readFile(cadModelPath(path, stateDir, id)),
         checks.blocked,
         (partly) => {
-          const origins = sources.get(partly.made)?.origins;
-          return origins
-            ? { path: cadModelPath(path, stateDir, partly.modelId), origins }
+          const evidence = sources.get(partly.made);
+          return evidence?.origins && evidence.sketchSigns
+            ? {
+                path: cadModelPath(path, stateDir, partly.modelId),
+                origins: evidence.origins,
+                sketchSigns: evidence.sketchSigns,
+              }
             : undefined;
         },
         scope,
@@ -666,7 +670,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   type Parts = NonNullable<CadLocalResult["partly"]>;
   // A saved file may already contain resized and mirrored occurrences. Keep
   // their lineage and size evidence private to the same bounded drawing cache.
-  type Evidence = Pick<BuiltPartly, "origins" | "targets" | "variablesByBody" | "missingParts">;
+  type Evidence = Pick<
+    BuiltPartly,
+    "origins" | "sketchSigns" | "targets" | "variablesByBody" | "missingParts"
+  >;
   const sources = new WeakMap<Parts["made"], Evidence>();
   type RemovalInput = {
     plan: Removal;
@@ -818,6 +825,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       if (preview.origins && !removal)
         sources.set(made, {
           origins: preview.origins,
+          ...(preview.sketchSigns && { sketchSigns: preview.sketchSigns }),
           ...(preview.targets && { targets: preview.targets }),
         });
       const statuses = features.map((f) => {
@@ -1047,6 +1055,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const { origins, targets, variablesByBody, missingParts } = inParts;
       sources.set(inParts.made, {
         origins,
+        ...(inParts.sketchSigns && { sketchSigns: inParts.sketchSigns }),
         ...(targets && { targets }),
         ...(variablesByBody && { variablesByBody }),
         ...(missingParts && { missingParts }),

@@ -14,7 +14,7 @@ parentPort?.on("message", ({ id, input }: { id: number; input: EstimateInput }) 
     const result = input.previous
       ? estimateSketches(file, NodeFS.readFileSync(input.previous.path), {
           ...input,
-          origins: input.previous.origins,
+          ...input.previous,
         })
       : fullEstimate(file, value, target, input);
     parentPort!.postMessage(

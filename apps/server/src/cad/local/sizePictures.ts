@@ -27,7 +27,11 @@ import type { BuildRequest } from "./workerMessages.ts";
 
 export interface EstimateInput {
   readonly path: string;
-  readonly previous?: { path: string; origins: Readonly<Record<string, string>> };
+  readonly previous?: {
+    path: string;
+    origins: Readonly<Record<string, string>>;
+    sketchSigns: Readonly<Record<string, readonly [number, number]>>;
+  };
   readonly value: number;
   readonly target: number;
   readonly original: BuildRequest["variables"];
@@ -238,6 +242,9 @@ export const sizePictures = Effect.fnUntraced(function* (
     Stream.unwrap(
       Effect.gen(function* () {
         yield* warm;
+        // Retain the source through a late rejection, even if this stream
+        // has already moved on to another lease or a retained picture.
+        const derived = new WeakMap<CadSizeEstimate, NonNullable<CadLocalResult["partly"]>>();
         let shown: { picture: CadSizeEstimate; release: () => void } | undefined;
         const clear = () => {
           shown?.release();
@@ -375,6 +382,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                     incremental: !!held,
                     coverage: picture.coverage,
                   });
+                  if (held && last?.partly) derived.set(picture, last.partly);
                   shown = { picture, release };
                   return picture;
                 }),
@@ -468,7 +476,7 @@ export const sizePictures = Effect.fnUntraced(function* (
           }
           // Withdrawal of a quick estimate is independent of a later
           // partial result that passed the worker's own checks.
-          const partly = picture ? undefined : result?.partly;
+          const partly = picture ? derived.get(picture) : result?.partly;
           if (
             modelId &&
             coverage &&
@@ -572,6 +580,15 @@ export const sizePictures = Effect.fnUntraced(function* (
         );
         return Stream.zipLatestAll(states, SubscriptionRef.changes(rejections)).pipe(
           Stream.mapEffect(([state]) => keepPrevious(state)),
+          // Recheck after the async draft and model reads. A different
+          // subscriber may have rejected the source while we waited.
+          Stream.map((state) => {
+            const source = state.estimate && derived.get(state.estimate);
+            if (!source || !blocked(source)) return state;
+            if (shown?.picture === state.estimate) clear();
+            const { estimate: _, ...without } = state;
+            return without;
+          }),
           Stream.changes,
         );
       }),

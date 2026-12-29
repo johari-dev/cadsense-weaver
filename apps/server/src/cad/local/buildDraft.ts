@@ -101,6 +101,7 @@ export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
   readonly bodyPreview?: true;
   /** Original solid for each occurrence, including copies in a body drawing. */
   readonly origins?: Readonly<Record<string, string>>;
+  readonly sketchSigns?: Readonly<Record<string, readonly [number, number]>>;
   /** Synced sources selected by each successful body operation. */
   readonly targets?: Readonly<Record<string, readonly string[]>>;
   readonly variablesByBody?: Readonly<Record<string, readonly string[]>>;
