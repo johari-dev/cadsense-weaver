@@ -29,6 +29,7 @@ import {
   looksWith,
   nameAfter,
   notNamedLines,
+  partialPartLines,
   partLines,
   partsMeant,
 } from "./looks.ts";
@@ -697,18 +698,28 @@ const handlersWith = (
       const { problems, withoutRules, untraceable } = checkDraft(draft);
       const { lines: rebuilt, result } = yield* rebuildDraft(id, draft);
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-      const areOfDraft = result !== null && result.modelId !== null;
+      const modelId = result?.partly?.modelId ?? result?.modelId ?? null;
+      const includeSynced =
+        !draft.operations.length && !draft.variableChanges.length && !draft.partLooks?.length;
       const bodies =
         result === null
           ? []
           : ((yield* inTime(
               drawing
-                .bodiesIn({ threadId: id, result, includeSynced: true })
+                .bodiesIn({
+                  threadId: id,
+                  result: { draftRevision: result.draftRevision, stop: result.stop, modelId },
+                  includeSynced,
+                })
                 .pipe(Effect.orElseSucceed(() => [])),
               100,
             )) ?? []);
-      const { parts, lost } = partLines(draft, bodies, areOfDraft);
+      const { parts, lost } = result?.partly
+        ? { parts: partialPartLines(bodies, result.partly), lost: [] }
+        : partLines(draft, bodies, modelId !== null);
       const notChecked = [
+        ...(result?.partly && bodies.length ? ["Sizes measure the local drawing only."] : []),
+        ...(result?.partly?.missesParts ? ["Some parts are missing from the drawing."] : []),
         ...(early === null ? [] : [early]),
         ...(lag === null ? [] : [lag.words]),
         ...(problems.length > MAX_LINES

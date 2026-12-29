@@ -1,6 +1,7 @@
 import {
   type CadDraft,
   type CadLocalError,
+  type CadLocalResult,
   type CadOperation,
   type CadPartLook,
   CadRequestError,
@@ -324,6 +325,20 @@ const inMm = (meters: number) => Number((meters * 1000).toFixed(4));
 /** How large a body is and where: the box around what is drawn, so round sides come out a little smaller. */
 const sizeLine = ({ min, max }: DraftBody["box"]) =>
   `${max.map((to, axis) => inMm(to - min[axis]!)).join(" x ")} mm along X, Y, Z, from ${min.map(inMm).join(", ")}`;
+
+/** The file can mix edited and retained bodies. Their order is not a naming or placement key. */
+export const partialPartLines = (bodies: Bodies, partly: NonNullable<CadLocalResult["partly"]>) => {
+  const doubtful = new Set(partly.doubtful.map(({ partId }) => partId));
+  const retained: string[] = [];
+  const drawn: string[] = [];
+  for (const { partId, name, box } of bodies) {
+    if (doubtful.has(partId))
+      retained.push(`${quotedName(name)}; may still show the synced shape; ${sizeLine(box)}`);
+    else drawn.push(`${quotedName(name)}; ${sizeLine(box)}`);
+  }
+  // Keep the warnings visible when the caller limits a long list.
+  return [...retained, ...drawn];
+};
 
 /**
  * What the draft makes, and which of its names reach no part. Without sizes unless the bodies are of a rebuild of

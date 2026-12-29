@@ -165,10 +165,11 @@ const connect = Effect.fn("connect")(function* (
   let clicked: CadDraft | undefined;
   /** Of the last shape that this computer made. */
   let shape: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
-  /** As Onshape had it at the last sync. The real one shows it where this computer has no shape. */
+  let shapeId: string | null = null;
   let isDiskFull = false;
   /** The file of the last rebuild cannot be read. The real one only logs that. */
   let isShapeLost = false;
+  /** The last sync can supply names for an unedited part without a drawing. */
   let synced: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
   /** Holds what a rebuild looks up before it starts, which nothing can interrupt. */
   let beforeStart: Effect.Effect<void> = Effect.void;
@@ -250,6 +251,7 @@ const connect = Effect.fn("connect")(function* (
                 Effect.gen(function* () {
                   yield* beforeRebuilt;
                   if (source._tag === "local") localRevision = source.draftRevision;
+                  shapeId = source.modelId;
                   shape = yield* readModelHeader(modelPath).pipe(
                     Effect.provide(NodeServices.layer),
                     Effect.orDie,
@@ -335,7 +337,7 @@ const connect = Effect.fn("connect")(function* (
           bodiesIn: ({ result, includeSynced, ...input }) =>
             result.modelId === null && includeSynced && result.stop
               ? bodiesNow(input, () => synced)
-              : result.modelId === null || isShapeLost
+              : result.modelId === null || result.modelId !== shapeId || isShapeLost
                 ? Effect.succeed([])
                 : bodiesNow(input),
           bodies: () => Effect.die("unused"),
