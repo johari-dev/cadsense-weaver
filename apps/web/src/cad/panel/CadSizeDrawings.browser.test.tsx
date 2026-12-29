@@ -12,7 +12,7 @@ import {
   SYNCED,
 } from "../../../test/fakeCad";
 import { threadWithHistory } from "../../../test/fakeEnvironment";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { CadModelView } from "../store/CadModelView";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { type CadModelSlotProps, cadPanelSlots } from "./slots";
@@ -1136,3 +1136,64 @@ it("leaves picking to the popped-out panel when the original pauses and closes",
   await click();
   expect(picked).not.toHaveBeenCalled();
 });
+
+// Send clears the copy before readDraft returns. The receipt can then
+// disappear before the refreshed Main file has finished downloading.
+it.each(["same", "different"])(
+  "checks the displayed size during Send refresh (%s)",
+  async (value) => {
+    const sent = sizeDraft(3, "60 mm");
+    const fields = {
+      plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges },
+      agreed: {},
+      branchWorkspaceId: null,
+    };
+    await using app = await openPanel(
+      {
+        draft: value === "same" ? sent : sizeDraft(3, "48 mm"),
+        batch: batchOf({ _tag: "checking" }, fields),
+        ...rebuilt(rebuiltHere(3)),
+      },
+      { on: threadWithHistory("size-send-refresh-" + value, 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    const rows = Promise.withResolvers<void>();
+    const file = Promise.withResolvers<void>();
+    using _release = {
+      [Symbol.dispose]: () => {
+        rows.resolve();
+        file.resolve();
+      },
+    };
+    using _clock = fakeTimers();
+    app.cad.holdDrafts(rows.promise);
+    app.waiting.for = file.promise;
+    const receipt = batchOf({ _tag: "merged", ...merge }, fields);
+    await act(() => app.cad.set({ batch: { ...receipt, finishing: "updating" } }));
+    await act(() =>
+      app.cad.set({
+        draft: { ...draftOf([], 4, MOVED), historySince: 4 },
+        shapeStoredAt: null,
+        ...rebuilt(null),
+      }),
+    );
+    expect(app.model()).toBe("local");
+    expect(button("In Onshape").element()).toBeVisible();
+    expect
+      .soft(page.getByText("The model does not show your changes yet.").elements())
+      .toHaveLength(value === "same" ? 0 : 1);
+    await act(() => rows.resolve());
+    await act(() => app.cad.set({ batch: receipt }));
+    await act(() => vi.advanceTimersByTime(4100));
+    await expect.element(button("In Onshape")).not.toBeInTheDocument();
+    await act(() => app.cad.set({ shapeModelId: "synced", shapeStoredAt: "2026-03-19T00:00:00Z" }));
+    await expect.poll(() => app.asked.at(-1)?._tag).toBe("synced");
+    await act(() => vi.advanceTimersByTime(600));
+    expect(app.model()).toBe("local");
+    expect(page.getByText("Loading the model", { exact: true }).elements()).toHaveLength(
+      value === "same" ? 0 : 1,
+    );
+    file.resolve();
+    await expect.poll(app.model, SLOW).toBe("synced");
+  },
+);
