@@ -7,6 +7,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { withPartDetails } from "../models/partLooks.ts";
 import { previewBodies } from "./previewBodies.ts";
+import { withoutBodies } from "./removedBodies.ts";
 import { shapeDifference } from "./shapeDifference.ts";
 import { makeBuilder } from "./buildDraft.ts";
 
@@ -259,6 +260,89 @@ it("puts a part that changed in the place of the old one, and leaves the others 
   });
 });
 
+// The front and back plates grew together. A failed later bore must not
+// restore the short front neighbour. A lost creator cannot reuse either size.
+it("names an incomplete plate after a size change, including after an independent deletion", () => {
+  const plates = (front: string, back: string, hole: string) => [
+    ...disc("FrontPlate", 0, front),
+    ...disc("Back", 30, back),
+    ...disc("Tool", 60, "4 mm"),
+    ...disc("Bore", 0, hole, { cuts: "FrontPlate", radius: 2 }),
+  ];
+  const input = (front: number, back: number, bore: number) => ({
+    ...given(plates("#front", "#back", "#bore")),
+    variables: [
+      { name: "front", value: `${front / 1000} meter` },
+      { name: "back", value: `${back / 1000} meter` },
+      { name: "bore", value: `${bore / 1000} meter` },
+    ],
+  });
+  const base = { ...input(10, 10, 2), onshape: asOnshape(plates("10 mm", "10 mm", "2 mm")) };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const draw = (front: number, back: number, bore: number) =>
+    worker.buildPartly(input(front, back, bore), base, prepared)!;
+  const sizes = (file: Uint8Array) => {
+    const { header } = readShapeFile(file);
+    return Object.fromEntries(header.parts.map((p) => [p.name, sizeOf(header, p.mesh)]));
+  };
+  expect(sizes(draw(20, 20, 2).file!)).toMatchObject({ "Part FrontPlate": 20, "Part Back": 20 });
+  const partial = draw(25, 25, 0);
+  expect.soft(sizes(partial.file!)).toMatchObject({ "Part FrontPlate": 25, "Part Back": 25 });
+  expect.soft(partial.level).toBeUndefined();
+  expect.soft(partial.missingParts?.front?.join()).toMatch(/Part FrontPlate.*Bore/);
+  expect.soft(partial.doubtful.map((p) => p.name)).toContain("Part FrontPlate");
+  const failed = draw(0, 30, 2);
+  expect.soft(sizes(failed.file!)).toEqual({ "Part Back": 30, "Part Tool": 4 });
+  expect.soft(failed.missingParts?.front).toContain("Part FrontPlate");
+  // A deletion can target an omitted plate, but an arbitrary missing id
+  // must never be accepted as evidence that it was removed.
+  const removeFront = {
+    bodies: new Set(["JFrontPlate"]),
+    names: new Set(["Part FrontPlate"]),
+    removed: new Set<never>(),
+  };
+  const absent = withoutBodies(failed.file!, removeFront, failed);
+  expect(absent?.missingParts?.front).toEqual([]);
+  expect(absent?.doubtful).toEqual([]);
+  expect(
+    withoutBodies(failed.file!, removeFront, { made: failed.made, doubtful: failed.doubtful }),
+  ).toBeNull();
+  for (const picture of [partial, failed]) {
+    const trimmed = withoutBodies(
+      picture.file!,
+      {
+        bodies: new Set(["JTool"]),
+        names: new Set(["Part Tool"]),
+        removed: new Set(),
+      },
+      picture,
+    );
+    expect.soft(trimmed?.missingParts?.front?.join()).toContain("Part FrontPlate");
+    expect
+      .soft(sizes(trimmed!.file))
+      .toEqual(
+        picture === partial ? { "Part FrontPlate": 25, "Part Back": 25 } : { "Part Back": 30 },
+      );
+  }
+});
+
+// The second cut has no explicit target list. Do not name just the first
+// bore on a plate that is also missing the slot.
+it("withholds a plate when a second all-body cut also fails", () => {
+  const plates = (height: string, depth: string) => [
+    ...disc("FrontPlate", 0, height),
+    ...disc("Back", 30, height),
+    ...disc("Bore", 0, depth, { cuts: "FrontPlate", radius: 2 }),
+    ...disc("Slot", 5, depth, { cuts: "all", radius: 1 }),
+  ];
+  const before = plates("10 mm", "2 mm");
+  const result = shown(plates("25 mm", "0 mm"), { before, of: asOnshape(before) })!;
+  expect(result.missing).toEqual(expect.arrayContaining(["Bore", "Slot"]));
+  expect(result.parts).not.toHaveProperty("new Part FrontPlate");
+  expect(result.parts).not.toHaveProperty("Part FrontPlate");
+});
+
 it("says which part may be another, and does not show what it has of it", () => {
   // Without the hole it would be wrong, and it has never been right here.
   const thicker = shown(changed("C", "35 mm"))!;
@@ -272,7 +356,7 @@ it("says which part may be another, and does not show what it has of it", () => 
       : one,
   );
   const other = shown(changed("B", "25 mm", engraved), { before: engraved })!;
-  expect(other.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30 });
+  expect(other.parts).toEqual({ "Part A": 10, "Part C": 30 });
   expect(other.doubtful).toEqual(["Part B"]);
   expect(shown(changed("A", "12 mm", engraved), { before: engraved })!.doubtful).toEqual([]);
 });
@@ -291,15 +375,14 @@ it("shows what was added and drops what was deleted, unless it is on something d
   expect(onC.missing).toContain("D");
 });
 
-// A NEW operation cannot work on an existing body, but failing to run it
-// must not delete its own outputs or hide an independent, successful edit.
-it("keeps the synced solid when its creator loses its sketch", () => {
+// Losing the creator must not hide a successful, independent edit.
+it("omits the old solid when its creator loses its sketch", () => {
   const before = [...disc("A", 0, "10 mm"), ...disc("B", 30, "20 mm")];
   const of = asOnshape(before);
   const broken = disc("A", 0, "10 mm", { on: 'qCreatedBy(makeId("Missing"), EntityType.FACE)' });
   const edit = shown([...broken, ...disc("B", 30, "22 mm")], { before, of });
   expect(edit?.missing).toContain("A");
-  expect(edit?.parts).toEqual({ "Part A": 10, "new Part B": 22 });
+  expect(edit?.parts).toEqual({ "new Part B": 22 });
   expect(edit?.doubtful).toEqual(["Part A"]);
   expect(shown(before.slice(2), { before, of })?.parts).toEqual({ "Part B": 20 });
 
@@ -310,7 +393,7 @@ it("keeps the synced solid when its creator loses its sketch", () => {
   const suppressed = dependent.map((one) => ({ ...one, suppressed: true }));
   expect(
     shown([...broken, ...before.slice(2), ...suppressed], { before: all, of: asOnshape(all) }),
-  ).toMatchObject({ count: 2, parts: { "Part A": 10, "Part B": 20 }, doubtful: ["Part A"] });
+  ).toMatchObject({ count: 1, parts: { "Part B": 20 }, doubtful: ["Part A"] });
 });
 
 it("counts a cut through everything for every part", () => {
@@ -329,7 +412,8 @@ it("shows no part without the work of a cut that cannot be built any more", () =
       : one,
   );
   expect(shown(now, { before, of })).toMatchObject({
-    parts: { "Part A": 10, "Part B": 20, "Part C": 30 },
+    count: 2,
+    parts: { "Part A": 10, "Part C": 30 },
     doubtful: ["Part A", "Part B", "Part C"],
   });
 });
@@ -350,7 +434,7 @@ it("follows someone's feature to another part, and what stands on a doubtful one
   const stacked = shown([...changed("A", "12 mm", onA), ...disc("D", 0, "5 mm", { on: top })], {
     before: onA,
   })!;
-  expect(stacked.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30 });
+  expect(stacked.parts).toEqual({ "Part B": 20, "Part C": 30 });
   expect(stacked.doubtful).toEqual(["Part A"]);
   expect(stacked.missing).toContain("D");
 });
@@ -391,7 +475,7 @@ it("follows a doubtful part to what is cut by something drawn on it", () => {
     parameters: [...cut[1]!.parameters, flag("oppositeDirection", true)],
   } as (typeof cut)[number];
   const now = shown([...here, ...cut], { of })!;
-  expect(now.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 33 });
+  expect(now.parts).toEqual({ "Part B": 20, "Part C": 33 });
   expect(now.doubtful).toContain("Part A");
   expect(now.doubtful).not.toContain("Part B");
 });
@@ -404,9 +488,9 @@ const fromC = (depth: string, radius = 9) => {
 };
 const higherC = [...original.slice(0, 4), ...disc("C", 60, "33 mm"), ...hole];
 
-it("keeps a part that a cut from something doubtful leaves nothing of here", () => {
+it("omits a part that a cut from something doubtful leaves nothing of here", () => {
   const now = shown([...here, ...fromC("31 mm")], { of: asOnshape(higherC) })!;
-  expect(now.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 33 });
+  expect(now.parts).toEqual({ "Part B": 20, "Part C": 33 });
   expect(now.doubtful).toContain("Part A");
   expect(now.doubtful).not.toContain("Part B");
 });
@@ -429,7 +513,7 @@ it("doubts what a variable reaches, too, when it is made with something that is 
   // Deep enough at first to go through A in both. Then the hole ends 3 mm lower here than in Onshape.
   const of = asOnshape([variable("40 mm"), ...higherC, ...fromC("#deep", 2)]);
   const now = shown(list("27 mm"), { before: list("40 mm"), of })!;
-  expect(now.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 33 });
+  expect(now.parts).toEqual({ "Part B": 20, "Part C": 33 });
   expect(now.doubtful).toContain("Part A");
 });
 
@@ -503,7 +587,7 @@ it("doubts a part that a cut from something doubtful misses here", () => {
     before: list("33 mm", "40 mm"),
     of: asOnshape(list("30 mm", "40 mm")),
   })!;
-  expect(now.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30 });
+  expect(now.parts).toEqual({ "Part C": 30 });
   expect(now.doubtful).toEqual(expect.arrayContaining(["Part A", "Part B"]));
 });
 
@@ -527,7 +611,7 @@ it("follows someone's feature on the edges of a bore to the part that the bore i
       of,
     },
   )!;
-  expect(now.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30 });
+  expect(now.parts).toEqual({ "Part B": 20, "Part C": 30 });
   expect(now.doubtful).toEqual(["Part A"]);
 });
 
@@ -2081,6 +2165,12 @@ it("evaluates standard body queries on the synced parts", () => {
         parameters: [query("entities", pick)],
       },
     ]);
+  // Withholding C must neither block A nor turn a selection of A and C into A.
+  const sparse = { file: previewBodies(from, remove(c!))!.file, made: [], omittedPartIds: ["JC"] };
+  const onlyB = previewBodies(from, remove(a!), [], sparse);
+  expect(readShapeFile(onlyB!.file).header.parts.map((p) => p.partId)).toEqual(["JB"]);
+  expect(previewBodies(from, remove("qAllSolidBodies()"), [], sparse)).toBeNull();
+  expect(previewBodies(from, remove(a!), [], { file: sparse.file, made: [] })).toBeNull();
   for (const pick of [
     a!,
     except("qEverything(EntityType.BODY)"),

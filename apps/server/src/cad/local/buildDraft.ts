@@ -866,7 +866,7 @@ export const makeBuilder = (
     // partByPart takes every unchanged mesh straight from the synced file.
     const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made, previousDrawing);
     if (drawn === "undrawable") return null;
-    const { withheld, unchanged, ...shown } = partByPart({
+    const { withheld, unchanged, incomplete, ...shown } = partByPart({
       onshape: original.onshape,
       known,
       base,
@@ -896,7 +896,8 @@ export const makeBuilder = (
     // A solved sketch or construction plane can change placement without
     // changing a single source mesh. Never resurrect a removed solid.
     const source = shown.file ?? (unchanged ? original.onshape : null);
-    if (input.bodyEdits && source) {
+    let omissions: BuiltPartly["missingParts"];
+    if ((input.bodyEdits || incomplete.size) && source) {
       // Only the maker and its input sketches describe this body's dimensions.
       // Following every upstream pick also counts unrelated sizes on other bodies.
       const byId = new Map<string, OnshapeFeature>(input.features.map((f) => [f.featureId, f]));
@@ -914,12 +915,13 @@ export const makeBuilder = (
         if (part.syncedPartId) placed.set(part.partId, part.syncedPartId);
       const combined = previewBodies(
         original.onshape,
-        input.bodyEdits,
+        input.bodyEdits ?? [],
         original.features,
         {
           file: source,
           made: shown.made,
           doubtful: shown.doubtful,
+          ...(shown.omittedPartIds && { omittedPartIds: shown.omittedPartIds }),
           omitted: states
             .filter((f) => !built.has(f.featureId) && !synced.has(f.featureId))
             .map((f) => f.featureId),
@@ -994,12 +996,25 @@ export const makeBuilder = (
       const used = new Set(Object.values(variablesByBody).flat());
       const missing = new Map<string, Set<string>>();
       const doubtful = new Set(shown.doubtful.map((p) => p.partId));
-      for (const p of parts) {
-        if (!doubtful.has(p.partId) || !p.name.trim()) continue;
-        for (const name of namesIn(p.faceFeatureIds.flat())) {
-          if (!used.has(name)) continue;
+      // A missing body has no mesh to read. Use the original faces to find
+      // both its size inputs and the operations absent from the drawing.
+      for (const p of readShapeFile(original.onshape).header.parts) {
+        const operation = incomplete.get(p.partId);
+        if (
+          (operation === undefined && !(input.bodyEdits && doubtful.has(p.partId))) ||
+          !p.name.trim()
+        )
+          continue;
+        // Repeated bodies carry the pattern's faces. Their dimensions come
+        // from the original solids, not from the line chosen as the axis.
+        const makers = new Set<string>(p.faceFeatureIds.flat());
+        if (operation !== undefined)
+          for (const id of makers)
+            for (const seed of base.work.get(id)?.seeds ?? []) makers.add(seed);
+        for (const name of namesIn(makers)) {
+          if (!used.has(name) && operation === undefined) continue;
           const names = missing.get(name) ?? new Set<string>();
-          names.add(p.name);
+          names.add(operation ? `${p.name} (missing ${operation})` : p.name);
           missing.set(name, names);
         }
       }
@@ -1009,7 +1024,7 @@ export const makeBuilder = (
       const drawnVariables = [...used];
       const features = [
         ...states,
-        ...input.bodyEdits.map(({ featureId }): CadLocalFeature => ({
+        ...(input.bodyEdits ?? []).map(({ featureId }): CadLocalFeature => ({
           featureId,
           status: combined && !issues.has(featureId) ? "OK" : "NOT_BUILT",
           message: issues.get(featureId) ?? null,
@@ -1019,6 +1034,7 @@ export const makeBuilder = (
       if (combined)
         return {
           ...combined,
+          ...(shown.omittedPartIds && { omittedPartIds: shown.omittedPartIds }),
           variablesByBody,
           drawnVariables,
           missingParts,
@@ -1027,18 +1043,23 @@ export const makeBuilder = (
           ...(shown.level && { level: shown.level }),
           missesParts: shown.missesParts,
         };
-      return { ...shown, variablesByBody, drawnVariables, missingParts, features };
+      if (input.bodyEdits)
+        return { ...shown, variablesByBody, drawnVariables, missingParts, features };
+      omissions = missingParts;
     }
     // Resolve while the kernel still has the draft. Never place an assembly on a
     // withheld body or on one whose original occurrence is ambiguous.
     const mapped = new Set(
-      shown.made.filter((part) => part.syncedPartId).map((part) => part.partId),
+      shown.made
+        .filter((part) => part.syncedPartId && !incomplete.has(part.syncedPartId))
+        .map((part) => part.partId),
     );
     const centers = resolveCenters(draft.rebuild, original.mateQueries ?? []).filter(({ partId }) =>
       mapped.has(partId),
     );
     return {
       ...shown,
+      ...(omissions && { missingParts: omissions }),
       features: states,
       ...(centers.length > 0 && { centers, baseCenters }),
     };

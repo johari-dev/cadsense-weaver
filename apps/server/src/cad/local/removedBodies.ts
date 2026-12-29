@@ -174,17 +174,24 @@ export type Removal = NonNullable<ReturnType<typeof independentRemovals>>;
  * the source's identity in a selection or in an assembly. */
 export function withoutBodies(
   file: Uint8Array,
-  plan: Removal,
+  plan: Pick<Removal, "bodies" | "names" | "removed">,
   {
     origins,
     targets,
     made,
     doubtful,
+    omittedPartIds,
     missingParts,
     variablesByBody,
   }: Pick<
     BuiltPartly,
-    "origins" | "targets" | "made" | "doubtful" | "missingParts" | "variablesByBody"
+    | "origins"
+    | "targets"
+    | "made"
+    | "doubtful"
+    | "omittedPartIds"
+    | "missingParts"
+    | "variablesByBody"
   >,
 ) {
   // If no trailing operation succeeded the worker still returned the
@@ -205,6 +212,13 @@ export function withoutBodies(
     found.add(id);
     return false;
   });
+  // A changed solid whose rebuild failed can already be absent. Only
+  // accept that absence when the worker explicitly withheld this exact id.
+  for (const partId of omittedPartIds ?? [])
+    if (plan.bodies.has(partId) && !remaining.has(partId)) {
+      found.add(partId);
+      gone.add(partId);
+    }
   if (found.size !== plan.bodies.size) return null;
   const joined = joinParts(keep.map((part) => ({ from, part })));
   return (
