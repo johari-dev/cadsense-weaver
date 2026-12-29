@@ -389,6 +389,7 @@ export const partByPart = ({
     return different;
   };
   const unsure = new Map<ReadonlySet<string>, number>();
+  const soleMissing = new Map<ReadonlySet<string>, OnshapeFeature>();
   const infected = new Set<string>();
   const lower = <Key>(all: Map<Key, number>, key: Key, since: number) => {
     if ((all.get(key) ?? Number.POSITIVE_INFINITY) <= since) return false;
@@ -433,6 +434,9 @@ export const partByPart = ({
         (leftOut.has(one.featureId) && family.has(one.featureId)) ||
         (isUnseen(one) && mayWorkOn(one, family)),
     );
+    // Keep the full scope test here. A second failed all-body cut may have
+    // no explicit targets and would be missed by canReach alone.
+    if (reaching.length === 1) soleMissing.set(family, reaching[0]!);
     if (reaching.length > 0) lower(unsure, family, firstOf(reaching));
     // One that is deleted may have worked on it, though it is the same here without: what was done to it
     // later can have taken the trace of that. What was made with it in between has no such luck.
@@ -511,17 +515,19 @@ export const partByPart = ({
       isBack(family);
     if (isLost) missesParts = true;
     const since = unsure.get(family);
-    const cut = since === undefined ? undefined : features[since];
+    const cut = soleMissing.get(family);
     // A failed scoped subtraction leaves the already built solid intact. Show
     // that solid only when this is its sole missing operation, the creator
     // succeeded, and nothing else of uncertain origin has worked on it.
     const missingCut =
       cut &&
+      since !== undefined &&
+      features[since] === cut &&
       isKnown &&
       family.size === 1 &&
       gone.length > 0 &&
       gone.length === made.length &&
-      old.every(({ createdBy }) => (at.get(createdBy[0] ?? "") ?? Infinity) < since!) &&
+      old.every(({ createdBy }) => (at.get(createdBy[0] ?? "") ?? Infinity) < since) &&
       cut.featureType === "extrude" &&
       !cut.namespace &&
       leftOut.has(cut.featureId) &&

@@ -327,6 +327,22 @@ it("names an incomplete plate after a size change, including after an independen
   }
 });
 
+// The second cut has no explicit target list. Do not name just the first
+// bore on a plate that is also missing the slot.
+it("withholds a plate when a second all-body cut also fails", () => {
+  const plates = (height: string, depth: string) => [
+    ...disc("FrontPlate", 0, height),
+    ...disc("Back", 30, height),
+    ...disc("Bore", 0, depth, { cuts: "FrontPlate", radius: 2 }),
+    ...disc("Slot", 5, depth, { cuts: "all", radius: 1 }),
+  ];
+  const before = plates("10 mm", "2 mm");
+  const result = shown(plates("25 mm", "0 mm"), { before, of: asOnshape(before) })!;
+  expect(result.missing).toEqual(expect.arrayContaining(["Bore", "Slot"]));
+  expect(result.parts).not.toHaveProperty("new Part FrontPlate");
+  expect(result.parts).not.toHaveProperty("Part FrontPlate");
+});
+
 it("says which part may be another, and does not show what it has of it", () => {
   // Without the hole it would be wrong, and it has never been right here.
   const thicker = shown(changed("C", "35 mm"))!;
