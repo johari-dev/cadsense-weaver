@@ -15,7 +15,19 @@ import {
   type SketchReferences,
 } from "./FeatureList.ts";
 
+/** Source pinned to the feature's namespace, including its non-standard Feature Studio imports. */
+export interface CustomFeatureSource {
+  readonly namespace: string;
+  readonly source: string;
+  readonly imports?: readonly {
+    readonly path: string;
+    readonly version: string;
+    readonly source: string;
+  }[];
+}
+
 export interface RebuildOptions {
+  readonly customFeatures?: readonly CustomFeatureSource[];
   /** Only the original synced list can establish ambiguous arc names. For size edits,
    * pass its recorded outlines. Use null to disable both interpretations after a selection edit. */
   readonly arcNames?: "sync" | ReadonlyMap<string, string | null>;
