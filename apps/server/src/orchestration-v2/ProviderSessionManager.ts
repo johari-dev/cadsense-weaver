@@ -1896,6 +1896,8 @@ export const layerWithOptions = (
               }),
             ),
           ),
+          // Once removed from the live map, only this release can close the runtime and record its status.
+          Effect.uninterruptible,
         );
 
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
