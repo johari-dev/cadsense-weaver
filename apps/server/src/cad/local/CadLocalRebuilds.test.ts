@@ -47,6 +47,7 @@ import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type:
 import { importParts, type TestTable } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { isJsonObject } from "../batch/sameFeatureJson.ts";
 import { withPartDetails } from "../models/partLooks.ts";
 import { writeModelFile } from "../models/writeModelFile.ts";
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
@@ -55,7 +56,7 @@ import * as CadLocalRebuilds from "./CadLocalRebuilds.ts";
 import { context as estimateContext, model as estimateModel } from "./estimateFixture.ts";
 import { diffFeatures } from "../mirror/featureList.ts";
 import { drawingCoverage } from "./drawingCoverage.ts";
-import { bodyEdits } from "./previewBodies.ts";
+import { bodyEdits, previewBodies } from "./previewBodies.ts";
 import { fullEstimate, compareEstimate } from "./estimateFile.ts";
 import { featureSources } from "./featureSources.ts";
 import { engineIdOf } from "./engineId.ts";
@@ -840,6 +841,181 @@ const reverseSolids = [
   mirrorOf(otherSolids),
   removeBodies(`qSubtraction(${otherSolids}, ${madeBy("copy")})`),
 ];
+
+const resolved = (f: OnshapeFeature, ...ids: string[]) =>
+  decodeFeature({
+    ...f,
+    parameters: Array.isArray(f.parameters)
+      ? f.parameters.map((p) =>
+          isJsonObject(p) && p.parameterId === "entities" && Array.isArray(p.queries)
+            ? {
+                ...p,
+                queries: p.queries.map((q) =>
+                  isJsonObject(q) ? { ...q, deterministicIds: ids } : q,
+                ),
+              }
+            : p,
+        )
+      : [],
+  });
+
+it.live.each([
+  "undo",
+  "lug",
+  "tangent",
+  "partial",
+  "alias",
+  "later",
+  "conflict",
+  "new mirror",
+  "partial maker",
+])("previews the inverse of a synced mirror and removal (%s)", (mode) =>
+  run(
+    Effect.gen(function* () {
+      const fixed = custom("fixed");
+      const mirror = resolved(reverseSolids[0]!, "original");
+      const deletion = resolved(
+        mode === "conflict" ? removeBodies(madeBy("fixed")) : reverseSolids[1]!,
+        mode === "partial" ? "another" : "original",
+      );
+      const world = yield* startWorld(
+        [[mine, [fixed, mirror, deletion, ...(mode === "later" ? [custom("later")] : [])]]],
+        { atEnd: true },
+      );
+      const fs = yield* FileSystem.FileSystem;
+      const bytes = withPartDetails(
+        exampleBodies(),
+        (p) => ({
+          ...p,
+          faceFeatureIds: [[p.partId === "one" ? fixed.featureId : mirror.featureId]],
+        }),
+        {
+          solids: ["one", "two"],
+          createdBy: {
+            fixed: ["one"],
+            copy: ["two"],
+            remove: [],
+            ...(mode === "alias" ? { other: ["two"] } : {}),
+            ...(mode === "partial maker" ? { split: ["one"] } : {}),
+          },
+        },
+      );
+      yield* fs.writeFile(yield* world.onshapeHasText(""), bytes);
+      const edits: CadOperation[] = [mirror, deletion].map(({ featureId }) => ({
+        _tag: "delete-feature",
+        featureId,
+      }));
+      if (mode === "lug" || mode === "tangent") {
+        const plane = (q: string, origin: string, normal: string) =>
+          `qIntersectsPlane(${q},plane(vector(${origin}) * millimeter, vector(${normal})))`;
+        const pick = plane(
+          plane(madeBy("fixed"), mode === "tangent" ? "0,0,0" : "0,500,0", "0,1,0"),
+          "0,0,500",
+          "0,0,1",
+        );
+        edits.push(
+          addLast(decodeFeature({ ...removeBodies(pick), featureId: "lug" }), fixed.featureId),
+        );
+      }
+      if (mode === "partial maker")
+        edits.push(
+          addLast(
+            decodeFeature({ ...removeBodies(madeBy("split")), featureId: "ambiguous" }),
+            fixed.featureId,
+          ),
+        );
+      if (mode === "new mirror")
+        edits.push(
+          addLast(decodeFeature({ ...mirrorOf(otherSolids), featureId: "again" }), fixed.featureId),
+        );
+      yield* world.edit(mine, edits);
+      const result = yield* world.rebuild();
+      assert.isNull(result.modelId);
+      assert.strictEqual(world.onshapeCalls(), 0);
+      if (["partial", "alias", "later", "conflict"].includes(mode)) {
+        assert.isFalse(result.coverage!.features.every((f) => f.drawn));
+        return;
+      }
+      assert.isTrue(result.partly?.bodyPreview);
+      assert.deepEqual(
+        result.coverage!.features.filter((f) => !f.drawn).map((f) => f.featureId),
+        mode === "tangent" ? ["lug"] : mode === "partial maker" ? ["ambiguous"] : [],
+      );
+      const shape = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+      const parts = shape.header.parts;
+      assert.strictEqual(parts.length, mode === "lug" ? 1 : mode === "new mirror" ? 3 : 2);
+      assert.strictEqual(
+        parts.some((p) => p.partId === "one"),
+        mode !== "lug",
+      );
+      const restored = parts.find((p) => p.name === "Plate two")!;
+      assert.notStrictEqual(restored.partId, "two");
+      const mesh = shape.header.meshes[restored.mesh]!;
+      const positions = new Float32Array(new Uint8Array(shape.bytesOf("positions", mesh)).buffer);
+      assert.strictEqual(positions[0]! * restored.transform[0]! + restored.transform[12]!, -2);
+      assert.deepEqual(
+        [...new Uint32Array(new Uint8Array(shape.bytesOf("indices", mesh)).buffer)],
+        [0, 2, 1],
+      );
+    }),
+  ),
+);
+
+it.live.each(["keep", "remove"])("resizes the source before a synced mirror (%s)", (mode) =>
+  run(
+    Effect.gen(function* () {
+      const fixed = decodeFeature({ ...custom("fixed"), featureType: "external", parameters: [] });
+      const panel = withoutSizes.slice(0, 2);
+      const pair = reverseSolids.map((f) => resolved(f, "original"));
+      const world = yield* startWorld(
+        [
+          [mine, [fixed, ...panel, ...pair]],
+          [other, panel],
+        ],
+        {
+          atEnd: true,
+          variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+        },
+      );
+      yield* world.rebuild(other);
+      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const extra = readShapeFile(exampleBodies());
+      const synced = joinParts([
+        { from, part: from.header.parts[0]! },
+        { from: extra, part: extra.header.parts[1]! },
+      ])!;
+      const input = withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+        solids: [from.header.parts[0]!.partId, "two"],
+        createdBy: { fixed: ["two"] },
+      });
+      const bytes = previewBodies(input, reverseSolids)!.file;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(""),
+        withPartDetails(bytes, (p) => p, {
+          solids: ["two", "local:copy:0"],
+          createdBy: { fixed: ["two"], copy: ["local:copy:0"], remove: [] },
+        }),
+      );
+      if (mode === "remove")
+        yield* world.edit(
+          mine,
+          pair.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
+        );
+      yield* setValues(world, { thk: "20 mm" });
+      const result = yield* world.rebuild();
+      assert.isTrue(result.coverage?.sizes[0]?.drawn);
+      assert.isTrue(result.coverage?.features.every((x) => x.drawn));
+      assert.isNull(result.modelId);
+      const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+      assert.lengthOf(header.parts, 2);
+      const plate = header.parts.find((p) => p.partId !== "two")!;
+      assert.strictEqual(plate.faceFeatureIds.flat().includes(pair[0]!.featureId), mode === "keep");
+      const { min, max } = header.meshes[plate.mesh]!.bounds;
+      assert.closeTo(max[2] - min[2], 0.02, 1e-6);
+    }),
+  ),
+);
 
 const resizeOrders = [
   "first",

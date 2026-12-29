@@ -75,6 +75,7 @@ import type { BuiltPartly } from "./buildDraft.ts";
 import { drawingParts, type DrawingPart } from "./drawingParts.ts";
 import { drawingCoverage } from "./drawingCoverage.ts";
 import { bodyEdits, needsPlacement, previewBodies } from "./previewBodies.ts";
+import { inverseBodies, type Inverse } from "./inverseBodies.ts";
 import { independentRemovals, withoutBodies, type Removal } from "./removedBodies.ts";
 import { previewChecks } from "./previewChecks.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
@@ -831,10 +832,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       edits: NonNullable<ReturnType<typeof bodyEdits>>,
       reasons: Map<OnshapeFeatureId, string>,
       removal?: RemovalInput,
+      inverse?: Inverse,
     ): Effect.fn.Return<CadLocalResult | null, PlatformError.PlatformError | CadLocalError> {
       if ((yield* fs.stat(comparedWith)).size > 64 * 1024 ** 2) return null;
       const previous = removal?.previous;
-      const file = previous?.file ?? (yield* fs.readFile(comparedWith));
+      const file = previous?.file ?? inverse?.file ?? (yield* fs.readFile(comparedWith));
       const preview = yield* Effect.try({
         try: () => {
           if (previous)
@@ -844,7 +846,25 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
               doubtful: previous.partly.doubtful,
               ...previous.evidence,
             };
-          if (!edits.length) return { file, made: [], doubtful: [] };
+          if (!edits.length) return { file, made: inverse?.made ?? [], doubtful: [] };
+          if (inverse) {
+            const result = previewBodies(
+              file,
+              edits,
+              inverse.draft.baseFeatures,
+              undefined,
+              (feature, reason) => reasons.set(feature.featureId, reason),
+            );
+            if (!result)
+              return reasons.size === edits.length
+                ? { file, made: inverse.made, doubtful: [] }
+                : null;
+            const left = new Set(readShapeFile(result.file).header.parts.map((p) => p.partId));
+            return {
+              ...result,
+              made: [...inverse.made.filter((p) => left.has(p.partId)), ...result.made],
+            };
+          }
           return previewBodies(file, edits, draft.baseFeatures, undefined, (feature, reason) =>
             reasons.set(feature.featureId, reason),
           );
@@ -863,7 +883,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       );
       const kept = new Map(previous?.partly.features.map((f) => [f.featureId, f]));
       const { made, doubtful } = trimmed ?? preview;
-      if (preview.origins && !removal)
+      if ("origins" in preview && preview.origins && !removal && !inverse)
         sources.set(made, {
           origins: preview.origins,
           ...(preview.sketchSigns && { sketchSigns: preview.sketchSigns }),
@@ -896,7 +916,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           made,
           doubtful,
           leftOut: leftOutOf(draft, there, true).filter(
-            (f) => !removal?.plan.removed.has(f.featureId),
+            (f) => !removal?.plan.removed.has(f.featureId) && !inverse?.removed.has(f.featureId),
           ),
           ...(previous?.partly.missesParts && { missesParts: true }),
           ...(previous?.partly.sketchMoves && { sketchMoves: previous.partly.sketchMoves }),
@@ -923,7 +943,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }
       return {
         ...result,
-        ...drawingCoverage(draft, result, reasons, { ...previous?.evidence, ...trimmed }),
+        ...drawingCoverage(draft, result, reasons, {
+          ...previous?.evidence,
+          ...trimmed,
+          ...(inverse && { removed: inverse.removed }),
+        }),
       };
     },
     Effect.orElseSucceed(() => null),
@@ -951,7 +975,34 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     previouslySynced?: readonly string[],
   ) {
     const { onshape, features: baseFeatures } = base.request;
-    const previewDraft = removal?.plan.restored ?? draft;
+    const inverse =
+      live &&
+      !removal &&
+      !prepareFor &&
+      onshape?.path &&
+      !base.referencePending &&
+      !draft.workingFilesProblem &&
+      !draft.otherParts?.length &&
+      !draft.partLooks?.length &&
+      draft.baseFeatures.at(-1)?.featureType === "deleteBodies" &&
+      (draft.variableChanges.length || draft.operations.some((o) => o._tag === "delete-feature"))
+        ? yield* fs.stat(onshape.path).pipe(
+            Effect.flatMap((stat) =>
+              stat.size > 64 * 1024 ** 2
+                ? Effect.succeed(null)
+                : fs.readFile(onshape.path!).pipe(
+                    Effect.flatMap((bytes) =>
+                      Effect.try({
+                        try: () => inverseBodies(draft, bytes),
+                        catch: () => ({ _tag: "UnreadableBodyPreview" as const }),
+                      }),
+                    ),
+                  ),
+            ),
+            Effect.orElseSucceed(() => null),
+          )
+        : null;
+    const previewDraft = removal?.plan.restored ?? inverse?.draft ?? draft;
     const edits =
       live && onshape?.path && !base.referencePending && !prepareFor
         ? bodyEdits(previewDraft)
@@ -961,14 +1012,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       edits &&
       (draft.variableChanges.length ||
         edits.some(needsPlacement) ||
-        !sameJson(draft.baseFeatures, previewDraft.workingFeatures.slice(0, -edits.length)))
+        !sameJson(previewDraft.baseFeatures, previewDraft.workingFeatures.slice(0, -edits.length)))
         ? edits
         : null;
     const drawing =
       onshape?.path &&
       (removal?.previous ||
         (edits && !mixed) ||
-        (removal && !draft.variableChanges.length && !previewDraft.operations.length))
+        ((removal || inverse) && !draft.variableChanges.length && !previewDraft.operations.length))
         ? yield* drawBodies(
             threadId,
             draft,
@@ -978,6 +1029,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             edits ?? [],
             reasons,
             removal,
+            inverse ?? undefined,
           )
         : null;
     // Leave rebuilding set. The viewer can draw immediately while agents,
@@ -1046,8 +1098,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const partial =
       !hasPicture && of._tag === "local" && originalStopOf(base, null) !== null
         ? yield* partialRequest(
-            removal
-              ? { ...toBuild(threadId, modelPath, base.request, previewDraft), looks }
+            removal || inverse
+              ? {
+                  ...toBuild(threadId, modelPath, base.request, previewDraft),
+                  looks: inverse ? [] : looks,
+                }
               : wanted,
             base,
             draft.manifest?.source ?? null,
@@ -1058,22 +1113,48 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (partial && prepareFor && !prepareFor.selection?.justSynced)
       prepareFor.warming = yield* Effect.forkIn(builder.prepare(partial), scope);
     const builtParts =
-      partial && !prepareFor && !(removal && drawing)
-        ? yield* buildInParts(
-            {
-              ...partial,
-              ...(previouslySynced && { previouslySynced }),
-              ...((draft.operations.length || draft.variableChanges.length) && {
-                changesOnly: true,
-              }),
-              ...(mixed && {
-                features: previewDraft.workingFeatures.slice(0, -mixed.length),
-                bodyEdits: mixed,
-              }),
-            },
-            base,
-            previewClosed,
-            ahead?.original?.base === base ? ahead.original : undefined,
+      partial && !prepareFor && !((removal || inverse) && drawing)
+        ? yield* Effect.gen(function* () {
+            let original = partial.original;
+            if (inverse) {
+              const onshapePath = yield* fs.makeTempFileScoped({ directory: folder });
+              yield* fs.writeFile(onshapePath, inverse.file);
+              original = { ...original, onshapePath, features: previewDraft.baseFeatures };
+            }
+            const result = yield* buildInParts(
+              {
+                ...partial,
+                original,
+                ...(previouslySynced && !inverse && { previouslySynced }),
+                ...((draft.operations.length || draft.variableChanges.length) && {
+                  changesOnly: true,
+                }),
+                // Even with no trailing edits, collect the worker's per-body
+                // size evidence for the restored drawing.
+                ...(inverse && !mixed && { bodyEdits: [] }),
+                ...(mixed && {
+                  features: previewDraft.workingFeatures.slice(0, -mixed.length),
+                  bodyEdits: mixed,
+                }),
+              },
+              base,
+              previewClosed,
+              !inverse && ahead?.original?.base === base ? ahead.original : undefined,
+            );
+            if (!inverse || !result) return result;
+            // A normalized base must never escape as the drawing if the
+            // worker failed to put the synced mirror back.
+            if (
+              inverse.replay.some(
+                (row) =>
+                  !result.features.some((f) => f.featureId === row.featureId && f.status === "OK"),
+              )
+            )
+              return null;
+            return { ...result, removed: inverse.removed, bodyPreview: true as const };
+          }).pipe(
+            Effect.scoped,
+            Effect.orElseSucceed(() => null),
           )
         : null;
     // On a cold start the same drawing must also be possible without a
