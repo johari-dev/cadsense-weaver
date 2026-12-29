@@ -96,6 +96,11 @@ export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
     readonly solved: readonly [number, number];
   }>;
   readonly bodyPreview?: true;
+  /** Original solid for each occurrence, including copies in a body drawing. */
+  readonly origins?: Readonly<Record<string, string>>;
+  /** Synced sources selected by each successful body operation. */
+  readonly targets?: Readonly<Record<string, readonly string[]>>;
+  readonly variablesByBody?: Readonly<Record<string, readonly string[]>>;
   readonly drawnVariables?: readonly string[];
   readonly missingParts?: Readonly<Record<string, readonly string[]>>;
   readonly centers?: ReadonlyArray<CadMateCenter>;
@@ -671,7 +676,8 @@ export const makeBuilder = (
         (f, reason) => issues.set(f.featureId, reason),
         (text, kind) => runtime.dialogQuantity(draft.rebuild.context, text, kind),
       );
-      const namesIn = (ids: Iterable<string>, drawn: boolean) => {
+      const namesIn = (ids: Iterable<string>, origin?: string) => {
+        const drawn = origin !== undefined;
         const used = new Set<string>();
         const read = (text: string) => {
           for (const [, name] of text.matchAll(VARIABLE_REFERENCE)) used.add(name!);
@@ -699,6 +705,7 @@ export const makeBuilder = (
             if (
               f.featureType !== "linearPattern" ||
               issues.has(f.featureId) ||
+              !combined.targets[f.featureId]?.includes(origin) ||
               !Array.isArray(f.parameters)
             )
               continue;
@@ -716,16 +723,20 @@ export const makeBuilder = (
         return used;
       };
       const parts = readShapeFile(shown.file).header.parts;
-      const made = new Set(shown.made.map((p) => p.partId));
-      const used = namesIn(
-        parts.filter((p) => made.has(p.partId)).flatMap((p) => p.faceFeatureIds.flat()),
-        true,
+      const made = new Map(shown.made.map((p) => [p.partId, p.syncedPartId]));
+      const variablesByBody = Object.fromEntries(
+        parts.map((p) => {
+          const origin = made.get(p.partId) ?? p.partId;
+          const ids = made.has(p.partId) ? p.faceFeatureIds.flat() : [];
+          return [origin, [...namesIn(ids, origin)]] as const;
+        }),
       );
+      const used = new Set(Object.values(variablesByBody).flat());
       const missing = new Map<string, Set<string>>();
       const doubtful = new Set(shown.doubtful.map((p) => p.partId));
       for (const p of parts) {
         if (!doubtful.has(p.partId) || !p.name.trim()) continue;
-        for (const name of namesIn(p.faceFeatureIds.flat(), false)) {
+        for (const name of namesIn(p.faceFeatureIds.flat())) {
           if (!used.has(name)) continue;
           const names = missing.get(name) ?? new Set<string>();
           names.add(p.name);
@@ -748,6 +759,7 @@ export const makeBuilder = (
       if (combined)
         return {
           ...combined,
+          variablesByBody,
           drawnVariables,
           missingParts,
           features,
@@ -755,7 +767,7 @@ export const makeBuilder = (
           ...(shown.level && { level: shown.level }),
           missesParts: shown.missesParts,
         };
-      return { ...shown, drawnVariables, missingParts, features };
+      return { ...shown, variablesByBody, drawnVariables, missingParts, features };
     }
     // Resolve while the kernel still has the draft. Never place an assembly on a
     // withheld body or on one whose original occurrence is ambiguous.
