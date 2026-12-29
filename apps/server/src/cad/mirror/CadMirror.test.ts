@@ -430,6 +430,7 @@ const makeDisk = () => {
     steps: 0,
     fails: (_step: number): boolean => false,
     failsToRead: (_target: string): boolean => false,
+    afterRead: (_target: string): Effect.Effect<void, PlatformError.PlatformError> => Effect.void,
     /** How many more times starting a watch throws, as it does when the system has none left. */
     watchesToRefuse: 0,
     /** Done once a watch has really started. */
@@ -469,7 +470,7 @@ const makeDisk = () => {
         readFile: (target) =>
           disk.failsToRead(target)
             ? Effect.fail(ioError("readFile", target, "EIO"))
-            : fs.readFile(target),
+            : fs.readFile(target).pipe(Effect.tap(() => disk.afterRead(target))),
         makeDirectory: (target, options) =>
           Effect.andThen(step("makeDirectory", target), fs.makeDirectory(target, options)),
         makeTempDirectory: (options) =>
@@ -621,6 +622,50 @@ const names = (features: ReadonlyArray<OnshapeFeature>) => features.map((feature
 const layerTest = Layer.merge(NodeServices.layer, Logger.layer([]));
 
 it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
+  it.effect("keeps the same feature list across sizes but notices a direct file edit", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.onshape.table = SIZES;
+      const revision = yield* world.import();
+      const savedSize = Effect.fnUntraced(function* (revision: number, width: string) {
+        const saved = yield* world.mirror
+          .committedSizes({ threadId })
+          .pipe(
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        yield* world.setValues(revision, change("width", width));
+        return yield* Fiber.join(saved);
+      });
+      const first = yield* savedSize(revision, "65 mm");
+      const other = yield* savedSize(first.revision, "75 mm");
+      expect(other.workingFeatures).toBe(first.workingFeatures);
+      expect(yield* world.mirror.isCurrentSize(threadId, first)).toBe(false);
+      expect(yield* world.mirror.isCurrentSize(threadId, other)).toBe(true);
+      const back = yield* savedSize(other.revision, "65 mm");
+      const versions = yield* world.history;
+      expect(versions[0]?.contentId).toBe(versions[2]?.contentId);
+      expect(versions[0]?.contentId).not.toBe(versions[1]?.contentId);
+      // Simulate an editor finishing its write just as the saved bytes arrive.
+      world.disk.afterRead = (target) => {
+        if (target !== world.workingPath) return Effect.void;
+        world.disk.afterRead = () => Effect.void;
+        const changed = 1_700_000_000;
+        return world
+          .editWorking((features) => [...features, added("Later")])
+          .pipe(Effect.andThen(world.fs.utimes(target, changed, changed)));
+      };
+      expect(yield* world.mirror.isCurrentSize(threadId, back)).toBe(false);
+      const edited = yield* world.draft;
+      const next = yield* savedSize(edited.revision, "65 mm");
+      expect(next.workingFeatures.at(-1)?.name).toBe("Later");
+      expect((yield* world.history)[0]?.contentId).not.toBe(versions[0]?.contentId);
+      const again = yield* world.restart;
+      expect(yield* again.readDraft({ threadId })).toEqual(next);
+    }),
+  );
+
   // If the app exits as soon as a size reaches the worker, its value and
   // undo history must survive without any further action from the panel.
   it.effect("can restart and undo at the first committed size notification", () =>

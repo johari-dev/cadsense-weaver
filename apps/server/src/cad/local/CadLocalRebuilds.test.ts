@@ -2615,11 +2615,8 @@ it.live.each(["agent", "user"] as const)(
         yield* watch.pipe(Stream.runDrain, Effect.withTracer(tracer), Effect.forkScoped);
         yield* world.until(mine, (state) => state.result?.draftRevision === initial.revision);
         events.length = 0;
-        world.beforeReads(
-          Effect.sync(() => {
-            events.push("read");
-          }),
-        );
+        const release = yield* Deferred.make<void>();
+        world.beforeReads(Deferred.await(release));
         const { revision } = yield* world.mirror.updateDraft(
           {
             ...input,
@@ -2638,6 +2635,7 @@ it.live.each(["agent", "user"] as const)(
           Stream.runHead,
           Effect.map(Option.getOrThrow),
           Effect.timeout("12 seconds"),
+          Effect.ensuring(Deferred.succeed(release, undefined)),
         );
         assert.strictEqual(events[0], "partial", events.join(", "));
         assert.strictEqual((yield* world.rebuilds.current(input)).immediateSize, revision);
@@ -2649,10 +2647,7 @@ it.live.each(["agent", "user"] as const)(
         assert.strictEqual(verdict.draftRevision, revision);
         assert.strictEqual(verdict.partly?.modelId, first.partPicture?.modelId);
         assert.isNotNull(verdict.stop);
-        assert.deepEqual(
-          events.filter((event) => event !== "read"),
-          ["partial", "strict"],
-        );
+        assert.deepEqual(events, ["partial", "strict"]);
         const changed = Effect.fnUntraced(function* (thk: string) {
           events.length = 0;
           builds = 0;

@@ -804,6 +804,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
         committedSizes: () => Stream.empty,
+        isCurrentSize: () => Effect.succeed(false),
         sizesBeforeSend: () => undefined,
         hasPart: () => Effect.die("unused"),
         hasSmallPart: () => Effect.die("unused"),

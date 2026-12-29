@@ -36,7 +36,7 @@ import { type ParseError, parse as parseJsonWithErrors } from "jsonc-parser";
 import * as ServerConfig from "../../config.ts";
 import { isEdited } from "../batch/sameFeatureJson.ts";
 import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
-import { contentIdOf, regainIds, sameJson, workingListProblem } from "./featureList.ts";
+import { contentIdOf, regainIds, sameJson, versionOf, workingListProblem } from "./featureList.ts";
 import type { Edits } from "./rebaseExternal.ts";
 
 const noneYet = Effect.succeed([]);
@@ -546,8 +546,8 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
   const writeFiles = Effect.fn("LocalCopies.writeFiles")(function* (
     paths: Paths,
     copy: StoredCopy,
+    working = workingText(copy),
   ) {
-    const working = workingText(copy);
     const unfinished = yield* orNullIfMissing(fs.readFileString(paths.staged)).pipe(
       Effect.map((staged) => staged === working),
       Effect.orElseSucceed(() => false),
@@ -582,8 +582,16 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     );
   });
 
-  const store = (paths: Paths, copy: StoredCopy) =>
-    writeAtomically(paths.stored, JSON.stringify(copy)).pipe(Effect.catch(storageFailed));
+  const store = (paths: Paths, copy: StoredCopy) => {
+    const text = JSON.stringify(copy);
+    return writeAtomically(paths.stored, text).pipe(Effect.catch(storageFailed), Effect.as(text));
+  };
+
+  let lastList:
+    | (Pick<StoredCopy, "baseFeatures" | "workingFeatures"> & {
+        contentId: ReturnType<typeof versionOf>;
+      })
+    | undefined;
 
   /**
    * Makes `next` the thread's copy, then writes its files. Storing the copy is the step that counts:
@@ -596,10 +604,21 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     { request, wentBack, joinsLast = false, documentStep }: About = {},
   ) {
     const { baseFeatures, variableChanges, partLooks = [] } = wanted;
-    const workingFeatures = regainIds(baseFeatures, wanted.workingFeatures);
+    if (
+      lastList?.baseFeatures !== baseFeatures ||
+      lastList.workingFeatures !== wanted.workingFeatures
+    ) {
+      const workingFeatures = regainIds(baseFeatures, wanted.workingFeatures);
+      lastList = {
+        baseFeatures,
+        workingFeatures,
+        contentId: versionOf(baseFeatures, workingFeatures),
+      };
+    }
+    const { workingFeatures } = lastList;
     const { wentBack: _over, ...rest } = wanted;
     const next = { ...rest, workingFeatures };
-    const contentId = contentIdOf(baseFeatures, workingFeatures, variableChanges, partLooks);
+    const contentId = lastList.contentId(variableChanges, partLooks);
     const text = versionText(workingFeatures, variableChanges, partLooks);
     const fileId = next.document ? digest("tab " + text) : contentId;
     const file = path.join(paths.versions, `${fileId}.json`);
@@ -744,8 +763,14 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       document = { ...document, undoPartBlocked: !!blocked };
     }
     const copy = { ...next, ...(document && { document }) };
-    yield* writeAtomically(paths.staged, workingText(copy)).pipe(Effect.catch(storageFailed));
-    yield* store(paths, copy);
+    const working = workingText(copy);
+    yield* writeAtomically(paths.staged, working).pipe(Effect.catch(storageFailed));
+    const text = yield* store(paths, copy);
+    const base =
+      lastRead?.copy.baseFeatures === copy.baseFeatures
+        ? lastRead.base
+        : render({ features: copy.baseFeatures });
+    lastRead = { file: paths.stored, text, copy, base };
 
     const listed = new Set<string>();
     for (const tab of [copy, ...(document?.others ?? [])])
@@ -766,7 +791,10 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       Effect.ignore({ log: true }),
     );
     yield* restoreBase(paths, copy);
-    return { ...copy, ...(yield* writeFiles(paths, copy)) };
+    const files = yield* writeFiles(paths, copy, working);
+    if (lastRead?.copy === copy && !files.problem && files.absorbed)
+      lastRead.working = { bytes: NodeBuffer.Buffer.from(working), absorbed: files.absorbed };
+    return { ...copy, ...files };
   });
 
   const read = Effect.fn("LocalCopies.read")(function* (paths: Paths) {
@@ -809,13 +837,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     return yield* parsed;
   });
 
-  /** Takes the working file's direct edits into the copy, or says why it cannot. */
-  const reconcile = Effect.fn("LocalCopies.reconcile")(function* (
-    threadId: ThreadId,
-    paths: Paths,
-    copy: StoredCopy,
-  ): Effect.fn.Return<OpenCopy, PlatformError.PlatformError> {
-    yield* restoreBase(paths, copy);
+  const latestWorking = Effect.fnUntraced(function* (paths: Paths, copy: StoredCopy) {
     const savedTime = fs.stat(paths.workingFeatures).pipe(
       Effect.map(({ mtime }) => Option.getOrNull(mtime)?.getTime()),
       Effect.orElseSucceed(() => undefined),
@@ -828,6 +850,17 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       parsed = yield* readWorkingFile(paths, copy);
       now = yield* savedTime;
     }
+    return { parsed, savedAt };
+  });
+
+  /** Takes the working file's direct edits into the copy, or says why it cannot. */
+  const reconcile = Effect.fn("LocalCopies.reconcile")(function* (
+    threadId: ThreadId,
+    paths: Paths,
+    copy: StoredCopy,
+  ): Effect.fn.Return<OpenCopy, PlatformError.PlatformError> {
+    yield* restoreBase(paths, copy);
+    const { parsed, savedAt } = yield* latestWorking(paths, copy);
     if (parsed === null) return { ...copy, ...(yield* writeFiles(paths, copy)) };
     if (typeof parsed === "string")
       return { ...copy, ...inDraft(parsed, yield* rejectedFiles(paths)) };
@@ -1507,6 +1540,30 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
   });
 
   return {
+    // A size picture needs only an unchanged snapshot. Never trust timestamps or a
+    // revision alone: an agent can replace the working file without telling the server.
+    isCurrentSize: Effect.fn("LocalCopies.isCurrentSize")(
+      function* (threadId: ThreadId, draft: CadDraft) {
+        const paths = pathsOf(threadId);
+        const saved = lastRead;
+        if (
+          !saved?.working ||
+          saved.file !== paths.stored ||
+          saved.copy.revision !== draft.revision ||
+          saved.copy.manifest !== draft.manifest ||
+          saved.copy.baseFeatures !== draft.baseFeatures ||
+          saved.copy.workingFeatures !== draft.workingFeatures ||
+          saved.copy.variableStudios !== draft.variableStudios ||
+          saved.copy.variableChanges !== draft.variableChanges ||
+          saved.copy.variableTables !== draft.variableTables
+        )
+          return false;
+        if ((yield* fs.readFileString(paths.stored)) !== saved.text) return false;
+        const { parsed } = yield* latestWorking(paths, saved.copy);
+        return lastRead === saved && parsed === saved.working.absorbed;
+      },
+      Effect.orElseSucceed(() => false),
+    ),
     /** How large the thread's copy is, or null without one. Does not open it, so also while somebody edits it. */
     sizeOf: (threadId: ThreadId) =>
       fs.stat(pathsOf(threadId).stored).pipe(

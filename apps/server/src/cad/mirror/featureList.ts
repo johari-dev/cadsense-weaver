@@ -188,18 +188,27 @@ export const moveToBase = (base: Features, working: Features, now: Features) => 
   }) as Features;
 };
 
+/** Size edits only change the suffix. Keep the hash state after the unchanged list. */
+export const versionOf = (base: Features, working: Features) => {
+  const features = NodeCrypto.createHash("sha256").update(canonicalFeatures(base, working));
+  return (
+    variableChanges: ReadonlyArray<CadVariableChange>,
+    partLooks: ReadonlyArray<CadPartLook> = [],
+  ) => {
+    const hash = features.copy();
+    if (variableChanges.length > 0) hash.update(JSON.stringify(variableChanges));
+    if (partLooks.length > 0) hash.update(JSON.stringify({ partLooks }));
+    return hash.digest("hex");
+  };
+};
+
 /** Equal for drafts with the same edits. Without changed values it is the one it was before there were any. */
 export const contentIdOf = (
   base: Features,
   working: Features,
   variableChanges: ReadonlyArray<CadVariableChange>,
   partLooks: ReadonlyArray<CadPartLook> = [],
-) => {
-  const hash = NodeCrypto.createHash("sha256").update(canonicalFeatures(base, working));
-  if (variableChanges.length > 0) hash.update(JSON.stringify(variableChanges));
-  if (partLooks.length > 0) hash.update(JSON.stringify({ partLooks }));
-  return hash.digest("hex");
-};
+) => versionOf(base, working)(variableChanges, partLooks);
 
 /** Every Part Studio starts with these, and the feature list leaves them out. */
 export const BUILT_IN: ReadonlySet<string> = new Set(["Origin", "Top", "Front", "Right"]);
@@ -290,6 +299,7 @@ export const applyOperations = (
   features: Features,
   operations: ReadonlyArray<CadOperation>,
 ): Result.Result<Features, "unknown-feature" | "invalid-edit"> => {
+  if (!operations.length) return Result.succeed(features);
   const next = [...features];
   const indexOf = (featureId: OnshapeFeatureId) =>
     next.findIndex((feature) => feature.featureId === featureId);
