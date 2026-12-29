@@ -386,15 +386,17 @@ export const sizePictures = Effect.fnUntraced(function* (
               return Stream.make({ ...state, estimate: visible });
             const delivery = draft && deliveryFor(input.threadId, draft);
             // Keep the existing panel lease and its own omissions if the local
-            // result lost an edit. The result itself remains the worker's.
+            // result lost an edit, including when Enter leads the next rebuild.
             if (
               visible &&
-              draft?.revision === visible.draftRevision &&
-              finished === draft.revision &&
-              replaced < draft.revision &&
+              draft &&
+              draft.revision >= visible.draftRevision &&
+              finished === visible.draftRevision &&
+              replaced < visible.draftRevision &&
+              !(last?.revision === visible.draftRevision && last.delivery === "withdraw") &&
               delivery !== "withdraw" &&
               state.rebuilding === null &&
-              state.result?.draftRevision === draft.revision &&
+              state.result?.draftRevision === visible.draftRevision &&
               sameJson(visible.source, draft.manifest?.source) &&
               losesEdits(visible.coverage, state.result.coverage)
             )
