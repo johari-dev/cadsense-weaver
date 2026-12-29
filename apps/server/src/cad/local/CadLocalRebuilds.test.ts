@@ -2736,7 +2736,7 @@ it.live("literal sizes go to the estimator while expressions still rebuild", () 
 
 // The real rebuild can arrive after the estimate has already been replaced
 // by an exact preview. Even then a missed body must disable further estimates.
-it.live.each(["local", "exact", "held", "late"] as const)(
+it.live.each(["local", "exact", "handoff", "late"] as const)(
   "only the panel sees an estimate, and a missed body disables the next one (%s)",
   (order) =>
     run(
@@ -2778,18 +2778,21 @@ it.live.each(["local", "exact", "held", "late"] as const)(
         const released = yield* Deferred.make<void>();
         const records: CadLocalRebuild[] = [];
         const exact = yield* SubscriptionRef.make<CadLocalRebuild["preview"]>(undefined);
+        const saved = yield* Deferred.make<void>();
+        const deliver = yield* Deferred.make<void>();
+        const interim = yield* Deferred.make<void>();
+        const received = yield* Deferred.make<void>();
+        // The viewer can receive a building update after save, before
+        // the public stream delivers the replacement picture.
         const states = Stream.zipLatestAll(
-          // Hold back the public verdict as when an incomplete worker
-          // drawing cannot be displayed until the strict pass finishes.
-          world.rebuilds
-            .watch(input)
-            .pipe(
-              Stream.filter(
-                (state) =>
-                  (order !== "held" && order !== "late") ||
-                  (!state.partPicture && (state.result?.draftRevision ?? -1) <= initial.revision),
-              ),
+          world.rebuilds.watch(input).pipe(
+            Stream.tap((state) =>
+              order === "handoff" &&
+              (state.partPicture || (state.result?.draftRevision ?? -1) > initial.revision)
+                ? Effect.andThen(Deferred.succeed(saved, undefined), Deferred.await(deliver))
+                : Effect.void,
             ),
+          ),
           SubscriptionRef.changes(exact),
         ).pipe(
           Stream.map(([state, preview]) =>
@@ -2809,6 +2812,9 @@ it.live.each(["local", "exact", "held", "late"] as const)(
         yield* panel.pipe(
           Stream.runForEach((state) => {
             records.push(state);
+            if (state.preview?._tag === "building") Deferred.doneUnsafe(interim, Exit.void);
+            if (state.partPicture || (state.result?.draftRevision ?? -1) > initial.revision)
+              Deferred.doneUnsafe(received, Exit.void);
             return state.estimate ? Deferred.succeed(seen, state) : Effect.void;
           }),
           Effect.forkScoped,
@@ -2858,6 +2864,21 @@ it.live.each(["local", "exact", "held", "late"] as const)(
           yield* Deferred.await(released).pipe(Effect.timeout("5 seconds"));
         }
         yield* Deferred.succeed(resume, undefined);
+        if (order === "handoff") {
+          yield* Deferred.await(saved).pipe(Effect.timeout("5 seconds"));
+          yield* SubscriptionRef.set(exact, { _tag: "building", draftRevision: revision });
+          yield* Deferred.await(interim).pipe(Effect.timeout("5 seconds"));
+          assert.isFalse(yield* Deferred.isDone(released));
+          yield* Deferred.succeed(deliver, undefined);
+          yield* Deferred.await(received).pipe(Effect.timeout("5 seconds"));
+          for (const state of records.slice(records.indexOf(preview))) {
+            assert.isTrue(
+              state.estimate?.draftRevision === revision ||
+                state.partPicture?.result.draftRevision === revision ||
+                state.result?.draftRevision === revision,
+            );
+          }
+        }
         yield* Deferred.await(released).pipe(Effect.timeout("5 seconds"));
         const verdict = yield* world.rebuild();
         assert.strictEqual(verdict.draftRevision, revision);
