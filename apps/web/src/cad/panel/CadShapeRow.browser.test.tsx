@@ -1574,6 +1574,9 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await shot("sending");
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4, "bolts")) }));
   await expect.element(next).toBeEnabled();
+  // The warning can arrive before the file and disappear during the swap.
+  // Measure it on the incomplete drawing that the rejected Send leaves in place.
+  await expect.element(label, SLOW).toHaveTextContent("Local only3 features not shown");
   await expect.element(close).toBeEnabled();
   await expect.element(page.getByText("59s", { exact: true })).toBeVisible();
   let previousY: number | undefined;
@@ -1609,6 +1612,7 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await act(() =>
     app.cad.set({ batch: { ...sending, state: { _tag: "checking" } }, ...rebuilt(rebuiltHere(4)) }),
   );
+  await expect.element(label, SLOW).toMatchTextContent(/^Local only$/);
   expect(bounds(stop)).toEqual(initial);
   expect(bounds(next)).toEqual(queued);
   await shot("checking");
@@ -1624,6 +1628,7 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   const landed = bounds(receipt);
   await shot("receipt");
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(rebuiltHere(5, "bolts")) }));
+  await expect.element(label, SLOW).toHaveTextContent("Local only3 features not shown");
   await expect.element(close).toBeEnabled();
   expect(bounds(close)).toEqual(dismiss);
   expect(bounds(receipt)).toEqual(landed);
