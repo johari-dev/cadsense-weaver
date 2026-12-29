@@ -61,6 +61,64 @@ const identical = (a: readonly unknown[], b: readonly unknown[]) =>
   a.length === b.length && a.every((item, i) => item === b[i]);
 
 /**
+ * A failed or inserted feature can shift every later allocation. Start at an operation
+ * with no geometry inputs (e.g. a sketch on a fixed plane). Continue only through its
+ * own outputs: every selected entity and every history entry must be the copy we made
+ * from that exact input in this rebuild, with the same offset. Mixed ranges miss.
+ */
+export class ShiftedGeometry {
+  private readonly copies = new WeakMap<object, { source: object; offset: number }>();
+
+  replay(old: SavedGeometry, next: number, selection: readonly Entity[], inputs: readonly Input[]) {
+    const offset = next - old.next;
+    const matches = (now: readonly Input[], was: readonly Input[]) =>
+      now.length === was.length &&
+      now.every((item, i) => {
+        if (item === undefined) return was[i] === undefined;
+        const copy = this.copies.get(item);
+        return copy?.offset === offset && copy.source === was[i];
+      });
+    if (!matches(selection, old.selection) || !matches(inputs, old.inputs)) return;
+
+    // Only transient geometry IDs move. Feature IDs, sketch entity names and the
+    // kernel shapes themselves stay put. Creation order moves with the allocation.
+    const move = (id: string) => `T${Number(id.slice(1)) + offset}`;
+    const ids = (from: readonly string[]) => from.map(move);
+    const translated = <T extends object>(map: ReadonlyMap<string, T>, change: (item: T) => T) => {
+      const result = new Map<string, T>();
+      for (const [key, source] of map) {
+        const copy = change(source);
+        this.copies.set(copy, { source, offset });
+        result.set(move(key), copy);
+      }
+      return result;
+    };
+    const { changes } = old;
+    return {
+      ...old,
+      selection,
+      inputs,
+      next,
+      removed: ids(old.removed),
+      changes: {
+        next: changes.next + offset,
+        entities: translated(changes.entities, (e) => ({
+          ...e,
+          id: move(e.id),
+          body: move(e.body),
+          order: e.order + offset,
+        })),
+        origins: translated(changes.origins, (origins) =>
+          origins.map((origin) => ({ ...origin, from: ids(origin.from) })),
+        ),
+        lineage: translated(changes.lineage, ids),
+        continued: translated(changes.continued, ids),
+      },
+    };
+  }
+}
+
+/**
  * One feature, one rebuild. Always run the feature and resolve its picks and bounds afresh.
  * Only the geometric step may be kept. It must read just the supplied parameters and bodies,
  * and only replace those bodies or append new ones, preserving history. Compare the input
@@ -71,8 +129,11 @@ export class GeometryReuse {
   readonly built: SavedGeometry[] = [];
   private readonly previous: readonly SavedGeometry[];
 
-  constructor(previous: readonly SavedGeometry[] = []) {
+  private readonly shifted: ShiftedGeometry;
+
+  constructor(previous: readonly SavedGeometry[] = [], shifted = new ShiftedGeometry()) {
     this.previous = previous;
+    this.shifted = shifted;
   }
 
   start(
@@ -93,16 +154,15 @@ export class GeometryReuse {
             before.continued.get(entity.id),
           );
     const old = this.previous[this.built.length];
-    if (
-      old &&
-      old.next === before.next &&
-      identical(old.id, id) &&
-      identical(old.selection, selection) &&
-      identical(old.inputs, inputs) &&
-      NodeUtil.isDeepStrictEqual(old.parameters, parameters)
-    ) {
-      this.built.push(old);
-      const { changes, removed } = old;
+    let match: SavedGeometry | undefined;
+    if (old && identical(old.id, id) && NodeUtil.isDeepStrictEqual(old.parameters, parameters)) {
+      if (old.next !== before.next)
+        match = this.shifted.replay(old, before.next, selection, inputs);
+      else if (identical(old.selection, selection) && identical(old.inputs, inputs)) match = old;
+    }
+    if (match) {
+      this.built.push(match);
+      const { changes, removed } = match;
       return {
         kept: {
           next: changes.next,
