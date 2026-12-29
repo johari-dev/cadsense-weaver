@@ -3998,6 +3998,7 @@ const endings = [
   "busy restored",
   "busy restart",
   "busy second viewer",
+  "busy refusal",
   "busy clear",
   "new base",
   "insertion",
@@ -4114,6 +4115,51 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
             Effect.timeout("3 seconds"),
           );
         });
+        if (end === "busy refusal") {
+          // A failed check can return the local result to the panel.
+          const draftRevision = rejected.result!.draftRevision;
+          const problem = {
+            featureId: reflect.featureId,
+            name: "Mirror",
+            featureType: "mirror",
+            status: "ERROR" as const,
+            reason: null,
+            parameterId: null,
+            operationIndex: 0,
+            brokenBefore: false,
+          };
+          yield* SubscriptionRef.set(status, {
+            rebuilding: null,
+            result: rejected.result,
+            preview: {
+              _tag: "failed",
+              draftRevision,
+              problems: [problem],
+              partial: {
+                _tag: "partial",
+                draftRevision,
+                batchId: CadBatchId.make("checked"),
+                modelId: "checked",
+                omitted: 1,
+                featureIds: {},
+              },
+            },
+            verdict: { _tag: "disagrees", draftRevision, causes: [{ _tag: "failed", problem }] },
+          });
+          const shown = yield* SubscriptionRef.changes(seen).pipe(
+            Stream.filter((s) => s?.preview?._tag === "failed"),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+            Effect.timeout("3 seconds"),
+          );
+          assert.isUndefined(shown?.retained);
+          assert.strictEqual(shown?.result, rejected.result);
+          yield* setValues(world, { thk: "32 mm" });
+          const busy = yield* repeat((yield* draft).revision);
+          assert.strictEqual(busy?.result, rejected.result);
+          assert.isUndefined(busy?.retained);
+          return;
+        }
         // A second panel opened before the save has already displayed
         // the partial result. Only the first panel has the older drawing.
         const second = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
