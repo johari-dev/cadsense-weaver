@@ -457,8 +457,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       before &&
       (onScreen?.paintedEstimate ??
         (before._tag === "local" && !before.preview ? before : undefined));
-    // After a second save the worker can still report a previous result
-    // without a file. Carry the picture, never the old list of missing edits.
+    // A second save can arrive before or after its rebuild, even after
+    // completion. Only the matching revision may supply new coverage.
     const betweenSaves =
       lastKept &&
       rebuild &&
@@ -468,7 +468,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       rebuild.preview?._tag !== "failed" &&
       ((rebuild.rebuilding !== null && rebuild.rebuilding > lastKept.revision) ||
         (copy.draftRevision > lastKept.revision &&
-          rebuild.result?.draftRevision === lastKept.revision));
+          rebuild.result?.draftRevision === lastKept.revision) ||
+        (rebuild.result &&
+          rebuild.result.draftRevision > copy.draftRevision &&
+          rebuild.retained?.modelId === lastKept.picture.modelId &&
+          rebuild.retained.draftRevision === lastKept.picture.draftRevision));
     const currentOffer =
       rebuild?.result?.draftRevision === copy.draftRevision ? rebuild.retained : undefined;
     const offer =

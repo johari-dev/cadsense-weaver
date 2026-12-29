@@ -173,13 +173,14 @@ export function CadShapeRow(props: {
   const parts = pending
     ? []
     : missing.map((edit) => ("missingParts" in edit ? edit.missingParts : undefined));
-  const first = missing[0];
   const deleted = pending
     ? saved.deleted
-    : !!first &&
-      "featureId" in first &&
-      current?.operations.some(
-        (op) => op._tag === "delete-feature" && op.featureId === first.featureId,
+    : missing.map(
+        (edit) =>
+          "featureId" in edit &&
+          !!current?.operations.some(
+            (op) => op._tag === "delete-feature" && op.featureId === edit.featureId,
+          ),
       );
   const omission = !checkedOnScreen && !cause && names.length > 0;
   const issue =
@@ -189,7 +190,7 @@ export function CadShapeRow(props: {
       gt`Onshape built “${{ name: cause.name }}” differently.`
     ) : omission ? (
       <UndrawnEdits
-        deleted={!!deleted}
+        deleted={deleted}
         names={names}
         parts={parts}
         deadline={interim ? saved.deadline : null}
@@ -785,7 +786,7 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
     draft: null as CadDraft | null,
     names: NO_IDS,
     changed: new Map<string, number>(),
-    deleted: false,
+    deleted: [] as boolean[],
     deadline: deadlineAfter(1000),
   }));
   if (revision !== saved.revision) {
@@ -807,7 +808,7 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
       ...saved,
       draft,
       names: changes.map((edit) => edit.name),
-      deleted: edits[0]?._tag === "delete-feature",
+      deleted: changes.map((edit) => "kind" in edit && edit.kind === "deleted"),
       changed,
     });
   }
@@ -820,7 +821,7 @@ function UndrawnEdits({
   parts,
   deadline,
 }: {
-  readonly deleted: boolean;
+  readonly deleted: readonly boolean[];
   readonly names: readonly string[];
   readonly parts: readonly (readonly string[] | undefined)[];
   readonly deadline: number | null;
@@ -839,8 +840,9 @@ function UndrawnEdits({
           const omitted = parts[index];
           return omitted?.length ? `${label} (${omitted.join(", ")})` : label;
         });
-  const text = deleted
-    ? count
+  const mixedDeletion = deleted[0] && !deleted.every(Boolean);
+  const text = deleted[0]
+    ? count && !mixedDeletion
       ? gt`“${{ name }}” and ${{ count }} more are deleted but still shown here.`
       : gt`“${{ name }}” is deleted but still shown here.`
     : missing
@@ -861,7 +863,7 @@ function UndrawnEdits({
         render={<span tabIndex={0} className="line-clamp-3 leading-4" />}
       >
         {text}
-        {missing && names.length > 1 ? ` +${names.length - 1}` : null}
+        {(missing || mixedDeletion) && names.length > 1 ? ` +${names.length - 1}` : null}
       </SharedTooltipTrigger>
     </p>
   );
