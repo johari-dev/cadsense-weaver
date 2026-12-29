@@ -634,12 +634,13 @@ export function CadRobot(props: {
       : null;
   const pendingShape = (phase: CadModelPhase) => {
     if (!pending) return null;
-    // Placement and the first frame are part of showing the local drawing.
-    // A merged Send waiting for Main has its own progress, independent of the worker.
+    // Local placement comes before progress starts. Placing a ready Onshape
+    // preview is part of the wait for the exact robot's first frame.
     if (
       pendingEdit &&
       props.repeatingRevision !== pending.revision &&
-      (!finishedLocalResult(props.rebuild, pending.revision) || props.rebuild?.placingDraft)
+      (!finishedLocalResult(props.rebuild, pending.revision) ||
+        (props.rebuild?.placingDraft && pending.preview?._tag !== "ready"))
     )
       return null;
     if (pending.preview?._tag === "failed") return pending;

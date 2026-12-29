@@ -6601,6 +6601,28 @@ it("shows a late feature failure beside the early branch drawing", async () => {
   expect(app.asked.models.at(-1)).toBe("exact robot");
 });
 
+it("keeps progress through exact placement until the new robot is visible", async () => {
+  const { assembly, draft, rebuild } = previewedRobot();
+  const building = awaitingPreview(draft.revision);
+  await using app = await openRobot({ assembly, draft, rebuild: building });
+  const waiting = page.getByText(/exact shape is coming/i);
+  await expect.element(waiting).toBeVisible();
+  const part = {
+    ...building,
+    preview: { ...rebuild.preview, microversionId: OnshapeMicroversionId.make(id("9")) },
+  };
+  await act(() => app.cad.set({ rebuild: part }));
+  await act(() => app.cad.set({ rebuild: { ...part, placingDraft: true } }));
+  expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
+  await expect.element(waiting).toBeVisible();
+  await act(() => useLate.setState({ late: rebuild.drawing.modelId }));
+  await act(() => app.cad.set({ rebuild: { ...part, drawing: rebuild.drawing } }));
+  await expect.poll(() => app.asked.models.at(-1)).toBe(rebuild.drawing.modelId);
+  await expect.element(waiting).toBeVisible();
+  await act(() => useLate.setState({ late: null }));
+  await expect.element(waiting).not.toBeInTheDocument();
+});
+
 it("ends the wait when the part is ready but the assembly positions could not be read", async () => {
   const { assembly, draft, rebuild } = previewedRobot();
   await using app = await openRobot({
