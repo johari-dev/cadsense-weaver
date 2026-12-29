@@ -41,7 +41,7 @@ import { readShapeFile } from "../models/joinParts.ts";
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
-import { type MirrorPlane, type Present, isReference, previewBodies } from "./previewBodies.ts";
+import { type MirrorPlane, type Present, isReference, simplePlacement, previewBodies } from "./previewBodies.ts";
 import { knownParts, originalParts, partByPart, type PartByPart } from "./partByPart.ts";
 
 export type TableVariable = { readonly name: string } & (
@@ -473,12 +473,31 @@ function placementGeometry(
     }
   }
   const pending = new Set(input.bodyEdits?.map((f) => f.featureId));
+  const uncertain = new Set<string>();
+  const readsUnknown = (text: string) => [...text.matchAll(VARIABLE_REFERENCE)].some(([,name]) => uncertain.has(name!));
   const reference = (feature: OnshapeFeature, present: Present) => {
     const { featureId } = feature;
-    pending.delete(featureId);
-    if (!available(featureId)) return false;
     const parents = uses.get(featureId);
-    if (!parents) return false;
+    const definition = feature as unknown as FeatureListJson["features"][number];
+    const {parameters = [], entities = [], constraints = []} = definition;
+    const inputs = [...parameters,...entities.flatMap(e => e.parameters ?? []), ...constraints.flatMap(c => c.parameters ?? [])];
+    const safe = available(featureId) && parents && !definition.subFeatures?.length &&
+      inputs.every(p => !p.items?.length && (!p.expression || !readsUnknown(p.expression)) &&
+        (p.queries ?? []).every(q => q.queryString ? simplePlacement(q.queryString, parents) :
+          q.deterministicIds?.length && q.deterministicIds.every(id => ["IB","JCC","JDC","JEC"].includes(id))));
+    // A measurement may have read bodies before the operation that moved
+    // them. Do not use it, even through another variable or a sketch.
+    if (feature.featureType === "assignVariable") {
+      const name = parameters.find(p => p.parameterId === "name")?.value;
+      const mode = parameters.find(p => p.parameterId === "mode")?.value;
+      if (typeof name !== "string") return false;
+      if (!safe || (mode !== undefined && mode !== "ASSIGNED") || parents.size) {
+        uncertain.add(name);
+        return false;
+      }
+      uncertain.delete(name);
+    }
+    if (!safe) return false;
     for (const id of parents) {
       if (verified.has(id)) continue;
       const parts = supports.get(id);
@@ -498,6 +517,7 @@ function placementGeometry(
   for (const f of input.features)
     if (isReference(f) && !pending.has(f.featureId)) reference(f, (id) => !doubtful.has(id));
   const resolve = (query: string, present: Present) => {
+    if (!simplePlacement(query)) return null;
     const found = rebuild.find(rebuild.features.length, query);
     const entity = found?.length === 1 ? rebuild.geometry?.entities.get(found[0]!) : undefined;
     if (!entity || !entity.createdBy[0] || !available(entity.createdBy[0])) return null;
@@ -542,7 +562,7 @@ function placementGeometry(
         )
       )
         return null;
-      return runtime.dialogQuantity(rebuild.context, text, kind);
+      return readsUnknown(text) ? null : runtime.dialogQuantity(rebuild.context, text, kind);
     },
     direction(query: string, present: Present) {
       try {
