@@ -499,7 +499,11 @@ export class FeatureScriptRuntime {
 
   /** Evaluate a dialog quantity against the variables left by a rebuild.
    * Use the same restricted input grammar and unit checks as a feature. */
-  dialogQuantity(context: FsValue, expression: string, kind: "distance" | "count"): number | null {
+  dialogQuantity(
+    context: FsValue,
+    expression: string,
+    kind: "distance" | "count" | "angle",
+  ): number | null {
     if (!expression || expression.length > 512) return null;
     try {
       const module = this.load(
@@ -512,13 +516,14 @@ export class FeatureScriptRuntime {
         return typeof value === "number" && Number.isInteger(value) ? value : null;
       if (!(value instanceof FsMap)) return null;
       const unit = untag(value.getField("unit"));
-      const meters = value.getField("value");
+      const magnitude = value.getField("value");
+      const angle = kind === "angle";
       return unit instanceof FsMap &&
         unit.size === 1 &&
-        unit.getField("meter") === 1 &&
-        typeof meters === "number" &&
-        Math.abs(meters) <= 500
-        ? meters
+        unit.getField(angle ? "radian" : "meter") === 1 &&
+        typeof magnitude === "number" &&
+        Math.abs(magnitude) <= (angle ? (100_000 * Math.PI) / 180 : 500)
+        ? magnitude
         : null;
     } catch {
       return null;
