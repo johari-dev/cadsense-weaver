@@ -70,7 +70,6 @@ async function settleEdits(
 export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
   /** By thread, because the panel stays from one to the next, and an answer can be late. */
   const all = useRef(new Map<string, Edits>());
-  const [size, setSize] = useState<{ threadKey: string; revision: number }>();
   const editsHere = () => {
     const known = all.current.get(threadKey);
     if (known) return known;
@@ -99,11 +98,7 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
           ? { ...input, revision: linked.to }
           : input,
       );
-      if (result._tag === "Success" && !edit.isGivenUp) {
-        edits.saved.add(result.value.revision);
-        if (input.variableChanges && !input.operations.length && !input.step && !input.partLooks)
-          setSize({ threadKey, revision: result.value.revision });
-      }
+      if (result._tag === "Success" && !edit.isGivenUp) edits.saved.add(result.value.revision);
       return result;
     };
     // Wait before the writer builds the change, so it sees the preceding save.
@@ -119,8 +114,6 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
   const [stoppedIn, setStoppedIn] = useState<string | null>(null);
   const [settlingIn, setSettlingIn] = useState<string | null>(null);
   return {
-    /** A shared size saved here can have its drawing before readDraft returns. */
-    savedSize: size?.threadKey === threadKey ? size.revision : undefined,
     isSettling: settlingIn === threadKey,
     isLinkRevision: (revision: number) => editsHere().linked?.to === revision,
     onLinked: (from: number, to: number) => {

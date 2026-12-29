@@ -374,13 +374,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     if (copy === null) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
     }
-    // Keep the field and the writer alive while the saved drawing overtakes its rows.
-    // Tools need the rows that identify the faces of the model actually on screen.
-    const savedSizePending =
-      openEdits.savedSize !== undefined &&
-      !!draft &&
-      draft.revision < openEdits.savedSize &&
-      copy.draftRevision >= openEdits.savedSize;
     // The copy can move before the draft history and rebuild subscriptions.
     // A result from before this receipt still belongs to the previous Main.
     const landed =
@@ -609,6 +602,17 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isMilestoneShown = isFlipped && canFlip ? flippedTo === "version" : isMilestoneChosen;
     const draftSource = isFlipped && canFlip ? now : wanted;
     const source = isHeld ? held.source : isMilestoneShown ? milestoneSource! : draftSource;
+    // A second save may already be in flight. Compare the requested drawing
+    // directly with its rows, independent of which save answered last.
+    const savedSizePending =
+      !!draft &&
+      (source._tag === "local"
+        ? source.draftRevision > draft.revision
+        : !isHeld &&
+          source._tag === "synced" &&
+          !hasChanges &&
+          copy.draftRevision > draft.revision &&
+          !!sizesOf(draft));
     const result = isHeld
       ? held.result
       : isMilestoneShown
@@ -1633,7 +1637,6 @@ function OpenedPartStudio(props: {
         <EditLayer
           threadRef={threadRef}
           viewer={bodyPreview || isOlderSync || savedSizePending ? null : viewer}
-          savedSizePending={savedSizePending}
           writer={writer ?? undefined}
           draft={draft}
           batch={isOther ? null : latest}

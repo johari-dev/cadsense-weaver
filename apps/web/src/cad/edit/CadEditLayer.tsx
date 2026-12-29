@@ -147,8 +147,6 @@ export interface CadEditLayerProps {
   readonly canBuild: boolean;
   /** The newest draft there is, which can be known a moment before `draft` is here. */
   readonly newestRevision: number;
-  /** This panel saved the shared size. Its text is still catching up with the model. */
-  readonly savedSizePending?: boolean;
   /** Puts this computer's shape of the draft on screen. Null if it is there already, or there is none. */
   readonly onShowNow: (() => void) | null;
 }
@@ -291,6 +289,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   if (circling !== null && (!canCircle || circling !== modelVersion)) setCircling(null);
   /** Keep a shared row in the short list until its text is saved or cancelled. */
   const [typing, setTyping] = useState<readonly { shared?: string | undefined }[]>([]);
+  // A committed shared size still owns its field while readDraft catches up.
+  // Only release the typing hold. An open tool or measurement keeps its model.
+  const [savedSize, setSavedSize] = useState<number>();
+  const committed =
+    savedSize !== undefined && savedSize > draft.revision && props.newestRevision >= savedSize;
   const startTyping = (isSaving: () => boolean, shared?: string) => {
     const field = { shared };
     setTyping((fields) => [...fields, field]);
@@ -306,7 +309,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     (open !== null && open.viewer !== null) ||
     circling !== null ||
     (props.measuring && viewer !== null) ||
-    typing.some((field) => !field.shared || !props.savedSizePending) ||
+    typing.some((field) => !field.shared || !committed) ||
     deleting !== null;
   /** Main and the branch are of one version, and a new check gives the branch another shape. */
   const onScreen = shows === "batch" ? `branch ${props.batch?.checkedBranch}` : "";
@@ -564,7 +567,18 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       writer.run(
         {
           threadId: props.threadRef.threadId,
-          updateDraft,
+          updateDraft: async (input) => {
+            const result = await updateDraft(input);
+            if (
+              result._tag === "Success" &&
+              input.variableChanges &&
+              !input.step &&
+              !input.operations.length &&
+              !input.partLooks
+            )
+              setSavedSize(result.value.revision);
+            return result;
+          },
           explain: (failure) => saveProblem(gt, failure),
           ...options,
         },

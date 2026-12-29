@@ -215,6 +215,7 @@ it.each([false, true])("keeps the header quiet during a new size, sending %s", a
     { on: threadWithHistory("header-size-" + sending, 1) },
   );
   await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(label, SLOW).toBeInTheDocument();
   const quiet = () => {
     expect.soft(label.element().textContent).toBe("Local only");
     expect.soft(isSeen(label)).toBe(false);
@@ -862,7 +863,7 @@ it.each([false, true])(
 
 // A saved size holds its text while the server rereads the draft. That wait must not
 // hold back its picture, enable picks on a different revision, or discard later typing.
-it.each(["ready", "repeat", "newer edit"])(
+it.each(["ready", "repeat", "newer edit", "measuring", "two saves"])(
   "shows a committed size before readDraft returns (%s)",
   async (order) => {
     const initial = sizeDraft(3, "48 mm");
@@ -892,17 +893,26 @@ it.each(["ready", "repeat", "newer edit"])(
     const read = Promise.withResolvers<void>();
     using _release = { [Symbol.dispose]: () => read.resolve() };
     app.cad.holdDrafts(read.promise);
+    if (order === "measuring") await button("Measure").click();
     await userEvent.fill(field, "60 mm");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => app.cad.draft()?.revision).toBe(4);
     const result = order === "repeat" ? partialSize(4) : rebuiltHere(4);
     await act(() => app.cad.set(rebuilt(result)));
+    if (order === "measuring") {
+      expect(button("Measure").element()).toHaveAttribute("aria-pressed", "true");
+      expect(app.asked.at(-1)).toMatchObject({ draftRevision: 3 });
+      read.resolve();
+      await expect.element(field).toHaveAttribute("data-saved");
+      await button("Measure").click();
+    }
     // The writer gives up on the missing text after five seconds. The request must precede that.
     await expect
       .poll(() => app.asked.at(-1), { timeout: 2500 })
       .toMatchObject({ _tag: "local", draftRevision: 4 });
     await expect.element(button("Clay view"), SLOW).toBeEnabled();
     expect(field.element()).toHaveValue("60 mm");
+    if (order === "measuring") return;
     expect(field.element()).not.toHaveAttribute("data-saved");
     expect(button("Measure").element()).toBeDisabled();
     expect(button("Section").element()).toBeDisabled();
@@ -915,6 +925,16 @@ it.each(["ready", "repeat", "newer edit"])(
     expect(warning.elements()).toHaveLength(0);
     if (order === "ready")
       await app.panel.screenshot({ path: "__screenshots__/cad-panel/committed-size.png" });
+    if (order === "two saves") {
+      await userEvent.fill(field, "42 mm");
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => app.cad.draft()?.revision).toBe(5);
+      expect(button("Measure").element()).toBeDisabled();
+      await act(() => app.cad.set(rebuilt(rebuiltHere(5))));
+      await expect.poll(() => app.asked.at(-1)).toMatchObject({ draftRevision: 5 });
+      await expect.element(button("Clay view"), SLOW).toBeEnabled();
+      expect(button("Measure").element()).toBeDisabled();
+    }
     if (order === "newer edit") {
       await act(() =>
         app.cad.set({
@@ -928,7 +948,9 @@ it.each(["ready", "repeat", "newer edit"])(
     }
     read.resolve();
     if (order === "repeat") await expect.element(warning.first()).toBeVisible();
-    await expect.element(field).toHaveValue(order === "newer edit" ? "42 mm" : "60 mm");
+    await expect
+      .element(field)
+      .toHaveValue(order === "newer edit" || order === "two saves" ? "42 mm" : "60 mm");
     await expect.element(field).toHaveAttribute("data-saved");
     await expect.element(button("Measure")).toBeEnabled();
     await expect.element(button("Section")).toBeEnabled();
