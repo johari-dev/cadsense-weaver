@@ -7918,9 +7918,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
+          // The turn still reads as running during Stop. Queue the answer without releasing any hold.
           if (
             Option.isSome(activeSession) &&
-            activeSession.value.providerSession.capabilities.turns.supportsActiveSteering
+            activeSession.value.providerSession.capabilities.turns.supportsActiveSteering &&
+            !(yield* stopReachedRun(command, command.threadId, activeRun.id))
           ) {
             dispatchMode = { type: "steer_active", targetRunId: activeRun.id };
           }

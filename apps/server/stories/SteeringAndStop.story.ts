@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
+import { ProviderInstanceId, RuntimeRequestId, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -7,6 +7,15 @@ import * as DateTime from "effect/DateTime";
 
 describe("Spec: Steering & Completion Races", () => {
   const story = Story.make({ name: "steering-completion" });
+
+  const askQuestion = (thread: ThreadId) =>
+    Story.emit(
+      Provider.userInputRequest(thread, {
+        id: "question",
+        responseMode: "message",
+        questions: [{ id: "q", header: "Confirm", question: "Continue?", options: [] }],
+      }),
+    );
 
   it.effect(
     "promotes a steering message to the next run when completion wins during delivery",
@@ -29,6 +38,59 @@ describe("Spec: Steering & Completion Races", () => {
       );
     },
   );
+
+  it.effect("steers an async answer into a running turn before Stop", () => {
+    const active = Thread.ref("answer-question-active");
+    return story(
+      Story.runningTurn(active, "first"),
+      askQuestion(active),
+      Story.when(Thread.respond(active, "question", { answers: { q: "Yes" } })),
+      Story.call(Provider.steerTurn, { threadId: active, text: /Continue\?\nYes/ }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(active, ["running"]),
+    );
+  });
+
+  it.effect(
+    "queues an async answer while Stop is in flight and delivers it after interruption",
+    () => {
+      const stopping = Thread.ref("answer-question-stopping");
+      return story(
+        Story.runningTurn(stopping, "first"),
+        askQuestion(stopping),
+        Story.when(Thread.stop(stopping)),
+        Story.call(Provider.interruptTurn, { threadId: stopping }),
+        Story.when(Thread.respond(stopping, "question", { answers: { q: "Yes" } })),
+        Story.runs(stopping, ["running", "queued"]),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(stopping)),
+        Story.turnStarts(stopping, /Continue\?\nYes/),
+        Story.runs(stopping, ["interrupted", "running"]),
+      );
+    },
+  );
+
+  it.effect("keeps an async answer behind held messages until the queue resumes", () => {
+    const held = Thread.ref("answer-question-held");
+    return story(
+      Story.runningTurn(held, "first"),
+      askQuestion(held),
+      Story.when(Thread.queue(held, "already queued")),
+      Story.when(Thread.stop(held)),
+      Story.call(Provider.interruptTurn, { threadId: held }),
+      Story.when(Thread.respond(held, "question", { answers: { q: "Yes" } })),
+      Story.runs(held, ["running", "queued:held", "queued:held"]),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(held)),
+      Story.runs(held, ["interrupted", "queued:held", "queued:held"]),
+
+      Story.when(Thread.resumeQueue(held)),
+      Story.turnStarts(held, "already queued"),
+      Story.emit(Provider.turnCompleted(held)),
+      Story.turnStarts(held, /Continue\?\nYes/),
+      Story.runs(held, ["interrupted", "completed", "running"]),
+    );
+  });
 
   it.effect("a failed run's unanswered steer does not block the next send", () => {
     const t1 = Thread.ref("failed-with-unanswered-steer");
