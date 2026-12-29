@@ -1888,9 +1888,14 @@ chapter("Milestones", async () => {
       check("Milestones", await milestones(), all),
     ];
   });
+  // Compare two local drawings at the same scale, even if the quiet check starts mid-comparison.
+  const release = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => release.resolve() };
+  first.interfere({ on: isAdd, before: Effect.promise(() => release.promise) });
   await step("From before the last message, with the user's own words", async (page) => {
     await waitForDrawing(LOCAL_SHAPE);
-    const before = await widthOnScreen(page);
+    // The comparison card shortens the canvas. Leave room to keep the same scale.
+    const before = (await zoomOut(page)).zoomed;
     await sendMessage("Set #width to 80 mm");
     await untilWidth(page, 80);
     await agentSaid(page, "I set #width to 80 mm");
@@ -1931,6 +1936,7 @@ chapter("Milestones", async () => {
       check("The draft's width", await sizeInDraft(page, "#width"), 80),
     ];
   });
+  release.resolve();
   await step("Going back there takes it out, and brings it back on request", async (page) => {
     await button("Continue from here").click();
     await untilWidth(page, 100);
@@ -2810,9 +2816,24 @@ chapter("New parts on the robot", async () => {
     await button("14 features").waitFor();
     // Let the original finish locally so a cold start can't replace "Local only" with an exact preview.
     await rebuiltHere(page, 14);
+    // Hold the width check at its write so its follow-up reads cannot overlap
+    // placement. The agent must place both braces without waiting for that check.
+    const writing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => release.resolve() };
+    robot.fake.interfere({
+      on: isUpdate,
+      before: Effect.promise(() => {
+        writing.resolve();
+        return release.promise;
+      }),
+    });
     await draftSize("width", "90 mm");
     await sees(/built on this computer|Local only/);
     await button("Back to Practice robot").click();
+    await Effect.runPromise(
+      Effect.promise(() => writing.promise).pipe(Effect.timeout("30 seconds")),
+    );
     const before = onshape.asked();
     await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");
     // It draws in software, for which a tool has 55 seconds.
