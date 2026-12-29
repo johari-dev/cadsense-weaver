@@ -1121,6 +1121,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }
     }
     let result = resultOf(isThere);
+    const savedCoverage = result.coverage;
     if (result.partly?.level === "probable" || result.partly?.bodyPreview) {
       const assessed = checks.assess(draft, base.request, yield* engineId, result);
       result = {
@@ -1134,7 +1135,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         draft,
         result.partly ? "publish" : "withdraw",
         partly,
-        result.coverage,
+        savedCoverage,
       );
     return result;
   });
