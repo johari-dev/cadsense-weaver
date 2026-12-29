@@ -934,6 +934,30 @@ it("pairs siblings by their original sketch profiles when the discs trade places
   for (const part of redrawn.made) expect(part).not.toHaveProperty("syncedPartId");
 });
 
+const repeatPair = (entities: string) => ({
+  btType: "BTMFeature-134",
+  featureId: "Row",
+  featureType: "linearPattern",
+  name: "Row",
+  suppressed: false,
+  parameters: [
+    choice("patternType", "PatternType", "PART"),
+    choice("operationType", "NewBodyOperationType", "NEW"),
+    query("entities", entities),
+    query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+    { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "100 mm" },
+    {
+      btType: "BTMParameterQuantity-147",
+      parameterId: "instanceCount",
+      expression: "3",
+      isInteger: true,
+    },
+    flag("oppositeDirection", false),
+    flag("isCentered", false),
+    flag("hasSecondDir", false),
+  ],
+});
+
 // A divided circle still makes one cylinder, but the split curves cannot
 // prove which cylinder is which when the two sets of regions trade places.
 it("does not infer identity from equal shapes with split outlines", () => {
@@ -1005,6 +1029,30 @@ it("does not infer identity from equal shapes with split outlines", () => {
   const undone = builder().buildPartly(given(before), { ...given(moved), onshape })!;
   expect(undone.made).toHaveLength(0);
   expect(undone.doubtful.map((p) => p.partId).sort()).toEqual(["J0", "J1"]);
+
+  // The pattern itself did not change, but it copied the exchanged seeds.
+  // Inserting or removing the moves has to invalidate all four copies too.
+  const row = repeatPair(bodyOf("Pair"));
+  const repeated = [...before, row];
+  const exchanged = [...moved, row];
+  const file = readShapeFile(asOnshape(repeated));
+  const synced = joinParts(
+    file.header.parts.map((part, i) => ({
+      from: file,
+      part: { ...part, partId: "J" + i },
+    })),
+  )!;
+  for (const [original, edited] of [
+    [repeated, repeated],
+    [repeated, exchanged],
+    [exchanged, repeated],
+  ] as const) {
+    const result = builder().buildPartly(given(edited), { ...given(original), onshape: synced })!;
+    expect(result.made).toHaveLength(0);
+    expect(result.doubtful.map((p) => p.partId).sort()).toEqual(
+      original === edited ? [] : ["J0", "J1", "J2", "J3", "J4", "J5"],
+    );
+  }
 });
 
 // Copies in one instance share a maker. Each must follow its own seed if the
@@ -1051,34 +1099,9 @@ it.each(["two regions", "a region and its copy", "two independent sketches"])(
         extrude!,
         ...(copied ? [copy] : []),
         ...(separate ? [{ ...other, entities: [at(second, swap ? 0 : 0.03)] }, seed!] : []),
-        {
-          btType: "BTMFeature-134",
-          featureId: "Row",
-          featureType: "linearPattern",
-          name: "Row",
-          suppressed: false,
-          parameters: [
-            choice("patternType", "PatternType", "PART"),
-            choice("operationType", "NewBodyOperationType", "NEW"),
-            query(
-              "entities",
-              copied || separate
-                ? `qUnion([${bodyOf("Pair")}, ${bodyOf("Copy")}])`
-                : bodyOf("Pair"),
-            ),
-            query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
-            { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "100 mm" },
-            {
-              btType: "BTMParameterQuantity-147",
-              parameterId: "instanceCount",
-              expression: "3",
-              isInteger: true,
-            },
-            flag("oppositeDirection", false),
-            flag("isCentered", false),
-            flag("hasSecondDir", false),
-          ],
-        },
+        repeatPair(
+          copied || separate ? `qUnion([${bodyOf("Pair")}, ${bodyOf("Copy")}])` : bodyOf("Pair"),
+        ),
       ];
     };
     const before = row(false);
