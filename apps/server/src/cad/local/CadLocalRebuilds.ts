@@ -834,7 +834,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const edits =
       live && onshape?.path && !base.referencePending && !prepareFor ? bodyEdits(draft) : null;
     const reasons = new Map<OnshapeFeatureId, string>();
-    const mixed = edits && draft.variableChanges.length ? edits : null;
+    const mixed =
+      edits &&
+      (draft.variableChanges.length ||
+        !sameJson(draft.baseFeatures, draft.workingFeatures.slice(0, -edits.length)))
+        ? edits
+        : null;
     const drawing =
       edits && !mixed && onshape?.path
         ? yield* drawBodies(threadId, draft, modelPath, onshape.path, base, edits, reasons)

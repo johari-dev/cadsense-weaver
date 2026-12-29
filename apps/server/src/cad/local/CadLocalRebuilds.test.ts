@@ -698,83 +698,108 @@ const reverseSolids = [
   removeBodies(`qSubtraction(${otherSolids}, ${madeBy("copy")})`),
 ];
 
-it.live.each(["first", "last", "with inserts"])("keeps the mirror on a plate resized %s", (order) =>
-  run(
-    Effect.gen(function* () {
-      const fixed = decodeFeature({ ...custom("fixed"), featureType: "external", parameters: [] });
-      const panel = withoutSizes.slice(0, 2);
-      const world = yield* startWorld(
-        [
-          [mine, [fixed, ...panel]],
-          [other, panel],
-        ],
-        {
-          atEnd: true,
-          variableTables: [
-            studioTable(width, ["thk", "12 mm", "0.012 meter"], ["unused", "4 mm", "0.004 meter"]),
-            ownTable(),
+it.live.each(["first", "last", "with inserts", "with inserts and an update"])(
+  "keeps the mirror on a plate resized %s",
+  (order) =>
+    run(
+      Effect.gen(function* () {
+        const fixed = decodeFeature({
+          ...custom("fixed"),
+          featureType: "external",
+          parameters: [],
+        });
+        const panel = withoutSizes.slice(0, 2);
+        const world = yield* startWorld(
+          [
+            [mine, [fixed, ...panel]],
+            [other, panel],
           ],
-        },
-      );
-      yield* world.rebuild(other);
-      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
-      const part = from.header.parts[0]!;
-      const extra = readShapeFile(exampleBodies());
-      const synced = joinParts([
-        { from, part },
-        { from: extra, part: extra.header.parts[1]! },
-      ])!;
-      const fs = yield* FileSystem.FileSystem;
-      yield* fs.writeFile(
-        yield* world.onshapeHasText(""),
-        withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
-          solids: [part.partId, "two"],
-          createdBy: { fixed: ["two"] },
-        }),
-      );
-      // An earlier insertion with no geometry and a second unused size must
-      // neither cancel the mirror nor be counted as shown.
-      if (order === "with inserts") {
+          {
+            atEnd: true,
+            variableTables: [
+              studioTable(
+                width,
+                ["thk", "12 mm", "0.012 meter"],
+                ["unused", "4 mm", "0.004 meter"],
+              ),
+              ownTable(),
+            ],
+          },
+        );
+        yield* world.rebuild(other);
+        const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+        const part = from.header.parts[0]!;
+        const extra = readShapeFile(exampleBodies());
+        const synced = joinParts([
+          { from, part },
+          { from: extra, part: extra.header.parts[1]! },
+        ])!;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFile(
+          yield* world.onshapeHasText(""),
+          withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+            solids: [part.partId, "two"],
+            createdBy: { fixed: ["two"] },
+          }),
+        );
+        // An earlier insertion with no geometry and a second unused size must
+        // neither cancel the mirror nor be counted as shown.
+        if (order.startsWith("with inserts")) {
+          yield* world.edit(mine, [
+            addLast({ ...fixed, featureId: OnshapeFeatureId.make("missing") }, fixed.featureId),
+          ]);
+          yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
+        }
+        if (order === "first") yield* setValues(world, { thk: "20 mm" });
         yield* world.edit(mine, [
-          addLast({ ...fixed, featureId: OnshapeFeatureId.make("missing") }, fixed.featureId),
+          addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
+          addLast(reverseSolids[1]!, reflect.featureId),
         ]);
-        yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
-      }
-      if (order === "first") yield* setValues(world, { thk: "20 mm" });
-      yield* world.edit(mine, [
-        addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
-        addLast(reverseSolids[1]!, reflect.featureId),
-      ]);
-      if (order === "last") {
-        const mirror = yield* world.rebuild();
-        assert.isTrue(mirror.partly?.bodyPreview);
-        yield* setValues(world, { thk: "20 mm" });
-      }
-      const result = yield* world.rebuild();
-      assert.isTrue(result.partly?.bodyPreview);
-      assert.isNull(result.modelId);
-      assert.deepEqual(
-        result.partly?.leftOut.map((f) => f.featureId),
-        order === "with inserts" ? ["missing"] : [],
-      );
-      assert.deepEqual(
-        result.coverage?.features.map((f) => f.drawn),
-        order === "with inserts" ? [false, true, true] : [true, true],
-      );
-      assert.deepEqual(
-        result.coverage?.sizes.map((s) => s.drawn),
-        order === "with inserts" ? [true, false] : [true],
-      );
-      const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
-      assert.lengthOf(header.parts, 2);
-      assert.strictEqual(header.parts[0]!.partId, "two");
-      const moved = header.parts[1]!;
-      assert.match(moved.partId, /^local:copy:/);
-      const { min, max } = header.meshes[moved.mesh]!.bounds;
-      assert.closeTo(max[2] - min[2], 0.02, 1e-6);
-      assert.strictEqual(world.onshapeCalls(), 0);
-    }),
-  ),
+        if (order === "last") {
+          const mirror = yield* world.rebuild();
+          assert.isTrue(mirror.partly?.bodyPreview);
+          yield* setValues(world, { thk: "20 mm" });
+        }
+        const updated = order === "with inserts and an update";
+        if (updated) {
+          yield* world.edit(mine, [
+            {
+              _tag: "update-feature",
+              feature: decodeFeatureText(
+                JSON.stringify(panel.at(-1)).replace('"#thk"', '"#thk + 1 mm"'),
+              ),
+            },
+          ]);
+        }
+        const result = yield* world.rebuild();
+        assert.isTrue(result.partly?.bodyPreview);
+        assert.isNull(result.modelId);
+        assert.deepEqual(
+          result.partly?.leftOut.map((f) => f.featureId),
+          order.startsWith("with inserts") ? ["missing"] : [],
+        );
+        assert.deepEqual(
+          result.coverage?.features.map((f) => f.drawn),
+          updated
+            ? [false, true, true, true]
+            : order === "with inserts"
+              ? [false, true, true]
+              : [true, true],
+        );
+        assert.deepEqual(
+          result.coverage?.sizes.map((s) => s.drawn),
+          order.startsWith("with inserts") ? [true, false] : [true],
+        );
+        const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+        assert.lengthOf(header.parts, 2);
+        assert.strictEqual(header.parts[0]!.partId, "two");
+        const moved = header.parts[1]!;
+        assert.match(moved.partId, /^local:copy:/);
+        const { min, max } = header.meshes[moved.mesh]!.bounds;
+        assert.closeTo(max[2] - min[2], updated ? 0.021 : 0.02, 1e-6);
+        assert.strictEqual(world.onshapeCalls(), 0);
+      }),
+    ),
 );
 
 // A deleted custom feature has no status row. Its retained solid is still
@@ -1110,12 +1135,17 @@ it.live("keeps the mirrored body readable when the worker can only rebuild the p
       assert.deepEqual(saves, [result.partly!.modelId]);
       assert.lengthOf(readIds(world.saved.get(mine)!.bytes), 3);
 
-      // Changing the plate itself needs a new drawing, even if it is incomplete.
+      // Changing the plate must keep the mirror and replace the resized solid.
       yield* world.edit(mine, [thickness("20 mm")]);
       const next = yield* world.rebuild();
       assert.isAbove(next.draftRevision, result.draftRevision);
-      assert.isUndefined(next.partly?.bodyPreview);
-      assert.isTrue(CadLocalRebuilds.isIncompleteDrawing(next));
+      assert.isTrue(next.partly?.bodyPreview);
+      assert.notStrictEqual(next.partly?.modelId, first.partly?.modelId);
+      assert.lengthOf(readIds(world.saved.get(mine)!.bytes), 3);
+      assert.deepEqual(
+        next.coverage?.features.map((f) => f.drawn),
+        [true, true],
+      );
       assert.deepEqual(saves, [first.partly!.modelId, next.partly!.modelId]);
     }),
   ),

@@ -15,7 +15,6 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { sameJson } from "../mirror/featureList.ts";
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
 
 // Only standard features added after the last synced feature can use the synced body's identity.
@@ -32,16 +31,24 @@ export function bodyEdits(draft: CadDraft) {
   // Leave earlier insertions in place for the worker. The final operations
   // act on exactly the bodies it could draw, even when it skipped a pattern.
   const existing = new Set(baseFeatures.map((f) => f.featureId));
+  // Earlier edits are replayed by the worker. A deleted or reordered
+  // creator would change the meaning of the synced body answers.
+  const kept = workingFeatures.filter((f) => existing.has(f.featureId));
+  if (
+    kept.length !== baseFeatures.length ||
+    kept.some(
+      (f, i) =>
+        f.featureId !== baseFeatures[i]!.featureId ||
+        f.featureType !== baseFeatures[i]!.featureType,
+    )
+  )
+    return null;
   const last = workingFeatures.findLastIndex((f) => existing.has(f.featureId));
-  if (last < 0 || (last + 1 !== baseFeatures.length && !draft.variableChanges.length)) return null;
+  if (last < 0) return null;
   const tail = workingFeatures.slice(last + 1);
   return tail.length &&
     tail.every((f) =>
       ["mirror", "deleteBodies", "transform", "linearPattern"].includes(f.featureType),
-    ) &&
-    sameJson(
-      baseFeatures,
-      workingFeatures.filter((f) => existing.has(f.featureId)),
     )
     ? tail
     : null;
