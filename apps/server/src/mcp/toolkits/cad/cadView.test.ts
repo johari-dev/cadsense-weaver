@@ -127,7 +127,7 @@ const connect = Effect.fn("connect")(function* (
     rebuildMilestone: (_draft: CadDraft): Effect.Effect<CadLocalResult, CadLocalError> =>
       Effect.die("Looking at the draft rebuilds no milestone."),
     milestonesBuilt: [] as Array<string>,
-    rebuiltRevision: -1,
+    savedModelId: null as string | null,
     /** Why the part is older than the robot. */
     lag: null as CadPartAndRobot.PartLag | null,
     /** Why saved working files were refused. */
@@ -181,7 +181,7 @@ const connect = Effect.fn("connect")(function* (
               const noModel = Effect.fail(new CadRequestError({ reason: "no-model" }));
               // As in `CadModels`, only the last shape is there.
               if (source._tag === "local")
-                return source.modelId === `${of} local ${world.rebuiltRevision}`
+                return of === mine && source.modelId === world.savedModelId
                   ? Effect.succeed({
                       modelId: source.modelId,
                       relativeUrl: "/model",
@@ -242,8 +242,8 @@ const connect = Effect.fn("connect")(function* (
             rebuild: () =>
               Effect.suspend(() => {
                 world.rebuilds += 1;
-                return Effect.tap(world.rebuild, ({ draftRevision }) =>
-                  Effect.sync(() => (world.rebuiltRevision = draftRevision)),
+                return Effect.tap(world.rebuild, ({ modelId, partly }) =>
+                  Effect.sync(() => (world.savedModelId = modelId ?? partly?.modelId ?? null)),
                 );
               }),
           }),
@@ -1461,7 +1461,7 @@ live("uses a current partial file immediately and names the size missing from it
     yield* edit(resize("7 mm"));
     yield* setValues({ span: "120 mm" });
     const result = rebuilt(yield* draft, plateIds.edges);
-    world.rebuiltRevision = result.draftRevision;
+    world.savedModelId = result.modelId;
     world.current = {
       rebuilding: null,
       result: {
@@ -1507,8 +1507,52 @@ live("uses a current partial file immediately and names the size missing from it
     expect(world.withdrawn).toBe(true);
     expect(reply.isError).toBe(true);
     expect(reply.content[0]?.text).toContain("withdrawn");
+
+    // A retained Studio picture can still be readable when the full rebuild takes over.
+    world.withdrawn = false;
+    world.duringDraw = Effect.sync(() => {
+      world.current = { rebuilding: null, result: { ...result, modelId: "full" } };
+    });
+    const replaced = yield* call();
+    expect(replaced.isError).toBe(true);
+    expect(replaced.content.map(({ type }) => type)).toEqual(["text"]);
   }),
 );
+
+live("withholds a saved preview replaced during drawing at the same revision", () =>
+  Effect.gen(function* () {
+    const { call, look, edit, draft, world, asked } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const now = yield* draft;
+    const strict = rebuilt(now);
+    const preview = rebuilt(now, undefined, {
+      modelId: null,
+      stop: { featureId: null, reason: "not-compared", message: "Still rebuilding." },
+      partly: {
+        bodyPreview: true,
+        modelId: "interim",
+        features: strict.features,
+        made: [],
+        doubtful: [],
+        leftOut: [],
+      },
+    });
+    world.current = { rebuilding: strict.draftRevision, result: preview };
+    world.savedModelId = preview.partly!.modelId;
+    // The model store changes before the rebuild publishes its final state.
+    world.duringDraw = Effect.sync(() => {
+      world.savedModelId = strict.modelId;
+    });
+    const reply = yield* call();
+    expect(asked[0]?.modelId).toBe("interim");
+    expect(reply.isError).toBe(true);
+    expect(reply.content.map(({ type }) => type)).toEqual(["text"]);
+    world.current = { rebuilding: null, result: strict };
+    expect((yield* look()).modelId).toBe(strict.modelId);
+    expect(world.rebuilds).toBe(0);
+  }),
+);
+
 live("rejects stale, unknown and other-table evidence and never draws an estimate", () =>
   Effect.gen(function* () {
     const { call, draft, world, setValues, asked } = yield* connect(mine, [

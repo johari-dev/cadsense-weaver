@@ -133,17 +133,19 @@ const matches = (draft: CadDraft, result: CadLocalResult) =>
   result.coverage !== undefined &&
   sameJson(result.coverage.source, draft.manifest?.source);
 
+const savedResult = (draft: CadDraft, saved: CadLocalRebuilds.RebuildState) =>
+  [saved.result, saved.partPicture?.result].find(
+    (one): one is CadLocalResult =>
+      !!one && matches(draft, one) && !!(one.modelId ?? one.partly?.modelId),
+  );
+
 export const localShape = Effect.fn("cad.localShape")(
   function* (threadId: ThreadId, initial?: CadDraft) {
     const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
     const mirror = yield* CadMirror.CadMirror;
     const models = yield* CadModels.CadModels;
     const before = initial ?? (yield* mirror.readDraft({ threadId }));
-    const saved = yield* rebuilds.current({ threadId });
-    const ready = [saved.result, saved.partPicture?.result].find(
-      (one): one is CadLocalResult =>
-        !!one && matches(before, one) && !!(one.modelId ?? one.partly?.modelId),
-    );
+    const ready = savedResult(before, yield* rebuilds.current({ threadId }));
     // A rebuild can outlive the caller's wait. It never asks Onshape.
     const result =
       ready ?? (yield* Fiber.join(yield* Effect.forkDetach(rebuilds.rebuild({ threadId }))));
@@ -165,13 +167,22 @@ export const localShape = Effect.fn("cad.localShape")(
     const shape = shapeFrom(draft, result, modelId);
     if (!shape.included.length && shape.missingValues.length === draft.variableChanges.length)
       return none(shape.doubts.join(" ") || "No current edit is in the drawing.", draft);
-    yield* models.read({ threadId, source: { _tag: "local", draftRevision, modelId } });
-    const { partly } = result;
-    return {
-      reason,
-      draft,
-      shape: partly ? { ...shape, isWithdrawn: () => rebuilds.isBlocked(partly) } : shape,
-    } satisfies LocalShape;
+    const source = { _tag: "local", draftRevision, modelId } as const;
+    yield* models.read({ threadId, source });
+    // A strict rebuild may replace an interim file at the same revision. A retained
+    // Studio file can even remain readable after a different result takes over.
+    const isWithdrawn = Effect.gen(function* () {
+      if (yield* Effect.isFailure(models.read({ threadId, source }))) return true;
+      if (result.partly && rebuilds.isBlocked(result.partly)) return true;
+      if (!ready) return false;
+      const current = savedResult(draft, yield* rebuilds.current({ threadId }));
+      return (
+        !current ||
+        (current.modelId ?? current.partly?.modelId) !== modelId ||
+        !sameJson(current.coverage, result.coverage)
+      );
+    });
+    return { reason, draft, shape: { ...shape, isWithdrawn } } satisfies LocalShape;
   },
   Effect.timeoutOption(WAIT),
   Effect.map(

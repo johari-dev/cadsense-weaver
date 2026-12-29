@@ -22,8 +22,8 @@ export interface LatestShape {
   /** Onshape built the first two. A `local` one is this computer's own rebuild of the draft. */
   readonly source: "synced" | "branch" | "local";
   readonly branch?: Pick<CadBatch, "batchId" | "checkedBranch">;
-  /** A background check can reject a partial drawing without changing the draft. */
-  readonly isWithdrawn?: () => boolean;
+  /** A rebuild or comparison can replace a local drawing without editing the draft. */
+  readonly isWithdrawn?: Effect.Effect<boolean>;
   /** Draft changes it does not have, as the draft has them now. */
   readonly missing: ReadonlyArray<CadOperation>;
   /** Changes it does have. Empty for a synced shape, which is what the draft is compared with. */

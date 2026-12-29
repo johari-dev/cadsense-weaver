@@ -453,9 +453,9 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           }
         }
 
-        if (shape.isWithdrawn?.())
+        if (shape.isWithdrawn && (yield* shape.isWithdrawn))
           return yield* invalid(
-            "This picture was withdrawn after a comparison with Onshape. Look again for a new drawing.",
+            "The local drawing was replaced, withdrawn or became unavailable. Look again for a new drawing.",
           );
 
         const missingFrom = (list: ReadonlyArray<string>, items: ReadonlyArray<string>) =>
