@@ -1872,3 +1872,64 @@ it("places whole-body moves, copies and centered rows like a full replay", () =>
   ])
     expect(previewBodies(from, decodeFeatures([move, copy, unsupported]))).toBeNull();
 });
+
+// All of these std constructors select A with just the part list and maker
+// answers. A missing answer, unknown order or unavailable geometry must not
+// turn into an empty exclusion and accidentally select another body.
+it("evaluates standard body queries on the synced parts", () => {
+  const from = withPartDetails(onshape, (p) => p, {
+    solids: ["JA", "JB", "JC"],
+    createdBy: { A: ["JA"], B: ["JB"], C: ["JC"] },
+  });
+  const [a, b, c] = ["A", "B", "C"].map(bodyOf);
+  const except = (all: string) => `qSubtraction(${all}, qUnion([${b}, ${c}]))`;
+  const remove = (pick: string) =>
+    decodeFeatures([
+      {
+        btType: "BTMFeature-134",
+        featureId: "remove",
+        featureType: "deleteBodies",
+        name: "Delete",
+        parameters: [query("entities", pick)],
+      },
+    ]);
+  for (const pick of [
+    a!,
+    except("qEverything(EntityType.BODY)"),
+    except("qAllSolidBodies()"),
+    except("qAllModifiableSolidBodies()"),
+    except("qBodyType(qEverything(EntityType.BODY), BodyType.SOLID)"),
+    `qEntityFilter(qCreatedBy(makeId("A")), EntityType.BODY)`,
+    `qModifiableEntityFilter(${a})`,
+    `qSketchFilter(${a}, SketchObject.NO)`,
+    `qConstructionFilter(${a}, ConstructionObject.NO)`,
+    `qUnion(qNothing(), ${a})`,
+    `qIntersection(qAllSolidBodies(), ${a})`,
+    `qSymmetricDifference(qUnion(${a}, ${b}), ${b})`,
+    `qNthElement(qUnion(${b}, ${a}), -1)`,
+    `qOwnerBody(${a})`,
+    `qOwnedByBody(qAllSolidBodies(), ${a})`,
+    `qOwnedByBody(${a}, EntityType.BODY)`,
+  ]) {
+    const result = previewBodies(from, remove(pick));
+    expect(result, pick).not.toBeNull();
+    expect(
+      readShapeFile(result!.file).header.parts.map((p) => p.partId),
+      pick,
+    ).toEqual(["JB", "JC"]);
+  }
+  for (const pick of [
+    "qNthElement(qAllSolidBodies(), 0)",
+    "qAllNonMeshSolidBodies()",
+    "qAllModifiableSolidBodiesNoMesh()",
+    `qSubtraction(${a}, ${bodyOf("unknown")})`,
+    `qLargest(${a})`,
+  ]) {
+    const reasons: string[] = [];
+    expect(
+      previewBodies(from, remove(pick), [], undefined, (_, message) => reasons.push(message)),
+      pick,
+    ).toBeNull();
+    expect(reasons[0], pick).toMatch(/query|order|synced list/i);
+  }
+});

@@ -928,6 +928,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             ahead?.original?.base === base ? ahead.original : undefined,
           )
         : null;
+    const declined = [...reasons.values(), ...(inParts?.features.map((f) => f.message) ?? [])].find(
+      (reason) => reason?.startsWith("Query "),
+    );
+    if (declined) yield* Effect.logInfo("CAD body selection unavailable", { reason: declined });
     const partlyOf = ({
       level,
       bodyPreview,

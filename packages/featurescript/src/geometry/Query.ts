@@ -750,6 +750,10 @@ function querySet<T extends { id: string; type: string; bodyType: string }>(
           (wanted === null || wanted.has(entity.bodyType)),
       );
     }
+    // In-context references aren't Part Studio parts. Both the geometry
+    // engine and the synced parts list contain only the studio's own bodies.
+    case "MODIFIABLE_ENTITY_FILTER":
+      return sub();
     case "ENTITY_FILTER":
       return sub().filter((entity) => !entityType || entity.type === entityType);
     case "BODY_TYPE": {
@@ -843,7 +847,7 @@ export function evaluateBodyQuery(
         type === "EVERYTHING" ||
         (type === "OWNED_BY_PART" && map.getField("subquery") === undefined))
     )
-      return unsupported("This selection needs geometry other than whole bodies.");
+      return unsupported(`Query ${type} needs geometry other than whole bodies.`);
     const kinds = untag(map.getField("bodyType"));
     if (Array.isArray(kinds) && kinds.some((kind) => text(kind) !== "SOLID"))
       return unsupported(
@@ -854,6 +858,13 @@ export function evaluateBodyQuery(
       const ids = feature && !rest.length ? createdBy.get(feature) : undefined;
       if (!ids) return unsupported("Waiting for the synced list of bodies made by this feature.");
       return ids.filter((id) => !deleted.has(id)).map(body);
+    }
+    if (type === "CONSTRUCTION_FILTER" || type === "SKETCH_OBJECT_FILTER") {
+      const parts = evaluate(map.getField("subquery"));
+      if (parts.some((part) => part.bodyType !== "SOLID"))
+        return unsupported(`Query ${type} needs the original geometry of non-solid bodies.`);
+      const flag = type === "CONSTRUCTION_FILTER" ? "constructionFilter" : "sketchObjectFilter";
+      return text(map.getField(flag)) === "YES" ? [] : parts;
     }
     if (type === "OWNER_PART") return evaluate(map.getField("query"));
     if (type === "OWNED_BY_PART") {
@@ -876,8 +887,8 @@ export function evaluateBodyQuery(
     if (!found)
       return unsupported(
         type === "ATTRIBUTE_FILTER" || type === "NAMED"
-          ? "The synced file has no FeatureScript names or attributes for this selection."
-          : "This selection needs the original geometry of the synced bodies.",
+          ? `Query ${type} needs FeatureScript names or attributes missing from the synced file.`
+          : `Query ${type} needs the original geometry of the synced bodies.`,
       );
     cache.set(q, found);
     return found;
@@ -1039,8 +1050,6 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     // Bend lines attached to a flattened sheet metal part.
     case "PARTS_ATTACHED_TO":
       return [];
-    case "MODIFIABLE_ENTITY_FILTER":
-      return sub();
     case "MESH_GEOMETRY_FILTER":
       return text(map.getField("meshGeometryFilter")) === "YES" ? [] : sub();
     case "CONTAINED_IN_COMPOSITE":
