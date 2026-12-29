@@ -617,7 +617,7 @@ it("keeps doubts quiet during a repeat but names actual omissions", async () => 
       },
     }),
   );
-  expect.soft(app.panel.getByText("Some of your changes are not shown").elements()).toHaveLength(1);
+  await expect.element(app.panel.getByText("Some of your changes are not shown")).toBeVisible();
   // A change that is not in it is always said.
   const { leftOut } = rebuiltHere(3, "bolts");
   await act(() => app.cad.set(rebuilt(inParts([], leftOut))));
@@ -1396,6 +1396,7 @@ it.each([380, 760])(
     await act(() => app.cad.set({ draft, ...rebuilt(rebuiltHere(3)) }));
     await expect.poll(app.model, SLOW).toBe("local");
     await expect.element(row).toBeVisible();
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
     expect(positions()).toEqual(before);
     await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, { agreed: {} }) }));
     await expect
@@ -1419,6 +1420,7 @@ it.each([380, 760])(
     );
     await expect.poll(app.model, SLOW).toBe("synced");
     await expect.element(row).not.toBeInTheDocument();
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
     expect(positions()).toEqual(before);
   },
 );
@@ -1617,6 +1619,7 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   expect(bounds(next)).toEqual(queued);
   await shot("checking");
   await act(() => app.cad.set({ batch: { ...sending, state: { _tag: "merging" } } }));
+  await expect.element(stop).not.toBeInTheDocument();
   expect(bounds(next)).toEqual(queued);
   const sent = batchOf(
     { _tag: "merged", ...merge },
@@ -1674,6 +1677,7 @@ it.each([380, 760])("keeps the part still under bottom notices at %i px", async 
   const live = app.panel.element().querySelector("[data-cad-status] [role=status]")!;
   expect(live.checkVisibility()).toBe(true);
   await act(() => app.cad.set(rebuilt(rebuiltHere(3, "bolts"))));
+  await expect.element(label, SLOW).toHaveTextContent("Local only3 features not shown");
   await expect.element(page.getByText("3 features cannot be shown here")).toBeVisible();
   await expect.element(button("Measure"), SLOW).toBeVisible();
   expect(live.textContent).toContain("3 features cannot be shown here");
@@ -1754,12 +1758,12 @@ it.each([380, 760])("keeps the part still under bottom notices at %i px", async 
       },
     }),
   );
-  expect(live.textContent).toContain("Onshape couldn’t build “Bore lead-in”.");
+  await expect.poll(() => live.textContent).toContain("Onshape couldn’t build “Bore lead-in”.");
   await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
   await expect.element(button("Measure"), SLOW).toBeVisible();
   for (const step of ["checking", "merging"] as const) {
     await act(() => app.cad.set({ batch: { ...sending, state: { _tag: step } } }));
-    expect(row.element().textContent).toContain("Sending");
+    await expect.element(row).toMatchTextContent(/Sending/);
     await expect.element(row.getByText("Not sent")).not.toBeInTheDocument();
     check();
   }
