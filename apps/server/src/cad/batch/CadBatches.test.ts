@@ -5786,6 +5786,58 @@ for (const complete of [true, false]) {
   );
 }
 
+// A late subscriber must receive the same failure without opening another branch,
+// even when a complete local drawing would never request a preview.
+for (const complete of [true, false]) {
+  scenario(`Preview: P6 opening after a quiet refusal (complete: ${complete})`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "#missing"));
+      yield* world.built(complete);
+      yield* world.checkDraft();
+      yield* TestClock.adjust("10 seconds");
+      yield* world.observed().pipe(
+        Stream.filter((p) => p?._tag === "failed"),
+        Stream.runHead,
+      );
+      const calls = world.onshape.calls.length;
+      const state = Option.getOrThrow(yield* world.watch().pipe(Stream.runHead));
+      assert.strictEqual(state.preview?._tag, "failed");
+      assert.deepEqual(state.verdict, yield* world.verdict());
+      assert.strictEqual(world.onshape.calls.length, calls);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
+
+// A successful check can fill in missing part or assembly geometry. Neither
+// consumer should request another check or see the timer as progress.
+scenario("Preview: P6 incomplete part and assembly share the quiet drawing", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    yield* world.checkDraft();
+    const part = yield* world.watch().pipe(
+      Stream.map((s) => s.preview),
+      Stream.filter((p) => !!p),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+    const placed = yield* world.placementPreview().pipe(
+      Stream.filter((p) => !!p),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+    yield* TestClock.adjust("9 seconds");
+    assert.deepEqual(world.onshape.calls, []);
+    yield* TestClock.adjust("1 second");
+    const assembly = Option.getOrThrow(yield* Fiber.join(placed));
+    assert.strictEqual(assembly?._tag, "ready");
+    assert.deepEqual(Option.getOrThrow(yield* Fiber.join(part)), assembly);
+    assert.isNull(yield* world.verdict());
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+);
+
 // Closing a listener cannot swallow a quiet refusal. A listener that stays
 // must use the same check even if it asked before the refusal was known.
 for (const close of [false, true]) {

@@ -6295,6 +6295,19 @@ const make = Effect.gen(function* () {
     );
   };
 
+  // A part or assembly that needs a fallback keeps its local output while
+  // following the existing check. Closing the view cannot cancel it.
+  const quietFallback = Effect.fnUntraced(function* (threadId: ThreadId, draftRevision: number) {
+    const check = yield* FiberMap.get(quietChecks, threadId);
+    if (Option.isSome(check)) yield* Fiber.await(check.value);
+    const ref = observed.get(threadId);
+    const answer = ref && (yield* SubscriptionRef.get(ref));
+    return answer?.draftRevision === draftRevision &&
+      (answer._tag === "ready" || answer._tag === "failed")
+      ? answer
+      : null;
+  });
+
   const previewFor = (
     threadId: ThreadId,
     draftRevision: number,
@@ -6305,7 +6318,6 @@ const make = Effect.gen(function* () {
     const start = Effect.gen(function* () {
       const draft = yield* mirror.readDraft({ threadId });
       if (
-        (!quiet && agentEdits.get(threadId) === draftRevision) ||
         draft.revision !== draftRevision ||
         draft.workingFilesProblem !== null ||
         misleadingProblem(draft.baseFeatures, draft.workingFeatures) !== null
@@ -6318,6 +6330,10 @@ const make = Effect.gen(function* () {
       const known = prior && (yield* SubscriptionRef.get(prior));
       if (known?._tag === "failed" && known.draftRevision === draftRevision && refusalOf(known))
         return Stream.make(known);
+      if (!quiet && agentEdits.get(threadId) === draftRevision)
+        return Stream.make(null).pipe(
+          Stream.concat(Stream.fromEffect(quietFallback(threadId, draftRevision))),
+        );
       const part = yield* documentSnapshot(threadId, { ...draft, manifest });
       if (part.batch.plan.operations.length === 0 && !part.batch.plan.variableChanges?.length)
         return Stream.make(null);
@@ -6332,7 +6348,8 @@ const make = Effect.gen(function* () {
         if ((yield* rebuilds.current({ threadId })).immediateSize === draftRevision)
           yield* Effect.sleep(CadLocalRebuilds.SETTLE_TIME);
         // The save can be registered after the local worker starts its stream.
-        if (!quiet && agentEdits.get(threadId) === draftRevision) return null;
+        if (!quiet && agentEdits.get(threadId) === draftRevision)
+          return yield* quietFallback(threadId, draftRevision);
         // Wait for sign-in outside the workspace lock. Local pictures never wait for it.
         const session = Option.getOrNull(yield* Stream.runHead(bridge.session));
         if (session?._tag === "signed-out") {
@@ -6393,6 +6410,7 @@ const make = Effect.gen(function* () {
     return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable)))).pipe(
       Stream.tap((answer) => {
         if (quiet) {
+          if (answer?._tag === "ready") return remember(threadId, answer);
           if (answer?._tag !== "failed") return Effect.void;
           const problems = answer.problems.filter(confirmed);
           if (!problems.length) return Effect.void;
@@ -6565,14 +6583,21 @@ const make = Effect.gen(function* () {
         const scope = yield* Effect.scope;
         let comparing: { key: string; retry: boolean; pending: boolean } | undefined;
         const kept = yield* reopenPreview(threadId).pipe(Effect.orElseSucceed(() => null));
-        const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
         const status =
           observed.get(threadId) ?? (yield* SubscriptionRef.make<CadDraftPreview | null>(null));
         observed.set(threadId, status);
+        const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
         const watching = panels.get(threadId) ?? new Set<Panel>();
         panels.set(threadId, watching);
         watching.add(panel);
-        if (kept) yield* remember(threadId, kept);
+        const prior = yield* SubscriptionRef.get(status);
+        if (
+          prior?._tag === "failed" &&
+          refusalOf(prior) &&
+          (!kept || kept.draftRevision <= prior.draftRevision)
+        )
+          yield* SubscriptionRef.set(panel, prior);
+        else if (kept) yield* remember(threadId, kept);
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
             watching.delete(panel);
