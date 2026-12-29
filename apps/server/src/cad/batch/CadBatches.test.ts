@@ -1624,6 +1624,9 @@ const startWorld = Effect.fn("startWorld")(function* (
           Deferred.await(looking).pipe(Effect.andThen(Effect.sync(change))),
         );
       }),
+    trackPreviewLookups: (record: () => void) => {
+      onPreviewLookup = Effect.sync(record);
+    },
     holdSave: (preview: boolean, wait: Effect.Effect<void>, fail = false) => {
       beforeSave = (to) => {
         if (preview ? !to.includes("cad-previews") : to !== file) return Effect.succeed(false);
@@ -18563,6 +18566,39 @@ const bigScenario = (
     withSizes(onshape);
     for (let at = 0; at < 9; at += 1) onshape.forceState(`Old ${at}`, "INFO");
   });
+// While cleanup owns the file, it can disappear between exists and read.
+// A size click must proceed without consulting that retiring preview.
+bigScenario("Preview: Send skips a shared size preview during cleanup", (world) =>
+  Effect.gen(function* () {
+    const waiting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    world.onshape.interfere({
+      on: isDeleteBranch,
+      before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    world.change(() => world.draft().baseFeatures);
+    world.changeVariable();
+    yield* world.built();
+    const listener = yield* Effect.forkScoped(world.preview());
+    yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+    let reads = 0;
+    world.trackPreviewLookups(() => reads++);
+    const sent = yield* world.sendAll.pipe(
+      Effect.timeout("2 seconds"),
+      Effect.ensuring(Deferred.succeed(release, undefined)),
+    );
+    assert.strictEqual(reads, 0);
+    assert.strictEqual(sent.state._tag, "applying");
+    yield* Fiber.join(listener);
+    yield* world.refreshed;
+    assert.deepEqual(sizesIn(world), newSizes);
+    assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+  }),
+);
+
 // Undo before a write must leave only foreign workspaces after restart.
 // After a write, record its proof but skip obsolete reads that could delay Send.
 // A version still behind that proof must not strand our workspace as foreign.

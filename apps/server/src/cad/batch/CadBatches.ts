@@ -7519,8 +7519,14 @@ const make = Effect.gen(function* () {
         !failedSizes(yield* readChecks(), threadId, next)
       ) {
         const picture = yield* drawingAt(threadId, next.batch.plan);
-        const old = drawing?.job.saved ?? (yield* load(previewFile(source.documentId)));
+        // Cleanup can remove the preview between reading its file and its
+        // step log. If busy, let Send check its own branch without waiting.
+        const preview = drawing
+          ? Option.some(drawing.job.saved)
+          : yield* previews.tryWithLock(source.documentId, load(previewFile(source.documentId)));
+        const old = Option.getOrNull(preview);
         if (
+          Option.isSome(preview) &&
           picture.canCheckLater(next.statuses) &&
           !(
             old &&
