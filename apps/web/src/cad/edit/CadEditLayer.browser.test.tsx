@@ -3537,6 +3537,64 @@ it("keeps a typed shared size when somebody else saves that size before Enter fi
     .toMatchTextContent(/The draft just changed somewhere else/);
   await expect.element(field).toHaveValue("100");
   expect(server.values).toEqual([span("95 mm")]);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(field).toHaveValue("95 mm");
+});
+
+it("uses the acknowledged size for the next edit while the saved rows are late", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  const field = screen.getByLabelText("#span Value");
+  server.late = true;
+  const release = holdSaves(server);
+  await userEvent.fill(field, "4 in");
+  await userEvent.keyboard("{Enter}");
+  {
+    // The writer stops waiting for rows after five seconds. The save still stands.
+    using _clock = fakeTimers();
+    release();
+    await act(() => vi.advanceTimersByTimeAsync(5100));
+  }
+  expect(server.values).toEqual([span("4 in")]);
+  expect(field.element()).toHaveAttribute("data-saved");
+  expect(field.element()).toHaveValue("4 in");
+  await screen.getByRole("button", { name: "Features", exact: true }).click();
+  await screen.getByRole("button", { name: "Variables" }).click();
+  await expect.element(field).toHaveValue("4 in");
+  await userEvent.fill(field, "5");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.values).toEqual([span("5 in")]);
+  await act(() => server.deliver("draft", "history"));
+  await expect.element(field).toHaveValue("5 in");
+  server.late = false;
+  await act(() => server.save("agent", bracket, [span("72 mm")]));
+  await expect.element(field).toHaveValue("72 mm");
+});
+
+it("retries a refused reversal of a shared size queued behind a successful save", async () => {
+  await using panel = await openVariables();
+  const { screen, server } = panel;
+  const field = screen.getByLabelText("#span Value");
+  const release = holdSaves(server);
+  const save = server.updateDraft;
+  using update = vi
+    .spyOn(server, "updateDraft")
+    .mockImplementationOnce(save)
+    .mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new CadRequestError({ reason: "draft-changed" }))),
+    );
+  await act(() => server.deliver("draft"));
+  await userEvent.fill(field, "48 mm");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.fill(field, "80 mm");
+  await userEvent.keyboard("{Enter}");
+  release();
+  await expect.element(screen.getByRole("alert")).toMatchTextContent(/draft just changed/);
+  expect(server.values).toEqual([span("48 mm")]);
+  await expect.element(field).toHaveValue("80 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.values).toEqual([]);
+  expect(update).toHaveBeenCalledTimes(3);
 });
 
 it("queues the next size on the actual draft when Enter crosses a merge", async () => {
