@@ -1949,6 +1949,22 @@ chapter("Milestones", async () => {
     await lineUnder(page, "Set #width to 80 mm")
       .getByRole("img", { name: "1 change to the model", exact: true })
       .waitFor();
+    // Finish this linked draft's background check before the next chapter
+    // counts every request to prove its unlinked part stays local.
+    const threadId = await currentThread(page);
+    await ask(page, (client) =>
+      Effect.gen(function* () {
+        const { revision } = yield* client["cad.readDraft"]({ threadId });
+        yield* client["cad.subscribeLocalRebuild"]({ threadId, preview: true }).pipe(
+          Stream.filter(
+            ({ preview }) =>
+              preview?._tag === "ready" && !preview.checking && preview.draftRevision === revision,
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+      }),
+    );
     return [check("The draft's width", await sizeInDraft(page, "#width"), 80)];
   });
 });
