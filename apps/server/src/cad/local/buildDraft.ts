@@ -7,6 +7,7 @@ import type {
   OnshapeFeature,
   OnshapeFeatureId,
 } from "@t3tools/contracts";
+import { VARIABLE_REFERENCE } from "@t3tools/shared/cadVariables";
 import { shownName } from "@t3tools/shared/cadNames";
 import {
   changesBetween,
@@ -86,6 +87,7 @@ export interface Original extends Pick<
 /** A draft of such a part, shown part by part. See `partByPart`. */
 export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
   readonly bodyPreview?: true;
+  readonly drawnVariables?: readonly string[];
   readonly centers?: ReadonlyArray<CadMateCenter>;
   readonly baseCenters?: ReadonlyArray<CadMateCenter>;
   /**
@@ -568,6 +570,23 @@ export const makeBuilder = (
       return stateOf(featureId, ran.get(featureId));
     });
     if (input.bodyEdits && shown.file && shown.made.length) {
+      // Trace only expressions of successful features that changed geometry.
+      // Follow the same qualified table rows used to execute the draft.
+      const used = new Set<string>();
+      const read = (text: string) => {
+        for (const [, name] of text.matchAll(VARIABLE_REFERENCE)) used.add(name!);
+      };
+      const rows = draft.rebuild.features.length - input.features.length;
+      input.features.forEach((f, i) => {
+        if (states[i]?.status !== "OK" || f.suppressed || !changes.features.has(f.featureId))
+          return;
+        const at = rows + i;
+        if (draft.rebuild.models[at]?.geometry === draft.rebuild.models[at + 1]?.geometry) return;
+        if (f.parameters) read(JSON.stringify(f.parameters));
+      });
+      for (const v of input.variables.toReversed())
+        if (used.has(v.name) && "formula" in v) read(v.formula);
+      const drawnVariables = [...used];
       const issues = new Map<OnshapeFeatureId, string>();
       const combined = previewBodies(
         original.onshape,
@@ -588,12 +607,13 @@ export const makeBuilder = (
       if (combined)
         return {
           ...combined,
+          drawnVariables,
           features,
           bodyPreview: true,
           ...(shown.level && { level: shown.level }),
           missesParts: shown.missesParts,
         };
-      return { ...shown, features };
+      return { ...shown, drawnVariables, features };
     }
     // Resolve while the kernel still has the draft. Never place an assembly on a
     // withheld body or on one whose original occurrence is ambiguous.

@@ -697,7 +697,7 @@ const reverseSolids = [
   removeBodies(`qSubtraction(${otherSolids}, ${madeBy("copy")})`),
 ];
 
-it.live.each(["first", "last"])("keeps the mirror on a plate resized %s", (order) =>
+it.live.each(["first", "last", "with inserts"])("keeps the mirror on a plate resized %s", (order) =>
   run(
     Effect.gen(function* () {
       const fixed = decodeFeature({ ...custom("fixed"), featureType: "external", parameters: [] });
@@ -709,7 +709,10 @@ it.live.each(["first", "last"])("keeps the mirror on a plate resized %s", (order
         ],
         {
           atEnd: true,
-          variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+          variableTables: [
+            studioTable(width, ["thk", "12 mm", "0.012 meter"], ["unused", "4 mm", "0.004 meter"]),
+            ownTable(),
+          ],
         },
       );
       yield* world.rebuild(other);
@@ -728,6 +731,14 @@ it.live.each(["first", "last"])("keeps the mirror on a plate resized %s", (order
           createdBy: { fixed: ["two"] },
         }),
       );
+      // An earlier insertion with no geometry and a second unused size must
+      // neither cancel the mirror nor be counted as shown.
+      if (order === "with inserts") {
+        yield* world.edit(mine, [
+          addLast({ ...fixed, featureId: OnshapeFeatureId.make("missing") }, fixed.featureId),
+        ]);
+        yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
+      }
       if (order === "first") yield* setValues(world, { thk: "20 mm" });
       yield* world.edit(mine, [
         addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
@@ -741,14 +752,17 @@ it.live.each(["first", "last"])("keeps the mirror on a plate resized %s", (order
       const result = yield* world.rebuild();
       assert.isTrue(result.partly?.bodyPreview);
       assert.isNull(result.modelId);
-      assert.deepEqual(result.partly?.leftOut, []);
+      assert.deepEqual(
+        result.partly?.leftOut.map((f) => f.featureId),
+        order === "with inserts" ? ["missing"] : [],
+      );
       assert.deepEqual(
         result.coverage?.features.map((f) => f.drawn),
-        [true, true],
+        order === "with inserts" ? [false, true, true] : [true, true],
       );
       assert.deepEqual(
         result.coverage?.sizes.map((s) => s.drawn),
-        [true],
+        order === "with inserts" ? [true, false] : [true],
       );
       const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
       assert.lengthOf(header.parts, 2);

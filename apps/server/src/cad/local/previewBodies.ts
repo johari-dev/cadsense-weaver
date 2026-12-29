@@ -29,10 +29,20 @@ export function bodyEdits(draft: CadDraft) {
     workingFeatures.length <= baseFeatures.length
   )
     return null;
-  const tail = workingFeatures.slice(baseFeatures.length);
-  return tail.every((f) =>
-    ["mirror", "deleteBodies", "transform", "linearPattern"].includes(f.featureType),
-  ) && sameJson(baseFeatures, workingFeatures.slice(0, baseFeatures.length))
+  // Leave earlier insertions in place for the worker. The final operations
+  // act on exactly the bodies it could draw, even when it skipped a pattern.
+  const existing = new Set(baseFeatures.map((f) => f.featureId));
+  const last = workingFeatures.findLastIndex((f) => existing.has(f.featureId));
+  if (last < 0 || (last + 1 !== baseFeatures.length && !draft.variableChanges.length)) return null;
+  const tail = workingFeatures.slice(last + 1);
+  return tail.length &&
+    tail.every((f) =>
+      ["mirror", "deleteBodies", "transform", "linearPattern"].includes(f.featureType),
+    ) &&
+    sameJson(
+      baseFeatures,
+      workingFeatures.filter((f) => existing.has(f.featureId)),
+    )
     ? tail
     : null;
 }

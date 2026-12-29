@@ -918,7 +918,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
               ...((draft.operations.length || draft.variableChanges.length) && {
                 changesOnly: true,
               }),
-              ...(mixed && { features: baseFeatures, bodyEdits: mixed }),
+              ...(mixed && {
+                features: draft.workingFeatures.slice(0, -mixed.length),
+                bodyEdits: mixed,
+              }),
             },
             base,
             previewClosed,
@@ -1073,7 +1076,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ...(isTrusted && syncedFaces !== undefined && { syncedFaces }),
         ...(isThere && partly && { partly }),
       } satisfies CadLocalResult;
-      return { ...result, ...drawingCoverage(draft, result, reasons, !!inParts?.level) };
+      return { ...result, ...drawingCoverage(draft, result, reasons, inParts?.drawnVariables) };
     };
     /** What a milestone has stays to look at once its base is gone, so nothing is changed after that. */
     const inPlace = <A, E>(change: Effect.Effect<A, E>) =>
@@ -1119,7 +1122,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const result = resultOf(isThere);
     if (result.partly?.level !== "probable" && !result.partly?.bodyPreview) return result;
     const assessed = checks.assess(draft, base.request, yield* engineId, result);
-    return { ...assessed, ...drawingCoverage(draft, assessed, reasons, !!inParts?.level) };
+    return { ...assessed, ...drawingCoverage(draft, assessed, reasons, inParts?.drawnVariables) };
   });
 
   // Switching parts releases the synced model. Keep only proof of the exact bases
