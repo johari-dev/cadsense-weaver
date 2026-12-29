@@ -390,7 +390,9 @@ const startWorld = Effect.fn("startWorld")(function* (
               : copies.mirror.sizesBeforeSend(threadId, revision),
           readDraft: (input) => copies.mirror.readDraft(input).pipe(Effect.map(withManifest)),
           committedSizes: (input) =>
-            copies.mirror.committedSizes(input).pipe(Stream.map(withManifest)),
+            copies.mirror.committedSizes(input).pipe(
+              Stream.map(({ draft, before }) => ({ draft: withManifest(draft), before })),
+            ),
           sketchText: () => Effect.sync(() => text && text.path),
           whileRestorable: (input, save) =>
             Effect.suspend(() => beforeMilestone).pipe(
@@ -4487,7 +4489,7 @@ it.live("estimates the first height with a mirror and names the missing edits af
 // An earlier cut still counts. A new mirror outside the trailing body
 // operations must also prevent an estimate on the wrong side.
 it.live.each(["checked cut", "inserted mirror", "earlier pattern"])(
-  "never estimates away a %s",
+  "never estimates away an edit (%s)",
   (scenario) =>
     run(
       Effect.gen(function* () {

@@ -2198,7 +2198,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const follow = Effect.fnUntraced(function* (threadId: ThreadId, entry: Rebuilding) {
     // A committed edit need not wait for typing or a working-file write to settle.
     yield* mirror.committedSizes({ threadId }).pipe(
-      Stream.runForEach((draft) => Effect.ignore(start(threadId, true, draft), { log: true })),
+      Stream.runForEach(({ draft }) => Effect.ignore(start(threadId, true, draft), { log: true })),
       Effect.forkScoped({ startImmediately: true }),
     );
     yield* mirror.status({ threadId }).pipe(

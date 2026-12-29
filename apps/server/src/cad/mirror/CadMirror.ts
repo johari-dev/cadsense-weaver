@@ -143,6 +143,12 @@ export interface PickInputs {
 
 type PreparePart = (inputs: PickInputs) => Effect.Effect<void>;
 
+export interface CommittedSizes {
+  readonly draft: CadDraft;
+  /** Captured under the copy lock, even when this save joins an earlier undo step. */
+  readonly before: Pick<CadDraft, "workingFeatures" | "variableChanges">;
+}
+
 interface SentSizes {
   /** Only size edits without placements can use a previous drawing. */
   readonly drawingTarget?: CadPartStudioRef;
@@ -239,7 +245,7 @@ export class CadMirror extends Context.Service<
     /** The previous revision, only when Send made its visible sizes the current base. */
     readonly sizesBeforeSend: (threadId: ThreadId, revision: number) => SentSizes | undefined;
     /** Internal only. A panel can start drawing as soon as the draft and its undo version are saved. */
-    readonly committedSizes: (input: CadThreadInput) => Stream.Stream<CadDraft>;
+    readonly committedSizes: (input: CadThreadInput) => Stream.Stream<CommittedSizes>;
     /** Fast confirmation of a saved snapshot. Otherwise reopen the copy normally. */
     readonly isCurrentSize: (threadId: ThreadId, draft: CadDraft) => Effect.Effect<boolean>;
     readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
@@ -557,11 +563,11 @@ const make = Effect.gen(function* () {
     { readonly revision: number; readonly messageId: MessageId | null }
   >();
   const changes = yield* PubSub.unbounded<ThreadId>();
-  const sizes = yield* PubSub.unbounded<{ threadId: ThreadId; draft: CadDraft }>();
+  const sizes = yield* PubSub.unbounded<{ threadId: ThreadId; saved: CommittedSizes }>();
   const committedSizes: CadMirror["Service"]["committedSizes"] = ({ threadId }) =>
     Stream.fromPubSub(sizes).pipe(
       Stream.filter((saved) => saved.threadId === threadId),
-      Stream.map(({ draft }) => draft),
+      Stream.map(({ saved }) => saved),
     );
   const syncing = new Map<ThreadId, { copy: number; shape: number }>();
   const scope = yield* Effect.scope;
@@ -2535,7 +2541,13 @@ const make = Effect.gen(function* () {
         if (author === "agent" && running.has(threadId))
           lastByAgent.set(threadId, { revision: now, messageId });
         if ((wanted || committed.variableChanges.length) && !partLooks?.length)
-          PubSub.publishUnsafe(sizes, { threadId, draft: draftOf(committed) });
+          PubSub.publishUnsafe(sizes, {
+            threadId,
+            saved: {
+              draft: draftOf(committed),
+              before: { workingFeatures: copy.workingFeatures, variableChanges: copy.variableChanges },
+            },
+          });
         return now;
       }).pipe((edit) => copyLock.withLock(threadId, edit));
       yield* announce(threadId);

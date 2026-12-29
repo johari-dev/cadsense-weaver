@@ -631,6 +631,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const saved = yield* world.mirror
           .committedSizes({ threadId })
           .pipe(
+            Stream.map(({ draft }) => draft),
             Stream.runHead,
             Effect.map(Option.getOrThrow),
             Effect.forkScoped({ startImmediately: true }),
@@ -676,6 +677,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const saved = yield* world.mirror
         .committedSizes({ threadId })
         .pipe(
+          Stream.map(({ draft }) => draft),
           Stream.runHead,
           Effect.map(Option.getOrThrow),
           Effect.forkScoped({ startImmediately: true }),
