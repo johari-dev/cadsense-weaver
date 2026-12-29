@@ -797,7 +797,14 @@ export function syncedOperation(feature: OnshapeFeature) {
     parameters: row.parameters.map((p) => (p === entities ? selection : p)),
   };
   const except = call(expr, "qSubtraction", 2)?.[1];
-  const excluded = except && creator(except, "BODY");
+  const excluded = new Set<string>();
+  function collect(e: Expression) {
+    const union = call(e, "qUnion", 1)?.[0];
+    if (union?.kind === "Array") union.elements.forEach(collect);
+    const id = creator(e, "BODY");
+    if (id) excluded.add(id);
+  }
+  if (except) collect(except);
   const query = queryValue(expr);
   if (row.featureType === "deleteBodies")
     return params.size === 1 ? { query, ids, replay, excluded, operation: null } : null;

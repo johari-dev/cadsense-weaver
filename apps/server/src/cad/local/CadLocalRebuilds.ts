@@ -81,7 +81,7 @@ import type { BuiltPartly } from "./buildDraft.ts";
 import { drawingParts, type DrawingPart } from "./drawingParts.ts";
 import { drawingCoverage } from "./drawingCoverage.ts";
 import { bodyEdits, needsPlacement, previewBodies } from "./previewBodies.ts";
-import { inverseBodies, type Inverse } from "./inverseBodies.ts";
+import { inverseBodies, uncertainSources, type Inverse } from "./inverseBodies.ts";
 import { independentRemovals, withoutBodies, type Removal } from "./removedBodies.ts";
 import { previewChecks } from "./previewChecks.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
@@ -932,7 +932,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           modelId,
           made,
           doubtful,
-          leftOut: leftOutOf(draft, there, true).filter(
+          leftOut: leftOutOf(draft, there, !inverse || edits.length > 0).filter(
             (f) => !removal?.plan.removed.has(f.featureId) && !inverse?.removed.has(f.featureId),
           ),
           ...(previous?.partly.missesParts && { missesParts: true }),
@@ -1145,9 +1145,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
                 ...partial,
                 original,
                 ...(previouslySynced && !inverse && { previouslySynced }),
-                ...((draft.operations.length || draft.variableChanges.length) && {
-                  changesOnly: true,
-                }),
+                ...(!inverse &&
+                  (draft.operations.length || draft.variableChanges.length) && {
+                    changesOnly: true,
+                  }),
                 // Even with no trailing edits, collect the worker's per-body
                 // size evidence for the restored drawing.
                 ...(inverse && !mixed && { bodyEdits: [] }),
@@ -1170,7 +1171,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
               )
             )
               return null;
-            return { ...result, removed: inverse.removed, bodyPreview: true as const };
+            return {
+              ...result,
+              removed: inverse.removed,
+              bodyPreview: true as const,
+              uncertainParts: uncertainSources(inverse.made, result),
+            };
           }).pipe(
             Effect.scoped,
             Effect.orElseSucceed(() => null),

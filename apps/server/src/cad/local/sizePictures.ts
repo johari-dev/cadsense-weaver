@@ -214,9 +214,9 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
     )
       features.push({ featureId, ...(name && { name }), drawn: false, removed: true });
   }
-  for (const { elementId, name, drawn, missingParts } of before.sizes)
+  for (const { elementId, name, drawn, missingParts, uncertainParts } of before.sizes)
     if (
-      (drawn || missingParts?.length) &&
+      (drawn || missingParts?.length || uncertainParts?.length) &&
       !sizes.some((s) => s.elementId === elementId && s.name === name)
     )
       sizes.push({ elementId, name, drawn: false, removed: true });
@@ -341,7 +341,7 @@ export const sizePictures = Effect.fnUntraced(function* (
       !last.incremental &&
       (losesEdits(last.coverage, coverage) ||
         losesEdits(coverage, last.coverage) ||
-        coverage?.sizes.some((s) => s.missingParts?.length))
+        coverage?.sizes.some((s) => s.missingParts?.length || s.uncertainParts?.length))
     )
       return yield* Effect.logInfo("CAD size estimate comparison skipped", {
         reason: "The local drawing and the estimate show different edits.",

@@ -3,6 +3,7 @@ import { evaluateBodyQuery } from "@t3tools/featurescript";
 import { diffFeatures, sameJson } from "../mirror/featureList.ts";
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { withPartDetails } from "../models/partLooks.ts";
+import type { BuiltPartly } from "./buildDraft.ts";
 import { mirrored, placed, syncedOperation } from "./previewBodies.ts";
 
 // Reconstruct just the input to the drawing pass. The synced file has the
@@ -33,7 +34,14 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
     return null;
   const prefix = baseFeatures.slice(0, -2);
   const ids = new Set(prefix.map((f) => f.featureId));
-  const kept = workingFeatures.filter((f) => ids.has(f.featureId));
+  // If other removals cannot be attributed, still undo the proven pair.
+  // Only replay the unchanged prefix and leave those removals undrawn.
+  const onlyUndo =
+    !keptTail.length &&
+    !draft.variableChanges.length &&
+    draft.operations.every((op) => op._tag === "delete-feature");
+  const preview = onlyUndo ? prefix : workingFeatures;
+  const kept = preview.filter((f) => ids.has(f.featureId));
   if (
     kept.length !== prefix.length ||
     kept.some(
@@ -118,10 +126,10 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
   if (!proves(last, true)) return null;
   // A creator can have both surviving and removed bodies. Only a
   // direct exclusion proves none of its results was in the mirror.
-  for (const id of makers.keys()) if (id !== first.excluded) makers.delete(id);
+  for (const id of makers.keys()) if (!first.excluded.has(id)) makers.delete(id);
 
   const replay = keptTail.length ? [first.replay, last.replay] : [];
-  const working = workingFeatures.map((f) => replay.find((r) => r.featureId === f.featureId) ?? f);
+  const working = preview.map((f) => replay.find((r) => r.featureId === f.featureId) ?? f);
   if (keptTail.length) {
     if (
       working.indexOf(replay[0]!) < working.findLastIndex((f) => ids.has(f.featureId)) ||
@@ -129,6 +137,12 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
     )
       return null;
     removed.clear();
+  }
+  if (replay.length) {
+    if (!proves(first, false)) return null;
+    makers.set(mirror.featureId, copyIds);
+    if (!proves(last, true)) return null;
+    makers.delete(mirror.featureId);
   }
   const reflected = mirrored(from);
   const made = [];
@@ -166,3 +180,25 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
   };
 }
 export type Inverse = NonNullable<ReturnType<typeof inverseBodies>>;
+
+// Restoring a mesh cannot recover its original face makers. Any size
+// reaching a rebuilt solid may also reach a doubtful or withheld source.
+export function uncertainSources(
+  restored: Inverse["made"],
+  {
+    made,
+    doubtful,
+    origins,
+    omittedPartIds,
+  }: Pick<BuiltPartly, "made" | "doubtful" | "origins" | "omittedPartIds">,
+) {
+  const synced = new Map(made.map((p) => [p.partId, p.syncedPartId]));
+  const uncertain = new Set(omittedPartIds);
+  for (const { partId } of doubtful)
+    uncertain.add(origins?.[partId] ?? synced.get(partId) ?? partId);
+  return [
+    ...new Set(
+      restored.filter((p) => uncertain.has(p.partId)).map((p) => p.name.trim() || p.partId),
+    ),
+  ];
+}
