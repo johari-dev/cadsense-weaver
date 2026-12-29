@@ -1116,7 +1116,11 @@ it.live("reuses a finished drawing across Undo and Redo until body answers chang
       assert.deepEqual(yield* step(undo), original);
       assert.strictEqual(builds, 0);
       assert.isUndefined(world.saidOfDraft.get(mine));
-      assert.isNull((yield* world.rebuilds.current({ threadId: mine })).result);
+      const click = (yield* world.rebuilds.current({ threadId: mine })).result;
+      assert.strictEqual(click?.draftRevision, world.saved.get(mine)!.revision);
+      assert.isNull(click?.modelId);
+      assert.isUndefined(click?.partly);
+      assert.isUndefined(click?.coverage);
       yield* synced("two");
       assert.notStrictEqual((yield* step(erase)).bytes, deleted.bytes);
       assert.isAbove(builds, 0);

@@ -1539,6 +1539,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   // A restored partial file is for display only. It must never supply the
   // click's drawing to Send, or become a checked base or milestone.
   const restored = new WeakSet<CadLocalResult>();
+  const withoutDrawing = ({ partly: _, coverage: _coverage, ...stopped }: CadLocalResult) =>
+    stopped;
+  const settledPartial = (base: Base) =>
+    base.comparison !== null && base.comparison.result !== "same";
   const drawDraft = Effect.fnUntraced(function* (
     threadId: ThreadId,
     entry: Rebuilding,
@@ -1552,6 +1556,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       !manifest ||
       !comparedWith ||
       base.referencePending ||
+      base.comparison?.result === "same" ||
       draft.workingFilesProblem ||
       !draft.operations.length ||
       draft.otherParts?.length ||
@@ -1576,7 +1581,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       )
       .digest("hex");
     const hit = recent.find((row) => row.owner === base && row.key === key);
-    if (hit && "result" in hit && hit.result.partly && !checks.blocked(hit.result.partly)) {
+    if (
+      settledPartial(base) &&
+      hit &&
+      "result" in hit &&
+      hit.result.partly &&
+      !checks.blocked(hit.result.partly)
+    ) {
       const { partly } = hit.result;
       const source = { _tag: "local", draftRevision: revision, modelId: partly.modelId } as const;
       const saved = yield* fs.writeFile(entry.modelPath, hit.file).pipe(
@@ -1603,20 +1614,22 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     }
     const result = yield* buildDraft;
     const { partly, stop } = result;
+    if (partly && checks.blocked(partly)) return withoutDrawing(result);
     if (
+      settledPartial(base) &&
       partly &&
       !result.modelId &&
       result.coverage &&
       stop &&
       !(stop.reason in ENDED) &&
-      !base.endedInParts &&
-      !checks.blocked(partly)
+      !base.endedInParts
     ) {
       const file = yield* Effect.gen(function* () {
         const target = cadModelPath(path, stateDir, partly.modelId);
         if (Number((yield* fs.stat(target)).size) > sizeBudget) return null;
         return yield* fs.readFile(target);
       }).pipe(Effect.orElseSucceed(() => null));
+      if (checks.blocked(partly)) return withoutDrawing(result);
       if (file && NodeCrypto.createHash("sha256").update(file).digest("hex") === partly.modelId)
         remember({ owner: base, key, file, result });
     }
@@ -2216,8 +2229,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
               item.original.visible.modelId = null;
             const next = picture && !removed ? { ...rest, ...ofPicture(picture) } : rest;
             if (!result?.partly || !checks.blocked(result.partly)) return { ...next, result };
-            const { partly: _, coverage: _coverage, ...stopped } = result;
-            return { ...next, result: stopped };
+            return { ...next, result: withoutDrawing(result) };
           });
         }
       }
@@ -2355,7 +2367,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const entry = threads.get(threadId);
       if (!entry) return EMPTY;
       const state = yield* SubscriptionRef.get(entry.state);
-      if (state.result && restored.has(state.result)) return { ...state, result: null };
+      if (state.result && restored.has(state.result))
+        return { ...state, result: withoutDrawing(state.result) };
       return entry.immediateSize === undefined
         ? state
         : { ...state, immediateSize: entry.immediateSize };
