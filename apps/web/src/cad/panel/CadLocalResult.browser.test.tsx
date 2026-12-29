@@ -485,8 +485,14 @@ it.each(["withdraw", "checked"])(
       await act(() => app.cad.set({ rebuild: { rebuilding: null, result: fallback } }));
       await expect.poll(app.model, SLOW).toBe("local");
     } else {
+      const download = Promise.withResolvers<void>();
+      using _release = { [Symbol.dispose]: () => download.resolve() };
+      app.waiting.of = ["batch"];
+      app.waiting.for = download.promise;
       await act(() => app.cad.set({ rebuild: { rebuilding: null, result: fallback, preview } }));
       await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("batch");
+      expect.soft(page.getByText(/“Hole 4” can’t be shown yet/).elements()).toHaveLength(1);
+      download.resolve();
       await expect.element(button("Measure"), SLOW).toBeEnabled();
       await expect.element(page.getByText(/“Hole 4” can’t be shown yet/)).not.toBeInTheDocument();
     }
@@ -516,6 +522,7 @@ it.each([true, false])(
     const frame = () =>
       app.panel.element().querySelector("[data-cad-frame]")!.getBoundingClientRect().toJSON();
     const before = frame();
+    if (drawn) await now.click();
     const file = Promise.withResolvers<void>();
     using _release = { [Symbol.dispose]: () => file.resolve() };
     app.waiting.of = ["local"];
@@ -726,4 +733,28 @@ it("leads with the newest undrawn edit and drops its name on Undo", async () => 
   await act(() => app.cad.set({ draft: { ...previous, revision: 5 }, rebuild: state(5, [floor]) }));
   await expect.element(older, SLOW).toBeVisible();
   expect(app.panel.element().textContent).not.toContain("Screw holes");
+});
+
+it("lists an older missing feature with a newly partial size", async () => {
+  const floor = { ...feature, drawn: false };
+  const motor = { ...sizeDraft(4, "13.8 in").variableChanges[0]!, name: "motorC" };
+  const gap = {
+    source,
+    features: [floor],
+    sizes: [{ ...motor, drawn: false, missingParts: ["Base Plate"] }],
+  };
+  await using app = await openPanel(
+    { draft, rebuild },
+    { on: threadWithHistory("mixed-partial", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  await act(() => app.cad.set({
+    draft: { ...draft, revision: 4, variableChanges: [motor] },
+    rebuild: { rebuilding: null, result: rebuiltHere(4, null, { coverage: gap }) },
+  }));
+  const notice = page.getByText(/“Base Plate” doesn’t show “motorC” yet/);
+  await expect.element(notice, SLOW).toBeVisible();
+  expect.soft(notice.element().textContent).toContain("+1");
+  await notice.hover();
+  await expect.element(page.getByText("motorC (Base Plate), Hole 4"), { timeout: 4000 }).toBeVisible();
 });
