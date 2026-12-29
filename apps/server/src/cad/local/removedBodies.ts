@@ -4,6 +4,7 @@ import type {
   OnshapeFeature,
   OnshapeFeatureId,
 } from "@t3tools/contracts";
+import { sourceFile, tokenize } from "@t3tools/featurescript";
 import type * as Schema from "effect/Schema";
 
 import { unpackPicks } from "../../mcp/toolkits/cad/check.ts";
@@ -57,11 +58,19 @@ function dependsOn(
     return true;
   if (typeof queryString === "string") {
     if (queryString.includes(id)) return true;
-    for (const [name] of queryString.matchAll(/\bq[A-Z]\w*(?=\s*\()/g))
+    const { tokens, diagnostics } = tokenize(sourceFile("selection", queryString));
+    if (diagnostics.length) return true;
+    for (const [i, token] of tokens.entries()) {
+      if (token.kind === "string" && token.value === id) return true;
+      if (token.kind !== "identifier") continue;
+      if (tokens[i + 1]?.value !== "(" && !/^q[A-Z]/.test(token.value)) continue;
+      const name = token.value;
+      if (name === "makeId") continue;
       if (!independent.has(name) && !(replayed && whole.has(name))) return true;
-    if (/\bqCompressed\s*\(/.test(queryString)) {
-      const text = unpackPicks(queryString);
-      if (!text || text.includes(id)) return true;
+      if (name === "qCompressed") {
+        const text = unpackPicks(queryString.slice(token.start));
+        if (!text || text.includes(id)) return true;
+      }
     }
   }
   return Object.values(value).some((v) => dependsOn(v, id, geometry, replayed));
@@ -167,11 +176,15 @@ export function withoutBodies(
   plan: Removal,
   {
     origins,
+    targets,
     made,
     doubtful,
     missingParts,
     variablesByBody,
-  }: Pick<BuiltPartly, "origins" | "made" | "doubtful" | "missingParts" | "variablesByBody">,
+  }: Pick<
+    BuiltPartly,
+    "origins" | "targets" | "made" | "doubtful" | "missingParts" | "variablesByBody"
+  >,
 ) {
   // If no trailing operation succeeded the worker still returned the
   // resized parts. Only its verified matches can stand in for synced ids.
@@ -196,6 +209,11 @@ export function withoutBodies(
   return (
     joined && {
       file: joined,
+      emptied: new Set(
+        Object.entries(targets ?? {})
+          .filter(([, ids]) => ids.every((id) => plan.bodies.has(id)))
+          .map(([id]) => id),
+      ),
       ...(variablesByBody && {
         drawnVariables: [
           ...new Set(

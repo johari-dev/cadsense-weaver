@@ -482,6 +482,7 @@ export function previewBodies(
     const operation = placements(featureType, params, quantity);
     return operation && { picked, operation };
   };
+  const targets = new Map<string, readonly string[]>();
   let applied = false;
   let refusal: string;
   for (const feature of edits) {
@@ -497,6 +498,7 @@ export function previewBodies(
     }
     applied = true;
     const { picked, operation } = step;
+    targets.set(featureId, [...new Set([...picked].map((id) => live.get(id)!.origin))]);
     if (!operation) {
       for (const id of picked) {
         live.delete(id);
@@ -534,6 +536,7 @@ export function previewBodies(
   return (
     joined && {
       file: joined,
+      targets: Object.fromEntries(targets),
       origins: Object.fromEntries(
         [...live.values()].map(({ part, origin }) => [part.partId, origin]),
       ),

@@ -999,7 +999,7 @@ it.live.each(
   ),
 );
 
-it.live.each(["tool", "plate", "largest", "indexed", "unsupported"])(
+it.live.each(["tool", "plate", "largest", "indexed", "unsupported", "spacing"])(
   "keeps a resized drawing with a removed creator and %s selection",
   (mode) =>
     run(
@@ -1013,7 +1013,10 @@ it.live.each(["tool", "plate", "largest", "indexed", "unsupported"])(
           ],
           {
             atEnd: true,
-            variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+            variableTables: [
+              studioTable(width, ["thk", "12 mm", "0.012 meter"], ["gap", "5 mm", "0.005 meter"]),
+              ownTable(),
+            ],
           },
         );
         yield* world.rebuild(other);
@@ -1033,7 +1036,50 @@ it.live.each(["tool", "plate", "largest", "indexed", "unsupported"])(
           }),
         );
         const all = "qBodyType(qEverything(EntityType.BODY), BodyType.SOLID)";
-        const ordered = `qNthElement(qUnion([qSubtraction(qAllSolidBodies(), ${madeBy(panel[1]!.featureId)}), ${madeBy(panel[1]!.featureId)}]), 0)`;
+        if (mode === "spacing") {
+          const pattern = decodeFeature({
+            btType: "BTMFeature-134",
+            featureId: "row",
+            featureType: "linearPattern",
+            name: "Row",
+            parameters: [
+              {
+                btType: "BTMParameterEnum-145",
+                enumName: "PatternType",
+                value: "PART",
+                parameterId: "patternType",
+              },
+              {
+                btType: "BTMParameterEnum-145",
+                enumName: "NewBodyOperationType",
+                value: "NEW",
+                parameterId: "operationType",
+              },
+              bodyPick("entities", `qSubtraction(${all}, ${madeBy(panel[1]!.featureId)})`),
+              bodyPick("directionOne", 'qCreatedBy(makeId("Top"), EntityType.FACE)'),
+              { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "#gap" },
+              {
+                btType: "BTMParameterQuantity-147",
+                parameterId: "instanceCount",
+                isInteger: true,
+                expression: "2",
+              },
+            ],
+          });
+          yield* setValues(world, { thk: "20 mm", gap: "32 mm" });
+          yield* world.edit(mine, [addLast(pattern, tool.featureId)]);
+          const prior = yield* world.rebuild();
+          assert.isTrue(prior.coverage?.sizes.find((s) => s.name === "gap")?.drawn);
+          yield* world.edit(mine, [{ _tag: "delete-feature", featureId: tool.featureId }]);
+          const result = yield* world.rebuild();
+          assert.isFalse(result.coverage?.sizes.find((s) => s.name === "gap")?.drawn);
+          assert.isTrue(result.coverage?.sizes.find((s) => s.name === "thk")?.drawn);
+          assert.isFalse(
+            result.coverage?.features.find((f) => f.featureId === pattern.featureId)?.drawn,
+          );
+          return;
+        }
+        const ordered = `qNthElement/*pick*/(qUnion([qSubtraction(qAllSolidBodies(), ${madeBy(panel[1]!.featureId)}), ${madeBy(panel[1]!.featureId)}]), 0)`;
         const selective = mode === "largest" || mode === "indexed" || mode === "unsupported";
         const copy = mirrorOf(
           mode === "largest"

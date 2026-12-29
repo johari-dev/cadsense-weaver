@@ -660,7 +660,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   type Parts = NonNullable<CadLocalResult["partly"]>;
   // A saved file may already contain resized and mirrored occurrences. Keep
   // their lineage and size evidence private to the same bounded drawing cache.
-  type Evidence = Pick<BuiltPartly, "origins" | "variablesByBody" | "missingParts">;
+  type Evidence = Pick<BuiltPartly, "origins" | "targets" | "variablesByBody" | "missingParts">;
   const sources = new WeakMap<Parts["made"], Evidence>();
   type RemovalInput = {
     plan: Removal;
@@ -809,7 +809,21 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       );
       const kept = new Map(previous?.partly.features.map((f) => [f.featureId, f]));
       const { made, doubtful } = trimmed ?? preview;
-      if (preview.origins && !removal) sources.set(made, { origins: preview.origins });
+      if (preview.origins && !removal)
+        sources.set(made, {
+          origins: preview.origins,
+          ...(preview.targets && { targets: preview.targets }),
+        });
+      const statuses = features.map((f) => {
+        if (trimmed?.emptied.has(f.featureId)) return f;
+        if (removal?.plan.removed.has(f.featureId)) return { ...f, status: "OK" as const };
+        return (
+          kept.get(f.featureId) ?? (applied.has(f.featureId) ? { ...f, status: "OK" as const } : f)
+        );
+      });
+      const there = new Set(
+        statuses.filter((f) => f.status !== "NOT_BUILT").map((f) => f.featureId),
+      );
       const result = checks.assess(draft, base.request, yield* engineId, {
         draftRevision: draft.revision,
         features,
@@ -826,16 +840,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           modelId,
           made,
           doubtful,
-          leftOut:
-            previous?.partly.leftOut ??
-            leftOutOf(draft, applied, true).filter((f) => !removal?.plan.removed.has(f.featureId)),
+          leftOut: leftOutOf(draft, there, true).filter(
+            (f) => !removal?.plan.removed.has(f.featureId),
+          ),
           ...(previous?.partly.missesParts && { missesParts: true }),
           ...(previous?.partly.sketchMoves && { sketchMoves: previous.partly.sketchMoves }),
-          features: features.map((f) =>
-            removal?.plan.removed.has(f.featureId)
-              ? { ...f, status: "OK" }
-              : (kept.get(f.featureId) ?? (applied.has(f.featureId) ? { ...f, status: "OK" } : f)),
-          ),
+          features: statuses,
         },
       });
       if (!result.partly) return null;
@@ -1014,6 +1024,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             const { file, ...parts } = trimmed;
             yield* fs.writeFile(modelPath, file);
             const byId = new Map(builtParts.features.map((f) => [f.featureId, f]));
+            for (const id of byId.keys()) if (trimmed.emptied.has(id)) byId.delete(id);
             return {
               ...builtParts,
               ...parts,
@@ -1027,9 +1038,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           }).pipe(Effect.orElseSucceed(() => null))
         : builtParts;
     if (inParts?.origins && !removal) {
-      const { origins, variablesByBody, missingParts } = inParts;
+      const { origins, targets, variablesByBody, missingParts } = inParts;
       sources.set(inParts.made, {
         origins,
+        ...(targets && { targets }),
         ...(variablesByBody && { variablesByBody }),
         ...(missingParts && { missingParts }),
       });
