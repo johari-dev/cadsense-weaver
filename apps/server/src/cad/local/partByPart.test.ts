@@ -2023,3 +2023,22 @@ it("distinguishes a changed sketch from a renamed sketch moved by a variable", (
   expect(edited.sketchMoves).toMatchObject([{ featureId: "BoreSketch", entityId: "round" }]);
   expect(edited.features.at(-1)?.status).toBe("NOT_BUILT");
 });
+
+// The old dependencies of a suppressed cut must not bring that cut back
+// when its edited sketch is withheld. Keep both suppression and resizing.
+it("keeps a dependent cut suppressed when a sketch edit is withheld", () => {
+  const start = [...disc("Plate", 0, "10 mm"), ...located(-3, "3 mm", true)];
+  const base = { ...given(start), onshape: asOnshape(start) };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const resized = disc("Plate", 0, "12 mm");
+  const [sketch, cut] = located(-3, "3 mm");
+  const result = worker.buildPartly(
+    given([...resized, sketch!, { ...cut, suppressed: true }]),
+    base,
+    prepared,
+  )!;
+  expect(result.sketchMoves).toHaveLength(1);
+  expect(result.features.at(-1)?.status).toBe("OK");
+  expect(result.file).toEqual(worker.buildPartly(given(resized), base, prepared)?.file);
+});

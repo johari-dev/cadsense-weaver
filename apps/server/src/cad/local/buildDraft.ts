@@ -589,8 +589,11 @@ export const makeBuilder = (
         const omitted = new Set<string>(sketchMoves.map((m) => m.featureId));
         // Rebuild without the suspect edits. Keeping an entire synced plate
         // instead would also discard an independent change to its height.
-        for (const { featureId } of input.features)
-          if ([...(changes.shapedBy.get(featureId) ?? [])].some((id) => omitted.has(id)))
+        for (const { featureId, suppressed } of input.features)
+          if (
+            !suppressed &&
+            [...(changes.shapedBy.get(featureId) ?? [])].some((id) => omitted.has(id))
+          )
             omitted.add(featureId);
         const features = input.features.flatMap((f) =>
           omitted.has(f.featureId) ? (prior.get(f.featureId) ?? []) : f,
