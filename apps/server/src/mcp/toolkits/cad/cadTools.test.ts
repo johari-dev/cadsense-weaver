@@ -2475,17 +2475,27 @@ live("tells an agent what the user sees of a part that is only built here in par
       'Drawn locally: "Thickness"',
       'Not drawn locally: "Cap"',
     ]);
-    agent.picture((result) => ({
+    const failure = {
+      featureId: OnshapeFeatureId.make(ids.bore),
+      reason: "failed",
+      message: "No intersecting body",
+    } as const;
+    agent.picture(({ originalStop: _, ...result }) => ({
       ...result,
       partly: { ...result.partly!, bodyPreview: true },
-      stop: {
-        featureId: OnshapeFeatureId.make(ids.bore),
-        reason: "failed",
-        message: "No intersecting body",
-      },
+      stop: failure,
       coverage: { source, features: [drawn], sizes: [] },
     }));
     expect((yield* agent.call("cad_check")).rebuilt.join(" ")).toContain("No intersecting body");
+    agent.picture((result) => ({
+      ...result,
+      partly: { ...result.partly!, bodyPreview: true },
+      stop: failure,
+      originalStop: failure,
+    }));
+    expect((yield* agent.call("cad_check")).rebuilt.join(" ")).not.toContain(
+      "No intersecting body",
+    );
     agent.picture((result) => ({ ...result, coverage: { source, features: [], sizes: [] } }));
     expect((yield* agent.call("cad_check")).rebuilt.join(" ")).not.toContain("Drawn locally");
     agent.picture((result) => ({

@@ -22,7 +22,7 @@ const coverageLines = (coverage: CadDrawingCoverage) =>
  */
 const describeRebuild = (
   { workingFeatures }: Pick<CadDraft, "workingFeatures">,
-  { features, stop, leftOut, modelId, partly, coverage }: CadLocalResult,
+  { features, stop, originalStop, leftOut, modelId, partly, coverage }: CadLocalResult,
 ): ReadonlyArray<string> => {
   const known =
     coverage && (coverage.features.length || coverage.sizes.length) ? coverage : undefined;
@@ -42,7 +42,7 @@ const describeRebuild = (
       stop.reason === "differs-from-onshape" || stop.reason === "not-compared"
         ? sentence(stop.message)
         : `The rebuild on this computer ${verb}${at}: ${sentence(stop.message)}`;
-    if (stop.reason === "failed") return [happened];
+    if (stop.reason === "failed" && !originalStop) return [happened];
     if (known && (partly || stop.isFinal || stop.reason === "not-supported")) return [];
     if (partly?.bodyPreview) return ["Local drawing from synced bodies."];
     return stop.isFinal
