@@ -20,7 +20,8 @@ import { sameJson } from "../mirror/featureList.ts";
 import { insertedVariables } from "../mirror/variableChanges.ts";
 import type { CadModels } from "../models/CadModels.ts";
 import { compareEstimate, type Boxes } from "./estimateFile.ts";
-import { literalLength } from "./previewBodies.ts";
+import { drawingCoverage } from "./drawingCoverage.ts";
+import { bodyEdits, literalLength } from "./previewBodies.ts";
 import type { BuildRequest } from "./workerMessages.ts";
 
 export interface EstimateInput {
@@ -30,6 +31,7 @@ export interface EstimateInput {
   readonly original: BuildRequest["variables"];
   readonly variables: BuildRequest["variables"];
   readonly features: BuildRequest["features"];
+  readonly edits?: BuildRequest["features"];
 }
 export interface EstimateResult {
   readonly file: Uint8Array;
@@ -128,16 +130,17 @@ export const sizePictures = Effect.fnUntraced(function* (
         const draw = Effect.fn("CadLocalRebuilds.estimate")(
           function* (draft: CadDraft) {
             const [change] = draft.variableChanges;
+            const edits = bodyEdits(draft);
             if (
               !draft.manifest ||
               !change ||
               draft.variableChanges.length !== 1 ||
-              draft.operations.length ||
+              (!edits && draft.operations.length) ||
               draft.partLooks?.length ||
               draft.workingFilesProblem ||
               draft.otherParts?.length ||
               draft.documentHistory ||
-              !sameJson(draft.baseFeatures, draft.workingFeatures)
+              (!edits && !sameJson(draft.baseFeatures, draft.workingFeatures))
             )
               return null;
             const row = draft.variableStudios
@@ -165,7 +168,8 @@ export const sizePictures = Effect.fnUntraced(function* (
               path: base.onshapePath,
               value,
               target,
-              features: draft.workingFeatures,
+              features: draft.baseFeatures,
+              ...(edits && { edits }),
               original: insertedVariables({ ...draft, variableChanges: [] }),
               variables: insertedVariables(draft),
             });
@@ -187,6 +191,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                   baseModelId,
                   byteLength: file.byteLength,
                   ...asset,
+                  ...drawingCoverage(draft),
                 };
                 if (
                   disabled.has(key) ||

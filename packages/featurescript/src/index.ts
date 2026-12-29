@@ -71,3 +71,4 @@ export {
   type FeatureSpec,
   type InputKind,
 } from "./spec/FeatureSpec.ts";
+export { evaluateBodyQuery } from "./geometry/Query.ts";

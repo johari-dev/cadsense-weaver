@@ -102,7 +102,7 @@ const text = (value: FsValue) => {
 };
 const idOf = (value: FsValue): readonly string[] =>
   (untag(value) as FsArray).map((part) => String(untag(part)));
-const unique = (entities: readonly Entity[]) => [
+const unique = <T extends { id: string }>(entities: readonly T[]) => [
   ...new Map(entities.map((entity) => [entity.id, entity])).values(),
 ];
 const byOrder = (entities: readonly Entity[]) => unique(entities).sort((a, b) => a.order - b.order);
@@ -639,33 +639,37 @@ function profileOf(
  * for where any of them gives the same, like the axis of a round edge.
  */
 export function inOrder(env: QueryEnv, query: FsValue | undefined, pieces = false): boolean {
+  return orderedQuery((q) => evaluateQuery({ ...env, picked: undefined }, q), query, pieces);
+}
+type Select = (query: FsValue) => readonly { id: string }[];
+function orderedQuery(evaluate: Select, query: FsValue, pieces = false): boolean {
   if (query === undefined) return false;
   // As strictly as the pick itself is read, without telling about what it finds twice.
-  if (evaluateQuery({ ...env, picked: undefined }, query).length < 2) return true;
+  if (evaluate(query).length < 2) return true;
   const map = untag(query) as FsMap;
   if (map.getField("savedPick") === true) return pieces;
   switch (text(map.getField("queryType"))) {
     case "UNION":
       return (untag(map.getField("subqueries")) as FsArray).every((part) =>
-        inOrder(env, part, pieces),
+        orderedQuery(evaluate, part, pieces),
       );
     case "INTERSECTION":
-      return inOrder(env, (untag(map.getField("subqueries")) as FsArray)[0], pieces);
+      return orderedQuery(evaluate, (untag(map.getField("subqueries")) as FsArray)[0], pieces);
     case "SUBTRACTION":
-      return inOrder(env, map.getField("query1"), pieces);
+      return orderedQuery(evaluate, map.getField("query1"), pieces);
     default:
       return false;
   }
 }
 
 /** Whether the first `n + 1` of what a `qUnion` finds come from members that are {@link inOrder}. */
-function startKnown(env: QueryEnv, query: FsValue | undefined, n: number): boolean {
+function startKnown(evaluate: Select, query: FsValue | undefined, n: number): boolean {
   const map = untag(query);
   if (n < 0 || !(map instanceof FsMap) || text(map.getField("queryType")) !== "UNION") return false;
   const found = new Set<string>();
   for (const part of untag(map.getField("subqueries")) as FsArray) {
-    if (!inOrder(env, part)) return false;
-    for (const { id } of evaluateQuery({ ...env, picked: undefined }, part)) found.add(id);
+    if (!orderedQuery(evaluate, part)) return false;
+    for (const { id } of evaluate(part)) found.add(id);
     if (found.size > n) return true;
   }
   return false;
@@ -718,6 +722,151 @@ function haveHoles(env: QueryEnv, faces: readonly Entity[]): boolean {
 // once in creation order, but still resolve the operation in each pattern.
 const sketchNames = new WeakMap<GeometryState["entities"], Map<string | null, Entity[]>>();
 
+/** Set operations depend only on identity, membership and order. A synced body
+ * table can answer them without inventing OpenCascade shapes for its meshes. */
+function querySet<T extends { id: string; type: string; bodyType: string }>(
+  map: FsMap,
+  all: (filter: (entity: T) => boolean) => T[],
+  evaluate: (query: FsValue) => T[],
+  unionMember: (query: FsValue, index: number) => T[],
+  checkOrder: (query: FsValue, n: number) => void,
+): T[] | undefined {
+  const type = text(map.getField("queryType"));
+  const entityType = text(map.getField("entityType"));
+  const sub = () => evaluate(map.getField("subquery"));
+  switch (type) {
+    case "NOTHING":
+      return [];
+    case "EVERYTHING": {
+      // std's qBodyType folds body types into an EVERYTHING query rather than wrapping it.
+      const bodyTypes = map.getField("bodyType");
+      const wanted =
+        bodyTypes === undefined
+          ? null
+          : new Set((untag(bodyTypes) as FsArray).map((value) => text(value)));
+      return all(
+        (entity) =>
+          (entityType === null || entity.type === entityType) &&
+          (wanted === null || wanted.has(entity.bodyType)),
+      );
+    }
+    case "ENTITY_FILTER":
+      return sub().filter((entity) => !entityType || entity.type === entityType);
+    case "BODY_TYPE": {
+      const wanted = new Set(
+        (untag(map.getField("bodyType")) as FsArray).map((value) => text(value)),
+      );
+      return sub().filter((entity) => wanted.has(entity.bodyType));
+    }
+    case "UNION":
+      // std: qUnion "is guaranteed to preserve order"; an entity keeps its first place.
+      return unique((untag(map.getField("subqueries")) as FsArray).flatMap(unionMember));
+    case "INTERSECTION": {
+      // std: "preserves the order of the first subquery".
+      const [first = [], ...rest] = (untag(map.getField("subqueries")) as FsArray).map((q) =>
+        evaluate(q),
+      );
+      const others = rest.map((found) => new Set(found.map((entity) => entity.id)));
+      return first.filter((entity) => others.every((set) => set.has(entity.id)));
+    }
+    case "SUBTRACTION": {
+      // `qNonCapEntity` takes away ends of every type, but only those of its own type matter.
+      const [first, second] = ["query1", "query2"].map((name) => untag(map.getField(name)));
+      const type = first instanceof FsMap ? first.getField("entityType") : undefined;
+      const ends =
+        second instanceof FsMap &&
+        text(second.getField("queryType")) === "CAP_ENTITY" &&
+        second.getField("entityType") === undefined;
+      const taken = ends && type !== undefined ? second.set("entityType", type) : second;
+      const remove = new Set(evaluate(taken).map((entity) => entity.id));
+      return evaluate(map.getField("query1")).filter((entity) => !remove.has(entity.id));
+    }
+    case "NTH_ELEMENT": {
+      const results = sub();
+      const n = Number(field(map, "n"));
+      checkOrder(map.getField("subquery"), n);
+      const entity = results.at(n < 0 ? results.length + n : n);
+      return entity && (n >= 0 ? n < results.length : -n <= results.length) ? [entity] : [];
+    }
+  }
+}
+
+interface TableBody {
+  readonly id: string;
+  readonly type: "BODY";
+  readonly bodyType: "SOLID" | "UNKNOWN";
+}
+
+/** The body subset of a decoded std Query. No result is inferred from a
+ * missing creator entry, even when that entry is subtracted from another. */
+export function evaluateBodyQuery(
+  query: FsValue,
+  table: {
+    readonly ids: Iterable<string>;
+    readonly solids: ReadonlySet<string>;
+    readonly createdBy: ReadonlyMap<string, readonly string[]>;
+    readonly deleted: ReadonlySet<string>;
+    readonly unsupported: (message: string) => never;
+  },
+) {
+  const { solids, createdBy, deleted, unsupported } = table;
+  const body = (id: string): TableBody => ({
+    id,
+    type: "BODY",
+    bodyType: solids.has(id) ? "SOLID" : "UNKNOWN",
+  });
+  const bodies = Array.from(table.ids, body);
+  const cache = new Map<FsValue, TableBody[]>();
+  const evaluate = (q: FsValue): TableBody[] => {
+    const known = cache.get(q);
+    if (known) return known;
+    const map = untag(q);
+    if (!(map instanceof FsMap)) return unsupported("Expected a body query.");
+    const type = text(map.getField("queryType"));
+    const entityType = text(map.getField("entityType"));
+    if (entityType && entityType !== "BODY")
+      return unsupported("This selection needs geometry other than whole bodies.");
+    const kinds = untag(map.getField("bodyType"));
+    if (Array.isArray(kinds) && kinds.some((kind) => text(kind) !== "SOLID"))
+      return unsupported(
+        "The synced file does not distinguish surface, wire and composite bodies.",
+      );
+    if (type === "CREATED_BY") {
+      const [feature, ...rest] = idOf(map.getField("featureId"));
+      const ids = feature && !rest.length ? createdBy.get(feature) : undefined;
+      if (!ids) return unsupported("Waiting for the synced list of bodies made by this feature.");
+      return ids.filter((id) => !deleted.has(id)).map(body);
+    }
+    if (type === "OWNER_PART") return evaluate(map.getField("query"));
+    if (type === "OWNED_BY_PART") {
+      const owners = evaluate(map.getField("part"));
+      const sub = map.getField("subquery");
+      if (sub === undefined) return owners;
+      const owned = new Set(owners.map((b) => b.id));
+      return evaluate(sub).filter((b) => owned.has(b.id));
+    }
+    const found = querySet<TableBody>(
+      map,
+      (filter) => bodies.filter(filter),
+      evaluate,
+      evaluate,
+      (sub, n) => {
+        if (!orderedQuery(evaluate, sub) && !startKnown(evaluate, sub, n))
+          unsupported("The order of bodies in this selection is unknown.");
+      },
+    );
+    if (!found)
+      return unsupported(
+        type === "ATTRIBUTE_FILTER" || type === "NAMED"
+          ? "The synced file has no FeatureScript names or attributes for this selection."
+          : "This selection needs the original geometry of the synced bodies.",
+      );
+    cache.set(q, found);
+    return found;
+  };
+  return new Set(evaluate(query).map((b) => b.id));
+}
+
 function matches(env: QueryEnv, map: FsMap): Entity[] {
   const type = text(map.getField("queryType"));
   const all = (filter: (entity: Entity) => boolean) => ordered(env.state, filter);
@@ -759,22 +908,38 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     return all((entity) => wanted(entity) && its(entity));
   };
 
+  const set = querySet<Entity>(
+    map,
+    all,
+    (q) => evaluateQuery(env, q),
+    (q, i) => {
+      if (env.pick === undefined) return evaluateQuery(env, q);
+      const pick = `${env.pick}, part ${i + 1}`;
+      const found = evaluateQuery({ ...env, pick }, q);
+      // Taking away may leave nothing (std's `qSymmetricDifference`) of something.
+      const member = untag(q) as FsMap;
+      const taken = text(member.getField("queryType")) === "SUBTRACTION";
+      const some = found.length
+        ? found
+        : taken
+          ? evaluateQuery(env, member.getField("query1"))
+          : [];
+      env.picked?.(pick, some.length > 0 || madeNoParts(env, member));
+      return found;
+    },
+    (q, n) => {
+      if (
+        env.pick !== undefined &&
+        !inOrder(env, q) &&
+        !startKnown((query) => evaluateQuery({ ...env, picked: undefined }, query), q, n)
+      )
+        return env.unsupported(
+          "Which of these Onshape counts as the first or last isn't known: std calls the order arbitrary. Pick by direction or shape, or from a qUnion of single picks.",
+        );
+    },
+  );
+  if (set) return set;
   switch (type) {
-    case "NOTHING":
-      return [];
-    case "EVERYTHING": {
-      // std's qBodyType folds body types into an EVERYTHING query rather than wrapping it.
-      const bodyTypes = map.getField("bodyType");
-      const wanted =
-        bodyTypes === undefined
-          ? null
-          : new Set((untag(bodyTypes) as FsArray).map((value) => text(value)));
-      return all(
-        (entity) =>
-          (entityType === null || entity.type === entityType) &&
-          (wanted === null || wanted.has(entity.bodyType)),
-      );
-    }
     case "TRANSIENT": {
       const entity = env.state.entities.get(String(field(map, "transientId")));
       return entity ? [entity] : [];
@@ -820,14 +985,6 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
           joined(entity.sketch.sketchId) === sketchId,
       );
     }
-    case "ENTITY_FILTER":
-      return ofType(sub());
-    case "BODY_TYPE": {
-      const wanted = new Set(
-        (untag(map.getField("bodyType")) as FsArray).map((value) => text(value)),
-      );
-      return sub().filter((entity) => wanted.has(entity.bodyType));
-    }
     case "OWNER_PART":
       return byOrder(sub("query").flatMap((entity) => env.state.entities.get(entity.body) ?? []));
     case "OWNED_BY_PART": {
@@ -870,59 +1027,6 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       return text(map.getField("meshGeometryFilter")) === "YES" ? [] : sub();
     case "CONTAINED_IN_COMPOSITE":
       return [];
-    case "UNION":
-      // std: qUnion "is guaranteed to preserve order"; an entity keeps its first place.
-      return unique(
-        (untag(map.getField("subqueries")) as FsArray).flatMap((q, i) => {
-          if (env.pick === undefined) return evaluateQuery(env, q);
-          const pick = `${env.pick}, part ${i + 1}`;
-          const found = evaluateQuery({ ...env, pick }, q);
-          // Taking away may leave nothing (std's `qSymmetricDifference`) of something.
-          const member = untag(q) as FsMap;
-          const taken = text(member.getField("queryType")) === "SUBTRACTION";
-          const some = found.length
-            ? found
-            : taken
-              ? evaluateQuery(env, member.getField("query1"))
-              : [];
-          env.picked?.(pick, some.length > 0 || madeNoParts(env, member));
-          return found;
-        }),
-      );
-    case "INTERSECTION": {
-      // std: "preserves the order of the first subquery".
-      const [first = [], ...rest] = (untag(map.getField("subqueries")) as FsArray).map((q) =>
-        evaluateQuery(env, q),
-      );
-      const others = rest.map((found) => new Set(found.map((entity) => entity.id)));
-      return first.filter((entity) => others.every((set) => set.has(entity.id)));
-    }
-    case "SUBTRACTION": {
-      // `qNonCapEntity` takes away ends of every type, but only those of its own type matter.
-      const [first, second] = ["query1", "query2"].map((name) => untag(map.getField(name)));
-      const type = first instanceof FsMap ? first.getField("entityType") : undefined;
-      const ends =
-        second instanceof FsMap &&
-        text(second.getField("queryType")) === "CAP_ENTITY" &&
-        second.getField("entityType") === undefined;
-      const taken = ends && type !== undefined ? second.set("entityType", type) : second;
-      const remove = new Set(evaluateQuery(env, taken).map((entity) => entity.id));
-      return evaluateQuery(env, map.getField("query1")).filter((entity) => !remove.has(entity.id));
-    }
-    case "NTH_ELEMENT": {
-      const results = sub();
-      const n = Number(field(map, "n"));
-      if (
-        env.pick !== undefined &&
-        !inOrder(env, map.getField("subquery")) &&
-        !startKnown(env, map.getField("subquery"), n)
-      )
-        return env.unsupported(
-          "Which of these Onshape counts as the first or last isn't known: std calls the order arbitrary. Pick by direction or shape, or from a qUnion of single picks.",
-        );
-      const entity = results.at(n < 0 ? results.length + n : n);
-      return entity && (n >= 0 ? n < results.length : -n <= results.length) ? [entity] : [];
-    }
     case "GEOMETRY": {
       const want = text(map.getField("geometryType"));
       return sub().filter((entity) => geometryType(env.oc, entity) === want);

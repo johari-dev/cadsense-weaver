@@ -29,6 +29,7 @@ import { resolveCenters } from "../mates/resolveCenters.ts";
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
+import { previewBodies } from "./previewBodies.ts";
 import { knownParts, originalParts, partByPart, type PartByPart } from "./partByPart.ts";
 
 export type TableVariable = { readonly name: string } & (
@@ -52,6 +53,10 @@ export type TableVariable = { readonly name: string } & (
 );
 
 export interface DraftToBuild {
+  /** A partial drawing of an edit must differ from the synced file. */
+  readonly changesOnly?: boolean;
+  /** Apply to the result of the size pass, never to the original mesh. */
+  readonly bodyEdits?: readonly OnshapeFeature[];
   /** Names the draft. Another draft than the last one is built from its first feature. */
   readonly draft: string;
   readonly features: ReadonlyArray<OnshapeFeature>;
@@ -80,6 +85,7 @@ export interface Original extends Pick<
 
 /** A draft of such a part, shown part by part. See `partByPart`. */
 export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
+  readonly bodyPreview?: true;
   readonly centers?: ReadonlyArray<CadMateCenter>;
   readonly baseCenters?: ReadonlyArray<CadMateCenter>;
   /**
@@ -552,6 +558,7 @@ export const makeBuilder = (
           (v) => inputOf(v) !== null && !("mayChange" in v && v.mayChange),
         ),
       changes,
+      ...(input.changesOnly && { changesOnly: true }),
     });
     const leftOut = new Set(draft.rebuild.leftOut);
     const ran = new Map(draft.rebuild.features.map((one) => [one.featureId, one]));
@@ -560,6 +567,34 @@ export const makeBuilder = (
         return { featureId, status: "NOT_BUILT", message: null, parameterId: null };
       return stateOf(featureId, ran.get(featureId));
     });
+    if (input.bodyEdits && shown.file && shown.made.length) {
+      const issues = new Map<OnshapeFeatureId, string>();
+      const combined = previewBodies(
+        original.onshape,
+        input.bodyEdits,
+        original.features,
+        { file: shown.file, made: shown.made, doubtful: shown.doubtful },
+        (f, reason) => issues.set(f.featureId, reason),
+      );
+      const features = [
+        ...states,
+        ...input.bodyEdits.map(({ featureId }): CadLocalFeature => ({
+          featureId,
+          status: combined ? "OK" : "NOT_BUILT",
+          message: issues.get(featureId) ?? null,
+          parameterId: null,
+        })),
+      ];
+      if (combined)
+        return {
+          ...combined,
+          features,
+          bodyPreview: true,
+          ...(shown.level && { level: shown.level }),
+          missesParts: shown.missesParts,
+        };
+      return { ...shown, features };
+    }
     // Resolve while the kernel still has the draft. Never place an assembly on a
     // withheld body or on one whose original occurrence is ambiguous.
     const mapped = new Set(

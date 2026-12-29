@@ -136,3 +136,54 @@ it.each([0.96, 1.04])("declines a crossing only for a fixed seat at %s", (seat) 
   expect(bounds?.[2]).toBeCloseTo(target + (seat < 1 ? 0 : -0.04));
   expect(bounds?.[5]).toBeCloseTo(target + (seat < 1 ? 0.04 : 0));
 });
+
+// A short post can have a larger gap below fixed holes than below the moving
+// hole. Refuse an unknown row, a slanted span or a move through the fixed row.
+it("uses the evaluated moving row when the longest gap is among fixed holes", () => {
+  const levels = [0, 0.2, 0.4, 0.6, 0.8, 0.87, 0.92, 0.98, 1];
+  const sample = (target: number, slope = 0, tracked = true) => {
+    const rib = strip("rib", levels, slope);
+    const file = model({
+      ...rib,
+      faces: levels.slice(1).map((_, i) => ({ ...rib.faces[0]!, id: "face" + i })),
+      faceVertexEnds: levels.slice(1).map((_, i) => 4 * (i + 1)),
+      faceEnds: levels.slice(1).map((_, i) => 6 * (i + 1)),
+      positions: levels
+        .slice(1)
+        .flatMap((next, i) => strip("row", [levels[i]!, next], slope).positions),
+      normals: levels.slice(1).flatMap(() => rib.normals.slice(0, 12)),
+      indices: levels.slice(1).flatMap((_, i) => [0, 1, 2, 2, 1, 3].map((index) => index + 4 * i)),
+    });
+    const input = context(target);
+    return estimateBodies(
+      { file, value: 1 },
+      target,
+      tracked
+        ? {
+            ...input,
+            original: [...input.original, { name: "row", value: "0.95 meter" }],
+            variables: [
+              ...input.variables,
+              { name: "row", formula: "#height - 50 mm", shownAs: "row", type: "LENGTH" },
+            ],
+          }
+        : input,
+    );
+  };
+  expect(sample(1.25, 0, false)).toBeNull();
+  expect(sample(1.25, 0.1)).toBeNull();
+  expect(sample(0.9)).toBeNull();
+  const from = readShapeFile(sample(1.25)!.file);
+  const rib = from.header.parts.find((p) => p.partId === "rib")!;
+  const points = new Float32Array(
+    new Uint8Array(from.bytesOf("positions", from.header.meshes[rib.mesh]!)).buffer,
+  );
+  const heights = new Set(
+    Array.from(points)
+      .filter((_, i) => i % 3 === 2)
+      .map((z) => Math.round((z + rib.transform[14]!) * 1000)),
+  );
+  expect([...heights].sort((a, b) => a - b)).toEqual([
+    0, 200, 400, 600, 800, 870, 1170, 1230, 1250,
+  ]);
+});

@@ -2531,7 +2531,7 @@ const make = Effect.gen(function* () {
         } else sentSizes.delete(threadId);
         if (author === "agent" && running.has(threadId))
           lastByAgent.set(threadId, { revision: now, messageId });
-        if (wanted && !operations.length && !partLooks?.length)
+        if ((wanted || committed.variableChanges.length) && !partLooks?.length)
           PubSub.publishUnsafe(sizes, { threadId, draft: draftOf(committed) });
         return now;
       }).pipe((edit) => copyLock.withLock(threadId, edit));

@@ -170,6 +170,7 @@ export const partByPart = ({
   features,
   changes,
   sizeOnly,
+  changesOnly,
 }: {
   readonly onshape: Uint8Array;
   readonly known: ReadonlyMap<string, string>;
@@ -183,6 +184,7 @@ export const partByPart = ({
   readonly features: ReadonlyArray<OnshapeFeature>;
   readonly changes: Changes;
   readonly sizeOnly: boolean;
+  readonly changesOnly?: boolean;
 }): PartByPart => {
   const theirs = readShapeFile(onshape);
   const ours = drawn && readShapeFile(drawn);
@@ -523,7 +525,10 @@ export const partByPart = ({
   const kept = theirs.header.parts.filter(({ partId }) => !replaced.has(partId));
   return {
     ...(level && { level }),
-    file: joinParts([...kept.map((part) => ({ from: theirs, part })), ...shown]),
+    file:
+      changesOnly && !shown.length && !replaced.size
+        ? null
+        : joinParts([...kept.map((part) => ({ from: theirs, part })), ...shown]),
     doubtful: kept.flatMap(({ partId, name }) => (doubtful.has(partId) ? [{ partId, name }] : [])),
     made: shown.map(({ part: { partId, name }, syncedPartId }) => ({
       partId,

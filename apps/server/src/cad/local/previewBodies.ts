@@ -5,7 +5,13 @@ import type {
   OnshapeFeature,
   OnshapeFeatureId,
 } from "@t3tools/contracts";
-import { type Expression, parseExpression, sourceFile } from "@t3tools/featurescript";
+import {
+  evaluateBodyQuery,
+  FeatureScriptRuntime,
+  type Expression,
+  parseExpression,
+  sourceFile,
+} from "@t3tools/featurescript";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -18,7 +24,6 @@ export function bodyEdits(draft: CadDraft) {
   if (
     draft.manifest?.isRolledToEnd !== true ||
     draft.workingFilesProblem ||
-    draft.variableChanges.length ||
     draft.otherParts?.length ||
     draft.partLooks?.length ||
     workingFeatures.length <= baseFeatures.length
@@ -99,38 +104,41 @@ function creator(expr: Expression, type: "BODY" | "FACE") {
   return args && id?.kind === "String" && member(args[1], "EntityType", type) ? id.value : null;
 }
 
-// Keep non-solids in the set algebra until an explicit filter removes them.
-// An unknown operand invalidates the entire expression, including a subtraction.
-function select(
-  expr: Expression,
-  byFeature: ReadonlyMap<string, readonly string[]>,
-  solids: ReadonlySet<string>,
-): Set<string> | null {
-  const id = creator(expr, "BODY");
-  if (id !== null) {
-    const found = byFeature.get(id);
-    return found ? new Set(found) : null;
+// Evaluate only std query constructors. A saved selection must not run
+// arbitrary feature code on the server or load the geometry kernel.
+function constructorOnly(expr: Expression): boolean {
+  switch (expr.kind) {
+    case "Array":
+      return expr.elements.every(constructorOnly);
+    case "String":
+    case "Number":
+      return true;
+    case "Unary":
+      return expr.operator === "-" && expr.operand.kind === "Number";
+    case "Member":
+      return !expr.optional && expr.object.kind === "Identifier" && !expr.object.namespace.length;
+    case "Call":
+      return (
+        expr.callee.kind === "Identifier" &&
+        !expr.callee.namespace.length &&
+        (expr.callee.name === "makeId" || /^q[A-Z]/.test(expr.callee.name)) &&
+        expr.args.every(constructorOnly)
+      );
+    default:
+      return false;
   }
-  const union = call(expr, "qUnion", 1)?.[0];
-  if (union?.kind === "Array") {
-    const all = new Set<string>();
-    for (const element of union.elements) {
-      const found = select(element, byFeature, solids);
-      if (!found) return null;
-      for (const body of found) all.add(body);
-    }
-    return all;
-  }
-  const filter = call(expr, "qBodyType", 2);
-  if (filter && member(filter[1], "BodyType", "SOLID")) {
-    const found = select(filter[0]!, byFeature, solids);
-    return found?.intersection(solids) ?? null;
-  }
-  const minus = call(expr, "qSubtraction", 2);
-  if (!minus) return null;
-  const left = select(minus[0]!, byFeature, solids);
-  const right = select(minus[1]!, byFeature, solids);
-  return left && right ? left.difference(right) : null;
+}
+
+let runtime: FeatureScriptRuntime | undefined;
+function queryValue(expr: Expression) {
+  if (!constructorOnly(expr)) return undefined;
+  runtime ??= new FeatureScriptRuntime({
+    maxSteps: 50000,
+    ...(import.meta.url.endsWith(".ts")
+      ? {}
+      : { stdDir: new URL("./featurescript-std/", import.meta.url) }),
+  });
+  return runtime.interpreter.evaluate(expr, runtime.load("onshape/std/query.fs"));
 }
 
 type ParametersById = ReadonlyMap<string, typeof Parameter.Type>;
@@ -305,21 +313,72 @@ function placed(
   };
 }
 
-/** Evaluate all the trailing operations or publish none. Never infer a missing pick from faces. */
-export function previewBodies(file: Uint8Array, edits: readonly OnshapeFeature[]) {
-  const source = readShapeFile(file);
-  const { bodyQueries, parts } = source.header;
-  if (!bodyQueries || !parts.length || !edits.length) return null;
-  const solids = new Set(bodyQueries.solids);
+// An import creates whole bodies. Until the body answers arrive, only
+// use it when every face on every touched solid belongs exclusively to it.
+function imported(parts: readonly CadPart[], id: OnshapeFeatureId) {
+  const found: string[] = [];
+  for (const part of parts) {
+    if (!part.isSolid) continue;
+    const makers = part.faceFeatureIds;
+    if (!makers.length || makers.length !== part.faceIds.length || makers.some((m) => !m.length))
+      return null;
+    if (!makers.some((m) => m.includes(id))) continue;
+    if (!makers.every((m) => m.length === 1 && m[0] === id)) return null;
+    found.push(part.partId);
+  }
+  return found.length ? found : null;
+}
+
+type Replacement = { partId: string; syncedPartId?: string };
+/** Use stable synced identities for queries, even though rebuilding a
+ * resized body changes its mesh and public id. */
+export function previewBodies(
+  file: Uint8Array,
+  edits: readonly OnshapeFeature[],
+  features: readonly OnshapeFeature[] = [],
+  resized?: {
+    file: Uint8Array;
+    made: readonly Replacement[];
+    doubtful?: readonly { partId: string }[];
+  },
+  unavailable?: (feature: OnshapeFeature, reason: string) => void,
+) {
+  const base = readShapeFile(file);
+  const { bodyQueries, parts } = base.header;
+  if (!parts.length || !edits.length) return null;
+  const solidIds = bodyQueries?.solids ?? parts.filter((p) => p.isSolid).map((p) => p.partId);
+  const solids = new Set(solidIds);
   if (
-    solids.size !== bodyQueries.solids.length ||
+    solids.size !== solidIds.length ||
     parts.some((p) => !p.partId || p.isSolid === undefined || p.isSolid !== solids.has(p.partId)) ||
     parts.filter((p) => p.isSolid).length !== solids.size
   )
     return null;
-  const byFeature = new Map(Object.entries(bodyQueries.createdBy));
-  const live = new Map(parts.map((part) => [part.partId, { part, from: source }]));
-  if (live.size !== parts.length) return null;
+  const byFeature = new Map(Object.entries(bodyQueries?.createdBy ?? {}));
+  for (const feature of features) {
+    if (
+      feature.featureType !== "importDerived" ||
+      feature.namespace ||
+      feature.suppressed ||
+      byFeature.has(feature.featureId)
+    )
+      continue;
+    const ids = imported(parts, feature.featureId);
+    if (ids) byFeature.set(feature.featureId, ids);
+  }
+  const source = resized ? readShapeFile(resized.file) : base;
+  const ids = new Map(resized?.made.map((p) => [p.syncedPartId, p.partId]));
+  if (ids.has(undefined) || ids.size !== (resized?.made.length ?? 0)) return null;
+  const current = new Map(source.header.parts.map((p) => [p.partId, p]));
+  const live = new Map<string, { part: CadPart; from: ShapeFile }>();
+  for (const { partId } of parts) {
+    const id = ids.get(partId) ?? partId;
+    const part = current.get(id);
+    if (!part) return null;
+    current.delete(id);
+    live.set(partId, { part, from: source });
+  }
+  if (live.size !== parts.length || current.size) return null;
   // This path runs on the server. Bound the work even for nested mirrors of
   // instances that all share one tiny mesh in the input file.
   let coordinates = 0;
@@ -329,10 +388,15 @@ export function previewBodies(file: Uint8Array, edits: readonly OnshapeFeature[]
     topology += part.faceIds.length + part.edgeIds.length;
     return coordinates <= 12_000_000 && topology <= 500_000;
   }
-  if (!parts.every(fits)) return null;
+  if (!source.header.parts.every(fits)) return null;
   const reflected = mirrored(source);
+  const doubtful = new Set(resized?.doubtful?.map((p) => p.partId));
   const deleted = new Set<string>();
   const made = new Set<string>();
+  for (const { syncedPartId } of resized?.made ?? []) {
+    if (!syncedPartId || !live.has(syncedPartId)) return null;
+    made.add(syncedPartId);
+  }
   for (const feature of edits) {
     // Configured suppression and a second, deterministic selection can change the result.
     const decoded = Option.getOrNull(standard(feature));
@@ -348,9 +412,22 @@ export function previewBodies(file: Uint8Array, edits: readonly OnshapeFeature[]
     const params = new Map(decoded.parameters.map((p) => [p.parameterId, p]));
     if (params.size !== decoded.parameters.length) return null;
     const expr = pick(params.get("entities"));
-    const picked = expr && select(expr, byFeature, solids);
-    if (!picked) return null;
-    for (const id of deleted) picked.delete(id);
+    if (!expr) return null;
+    let picked: Set<string>;
+    try {
+      picked = evaluateBodyQuery(queryValue(expr), {
+        ids: live.keys(),
+        solids,
+        createdBy: byFeature,
+        deleted,
+        unsupported(reason) {
+          unavailable?.(feature, reason);
+          throw new Error(reason);
+        },
+      });
+    } catch {
+      return null;
+    }
     if (!picked.size || [...picked].some((id) => !solids.has(id) || !live.has(id))) return null;
     if (featureType === "deleteBodies" && params.size === 1) {
       for (const id of picked) {
@@ -375,6 +452,7 @@ export function previewBodies(file: Uint8Array, edits: readonly OnshapeFeature[]
         // Only the new drawing's public id changes.
         const key = copy ? partId : id;
         made.add(key);
+        if (doubtful.has(id)) doubtful.add(key);
         solids.add(key);
         live.set(key, {
           from: mirror === null ? from : from === source ? reflected : source,
@@ -384,10 +462,14 @@ export function previewBodies(file: Uint8Array, edits: readonly OnshapeFeature[]
     if (copy) byFeature.set(featureId, copies);
   }
   const synced = new Set(parts.map((p) => p.partId));
+  if (!made.size && live.size === parts.length) return null;
   const joined = joinParts([...live.values()]);
   return (
     joined && {
       file: joined,
+      doubtful: [...live].flatMap(([id, { part }]) =>
+        doubtful.has(id) ? [{ partId: part.partId, name: part.name }] : [],
+      ),
       made: [...made].map((key) => {
         const { partId, name } = live.get(key)!.part;
         return { partId, name, ...(synced.has(key) && { syncedPartId: key }) };
