@@ -18758,6 +18758,8 @@ for (const when of [
   "immediately",
   "later",
   "after a quiet check and Undo",
+  "after a quiet check and Undo with the extra size drawn locally",
+  "after a quiet check and Undo with all sizes drawn locally",
   "after a quiet check, Undo and the reply",
   "after a slow Undo",
   "after the reply",
@@ -18773,28 +18775,49 @@ for (const when of [
         after: Effect.uninterruptible(Deferred.await(release)),
       });
       world.changeVariable();
-      yield* world.built();
+      // Neither the extra size nor the restored size should retire a written
+      // workspace just because the local rebuild completed.
+      const complete = when.endsWith("all sizes drawn locally");
+      const extra = when.endsWith("drawn locally");
+      yield* world.built(complete);
       const scheduled = when.startsWith("after a quiet check");
       if (scheduled) yield* world.checkDraft();
       const shown = yield* Deferred.make<string>();
       const edits = yield* Queue.unbounded<number>();
+      let seen = scheduled ? world.draft().revision : -1;
       const watching = yield* world.watch().pipe(
         Stream.runForEach(({ result, preview }) => {
           if (preview?._tag === "ready" && preview.checking)
             return Deferred.succeed(shown, preview.batchId);
-          if (preview?._tag === "building" && result)
-            return Queue.offer(edits, result.draftRevision);
-          return Effect.void;
+          if (
+            !result ||
+            result.draftRevision <= seen ||
+            (result.stop && preview?._tag !== "building")
+          )
+            return Effect.void;
+          seen = result.draftRevision;
+          return Queue.offer(edits, seen);
         }),
         Effect.forkScoped,
       );
       if (!scheduled) assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
       yield* TestClock.adjust(scheduled ? "10 seconds" : "1 second");
+      if (complete) {
+        // Only a placement can see the provisional picture of a complete part.
+        const picture = Option.getOrThrow(
+          yield* world.placementPreview().pipe(
+            Stream.filter((p) => !!p),
+            Stream.runHead,
+          ),
+        );
+        if (picture?._tag !== "ready" || !picture.checking) return assert.fail("no early picture");
+        yield* Deferred.succeed(shown, picture.batchId);
+      }
       const first = yield* Deferred.await(shown);
       const branch = onshape.branches()[0]!;
       const before = onshape.calls.length;
       world.changeVariable("height", "30 mm");
-      yield* world.built();
+      yield* world.built(extra);
       assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
       const quick = scheduled || when === "immediately" || when === "later";
       // The robot can take 2.4 seconds to undo the extra edit while the list is pending.
@@ -18803,10 +18826,11 @@ for (const when of [
       if (undo) {
         world.undoVariable();
         world.changeVariable();
-        yield* world.built();
+        yield* world.built(complete);
         assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
       }
-      if (when === "after a quiet check and Undo") yield* TestClock.adjust("270 millis");
+      if (when === "after a quiet check and Undo" || (extra && !complete))
+        yield* TestClock.adjust("270 millis");
       else if (when !== "immediately") yield* TestClock.adjust("4 seconds");
       if (when.endsWith("the reply") || !undo) {
         yield* Deferred.succeed(release, undefined);
@@ -18828,7 +18852,12 @@ for (const when of [
       if (quick || !undo) {
         assert.lengthOf(onshape.calls.filter(isCreateBranch), quick ? 1 : 2);
         assert.lengthOf(onshape.calls.filter(isTableWrite), quick ? 1 : 2);
-        assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), quick ? 1 : 2);
+        // A complete local size also checks the merged Main microversion.
+        const lists = onshape.calls.filter(onBranch(world, isListRead));
+        assert.lengthOf(
+          lists.filter((call) => !call.path.includes(onshape.main().microversion)),
+          quick ? 1 : 2,
+        );
       } else {
         // The middle revision may already have written before Undo.
         assert.isAtLeast(onshape.calls.filter(isCreateBranch).length, 2);
