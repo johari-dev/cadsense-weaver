@@ -76,6 +76,25 @@ const CadLeftOut = Schema.Struct({
   change: Schema.Literals(["added", "edited", "deleted"]),
 });
 
+const drawnEdit = { drawn: Schema.Boolean, reason: Schema.optionalKey(Schema.String) };
+
+/** Which changes the enclosing result or estimate represents at its draftRevision.
+ * Only the viewer knows whether that drawing is already on screen. */
+export const CadDrawingCoverage = Schema.Struct({
+  source: CadPartStudioRef,
+  features: Schema.Array(
+    Schema.Struct({
+      featureId: OnshapeFeatureId,
+      name: Schema.optionalKey(Schema.String),
+      ...drawnEdit,
+    }),
+  ),
+  sizes: Schema.Array(
+    Schema.Struct({ elementId: OnshapeElementId, name: Schema.String, ...drawnEdit }),
+  ),
+});
+export type CadDrawingCoverage = typeof CadDrawingCoverage.Type;
+
 /**
  * One version of the draft, rebuilt on this computer. Never show it as Onshape's: only the check on a
  * temporary branch says what Onshape makes of the draft.
@@ -83,6 +102,7 @@ const CadLeftOut = Schema.Struct({
 export const CadLocalResult = Schema.Struct({
   /** The draft it was built from, or that the milestone was. Any other revision has other edits. */
   draftRevision: NonNegativeInt,
+  coverage: Schema.optionalKey(CadDrawingCoverage),
   /** Every feature of that draft, in build order. */
   features: Schema.Array(CadLocalFeature),
   /** Null when all of them were built. One that had failed in Onshape too may be an `ERROR` even then. */
@@ -276,6 +296,7 @@ export type CadDraftDrawing = typeof CadDraftDrawing.Type;
 export const CadSizeEstimate = Schema.Struct({
   source: CadPartStudioRef,
   draftRevision: NonNegativeInt,
+  coverage: Schema.optionalKey(CadDrawingCoverage),
   baseModelId: TrimmedNonEmptyString,
   /** Viewer identity only. This id cannot be used with readModel. */
   modelId: TrimmedNonEmptyString,
@@ -283,6 +304,44 @@ export const CadSizeEstimate = Schema.Struct({
   byteLength: NonNegativeInt,
 });
 export type CadSizeEstimate = typeof CadSizeEstimate.Type;
+
+const comparedPart = { partId: TrimmedNonEmptyString, name: TrimmedNonEmptyString };
+
+/** Missing and extra describe Onshape's result relative to the local drawing. */
+export const CadDraftCause = Schema.Union([
+  Schema.TaggedStruct("failed", { problem: CadFeatureProblem }),
+  Schema.TaggedStruct("missing", comparedPart),
+  Schema.TaggedStruct("extra", comparedPart),
+  Schema.TaggedStruct("different", {
+    ...comparedPart,
+    /** Surface deviation in metres. */
+    off: Schema.Finite.check(Schema.isGreaterThan(0)),
+  }),
+]);
+export type CadDraftCause = typeof CadDraftCause.Type;
+
+const comparedModels = Schema.Struct({
+  localModelId: TrimmedNonEmptyString,
+  onshapeModelId: TrimmedNonEmptyString,
+});
+
+/** The background check of one draft. A failed feature can leave no shape to compare. */
+export const CadDraftVerdict = Schema.Union([
+  Schema.TaggedStruct("agrees", { draftRevision: NonNegativeInt, models: comparedModels }),
+  Schema.TaggedStruct("disagrees", {
+    draftRevision: NonNegativeInt,
+    models: Schema.optionalKey(comparedModels),
+    causes: Schema.Array(CadDraftCause).check(Schema.isMinLength(1)),
+  }).check(
+    Schema.makeFilter(
+      ({ models, causes }) =>
+        models !== undefined ||
+        causes.every((cause) => cause._tag === "failed") ||
+        "A part comparison needs both models.",
+    ),
+  ),
+]);
+export type CadDraftVerdict = typeof CadDraftVerdict.Type;
 
 export const CadLocalRebuild = Schema.Struct({
   /** The draft being rebuilt now, null when none is. A newer edit takes its place. */
@@ -294,6 +353,8 @@ export const CadLocalRebuild = Schema.Struct({
   result: Schema.NullOr(CadLocalResult),
   estimate: Schema.optionalKey(CadSizeEstimate),
   preview: Schema.optionalKey(CadDraftPreview),
+  /** Absent until the check has evidence of agreement or a specific problem. */
+  verdict: Schema.optionalKey(CadDraftVerdict),
   /** The local size result is ready, but the assembly is still trying to place its bodies. */
   placingDraft: Schema.optionalKey(Schema.Literal(true)),
   /** The assembly drawing with the draft's solids substituted, for this assembly and edit only. */
