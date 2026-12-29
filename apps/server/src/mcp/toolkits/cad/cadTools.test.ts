@@ -2428,8 +2428,14 @@ live("says which changes this computer could not rebuild", () =>
         },
       ],
     });
-    const { rebuilt } = yield* agent.call("cad_check");
-    expect(rebuilt).toEqual([
+    expect((yield* agent.call("cad_check")).rebuilt).toEqual([
+      'The local rebuild stopped at "Someone\'s feature" (FMine_1).',
+      'Drawn locally: "#thk"',
+      'Not drawn locally: "Someone\'s feature"',
+    ]);
+    // Older saved drawings do not carry a per-edit report.
+    agent.picture(({ coverage: _, ...result }) => result);
+    expect((yield* agent.call("cad_check")).rebuilt).toEqual([
       expect.stringContaining(
         'stopped at "Someone\'s feature" (FMine_1): A custom feature from another',
       ),
@@ -2520,7 +2526,9 @@ live("tells an agent what the user sees of a part that is only built here in par
       edits: [update(ids.thickness, quantity("lengthValue", "14 mm"))],
     });
     const { rebuilt, parts } = yield* agent.call("cad_check");
-    expect(rebuilt.join(" ")).toContain("1 part built locally");
+    expect(rebuilt).toEqual(['Drawn locally: "#thk"']);
+    agent.picture(({ coverage: _, ...result }) => result);
+    expect((yield* agent.call("cad_check")).rebuilt.join(" ")).toContain("1 part built locally");
     expect(rebuilt.join(" ")).not.toMatch(/not checked by Onshape|May be out of date|cad_check/i);
     // It is no measurement of the draft: no part has a size.
     expect(parts.join(" ")).not.toMatch(/ mm/);
