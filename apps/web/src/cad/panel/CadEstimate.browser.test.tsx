@@ -384,10 +384,10 @@ it.each(["automatic", "picked"])(
   },
 );
 
-it.each(["first edit", "restore"])(
+it.each(["first edit", "restore", "restore before save reply"])(
   "keeps the header quiet through Enter and the real frame (%s)",
   async (step) => {
-    const restore = step === "restore";
+    const restore = step !== "first edit";
     const partial = withoutPreview(3, {
       partly: {
         modelId: "partial-3",
@@ -430,6 +430,9 @@ it.each(["first edit", "restore"])(
     const observer = new MutationObserver(record);
     using _observer = { [Symbol.dispose]: () => observer.disconnect() };
     observer.observe(document.body, { childList: true, attributes: true, subtree: true });
+    const reply = Promise.withResolvers<void>();
+    using _answer = { [Symbol.dispose]: () => reply.resolve() };
+    if (step === "restore before save reply") app.cad.answerSaves(reply.promise);
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => app.cad.draft()?.revision).toBe(4);
     if (restore) {
@@ -439,6 +442,8 @@ it.each(["first edit", "restore"])(
           ...rebuilt(partial, 4),
         }),
       );
+      expect.soft(messages).toEqual(new Set());
+      reply.resolve();
       await expect.poll(() => app.asked.at(-1)?._tag).toBe("synced");
       await act(() => app.cad.set(rebuilt(withoutPreview(4))));
     } else {
