@@ -6,6 +6,7 @@ import {
   OnshapeDocumentId,
   OnshapeElementId,
   OnshapeFeatureId,
+  OnshapeMicroversionId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
 } from "./cadDocument.ts";
@@ -43,6 +44,44 @@ export const CadPlace = Schema.Array(Schema.Finite).check(
 );
 export type CadPlace = typeof CadPlace.Type;
 
+// A draft keeps what the user saw in assembly coordinates. A face number in a
+// preview is not an identifier on a different branch.
+const Vector = Schema.Array(Schema.Finite).check(Schema.isMinLength(3), Schema.isMaxLength(3));
+const seat = { at: Vector, z: Vector };
+const Hole = Schema.Struct({ ...seat, kind: Schema.Literal("hole"), radius: Schema.Finite });
+const DraftEnd = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: Schema.String,
+  /** The original occurrence, before this mate. */
+  place: CadPlace,
+  target: Schema.Union([
+    Hole,
+    Schema.Struct({ ...seat, kind: Schema.Literal("shaft"), radius: Schema.Finite }),
+    Schema.Struct({ ...seat, kind: Schema.Literal("flat"), area: Schema.Finite }),
+    Schema.Struct({
+      ...seat,
+      kind: Schema.Literal("connector"),
+      x: Vector,
+      id: Schema.String,
+      side: NonNegativeInt,
+    }),
+  ]),
+  second: Schema.optionalKey(Hole),
+});
+export const CadDraftMate = Schema.Struct({
+  mateId: TrimmedNonEmptyString,
+  robotAt: OnshapeMicroversionId,
+  kind: Schema.Literals(["fastened", "revolute", "slider"]),
+  move: DraftEnd,
+  onto: DraftEnd,
+  flip: Schema.Boolean,
+  offsetMm: Schema.Finite,
+  rangeMm: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
+  /** Only the moving occurrence gets this new pose. */
+  place: CadPlace,
+});
+export type CadDraftMate = typeof CadDraftMate.Type;
+
 const PartName = TrimmedNonEmptyString.check(Schema.isMaxLength(200));
 
 /**
@@ -79,6 +118,11 @@ export type CadPlacedPart = typeof CadPlacedPart.Type;
 /** One that is in Onshape by now, and was changed here after it was sent. */
 export const CadMovedTooLate = Schema.Struct({
   ...CadPlacedPart.fields,
+  /** A local id cannot be used again once the part is in Onshape. Keep both
+   * versions of a missed mate edit here, outside undo and redo. */
+  mateChange: Schema.optionalKey(
+    Schema.Struct({ wanted: Schema.Array(CadDraftMate), sent: Schema.Array(CadDraftMate) }),
+  ),
   /** What went to Onshape. Absent in older notes, which are all of parts that were moved. */
   sent: Schema.optionalKey(Schema.Struct({ place: CadPlace, hold: Schema.NullOr(CadHold) })),
 });
@@ -99,6 +143,8 @@ export const CadPlacing = Schema.Struct({
   /** Goes up with every change, also with undo. Writers send the one they read. */
   revision: NonNegativeInt,
   parts: Schema.Array(CadPlacedPart),
+  /** Shares the placement revision and the undo stack. Absent when empty. */
+  mates: Schema.optionalKey(Schema.Array(CadDraftMate)),
   /**
    * In Onshape by now, as they were when they were sent. Somebody moved them here after that, or held them to
    * something else, as these say, and only the user can still do it there. `take-back` removes the note.

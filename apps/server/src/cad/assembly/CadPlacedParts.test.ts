@@ -16,6 +16,7 @@ import {
   OnshapeWorkspaceId,
   ThreadId,
 } from "@t3tools/contracts";
+import { isHeldLate } from "@t3tools/shared/cadAssembly";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -30,7 +31,7 @@ import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { CanHold } from "../enabled.ts";
+import { CanHold, CanMate } from "../enabled.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
@@ -121,10 +122,17 @@ const makeWorld = Effect.gen(function* () {
   const context = yield* Effect.context<Layer.Services<typeof CadPlacedParts.layer>>().pipe(
     Effect.provideService(CadAssemblies.CadAssemblies, assemblies),
   );
-  const startWith = ({ canHold }: { readonly canHold: boolean }) =>
+  const startWith = ({
+    canHold,
+    canMate = false,
+  }: {
+    readonly canHold: boolean;
+    readonly canMate?: boolean;
+  }) =>
     Layer.build(Layer.fresh(CadPlacedParts.layer)).pipe(
       Effect.map(Context.get(CadPlacedParts.CadPlacedParts)),
       Effect.provideService(CanHold, canHold),
+      Effect.provideService(CanMate, canMate),
       Effect.provide(context),
     );
   const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -136,6 +144,7 @@ const makeWorld = Effect.gen(function* () {
     assemblies,
     /** Starts the service. A second time is as after a restart. */
     start: startWith({ canHold: true }),
+    withMates: startWith({ canHold: true, canMate: true }),
     startWithoutHolds: startWith({ canHold: false }),
     open: (url: string, thread = threadId) => assemblies.open({ threadId: thread, url }),
     files: fs
@@ -333,7 +342,7 @@ live("nobody moves them between the last look and the work that rests on it", (s
   Effect.gen(function* () {
     const { on, revision, parts } = yield* edit(service, 0, [place(0, "One")]);
     const seen = { threadId, on };
-    const isRight = (now: typeof parts) => now.length === 1;
+    const isRight = (now: Pick<CadPlacing, "parts">) => now.parts.length === parts.length;
     const started = yield* Deferred.make<void>();
     const done = yield* Deferred.make<void>();
     const work = Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(done));
@@ -718,3 +727,145 @@ live(
       ]);
     }),
 );
+
+// A mate may be the only change. Never save an old preview, let either end move under it,
+// lose a later mate on settlement, or bring a landed mate back with undo or redo.
+const endAt = (id: string, x: number, direction: number) => ({
+  id,
+  name: id,
+  place: at(x),
+  target: { kind: "flat" as const, at: [x, 0, 0], z: [0, 0, direction], area: 0.01 },
+});
+const proposed = (move: string, x = 0) => ({
+  kind: "fastened" as const,
+  move: endAt(move, x, -1),
+  onto: endAt("Frame", 0, 1),
+  flip: false,
+  offsetMm: 0,
+  place: at(0),
+  robotAt: OnshapeMicroversionId.make(id("1")),
+});
+live(
+  "an existing pair has one undo step, survives restart and settles only the verified mate",
+  (off, world) =>
+    Effect.gen(function* () {
+      world.onshape.pieces = ["Frame", "Left", "Right"].map((id) => ({ id, partId: id }));
+      yield* world.assemblies.sync({ threadId });
+      const on = onTab("a");
+      const add = (service: Service, revision: number, move: string) =>
+        service.edit(
+          { threadId, on, revision, edits: [{ _tag: "mate", mate: proposed(move) }] },
+          "agent",
+        );
+      expect(yield* reasonOf(add(off, 0, "Left"))).toBe("not-holdable");
+      const service = yield* world.withMates;
+      const first = yield* add(service, 0, "Left");
+      expect(first.parts).toEqual([]);
+      expect(first.mates).toMatchObject([proposed("Left")]);
+      expect(yield* reasonOf(add(service, 0, "Right"))).toBe("places-changed");
+      expect(yield* reasonOf(add(service, 1, "Left"))).toBe("not-holdable");
+      const restart = yield* world.withMates;
+      expect(yield* restart.read({ threadId })).toEqual(first);
+      const step = (revision: number, step: "undo" | "redo") =>
+        restart.step({ threadId, on, revision, step });
+      expect((yield* step(1, "undo")).mates).toBeUndefined();
+      expect((yield* step(2, "redo")).mates).toEqual(first.mates);
+      const both = yield* add(restart, 3, "Right");
+      yield* restart.settle({ threadId, on, sent: [], mates: first.mates! });
+      const remaining = yield* restart.read({ threadId });
+      expect(remaining.mates).toEqual(both.mates!.slice(1));
+      expect((yield* step(remaining.revision, "undo")).canUndo).toBe(false);
+      expect((yield* step(remaining.revision + 1, "redo")).mates).toEqual(remaining.mates);
+    }),
+);
+
+live(
+  "a new mated part keeps its original place until removal and refuses a stale preview",
+  (_, world) =>
+    Effect.gen(function* () {
+      world.onshape.pieces = [{ id: "Frame", partId: "JHD" }];
+      yield* world.assemblies.sync({ threadId });
+      const service = yield* world.withMates;
+      const { parts, on, revision } = yield* edit(service, 0, [place(0.2)]);
+      const placedId = parts[0]!.placedId;
+      const add = (x: number) =>
+        service.edit(
+          { threadId, on, revision, edits: [{ _tag: "mate", mate: proposed(placedId, x) }] },
+          "user",
+        );
+      expect(yield* reasonOf(add(0.1))).toBe("places-changed");
+      const attached = yield* add(0.2);
+      expect(attached.parts).toEqual(parts);
+      for (const one of [
+        { _tag: "hold", placedId, to: "Frame" },
+        { _tag: "move", placedId, place: at(1) },
+        { _tag: "take-back", placedId },
+      ] as const)
+        expect(yield* reasonOf(edit(service, attached.revision, [one]))).toBe("not-holdable");
+      const loose = yield* service.edit(
+        {
+          threadId,
+          on,
+          revision: attached.revision,
+          edits: [{ _tag: "unmate", mateId: attached.mates![0]!.mateId }],
+        },
+        "user",
+      );
+      expect(loose.mates).toBeUndefined();
+      expect(loose.parts).toEqual(parts);
+      world.onshape.now = id("2");
+      yield* world.assemblies.sync({ threadId });
+      expect(
+        yield* reasonOf(
+          service.edit(
+            {
+              threadId,
+              on,
+              revision: loose.revision,
+              edits: [{ _tag: "mate", mate: proposed(placedId, 0.2) }],
+            },
+            "user",
+          ),
+        ),
+      ).toBe("places-changed");
+    }),
+);
+
+// The merge can finish while the user adds, undoes or removes a mate. Nothing in
+// history may bring back a local id that is now a real occurrence in Onshape.
+for (const when of ["added", "undone", "removed", "unchanged"] as const) {
+  live(`a mate ${when} while the part is landing never outlives its temporary id`, (_, world) =>
+    Effect.gen(function* () {
+      world.onshape.pieces = [{ id: "Frame", partId: "JHD" }];
+      yield* world.assemblies.sync({ threadId });
+      const service = yield* world.withMates;
+      const { parts, on, revision } = yield* edit(service, 0, [place(0.2)]);
+      const placedId = parts[0]!.placedId;
+      const wanted = yield* service.edit(
+        { threadId, on, revision, edits: [{ _tag: "mate", mate: proposed(placedId, 0.2) }] },
+        "user",
+      );
+      if (when === "undone" || when === "removed")
+        yield* service.step({ threadId, on, revision: wanted.revision, step: "undo" });
+      const mates = when === "removed" || when === "unchanged" ? wanted.mates! : [];
+      const input = { threadId, on, sent: parts, mates };
+      yield* service.settle(input);
+      const again = yield* world.withMates;
+      const now = yield* again.read({ threadId });
+      expect(now.parts).toEqual([]);
+      expect(now.mates).toBeUndefined();
+      expect([now.canUndo, now.canRedo]).toEqual([false, false]);
+      if (when === "added" || when === "removed") {
+        expect(now.movedTooLate).toMatchObject([
+          {
+            placedId,
+            mateChange: { wanted: when === "added" ? wanted.mates : [], sent: mates },
+          },
+        ]);
+        expect(isHeldLate(now.movedTooLate[0]!)).toBe(true);
+      } else expect(now.movedTooLate).toEqual([]);
+      yield* again.settle(input);
+      expect(yield* again.read({ threadId })).toEqual(now);
+    }),
+  );
+}

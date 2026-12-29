@@ -17,6 +17,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../../config.ts";
+import { CanMate } from "../enabled.ts";
+import { mateProblem } from "../mates/previewMate.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { cadModelPath } from "../models/modelPath.ts";
@@ -28,6 +30,7 @@ import * as CadPlacedParts from "./CadPlacedParts.ts";
 import { type DraftBody, draftBodies } from "./draftBodies.ts";
 import { placeOf } from "./readAssembly.ts";
 
+type Snapshot = Pick<CadPlacing, "parts" | "mates">;
 type OnRobot = CadThreadInput & { readonly on: CadPlacedOn };
 
 /** What a send needs to know about placed parts and the assembly they are on. Never writes to Onshape. */
@@ -49,6 +52,7 @@ export class CadPlacedSends extends Context.Service<
         /** The version of the document that `robot` is from. */
         readonly robotAt: OnshapeMicroversionId;
         readonly parts: ReadonlyArray<CadPlacedPart>;
+        readonly mates?: NonNullable<CadPlacing["mates"]>;
         readonly bodies: ReadonlyArray<DraftBody>;
         /** As in `CadPlacedDrawing.inDraft`. */
         readonly isWhole: boolean;
@@ -69,12 +73,10 @@ export class CadPlacedSends extends Context.Service<
     /** As in `CadPlacedParts`. */
     readonly whileAsSeen: CadPlacedParts.CadPlacedParts["Service"]["whileAsSeen"];
     /** Whether they are all still placed, where they were, and held to the same. */
-    readonly areAsTaken: (
-      input: OnRobot & { readonly parts: ReadonlyArray<CadPlacedPart> },
-    ) => Effect.Effect<boolean, CadLocalError>;
+    readonly areAsTaken: (input: OnRobot & Snapshot) => Effect.Effect<boolean, CadLocalError>;
     /** Runs `work` while they stay as in `areAsTaken`, or fails with `places-changed`. */
     readonly whileAsTaken: <A, E>(
-      input: OnRobot & { readonly parts: ReadonlyArray<CadPlacedPart> },
+      input: OnRobot & Snapshot,
       work: Effect.Effect<A, E>,
     ) => Effect.Effect<A, E | CadLocalError>;
 
@@ -105,6 +107,7 @@ export class CadPlacedSends extends Context.Service<
 
 const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
+  const canMate = yield* CanMate;
   const assemblies = yield* CadAssemblies.CadAssemblies;
   const together = yield* CadPartAndRobot.CadPartAndRobot;
   const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
@@ -127,6 +130,17 @@ const make = Effect.gen(function* () {
     // Another one was opened just now.
     if (!sameJson(placeOf(assembly), on))
       return yield* new CadRequestError({ reason: "places-changed" });
+    if (now.mates?.length) {
+      if (!canMate) return yield* new CadRequestError({ reason: "not-holdable" });
+      for (const mate of now.mates) {
+        const reason = mateProblem(
+          assembly,
+          { parts: now.parts, mates: now.mates.filter((m) => m !== mate) },
+          mate,
+        );
+        if (reason) return yield* new CadRequestError({ reason });
+      }
+    }
     const { parts, bodies, isWhole } = yield* drawing.inDraft({
       threadId,
       parts: now.parts,
@@ -140,6 +154,7 @@ const make = Effect.gen(function* () {
       assembly: name,
       robot,
       robotAt: ref.microversionId,
+      ...(now.mates && { mates: now.mates }),
       parts,
       bodies,
       isWhole,
@@ -155,18 +170,23 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** Each is still there, where it was and held as it was. */
-  const isStill = (parts: ReadonlyArray<CadPlacedPart>) => (list: CadPlacing["parts"]) => {
-    const now = new Map(list.map((part) => [part.placedId, part] as const));
-    return parts.every(({ placedId, place, hold = null }) => {
-      const part = now.get(placedId);
-      return part !== undefined && sameJson(part.place, place) && sameJson(part.hold ?? null, hold);
-    });
-  };
-  const areAsTaken: CadPlacedSends["Service"]["areAsTaken"] = ({ parts, ...onRobot }) =>
-    Effect.map(placed.partsOn(onRobot), isStill(parts));
-  const whileAsTaken: CadPlacedSends["Service"]["whileAsTaken"] = ({ parts, ...onRobot }, work) =>
-    placed.whileRight({ ...onRobot, isRight: isStill(parts) }, work);
+  /** Extra loose parts can wait for the next click. A new mate can move a part in this one. */
+  const isStill =
+    ({ parts, mates = [] }: Snapshot) =>
+    (list: Snapshot) => {
+      if (!sameJson(mates, list.mates ?? [])) return false;
+      const now = new Map(list.parts.map((part) => [part.placedId, part] as const));
+      return parts.every(({ placedId, place, hold = null }) => {
+        const part = now.get(placedId);
+        return (
+          part !== undefined && sameJson(part.place, place) && sameJson(part.hold ?? null, hold)
+        );
+      });
+    };
+  const areAsTaken: CadPlacedSends["Service"]["areAsTaken"] = (input) =>
+    Effect.map(placed.snapshotOn(input), isStill(input));
+  const whileAsTaken: CadPlacedSends["Service"]["whileAsTaken"] = (input, work) =>
+    placed.whileRight({ ...input, isRight: isStill(input) }, work);
 
   const bodiesOfDraft: CadPlacedSends["Service"]["draftBodies"] = (input) =>
     rebuilds.headerForSend(input).pipe(
@@ -202,8 +222,9 @@ const make = Effect.gen(function* () {
     );
 
   const settle: CadPlacedSends["Service"]["settle"] = Effect.fn("CadPlacedSends.settle")(
-    function* ({ threadId, on, sent }) {
-      yield* placed.settle({ threadId, on, sent });
+    function* (input) {
+      const { threadId, on } = input;
+      yield* placed.settle(input);
       yield* refresh({ threadId, on });
     },
   );

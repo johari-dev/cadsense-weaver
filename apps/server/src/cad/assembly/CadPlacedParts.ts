@@ -1,6 +1,7 @@
 import {
   type CadAssembly,
   type CadLocalError,
+  CadDraftMate,
   CadMovedTooLate,
   CadPlacedId,
   type CadPlacedOn,
@@ -29,8 +30,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
-import { CanHold } from "../enabled.ts";
+import { CanHold, CanMate } from "../enabled.ts";
 import { holdTargetOf } from "@t3tools/shared/cadHoldTarget";
+import { mateProblem } from "../mates/previewMate.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
 import { placeOf } from "./readAssembly.ts";
@@ -40,6 +42,13 @@ import { rigidPlace } from "./rigidPlace.ts";
 /** More would be a mistake, and every one is drawn. */
 const MAX_PARTS = 1_000;
 const MAX_STEPS = 50;
+
+type Snapshot = Pick<CadPlacing, "parts" | "mates">;
+// Only for the server after it resolves and previews the picks. The client edit
+// schema never accepts a pose for a mate.
+type MateEdit =
+  | { readonly _tag: "mate"; readonly mate: Omit<CadDraftMate, "mateId"> }
+  | { readonly _tag: "unmate"; readonly mateId: string };
 
 interface PlacedOn extends CadThreadInput, Pick<CadPlacing, "on"> {}
 
@@ -64,7 +73,7 @@ export class CadPlacedParts extends Context.Service<
       input: SeenPlacing & {
         /** The robot that the author saw. Without it nothing can be held to a part of it. */
         readonly robotAt?: OnshapeMicroversionId;
-        readonly edits: ReadonlyArray<CadPlacingEdit>;
+        readonly edits: ReadonlyArray<CadPlacingEdit | MateEdit>;
       },
       author: CadPlacedPart["placedBy"],
     ) => Effect.Effect<CadPlacing, CadLocalError>;
@@ -79,17 +88,20 @@ export class CadPlacedParts extends Context.Service<
     ) => Effect.Effect<A, E | CadLocalError>;
     /** Runs `work` while nobody can change what is on that assembly, if `isRight` says so of it. */
     readonly whileRight: <A, E>(
-      input: PlacedOn & { readonly isRight: (parts: CadPlacing["parts"]) => boolean },
+      input: PlacedOn & { readonly isRight: (now: Snapshot) => boolean },
       work: Effect.Effect<A, E>,
     ) => Effect.Effect<A, E | CadLocalError>;
     /** What is on one of the thread's assemblies, whichever is open now. */
-    readonly partsOn: (input: PlacedOn) => Effect.Effect<CadPlacing["parts"], CadLocalError>;
+    readonly snapshotOn: (input: PlacedOn) => Effect.Effect<Snapshot, CadLocalError>;
     /**
      * These are in Onshape by now, as they were sent. Takes them out, also of what undo and redo lead to, or
      * they would come back and be sent twice. One that has moved since stays as `movedTooLate`.
      */
     readonly settle: (
-      input: PlacedOn & { readonly sent: ReadonlyArray<CadPlacedPart> },
+      input: PlacedOn & {
+        readonly sent: ReadonlyArray<CadPlacedPart>;
+        readonly mates?: ReadonlyArray<CadDraftMate>;
+      },
     ) => Effect.Effect<void, CadLocalError>;
     /**
      * The ids that Onshape gave to features of the thread's draft. It does not matter when this comes, or that
@@ -105,6 +117,13 @@ export class CadPlacedParts extends Context.Service<
 >()("t3/cad/assembly/CadPlacedParts") {}
 
 const Parts = Schema.Array(CadPlacedPart);
+const Entries = Schema.Array(Schema.Union([CadPlacedPart, CadDraftMate]));
+type Entries = typeof Entries.Type;
+const snapshot = (items: Entries): Snapshot => {
+  const parts = items.filter((one) => "placedId" in one);
+  const mates = items.filter((one) => "mateId" in one);
+  return { parts, ...(mates.length && { mates }) };
+};
 /** All that a merge can have made of the feature `from`, in the history that began at `since`. */
 const NewIds = Schema.fromJsonString(
   Schema.Struct({ formatVersion: Schema.Literal(1), newIds: Schema.Array(NewId) }),
@@ -122,8 +141,8 @@ const Stored = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
       ...noted,
-      formatVersion: Schema.Literal(2),
-      known: Parts,
+      formatVersion: Schema.Literals([2, 3]),
+      known: Entries,
       parts: Numbers,
       before: Schema.Array(Numbers),
       after: Schema.Array(Numbers),
@@ -140,18 +159,18 @@ const Stored = Schema.fromJsonString(
 );
 interface Saved {
   readonly revision: number;
-  readonly parts: typeof Parts.Type;
+  readonly items: Entries;
   /** What undo and redo lead to, the next step last. */
-  readonly before: ReadonlyArray<typeof Parts.Type>;
-  readonly after: ReadonlyArray<typeof Parts.Type>;
+  readonly before: ReadonlyArray<Entries>;
+  readonly after: ReadonlyArray<Entries>;
   readonly movedTooLate?: ReadonlyArray<CadMovedTooLate>;
   readonly agentEditedAt?: string;
 }
 const decodeStored = Schema.decodeUnknownEffect(Stored);
 const encodeStored = Schema.encodeEffect(Stored);
-const NOTHING: Saved = { revision: 0, parts: [], before: [], after: [] };
+const NOTHING: Saved = { revision: 0, items: [], before: [], after: [] };
 
-/** Null for a number that stands for no part, and for a part that no list has, which would be lost. */
+/** Null for a missing entry, or one outside every list, which would be lost. */
 const savedOf = (stored: typeof Stored.Type): Saved | null => {
   const { formatVersion: _, ...rest } = stored;
   if (!("known" in rest)) {
@@ -165,29 +184,41 @@ const savedOf = (stored: typeof Stored.Type): Saved | null => {
         return same;
       });
     const lists = { before: rest.before.map(once), after: rest.after.map(once) };
-    return { ...rest, ...lists, parts: once(rest.parts) };
+    const { parts: current, ...others } = rest;
+    return { ...others, ...lists, items: once(current) };
   }
   const { known, parts, before, after, ...others } = rest;
+  if (stored.formatVersion === 2 && known.some((one) => "mateId" in one)) return null;
   const used = new Set([parts, ...before, ...after].flat());
   if (used.size !== known.length || known.some((_, at) => !used.has(at))) return null;
   const listed = (numbers: typeof Numbers.Type) => numbers.map((at) => known[at]!);
-  return { ...others, parts: listed(parts), before: before.map(listed), after: after.map(listed) };
+  return { ...others, items: listed(parts), before: before.map(listed), after: after.map(listed) };
 };
-const storedOf = ({ parts, before, after, ...others }: Saved): typeof Stored.Type => {
+const storedOf = ({ items, before, after, ...others }: Saved): typeof Stored.Type => {
   // An edit leaves the parts it does not touch as they are, so one part is one object in all steps.
-  const numbers = new Map<CadPlacedPart, number>();
-  const numbered = (list: typeof Parts.Type) =>
+  const numbers = new Map<Entries[number], number>();
+  const numbered = (list: Entries) =>
     list.map((part) => {
       const at = numbers.get(part) ?? numbers.size;
       numbers.set(part, at);
       return at;
     });
   const lists = {
-    parts: numbered(parts),
+    parts: numbered(items),
     before: before.map(numbered),
     after: after.map(numbered),
   };
-  return { ...others, formatVersion: 2, known: [...numbers.keys()], ...lists };
+  // Older versions must not open the file and silently discard a mate, even in redo.
+  const known = [...numbers.keys()];
+  return {
+    ...others,
+    formatVersion:
+      known.some((one) => "mateId" in one) || others.movedTooLate?.some((part) => part.mateChange)
+        ? 3
+        : 2,
+    known,
+    ...lists,
+  };
 };
 
 const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
@@ -200,31 +231,43 @@ const isConfigured = ({ part }: Pick<CadPlacedPart, "part">) =>
   part._tag === "known" && part.source.configuration !== "default";
 
 /** Whether edits could have led here. Otherwise undo would bring back what no edit is allowed to make. */
-const isSound = (on: CadPlacedOn, { parts, before, after }: Saved) => {
-  const lists = [parts, ...before, ...after];
+const isSound = (on: CadPlacedOn, { items, before, after }: Saved) => {
+  const lists = [items, ...before, ...after];
   return (
     before.length + after.length <= MAX_STEPS &&
-    lists.every(
-      (list) =>
-        list.length <= MAX_PARTS &&
-        new Set(list.map(({ placedId }) => placedId)).size === list.length,
-    ) &&
+    lists.every((list) => {
+      const { parts, mates = [] } = snapshot(list);
+      const moving = new Set(mates.map((one) => one.move.id));
+      return (
+        parts.length <= MAX_PARTS &&
+        mates.length <= MAX_PARTS &&
+        new Set(parts.map(({ placedId }) => placedId)).size === parts.length &&
+        new Set(mates.map(({ mateId }) => mateId)).size === mates.length &&
+        moving.size === mates.length &&
+        !mates.some((one) => moving.has(one.onto.id))
+      );
+    }) &&
     // An exact place comes back as the same one.
     [...new Set(lists.flat())].every(
-      (one) => canGoOn(on, one) && rigidPlace(one.place) === one.place,
+      (one) =>
+        rigidPlace(one.place) === one.place &&
+        ("part" in one
+          ? canGoOn(on, one)
+          : rigidPlace(one.move.place) !== null && rigidPlace(one.onto.place) !== null),
     )
   );
 };
 
 const make = Effect.gen(function* () {
   const canHold = yield* CanHold;
+  const canMate = yield* CanMate;
   const shown = (
     assembly: CadAssembly,
-    { revision, parts, before, after, movedTooLate = [], agentEditedAt }: Saved,
+    { revision, items, before, after, movedTooLate = [], agentEditedAt }: Saved,
   ): CadPlacing => ({
     on: placeOf(assembly),
     revision,
-    parts,
+    ...snapshot(items),
     movedTooLate,
     ...(agentEditedAt !== undefined && { agentEditedAt }),
     canUndo: before.length > 0,
@@ -302,7 +345,7 @@ const make = Effect.gen(function* () {
   const whileRight: CadPlacedParts["Service"]["whileRight"] = ({ isRight, ...input }, work) =>
     loadOn(input).pipe(
       Effect.flatMap(({ saved }) =>
-        isRight(saved.parts) ? Effect.void : Effect.fail(refuse("places-changed")),
+        isRight(snapshot(saved.items)) ? Effect.void : Effect.fail(refuse("places-changed")),
       ),
       Effect.andThen(work),
       (effect) => lock.withLock(input.threadId, effect),
@@ -334,9 +377,31 @@ const make = Effect.gen(function* () {
   ) {
     return yield* change(seen, (saved, assembly) =>
       Effect.gen(function* () {
-        const parts = [...saved.parts];
+        const current = snapshot(saved.items);
+        const parts = [...current.parts];
+        const mates = [...(current.mates ?? [])];
         let movedTooLate = saved.movedTooLate ?? [];
         for (const one of edits) {
+          if (one._tag === "mate" || one._tag === "unmate") {
+            if (edits.length !== 1) return yield* refuse("not-holdable");
+            if (one._tag === "unmate") {
+              const index = mates.findIndex((mate) => mate.mateId === one.mateId);
+              if (index < 0) return yield* refuse("places-changed");
+              mates.splice(index, 1);
+            } else {
+              if (!canMate || mates.length >= MAX_PARTS) return yield* refuse("not-holdable");
+              const problem = mateProblem(assembly, current, one.mate);
+              if (problem) return yield* refuse(problem);
+              const mateId = yield* random.uuidV4().pipe(Effect.orDie);
+              mates.push({ ...one.mate, mateId });
+            }
+            continue;
+          }
+          if (
+            one._tag !== "place" &&
+            mates.some((mate) => mate.move.id === one.placedId || mate.onto.id === one.placedId)
+          )
+            return yield* refuse("not-holdable");
           const isNote = (part: CadPlacedPart) =>
             one._tag === "take-back" && part.placedId === one.placedId;
           if (movedTooLate.some(isNote)) {
@@ -345,6 +410,8 @@ const make = Effect.gen(function* () {
           }
           const holdTo =
             (one._tag === "place" ? one.holdTo : one._tag === "hold" ? one.to : null) ?? null;
+          if (holdTo && mates.some((mate) => mate.move.id === holdTo))
+            return yield* refuse("not-holdable");
           const hold = holdTo === null ? null : holdTargetOf(assembly, holdTo);
           if (hold !== null && robotAt !== assembly.ref.microversionId)
             return yield* refuse("places-changed");
@@ -371,15 +438,16 @@ const make = Effect.gen(function* () {
           else if (one._tag === "move") parts[index] = { ...parts[index]!, place: place! };
           else parts[index] = { ...known, ...(hold && { hold }) };
         }
-        const isSame = sameJson(parts, saved.parts);
+        const items = [...parts, ...mates];
+        const isSame = sameJson(items, saved.items);
         // Reading a note is no step, so there is nothing to undo about it.
         if (isSame && movedTooLate.length < (saved.movedTooLate ?? []).length)
           return { ...saved, movedTooLate };
         if (isSame) return null;
-        const before = [...saved.before, saved.parts].slice(-MAX_STEPS);
+        const before = [...saved.before, saved.items].slice(-MAX_STEPS);
         const now = DateTime.formatIso(yield* DateTime.now);
         const byAgent = author === "agent" && { agentEditedAt: now };
-        return { parts, before, after: [], movedTooLate, ...byAgent };
+        return { items, before, after: [], movedTooLate, ...byAgent };
       }),
     );
   });
@@ -388,13 +456,13 @@ const make = Effect.gen(function* () {
     step,
     ...seen
   }) {
-    return yield* change(seen, ({ parts, before, after }) => {
+    return yield* change(seen, ({ items, before, after }) => {
       const next = (step === "undo" ? before : after).at(-1);
       if (next === undefined) return Effect.succeed(null);
       return Effect.succeed(
         step === "undo"
-          ? { parts: next, before: before.slice(0, -1), after: [...after, parts] }
-          : { parts: next, before: [...before, parts], after: after.slice(0, -1) },
+          ? { items: next, before: before.slice(0, -1), after: [...after, items] }
+          : { items: next, before: [...before, items], after: after.slice(0, -1) },
       );
     });
   });
@@ -405,32 +473,47 @@ const make = Effect.gen(function* () {
       (effect) => lock.withLock(threadId, effect),
     );
 
-  const partsOn: CadPlacedParts["Service"]["partsOn"] = (input) =>
+  const snapshotOn: CadPlacedParts["Service"]["snapshotOn"] = (input) =>
     loadOn(input).pipe(
-      Effect.map(({ saved }) => saved.parts),
+      Effect.map(({ saved }) => snapshot(saved.items)),
       (effect) => lock.withLock(input.threadId, effect),
     );
 
   const settle: CadPlacedParts["Service"]["settle"] = Effect.fn("CadPlacedParts.settle")(
-    function* ({ threadId, on, sent }) {
+    function* ({ threadId, on, sent, mates = [] }) {
       const { file, saved } = yield* loadOn({ threadId, on });
-      const asSent = new Map(sent.map((part) => [part.placedId, part]));
-      const without = (list: Saved["parts"]) =>
-        list.filter(({ placedId }) => !asSent.has(placedId));
-      const parts = without(saved.parts);
-      const moved = saved.parts.flatMap((part): ReadonlyArray<CadMovedTooLate> => {
+      const asSent = new Map<string, CadPlacedPart>(sent.map((part) => [part.placedId, part]));
+      const landed = new Map(mates.map((mate) => [mate.mateId, mate]));
+      // A sent part no longer has a local id. No step can restore a mate to
+      // that id, even one that was undone just before this click.
+      const without = (list: Entries) =>
+        list.filter((one) =>
+          "placedId" in one
+            ? !asSent.has(one.placedId)
+            : !asSent.has(one.move.id) &&
+              !asSent.has(one.onto.id) &&
+              !sameJson(landed.get(one.mateId), one),
+        );
+      const items = without(saved.items);
+      const current = snapshot(saved.items);
+      const moved = current.parts.flatMap((part): ReadonlyArray<CadMovedTooLate> => {
         const before = asSent.get(part.placedId);
         if (before === undefined) return [];
+        const touches = (mate: CadDraftMate) =>
+          mate.move.id === part.placedId || mate.onto.id === part.placedId;
+        const wanted = current.mates?.filter(touches) ?? [];
+        const went = mates.filter(touches);
         const sent = { place: before.place, hold: before.hold ?? null };
+        if (!sameJson(wanted, went)) return [{ ...part, sent, mateChange: { wanted, sent: went } }];
         const isAsSent = sameJson(sent, { place: part.place, hold: part.hold ?? null });
         return isAsSent ? [] : [{ ...part, sent }];
       });
-      /** A step that only differed in those parts is none any more. The last one leads to `parts`. */
+      /** A step that only differed in those parts is none any more. The last one leads to `items`. */
       const steps = (lists: Saved["before"]) =>
-        lists.map(without).filter((list, at, all) => !sameJson(list, all[at + 1] ?? parts));
+        lists.map(without).filter((list, at, all) => !sameJson(list, all[at + 1] ?? items));
       const left = {
         ...saved,
-        parts,
+        items,
         before: steps(saved.before),
         after: steps(saved.after),
         movedTooLate: [...(saved.movedTooLate ?? []), ...moved],
@@ -496,7 +579,7 @@ const make = Effect.gen(function* () {
     step,
     whileAsSeen,
     whileRight,
-    partsOn,
+    snapshotOn,
     settle,
     rename,
     newIds,

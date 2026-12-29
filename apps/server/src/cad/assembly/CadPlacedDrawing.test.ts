@@ -33,6 +33,7 @@ import * as ServerConfig from "../../config.ts";
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 import { importParts } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { CanMate } from "../enabled.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import { mateChoices } from "../mates/previewMate.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
@@ -442,11 +443,13 @@ type World = Effect.Success<typeof makeWorld>;
 const live = <A, E>(
   name: string,
   test: (world: World) => Effect.Effect<A, E, Effect.Services<typeof makeWorld>>,
+  { canMate = false } = {},
 ) =>
   it.live(name, () =>
     makeWorld.pipe(
       Effect.flatMap(test),
       Effect.scoped,
+      Effect.provideService(CanMate, canMate),
       Effect.provide(
         ServerConfig.layerTest(process.cwd(), { prefix: "cad-placed-drawing-test-" }).pipe(
           Layer.provideMerge(NodeServices.layer),
@@ -1521,6 +1524,53 @@ live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off th
     expect(yield* sends.areAsTaken({ threadId, on, parts })).toBe(false);
     yield* Fiber.join(synced);
   }),
+);
+
+// The send snapshot keeps the preview. Omitting it or removing it after the click must
+// invalidate the last guard too, before any work can start.
+live(
+  "a send freezes the previewed mate and notices its removal",
+  (world) =>
+    Effect.gen(function* () {
+      const sends = yield* world.startSends;
+      const placedId = yield* world.place("Brace", plate());
+      const { on, revision, parts } = yield* world.placed.read({ threadId });
+      const place = parts[0]!.place.with(12, 0);
+      const mate = {
+        kind: "fastened" as const,
+        flip: false,
+        offsetMm: 0,
+        place,
+        robotAt: OnshapeMicroversionId.make(id("1")),
+        move: {
+          id: placedId,
+          name: "Brace",
+          place: parts[0]!.place,
+          target: { kind: "flat" as const, at: [0.5, 0, 0], z: [0, 0, -1], area: 0.01 },
+        },
+        onto: {
+          id: "Own",
+          name: "Plate",
+          place,
+          target: { kind: "flat" as const, at: [0, 0, 0], z: [0, 0, 1], area: 0.01 },
+        },
+      };
+      const seen = yield* world.placed.edit(
+        { threadId, on, revision, edits: [{ _tag: "mate", mate }] },
+        "user",
+      );
+      const taken = yield* world.takeNow(sends, seen);
+      expect(taken.mates).toMatchObject([mate]);
+      const clicked = { threadId, on, parts: taken.parts, mates: taken.mates! };
+      expect(yield* sends.areAsTaken(clicked)).toBe(true);
+      expect(yield* sends.areAsTaken({ threadId, on, parts })).toBe(false);
+      yield* world.placed.step({ ...seen, threadId, step: "undo" });
+      expect(yield* sends.areAsTaken(clicked)).toBe(false);
+      expect(yield* Effect.flip(sends.whileAsTaken(clicked, Effect.die("removed")))).toMatchObject({
+        reason: "places-changed",
+      });
+    }),
+  { canMate: true },
 );
 
 live("mate targets follow the selected copy, even when the drawing file has not moved", (world) =>

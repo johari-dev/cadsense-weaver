@@ -7432,6 +7432,8 @@ const make = Effect.gen(function* () {
       const taken =
         placing && (yield* placedSends.take({ threadId, ...placing, draftRevision: now.revision }));
 
+      // Until the branch can check mates, never send just the other edits of this click.
+      if (taken?.mates?.length) return yield* requestError("batch-of-other-app");
       const count = taken?.parts.length ?? 0;
       const held = taken?.parts.filter(({ hold }) => hold !== undefined).length ?? 0;
       const bodies =

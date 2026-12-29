@@ -17,6 +17,7 @@ import {
   CadBatchId,
   type CadBatchState,
   type CadDraft,
+  type CadDraftMate,
   type CadPartLook,
   type CadPlaceablePart,
   CadPlacedId,
@@ -541,6 +542,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const placing = {
     revision: 1,
     parts: [] as ReadonlyArray<CadPlacedPart>,
+    mates: [] as ReadonlyArray<CadDraftMate>,
     /** The robot as of the last sync. */
     robot: { sources: [], pieces: [] } as Robot,
     robotAt: OnshapeMicroversionId.make("0".repeat(24)),
@@ -717,6 +719,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             return Effect.succeed({
               assembly: "Robot",
               parts: inDraft,
+              ...(placing.mates.length && { mates: placing.mates }),
               robot,
               robotAt: placing.robotAt,
               isWhole: placing.isWhole,
@@ -17881,6 +17884,38 @@ placing(
       assert.isTrue(state._tag === "failed" && state.failure._tag === "holds-change-others");
       assert.isFalse(world.onshape.calls.some(isHold));
     }),
+);
+
+// Sending just the insertion would quietly leave the requested mate behind.
+placing("a send cannot drop a mate and insert only the loose part", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(motor);
+    const place = motor.place.with(12, 0.1);
+    world.placing.mates = [
+      {
+        mateId: "motor-to-wheel",
+        robotAt: world.placing.robotAt,
+        kind: "fastened",
+        flip: false,
+        offsetMm: 0,
+        place,
+        move: {
+          id: motor.placedId,
+          name: motor.name,
+          place: motor.place,
+          target: { kind: "flat", at: [0.5, 0, 0], z: [0, 0, -1], area: 0.01 },
+        },
+        onto: {
+          id: "Wheel",
+          name: "Wheel",
+          place: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.1, 0, 0, 1],
+          target: { kind: "flat", at: [0.1, 0, 0], z: [0, 0, 1], area: 0.01 },
+        },
+      },
+    ];
+    assert.strictEqual(yield* reasonOf(world.apply), "batch-of-other-app");
+    assert.isFalse(world.onshape.calls.some(isCreateBranch));
+  }),
 );
 
 placing("a Weaver that holds nothing sends and merges no hold of another one", (world) =>
