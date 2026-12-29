@@ -98,6 +98,7 @@ export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
   readonly bodyPreview?: true;
   /** Original solid for each occurrence, including copies in a body drawing. */
   readonly origins?: Readonly<Record<string, string>>;
+  readonly variablesByBody?: Readonly<Record<string, readonly string[]>>;
   readonly drawnVariables?: readonly string[];
   readonly missingParts?: Readonly<Record<string, readonly string[]>>;
   readonly centers?: ReadonlyArray<CadMateCenter>;
@@ -718,11 +719,19 @@ export const makeBuilder = (
         return used;
       };
       const parts = readShapeFile(shown.file).header.parts;
-      const made = new Set(shown.made.map((p) => p.partId));
-      const used = namesIn(
-        parts.filter((p) => made.has(p.partId)).flatMap((p) => p.faceFeatureIds.flat()),
-        true,
+      const made = new Map(shown.made.map((p) => [p.partId, p.syncedPartId]));
+      const variablesByBody = Object.fromEntries(
+        parts
+          .filter((p) => made.has(p.partId))
+          .map(
+            (p) =>
+              [
+                made.get(p.partId) ?? p.partId,
+                [...namesIn(p.faceFeatureIds.flat(), true)],
+              ] as const,
+          ),
       );
+      const used = new Set(Object.values(variablesByBody).flat());
       const missing = new Map<string, Set<string>>();
       const doubtful = new Set(shown.doubtful.map((p) => p.partId));
       for (const p of parts) {
@@ -750,6 +759,7 @@ export const makeBuilder = (
       if (combined)
         return {
           ...combined,
+          variablesByBody,
           drawnVariables,
           missingParts,
           features,
@@ -757,7 +767,7 @@ export const makeBuilder = (
           ...(shown.level && { level: shown.level }),
           missesParts: shown.missesParts,
         };
-      return { ...shown, drawnVariables, missingParts, features };
+      return { ...shown, variablesByBody, drawnVariables, missingParts, features };
     }
     // Resolve while the kernel still has the draft. Never place an assembly on a
     // withheld body or on one whose original occurrence is ambiguous.

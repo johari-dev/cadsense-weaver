@@ -13,6 +13,19 @@ import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import type { BuiltPartly } from "./buildDraft.ts";
 import { bodyEdits } from "./previewBodies.ts";
 
+// Only set operations distribute over the remaining bodies. A selection
+// by index, volume, etc. could change even on a previously untouched part.
+const independent = new Set([
+  "qCreatedBy",
+  "qSketchRegion",
+  "qUnion",
+  "qIntersection",
+  "qSubtraction",
+  "qBodyType",
+  "qCompressed",
+]);
+const whole = new Set(["qEverything", "qAllSolidBodies", "qAllModifiableSolidBodies"]);
+
 // Geometry ids can stand in for query text, especially on sketch constraints.
 // A packed selection can hide a reference even when it selects nothing now.
 function dependsOn(
@@ -43,8 +56,9 @@ function dependsOn(
   )
     return true;
   if (typeof queryString === "string") {
-    if (queryString.includes(id) || (!replayed && /\bqEverything\s*\(/.test(queryString)))
-      return true;
+    if (queryString.includes(id)) return true;
+    for (const [name] of queryString.matchAll(/\bq[A-Z]\w*(?=\s*\()/g))
+      if (!independent.has(name) && !(replayed && whole.has(name))) return true;
     if (/\bqCompressed\s*\(/.test(queryString)) {
       const text = unpackPicks(queryString);
       if (!text || text.includes(id)) return true;
@@ -156,14 +170,23 @@ export function withoutBodies(
     made,
     doubtful,
     missingParts,
-  }: Pick<BuiltPartly, "origins" | "made" | "doubtful" | "missingParts">,
+    variablesByBody,
+  }: Pick<BuiltPartly, "origins" | "made" | "doubtful" | "missingParts" | "variablesByBody">,
 ) {
+  // If no trailing operation succeeded the worker still returned the
+  // resized parts. Only its verified matches can stand in for synced ids.
+  if (!origins && made.some((p) => !p.syncedPartId)) return null;
+  const source = origins ?? Object.fromEntries(made.map((p) => [p.partId, p.syncedPartId!]));
   const from = readShapeFile(file);
   const gone = new Set<string>();
   const found = new Set<string>();
+  const remaining = new Set<string>();
   const keep = from.header.parts.filter(({ partId }) => {
-    const id = origins && Object.hasOwn(origins, partId) ? origins[partId]! : partId;
-    if (!plan.bodies.has(id)) return true;
+    const id = Object.hasOwn(source, partId) ? source[partId]! : partId;
+    if (!plan.bodies.has(id)) {
+      remaining.add(id);
+      return true;
+    }
     gone.add(partId);
     found.add(id);
     return false;
@@ -173,6 +196,15 @@ export function withoutBodies(
   return (
     joined && {
       file: joined,
+      ...(variablesByBody && {
+        drawnVariables: [
+          ...new Set(
+            Object.entries(variablesByBody).flatMap(([id, names]) =>
+              remaining.has(id) ? names : [],
+            ),
+          ),
+        ],
+      }),
       made: made.filter((p) => !gone.has(p.partId)),
       doubtful: doubtful.filter((p) => !gone.has(p.partId)),
       ...(missingParts && {

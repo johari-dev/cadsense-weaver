@@ -660,7 +660,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   type Parts = NonNullable<CadLocalResult["partly"]>;
   // A saved file may already contain resized and mirrored occurrences. Keep
   // their lineage and size evidence private to the same bounded drawing cache.
-  type Evidence = Pick<BuiltPartly, "origins" | "drawnVariables" | "missingParts">;
+  type Evidence = Pick<BuiltPartly, "origins" | "variablesByBody" | "missingParts">;
   const sources = new WeakMap<Parts["made"], Evidence>();
   type RemovalInput = {
     plan: Removal;
@@ -1008,7 +1008,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       removal && builtParts && mixed
         ? yield* Effect.gen(function* () {
             const { plan } = removal;
-            if (!builtParts.origins || (yield* fs.stat(modelPath)).size > sizeBudget) return null;
+            if ((yield* fs.stat(modelPath)).size > sizeBudget) return null;
             const trimmed = withoutBodies(yield* fs.readFile(modelPath), plan, builtParts);
             if (!trimmed) return null;
             const { file, ...parts } = trimmed;
@@ -1027,10 +1027,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           }).pipe(Effect.orElseSucceed(() => null))
         : builtParts;
     if (inParts?.origins && !removal) {
-      const { origins, drawnVariables, missingParts } = inParts;
+      const { origins, variablesByBody, missingParts } = inParts;
       sources.set(inParts.made, {
         origins,
-        ...(drawnVariables && { drawnVariables }),
+        ...(variablesByBody && { variablesByBody }),
         ...(missingParts && { missingParts }),
       });
     }
