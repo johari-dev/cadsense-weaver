@@ -85,6 +85,7 @@ export function CadShapeRow(props: {
   readonly batch: CadBatch | null;
   readonly rebuild: CadLocalRebuild;
   readonly repeatedResult: CadLocalResult | null;
+  readonly estimate: "shown" | "available" | null;
   readonly savedSizePending: boolean;
   /** Of this Part Studio, oldest first. */
   readonly milestones: ReadonlyArray<CadMilestone>;
@@ -106,7 +107,9 @@ export function CadShapeRow(props: {
   readonly retryPreview: (() => void) | null;
 }) {
   const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes } = props;
-  const shown = props.restoredRevision && props.shown === "synced" ? "local" : props.shown;
+  const estimated = props.estimate === "shown";
+  const shown =
+    estimated || (props.restoredRevision && props.shown === "synced") ? "local" : props.shown;
   const tile = (shape: CadShape) =>
     props.restoredRevision && shape === "synced" ? "local" : shape;
   const gt = useGT();
@@ -201,7 +204,7 @@ export function CadShapeRow(props: {
     }
   });
 
-  const now = shapes.find((shape) => shape._tag === "local");
+  const now = props.estimate ? undefined : shapes.find((shape) => shape._tag === "local");
   const fromOnshape = !!now?.preview;
   const partialPreview = now?.preview?._tag === "partial";
   const waitingForPreview =
@@ -217,7 +220,7 @@ export function CadShapeRow(props: {
   const isOffered =
     shown === "milestone"
       ? milestones.some(({ milestoneId }) => milestoneId === openedId)
-      : shapes.some(({ _tag }) => tile(_tag) === shown);
+      : estimated || shapes.some(({ _tag }) => tile(_tag) === shown);
   const tabStop = isOffered ? shown : shapes[0] && tile(shapes[0]._tag);
 
   const version = (
@@ -226,7 +229,8 @@ export function CadShapeRow(props: {
     label: string,
     badge?: ReactNode,
   ) => {
-    const source = shapes.find(({ _tag }) => tile(_tag) === shape);
+    const temporary = shape === "local" && !!props.estimate;
+    const source = temporary ? undefined : shapes.find(({ _tag }) => tile(_tag) === shape);
     const retry = shape === "local" ? props.retryPreview : null;
     return (
       <Version
@@ -245,7 +249,7 @@ export function CadShapeRow(props: {
         aria-pressed={!retry && shape === shown && !(shape === "local" && waitingForPreview)}
         // One stop for the Tab key, because there can be a hundred milestones. Arrows do the rest.
         tabIndex={shape === tabStop ? 0 : -1}
-        disabled={!retry && source === undefined}
+        disabled={!retry && !temporary && source === undefined}
         onClick={retry ?? (() => props.onShow(shape))}
         picture={
           source && {
@@ -289,6 +293,7 @@ export function CadShapeRow(props: {
       : null;
   const shownNews =
     !isDraftShown ||
+    estimated ||
     (props.savedSizePending && !!partly && !preview) ||
     isOnshapesTurn ||
     (isOpen && !folded) ||

@@ -12,6 +12,7 @@ import {
   type CadModelSource,
   type CadPlacing,
   type CadRequestState,
+  type CadSizeEstimate,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -184,6 +185,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly branch: string | null;
     readonly source: CadModelSource;
     readonly rowsRevision: number | null;
+    readonly estimateRevision: number | undefined;
     readonly result: CadLocalResult | null;
     readonly provisional: boolean;
   } | null>(null);
@@ -570,6 +572,14 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       (branch === null ||
         held.branch === branch ||
         (batch?.agreed && held.source._tag !== "batch")) &&
+      // Typing holds the picture, not the fallback behind it. Its real drawing
+      // can take over without committing or discarding the next value.
+      !(
+        held.estimateRevision !== undefined &&
+        newest?._tag === "local" &&
+        newest.draftRevision >= held.estimateRevision &&
+        newest.draftRevision === copy.draftRevision
+      ) &&
       canStay[held.source._tag];
     const milestones = (milestonesQuery.data ?? []).filter((one) => isOfPart(one, copy));
     const found = known.find((one) => one.milestoneId === choice?.milestoneId);
@@ -616,6 +626,51 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       !!draft &&
       ((rowsRevision !== null && rowsRevision > draft.revision) ||
         (liveSource?._tag === "local" && liveSource.draftRevision > draft.revision));
+    // Only a newer edit can keep an estimate already on this canvas.
+    // On the same revision a missing estimate is a withdrawal.
+    const priorEstimate = onScreen?.estimate;
+    const candidate = rebuild?.estimate ?? priorEstimate;
+    const keepEstimate =
+      priorEstimate &&
+      candidate?.modelId === priorEstimate.modelId &&
+      candidate.draftRevision === priorEstimate.draftRevision &&
+      candidate.draftRevision < copy.draftRevision &&
+      rebuild?.rebuilding != null &&
+      (rebuild.rebuilding === copy.draftRevision ||
+        rebuild.rebuilding === candidate.draftRevision) &&
+      rebuild.result?.draftRevision !== copy.draftRevision;
+    const estimatingSize =
+      hasChanges &&
+      partSource &&
+      copy.shapeModelId &&
+      !copy.workingFilesProblem &&
+      !failed &&
+      !withdrawn &&
+      !syncing &&
+      (!isHeld || onScreen?.estimating) &&
+      !isFlipped &&
+      !!draft &&
+      (draft.revision < copy.draftRevision ||
+        (draft.revision === copy.draftRevision && !!sizesOf(draft)));
+    const estimate =
+      estimatingSize &&
+      candidate &&
+      (keepEstimate ||
+        (rebuild?.estimate &&
+          rebuild.rebuilding === copy.draftRevision &&
+          candidate.draftRevision === copy.draftRevision)) &&
+      candidate.baseModelId === copy.shapeModelId &&
+      isSamePart(candidate.source, partSource) &&
+      candidate.source.microversionId === partSource.microversionId &&
+      (source._tag === "synced" ||
+        (source._tag === "local" && source.draftRevision < copy.draftRevision))
+        ? candidate
+        : undefined;
+    const offered = isWanted && picked.shape === "synced" ? undefined : estimate;
+    const replacement =
+      estimatingSize && source._tag === "local" && source.draftRevision === copy.draftRevision
+        ? { source: partSource, draftRevision: copy.draftRevision, baseModelId: copy.shapeModelId }
+        : undefined;
     const result = isHeld
       ? held.result
       : isMilestoneShown
@@ -685,6 +740,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           statusLine={statusLine}
           restoredRevision={original?.revision ?? (restored ? revision : null)}
           closedWarning={closedWarning}
+          estimate={onScreen?.estimating ? "shown" : estimate && !offered ? "available" : null}
           savedSizePending={savedSizePending}
           repeatedResult={repeat}
           onCloseWarning={setClosedWarning}
@@ -777,6 +833,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         visible={visible}
         source={source}
         revision={revision}
+        estimate={offered}
+        replacesEstimate={replacement}
         keepView={isMilestoneChosen || pickedVersion}
         modelId={
           source._tag === "synced"
@@ -818,7 +876,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         }
         isHeld={isFlipped}
       >
-        {(phase, viewer, visibleShape, failure) => (
+        {(phase, viewer, visibleShape, failure, _select, estimating = false) => (
           <OpenedPartStudio
             key={threadKey}
             threadRef={threadRef}
@@ -870,6 +928,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             }
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
+            estimating={estimating}
+            estimate={estimating ? offered : undefined}
             savedSizePending={savedSizePending}
             provisional={provisional}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
@@ -896,7 +956,17 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             }}
             onHoldModel={(isOn) =>
               setHeld(
-                isOn ? { threadKey, branch, source, rowsRevision, result, provisional } : null,
+                isOn
+                  ? {
+                      threadKey,
+                      branch,
+                      source,
+                      rowsRevision,
+                      estimateRevision: onScreen?.estimate?.draftRevision,
+                      result,
+                      provisional,
+                    }
+                  : null,
               )
             }
             openEdits={openEdits}
@@ -1203,6 +1273,8 @@ function ImportForm(props: {
 const DismissedBatch = Schema.NullOr(Schema.String);
 
 interface SeenShape {
+  readonly estimating: boolean;
+  readonly estimate: CadSizeEstimate | undefined;
   readonly facts: CadShapeFacts;
   /** It is the one that was asked for last. */
   readonly isCurrent: boolean;
@@ -1230,6 +1302,8 @@ function OpenedPartStudio(props: {
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
   readonly provisional: boolean;
+  readonly estimating: boolean;
+  readonly estimate: CadSizeEstimate | undefined;
   readonly savedSizePending: boolean;
   readonly updating: boolean;
   readonly previewing: boolean;
@@ -1309,14 +1383,18 @@ function OpenedPartStudio(props: {
     if (isGone) reportGone();
   }, [isGone]);
   const isCurrent = phase === "live" || phase === "still";
-  const { onScreen } = props;
+  const { onScreen, estimating } = props;
   const shownVersion = JSON.stringify([
+    estimating,
+    props.estimate?.modelId,
     onScreen?.source,
     onScreen?.checkedBranch,
     onScreen?.restored?.draftRevision,
     onScreen?.sizes,
   ]);
-  const see = useEffectEvent(() => props.onSee(onScreen && { facts: onScreen, isCurrent }));
+  const see = useEffectEvent(() =>
+    props.onSee(onScreen && { facts: onScreen, isCurrent, estimating, estimate: props.estimate }),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the model knows what is on screen, and the row of shapes beside it has to say the same
   useLayoutEffect(() => {
     see();
@@ -1331,7 +1409,7 @@ function OpenedPartStudio(props: {
     source._tag === "local" && !source.preview ? props.localResult?.partly : undefined;
   const bodyPreview = partial?.bodyPreview === true;
   const { savedSizePending } = props;
-  const provisional = props.provisional || bodyPreview || savedSizePending;
+  const provisional = props.provisional || bodyPreview || savedSizePending || estimating;
   const [wantsToMeasure, setMeasuring] = useState(false);
   const measuring = wantsToMeasure && !provisional;
   /** The part that is cut open, so that another one opens whole. */
@@ -1360,8 +1438,24 @@ function OpenedPartStudio(props: {
     onScreen?.source._tag === "synced" &&
     (onScreen.source.base?.elementId !== copy?.onshape?.source.elementId ||
       onScreen.source.base?.microversionId !== copy?.onshape?.source.microversionId);
+  // While a size swap is painting, neither Main nor the previous size's
+  // warnings describe the incoming drawing. An explicit Main click is different.
+  const swappingSize =
+    (phase === "loading" || phase === "switching") &&
+    !props.pickedVersion &&
+    ((source._tag === "synced" &&
+      copy?.operationCount === 0 &&
+      onScreen?.source._tag === "local" &&
+      onScreen.sizes &&
+      onScreen.source.draftRevision < copy.draftRevision) ||
+      (source._tag === "local" &&
+        onScreen?.source._tag === "synced" &&
+        (savedSizePending || sizesOf(draft))));
   const labelled =
-    isOlderSync || (onScreen?.source._tag === "synced" && (!copy?.onshape || props.restored))
+    swappingSize ||
+    estimating ||
+    isOlderSync ||
+    (onScreen?.source._tag === "synced" && (!copy?.onshape || props.restored))
       ? null
       : onScreen;
   const from = copy?.onshape?.source;
@@ -1392,7 +1486,7 @@ function OpenedPartStudio(props: {
       : null;
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
-  const cutting = cutPart === openPart;
+  const cutting = cutPart === openPart && !estimating;
   // The same canvas can display a superseded drawing without reporting
   // live, or move to a popout. Only its current panel owns the pick mode.
   const lastCanvas = useRef<{ viewer: CadViewer; home: Element | null } | null>(null);
@@ -1645,19 +1739,21 @@ function OpenedPartStudio(props: {
         </p>
       ) : null}
       {/* Before the editing layer, whose controls lie over the arrow. */}
-      {cutting ? (
-        <CadSection
-          key={openPart}
-          viewer={provisional ? null : viewer}
-          unit={draft === null ? "mm" : lengthUnit(draft.workingFeatures)}
-          bar={sectionBar}
-          onClose={() => setCutPart(null)}
-        />
+      {cutPart === openPart ? (
+        <div hidden={estimating}>
+          <CadSection
+            key={openPart}
+            viewer={provisional ? null : viewer}
+            unit={draft === null ? "mm" : lengthUnit(draft.workingFeatures)}
+            bar={estimating ? null : sectionBar}
+            onClose={() => setCutPart(null)}
+          />
+        </div>
       ) : null}
       {draft === null || shows === null ? null : (
         <EditLayer
           threadRef={threadRef}
-          viewer={bodyPreview || isOlderSync || savedSizePending ? null : viewer}
+          viewer={bodyPreview || isOlderSync || savedSizePending || estimating ? null : viewer}
           writer={writer ?? undefined}
           draft={draft}
           batch={isOther ? null : latest}

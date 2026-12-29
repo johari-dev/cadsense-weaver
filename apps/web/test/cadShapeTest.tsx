@@ -187,6 +187,8 @@ export async function openPanel(
   await expect.element(panel).toBeVisible();
   return {
     cad,
+    /** A different color for a temporary file delivered outside readModel. */
+    temporaryFile: files.get("batch")!,
     asked,
     replaced,
     inaccessible,
