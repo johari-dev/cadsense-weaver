@@ -134,13 +134,15 @@ export function compareDrawn(
   )
     return unavailable;
   const inventory = new Set(partIds);
+  const doubtful = new Set(evidence.doubtful);
   const complete =
+    !doubtful.size &&
     partIds &&
     inventory.size === partIds.length &&
     inventory.size === theirs.size &&
     partIds.every((id) => theirs.has(id));
   const causes: CadDraftCause[] = [];
-  let uncertain = false;
+  let uncertain = doubtful.size > 0;
   type Body = (typeof here.header.parts)[number];
   const describe = ({ partId, name }: Body) => ({ partId, name: name.trim() || partId });
   const report = (part: Body, one: Part, two: Part) => {
@@ -167,7 +169,9 @@ export function compareDrawn(
     const other = theirs.get(id);
     theirs.delete(id);
     if (!other) lostIdentity = true;
-    if (!replacement) continue;
+    // A transform can move a synced body without drawing its size change.
+    // Reserve its identity above, but don't measure the old-size mesh.
+    if (!replacement || doubtful.has(part.partId)) continue;
     const named = { ...part, name: replacement.name };
     if (!other) {
       missing.push(named);
@@ -182,6 +186,9 @@ export function compareDrawn(
   // A vanished id and a new id can denote the same solid. Keep independently
   // measured changes, but don't infer counts from an ambiguous pairing.
   const pairRest = copies.length > 0 || ((whole || bodyPreview) && theirs.size > 0);
+  // A partial rebuild doesn't identify deleted neighbours. A confirmed
+  // inventory gap rules out agreement but can't be blamed on a drawn part.
+  if (complete && (lostIdentity || (!pairRest && theirs.size))) uncertain = true;
   if ((lostIdentity && theirs.size) || (pairRest && !complete)) uncertain = true;
   else if (pairRest) {
     // Copies and fully local models have engine ids. Pair by geometry before

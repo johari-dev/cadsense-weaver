@@ -2025,6 +2025,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           ...(partly?.bodyPreview && { bodyPreview: true }),
           drawn: {
             ...(!partly && { whole: true }),
+            ...(partly?.doubtful.length && { doubtful: partly.doubtful.map((p) => p.partId) }),
             ...(countParts && preview.partIds && { partIds: preview.partIds }),
           },
         },

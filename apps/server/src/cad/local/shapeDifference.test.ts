@@ -1068,9 +1068,9 @@ it("keeps length and position differences on a bar with long straight edges", ()
   assert.strictEqual(comparePreview(before, file(0.505, 0), made).result, "differs");
 });
 
-// A different triangulation, an untouched body, ambiguous ids or a missing download
-// cannot be called a bad edit. An actual move, missing body or extra copy must be named.
-it("compares only drawn bodies and measures changes across different meshes", () => {
+// Different triangulations and doubtful bodies must not cause false alarms.
+// Keep independently measured changes even when an inventory is ambiguous.
+const drawnExample = () => {
   const cylinder = { height: 0.02, outer: oval(0.05, 0.05) };
   const studio = (sides: number, parts: readonly (readonly [string, number])[]) => {
     const from = readShapeFile(solidOf(cylinder, sides));
@@ -1092,6 +1092,63 @@ it("compares only drawn bodies and measures changes across different meshes", ()
     ["kept", 1],
   ]);
   const made = [{ partId: "ours", name: "Plate", syncedPartId: "there" }];
+  return { studio, local, made };
+};
+
+it("skips doubtful bodies after a move or copy but measures independent changes", () => {
+  const { studio, local, made } = drawnExample();
+  for (const copy of [false, true]) {
+    const evidence = {
+      made: [
+        copy ? { partId: "ours", name: "Plate" } : made[0]!,
+        { partId: "kept", name: "Boss", syncedPartId: "boss" },
+      ],
+      bodyPreview: true as const,
+      doubtful: ["ours"],
+      partIds: ["there", "boss"],
+    };
+    const result = (at: number) =>
+      compareDrawn(
+        local,
+        studio(24, [
+          ["there", 0.002],
+          ["boss", at],
+        ]),
+        evidence,
+      );
+    assert.strictEqual(result(1).result, "not-compared");
+    const moved = result(1.002);
+    if (moved.result !== "differs") return assert.fail("lost the known change");
+    assert.deepEqual(
+      moved.causes?.map((cause) => cause._tag === "different" && cause.name),
+      ["Boss"],
+    );
+  }
+});
+
+it("withholds agreement when a complete list gains or loses a synced neighbour", () => {
+  const { studio, local, made } = drawnExample();
+  const inventory = (parts: readonly (readonly [string, number])[]) =>
+    compareDrawn(local, studio(24, parts), { made, partIds: parts.map(([id]) => id) }).result;
+  assert.deepEqual(
+    [
+      inventory([
+        ["there", 0],
+        ["kept", 1],
+        ["extra", 2],
+      ]),
+      inventory([["there", 0]]),
+      inventory([
+        ["there", 0],
+        ["kept", 1],
+      ]),
+    ],
+    ["not-compared", "not-compared", "same"],
+  );
+});
+
+it("compares only drawn bodies and measures changes across different meshes", () => {
+  const { studio, local, made } = drawnExample();
   const check = (
     parts: readonly (readonly [string, number])[],
     partIds = parts.map(([id]) => id),

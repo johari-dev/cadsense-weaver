@@ -56,7 +56,12 @@ export interface CompareRequest {
     readonly made: NonNullable<CadLocalResult["partly"]>["made"];
     readonly bodyPreview?: true;
     /** Advisory comparison of drawn bodies only. Never certifies a preview for Send. */
-    readonly drawn?: { readonly whole?: true; readonly partIds?: readonly string[] };
+    readonly drawn?: {
+      readonly whole?: true;
+      readonly partIds?: readonly string[];
+      /** Local ids whose geometry still omits an edit, even after a move or copy. */
+      readonly doubtful?: readonly string[];
+    };
   };
 }
 
