@@ -9,7 +9,9 @@ import type {
   CadModelSource,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
@@ -37,6 +39,7 @@ import { createPortal } from "react-dom";
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { TooltipScrollDismissArea } from "../../components/ui/tooltip";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
@@ -45,6 +48,7 @@ import { isSendProgress, isSendResult } from "./CadBatchCard";
 import { CAD_NOTE_CLASS } from "./surface";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
+import { cadChanges } from "./cadChanges";
 import { CadPreviewNote } from "./CadPreviewNote";
 import { differs } from "./CadShapeCheck";
 import { stopText } from "./cadErrorText";
@@ -53,7 +57,7 @@ import {
   type studioCheck,
   drawingCoverage,
   hasCoverage,
-  undrawnEdit,
+  undrawnEdits,
   problemName,
   finishedLocalResult,
   isFromSameBase,
@@ -91,6 +95,7 @@ export function CadShapeRow(props: {
   readonly batch: CadBatch | null;
   readonly rebuild: CadLocalRebuild;
   readonly check: ReturnType<typeof studioCheck>;
+  readonly retained: CadLocalRebuild["retained"];
   readonly shownEstimate: CadLocalRebuild["estimate"];
   readonly draft: CadDraft | null;
   readonly onShowComparison: (() => void) | null;
@@ -141,19 +146,34 @@ export function CadShapeRow(props: {
   const localOnScreen = onDraft && !seen.preview && seen.modelId === model;
   const cause =
     localOnScreen || props.check.cause?._tag === "failed" ? props.check.cause : undefined;
-  const coverage = estimated ? drawingCoverage(copy, props.shownEstimate) : props.check.coverage;
-  const missing = estimated ? undrawnEdit(coverage) : props.check.missing;
-  const named =
-    missing &&
-    omittedName(missing, props.draft?.revision === copy.draftRevision ? props.draft : null);
+  const current = props.draft?.revision === copy.draftRevision ? props.draft : null;
+  const saved = useSavedEdits(copy.draftRevision, current);
+  const coverage =
+    props.retained?.coverage ??
+    (estimated ? drawingCoverage(copy, props.shownEstimate) : props.check.coverage);
+  const missing = estimated || props.retained ? undrawnEdits(coverage) : props.check.missing;
+  const interim =
+    !result ||
+    !!result.referencePending ||
+    (!props.retained &&
+      (estimated
+        ? !props.shownEstimate || props.shownEstimate.modelId !== rebuild.estimate?.modelId
+        : !!model && !localOnScreen && !props.seen?.isCurrent));
+  const pending = interim && !localOnScreen && !(estimated && coverage) && !props.pickedVersion;
+  const names = pending ? saved.names : missing.map((edit) => omittedName(edit, current));
+  const first = missing[0];
+  const parts = !pending && first && "missingParts" in first ? first.missingParts : undefined;
+  const omission = !checkedOnScreen && !cause && names.length > 0;
   const issue =
-    cause?._tag === "failed"
-      ? gt`Onshape couldn’t build “${{ name: problemName(cause.problem) }}”.`
-      : cause
-        ? gt`Onshape built “${{ name: cause.name }}” differently.`
-        : named && !checkedOnScreen
-          ? gt`“${{ name: named }}” can’t be shown yet. It appears once Onshape has built it.`
-          : null;
+    cause?._tag === "failed" ? (
+      gt`Onshape couldn’t build “${{ name: problemName(cause.problem) }}”.`
+    ) : cause ? (
+      gt`Onshape built “${{ name: cause.name }}” differently.`
+    ) : omission ? (
+      <UndrawnEdits names={names} parts={parts} deadline={interim ? saved.deadline : null} />
+    ) : !estimated && props.check.missesParts && preview && !checkedOnScreen ? (
+      gt`Some of your changes are not shown`
+    ) : null;
   const news: LocalNews | null =
     !copy.operationCount || copy.workingFilesProblem
       ? null
@@ -250,12 +270,13 @@ export function CadShapeRow(props: {
   const fromOnshape = !!now?.preview;
   const partialPreview = now?.preview?._tag === "partial";
   const waitingForPreview =
+    !props.retained &&
     fromOnshape &&
     shown === "local" &&
     (props.seen?.source._tag !== "local" ||
       props.seen.source.preview?.batchId !== now.preview?.batchId);
   /** The newest finished rebuild is of an older draft. */
-  const isBehind = now !== undefined && now.draftRevision !== copy.draftRevision;
+  const isBehind = !props.retained && now !== undefined && now.draftRevision !== copy.draftRevision;
 
   // While a tool holds this computer's shape, the newest rebuild may have none, and Now is off.
   // The draft from before a message has no tile at all.
@@ -486,17 +507,19 @@ export function CadShapeRow(props: {
                   "relative flex flex-col gap-0.5 wrap-anywhere empty:sr-only",
                 )}
               >
-                {shownNews && (
-                  <p
-                    className={cn(
-                      "font-medium",
-                      warningKey && "px-4",
-                      shownNews.isProblem && "text-warning-foreground",
+                {omission
+                  ? shownNews?.title
+                  : shownNews && (
+                      <p
+                        className={cn(
+                          "font-medium",
+                          warningKey && "px-4",
+                          shownNews.isProblem && "text-warning-foreground",
+                        )}
+                      >
+                        {shownNews.title}
+                      </p>
                     )}
-                  >
-                    {shownNews.title}
-                  </p>
-                )}
                 {shownNews && cause && props.onShowComparison && !checkedOnScreen && (
                   <Button size="xs" variant="outline" onClick={props.onShowComparison}>
                     <T>Show Onshape’s shape</T>
@@ -726,10 +749,74 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
   );
 }
 
-function omittedName(
-  edit: NonNullable<ReturnType<typeof studioCheck>["missing"]>,
-  draft: CadDraft | null,
-) {
+type Omissions = ReturnType<typeof studioCheck>["missing"];
+
+// Copy and draft can arrive in either order. Start the clock with the saved
+// revision and compare its rows only once, when the matching draft arrives.
+function useSavedEdits(revision: number, draft: CadDraft | null) {
+  const [saved, setSaved] = useState(() => ({
+    revision,
+    draft: null as CadDraft | null,
+    names: NO_IDS,
+    deadline: deadlineAfter(1000),
+  }));
+  if (revision !== saved.revision) {
+    setSaved({ ...saved, revision, names: NO_IDS, deadline: deadlineAfter(1000) });
+  } else if (draft && saved.draft?.revision !== revision) {
+    const before = Equal.equals(saved.draft?.manifest?.source, draft.manifest?.source)
+      ? saved.draft
+      : null;
+    const edits = draft.operations.filter(
+      (op) => !before?.operations.some((old) => Equal.equals(old, op)),
+    );
+    const sizes = draft.variableChanges.filter(
+      (size) => !before?.variableChanges.some((old) => Equal.equals(old, size)),
+    );
+    const names = [...cadChanges(edits, draft.baseFeatures), ...sizes].map((edit) => edit.name);
+    setSaved({ ...saved, draft, names });
+  }
+  return saved;
+}
+
+function UndrawnEdits({
+  names,
+  parts,
+  deadline,
+}: {
+  readonly names: readonly string[];
+  readonly parts: readonly string[] | undefined;
+  readonly deadline: number | null;
+}) {
+  const gt = useGT();
+  const elapsed = useDeadlinePassed(deadline);
+  if (deadline !== null && !elapsed) return null;
+  const name = names[0]!;
+  const missing = parts?.[0];
+  const count = (missing ? parts.length : names.length) - 1;
+  const text = missing
+    ? count
+      ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
+      : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
+    : deadline !== null
+      ? count
+        ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
+        : gt`“${{ name }}” isn’t drawn yet.`
+      : count
+        ? gt`“${{ name }}” and ${{ count }} more can’t be shown yet. They appear once Onshape has built them.`
+        : gt`“${{ name }}” can’t be shown yet. It appears once Onshape has built it.`;
+  return (
+    <p className="flex h-14 items-center justify-center font-medium">
+      <SharedTooltipTrigger
+        label={(missing ? parts : names).join(", ")}
+        render={<span tabIndex={0} className="line-clamp-3 leading-4" />}
+      >
+        {text}
+      </SharedTooltipTrigger>
+    </p>
+  );
+}
+
+function omittedName(edit: Omissions[number], draft: CadDraft | null) {
   if (edit.name?.trim()) return edit.name;
   if (!("featureId" in edit)) return edit.elementId;
   const feature =

@@ -607,6 +607,15 @@ it("keeps doubts quiet during a repeat but names actual omissions", async () => 
     app.cad.set(rebuilt({ ...inParts([]), partly: { ...partly!, missesParts: true } })),
   );
   await expect.element(app.panel.getByText("Some of your changes are not shown")).toBeVisible();
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        ...rebuilt({ ...inParts([]), partly: { ...partly!, missesParts: true } }).rebuild,
+        preview: { _tag: "building", draftRevision: 3 },
+      },
+    }),
+  );
+  expect.soft(app.panel.getByText("Some of your changes are not shown").elements()).toHaveLength(1);
   // A change that is not in it is always said.
   const { leftOut } = rebuiltHere(3, "bolts");
   await act(() => app.cad.set(rebuilt(inParts([], leftOut))));

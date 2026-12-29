@@ -4700,6 +4700,25 @@
   ],
   "5ce0a9e744bc0d05": "Formen",
   "561cb97be847181e": "Onshape",
+  "30a2223e423dd390": [
+    "„",
+    ["missing"],
+    "“ und ",
+    ["count"],
+    " weitere zeigen „",
+    ["name"],
+    "“ noch nicht."
+  ],
+  "6d19ddf0708e6f89": ["„", ["missing"], "“ zeigt „", ["name"], "“ noch nicht."],
+  "1e856ca50b30c1cc": ["„", ["name"], "“ und ", ["count"], " weitere sind noch nicht gezeichnet."],
+  "5ff4daef15e9c082": ["„", ["name"], "“ ist noch nicht gezeichnet."],
+  "9d08a0bbb4ffd1db": [
+    "„",
+    ["name"],
+    "“ und ",
+    ["count"],
+    " weitere sind noch nicht sichtbar. Sie erscheinen, sobald Onshape sie erstellt hat."
+  ],
   "07666d7c51844529": "Haupt",
   "2924c027ab8ca81d": "Haupt, von Onshape",
   "b33170f529f000d0": "Dieser Computer",

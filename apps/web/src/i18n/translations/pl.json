@@ -4942,6 +4942,31 @@
   ],
   "5ce0a9e744bc0d05": "Kształty",
   "561cb97be847181e": "Onshape",
+  "30a2223e423dd390": [
+    "Na części „",
+    ["missing"],
+    "” i innych (",
+    ["count"],
+    ") jeszcze nie widać „",
+    ["name"],
+    "”."
+  ],
+  "6d19ddf0708e6f89": ["Na części „", ["missing"], "” jeszcze nie widać „", ["name"], "”."],
+  "1e856ca50b30c1cc": [
+    "„",
+    ["name"],
+    "” i pozostałe elementy (",
+    ["count"],
+    ") nie są jeszcze narysowane."
+  ],
+  "5ff4daef15e9c082": ["Jeszcze nie narysowano „", ["name"], "”."],
+  "9d08a0bbb4ffd1db": [
+    "„",
+    ["name"],
+    "” i pozostałe elementy (",
+    ["count"],
+    ") będą widoczne, gdy Onshape je zbuduje."
+  ],
   "07666d7c51844529": "Główny",
   "2924c027ab8ca81d": "Główny, z Onshape",
   "b33170f529f000d0": "Ten komputer",

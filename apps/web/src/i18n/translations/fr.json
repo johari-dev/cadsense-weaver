@@ -4701,6 +4701,31 @@
   ],
   "5ce0a9e744bc0d05": "Formes",
   "561cb97be847181e": "Onshape",
+  "30a2223e423dd390": [
+    "« ",
+    ["missing"],
+    " » et ",
+    ["count"],
+    " autres pièces ne montrent pas encore « ",
+    ["name"],
+    " »."
+  ],
+  "6d19ddf0708e6f89": ["« ", ["missing"], " » ne montre pas encore « ", ["name"], " »."],
+  "1e856ca50b30c1cc": [
+    "« ",
+    ["name"],
+    " » et ",
+    ["count"],
+    " autres éléments ne sont pas encore dessinés."
+  ],
+  "5ff4daef15e9c082": ["« ", ["name"], " » n’est pas encore dessiné."],
+  "9d08a0bbb4ffd1db": [
+    "« ",
+    ["name"],
+    " » et ",
+    ["count"],
+    " autres éléments seront visibles une fois générés par Onshape."
+  ],
   "07666d7c51844529": "Principal",
   "2924c027ab8ca81d": "Principal, d'Onshape",
   "b33170f529f000d0": "Cet ordinateur",

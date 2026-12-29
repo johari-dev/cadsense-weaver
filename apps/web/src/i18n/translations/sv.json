@@ -4668,6 +4668,25 @@
   ],
   "5ce0a9e744bc0d05": "Former",
   "561cb97be847181e": "Onshape",
+  "30a2223e423dd390": [
+    "”",
+    ["missing"],
+    "” och ",
+    ["count"],
+    " till visar inte ”",
+    ["name"],
+    "” än."
+  ],
+  "6d19ddf0708e6f89": ["”", ["missing"], "” visar inte ”", ["name"], "” än."],
+  "1e856ca50b30c1cc": ["”", ["name"], "” och ", ["count"], " till har inte ritats än."],
+  "5ff4daef15e9c082": ["”", ["name"], "” har inte ritats än."],
+  "9d08a0bbb4ffd1db": [
+    "”",
+    ["name"],
+    "” och ",
+    ["count"],
+    " till kan inte visas än. De visas när Onshape har byggt klart dem."
+  ],
   "07666d7c51844529": "Huvud",
   "2924c027ab8ca81d": "Huvud, från Onshape",
   "b33170f529f000d0": "Den här datorn",

@@ -4677,6 +4677,25 @@
   ],
   "5ce0a9e744bc0d05": "Formas",
   "561cb97be847181e": "Onshape",
+  "30a2223e423dd390": [
+    "«",
+    ["missing"],
+    "» y ",
+    ["count"],
+    " más aún no reflejan «",
+    ["name"],
+    "»."
+  ],
+  "6d19ddf0708e6f89": ["«", ["missing"], "» aún no refleja «", ["name"], "»."],
+  "1e856ca50b30c1cc": ["Aún no se han dibujado «", ["name"], "» y ", ["count"], " más."],
+  "5ff4daef15e9c082": ["Aún no se ha dibujado «", ["name"], "»."],
+  "9d08a0bbb4ffd1db": [
+    "«",
+    ["name"],
+    "» y ",
+    ["count"],
+    " más aún no se pueden mostrar. Aparecerán cuando Onshape los genere."
+  ],
   "07666d7c51844529": "Principal",
   "2924c027ab8ca81d": "Principal, de Onshape",
   "b33170f529f000d0": "Este equipo",

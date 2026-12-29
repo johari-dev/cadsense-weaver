@@ -82,6 +82,8 @@ import {
   sizesOf,
   studioDrawing,
   studioCheck,
+  drawingCoverage,
+  hasCoverage,
   showsRebasedSizes,
   type CadShape,
 } from "./cadStage";
@@ -305,6 +307,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const base = JSON.stringify([partNow?.onshape?.source, historySince]);
   const [seen, setSeen] = useState<(SeenShape & { readonly threadKey: string }) | null>(null);
   const onScreen = seen?.threadKey === threadKey ? seen : null;
+  const [lastKept, setLastKept] = useState<{
+    revision: number;
+    picture: NonNullable<CadLocalRebuild["retained"]>;
+  }>();
   const shownId = (visible && onScreen?.facts.milestone?.milestoneId) || null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat says beside the message which one is on screen
   useEffect(() => {
@@ -444,14 +450,43 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           ])
         : undefined;
     const choseComparison = comparison !== undefined && picked?.comparison === comparison;
+    // The server can vouch for a previous picture, but cannot reload it.
+    // Keep its identity separate from the new edit's coverage. A checked
+    // file withdraws the offer before it replaces the picture on screen.
+    const painted =
+      before &&
+      (onScreen?.paintedEstimate ??
+        (before._tag === "local" && !before.preview ? before : undefined));
+    const offer =
+      rebuild?.retained ??
+      (check.file && lastKept?.revision === copy.draftRevision ? lastKept.picture : undefined);
+    const kept =
+      offer &&
+      painted &&
+      hasChanges &&
+      !copy.workingFilesProblem &&
+      rebuild?.result?.draftRevision === copy.draftRevision &&
+      offer.draftRevision < copy.draftRevision &&
+      offer.modelId === painted.modelId &&
+      offer.draftRevision === painted.draftRevision &&
+      hasCoverage(
+        drawingCoverage(copy, { draftRevision: copy.draftRevision, coverage: offer.coverage }),
+      )
+        ? offer
+        : undefined;
+    if (lastKept?.picture !== kept || (kept && lastKept?.revision !== copy.draftRevision)) {
+      setLastKept(kept ? { revision: copy.draftRevision, picture: kept } : undefined);
+    }
+    const keepLocal = !!kept && !check.file && !onScreen?.paintedEstimate;
     const shapes = shapesOf(
       copy,
       batch,
       rebuild,
-      before?._tag === "local" && before.preview?.batchId !== missingPreview?.id
+      before?._tag === "local" && (keepLocal || before.preview?.batchId !== missingPreview?.id)
         ? before
         : undefined,
       check.hold && !choseComparison,
+      keepLocal,
     );
     const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
     const branch = hasBranch ? `${batch?.batchId} ${batch?.checkedBranch}` : null;
@@ -654,8 +689,18 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const priorEstimate = onScreen?.estimate;
     const building = rebuild?.rebuilding;
     const published = rebuild?.estimate;
+    // The worker explicitly keeps the quick picture when the final local
+    // file lost an edit. Never infer that choice from a previous estimate.
+    const keptEstimate =
+      building === null &&
+      rebuild?.result?.draftRevision === copy.draftRevision &&
+      !check.file &&
+      hasCoverage(drawingCoverage(copy, published));
+    const earlierEstimate = kept && !check.file ? onScreen?.paintedEstimate : undefined;
     const candidate =
-      building === copy.draftRevision && published?.draftRevision === building
+      earlierEstimate ??
+      ((building === copy.draftRevision || keptEstimate) &&
+      published?.draftRevision === copy.draftRevision
         ? published
         : priorEstimate &&
             building != null &&
@@ -664,14 +709,14 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               (copy.draftRevision > priorEstimate.draftRevision &&
                 published?.modelId === priorEstimate.modelId))
           ? priorEstimate
-          : undefined;
+          : undefined);
     const estimatingSize =
       hasChanges &&
       partSource &&
       copy.shapeModelId &&
       !copy.workingFilesProblem &&
       !failed &&
-      !withdrawn &&
+      (!withdrawn || keptEstimate || !!earlierEstimate) &&
       !syncing &&
       (!isHeld || onScreen?.estimating) &&
       !isFlipped &&
@@ -690,7 +735,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       isSamePart(candidate.source, partSource) &&
       candidate.source.microversionId === partSource.microversionId &&
       (source._tag === "synced" ||
-        (source._tag === "local" && source.draftRevision < candidate.draftRevision))
+        (source._tag === "local" &&
+          (earlierEstimate ||
+            source.draftRevision < candidate.draftRevision ||
+            (keptEstimate && !source.preview && source.draftRevision === candidate.draftRevision))))
         ? candidate
         : undefined;
     const offered = isWanted && picked.shape === "synced" ? undefined : estimate;
@@ -702,7 +750,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       ? held.result
       : isMilestoneShown
         ? milestoneShape.result
-        : source === retained && onScreen
+        : (source === retained || (keepLocal && source === before)) && onScreen
           ? onScreen.facts.localResult
           : (rebuild?.result ?? null);
     const studioPicture =
@@ -780,7 +828,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           key={`shapes ${threadKey}`}
           statusLine={statusLine}
           check={check}
-          shownEstimate={onScreen?.estimating ? onScreen.estimate : undefined}
+          retained={kept}
+          shownEstimate={onScreen?.paintedEstimate}
           draft={draft}
           onShowComparison={
             comparison && !choseComparison && !expired ? () => showShape("local", comparison) : null
@@ -899,7 +948,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               : source.modelId
         }
         facts={
-          source === retained && onScreen
+          (source === retained || (keepLocal && source === before)) && onScreen
             ? onScreen.facts
             : {
                 source,
@@ -929,7 +978,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         }
         isHeld={isFlipped}
       >
-        {(phase, viewer, visibleShape, failure, _select, estimating = false) => (
+        {(phase, viewer, visibleShape, failure, _select, estimating = false, paintedEstimate) => (
           <OpenedPartStudio
             key={threadKey}
             threadRef={threadRef}
@@ -954,6 +1003,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             nowPreviewId={now?._tag === "local" ? now.preview?.batchId : undefined}
             localResult={result}
             updating={
+              !!kept ||
               (!repeat &&
                 rebuild?.rebuilding != null &&
                 rebuild.rebuilding >= copy.draftRevision) ||
@@ -961,7 +1011,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               // Keep the previous size quiet through the receipt and file swap.
               (visibleShape?.source._tag === "local" &&
                 !visibleShape.source.preview &&
-                !!(visibleShape.sizes || sizesOf(draft)) &&
+                (!!(visibleShape.sizes || sizesOf(draft)) || (!isHeld && hasChanges)) &&
                 (syncing ||
                   !!batch?.finishing ||
                   sizePending ||
@@ -983,6 +1033,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
             estimating={estimating}
+            paintedEstimate={paintedEstimate}
             estimate={
               estimating
                 ? (offered ??
@@ -1337,6 +1388,7 @@ const DismissedBatch = Schema.NullOr(Schema.String);
 interface SeenShape {
   readonly estimating: boolean;
   readonly estimate: CadSizeEstimate | undefined;
+  readonly paintedEstimate: CadSizeEstimate | undefined;
   readonly facts: CadShapeFacts;
   /** It is the one that was asked for last. */
   readonly isCurrent: boolean;
@@ -1367,6 +1419,7 @@ function OpenedPartStudio(props: {
   readonly provisional: boolean;
   readonly estimating: boolean;
   readonly estimate: CadSizeEstimate | undefined;
+  readonly paintedEstimate: CadSizeEstimate | undefined;
   readonly savedSizePending: boolean;
   readonly updating: boolean;
   readonly previewing: boolean;
@@ -1450,13 +1503,22 @@ function OpenedPartStudio(props: {
   const shownVersion = JSON.stringify([
     estimating,
     props.estimate?.modelId,
+    props.paintedEstimate?.modelId,
     onScreen?.source,
     onScreen?.checkedBranch,
     onScreen?.restored?.draftRevision,
     onScreen?.sizes,
   ]);
   const see = useEffectEvent(() =>
-    props.onSee(onScreen && { facts: onScreen, isCurrent, estimating, estimate: props.estimate }),
+    props.onSee(
+      onScreen && {
+        facts: onScreen,
+        isCurrent,
+        estimating,
+        estimate: props.estimate,
+        paintedEstimate: props.paintedEstimate,
+      },
+    ),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the model knows what is on screen, and the row of shapes beside it has to say the same
   useLayoutEffect(() => {

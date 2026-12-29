@@ -4624,6 +4624,25 @@
   ],
   "5ce0a9e744bc0d05": "Shapes",
   "561cb97be847181e": "Onshape",
+  "30a2223e423dd390": [
+    "“",
+    ["missing"],
+    "” and ",
+    ["count"],
+    " more don’t show “",
+    ["name"],
+    "” yet."
+  ],
+  "6d19ddf0708e6f89": ["“", ["missing"], "” doesn’t show “", ["name"], "” yet."],
+  "1e856ca50b30c1cc": ["“", ["name"], "” and ", ["count"], " more aren’t drawn yet."],
+  "5ff4daef15e9c082": ["“", ["name"], "” isn’t drawn yet."],
+  "9d08a0bbb4ffd1db": [
+    "“",
+    ["name"],
+    "” and ",
+    ["count"],
+    " more can’t be shown yet. They appear once Onshape has built them."
+  ],
   "07666d7c51844529": "Main",
   "2924c027ab8ca81d": "Main, from Onshape",
   "b33170f529f000d0": "This computer",
