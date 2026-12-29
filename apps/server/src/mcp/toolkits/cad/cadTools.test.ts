@@ -1251,9 +1251,12 @@ it("keeps withheld plates separate from removals in both directions", () => {
   const rail = { partId: "rail", name: "Rail", shape: "long" };
   const full = { parts: [lid, rail] };
   const twin = { ...lid, partId: "twin" };
-  expect(
-    partChanges({ parts: [lid, twin] }, { parts: [lid], doubtful: [twin], missing: ["Lid"] }),
-  ).toBe("Not drawn: Lid.");
+  for (const doubtful of [[twin], []]) {
+    const twins = { parts: [lid, twin] };
+    const partial = { parts: [lid], doubtful, missing: ["Lid"], incomplete: true };
+    expect(partChanges(twins, partial)).toBe("Not drawn: Lid.");
+    expect(partChanges(partial, twins)).toBe("Not drawn previously: Lid.");
+  }
   for (const partial of [
     { parts: [rail], doubtful: [lid], incomplete: true },
     { parts: [rail], missing: ["Lid"], incomplete: true },

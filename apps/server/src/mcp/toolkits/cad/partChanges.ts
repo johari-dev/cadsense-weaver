@@ -27,8 +27,8 @@ function drawing({ parts, made = [], doubtful = [], missing = [] }: Drawing) {
   const omitted = doubtful.filter((part) => !visible.has(part.partId));
   const omittedIds = new Set(omitted.map((part) => part.partId));
   const absent = new Set(omitted.map((part) => part.name || part.partId));
-  const byNameOnly = new Set(missing.filter((name) => !absent.has(name) && !shown.has(name)));
-  for (const name of byNameOnly) absent.add(name);
+  const byNameOnly = new Set(missing.filter((name) => !absent.has(name)));
+  for (const name of byNameOnly) if (!shown.has(name)) absent.add(name);
   return {
     parts: parts.map((part) => ({
       ...part,
@@ -36,7 +36,18 @@ function drawing({ parts, made = [], doubtful = [], missing = [] }: Drawing) {
       uncertain: uncertain.has(part.partId),
     })),
     absent,
-    includes: (part: DrawingPart) => !omittedIds.has(part.partId) && !byNameOnly.has(label(part)),
+    includes: (part: DrawingPart) => !omittedIds.has(part.partId),
+    // A trailing operation can leave only the name of a withheld body.
+    // Match visible siblings first, then withhold any ambiguous difference.
+    unpaired(parts: Set<DrawingPart>) {
+      const known = [];
+      for (const part of parts) {
+        const name = label(part);
+        if (byNameOnly.has(name)) absent.add(name);
+        else known.push(name);
+      }
+      return known;
+    },
   };
 }
 
@@ -69,8 +80,8 @@ export function partChanges(before: Drawing, after: Drawing) {
     }
   }
   const changed = different.filter((part) => !unmatched.has(part)).map(label);
-  const added = [...unmatched].map(label);
-  const removed = [...remaining].map(label);
+  const added = prior.unpaired(unmatched);
+  const removed = current.unpaired(remaining);
   const total = `${after.parts.length} ${after.parts.length === 1 ? "part" : "parts"}`;
   const lines = [];
   if (changed.length) lines.push(`Changed: ${names(changed, 6)} (${changed.length} of ${total}).`);
@@ -84,11 +95,12 @@ export function partChanges(before: Drawing, after: Drawing) {
   const incomplete = before.incomplete || after.incomplete;
   if (!lines.length && !current.absent.size && !previously.length && !incomplete)
     lines.push("Nothing changed in the drawing.");
-  if (same && (different.length || removed.length || unsure)) {
+  const others = changed.length + added.length;
+  if (same && (others || removed.length || unsure)) {
     lines.push(
       same === 1
-        ? `${different.length ? "The other" : "One"} part looks as before.`
-        : `${different.length ? "The other" : "All"} ${same} look as before.`,
+        ? `${others ? "The other" : "One"} part looks as before.`
+        : `${others ? "The other" : "All"} ${same} look as before.`,
     );
     if (unsure)
       lines.push(
