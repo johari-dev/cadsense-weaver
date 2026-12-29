@@ -173,6 +173,14 @@ export function CadShapeRow(props: {
   const parts = pending
     ? []
     : missing.map((edit) => ("missingParts" in edit ? edit.missingParts : undefined));
+  const first = missing[0];
+  const deleted = pending
+    ? saved.deleted
+    : !!first &&
+      "featureId" in first &&
+      current?.operations.some(
+        (op) => op._tag === "delete-feature" && op.featureId === first.featureId,
+      );
   const omission = !checkedOnScreen && !cause && names.length > 0;
   const issue =
     cause?._tag === "failed" ? (
@@ -180,7 +188,12 @@ export function CadShapeRow(props: {
     ) : cause ? (
       gt`Onshape built “${{ name: cause.name }}” differently.`
     ) : omission ? (
-      <UndrawnEdits names={names} parts={parts} deadline={interim ? saved.deadline : null} />
+      <UndrawnEdits
+        deleted={!!deleted}
+        names={names}
+        parts={parts}
+        deadline={interim ? saved.deadline : null}
+      />
     ) : !estimated && props.check.missesParts && preview && !checkedOnScreen ? (
       gt`Some of your changes are not shown`
     ) : null;
@@ -772,6 +785,7 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
     draft: null as CadDraft | null,
     names: NO_IDS,
     changed: new Map<string, number>(),
+    deleted: false,
     deadline: deadlineAfter(1000),
   }));
   if (revision !== saved.revision) {
@@ -789,16 +803,24 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
     const changes = [...cadChanges(edits, draft.baseFeatures), ...sizes];
     const changed = new Map(before ? saved.changed : undefined);
     for (const edit of changes) changed.set(editKey(edit), revision);
-    setSaved({ ...saved, draft, names: changes.map((edit) => edit.name), changed });
+    setSaved({
+      ...saved,
+      draft,
+      names: changes.map((edit) => edit.name),
+      deleted: edits[0]?._tag === "delete-feature",
+      changed,
+    });
   }
   return saved;
 }
 
 function UndrawnEdits({
+  deleted,
   names,
   parts,
   deadline,
 }: {
+  readonly deleted: boolean;
   readonly names: readonly string[];
   readonly parts: readonly (readonly string[] | undefined)[];
   readonly deadline: number | null;
@@ -817,17 +839,21 @@ function UndrawnEdits({
           const omitted = parts[index];
           return omitted?.length ? `${label} (${omitted.join(", ")})` : label;
         });
-  const text = missing
+  const text = deleted
     ? count
-      ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
-      : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
-    : deadline !== null
+      ? gt`“${{ name }}” and ${{ count }} more are deleted but still shown here.`
+      : gt`“${{ name }}” is deleted but still shown here.`
+    : missing
       ? count
-        ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
-        : gt`“${{ name }}” isn’t drawn yet.`
-      : count
-        ? gt`“${{ name }}” and ${{ count }} more can’t be shown yet. They appear once Onshape has built them.`
-        : gt`“${{ name }}” can’t be shown yet. It appears once Onshape has built it.`;
+        ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
+        : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
+      : deadline !== null
+        ? count
+          ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
+          : gt`“${{ name }}” isn’t drawn yet.`
+        : count
+          ? gt`“${{ name }}” and ${{ count }} more can’t be shown yet. They appear once Onshape has built them.`
+          : gt`“${{ name }}” can’t be shown yet. It appears once Onshape has built it.`;
   return (
     <p className="flex h-14 items-center justify-center font-medium">
       <SharedTooltipTrigger

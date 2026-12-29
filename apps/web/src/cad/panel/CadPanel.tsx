@@ -457,15 +457,30 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       before &&
       (onScreen?.paintedEstimate ??
         (before._tag === "local" && !before.preview ? before : undefined));
+    // After a second save the worker can still report a previous result
+    // without a file. Carry the picture, never the old list of missing edits.
+    const betweenSaves =
+      lastKept &&
+      rebuild &&
+      !check.file &&
+      !check.model &&
+      !rebuild.estimate &&
+      rebuild.preview?._tag !== "failed" &&
+      ((rebuild.rebuilding !== null && rebuild.rebuilding > lastKept.revision) ||
+        (copy.draftRevision > lastKept.revision &&
+          rebuild.result?.draftRevision === lastKept.revision));
+    const currentOffer =
+      rebuild?.result?.draftRevision === copy.draftRevision ? rebuild.retained : undefined;
     const offer =
-      rebuild?.retained ??
-      (check.file && lastKept?.revision === copy.draftRevision ? lastKept.picture : undefined);
+      currentOffer ??
+      (betweenSaves || (check.file && lastKept?.revision === copy.draftRevision)
+        ? lastKept?.picture
+        : undefined);
     const kept =
       offer &&
       painted &&
       hasChanges &&
       !copy.workingFilesProblem &&
-      rebuild?.result?.draftRevision === copy.draftRevision &&
       offer.draftRevision < copy.draftRevision &&
       offer.modelId === painted.modelId &&
       offer.draftRevision === painted.draftRevision &&
@@ -474,8 +489,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       )
         ? offer
         : undefined;
-    if (lastKept?.picture !== kept || (kept && lastKept?.revision !== copy.draftRevision)) {
-      setLastKept(kept ? { revision: copy.draftRevision, picture: kept } : undefined);
+    const keptRevision = currentOffer ? copy.draftRevision : lastKept?.revision;
+    if (lastKept?.picture !== kept || (kept && lastKept?.revision !== keptRevision)) {
+      setLastKept(
+        kept && keptRevision !== undefined ? { revision: keptRevision, picture: kept } : undefined,
+      );
     }
     const keepLocal = !!kept && !check.file && !onScreen?.paintedEstimate;
     const shapes = shapesOf(
@@ -833,7 +851,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           key={`shapes ${threadKey}`}
           statusLine={statusLine}
           check={check}
-          retained={kept}
+          retained={keptRevision === copy.draftRevision ? kept : undefined}
           shownEstimate={onScreen?.paintedEstimate}
           draft={draft}
           onShowComparison={
