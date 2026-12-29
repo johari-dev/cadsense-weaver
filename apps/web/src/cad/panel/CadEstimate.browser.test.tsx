@@ -195,7 +195,7 @@ it("follows Enter from 60 to 48 and back to 60 with the rows held", async () => 
 });
 
 // A new keystroke holds the visible picture. It must not request Main behind the editor.
-it.each(["real", "second Enter", "local", "idle", "typing again", "withdrawn", "section"])(
+it.each(["real", "second Enter", "local", "idle", "typing again", "before copy", "during download", "withdrawn", "section"])(
   "keeps the visible estimate while typing the next size (%s)",
   async (order) => {
     const { Model } = cadPanelSlots;
@@ -265,9 +265,31 @@ it.each(["real", "second Enter", "local", "idle", "typing again", "withdrawn", "
       expect(now.element()).toHaveAttribute("aria-pressed", "true");
       return;
     }
+    const file = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => file.resolve() };
+    if (order === "during download") {
+      app.waiting.of = ["local"];
+      app.waiting.for = file.promise;
+      await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
+      await expect.poll(() => app.asked.at(-1)?._tag).toBe("local");
+      expect(app.model()).toBe("batch");
+    }
+    if (order === "before copy") {
+      // The rebuild can lead the debounced local copy subscription.
+      await act(() => app.cad.set(rebuilt(null, 4)));
+      expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
+      await act(() => app.cad.set({ rebuild: withEstimate(app, 4) }));
+      expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
+    }
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => app.cad.draft()?.revision).toBe(4);
+    if (order === "before copy") {
+      await expect.poll(() => offered.at(-1)).toBe("ephemeral-4");
+      return;
+    }
+    if (order === "during download") offered.length = 0;
     await act(() => app.cad.set(rebuilt(prior, 4)));
+    file.resolve();
     expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
     expect(now.element()).toHaveAttribute("aria-pressed", "true");
     if (order === "idle") {
