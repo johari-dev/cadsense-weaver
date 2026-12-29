@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import { withFeatureIds } from "../batch/featureDiff.ts";
 import { withValues } from "../batch/tables.ts";
 import { sameJson } from "./featureList.ts";
+import type { Reads } from "./PartStudioReads.ts";
 import { type Edits, rebaseExternal } from "./rebaseExternal.ts";
 import { variableChangesOn } from "./variableChanges.ts";
 
@@ -46,6 +47,8 @@ export type Sent = SentTab &
     readonly merged?: CheckedMerge;
     /** Main's size rows and tip were read back. This says nothing about the feature list. */
     readonly readBackSizesAt?: CheckedMerge["microversionId"];
+    /** The selected tab read by the late size check, pinned to readBackSizesAt. */
+    readonly sizeFeatures?: ReturnType<Reads["features"]>;
     /** The cutoff for a second click, in the freshly numbered undo history. */
     readonly onRebased?: (revisionAt: (before: number) => number) => void;
   };

@@ -5,6 +5,7 @@ import {
   CadPartStudioRef,
   CadVariableChange,
   CadVariableStudio,
+  OnshapeApiVersion,
   OnshapeElementId,
   OnshapeFeatureId,
   OnshapeFeatureStatus,
@@ -50,6 +51,7 @@ const Check = Schema.Struct({
   repair: Schema.optionalKey(OnshapeMicroversionId),
 });
 type Check = typeof Check.Type;
+const hasDetails = Schema.is(BatchOnshape.ListDetails);
 const json = Schema.fromJsonString(Check);
 const decode = Schema.decodeEffect(json);
 const encode = Schema.encodeEffect(json);
@@ -219,9 +221,14 @@ export const make = Effect.gen(function* () {
     }
   });
   type Report = (check: Check, tabs: CadOtherTabs) => Effect.Effect<void, CadRequestError>;
-  const verify = Effect.fn("SizeChecks.verify")(function* (check: Check, report: Report) {
+  type Main = ReturnType<typeof BatchOnshape.make>;
+  const verify = Effect.fn("SizeChecks.verify")(function* (
+    check: Check,
+    report: Report,
+    main: Main,
+    selected: ReturnType<Main["listAt"]>,
+  ) {
     const { source, accountId, merged, statuses, batchId } = check;
-    const main = BatchOnshape.make({ bridge, source, accountId });
     if (check.repair && check.features?.length) yield* reconcile(batchId, [], false);
     if (check.complete) return;
     let complete = true;
@@ -232,7 +239,7 @@ export const make = Effect.gen(function* () {
         elementId === source.elementId
           ? main
           : BatchOnshape.make({ bridge, source: { ...source, elementId }, accountId });
-      const now = yield* read(studio.listAt(merged));
+      const now = yield* studio === main ? selected : read(studio.listAt(merged));
       if (now.microversionId !== merged) {
         complete = false;
         return;
@@ -302,8 +309,12 @@ export const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const start = Effect.fnUntraced(function* (check: Check, report: Report) {
     if ((check.complete && !check.repair) || active.has(check.batchId)) return;
+    const main = BatchOnshape.make({ bridge, source: check.source, accountId: check.accountId });
+    // Share just this receipt's immutable selected tab. Reporting sibling results
+    // takes the same action lock as refresh, so refresh must never join verify.
+    const selected = yield* Effect.cached(read(main.listAt(check.merged)));
     active.add(check.batchId);
-    yield* Effect.timed(verify(check, report)).pipe(
+    yield* Effect.timed(verify(check, report, main, selected)).pipe(
       Effect.tap(([elapsed]) =>
         Effect.logInfo("CAD size Send", { rebuildMs: Math.round(Duration.toMillis(elapsed)) }),
       ),
@@ -317,6 +328,21 @@ export const make = Effect.gen(function* () {
       ),
       Effect.interruptible,
       Effect.forkIn(scope),
+    );
+    return selected.pipe(
+      BatchOnshape.refusedMeansBlocked,
+      Effect.flatMap(({ microversionId, features, details, isRolledToEnd }) => {
+        if (microversionId !== check.merged || !hasDetails(details))
+          return Effect.fail(
+            new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" }),
+          );
+        return Effect.succeed({
+          ...details,
+          features,
+          apiVersion: OnshapeApiVersion.literal,
+          ...(isRolledToEnd && { isRolledToEnd: true as const }),
+        });
+      }),
     );
   });
   return { records, save, start, remove, repaired };

@@ -119,6 +119,11 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  S23: "A drawing finishes without saving a shape, clearing recovery, or a successful retry repeats forever.",
+  S19: "Waiting for geometry hides Undo or changes which edits the next Send includes.",
+  S20: "Refresh reads the selected list twice, waits for siblings, or consumes another receipt's list.",
+  S21: "A partial list, wrong API, moved Main or changed history becomes an editable base.",
+  S22: "Sharing a list suppresses a late failure, grants stale edit rights or strands a drawing after restart.",
   S16: "A queued or newer preview writes ahead of the clicked Send and holds the only desktop write slot.",
   S17: "Waiting for Send blocks its own preview, loses the next edit or writes a stale draft after refresh.",
   S18: "A slow drawing after the receipt keeps a fresh preview waiting for a finished Send.",
@@ -389,6 +394,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const comparing = {
     withdrawn: new Set<NonNullable<CadLocalResult["partly"]>>(),
     missingBase: false,
+    failedDrawing: null as Deferred.Deferred<void> | null,
     bodyReads: 0,
     pictures: [] as Array<
       Parameters<CadLocalRebuilds.CadLocalRebuilds["Service"]["comparePreview"]>[0]
@@ -809,6 +815,14 @@ const startWorld = Effect.fn("startWorld")(function* (
           Effect.gen(function* () {
             if (!comparing.missingBase) return null;
             resumedShapes++;
+            // The mirror logs a failed download and finishes its fiber normally.
+            if (comparing.failedDrawing) {
+              const failed = comparing.failedDrawing;
+              comparing.failedDrawing = null;
+              return yield* Effect.forkChild(
+                Deferred.succeed(failed, undefined).pipe(Effect.asVoid),
+              );
+            }
             return yield* Effect.forkChild(
               Effect.yieldNow.pipe(
                 Effect.map(() => {
@@ -957,15 +971,22 @@ const startWorld = Effect.fn("startWorld")(function* (
         keptChanges: Stream.empty,
         keptMilestones: () => Effect.succeed(new Set()),
         dropLocal: () => Effect.void,
-        shapesOf: () =>
-          Effect.succeed({
+        shapesOf: (_, base) => {
+          const source = draft.manifest?.source;
+          const pending =
+            comparing.missingBase &&
+            base?.elementId === source?.elementId &&
+            base?.microversionId === source?.microversionId;
+          return Effect.succeed({
             onshapePath: null,
-            synced: "same",
+            synced: pending ? "other" : "same",
+            ...(pending && { referencePending: true as const }),
             storedAt: null,
             partsWithoutShape: 0,
             localRevision: null,
             milestoneId: null,
-          }),
+          });
+        },
         keepPreview: ({ batchId }) =>
           Effect.sync(() => {
             if (failKeeping) {
@@ -19310,6 +19331,158 @@ for (const late of ["branch rows", "Main rows", "Main tip"] as const)
       yield* world.refreshed;
       assert.strictEqual(world.lastSent()?.readBackSizesAt, onshape.main().microversion);
       assert.isUndefined(world.lastSent()?.merged);
+    }),
+  );
+tableScenario("Size Send: S20 S22 share the selected rebuild before the sibling scan", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.includeListVersions();
+    world.changeVariable();
+    yield* world.built(true);
+    const scanning = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    onshape.interfere({
+      on: isMerge,
+      after: Effect.sync(() => onshape.forceState("Boss", "ERROR")),
+    });
+    onshape.interfere({
+      on: (call) => onshape.calls.some(isMerge) && call.path.endsWith("/elements"),
+      before: Deferred.succeed(scanning, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    yield* world.sendAll;
+    const receipt = yield* world.rested;
+    assert.strictEqual(receipt.state._tag, "merged");
+    yield* Deferred.await(scanning).pipe(Effect.timeout("3 seconds"));
+    yield* world.refreshed;
+    const read = world.lastSent()?.sizeFeatures;
+    assert.isDefined(read);
+    const list = yield* read!.pipe(Effect.timeout("1 second"));
+    assert.include(Object.values(list.featureStatuses), "ERROR");
+    assert.strictEqual(list.libraryVersion, 3200);
+    assert.strictEqual((yield* world.sizeProblem).batchId, receipt.batchId);
+    const pinned = onshape.calls.filter(
+      (call) => isListRead(call) && call.path.includes(`/m/${onshape.main().microversion}/`),
+    );
+    assert.lengthOf(pinned, 1);
+    yield* Deferred.succeed(release, undefined);
+  }),
+);
+tableScenario(
+  "Size Send: S22 resume the drawing without repeating the merge or losing edits",
+  (world) =>
+    Effect.gen(function* () {
+      world.includeListVersions();
+      world.pauseDrawing(Effect.never);
+      world.changeVariable();
+      yield* world.built(true);
+      yield* world.sendAll;
+      yield* world.refreshed;
+      world.changeVariable("width", "42 mm");
+      const edited = world.draft();
+      world.comparing.missingBase = true;
+      world.onRestart(Stream.make(owner));
+      yield* world.restart;
+      yield* turnsForWeaver(world);
+      assert.strictEqual(world.resumedShapes(), 1);
+      assert.deepEqual(world.draft(), edited);
+      assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+    }),
+);
+tableScenario(
+  "Size Send: S23 retry a failed drawing once on restart without another merge",
+  (world) =>
+    Effect.gen(function* () {
+      world.includeListVersions();
+      const failed = yield* Deferred.make<void>();
+      world.pauseDrawing(
+        Effect.sync(() => {
+          world.comparing.missingBase = true;
+          world.comparing.failedDrawing = failed;
+        }),
+      );
+      world.changeVariable();
+      yield* world.built(true);
+      yield* world.sendAll;
+      yield* world.refreshed;
+      yield* Deferred.await(failed).pipe(Effect.timeout("3 seconds"));
+      yield* turnsForWeaver(world);
+      assert.isTrue(world.comparing.missingBase);
+      assert.isEmpty(world.onshape.branches());
+      world.changeVariable("width", "42 mm");
+      const edited = world.draft();
+      world.onRestart(Stream.make(owner));
+      yield* world.restart;
+      yield* turnsForWeaver(world);
+      assert.isFalse(world.comparing.missingBase);
+      assert.strictEqual(world.resumedShapes(), 2);
+      yield* world.restart;
+      yield* turnsForWeaver(world);
+      assert.strictEqual(world.resumed(), 1);
+      assert.deepEqual(world.draft(), edited);
+      assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
+    }),
+);
+tableScenario("Size Send: S20 restart during the pinned read shares its replacement", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.includeListVersions();
+    world.changeVariable();
+    yield* world.built(true);
+    const reading = yield* Deferred.make<void>();
+    const importing = yield* Deferred.make<void>();
+    world.pauseImport(Deferred.succeed(importing, undefined).pipe(Effect.andThen(Effect.never)));
+    onshape.interfere({
+      on: (call) => onshape.calls.some(isMerge) && isListRead(call),
+      before: Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never)),
+    });
+    yield* world.sendAll;
+    yield* Deferred.await(reading).pipe(Effect.timeout("3 seconds"));
+    yield* Deferred.await(importing).pipe(Effect.timeout("3 seconds"));
+    world.pauseImport(Effect.void);
+    world.onRestart(Stream.make(owner));
+    const start = onshape.calls.length;
+    yield* world.restart;
+    yield* world.refreshed.pipe(Effect.timeout("3 seconds"));
+    const shared = world.lastSent()?.sizeFeatures;
+    assert.isDefined(shared);
+    yield* shared!;
+    assert.lengthOf(onshape.calls.slice(start).filter(isListRead), 1);
+    assert.lengthOf(onshape.calls.filter(isMerge), 1);
+  }),
+);
+for (const invalid of ["version", "API", "partial"] as const)
+  tableScenario(`Size Send: S21 reject a mismatched pinned list (${invalid})`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.includeListVersions();
+      world.changeVariable();
+      yield* world.built(true);
+      const before = onshape.main().microversion;
+      for (let attempt = 0; attempt < 3; attempt++)
+        onshape.interfere({
+          on: (call) => onshape.calls.some(isMerge) && isListRead(call),
+          answer: () => ({
+            status: 200,
+            headers: { "x-api-version": invalid === "API" ? "v16" : "v17" },
+            body: {
+              sourceMicroversion: invalid === "version" ? before : onshape.main().microversion,
+              features: [],
+              rollbackIndex: 0,
+              featureStates: {},
+              isComplete: invalid !== "partial",
+            },
+          }),
+        });
+      yield* world.sendAll;
+      yield* world.refreshed;
+      const shared = world.lastSent()?.sizeFeatures;
+      assert.isDefined(shared);
+      const failure = yield* Effect.flip(shared!);
+      assert.strictEqual(
+        failure._tag,
+        invalid === "API" ? "OnshapeVersionMismatchError" : "OnshapeUnavailableError",
+      );
+      assert.lengthOf(onshape.calls.filter(isMerge), 1);
     }),
   );
 tableScenario("Size Send: S2 never merge a write the table still lacks", (world) =>
