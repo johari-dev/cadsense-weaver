@@ -2486,3 +2486,62 @@ it("patterns the visible solids when an unrelated change is withheld", () => {
   expect(result.doubtful.map((p) => p.partId)).toContain("JC");
   expect(readShapeFile(result.file!).header.parts).toHaveLength(5);
 });
+
+// Placement is solved on the engine prefix. Its face must also be present
+// at that same location in the drawing when the mirror runs.
+it.each(["moved", "deleted", "unmatched", "resized", "unchanged"])(
+  "checks the supporting face of a mirror when the reference part is %s",
+  (kind) => {
+    const pin = disc("Pin", 0, "5 mm");
+    const guide = disc("Guide", 30, "10 mm");
+    const seed = [...pin, ...guide];
+    const visible = kind === "unmatched" ? [...pin, ...disc("Guide", 30, "17 mm")] : seed;
+    const base = {
+      ...given(seed),
+      onshape: withPartDetails(asOnshape(visible), (p) => p, {
+        solids: ["JPin", "JGuide"],
+        createdBy: { Pin: ["JPin"], Guide: ["JGuide"] },
+      }),
+    };
+    const prior = {
+      btType: "BTMFeature-134",
+      featureId: "Previous",
+      name: "Previous",
+      featureType: kind === "moved" ? "transform" : "deleteBodies",
+      parameters: [
+        query("entities", bodyOf("Guide")),
+        ...(kind === "moved" ? [
+          choice("transformType", "TransformType", "TRANSLATION_3D"),
+          ...["dx", "dy", "dz"].map((parameterId) => ({
+            btType: "BTMParameterQuantity-147", parameterId, expression: "10 mm",
+          })),
+          flag("makeCopy", false),
+        ] : []),
+      ],
+    };
+    const mirror = {
+      btType: "BTMFeature-134",
+      featureId: "Flip",
+      featureType: "mirror",
+      name: "Flip",
+      parameters: [
+        choice("patternType", "MirrorType", "PART"),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+        query("entities", bodyOf("Pin")),
+        query("mirrorPlane", 'qCapEntity(makeId("Guide"), CapType.END, EntityType.FACE)'),
+      ],
+    };
+    const prefix = kind === "resized" ? [...pin, ...disc("Guide", 30, "15 mm")] : seed;
+    const edits = kind === "moved" || kind === "deleted" ? [prior, mirror] : [mirror];
+    const result = builder().buildPartly({
+      ...given(prefix), changesOnly: true, bodyEdits: decodeFeatures(edits),
+    }, base)!;
+    if (edits.length === 2) expect(result.features.at(-2)?.status).toBe("OK");
+    if (kind === "unchanged" || kind === "resized") {
+      expect(result.features.at(-1)?.status).toBe("OK");
+      expect(shapeDifference(result.file!, asOnshape([...prefix, mirror]))).toBeNull();
+    } else {
+      expect(result.features.at(-1)?.status).toBe("NOT_BUILT");
+    }
+  },
+);
