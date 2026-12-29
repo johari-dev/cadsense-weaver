@@ -3997,6 +3997,7 @@ const endings = [
   "busy undo",
   "busy restored",
   "busy restart",
+  "busy second viewer",
   "busy clear",
   "new base",
   "insertion",
@@ -4113,9 +4114,35 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
             Effect.timeout("3 seconds"),
           );
         });
+        // A second panel opened before the save has already displayed
+        // the partial result. Only the first panel has the older drawing.
+        const second = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
+        const secondAt = (matches: (s: CadLocalRebuild) => boolean) =>
+          SubscriptionRef.changes(second).pipe(
+            Stream.filter((s) => !!s && matches(s)),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+            Effect.timeout("3 seconds"),
+          );
+        if (end === "busy second viewer") {
+          yield* world.rebuilds
+            .withEstimates(input, SubscriptionRef.changes(status), () => Effect.die("no estimate"))
+            .pipe(
+              Stream.runForEach((s) => SubscriptionRef.set(second, s)),
+              Effect.forkScoped,
+            );
+          assert.strictEqual((yield* secondAt(() => true))?.result, rejected.result);
+        }
         yield* setValues(world, { thk: "32 mm" });
         const saved = yield* repeat(null);
+        if (end === "busy second viewer")
+          assert.strictEqual((yield* secondAt((s) => !!s.placingDraft))?.result, rejected.result);
         const busy = yield* repeat((yield* draft).revision);
+        if (end === "busy second viewer") {
+          const otherPanel = yield* secondAt((s) => s.rebuilding === busy?.rebuilding);
+          assert.strictEqual(otherPanel?.result, rejected.result);
+          assert.isUndefined(otherPanel?.retained);
+        }
         if (end === "busy restart") {
           const fresh = yield* world.rebuilds
             .withEstimates(input, SubscriptionRef.changes(status), () => Effect.die("no estimate"))
