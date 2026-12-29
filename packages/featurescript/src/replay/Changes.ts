@@ -53,6 +53,8 @@ export interface Changes {
   readonly gone: ReadonlySet<string>;
   /** Those there are now that weren't there as they are. */
   readonly made: ReadonlySet<string>;
+  /** Equal final geometry, old body id to new. This alone does not establish identity. */
+  readonly sameShape: ReadonlyMap<string, string>;
   /**
    * Which features each one refers to, by id, as they are now, or as they were for one that is gone or
    * suppressed. The same goes for what follows here. Null for one that takes all parts there
@@ -300,6 +302,7 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
   const all = [...was.features.filter(({ id }) => !is.at.has(id)), ...is.features];
 
   const [then, now] = [new Map(bodies), bodiesIn(after.rebuild, print)];
+  const sameShape = new Map<string, string>();
   // Two can be alike. Then the one that was made in the same way is the same one.
   for (const isTwin of [
     (one: Body, other: Body) => one.shape === other.shape && one.way === other.way,
@@ -308,6 +311,7 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
     for (const [id, one] of then) {
       const twin = [...now].find(([, other]) => isTwin(one, other));
       if (!twin) continue;
+      sameShape.set(id, twin[0]);
       then.delete(id);
       now.delete(twin[0]);
     }
@@ -321,6 +325,7 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
     sameCuts,
     gone: new Set(then.keys()),
     made: new Set(now.keys()),
+    sameShape,
     uses: new Map(all.map((one) => [one.id, one.uses])),
     shapedBy: new Map(all.map((one) => [one.id, one.shapedBy])),
     targets: new Map(all.map((one) => [one.id, one.targets])),
