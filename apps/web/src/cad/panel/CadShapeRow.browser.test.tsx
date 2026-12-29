@@ -589,6 +589,8 @@ it("keeps doubts quiet during a repeat but names actual omissions", async () => 
   await using app = await openPanel({ draft, ...rebuilt(inParts(["Belt", "Gear"])) });
   await expect.element(now, SLOW).toHaveAttribute("aria-pressed", "true");
   await expect.poll(app.model, SLOW).toBe("local");
+  // The canvas can draw before the viewer publishes its first label.
+  await expect.element(label, SLOW).toHaveTextContent("Local only");
   const quiet = () => {
     expect.soft(label.element().textContent).toBe("Local only");
     expect.soft(app.panel.element().textContent).not.toMatch(/may be out of date|Shown as before/);
@@ -1489,7 +1491,7 @@ it.each([380, 760])(
     await act(() => app.cad.set({ batch: receipt }));
     await expect.element(button("In Onshape")).toBeEnabled();
     expect.soft(bounds()).toEqual(before);
-    // Hold the new file so the older picture has both warnings at once.
+    // During cleanup keep the painted file’s omission count without a stale warning.
     await expect.element(label, SLOW).toHaveTextContent("Local only3 features not shown");
     const read = Promise.withResolvers<void>();
     using _release = { [Symbol.dispose]: () => read.resolve() };
@@ -1499,8 +1501,10 @@ it.each([380, 760])(
       app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(rebuiltHere(5, "bolts")) }),
     );
     await expect
-      .element(label)
-      .toHaveTextContent("Local onlyWithout your latest changes3 features not shown");
+      .poll(() => app.asked.some((s) => s._tag === "local" && s.draftRevision === 5), SLOW)
+      .toBe(true);
+    await expect.element(label).toHaveTextContent("Local only3 features not shown");
+    await expect.element(label.getByText("3 features not shown")).toBeVisible();
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/send-warnings-${width}.png` });
     expect.soft(bounds()).toEqual(before);
     read.resolve();
@@ -1513,6 +1517,12 @@ it.each([380, 760])(
     );
     await expect.element(button("In Onshape")).not.toBeInTheDocument();
     await expect.element(button("More ways to send")).toBeEnabled();
+    await expect.element(label, SLOW).toHaveTextContent("Local only");
+    await expect.element(now).toHaveAttribute("aria-pressed", "true");
+    // The header names the clean drawing when Now is folded away.
+    await button("Hide shapes").click();
+    await expect.element(label).not.toHaveAttribute("data-silent");
+    await expect.element(label.getByRole("img", { name: "Local only" })).toBeVisible();
     expect(bounds()).toEqual(before);
     await send.click();
     const applied = () => app.cad.calls.filter((call) => call.method === "apply");
