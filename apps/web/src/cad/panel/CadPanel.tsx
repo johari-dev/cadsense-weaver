@@ -612,7 +612,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         : source._tag === "synced"
           ? copy.draftRevision
           : null;
-    const savedSizePending = !!draft && rowsRevision !== null && rowsRevision > draft.revision;
+    const savedSizePending =
+      !!draft &&
+      ((rowsRevision !== null && rowsRevision > draft.revision) ||
+        (liveSource?._tag === "local" && liveSource.draftRevision > draft.revision));
     const result = isHeld
       ? held.result
       : isMilestoneShown
@@ -1390,17 +1393,17 @@ function OpenedPartStudio(props: {
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
   const cutting = cutPart === openPart;
-  // A request for another model leaves the previous canvas interactive.
-  // Change its pick mode only when the viewer reports a live drawing.
-  const [blockedViewer, setBlockedViewer] = useState<CadViewer | null>(null);
-  if (viewer && blockedViewer !== (savedSizePending ? viewer : null))
-    setBlockedViewer(savedSizePending ? viewer : null);
+  // A superseded drawing can reach the canvas without ever reporting live.
+  // Keep picking off until the live drawing and its rows are both available.
+  const [canvasViewer, setCanvasViewer] = useState(viewer);
+  if (viewer && canvasViewer !== viewer) setCanvasViewer(viewer);
+  const canPick = viewer !== null && !savedSizePending;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- switch the shared viewer's pick mode before it can receive input
   useLayoutEffect(() => {
-    if (!blockedViewer) return;
-    blockedViewer.setPickMode("none");
-    return () => blockedViewer.setPickMode("geometry");
-  }, [blockedViewer]);
+    if (!canvasViewer || canPick) return;
+    canvasViewer.setPickMode("none");
+    return () => canvasViewer.setPickMode("geometry");
+  }, [canvasViewer, canPick]);
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
   // A milestone is not the draft, so there is nothing on it to edit. What is only there while a button is
   // held is not for editing either.

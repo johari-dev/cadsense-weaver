@@ -886,6 +886,7 @@ it.each([
   "newer edit",
   "measuring",
   "two saves",
+  "superseded",
   "later typing",
   "restoring",
   "section",
@@ -955,7 +956,50 @@ it.each([
     expect(field.element()).toHaveValue("55 mm");
     return;
   }
-  const result = order === "repeat" ? partialSize(4) : rebuiltHere(4);
+  const viewer = live.viewer!;
+  const verifyNoPick = async () => {
+    const picked = vi.fn();
+    using _off = { [Symbol.dispose]: viewer.onSelect(picked) };
+    await page.elementLocator(viewer.canvas).click();
+    await viewer.capture();
+    expect(picked).not.toHaveBeenCalled();
+  };
+  const saveAgain = async (finishFirst?: () => Promise<void>) => {
+    await userEvent.fill(field, "42 mm");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => app.cad.draft()?.revision).toBe(5);
+    expect(button("Measure").element()).toBeDisabled();
+    const second = Promise.withResolvers<void>();
+    using _finish = { [Symbol.dispose]: () => second.resolve() };
+    app.waiting.of = ["local"];
+    app.waiting.for = second.promise;
+    await act(() => app.cad.set(rebuilt(rebuiltHere(5))));
+    await expect.poll(() => app.asked.at(-1)).toMatchObject({ draftRevision: 5 });
+    await finishFirst?.();
+    await verifyNoPick();
+    second.resolve();
+    await expect.element(button("Clay view"), SLOW).toBeEnabled();
+    expect(button("Measure").element()).toBeDisabled();
+  };
+  if (order === "superseded") {
+    const pending = Promise.withResolvers<void>();
+    using _finish = { [Symbol.dispose]: () => pending.resolve() };
+    const show = viewer.show.bind(viewer);
+    using swap = vi.spyOn(viewer, "show").mockImplementationOnce(async (...args) => {
+      await pending.promise;
+      return show(...args);
+    });
+    await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
+    await expect.poll(() => swap.mock.calls.length, SLOW).toBe(1);
+    await saveAgain(async () => {
+      pending.resolve();
+      await swap.mock.results[0]!.value;
+    });
+    read.resolve();
+    await expect.element(button("Measure")).toBeEnabled();
+    return;
+  }
+  const result = order === "repeat" || order === "milestone" ? partialSize(4) : rebuiltHere(4);
   await act(() => app.cad.set(rebuilt(result)));
   if (order === "measuring") {
     expect(button("Measure").element()).toHaveAttribute("aria-pressed", "true");
@@ -1004,37 +1048,13 @@ it.each([
     );
     await button(/^Gears, a milestone/).click();
     await expect.poll(() => app.asked.at(-1)?._tag).toBe("milestone");
-    const viewer = live.viewer!;
-    const picked = vi.fn();
-    using _off = { [Symbol.dispose]: viewer.onSelect(picked) };
-    await page.elementLocator(viewer.canvas).click();
-    await viewer.capture();
-    expect(picked).not.toHaveBeenCalled();
+    expect(warning.elements()).toHaveLength(0);
+    await verifyNoPick();
     file.resolve();
     await expect.poll(app.model, SLOW).toBe("milestone");
     return;
   }
-  if (order === "two saves") {
-    await userEvent.fill(field, "42 mm");
-    await userEvent.keyboard("{Enter}");
-    await expect.poll(() => app.cad.draft()?.revision).toBe(5);
-    expect(button("Measure").element()).toBeDisabled();
-    const second = Promise.withResolvers<void>();
-    using _finish = { [Symbol.dispose]: () => second.resolve() };
-    app.waiting.of = ["local"];
-    app.waiting.for = second.promise;
-    await act(() => app.cad.set(rebuilt(rebuiltHere(5))));
-    await expect.poll(() => app.asked.at(-1)).toMatchObject({ draftRevision: 5 });
-    const viewer = live.viewer!;
-    const picked = vi.fn();
-    using _off = { [Symbol.dispose]: viewer.onSelect(picked) };
-    await page.elementLocator(viewer.canvas).click();
-    await viewer.capture();
-    expect(picked).not.toHaveBeenCalled();
-    second.resolve();
-    await expect.element(button("Clay view"), SLOW).toBeEnabled();
-    expect(button("Measure").element()).toBeDisabled();
-  }
+  if (order === "two saves") await saveAgain();
   if (order === "later typing") await userEvent.fill(field, "55 mm");
   if (order === "newer edit" || order === "later typing") {
     await act(() =>
