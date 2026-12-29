@@ -1538,12 +1538,14 @@ function OpenedPartStudio(props: {
     }
   }, [comparing]);
 
+  const hideDraftActions = props.isFlipped || !!onScreen?.milestone;
   const card =
     batch === null ? null : (
       <CadBatchCard
         key={batch.batchId}
         batch={batch}
         draft={isOther ? null : draft}
+        hideDraftActions={props.isMilestoneChosen || hideDraftActions}
         isOfOtherPart={isOther}
         syncing={syncing}
         actions={actions}
@@ -1704,9 +1706,9 @@ function OpenedPartStudio(props: {
         props.isMilestoneChosen ? null : (
           // Send acts on the draft, and must not seem to send the milestone on screen. While that is only held,
           // or still there, this keeps what the user has open or types in it.
-          <div className={cn("contents", (props.isFlipped || onScreen?.milestone) && "invisible")}>
+          <div className={cn("contents", hideDraftActions && "invisible")}>
             <DraftControls
-              hidden={props.isFlipped || !!onScreen?.milestone}
+              hidden={hideDraftActions}
               draft={draft}
               syncing={syncing}
               waitingForPart={waitsForDraft(syncing, copy, draft, props.newOnRobot)}

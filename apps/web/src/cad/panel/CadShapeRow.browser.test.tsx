@@ -15,6 +15,7 @@ import {
   CHANGES,
   draftOf,
   feature,
+  milestoneOf,
   MOVED,
   problem,
   rebuiltHere,
@@ -1413,6 +1414,114 @@ it.each([380, 760])(
   },
 );
 
+it.each([380, 760])("keeps Sync in place at the minute change at %i px", async (width) => {
+  const saved = draftOf([], 2);
+  using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse(saved.manifest!.syncedAt) + 59000);
+  await using app = await openPanel({ draft: saved, ...rebuilt(rebuiltHere(2)) }, { width });
+  const sync = button("Synced just now. Sync");
+  await expect.element(sync).toBeEnabled();
+  await document.fonts.ready;
+  const before = sync.element().getBoundingClientRect();
+  _now.mockReturnValue(Date.parse(saved.manifest!.syncedAt) + 60000);
+  await act(() => app.cad.set({ draft: { ...saved, revision: 3 } }));
+  const after = button("Synced 1m ago. Sync");
+  await expect.element(after).toBeEnabled();
+  expect(after.element().getBoundingClientRect().toJSON()).toEqual(before.toJSON());
+});
+
+it.each([380, 760])(
+  "keeps the version bar still when Save milestone disappears at %i px",
+  async (width) => {
+    const milestones = [milestoneOf("Gears", 2)];
+    await using app = await openPanel({ draft, milestones, ...rebuilt(rebuiltHere(3)) }, { width });
+    const save = button("Save milestone");
+    await expect.element(save).toBeEnabled();
+    await document.fonts.ready;
+    const controls = [main, now, button("Hide shapes")];
+    const bounds = () =>
+      controls.map((control) => control.element().getBoundingClientRect().toJSON());
+    const before = bounds();
+    await act(() => app.cad.set({ draft: draftOf([], 4), ...rebuilt(rebuiltHere(4)) }));
+    await expect.element(save).not.toBeInTheDocument();
+    expect.soft(bounds()).toEqual(before);
+    await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(rebuiltHere(5)) }));
+    await expect.element(save).toBeEnabled();
+    expect(bounds()).toEqual(before);
+  },
+);
+
+it.each([380, 760])(
+  "keeps one Send in the header from a queueable change through cleanup at %i px",
+  async (width) => {
+    await using app = await openPanel(
+      { draft, ...rebuilt(rebuiltHere(3)) },
+      { width, on: threadWithHistory(`header-send-${width}`, 1) },
+    );
+    const send = button("Send to Onshape and merge");
+    await expect.element(send).toBeEnabled();
+    await document.fonts.ready;
+    const bounds = () => {
+      expect(send.elements()).toHaveLength(1);
+      const node = send.element();
+      const rect = node.getBoundingClientRect();
+      expect(
+        node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+      ).toBe(true);
+      return rect.toJSON();
+    };
+    const before = bounds();
+    const sending = batchOf({ _tag: "checking" }, { agreed: {}, branchWorkspaceId: null });
+    await act(() =>
+      app.cad.set({
+        batch: sending,
+        draft: draftOf(CHANGES, 4),
+        ...rebuilt(rebuiltHere(4, "bolts")),
+      }),
+    );
+    await expect.element(button("Stop")).toBeEnabled();
+    await expect.element(send).toBeEnabled();
+    expect.soft(bounds()).toEqual(before);
+    const receipt = batchOf(
+      { _tag: "merged", ...merge },
+      { agreed: {}, branchWorkspaceId: null, finishing: "updating", canQueue: true },
+    );
+    await act(() => app.cad.set({ batch: receipt }));
+    await expect.element(button("In Onshape")).toBeEnabled();
+    expect.soft(bounds()).toEqual(before);
+    // Hold the new file so the older picture has both warnings at once.
+    await expect.element(label, SLOW).toHaveTextContent("Local only3 features not shown");
+    const read = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => read.resolve() };
+    app.waiting.of = ["local"];
+    app.waiting.for = read.promise;
+    await act(() =>
+      app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(rebuiltHere(5, "bolts")) }),
+    );
+    await expect
+      .element(label)
+      .toHaveTextContent("Local onlyWithout your latest changes3 features not shown");
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/send-warnings-${width}.png` });
+    expect.soft(bounds()).toEqual(before);
+    read.resolve();
+    await act(() =>
+      app.cad.set({
+        batch: batchOf(receipt.state, { agreed: {}, branchWorkspaceId: null }),
+        draft: draftOf(CHANGES, 6, MOVED),
+        ...rebuilt(rebuiltHere(6)),
+      }),
+    );
+    await expect.element(button("In Onshape")).not.toBeInTheDocument();
+    await expect.element(button("More ways to send")).toBeEnabled();
+    expect(bounds()).toEqual(before);
+    await send.click();
+    const applied = () => app.cad.calls.filter((call) => call.method === "apply");
+    await vi.waitFor(() =>
+      expect(applied()).toMatchObject([{ input: { revision: 6, mergesWhenClean: true } }]),
+    );
+    expect(applied()[0]!.input).not.toHaveProperty("queueAfter");
+  },
+);
+
 it.each([380, 760])("keeps Send actions anchored as notices change at %i px", async (width) => {
   await using app = await openPanel(
     { draft, ...rebuilt(rebuiltHere(3)) },
@@ -1462,7 +1571,7 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   const dismiss = bounds(close);
   expect(bounds(stop)).toEqual(initial);
   const queued = bounds(next);
-  expect(dismiss.y + dismiss.height).toBeLessThan(queued.y);
+  expect(queued.y + queued.height).toBeLessThan(dismiss.y);
   await shot("newer");
   // Reject the next Send while the warning about the current drawing is still open.
   app.cad.refuse(new CadRequestError({ reason: "storage-failed" }));

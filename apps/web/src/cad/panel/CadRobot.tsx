@@ -1622,7 +1622,8 @@ function OpenedRobot(props: {
           </div>
         </InModelHeader>
         <InModelHeader at="start">
-          <div aria-live="polite" className="order-last flex items-center">
+          {/* Parts comes before Back. Leave room for Mates even during a model change. */}
+          <div aria-live="polite" className="order-first flex min-w-28 items-center">
             <PartsCount
               {...counts}
               list={{

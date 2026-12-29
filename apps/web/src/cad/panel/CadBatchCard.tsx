@@ -24,10 +24,12 @@ import {
   GitMergeIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useId, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { InModelHeader } from "../CadToolRail";
+import { CadSendButton, SendCount } from "./CadSendButton";
 import { useWriteInChat } from "../edit/useAskInChat";
 import { cn } from "../../lib/utils";
 import { tickLiveDuration, tickTextContent } from "../../lib/tickTextContent";
@@ -60,6 +62,8 @@ interface BatchCardProps {
   readonly batch: CadBatch;
   /** Null while it is not known, and when the batch is of another part than the draft. */
   readonly draft: CadDraft | null;
+  /** A held comparison or milestone must never look like the draft being sent. */
+  readonly hideDraftActions?: boolean;
   readonly isOfOtherPart: boolean;
   readonly syncing: boolean;
   readonly actions: CadActions;
@@ -1854,6 +1858,28 @@ function usePlanSummary() {
   };
 }
 
+function isDraftForSend(batch: CadBatch, draft: CadDraft | null) {
+  const here = draft?.manifest?.source;
+  const sameDocument =
+    here &&
+    here.documentId === batch.plan.source.documentId &&
+    here.workspaceId === batch.plan.source.workspaceId &&
+    !(batch.state._tag === "merged" && here.microversionId === batch.state.microversionId) &&
+    draft?.documentHistory;
+  return isCopyBehind(batch, draft) || !!sameDocument;
+}
+
+export function canQueueDraft(batch: CadBatch, draft: CadDraft | null) {
+  return !!(
+    batch.agreed &&
+    batch.queuedRevision === undefined &&
+    (isUnderWay(batch) || batch.canQueue) &&
+    draft &&
+    isDraftForSend(batch, draft) &&
+    draft.revision > batch.plan.draftRevision
+  );
+}
+
 /** A second click consents to just the draft on screen. */
 function NextSend({
   batch,
@@ -1862,55 +1888,56 @@ function NextSend({
   openEdits,
   leavesCopies,
   unreadableEdits,
+  hideDraftActions,
 }: BatchCardProps) {
   const gt = useGT();
-  const here = draft?.manifest?.source;
-  const sameDocument =
-    here &&
-    here.documentId === batch.plan.source.documentId &&
-    here.workspaceId === batch.plan.source.workspaceId &&
-    !(batch.state._tag === "merged" && here.microversionId === batch.state.microversionId) &&
-    draft?.documentHistory;
-  const isHere = isCopyBehind(batch, draft) || sameDocument;
+  const summaryId = useId();
   if (batch.queuedRevision !== undefined)
     return (
       <>
         <p role="status">
           <T>Next send queued</T>
         </p>
-        {draft && draft.revision > batch.queuedRevision && isHere ? (
+        {draft && draft.revision > batch.queuedRevision && isDraftForSend(batch, draft) ? (
           <p>
             <T>Newer edits stay in the draft.</T>
           </p>
         ) : null}
       </>
     );
-  if (
-    !batch.agreed ||
-    (!isUnderWay(batch) && !batch.canQueue) ||
-    !draft ||
-    !isHere ||
-    draft.revision <= batch.plan.draftRevision
-  )
-    return null;
+  if (!draft || !canQueueDraft(batch, draft)) return null;
+  const changes = changeCount(draft);
+  const summary = gt`${plural(
+    { count: changes },
+    {
+      one: part`${{ count: changes }} change`,
+      other: part`${{ count: changes }} changes`,
+    },
+  )}`;
   return (
     <>
       <NewerChanges batch={batch} draft={draft} />
       {openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
-      <Button
-        size="xs"
-        className="self-start"
-        disabled={
-          !!leavesCopies || unreadableEdits || openEdits?.isSettling || actions.pending !== null
-        }
-        onClick={async () => {
-          if (openEdits)
-            await openEdits.settle(draft.revision, (revision) => actions.queue(batch, revision));
-          else void actions.queue(batch, draft.revision);
-        }}
-      >
-        {gt`Send to Onshape and merge`}
-      </Button>
+      <InModelHeader at="end">
+        <div className={cn("flex items-center gap-1.5", hideDraftActions && "invisible")}>
+          <SendCount id={summaryId} changes={changes} summary={summary} />
+          <CadSendButton
+            threadRef={actions.threadRef}
+            queueOnly
+            aria-describedby={summaryId}
+            disabled={
+              !!leavesCopies || unreadableEdits || openEdits?.isSettling || actions.pending !== null
+            }
+            onClick={async () => {
+              if (openEdits)
+                await openEdits.settle(draft.revision, (revision) =>
+                  actions.queue(batch, revision),
+                );
+              else void actions.queue(batch, draft.revision);
+            }}
+          />
+        </div>
+      </InModelHeader>
     </>
   );
 }
@@ -2029,10 +2056,7 @@ function InMain(props: BatchCardProps) {
   if (props.dismissed && batch.finishing && !skipped)
     return (
       <div
-        className={cn(
-          CAD_SURFACE_CLASS,
-          "flex max-w-full flex-col gap-1.5 px-3 pt-1 pb-10.5 empty:hidden",
-        )}
+        className={cn(CAD_SURFACE_CLASS, "flex max-w-full flex-col gap-1.5 px-3 py-1 empty:hidden")}
       >
         {updates}
       </div>
