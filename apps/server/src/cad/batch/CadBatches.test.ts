@@ -1175,7 +1175,9 @@ const startWorld = Effect.fn("startWorld")(function* (
       immediateSize = draft.revision;
     },
     watch: () => batches().watchDraft({ threadId }),
-    checkDraft: () => batches().checkDraft({ threadId }),
+    checkDraft: (draftRevision = draft.revision) =>
+      batches().checkDraft({ threadId, draftRevision }),
+    previous: (draftRevision: number) => batches().currentVerdict({ threadId, draftRevision }),
     verdict: () => batches().currentVerdict({ threadId }),
     observed: () => batches().previewStatus({ threadId }),
     previewStatus: (result?: CadLocalResult) =>
@@ -5740,6 +5742,88 @@ const previewed = (world: World) =>
     Effect.map(Option.getOrThrow),
     Effect.timeout("6 seconds"),
   );
+
+// An open viewer must neither suppress a complete edit's check nor start a
+// duplicate for an incomplete one. A delayed save callback must not win.
+for (const complete of [true, false]) {
+  scenario(`Preview: P6 only the last agent edit with a panel (complete: ${complete})`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Boss", "depth", "6 mm"));
+      const first = world.draft().revision;
+      yield* world.checkDraft();
+      yield* world.built(complete);
+      const opened = yield* Deferred.make<void>();
+      const panel = yield* world.watch().pipe(
+        Stream.tap(() => Deferred.succeed(opened, undefined)),
+        Stream.filter((s) => !!s.verdict),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(opened);
+      yield* TestClock.adjust("9 seconds");
+      world.change(setValue("Fillet", "radius", "#missing"));
+      const last = world.draft().revision;
+      yield* world.checkDraft();
+      yield* world.built(complete);
+      yield* world.checkDraft(first);
+      yield* TestClock.adjust("9 seconds");
+      assert.deepEqual(world.onshape.calls, []);
+      assert.isNull(yield* world.previewStatus());
+      yield* TestClock.adjust("1 second");
+      const verdict = Option.getOrThrow(yield* Fiber.join(panel)).verdict;
+      assert.strictEqual(verdict?._tag, "disagrees");
+      assert.strictEqual(verdict?.draftRevision, last);
+      assert.deepEqual(yield* world.verdict(), verdict);
+      world.change(setValue("Fillet", "radius", "3 mm"));
+      yield* world.checkDraft();
+      yield* world.built(complete);
+      assert.isNull(yield* world.verdict());
+      assert.deepEqual(yield* world.previous(last), verdict);
+      assert.isNull(yield* world.previous(first));
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.isFalse(world.onshape.calls.some(isMerge));
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
+
+// Closing a listener cannot swallow a quiet refusal. A listener that stays
+// must use the same check even if it asked before the refusal was known.
+for (const close of [false, true]) {
+  scenario(`Preview: P6 opening a panel mid-check keeps one refusal (close: ${close})`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "#missing"));
+      yield* world.built();
+      const checking = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      world.onshape.interfere({
+        on: isListRead,
+        before: Deferred.succeed(checking, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      yield* world.checkDraft();
+      yield* TestClock.adjust("10 seconds");
+      yield* Deferred.await(checking);
+      const opened = yield* Deferred.make<void>();
+      const panel = yield* world.watch().pipe(
+        Stream.tap(() => Deferred.succeed(opened, undefined)),
+        Stream.filter((s) => !!s.verdict),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(opened);
+      if (close) yield* Fiber.interrupt(panel);
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(release, undefined);
+      if (!close)
+        assert.strictEqual(Option.getOrThrow(yield* Fiber.join(panel)).verdict?._tag, "disagrees");
+      yield* world.observed().pipe(
+        Stream.filter((p) => p?._tag === "failed"),
+        Stream.runHead,
+      );
+      assert.strictEqual((yield* world.verdict())?._tag, "disagrees");
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
 
 scenario("Preview: P6 only the last quiet agent edit is checked without a panel", (world) =>
   Effect.gen(function* () {
