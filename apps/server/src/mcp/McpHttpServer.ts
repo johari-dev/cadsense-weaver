@@ -996,7 +996,18 @@ const withPreviewNotice = Effect.fnUntraced(function* (
     ],
     { concurrency: "unbounded" },
   );
-  const preview = [...drawing, ...previewNotice(thread, verdict)];
+  // The next tool can be cad_view describing the same partial drawing.
+  // Keep the comparison and any warnings the picture didn't already give.
+  const shown =
+    Predicate.isObject(result.structuredContent) &&
+    Predicate.hasProperty(result.structuredContent, "notes") &&
+    isPreviewLines(result.structuredContent.notes)
+      ? result.structuredContent.notes
+      : [];
+  const preview = [
+    ...drawing.filter((line) => !shown.includes(line)),
+    ...previewNotice(thread, verdict),
+  ];
   if (!preview.length) return result;
   if (result.isError || !Predicate.isObject(result.structuredContent))
     return new McpSchema.CallToolResult({

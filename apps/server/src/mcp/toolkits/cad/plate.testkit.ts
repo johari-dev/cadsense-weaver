@@ -241,3 +241,28 @@ export const plate = [
     ],
   },
 ];
+
+// A three-point plane whose last point belongs to a sketch on a custom face.
+const grooves = { ...unbuilt("FABCDEFGHIJKLMN_0"), name: "Pulley grooves" };
+const pitch = sketch(
+  "pitch",
+  "Pitch sketch",
+  packedPick(grooves.featureId, "grooves"),
+  [line("shaft", 0.2, 0, 1, 0)],
+  [],
+);
+export const pulley = [plateSketch, grooves, pitch];
+export const guide = feature("guide", "cPlane", "Mirror guide", [
+  choice("cplaneType", "CPlaneType", "THREE_POINT"),
+  {
+    ...picked("entities", ""),
+    queries: [
+      [plateIds.outline, "bottom.start"],
+      [plateIds.outline, "bottom.end"],
+      ["pitch", "shaft.start"],
+    ].map(([id, point]) => ({
+      btType: "BTMIndividualQuery-138",
+      queryString: `query=sketchEntityQuery(makeId("${id}"), EntityType.VERTEX, "${point}");`,
+    })),
+  },
+]);

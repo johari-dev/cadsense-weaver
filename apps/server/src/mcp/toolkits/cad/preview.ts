@@ -1,6 +1,7 @@
 import type {
   CadDraft,
   CadDraftCause,
+  CadDrawingCoverage,
   CadModelBase,
   CadDraftVerdict,
   CadLocalResult,
@@ -12,7 +13,7 @@ import type * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import type * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import type { McpThreadCaller } from "../../McpInvocationContext.ts";
 import { sameJson } from "../../../cad/mirror/featureList.ts";
-import { partChanges } from "./partChanges.ts";
+import { partChangeLines } from "./partChanges.ts";
 import { inTime } from "./inTime.ts";
 import { matchesDraft } from "./rebuilt.ts";
 
@@ -113,7 +114,7 @@ type Drawing = {
   model: string | CadModelBase | null;
   made: NonNullable<CadLocalResult["partly"]>["made"];
   doubtful: NonNullable<CadLocalResult["partly"]>["doubtful"];
-  missing: string[];
+  sizes: CadDrawingCoverage["sizes"];
   incomplete: boolean;
 };
 
@@ -129,7 +130,7 @@ const drawingOf = (
     model: partly?.modelId ?? result.modelId,
     made: partly?.made ?? [],
     doubtful: partly?.doubtful ?? [],
-    missing: coverage?.sizes.flatMap((size) => (size.drawn ? [] : (size.missingParts ?? []))) ?? [],
+    sizes: coverage?.sizes ?? [],
     incomplete: !!(
       partly?.missesParts ||
       partly?.leftOut.length ||
@@ -163,7 +164,7 @@ export function trackEdit(
     !draft.operations.length &&
     !draft.variableChanges.length &&
     !draft.partLooks?.length
-      ? { model: draft.manifest.source, made: [], doubtful: [], missing: [], incomplete: false }
+      ? { model: draft.manifest.source, made: [], doubtful: [], sizes: [], incomplete: false }
       : null);
   if (before) pending.set(caller, { revision: after.revision, before });
 }
@@ -190,9 +191,13 @@ export const changedParts = Effect.fnUntraced(function* (
   pending.delete(caller);
   const [beforeParts, afterParts] = pair;
   if (!beforeParts || !afterParts) return [];
+  const { summary, notes } = partChangeLines(
+    { ...edit.before, parts: beforeParts },
+    { ...after, parts: afterParts },
+  );
   return [
-    (late ? `Draft revision ${edit.revision}: ` : "") +
-      partChanges({ ...edit.before, parts: beforeParts }, { ...after, parts: afterParts }),
+    ...(summary ? [(late ? `Draft revision ${edit.revision}: ` : "") + summary] : []),
+    ...notes,
   ];
 });
 

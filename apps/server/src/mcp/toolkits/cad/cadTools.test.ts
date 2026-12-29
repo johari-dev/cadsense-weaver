@@ -60,11 +60,20 @@ import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { lengthOf, parseExpression } from "./expression.ts";
-import { partChanges } from "./partChanges.ts";
+import { partChangeLines } from "./partChanges.ts";
 import { inputsOf } from "./feature.ts";
 import { noAssembly, importParts } from "./localCopies.testkit.ts";
 import * as CadLoaded from "./loaded.ts";
-import { blocks, packedPick, plate, plateIds, plateSketch, unbuilt } from "./plate.testkit.ts";
+import {
+  blocks,
+  guide,
+  pulley,
+  packedPick,
+  plate,
+  plateIds,
+  plateSketch,
+  unbuilt,
+} from "./plate.testkit.ts";
 import bracket from "./fixtures/bracket.json" with { type: "json" };
 
 // Every call goes through the MCP server's HTTP route with an issued credential.
@@ -570,6 +579,7 @@ live("cad_edit compares the drawing to the one immediately before each edit", ()
       edits: [{ action: "update", featureId: ids.bore, changes: { name: "Renamed bore" } }],
     });
     expect(second.rebuilt).toContain("Nothing changed in the drawing.");
+    expect(second.rebuilt.join(" ")).not.toContain("cad_check");
     expect((yield* agent.call("cad_read")).preview).toBeUndefined();
   }),
 );
@@ -1201,6 +1211,11 @@ const naming = (featureId: string, name: string, more: object = {}) => ({
   ...more,
 });
 
+const partChanges = (...pair: Parameters<typeof partChangeLines>) => {
+  const { summary, notes } = partChangeLines(...pair);
+  return [summary, ...notes].filter(Boolean).join(" ");
+};
+
 // A mirror gives every copy a new id. Count replacements once, keep additions
 // and removals separate, and consume repeated names only as often as they occur.
 it("counts mirrored replacements against the current drawing", () => {
@@ -1251,41 +1266,94 @@ it("keeps withheld plates separate from removals in both directions", () => {
   const rail = { partId: "rail", name: "Rail", shape: "long" };
   const full = { parts: [lid, rail] };
   const twin = { ...lid, partId: "twin" };
+  const gap = (name: string) => [
+    { name: "depth", elementId: OnshapeElementId.make(SIZES), drawn: false, missingParts: [name] },
+  ];
   for (const doubtful of [[twin], []]) {
     const twins = { parts: [lid, twin] };
-    const partial = { parts: [lid], doubtful, missing: ["Lid"], incomplete: true };
-    expect(partChanges(twins, partial)).toBe("Not drawn: Lid.");
+    const partial = { parts: [lid], doubtful, sizes: gap("Lid"), incomplete: true };
+    expect(partChanges(twins, partial)).toBe(
+      "#depth is missing only on omitted parts. Left out of this picture, not deleted: Lid.",
+    );
     expect(partChanges(partial, twins)).toBe("Not drawn previously: Lid.");
   }
   for (const partial of [
     { parts: [rail], doubtful: [lid], incomplete: true },
-    { parts: [rail], missing: ["Lid"], incomplete: true },
+    { parts: [rail], sizes: gap("Lid"), incomplete: true },
   ]) {
-    expect(partChanges(full, partial)).toBe("Not drawn: Lid.");
+    expect(partChanges(full, partial)).toMatch(
+      /^(#depth is missing only on omitted parts\. )?Left out of this picture, not deleted: Lid\.$/,
+    );
     expect(partChanges(partial, full)).toBe("Not drawn previously: Lid.");
   }
   expect(
     partChanges(full, {
       parts: [lid],
       doubtful: [lid],
-      missing: ["Lid"],
+      sizes: gap("Lid"),
       incomplete: true,
     }),
   ).toBe(
-    "Removed: Rail (1 part now). One part looks as before. It couldn’t be recalculated here. Some changes are not drawn.",
+    "Removed: Rail (1 part now). One part looks as before. It couldn’t be recalculated here. #depth isn't shown on: Lid.",
   );
   expect(
     partChanges(full, {
       parts: [{ ...lid, partId: "local", shape: "wide" }, rail],
       made: [{ partId: "local", name: "Lid", syncedPartId: "lid" }],
       doubtful: [{ partId: "local", name: "Lid" }],
-      missing: ["Lid (missing Bore)"],
+      sizes: gap("Lid (missing Bore)"),
       incomplete: true,
     }),
   ).toBe(
-    "Changed: Lid (1 of 2 parts). The other part looks as before. Not drawn: Lid (missing Bore).",
+    "Changed: Lid (1 of 2 parts). The other part looks as before. #depth isn't shown on: Lid (missing Bore).",
   );
 });
+
+// A late drawing can omit more than six bodies and retain a stale floor.
+// Neither a repeated size nor a missing cut should add another omission.
+live("cad_read groups omitted bodies once and identifies the stale size on a retained floor", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    yield* agent.build;
+    const source = agent.drafts.get(mine)!.manifest!.source;
+    const posts = Array.from({ length: 8 }, (_, i) => "Post " + (i + 1));
+    const gate = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<void>();
+    agent.holdStart(
+      Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(gate))),
+    );
+    const edit = yield* Effect.forkChild(
+      agent.call("cad_edit", {
+        revision: 1,
+        edits: [update(ids.boss, quantity("depth", "15 mm"))],
+      }),
+    );
+    yield* Deferred.await(started);
+    yield* TestClock.adjust(2000);
+    const saved = yield* Fiber.join(edit);
+    yield* Deferred.succeed(gate, undefined);
+    expect(yield* agent.finished).toBe(saved.revision);
+    const floor = agent.drawnParts()[0]!.name;
+    const size = { elementId: source.elementId, drawn: false };
+    agent.picture((result) => ({
+      ...result,
+      coverage: {
+        source,
+        features: [],
+        sizes: [
+          { ...size, name: "plate", missingParts: [...posts, floor] },
+          { ...size, name: "wall", missingParts: posts },
+          { ...size, name: "width", missingParts: [] },
+        ],
+      },
+    }));
+    const reply = (yield* agent.call("cad_read")).preview?.join(" ");
+    expect.soft(reply).toContain(`#plate isn't shown on: ${floor}.`);
+    expect.soft(reply).toContain("Left out of this picture, not deleted: Post 1–8.");
+    expect.soft(reply).toContain("Not in this picture: #width.");
+    expect(reply).not.toMatch(/Post 1.*Post 1|Removed:/);
+  }),
+);
 
 live("cad_edit names new and gone parts, and never counts doubtful parts as unchanged", () =>
   Effect.gen(function* () {
@@ -1986,6 +2054,11 @@ live("a read waits also for an edit that begins while it waits for another", () 
 // An edit answers what came of it. Ways to fail: a saved edit looks like a failed one because the rebuild is slow,
 // hangs or has a defect of Weaver's own, an older shape passes for the new one, a name is said to be set and not
 // to be, or a size is wrong.
+const pendingFeatureReply = [
+  "Saved in the draft. The picture follows.",
+  "Call cad_check once before answering. If the drawing is still pending, describe only the saved edits.",
+];
+
 live("an edit answers how its rebuild went, and what came out and how large", () =>
   Effect.gen(function* () {
     const { call, beforeBodies, holdRebuild, loseShape, revision } = yield* emptyPart();
@@ -2040,7 +2113,7 @@ live("an edit answers how its rebuild went, and what came out and how large", ()
         edits: adding(...blocks("lid", "Lid", [1.1])),
       }),
     );
-    expect(slow.rebuilt).toEqual([expect.stringContaining("Saved")]);
+    expect(slow.rebuilt).toEqual(pendingFeatureReply);
     expect(slow.parts).toEqual([]);
     expect(took).toBeLessThan(50_000);
   }),
@@ -2082,7 +2155,7 @@ live("a saved edit never looks failed when looking at what came of it breaks or 
         edits: adding(...blocks("foot", "Foot", [0.2])),
       }),
     );
-    expect(third.rebuilt).toEqual([expect.stringContaining("Saved")]);
+    expect(third.rebuilt).toEqual(pendingFeatureReply);
     expect(took).toBeLessThan(56_000);
   }),
 );
@@ -2654,6 +2727,7 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
       ({ name }) => name === "cad_edit" || name === "cad_check",
     )) {
       expect(tool.description).toMatch(/one or two sentences/i);
+      expect(tool.description).toContain("unless cad_edit asks for one cad_check");
       expect(tool.description).not.toMatch(
         /call again|until verified|wait for an active|use cad_check/i,
       );
@@ -2804,6 +2878,76 @@ live("says which changes this computer could not rebuild", () =>
       expect.stringContaining("local limitation"),
       'Not rebuilt locally: "Someone\'s feature" (added).',
     ]);
+  }),
+);
+
+// A generic stop can be unrelated to the picked face. Only explain an
+// added feature that the current drawing lacks, even on the next check.
+live("traces the undrawn guide to its point on a custom face", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(pulley);
+    const answer = yield* agent.call("cad_edit", { revision: 1, edits: adding(guide) });
+    const hint =
+      /Mirror guide.*shaft.start.*Pitch sketch.*custom feature.*Pulley grooves.*Built-in planes.*ordinary sketches/;
+    expect.soft(answer.rebuilt.join(" ")).toMatch(hint);
+    expect.soft((yield* agent.call("cad_check")).rebuilt.join(" ")).toMatch(hint);
+    const source = agent.drafts.get(mine)!.manifest!.source;
+    agent.picture((result) => ({
+      ...result,
+      coverage: {
+        source,
+        features: [{ featureId: OnshapeFeatureId.make("guide"), name: guide.name, drawn: true }],
+        sizes: [],
+      },
+    }));
+    expect((yield* agent.call("cad_check")).rebuilt.join(" ")).not.toContain("shaft.start");
+  }),
+);
+
+live("names a direct custom face on an added sketch without blaming a built-in plane", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(pulley);
+    const direct = {
+      ...plateSketch,
+      featureId: "bore",
+      name: "Bore sketch",
+      parameters: [
+        query("sketchPlane", 'query=qCreatedBy(makeId("FABCDEFGHIJKLMN_0"), EntityType.FACE);'),
+      ],
+    };
+    const answer = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: adding({ ...plateSketch, featureId: "other", name: "Plain sketch" }, direct, guide),
+    });
+    const lines = answer.rebuilt.filter((line) => line.includes("Pulley grooves"));
+    expect(lines).toEqual([
+      expect.stringMatching(/Bore sketch.*custom feature.*Pulley grooves/),
+      expect.stringMatching(
+        /Mirror guide.*shaft.start.*Pitch sketch.*custom feature.*Pulley grooves/,
+      ),
+    ]);
+    expect(lines[0]).not.toContain("Plain sketch");
+  }),
+);
+
+live("traces a hole's point pick to a sketch on a custom face", () =>
+  Effect.gen(function* () {
+    const spot = bracket.features.find((f) => f.featureId === ids.borePoint)!;
+    const bore = bracket.features.find((f) => f.featureId === ids.bore)!;
+    const agent = yield* connect([
+      ...pulley,
+      {
+        ...spot,
+        name: "Spot",
+        parameters: [
+          query("sketchPlane", 'query=qCreatedBy(makeId("FABCDEFGHIJKLMN_0"), EntityType.FACE);'),
+        ],
+      },
+    ]);
+    const answer = yield* agent.call("cad_edit", { revision: 1, edits: adding(bore) });
+    expect(answer.rebuilt.join(" ")).toMatch(
+      /Bore.*points in "Spot".*custom feature.*Pulley grooves/,
+    );
   }),
 );
 
@@ -3042,12 +3186,17 @@ for (const [kind, seconds, deadline] of [
   ["shared", 9, 8],
   ["feature", 3, 2],
   ["mixed", 3, 2],
+  ["custom", 3, 2],
 ] as const)
   live(`cad_edit local deadline for ${kind} at ${seconds}s`, () =>
     Effect.gen(function* () {
       const shared = kind === "shared" || kind === "mixed";
       const agent = yield* connect(
-        shared ? bracket.features.slice(1) : bracket.features,
+        shared
+          ? bracket.features.slice(1)
+          : kind === "custom"
+            ? [...bracket.features, unbuilt("grid"), unbuilt("untouched")]
+            : bracket.features,
         shared ? [{ ...sizes, variables: [size("width", "80 mm"), size("thk", "3 mm")] }] : [],
       );
       yield* agent.build;
@@ -3060,6 +3209,12 @@ for (const [kind, seconds, deadline] of [
         // The synced part defines its own #thk before the extrusions that use it.
         ...(seconds === 9 ? [setSpan("5 mm", { name: "thk" })] : []),
         ...(kind === "local" ? [update(ids.width, quantity("lengthValue", "96 mm"))] : []),
+        ...(kind === "custom"
+          ? [
+              update(ids.boss, quantity("depth", "15 mm")),
+              { action: "update", featureId: "grid", changes: { name: "Floor ribs" } },
+            ]
+          : []),
         ...(kind === "feature" || kind === "mixed"
           ? [{ action: "update", featureId: ids.bore, changes: { name: "Renamed bore" } }]
           : []),
@@ -3075,6 +3230,15 @@ for (const [kind, seconds, deadline] of [
       yield* TestClock.adjust(deadline * 1000);
       const { answer, at } = yield* Fiber.join(running);
       expect(at - start).toBe(deadline * 1000);
+      const reply = answer.rebuilt.join(" ");
+      expect.soft(reply.includes("cad_check once")).toBe(seconds > deadline && deadline === 2);
+      if (kind === "custom") {
+        expect.soft(reply).toContain("Floor ribs");
+        expect.soft(reply).not.toContain("Special");
+        const checked = yield* agent.call("cad_check");
+        expect(checked.rebuilt).toEqual(["No local result for this revision yet."]);
+        expect(agent.scheduled).toEqual([answer.revision]);
+      }
       if (seconds <= deadline) {
         expect(answer.rebuilt.join(" ")).toContain("Changed: Boss (1 of 1 part)");
         expect(answer.rebuilt.join(" ")).not.toContain("is used by");
@@ -3397,13 +3561,55 @@ live("G13 lists sizes that Onshape gives only the value of, and lets features us
   }),
 );
 
+// The part's imported rows can be a subset in another order. Only an
+// actual later row in the edited studio warrants a forward-read warning.
+live("warns on saved forward reads in the same studio only for the final formula just edited", () =>
+  Effect.gen(function* () {
+    const bottom = size("bottom", "1 mm");
+    const drop = size("drop", "3 mm");
+    const top = size("top", "20 mm");
+    const agent = yield* connect(bracket.features, [
+      { ...sizes, variables: [top, drop], whole: [drop, top, bottom] },
+      {
+        variableStudioReference: { referenceElementId: "d".repeat(24) },
+        variables: [size("other", "7 mm")],
+      },
+      standards,
+    ]);
+    const edit = (expression: string) => setSpan(expression, { name: "drop", table: SIZES });
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [edit("#top - #bottom + #top"), update(ids.boss, quantity("depth", "15 mm"))],
+    });
+    expect(saved.revision).toBe(2);
+    expect
+      .soft(saved.warning)
+      .toBe(
+        "#drop uses #top and #bottom, which are defined further down. Use only variables above #drop.",
+      );
+    const earlier = yield* agent.call("cad_edit", {
+      revision: saved.revision,
+      edits: [setSpan("#drop + 1 mm", { name: "bottom", table: SIZES })],
+    });
+    expect(earlier.warning).toBeUndefined();
+    const replaced = yield* agent.call("cad_edit", {
+      revision: earlier.revision,
+      edits: [edit("#bottom"), edit("#other + #pitch")],
+    });
+    expect(replaced.warning).toBeUndefined();
+  }),
+);
+
 live("G5 says what is wrong with a shared size", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features, [sizes]);
-    const { problems } = yield* agent.call("cad_edit", {
+    const { problems, warning } = yield* agent.call("cad_edit", {
       revision: 1,
       edits: [setSpan("#half * 2"), setSpan("5 mmm", { name: "half" })],
     });
+    expect(warning).toBe(
+      "#span uses #half, which is defined further down. Use only variables above #span.",
+    );
     expect(problems.map(({ feature, input, problem }) => [feature, input, problem])).toEqual([
       [
         'Variable Studio "Sizes"',

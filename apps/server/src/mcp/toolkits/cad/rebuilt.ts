@@ -5,6 +5,7 @@ import * as Result from "effect/Result";
 
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import { sameJson } from "../../../cad/mirror/featureList.ts";
+import { undrawnReferences } from "./check.ts";
 import { inTime } from "./inTime.ts";
 
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
@@ -23,12 +24,12 @@ const coverageLines = (coverage: CadDrawingCoverage) =>
  * does not explain why a particular edit is missing from a partial drawing.
  */
 const describeRebuild = (
-  { workingFeatures }: Pick<CadDraft, "workingFeatures">,
+  draft: CadDraft,
   { features, stop, originalStop, leftOut, modelId, partly, coverage }: CadLocalResult,
 ): ReadonlyArray<string> => {
   const known =
     coverage && (coverage.features.length || coverage.sizes.length) ? coverage : undefined;
-  const names = new Map(workingFeatures.map((one) => [one.featureId, shownName(one)]));
+  const names = new Map(draft.workingFeatures.map((one) => [one.featureId, shownName(one)]));
   const nameOf = (featureId: CadLocalResult["features"][number]["featureId"]) =>
     `"${names.get(featureId) ?? "?"}" (${featureId})`;
   const at = stop?.featureId ? ` at ${nameOf(stop.featureId)}` : "";
@@ -64,6 +65,7 @@ const describeRebuild = (
   );
   return [
     ...outcome(),
+    ...(known ? undrawnReferences(draft, known) : []),
     ...(known ? coverageLines(known) : []),
     ...(partly && !known
       ? [

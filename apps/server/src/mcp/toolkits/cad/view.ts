@@ -32,6 +32,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { changeLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { settled } from "./settled.ts";
+import { omittedNames, sizeNotes } from "./sizeNotes.ts";
 
 const Names = Schema.Array(Schema.String).check(Schema.isMaxLength(50));
 const Lines = Schema.Array(Schema.String);
@@ -332,6 +333,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
             ? TITLES[shape.source](draft)
             : `MILESTONE "${milestoneName(milestone.saved)}", saved ${milestone.saved.savedAt}, not the draft as it is now. Rebuilt on this computer. ONSHAPE HAS NOT CHECKED IT`;
         const isLocal = shape.source === "local";
+        const partialSizes = shape.partialSizes ?? [];
         const whole = milestone === null ? "draft" : "milestone";
         const warnings = [
           ...(notShown.length === 0
@@ -404,6 +406,17 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
                 localDraft
                   ? { text: what, warning: false }
                   : { text: `${what}. Draft revision ${draft.revision}.`, warning: isLocal },
+                ...(partialSizes.length
+                  ? [
+                      {
+                        text: clip(
+                          "Partly drawn: " + partialSizes.map((size) => "#" + size.name).join(", "),
+                          MAX_CAPTION,
+                        ),
+                        warning: true,
+                      },
+                    ]
+                  : []),
                 ...(warnings.length === 0 && !isPartial && !localDraft
                   ? [{ text: `Every change in the ${whole} is in this picture.`, warning: false }]
                   : warnings
@@ -431,6 +444,18 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
                 }),
             ),
           );
+
+        // A hidden part may still be in the file. Read its complete list
+        // before the final checks for a replaced or withdrawn drawing.
+        const fullParts =
+          picture.parts.length === picture.partsInShape
+            ? picture.parts
+            : partialSizes.length
+              ? yield* (yield* CadLocalRebuilds.CadLocalRebuilds).partsOfDrawing(
+                  threadId,
+                  shape.modelId,
+                )
+              : null;
 
         // The renderer may have waited behind another drawing or a large model.
         if ((!onshape && !milestone) || shape.branch) {
@@ -471,12 +496,20 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         const unknown = missingFrom(picture.unknown, asked);
         const faceless = unknown.filter((item) => named.has(item));
         const size = picture.size.map((side) => String(side)).join(" x ");
+        const omitted =
+          partialSizes.length && fullParts
+            ? omittedNames(
+                partialSizes.flatMap((size) => size.missingParts ?? []),
+                new Set(fullParts.map((part) => part.name)),
+              )
+            : [];
         return {
           shape: missing ? `${missing}\n${what}` : what,
           draftRevision: draft.revision,
           notShown: firstOf(notShown),
           notes: [
             ...(milestone?.since ?? []),
+            ...sizeNotes(partialSizes, new Set(omitted)),
             ...warnings.slice(notShown.length === 0 ? 0 : 1),
             ...removal,
             ...(picture.parts.length < picture.partsInShape

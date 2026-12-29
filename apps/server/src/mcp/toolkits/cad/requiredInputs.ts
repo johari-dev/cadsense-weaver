@@ -98,7 +98,7 @@ const BT_TYPES = {
   features: "BTMParameterFeatureList-1749",
 } as const satisfies Record<InputKind, string>;
 
-const custom = ({ namespace }: JsonObject) =>
+export const custom = ({ namespace }: JsonObject) =>
   typeof namespace === "string" && namespace.trim() !== "";
 
 /** Custom features, and any type the library does not have, cannot be checked. */

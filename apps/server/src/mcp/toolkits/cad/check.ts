@@ -1,13 +1,19 @@
 import * as NodeZlib from "node:zlib";
 
-import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
+import type { CadDraft, CadDrawingCoverage, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import { parseExpression } from "./expression.ts";
 import { allInputs, inputsOf, isObject, type JsonObject } from "./feature.ts";
-import { incompleteInputs, type InputProblem, newProblems, rulesFor } from "./requiredInputs.ts";
+import {
+  custom,
+  incompleteInputs,
+  type InputProblem,
+  newProblems,
+  rulesFor,
+} from "./requiredInputs.ts";
 import { backwardsDimensions } from "./sketchDimensions.ts";
 
 type Features = ReadonlyArray<OnshapeFeature>;
@@ -83,6 +89,61 @@ const referencesOf = (parameter: JsonObject, known: ReadonlySet<string>): Refere
   return { ids, untraceable };
 };
 
+function customPick(text: string, earlier: ReadonlyMap<string, OnshapeFeature>) {
+  // Holes use a point-body filter to exclude the corners of the supporting face.
+  const raw = text.replace(/^\s*query\s*=\s*/, "").trim();
+  const query = /^qBodyType\((qCreatedBy\(.+\)),\s*BodyType\.POINT\);?$/.exec(raw)?.[1] ?? raw;
+  const creator = /^q(?:CreatedBy|CapEntity)\(\s*makeId\("([^"]+)"\),/.exec(query)?.[1];
+  const source = creator && earlier.get(creator);
+  if (source && custom(source)) return `picks geometry from custom feature "${shownName(source)}"`;
+
+  const [, id, point] =
+    /^sketchEntityQuery\(\s*makeId\("([^"]+)"\),\s*EntityType\.VERTEX,\s*"([^"]+)"\s*\);?$/.exec(
+      query,
+    ) ??
+    /^qCreatedBy\(\s*makeId\("([^"]+)"\),\s*EntityType\.VERTEX\);?$/.exec(query) ??
+    [];
+  const sketch = id && earlier.get(id);
+  if (!sketch || sketch.featureType !== "newSketch") return;
+  const plane = inputsOf(sketch.parameters).get("sketchPlane");
+  if (!plane) return;
+  for (const ref of referencesOf(plane, new Set(earlier.keys())).ids) {
+    const support = earlier.get(ref);
+    if (support && custom(support))
+      return `uses ${point ?? "points"} in "${shownName(sketch)}", a sketch on a face of custom feature "${shownName(support)}"`;
+  }
+}
+
+// The full rebuild can stop at a different custom feature far earlier in
+// the list. Explain only a direct pick in an added, undrawn feature.
+export function undrawnReferences(draft: CadDraft, coverage: CadDrawingCoverage) {
+  const absent = new Set(coverage.features.filter((f) => !f.drawn).map((f) => f.featureId));
+  const added = new Set(
+    draft.operations.flatMap((op) =>
+      op._tag === "add-feature" && absent.has(op.feature.featureId) ? [op.feature.featureId] : [],
+    ),
+  );
+  if (!added.size) return [];
+  const earlier = new Map<string, OnshapeFeature>();
+  const lines = new Set<string>();
+  const hint = "Built-in planes and points in ordinary sketches draw immediately.";
+  for (const feature of draft.workingFeatures) {
+    if (feature.suppressed) continue;
+    if (added.has(feature.featureId)) {
+      for (const { parameter } of allInputs(feature)) {
+        if (!Array.isArray(parameter.queries)) continue;
+        for (const pick of parameter.queries) {
+          if (!isObject(pick) || typeof pick.queryString !== "string") continue;
+          const dependency = customPick(pick.queryString, earlier);
+          if (dependency) lines.add(`"${shownName(feature)}" ${dependency}.`);
+        }
+      }
+    }
+    earlier.set(feature.featureId, feature);
+  }
+  return lines.size ? [...lines, hint] : [];
+}
+
 /** Names of the variables a feature defines. */
 const definedBy = (feature: OnshapeFeature): ReadonlyArray<string> => {
   if (feature.featureType !== "assignVariable") return [];
@@ -154,13 +215,34 @@ export const usersOf = (features: Features, target: OnshapeFeature): Features =>
 };
 
 /** What is wrong with the draft's new values in Variable Studios. A row can use only the ones above it. */
-const valueProblems = ({ variableStudios, variableChanges }: CadDraft): ReadonlyArray<CadProblem> =>
-  variableChanges.flatMap(({ elementId, name, expression }) => {
+function checkValues(
+  { variableStudios, variableChanges }: CadDraft,
+  edited: readonly EditedSize[],
+) {
+  const warnings: string[] = [];
+  const problems = variableChanges.flatMap(({ elementId, name, expression }) => {
     const studio = variableStudios.find((one) => one.elementId === elementId);
     if (studio === undefined) return [];
     const names = studio.variables.map((one) => one.name);
-    const above = new Set(names.slice(0, names.indexOf(name)));
+    const index = names.indexOf(name);
+    const above = new Set(names.slice(0, index));
     const { problem, variables } = parseExpression(expression);
+    const references = [...new Set(variables)].filter((used) => !above.has(used));
+    // The studio's own rows establish order. A part may import only a subset.
+    if (
+      index >= 0 &&
+      edited.some((row) => "elementId" in row && row.elementId === elementId && row.name === name)
+    ) {
+      const later = references
+        .filter((used) => names.indexOf(used) > index)
+        .map((used) => "#" + used);
+      if (later.length) {
+        const list = new Intl.ListFormat("en").format(later);
+        warnings.push(
+          `#${name} uses ${list}, which ${later.length === 1 ? "is" : "are"} defined further down. Use only variables above #${name}.`,
+        );
+      }
+    }
     const about = {
       featureId: elementId,
       feature: `Variable Studio "${studio.name}"`,
@@ -176,15 +258,15 @@ const valueProblems = ({ variableStudios, variableChanges }: CadDraft): Readonly
               fix: "Write a number and unit, or a formula such as #width / 2 + 3 mm.",
             },
           ]),
-      ...[...new Set(variables)]
-        .filter((used) => !above.has(used))
-        .map((used) => ({
-          ...about,
-          problem: `Variable #${used} is not above #${name} in this Variable Studio.`,
-          fix: "Use a plain size, or a variable that is listed before it.",
-        })),
+      ...references.map((used) => ({
+        ...about,
+        problem: `Variable #${used} is not above #${name} in this Variable Studio.`,
+        fix: "Use a plain size, or a variable that is listed before it.",
+      })),
     ];
   });
+  return { problems, warnings };
+}
 
 /** Variables that come from somewhere other than a variable feature of this Part Studio. */
 const outsideVariables = (draft: CadDraft): ReadonlySet<string> => {
@@ -292,7 +374,8 @@ const problemsIn = (features: Features, draft: CadDraft): ReadonlyArray<CadProbl
  * What the draft's own edits break, as far as can be told without Onshape. Problems its base already
  * had are left out: Onshape built that list, so they are either old or a gap in these rules.
  */
-export const checkDraft = (draft: CadDraft) => {
+export const checkDraft = (draft: CadDraft, editedSizes: readonly EditedSize[] = []) => {
+  const values = checkValues(draft, editedSizes);
   const working = new Map(draft.workingFeatures.map((feature) => [feature.featureId, feature]));
   const edited = new Set<string>(
     draft.operations.flatMap((operation) =>
@@ -320,8 +403,9 @@ export const checkDraft = (draft: CadDraft) => {
         ({ featureId }) => featureId,
       ),
       ...backwardsDimensions(draft, edited),
-      ...valueProblems(draft),
+      ...values.problems,
     ],
+    warnings: values.warnings,
     /** Edited features whose required inputs are unknown: custom features and a few of Onshape's own. */
     withoutRules: draft.workingFeatures.filter(
       (feature) => edited.has(feature.featureId) && !rulesFor(feature),
