@@ -90,7 +90,7 @@ export function cutEach(
   const results: { shape: Shape; from: string }[] = [];
   const histories = new Map<string, History>();
   /** The cuts made, each with the tools that went into it. */
-  const cuts: { readonly history: History; readonly by: readonly Shape[] }[] = [];
+  const cuts: { readonly history: History; readonly by: ReadonlySet<Shape> }[] = [];
   const solids = new ShapeSet<true>(oc);
   const against: string[] = [];
   const beside = new ShapeSet<Shape[]>(oc);
@@ -150,25 +150,29 @@ export function cutEach(
       results.push({ shape: solid, from: id });
     }
     histories.set(id, result.history);
-    cuts.push({ history: result.history, by });
+    cuts.push({ history: result.history, by: new Set(by) });
   }
 
-  const parts = new Map(
-    tools.map((tool) => {
-      const inside = new ShapeSet<true>(oc);
-      for (const kind of ["SOLID", "SHELL", "FACE", "WIRE", "EDGE", "VERTEX"] as const)
-        for (const part of subShapes(oc, tool, kind)) inside.set(part, true);
-      return [tool, inside] as const;
-    }),
-  );
+  // Index a sub-shape by all its tools once. Keep target order, counting
+  // a cut only once even when two of its tools share that sub-shape.
+  const owners = new ShapeSet<Shape[]>(oc);
+  for (const tool of tools)
+    for (const kind of ["SOLID", "SHELL", "FACE", "WIRE", "EDGE", "VERTEX"] as const)
+      for (const part of subShapes(oc, tool, kind)) {
+        const list = owners.get(part);
+        if (list) list.push(tool);
+        else owners.set(part, [tool]);
+      }
+  const cutsOf = (shape: Shape) => {
+    const tools = owners.get(shape);
+    return tools ? cuts.filter(({ by }) => tools.some((tool) => by.has(tool))) : [];
+  };
   const found = new ShapeSet<Shape[]>(oc);
   /** A tool's face ends up in every part it cut: one image for each, even where it's the same. */
   const images = (shape: Shape): Shape[] => {
     const before = found.get(shape);
     if (before) return before;
-    const out = cuts
-      .filter(({ by }) => by.some((tool) => parts.get(tool)!.has(shape)))
-      .flatMap(({ history }) => imagesOf(history, shape));
+    const out = cutsOf(shape).flatMap(({ history }) => imagesOf(history, shape));
     found.set(shape, out);
     return out;
   };
@@ -185,10 +189,7 @@ export function cutEach(
         const out = images(shape);
         return out.length === 1 && out[0]!.IsSame(shape) ? [] : out;
       },
-      generated: (shape) =>
-        cuts
-          .filter(({ by }) => by.some((tool) => parts.get(tool)!.has(shape)))
-          .flatMap(({ history }) => history.generated(shape)),
+      generated: (shape) => cutsOf(shape).flatMap(({ history }) => history.generated(shape)),
     },
   };
 }

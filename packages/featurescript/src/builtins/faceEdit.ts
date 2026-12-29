@@ -946,15 +946,18 @@ export function tidied(
 ): { shape: Shape; history: History } | null {
   const raw = algorithm.Shape();
   const rawHistory = historyOf(oc, algorithm);
-  const present = new ShapeSet<true>(oc);
-  for (const kind of ["EDGE", "VERTEX"] as const)
-    for (const shape of subShapes(oc, raw, kind)) present.set(shape, true);
-  const kept = [
+  let kept = [
     ...inputs.flatMap((input) =>
       redundancies(oc, input).flatMap((shape) => imagesOf(rawHistory, shape)),
     ),
     ...keep(raw, rawHistory),
-  ].filter((shape) => present.has(shape));
+  ];
+  if (kept.length) {
+    const present = new ShapeSet<true>(oc);
+    for (const kind of ["EDGE", "VERTEX"] as const)
+      for (const shape of subShapes(oc, raw, kind)) present.set(shape, true);
+    kept = kept.filter((shape) => present.has(shape));
+  }
   const valid = (shape: Shape) => new oc.BRepCheck_Analyzer(shape, true, false).IsValid();
   let done: { shape: Shape; history: History } | null;
   // OpenCascade tells of its simplified result from then on, but merging again starts from the raw one.
@@ -974,8 +977,11 @@ export function tidied(
     const unified = unifyKeeping(oc, raw, kept);
     done = unified && { shape: unified.shape, history: chainHistory(rawHistory, unified.history) };
   }
-  const broken = done !== null && !valid(done.shape);
-  if (done && valid(raw) && (broken || (!kept.length && redundancies(oc, done.shape).length))) {
+  // Repair only a regression from a valid raw shape or a remaining split.
+  // An unchanged result cannot be less valid than itself. The model still
+  // checks every final solid, including those that needed no repair.
+  const broken = done !== null && !done.shape.IsEqual(raw) && !valid(done.shape);
+  if (done && (broken || (!kept.length && redundancies(oc, done.shape).length)) && valid(raw)) {
     const merged = mergeAcrossStarts(oc, raw, kept);
     if (merged) done = { shape: merged.shape, history: chainHistory(before, merged.history) };
     else if (broken) done = null;

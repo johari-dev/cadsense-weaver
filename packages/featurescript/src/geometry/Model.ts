@@ -317,12 +317,10 @@ export const LOOSEST_TOLERANCE = 5e-4;
 
 /** The largest vertex or edge tolerance in `shape`, in meters. */
 export function loosestTolerance(oc: Oc, shape: Shape): number {
-  let loosest = 0;
-  for (const vertex of subShapes(oc, shape, "VERTEX"))
-    loosest = Math.max(loosest, oc.BRep_Tool.Tolerance(oc.TopoDS.Vertex(vertex)));
-  for (const edge of subShapes(oc, shape, "EDGE"))
-    loosest = Math.max(loosest, oc.BRep_Tool.Tolerance(oc.TopoDS.Edge(edge)));
-  return loosest;
+  return Math.max(
+    oc.BRep_Tool.MaxTolerance(shape, oc.TopAbs_ShapeEnum.TopAbs_VERTEX),
+    oc.BRep_Tool.MaxTolerance(shape, oc.TopAbs_ShapeEnum.TopAbs_EDGE),
+  );
 }
 
 /**
@@ -537,17 +535,12 @@ export function replaceBodies(
   });
   // Sub-shapes across every result: a face split between two result bodies is a 1:n change, so
   // neither piece may continue its id, even though each body holds only one of them.
-  const inAnyResult = new ShapeSet<true>(oc);
-  for (const { faces, edges, vertices } of topologies)
-    for (const shape of [...faces, ...edges, ...vertices]) inAnyResult.set(shape, true);
-
-  // For qCreatedBy's split and merge rules: the kept bodies each result continues, the bodies split
-  // across results, and the faces, edges and vertices split into several pieces.
-  const presentIn = topologies.map(({ faces, edges, vertices }) => {
-    const set = new ShapeSet<true>(oc);
-    for (const shape of [...faces, ...edges, ...vertices]) set.set(shape, true);
-    return set;
+  const holders = new ShapeSet<number[]>(oc);
+  topologies.forEach(({ faces, edges, vertices }, index) => {
+    for (const shape of [...faces, ...edges, ...vertices])
+      holders.set(shape, [...(holders.get(shape) ?? []), index]);
   });
+  const holdersOf = (image: Shape) => holders.get(image) ?? [];
   // A result continues a kept body when it holds an image that only that body's entities made and
   // no other result holds. Where bodies touch (two plates cut by one hole, a union's coplanar
   // sides) the images are both bodies', so they decide nothing; each body's own faces do.
@@ -556,7 +549,7 @@ export function replaceBodies(
   for (const entity of old) {
     if (!replacement.keepIds.includes(entity.body)) continue;
     for (const image of [entity.shape, ...fateOf(entity).modified]) {
-      if (!inAnyResult.has(image)) continue;
+      if (!holders.has(image)) continue;
       const bodies = imageBodies.get(image);
       if (bodies) bodies.add(entity.body);
       else {
@@ -565,15 +558,6 @@ export function replaceBodies(
       }
     }
   }
-  // A body's own image in one result makes that result continue it. An image several bodies made
-  // (coincident faces) counts too, unless one of those bodies continues in another result: that's
-  // two bodies touching (the plates), not one made of both (identical cubes united).
-  const holders = new ShapeSet<number[]>(oc);
-  topologies.forEach(({ faces, edges, vertices }, index) => {
-    for (const shape of [...faces, ...edges, ...vertices])
-      holders.set(shape, [...(holders.get(shape) ?? []), index]);
-  });
-  const holdersOf = (image: Shape) => holders.get(image) ?? [];
   /** By result, the old entities something is left of there. */
   const leftIn: Entity[][] = topologies.map(() => []);
   for (const entity of old) {
@@ -581,7 +565,10 @@ export function replaceBodies(
     const where = new Set([entity.shape, ...modified, ...generated].flatMap(holdersOf));
     for (const index of where) leftIn[index]!.push(entity);
   }
-  const ownSources = presentIn.map(() => new Set<string>());
+  // A body's own image in one result makes that result continue it. An image several bodies made
+  // (coincident faces) counts too, unless one of those bodies continues in another result: that's
+  // two bodies touching (the plates), not one made of both (identical cubes united).
+  const ownSources = topologies.map(() => new Set<string>());
   for (const image of images) {
     const bodies = imageBodies.get(image)!;
     const holders = holdersOf(image);
@@ -652,9 +639,7 @@ export function replaceBodies(
   );
   const splitEntities = new Set(
     old
-      .filter(
-        (entity) => fateOf(entity).modified.filter((shape) => inAnyResult.has(shape)).length > 1,
-      )
+      .filter((entity) => fateOf(entity).modified.filter((shape) => holders.has(shape)).length > 1)
       .map((entity) => entity.id),
   );
   /**
@@ -710,16 +695,13 @@ export function replaceBodies(
 
   replacement.results.forEach((result, index) => {
     const { faces, edges, vertices } = topologies[index]!;
-    const present = new ShapeSet<"FACE" | "EDGE" | "VERTEX">(oc);
-    for (const face of faces) present.set(face, "FACE");
-    for (const edge of edges) present.set(edge, "EDGE");
-    for (const vertex of vertices) present.set(vertex, "VERTEX");
+    const present = (shape: Shape) => holdersOf(shape).includes(index);
     // New sub-shape -> the entity it continues (or a creator for a fresh one).
     const assigned = new ShapeSet<{ id: string | null; from: Entity | null }>(oc);
     // New sub-shape -> every old entity it came from (split, merged or generated), for lineage.
     const origins = new ShapeSet<Entity[]>(oc);
     const cameFrom = (shape: Shape, entity: Entity) => {
-      if (present.has(shape)) origins.set(shape, [...(origins.get(shape) ?? []), entity]);
+      if (present(shape)) origins.set(shape, [...(origins.get(shape) ?? []), entity]);
     };
     // Histories give faces without the way they face in the result.
     const asFacing = new ShapeSet<Shape>(oc);
@@ -754,7 +736,7 @@ export function replaceBodies(
         if (entity.type === "FACE" || entity.type === "EDGE") {
           const { modified } = fateOf(entity);
           for (const shape of modified.length ? modified : [entity.shape])
-            if (present.has(shape)) joined.set(shape, [...(joined.get(shape) ?? []), entity]);
+            if (present(shape)) joined.set(shape, [...(joined.get(shape) ?? []), entity]);
         }
       for (const shape of [...faces, ...edges]) {
         const sources = (joined.get(shape) ?? []).filter((source) => facesOn(shape, source));
@@ -770,7 +752,7 @@ export function replaceBodies(
     // New sub-shape -> the old entities it continues (itself or modified, not generated).
     const continues = new ShapeSet<Entity[]>(oc);
     const carryOn = (shape: Shape, entity: Entity) => {
-      if (present.has(shape)) continues.set(shape, [...(continues.get(shape) ?? []), entity]);
+      if (present(shape)) continues.set(shape, [...(continues.get(shape) ?? []), entity]);
     };
     for (const entity of leftIn[index]!) {
       // Parts cut one by one have nothing to do with each other.
@@ -780,12 +762,12 @@ export function replaceBodies(
       for (const shape of fate.generated) cameFrom(shape, entity);
       // A shape still in the result wasn't deleted, whatever the history says: OpenCascade's
       // fillet and chamfer report every edge and face they don't touch as deleted.
-      if (fate.deleted && !present.has(entity.shape)) continue;
-      const allModified = fate.modified.filter((shape) => inAnyResult.has(shape));
+      if (fate.deleted && !present(entity.shape)) continue;
+      const allModified = fate.modified.filter((shape) => holders.has(shape));
       // A tool's face that's unchanged in several parts is listed once for each.
       const modified = allModified.filter(
         (shape, i) =>
-          present.has(shape) && !allModified.slice(0, i).some((before) => before.IsSame(shape)),
+          present(shape) && !allModified.slice(0, i).some((before) => before.IsSame(shape)),
       );
       for (const shape of modified.length ? modified : [entity.shape]) {
         if (within.has(entity.id) || !facesOn(shape, entity)) continue;
@@ -795,7 +777,7 @@ export function replaceBodies(
       // An entity an earlier body continued can't continue here too; another may claim the shape.
       // Nor can one of a body that only touches this result: the face they share has its own there.
       if (usedIds.has(entity.id) || onlyTouches(entity.body, index)) continue;
-      if (modified.length === 0 && present.has(entity.shape) && !assigned.has(entity.shape))
+      if (modified.length === 0 && present(entity.shape) && !assigned.has(entity.shape))
         assigned.set(entity.shape, { id: entity.id, from: entity });
       for (const shape of modified)
         if (!assigned.has(shape) && !within.has(entity.id) && facesOn(shape, entity))

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { FeatureJson } from "../src/replay/FeatureList.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
 import { untag } from "../src/runtime/Value.ts";
@@ -94,6 +94,38 @@ const surfaceRadius = (run: ReturnType<typeof rebuild>["run"], face: string) =>
   ask(run, `evSurfaceDefinition(context, { "face" : ${face} }).radius / millimeter`);
 
 describe("ribbed plates", () => {
+  // A smooth join creates no round. A strict attempt that requires a round for
+  // every pick wastes a build, but rejecting the entire selection would also
+  // lose the two real corners. The ordinary fallback must still round those.
+  it("builds only the fallback for a mix of smooth joins and sharp corners", () => {
+    const block = [
+      sketch("Block_sketch", [
+        line("bottom", [0, 0], [20, 0]),
+        {
+          ...circle("end", [20, 5], 5),
+          btType: "BTMSketchCurveSegment-155",
+          startParam: -Math.PI / 2,
+          endParam: Math.PI / 2,
+        },
+        line("top", [20, 10], [0, 10]),
+        line("left", [0, 10], [0, 0]),
+      ]),
+      extrude("Block", "NEW", "6 mm"),
+    ];
+    const { run } = rebuild(block);
+    expect(found(run, upright)).toBe(4);
+    const build = vi.spyOn(run.oc!.BRepFilletAPI_MakeFillet.prototype, "Shape");
+    try {
+      const result = rebuild([...block, rounded("2 mm", upright)]);
+      expect(result.why).toBe("");
+      expect(found(result.run, 'qCreatedBy(makeId("Round"), EntityType.FACE)')).toBe(2);
+      expect(result.volumes[0]).toBeCloseTo((200 + 12.5 * Math.PI - 2 * (4 - Math.PI)) * 6, 6);
+      expect(build).toHaveBeenCalledTimes(1);
+    } finally {
+      build.mockRestore();
+    }
+  });
+
   it("rounds the corner between two bosses exactly", () => {
     // A block with two bosses standing in it, as in a pocket: one corner is left between them.
     const bosses: readonly (readonly [Point, number, Point, number])[] = [

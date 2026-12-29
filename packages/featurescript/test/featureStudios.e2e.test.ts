@@ -41,6 +41,52 @@ const make = (id: string, namespace: string, height = "3 mm", mode = namespace) 
   );
 
 const runtime = await FeatureScriptRuntime.withGeometry();
+// Writing the same properties makes a fresh body record before the fillet.
+// Rebuilding on reference alone loses the round, but ignoring the properties
+// can bring back an old name. Editing the solid must still build a new round.
+it("keeps a round across equal property writes and carries a new name through it", () => {
+  const source = `${header}
+export const finish = defineFeature(function(context is Context, id is Id, definition is map)
+    precondition { definition.label is string; }
+    {
+        const part = qCreatedBy(makeId("a"), EntityType.BODY);
+        setProperty(context, { "entities" : part, "propertyType" : PropertyType.NAME,
+            "value" : definition.label });
+        setProperty(context, { "entities" : part, "propertyType" : PropertyType.APPEARANCE,
+            "value" : color(1, 0, 0) });
+        opFillet(context, id + "round", { "entities" :
+            qParallelEdges(qOwnedByBody(part, EntityType.EDGE), vector(0, 0, 1)),
+            "radius" : 0.25 * millimeter });
+    });`;
+  const customFeatures = [
+    { namespace: first, source: block(4) },
+    { namespace: second, source },
+  ];
+  const studio = runtime.partStudio();
+  const build = (other: string, name: string, height = "3 mm") => {
+    const finish = feature(
+      "c",
+      "finish",
+      [{ btType: "BTMParameterString-149", parameterId: "label", value: name }],
+      { namespace: second },
+    );
+    const result = studio.rebuild(
+      { features: [make("a", first, height), make("b", first, other), finish] },
+      { customFeatures },
+    );
+    expect(result.complete, JSON.stringify(result.features)).toBe(true);
+    const part = [...result.geometry!.entities.values()].find(
+      (e) => e.type === "BODY" && e.bodyType === "SOLID" && e.createdBy[0] === "a",
+    )!;
+    expect(part.properties.get("NAME")).toBe(name);
+    return part.shape;
+  };
+  const original = build("4 mm", "post");
+  expect(build("5 mm", "post") === original).toBe(true);
+  const renamed = build("5 mm", "pin");
+  expect(build("5 mm", "pin", "6 mm") === renamed).toBe(false);
+});
+
 it("runs two saved versions with their own choices and rebuilds only the changed call", () => {
   const customFeatures = [
     { namespace: first, source: block(4) },
