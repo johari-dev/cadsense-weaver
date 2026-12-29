@@ -2741,6 +2741,17 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
   (order) =>
     run(
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const allowComparison = yield* Deferred.make<void>();
+        const spans: Tracer.NativeSpan[] = [];
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            spans.push(span);
+            return span;
+          },
+        });
+        let comparisonFile: string | undefined;
         const file = new Uint8Array([1, 2, 3]);
         const sizes: number[][] = [];
         const started = yield* Deferred.make<void>();
@@ -2768,6 +2779,19 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
               return Effect.succeed({ file, boxes: new Map() });
             },
           },
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            // The publishing span may already be over by the time the file arrives.
+            readFile: (path) =>
+              fs
+                .readFile(path)
+                .pipe(
+                  Effect.tap(() =>
+                    path === comparisonFile ? Deferred.await(allowComparison) : Effect.void,
+                  ),
+                ),
+          }),
         );
         yield* world.rebuild(other);
         yield* world.onshapeHas(other);
@@ -2819,21 +2843,22 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
               Deferred.doneUnsafe(received, Exit.void);
             return state.estimate ? Deferred.succeed(seen, state) : Effect.void;
           }),
+          Effect.withTracer(tracer),
           Effect.forkScoped,
         );
         yield* world.until(mine, (state) => state.result?.draftRevision === initial.revision);
         const previous = world.saved.get(mine);
         const resume = yield* Deferred.make<void>();
         world.beforeSave(Deferred.await(resume));
-        const fs = yield* FileSystem.FileSystem;
-        const folder = (yield* Path.Path).join(world.stateDir, "userdata", "cad-models");
+        const path = yield* Path.Path;
+        const folder = path.join(world.stateDir, "userdata", "cad-models");
         yield* fs.makeDirectory(folder, { recursive: true });
         world.afterSave(
           Effect.suspend(() => {
             const { modelId, bytes } = world.saved.get(mine)!;
-            return fs
-              .writeFile(folder + "/" + modelId + ".cadm", Buffer.from(bytes, "base64"))
-              .pipe(Effect.orDie);
+            const target = path.join(folder, modelId + ".cadm");
+            if (order === "handoff") comparisonFile = target;
+            return fs.writeFile(target, Buffer.from(bytes, "base64")).pipe(Effect.orDie);
           }),
         );
         yield* setValues(world, { thk: "22 mm" });
@@ -2888,9 +2913,17 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
         assert.isTrue(records.every((s) => !s.partPicture || !s.estimate));
         assert.isUndefined(records.at(-1)?.estimate);
         assert.isAbove(verdict.partly!.made.length, 0);
+        yield* Deferred.succeed(allowComparison, undefined);
         yield* setValues(world, { thk: "23 mm" });
         const next = yield* world.rebuild();
         assert.isAbove(next.draftRevision, revision);
+        if (order === "handoff") {
+          const events = spans.flatMap((span) => span.events);
+          assert.lengthOf(
+            events.filter(([name]) => name.includes("CAD size estimate compared")),
+            1,
+          );
+        }
         assert.deepEqual(sizes, [[0.012, 0.022]]);
       }),
     ),
