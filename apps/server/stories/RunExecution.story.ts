@@ -521,10 +521,45 @@ describe("Regressions: Run Execution", () => {
 
   it.effect("[#19127] fails the run when its event stream ends without a terminal", () => {
     const t1 = Thread.ref("stream-eof");
-    return story(
+    const paragraphs = Story.make({ name: "stream-eof", responseStreamingMode: "paragraph" });
+    return paragraphs(
       Story.runningTurn(t1, "work"),
       Story.emit(Provider.turnRunning(t1, 100)),
       Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
+      Story.emit(
+        Provider.assistantSnapshot(t1, { id: "done", text: "Finished.", streaming: false }),
+      ),
+      // The stream closes while the filter is holding the last paragraph back.
+      Story.emit(
+        Provider.assistantSnapshot(t1, {
+          id: "reply",
+          text: "Shown.\n\nHeld back",
+          streaming: true,
+        }),
+      ),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "reasoning",
+          type: "reasoning",
+          text: "Thinking.\n\nMore",
+          streaming: true,
+          status: "running",
+        }),
+      ),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "compaction",
+          type: "compaction",
+          driver: null,
+          status: "running",
+        }),
+      ),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.messages.filter((message) => message.streaming).map((message) => message.text),
+          ["Shown.\n\n"],
+        );
+      }),
       Story.emit(Provider.streamEnded(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
@@ -535,6 +570,28 @@ describe("Regressions: Run Execution", () => {
         assert.isTrue(
           p.providerThreads.every((providerThread) => providerThread.status === "idle"),
         );
+        const reply = p.messages.find((message) => message.id === "reply");
+        assert.isFalse(reply?.streaming, "the stored reply must stop streaming at EOF");
+        assert.equal(reply?.text, "Shown.\n\n");
+        assert.equal(p.turnItems.find((item) => item.id === "item:done")?.status, "completed");
+        assert.include(
+          p.turnItems.find((item) => item.id === "item:reply"),
+          {
+            text: "Shown.\n\n",
+            status: "interrupted",
+            streaming: false,
+          },
+        );
+        assert.include(
+          p.turnItems.find((item) => item.type === "reasoning"),
+          {
+            text: "Thinking.\n\n",
+            status: "interrupted",
+            streaming: false,
+          },
+        );
+        assert.equal(p.turnItems.find((item) => item.type === "compaction")?.status, "interrupted");
+        assert.equal(p.nodes.find((node) => node.kind === "root_turn")?.status, "failed");
       }),
     );
   });
