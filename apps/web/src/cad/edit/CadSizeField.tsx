@@ -31,6 +31,8 @@ export function CadSizeField(props: {
   readonly unknownVariable: (expression: string) => string | null;
   /** It is a size in a Variable Studio, and not in a feature. */
   readonly isShared?: boolean;
+  /** The draft that supplied this row, which can be older than the drawing. */
+  readonly rowRevision?: number;
   /** A standalone studio can show this revision before the size rows arrive. */
   readonly newestRevision?: number | undefined;
   /** `expected` is the value the user was replacing, so a change by anyone else is not overwritten. */
@@ -46,7 +48,7 @@ export function CadSizeField(props: {
   /** The user started typing. Call what it returns once the text is saved or gone. */
   readonly onTyping: (isSaving: () => boolean) => () => void;
 }) {
-  const { size, was } = props;
+  const { was } = props;
   const gt = useGT();
   const m = useMessages();
   const messageId = useId();
@@ -62,6 +64,17 @@ export function CadSizeField(props: {
   /** `seen` is the saved value the user was looking at when they started typing. */
   const [typed, setTyped] = useState<{ text: string; seen: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [committed, setCommitted] = useState<{
+    typed: NonNullable<typeof typed>;
+    revision: number;
+    expression: string;
+  }>();
+  // The writer can finish waiting before the rows arrive. Use the accepted
+  // expression for display, units and the next save until the rows catch up.
+  const size =
+    committed && props.rowRevision !== undefined && props.rowRevision < committed.revision
+      ? { ...props.size, expression: committed.expression }
+      : props.size;
 
   const read = typed === null ? null : typedExpression(typed.text, size);
   const holds =
@@ -108,10 +121,6 @@ export function CadSizeField(props: {
   );
   // Only the exact text accepted by the server can release the model early.
   // Further typing, even in this same field, needs its own hold.
-  const [committed, setCommitted] = useState<{
-    typed: NonNullable<typeof typed>;
-    revision: number;
-  }>();
   const isTyping =
     typed !== null &&
     (committed?.typed !== typed ||
@@ -166,7 +175,7 @@ export function CadSizeField(props: {
     const mine = { expression, text: typed.text };
     queued.current = mine;
     const failure = await props.onSave(expression, expected, (revision) => {
-      if (queued.current === mine) setCommitted({ typed, revision });
+      setCommitted({ typed, revision, expression });
     });
     // A newer value is on its way, and reports for both.
     if (queued.current !== mine) return;

@@ -177,12 +177,18 @@ it("follows Enter from 60 to 48 and back to 60 with the rows held", async () => 
     using _release = { [Symbol.dispose]: () => rows.resolve() };
     app.cad.holdDrafts(rows.promise);
     await userEvent.fill(field, value);
-    await userEvent.keyboard("{Enter}");
-    await expect.poll(() => app.cad.draft()?.revision).toBe(revision);
-    const building = withEstimate(app, revision);
-    await act(() => app.cad.set({ rebuild: { ...building, result: rebuiltHere(revision - 1) } }));
-    await expect.poll(app.model, SLOW).toBe("batch");
-    quiet(value);
+    {
+      using _clock = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => app.cad.draft()?.revision).toBe(revision);
+      const building = withEstimate(app, revision);
+      await act(() => app.cad.set({ rebuild: { ...building, result: rebuiltHere(revision - 1) } }));
+      await expect.poll(app.model, SLOW).toBe("batch");
+      quiet(value);
+      // The writer stops waiting for rows after five seconds. The save still stands.
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      quiet(value);
+    }
     await act(() => app.cad.set(rebuilt(rebuiltHere(revision))));
     await expect.poll(app.model, SLOW).toBe("local");
     await expect.element(button("Clay view"), SLOW).toBeEnabled();

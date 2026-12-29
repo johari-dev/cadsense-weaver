@@ -881,6 +881,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       key={`${studio.elementId} ${name}`}
       featureName={`#${name}`}
       isShared
+      rowRevision={draft.revision}
       onLost={reportLost}
       onTyping={(isSaving) => startTyping(isSaving, `${studio.elementId} ${name}`)}
       // Only a feature's own size can be drawn on the model while it is typed.
