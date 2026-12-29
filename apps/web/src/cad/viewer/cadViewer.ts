@@ -392,7 +392,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
   return {
     canvas,
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
-    show: async (modelId, camera, wasInView = false, keepSelection = false) => {
+    show: async (modelId, camera, wasInView = false, keepSelection = false, estimating = false) => {
       captureAfterResize = false;
       watchSize();
       flushSize();
@@ -408,6 +408,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
         modelId,
         camera,
         wasInView,
+        estimating,
         margin,
         selectedParts,
       });

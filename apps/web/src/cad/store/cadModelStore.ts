@@ -1,13 +1,14 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 
 import type { CadStill, CadStills } from "./cadStills";
 import { CadServerLostError } from "./downloadModel";
-import { createGpuModels, type ModelFile } from "./gpuModels";
+import { createGpuModels, type DownloadFile, type ModelFile } from "./gpuModels";
 import { observeResize } from "../../lib/observeResize";
-import type { CadPictureSource, CadShownSource } from "../panel/slots";
+import type { CadPictureSource, CadShownSlotProps, CadShownSource } from "../panel/slots";
 import { looksSame } from "../viewer/cadCamera";
 import {
   type CadCamera,
@@ -18,7 +19,10 @@ import {
 } from "../viewer/cadViewerTypes";
 
 /** One model that a panel asked for. */
-export interface CadModelRequest {
+export interface CadModelRequest extends Pick<
+  CadShownSlotProps<CadShownSource, unknown>,
+  "estimate" | "replacesEstimate"
+> {
   readonly source: CadShownSource;
   /** Of an assembly the id of its file, because only the status with that id says what the file is worth. */
   readonly revision: string;
@@ -43,6 +47,7 @@ export type CadModelState =
       readonly phase: "loading";
       /** The replacement is already on the GPU. Only the draw is outstanding. */
       readonly resident?: boolean;
+      readonly estimating?: boolean;
       readonly onScreen: CadModelRequest | null;
       /** The visible robot can still have a selection while its new file loads. */
       readonly select?: (ids: readonly string[]) => void;
@@ -65,7 +70,7 @@ export interface CadModelStoreInput {
   /** Rejects with `CadServerLostError` when the connection failed, and is then asked again. */
   readonly download: (
     thread: ScopedThreadRef,
-    file: ModelFile,
+    file: DownloadFile,
     signal: AbortSignal,
   ) => Promise<ArrayBuffer>;
   readonly stills: CadStills;
@@ -291,13 +296,14 @@ export function createCadModelStore(input: CadModelStoreInput) {
     let asked: CadModelRequest | null = null;
     /** Once sent to the viewer, a swap cannot be cancelled. */
     let swapping: CadModelRequest | null = null;
+    let discardPending: (() => void) | undefined;
     let lostDownloads = 0;
     let still: CadStill | null = null;
     // Only the two versions in this open part, and only as long as the GPU keeps them.
-    const versions = new Map<"synced" | "local", { version: string; file: ModelFile }>();
+    const versions = new Map<"synced" | "local", { version: string; file: DownloadFile }>();
     const versionOfPart = ({ source, revision, modelId }: CadModelRequest) =>
       JSON.stringify([source, revision, modelId]);
-    const remember = (request: CadModelRequest, file: ModelFile) => {
+    const remember = (request: CadModelRequest, file: DownloadFile) => {
       const part = request.source._tag;
       if (part === "local" || part === "synced")
         versions.set(part, { version: versionOfPart(request), file });
@@ -309,6 +315,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       readonly request: CadModelRequest;
       /** Once evicted, only the last picture remains. */
       readonly resident: boolean;
+      readonly discard?: () => void;
     } | null = null;
     /** Where the user last looked from, kept because the viewer forgets it with a dropped model. */
     let view: CadCamera | null = null;
@@ -319,7 +326,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
     let drawn: {
       readonly viewer: CadViewer;
       readonly key: string;
-      readonly file: ModelFile;
+      readonly file: DownloadFile;
       readonly stopCapturing: () => void;
     } | null = null;
 
@@ -342,6 +349,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
       drawn = null;
     };
     const hideLive = () => {
+      discardPending?.();
+      discardPending = undefined;
+      swapping = null;
       versions.clear();
       forgetDrawn();
       if (live === null) return;
@@ -354,6 +364,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         live.viewer.setFocus(null);
         live.viewer.setPlaces(null);
       }
+      live.discard?.();
       live = null;
       const page = host.ownerDocument;
       left = page.defaultView && { page, painted: painted(page.defaultView) };
@@ -374,31 +385,36 @@ export function createCadModelStore(input: CadModelStoreInput) {
       await saving;
     };
 
-    const waitForNext = (resident = false) =>
+    const waitForNext = (resident = false) => {
+      const estimating = !!live?.request.estimate || !!swapping?.estimate;
       onState({
         phase: "loading",
-        resident,
+        resident: resident || estimating,
+        estimating,
         onScreen: live?.request ?? null,
         select: (ids) => {
           if (live?.request.source._tag === "assembly") live.viewer.select(ids);
         },
       });
+    };
 
     const start = async (request: CadModelRequest, signal: AbortSignal) => {
-      const { source, revision } = request;
+      const { source, revision, estimate, replacesEstimate } = request;
       const key = stillKey(thread, source);
       const part = source._tag === "local" || source._tag === "synced" ? source._tag : null;
       const previous = part && versions.get(part);
       const reuse =
         live &&
-        request.keepView &&
+        (request.keepView || live.request.estimate) &&
         !request.isHeld &&
         !live.request.isHeld &&
         previous?.version === versionOfPart(request) &&
         previous.file.modelId === known.get(key)?.modelId;
-      const [file, last] = reuse
-        ? ([previous.file, null] as const)
-        : await Promise.all([ask(thread, source, revision, signal), lastStill(key)]);
+      const [file, last] = estimate
+        ? ([estimate, null] as const)
+        : reuse
+          ? ([previous.file, null] as const)
+          : await Promise.all([ask(thread, source, revision, signal), lastStill(key)]);
       if (signal.aborted) return;
       if (file === null) {
         hideLive();
@@ -422,10 +438,13 @@ export function createCadModelStore(input: CadModelStoreInput) {
         hasLeft(host.ownerDocument, signal),
       ]);
       if (signal.aborted) return;
-      const download = (model: ModelFile) => input.download(thread, model, signal);
+      const download = (model: DownloadFile) => input.download(thread, model, signal);
       await models.load(file, download, signal);
-      if (signal.aborted) return;
-      if (live && part) waitForNext(true);
+      const discard = () => {
+        if (estimate && live?.modelId !== file.modelId) models.drop(file.modelId, signal);
+      };
+      if (signal.aborted) return discard();
+      if (live && part && !estimate) waitForNext(true);
       // It may have been turned meanwhile, and dropped only now that the new one's real size is known.
       if (live) view = viewer.camera() ?? view;
       // Laid out but hidden, because it still holds the previous thread's picture.
@@ -437,8 +456,16 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // The panel frames a robot itself, which arrives in pieces.
       // A draft only needs a fit if the previous robot fit and the new one does not.
       const assembling = source._tag === "assembly" && !source.draftModelId;
-      const handOver =
-        request.isHeld || request.keepView || assembling
+      const predicted = swapping?.estimate ?? live?.request.estimate;
+      const correction =
+        predicted &&
+        replacesEstimate &&
+        predicted.draftRevision === replacesEstimate.draftRevision &&
+        predicted.baseModelId === replacesEstimate.baseModelId &&
+        Equal.equals(predicted.source, replacesEstimate.source);
+      const handOver = correction
+        ? "rebuilt"
+        : request.isHeld || request.keepView || assembling
           ? "current"
           : source._tag === "assembly"
             ? "assembly-draft"
@@ -458,25 +485,33 @@ export function createCadModelStore(input: CadModelStoreInput) {
         looksSame(lookedFrom, last.camera);
       const keepSelection = source._tag === "assembly" && live?.request.source._tag === "assembly";
       swapping = request;
+      if (estimate) {
+        discardPending = discard;
+        waitForNext(true);
+      }
       try {
-        await viewer.show(file.modelId, from, wasInView, keepSelection);
+        await viewer.show(file.modelId, from, wasInView, keepSelection, !!estimate);
+      } catch (error) {
+        discard();
+        throw error;
       } finally {
+        if (discardPending === discard) discardPending = undefined;
         if (swapping === request) swapping = null;
       }
-      if (signal.aborted) {
-        // Another one was asked for meanwhile, but this one is on the canvas by now.
-        if (live?.viewer !== viewer) return;
-        // Unless it had to make room again before the viewer said so.
-        live = {
-          viewer,
-          modelId: file.modelId,
-          request,
-          resident: models.has(file.modelId),
-        };
-        return waitForNext();
-      }
+      if (signal.aborted && live?.viewer !== viewer) return discard();
+      const first = live === null;
+      if (live?.modelId !== file.modelId) live?.discard?.();
+      live = {
+        viewer,
+        modelId: file.modelId,
+        request,
+        resident: models.has(file.modelId),
+        ...(estimate && { discard: () => models.drop(file.modelId, signal) }),
+      };
+      // Another one was asked for meanwhile, but this one is on the canvas by now.
+      if (signal.aborted) return waitForNext();
       viewer.canvas.style.visibility = "";
-      if (live === null && still === null) fade(viewer.canvas, "in");
+      if (first && still === null) fade(viewer.canvas, "in");
       // The saved view covers the canvas until the new viewer has drawn, including after GPU loss.
       const leaving = source._tag === "assembly" && still && fade(still.picture, "out");
       if (leaving) {
@@ -489,7 +524,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
         leaving.onfinish = remove;
         signal.addEventListener("abort", remove, { once: true });
       } else setStill(null);
-      live = { viewer, modelId: file.modelId, request, resident: true };
+      // No capture, tile, version or live tools belong to an estimate.
+      if (estimate) return waitForNext(true);
       remember(request, file);
       view = null;
       lostDownloads = 0;
@@ -553,10 +589,24 @@ export function createCadModelStore(input: CadModelStoreInput) {
     const run = () => {
       attempt.abort();
       const { signal } = (attempt = new AbortController());
-      showKnown();
+      const keepsLive =
+        asked?.estimate &&
+        live &&
+        drawn &&
+        (live.modelId === asked.modelId || versionOfPart(live.request) === versionOfPart(asked));
+      if (!keepsLive) showKnown();
       if (asked === null) return;
       start(asked, signal).catch((error: unknown) => {
         if (signal.aborted) return;
+        if (asked?.estimate) {
+          // A temporary file can expire. Return to the real request while it rebuilds.
+          if (keepsLive && live && drawn) {
+            asked = live.request;
+            return;
+          }
+          asked = { ...asked, estimate: undefined };
+          return run();
+        }
         lostDownloads += 1;
         if (!isServerLost(error) || lostDownloads >= MAX_LOST_DOWNLOADS) return fail(error);
         // From the start, because the model may have changed while the server was away.
@@ -649,7 +699,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
         // when painted, so the panel can retain it without rereading either file.
         if (
           returning &&
+          !request.estimate &&
           swapping &&
+          !swapping.estimate &&
           swapping === asked &&
           swapping.source._tag === "local" &&
           !swapping.source.preview &&
@@ -661,6 +713,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         // A preview can become the checked shape, then Main, without changing a byte.
         // Only hand over a settled live file. An in-flight viewer.show can still replace it.
         if (
+          !request.estimate &&
           live &&
           drawn &&
           ((returning && live.resident) ||

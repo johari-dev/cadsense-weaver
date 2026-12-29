@@ -30,6 +30,7 @@ export interface CadViewerCalls {
       modelId: string;
       camera: CadCamera | CadKeptCamera | null;
       wasInView: boolean;
+      estimating: boolean;
       selectedParts: readonly string[];
       margin: FitMargin;
     };

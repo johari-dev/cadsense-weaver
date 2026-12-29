@@ -2749,6 +2749,36 @@ async function openPair() {
   return opening;
 }
 
+// The first frame can need a wider view. A close correction must not fit again,
+// even when the estimate is tight. Only the final picture accepts clicks.
+it("fits a growing estimate once, keeps its camera for the correction and picks only the real part", async () => {
+  using opened = await openPair();
+  const { viewer, picks } = opened;
+  await viewer.load("near", cubes(pair(0.0508)));
+  await viewer.show("large", "in-view", false, false, true);
+  const fitted = viewer.camera()!;
+  expect(fitted.distance).toBeGreaterThan(FRONT_CAMERA.distance);
+  expect(isInPicture(viewer, pair(0.05))).toBe(true);
+  const at = viewer.project(pair(0.05)[0]!.at)!;
+  await click(viewer, at.x, at.y);
+  expect(await viewer.capture()).toBeNull();
+  expect(picks.select).not.toHaveBeenCalled();
+  await viewer.show("near", "rebuilt");
+  expect(viewer.camera()).toEqual(fitted);
+  await click(viewer, at.x, at.y);
+  await until(() =>
+    expect(picks.select).toHaveBeenCalledWith(expect.objectContaining({ partId: "one" })),
+  );
+  // A 110 mm estimate just fits, while a correction to 111.6 mm crosses the edge.
+  const tight = { ...FRONT_CAMERA, distance: FRONT_CAMERA.distance * (110.5 / ((50 * 4) / 3)) };
+  await viewer.show("large", tight, false, false, true);
+  await viewer.show("near", "rebuilt");
+  expect(viewer.camera()).toEqual(tight);
+  await viewer.show("large", "in-view", false, false, true);
+  await viewer.show("huge", "rebuilt");
+  expect(isInPicture(viewer, pair(0.2))).toBe(true);
+});
+
 // A part that outgrows the view. The failures (V1 to V24) are in the lane's list.
 it("V1 V3 fits a part that has outgrown the view from the same side, and no smaller one", async () => {
   using opened = await openPair();

@@ -187,12 +187,11 @@ export type CadViewerFailure = CadViewerError["reason"];
 export const CAMERA_MOVED_BY_USER = "cadcameramovedbyuser";
 
 /**
- * How another version takes over from the one on screen. "current" keeps the view, whatever its size.
- * "in-view" fits a larger version before its first draw if the previous automatic view was whole.
- * It skips comparisons shown with "current". "assembly-draft" compares
- * directly with the robot on screen and fits before drawing the new one.
+ * "current" keeps the view. "in-view" fits growth from the last whole automatic view,
+ * skipping comparisons shown with "current". "assembly-draft" uses the robot on screen.
+ * "rebuilt" also fits growth, except for small corrections to an estimate.
  */
-export type CadKeptCamera = "current" | "in-view" | "assembly-draft";
+export type CadKeptCamera = "current" | "in-view" | "assembly-draft" | "rebuilt";
 
 /**
  * One canvas and one GPU context, drawn from a worker. It draws only when something changes.
@@ -219,6 +218,8 @@ export interface CadViewer {
     wasInView?: boolean,
     /** Another file of this assembly, even after its meshes were evicted. */
     keepSelection?: boolean,
+    /** A temporary picture allows navigation but no picking or capture. */
+    estimating?: boolean,
   ): Promise<void>;
   /** Of the last picture drawn. Null before the first, and after the model on screen is released. */
   camera(): CadCamera | null;
