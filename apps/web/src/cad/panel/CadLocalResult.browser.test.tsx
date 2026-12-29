@@ -774,7 +774,11 @@ it("keeps the completed estimate when the next save leads the rebuild", async ()
   );
   await expect.element(button("Measure"), SLOW).toBeEnabled();
   const estimate = {
-    source, draftRevision: 3, baseModelId: "synced", modelId: "tower", ...app.temporaryFile,
+    source,
+    draftRevision: 3,
+    baseModelId: "synced",
+    modelId: "tower",
+    ...app.temporaryFile,
     coverage: { source, sizes: [{ ...size, drawn: true }], features: [] },
   };
   await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: null, estimate } }));

@@ -697,17 +697,20 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       !check.file &&
       hasCoverage(drawingCoverage(copy, published));
     const earlierEstimate = kept && !check.file ? onScreen?.paintedEstimate : undefined;
+    // The next save may lead the worker. Until the worker advances, the
+    // old estimate must still be offered. Its absence means withdrawal.
+    const continuing =
+      priorEstimate &&
+      priorEstimate.draftRevision <= copy.draftRevision &&
+      ((building != null && building > priorEstimate.draftRevision) ||
+        (copy.draftRevision > priorEstimate.draftRevision &&
+          published?.modelId === priorEstimate.modelId));
     const candidate =
       earlierEstimate ??
       ((building === copy.draftRevision || keptEstimate) &&
       published?.draftRevision === copy.draftRevision
         ? published
-        : priorEstimate &&
-            building != null &&
-            priorEstimate.draftRevision <= copy.draftRevision &&
-            (building > priorEstimate.draftRevision ||
-              (copy.draftRevision > priorEstimate.draftRevision &&
-                published?.modelId === priorEstimate.modelId))
+        : continuing
           ? priorEstimate
           : undefined);
     const estimatingSize =
@@ -716,7 +719,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       copy.shapeModelId &&
       !copy.workingFilesProblem &&
       !failed &&
-      (!withdrawn || keptEstimate || !!earlierEstimate) &&
+      (!withdrawn || keptEstimate || continuing || !!earlierEstimate) &&
       !syncing &&
       (!isHeld || onScreen?.estimating) &&
       !isFlipped &&
@@ -738,7 +741,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         (source._tag === "local" &&
           (earlierEstimate ||
             source.draftRevision < candidate.draftRevision ||
-            (keptEstimate && !source.preview && source.draftRevision === candidate.draftRevision))))
+            ((keptEstimate || continuing) &&
+              !source.preview &&
+              source.draftRevision === candidate.draftRevision))))
         ? candidate
         : undefined;
     const offered = isWanted && picked.shape === "synced" ? undefined : estimate;
