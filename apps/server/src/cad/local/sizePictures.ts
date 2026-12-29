@@ -215,7 +215,7 @@ export const sizePictures = Effect.fnUntraced(function* (
           Stream.changes,
         );
         return Stream.zipLatestAll(results, edits, local).pipe(
-          Stream.switchMap(([state, draft]) => {
+          Stream.switchMap(([state, draft, last]) => {
             finished = Math.max(
               finished,
               state.result?.draftRevision ?? -1,
@@ -227,6 +227,19 @@ export const sizePictures = Effect.fnUntraced(function* (
                 : -1,
               (state.rebuilding ?? 0) - 1,
             );
+            // Enter reaches us before the worker advances. Removing the estimate
+            // from the old building state would tell the viewer it was rejected.
+            const visible = shown?.picture;
+            if (
+              visible &&
+              draft &&
+              draft.revision > visible.draftRevision &&
+              state.rebuilding === visible.draftRevision &&
+              finished < visible.draftRevision &&
+              sameJson(visible.source, draft.manifest?.source) &&
+              !(last?.revision === visible.draftRevision && last.delivery === "withdraw")
+            )
+              return Stream.make({ ...state, estimate: visible });
             const delivery = draft && deliveryFor(input.threadId, draft);
             if (
               !draft ||

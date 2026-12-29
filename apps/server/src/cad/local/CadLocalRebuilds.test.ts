@@ -3003,6 +3003,77 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
   ),
 );
 
+// A second Enter can reach the estimate stream before the worker sees the edit.
+// Dropping the first estimate in that gap looks like a rejection to the viewer.
+it.live("keeps the visible estimate until rebuilding advances after a second Enter", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, withoutSizes.slice(0, 2)]], {
+        robot: true,
+        variableTables: [studioTable(width, ["thk", "36 in", "0.9144 meter"]), ownTable()],
+        estimate: () => Effect.succeed({ file: new Uint8Array([1]), boxes: new Map() }),
+      });
+      world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+      yield* world.onshapeHas(other);
+      const input = { threadId: mine };
+      const initial = yield* world.mirror.readDraft(input);
+      world.showStudio(initial.manifest!.source);
+      const status = yield* SubscriptionRef.make<CadLocalRebuild>({
+        rebuilding: null,
+        result: null,
+      });
+      const records: CadLocalRebuild[] = [];
+      const released: string[] = [];
+      const seen = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
+      let issued = 0;
+      yield* world.rebuilds
+        .withEstimates(input, SubscriptionRef.changes(status), () =>
+          Effect.sync(() => {
+            const modelId = "estimate-" + ++issued;
+            return { modelId, relativeUrl: "/temp", release: () => released.push(modelId) };
+          }),
+        )
+        .pipe(
+          Stream.runForEach((state) => {
+            records.push(state);
+            return SubscriptionRef.set(seen, state);
+          }),
+          Effect.forkScoped,
+        );
+      const until = (revision: number | undefined) =>
+        SubscriptionRef.changes(seen).pipe(
+          Stream.filter((s) => !!s && s.estimate?.draftRevision === revision),
+          Stream.runHead,
+          Effect.timeout("3 seconds"),
+        );
+      yield* until(undefined);
+      yield* setValues(world, { thk: "54 in" });
+      const first = initial.revision + 1;
+      yield* SubscriptionRef.set(status, { rebuilding: first, result: null });
+      yield* until(first);
+      records.length = 0;
+      yield* setValues(world, { thk: "60 in" });
+      yield* SubscriptionRef.set(status, {
+        rebuilding: first,
+        result: null,
+        preview: { _tag: "building", draftRevision: first },
+      });
+      yield* SubscriptionRef.changes(seen).pipe(
+        Stream.filter((s) => s?.preview?._tag === "building"),
+        Stream.runHead,
+        Effect.timeout("3 seconds"),
+      );
+      assert.deepEqual(released, []);
+      yield* SubscriptionRef.set(status, { rebuilding: first + 1, result: null });
+      yield* until(first + 1);
+      assert.deepEqual(released, ["estimate-1"]);
+      for (const state of records) {
+        if (state.rebuilding === first) assert.strictEqual(state.estimate?.draftRevision, first);
+      }
+    }),
+  ),
+);
+
 // After Send the retained worker can finish without a publishable picture.
 // Do not wait for the slower rebuild against the new reference to withdraw it.
 it.live("an incomplete retained drawing withdraws the estimate before the strict pass", () =>

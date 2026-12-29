@@ -199,6 +199,8 @@ it.each([
   "real",
   "second Enter",
   "local",
+  "local before copy",
+  "local with copy",
   "idle",
   "typing again",
   "before copy",
@@ -216,7 +218,7 @@ it.each([
       return <Model {...props} />;
     },
   });
-  const prior = order === "local" ? rebuiltHere(2) : null;
+  const prior = order.startsWith("local") ? rebuiltHere(2) : null;
   await using app = await openPanel({ ...world, ...rebuilt(prior, 3) });
   await expect.element(measure, SLOW).toBeEnabled();
   await button(/^\d+ features$/).click();
@@ -295,6 +297,8 @@ it.each([
     );
     await act(() => app.cad.set({ isSilent: true }));
   }
+  if (order === "local before copy") await act(() => app.cad.set(rebuilt(prior, 4)));
+  if (order === "local with copy") await act(() => app.cad.set({ isSilent: true }));
   if (order === "before copy") {
     // The rebuild can lead the debounced local copy subscription.
     await act(() => app.cad.set(rebuilt(null, 4)));
@@ -315,8 +319,14 @@ it.each([
     return;
   }
   if (order === "during download") offered.length = 0;
-  await act(() => app.cad.set(rebuilt(prior, 4)));
+  await act(() => app.cad.set({ ...rebuilt(prior, 4), isSilent: false }));
   file.resolve();
+  if (prior) {
+    // The cached real file can arrive well after the second Enter. Even a
+    // superseded request to show the old file can paint it in that interval.
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(app.model()).toBe("batch");
+  }
   expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
   expect(now.element()).toHaveAttribute("aria-pressed", "true");
   if (order === "idle") {
@@ -326,8 +336,10 @@ it.each([
     return;
   }
   if (order === "typing again") await userEvent.fill(field, "40 mm");
-  await act(() => app.cad.set({ rebuild: { ...withEstimate(app, 4), result: prior } }));
-  await expect.poll(() => offered.at(-1)).toBe("ephemeral-4");
+  if (!prior || order === "local") {
+    await act(() => app.cad.set({ rebuild: { ...withEstimate(app, 4), result: prior } }));
+    await expect.poll(() => offered.at(-1)).toBe("ephemeral-4");
+  }
   await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(measure).toBeEnabled();
