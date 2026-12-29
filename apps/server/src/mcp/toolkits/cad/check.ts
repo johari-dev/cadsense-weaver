@@ -2,6 +2,7 @@ import * as NodeZlib from "node:zlib";
 
 import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
+import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import { parseExpression } from "./expression.ts";
@@ -88,6 +89,52 @@ const definedBy = (feature: OnshapeFeature): ReadonlyArray<string> => {
   const name = inputsOf(feature.parameters).get("name")?.value;
   return typeof name === "string" ? [name] : [];
 };
+
+export type EditedSize = { name: string; featureId: string } | { name: string; elementId: string };
+
+/** Each local assignment shadows the size above it, starting at the next feature. */
+export function sizeUsers(
+  { baseFeatures: features, variableTables }: CadDraft,
+  sizes: readonly EditedSize[],
+) {
+  const active = new Set<string>();
+  const local = new Set<string>();
+  for (const size of sizes) {
+    if ("featureId" in size) {
+      local.add(size.featureId);
+      continue;
+    }
+    const sources = variableTables.filter(
+      (t) => t.variableStudioReference && t.variables.some((v) => v.name === size.name),
+    );
+    if (sources.length === 1 && changeableStudioOf(sources[0]!) === size.elementId)
+      active.add(size.name);
+  }
+  const used = new Map(sizes.map(({ name }) => [name, new Array<string>()]));
+  for (const feature of features) {
+    if (feature.suppressed) continue;
+    const names = new Set(
+      allInputs(feature).flatMap(({ parameter }) =>
+        typeof parameter.expression === "string"
+          ? parseExpression(parameter.expression).variables
+          : [],
+      ),
+    );
+    for (const name of names)
+      if (active.has(name)) used.get(name)?.push(shownName(feature) || feature.featureId);
+    for (const name of definedBy(feature)) {
+      if (local.has(feature.featureId)) active.add(name);
+      else active.delete(name);
+    }
+  }
+  return [...used].flatMap(([name, users]) =>
+    users.length
+      ? [
+          `#${name} is used by ${users.slice(0, 3).join(", ")}${users.length > 3 ? ` and ${users.length - 3} more` : ""}.`,
+        ]
+      : [],
+  );
+}
 
 /** Later features that use this one, by a reference that can be traced. */
 export const usersOf = (features: Features, target: OnshapeFeature): Features => {
