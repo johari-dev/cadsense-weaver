@@ -908,6 +908,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             isFlipped={isFlipped}
             isMilestoneChosen={isMilestoneChosen}
             pickedVersion={pickedVersion}
+            heldByTool={!!isHeld}
             hasRow={row !== null}
             restored={!!restored}
             setStatusLine={setStatusLine}
@@ -1317,6 +1318,7 @@ function OpenedPartStudio(props: {
   readonly failure: CadModelFailure | null;
   readonly viewer: CadViewer | null;
   readonly source: CadModelSource;
+  readonly heldByTool: boolean;
   /** The row of shapes is there, so a label says which one is on screen. */
   readonly hasRow: boolean;
   readonly restored: boolean;
@@ -1461,10 +1463,12 @@ function OpenedPartStudio(props: {
     (onScreen.source.base?.elementId !== copy?.onshape?.source.elementId ||
       onScreen.source.base?.microversionId !== copy?.onshape?.source.microversionId);
   // While a size swap is painting, neither Main nor the previous size's
-  // warnings describe the incoming drawing. An explicit Main click is different.
+  // warnings describe the incoming drawing. A tool can keep the old drawing
+  // in use after Undo, in which case its stale warning still matters.
   const swappingSize =
     !props.pickedVersion &&
-    ((copy?.operationCount === 0 &&
+    ((!props.heldByTool &&
+      copy?.operationCount === 0 &&
       onScreen?.source._tag === "local" &&
       !onScreen.source.preview &&
       onScreen.source.draftRevision < copy.draftRevision) ||
