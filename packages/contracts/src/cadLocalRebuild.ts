@@ -90,7 +90,13 @@ export const CadDrawingCoverage = Schema.Struct({
     }),
   ),
   sizes: Schema.Array(
-    Schema.Struct({ elementId: OnshapeElementId, name: Schema.String, ...drawnEdit }),
+    Schema.Struct({
+      elementId: OnshapeElementId,
+      name: Schema.String,
+      ...drawnEdit,
+      /** A partially drawn size. These parts have not followed it yet. */
+      missingParts: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+    }),
   ),
 });
 export type CadDrawingCoverage = typeof CadDrawingCoverage.Type;
@@ -123,6 +129,17 @@ export const CadLocalResult = Schema.Struct({
    */
   partly: Schema.optionalKey(
     Schema.Struct({
+      /** Dimensioned sketch points that reversed sides, in sketch metres. */
+      sketchMoves: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            featureId: OnshapeFeatureId,
+            entityId: Schema.String,
+            drawn: Schema.Tuple([Schema.Finite, Schema.Finite]),
+            solved: Schema.Tuple([Schema.Finite, Schema.Finite]),
+          }),
+        ),
+      ),
       /** A drawing of whole bodies on the synced mesh. Still request the exact preview. */
       bodyPreview: Schema.optionalKey(Schema.Literal(true)),
       /** Size preview only. A probable result still needs a check for implicit custom feature reads. */
