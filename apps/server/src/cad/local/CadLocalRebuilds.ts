@@ -1171,8 +1171,6 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const published =
       inParts && !drawing ? !blocked && (yield* savePartial(inParts.modelId)) : null;
     const partly = published !== false ? candidate : undefined;
-    let delivery: "publish" | "withdraw" = ahead ? "withdraw" : "publish";
-    let aheadCoverage: CadLocalResult["coverage"];
     if (ahead && partly && draft.manifest) {
       const assessed = checks.assess(draft, base.request, yield* engineId, {
         draftRevision: draft.revision,
@@ -1183,7 +1181,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         partly,
       });
       const covered = drawingCoverage(draft, assessed, reasons, inParts ?? undefined);
-      aheadCoverage = covered.coverage;
+      // An incomplete first pass cannot replace the estimate yet. Keep it
+      // until the strict result arrives unless the drawing was rejected.
+      let delivery: "publish" | "withdraw" = assessed.partly ? "publish" : "withdraw";
       if (assessed.partly?.level && assessed.partly.made.length && !isIncompleteDrawing(assessed)) {
         allowRepeat(assessed.partly);
         const partPicture = {
@@ -1200,10 +1200,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             : ["withdraw" as const, state],
         );
       }
+      if (estimates && published)
+        yield* estimates.settle(threadId, draft, delivery, partly, covered.coverage);
     }
     if (estimates && published === false) yield* estimates.settle(threadId, draft, "withdraw");
-    if (estimates && ahead && published && partly)
-      yield* estimates.settle(threadId, draft, delivery, partly, aheadCoverage);
 
     const built = checked ?? (yield* check);
     let isThere = isWhole || inParts !== null;
