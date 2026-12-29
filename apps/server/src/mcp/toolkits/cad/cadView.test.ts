@@ -246,6 +246,8 @@ const connect = Effect.fn("connect")(function* (
           Layer.succeed(CadBatches.CadBatches)({
             sync: () => Effect.die("unused"),
             watchDraft: () => Stream.never,
+            checkDraft: () => Effect.void,
+            currentVerdict: () => Effect.succeed(null),
             previewStatus: () => Stream.make(world.preview),
             previewFor: () => Stream.die("No assembly preview in a tool call."),
             betweenActions: (_, work) => work,

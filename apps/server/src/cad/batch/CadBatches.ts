@@ -43,6 +43,7 @@ import {
   OnshapeWorkspaceId,
   ThreadId,
   CadDraftPreview,
+  type CadDraftVerdict,
   type CadLocalRebuild,
   type CadLocalResult,
   OnshapeDocumentId,
@@ -63,6 +64,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -198,6 +200,10 @@ export class CadBatches extends Context.Service<
     readonly discard: (input: CadDiscardInput) => Effect.Effect<CadBatch, CadError>;
     /** Follows the local rebuild and fills gaps on a private temporary branch. */
     readonly watchDraft: (input: CadThreadInput) => Stream.Stream<DraftStatus>;
+    /** Schedule the last agent edit even when no panel is watching. */
+    readonly checkDraft: (input: CadThreadInput) => Effect.Effect<void>;
+    /** A local read. Never opens a workspace or waits for the checker. */
+    readonly currentVerdict: (input: CadThreadInput) => Effect.Effect<CadDraftVerdict | null>;
     /** Observe the panel's answer without requesting a rebuild or opening a branch. */
     readonly previewStatus: (
       input: CadThreadInput,
@@ -6484,6 +6490,22 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const refusalOf = (preview?: CadDraftPreview | null): CadDraftVerdict | null => {
+    if (preview?._tag !== "failed") return null;
+    const causes = preview.problems
+      .filter(blocks)
+      .map((problem) => ({ _tag: "failed" as const, problem }));
+    return causes.length
+      ? { _tag: "disagrees", draftRevision: preview.draftRevision, causes }
+      : null;
+  };
+
+  const currentVerdict: CadBatches["Service"]["currentVerdict"] = (input) =>
+    previewStatus(input).pipe(
+      Stream.runHead,
+      Effect.map((value) => refusalOf(Option.getOrNull(value))),
+    );
+
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -6647,6 +6669,10 @@ const make = Effect.gen(function* () {
               return local;
             return { ...local, preview: shown };
           }),
+          Stream.map((state): DraftStatus => {
+            const verdict = refusalOf(state.preview);
+            return verdict ? { ...state, verdict } : state;
+          }),
           Stream.tap(({ result, preview }) => {
             const partly = result?.partly;
             if (
@@ -6683,6 +6709,40 @@ const make = Effect.gen(function* () {
         );
       }),
     );
+
+  const quietChecks = yield* FiberMap.make<ThreadId>();
+  const checkDraft: CadBatches["Service"]["checkDraft"] = ({ threadId }) =>
+    FiberMap.run(
+      quietChecks,
+      threadId,
+      Effect.gen(function* () {
+        for (const drawing of drawingNow.values()) {
+          if (drawing.job.threadId === threadId && !drawing.release) yield* supersede(drawing);
+        }
+        yield* Effect.sleep("10 seconds");
+        if (panels.has(threadId)) return;
+        const draft = yield* mirror.readDraft({ threadId });
+        if (
+          !draft.manifest ||
+          draft.workingFilesProblem ||
+          (!draft.variableChanges.length &&
+            !draft.otherParts?.length &&
+            sameJson(draft.baseFeatures, draft.workingFeatures))
+        )
+          return;
+        yield* watchDraft({ threadId }).pipe(
+          Stream.filter(
+            ({ preview, rebuilding, result }) =>
+              (rebuilding ?? result?.draftRevision) !== draft.revision ||
+              (!!preview &&
+                preview._tag !== "building" &&
+                !(preview._tag === "ready" && preview.checking)),
+          ),
+          Stream.runHead,
+          Effect.timeout("3 minutes"),
+        );
+      }).pipe(Effect.ignore()),
+    ).pipe(Effect.asVoid);
 
   /** Called only after the click passed the ordinary Send guards. Ownership changes under the
    * same document lock as cleanup. Merge still checks both versions again just before writing. */
@@ -7862,6 +7922,8 @@ const make = Effect.gen(function* () {
   return CadBatches.of({
     sync,
     watchDraft,
+    checkDraft,
+    currentVerdict,
     previewStatus,
     previewFor,
     setTarget,

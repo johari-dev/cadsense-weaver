@@ -119,6 +119,9 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  P6: "A quiet edit is never checked or typing opens more than one branch. A stale or unrelated failure reaches the next tool.",
+  P7: "A new edit waits for obsolete geometry or feature reads, or interrupts a claimed Send.",
+  P8: "A provisional picture, missing mesh, repeated event or failed comparison supplies a false verdict or withdraws the local drawing.",
   S23: "A drawing finishes without saving a shape, clearing recovery, or a successful retry repeats forever.",
   S19: "Waiting for geometry hides Undo or changes which edits the next Send includes.",
   S20: "Refresh reads the selected list twice, waits for siblings, or consumes another receipt's list.",
@@ -1174,6 +1177,9 @@ const startWorld = Effect.fn("startWorld")(function* (
       immediateSize = draft.revision;
     },
     watch: () => batches().watchDraft({ threadId }),
+    checkDraft: () => batches().checkDraft({ threadId }),
+    verdict: () => batches().currentVerdict({ threadId }),
+    observed: () => batches().previewStatus({ threadId }),
     previewStatus: (result?: CadLocalResult) =>
       batches()
         .previewStatus({ threadId }, result)
@@ -5737,6 +5743,52 @@ const previewed = (world: World) =>
     Effect.timeout("6 seconds"),
   );
 
+scenario("Preview: P6 only the last quiet agent edit is checked without a panel", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built(true);
+    yield* world.checkDraft();
+    yield* TestClock.adjust("9 seconds");
+    world.change(setValue("Fillet", "radius", "#missing"));
+    yield* world.built();
+    yield* world.checkDraft();
+    yield* TestClock.adjust("9 seconds");
+    assert.deepEqual(world.onshape.calls, []);
+    assert.isNull(yield* world.verdict());
+    yield* TestClock.adjust("1 second");
+    yield* Effect.repeat(
+      Effect.andThen(Effect.yieldNow, () => world.previewStatus()),
+      { until: (s) => s?._tag === "building", times: 10000 },
+    );
+    yield* TestClock.adjust("1 second");
+    yield* world.observed().pipe(
+      Stream.filter((p) => p?._tag === "failed"),
+      Stream.runHead,
+    );
+    const verdict = yield* world.verdict();
+    if (verdict?._tag !== "disagrees") return assert.fail("Missing refusal");
+    assert.strictEqual(verdict.draftRevision, world.draft().revision);
+    assert.deepEqual(
+      verdict.causes.map((c) => c._tag === "failed" && c.problem.name),
+      ["Fillet 1"],
+    );
+    assert.deepEqual(yield* world.verdict(), verdict);
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    world.change(setValue("Fillet", "radius", "1 mm"));
+    assert.isNull(yield* world.verdict());
+  }).pipe(Effect.provide(TestClock.layer())),
+);
+
+scenario("Preview: P6 a quiet unchanged draft stays local", (world) =>
+  Effect.gen(function* () {
+    yield* world.built(true);
+    yield* world.checkDraft();
+    yield* TestClock.adjust("12 seconds");
+    assert.deepEqual(world.onshape.calls, []);
+    assert.isNull(yield* world.verdict());
+  }).pipe(Effect.provide(TestClock.layer())),
+);
+
 scenario("Preview: an agent follows the panel even when its local answer arrives first", (world) =>
   Effect.gen(function* () {
     world.change(setValue("Fillet", "radius", "#missing"));
@@ -5807,6 +5859,7 @@ scenario("Preview: an agent sees a branch refusal hidden by a complete local dra
     );
     yield* Deferred.await(complete).pipe(Effect.timeout("5 seconds"));
     assert.strictEqual((yield* world.previewStatus())?._tag, "unavailable");
+    assert.isNull(yield* world.verdict());
   }),
 );
 
