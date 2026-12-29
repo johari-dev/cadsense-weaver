@@ -398,7 +398,10 @@ it("keeps the exact part live as its preview becomes the branch and then Main", 
     draftRevision: 3,
     models: { localModelId: result.modelId!, onshapeModelId: preview.modelId },
   } as const;
-  app.cad.set({ draft: draftOf(CHANGES, 3), rebuild: { result, rebuilding: null, preview, verdict } });
+  app.cad.set({
+    draft: draftOf(CHANGES, 3),
+    rebuild: { result, rebuilding: null, preview, verdict },
+  });
   await app.show();
   await vi.waitFor(() => expect(phases.at(-1)).toBe("local live"), SLOW);
   expect(seen()).toBe("red");

@@ -161,12 +161,18 @@ export function CadShapeRow(props: {
     !!result.referencePending ||
     (!props.retained &&
       (estimated
-        ? !props.shownEstimate || props.shownEstimate.modelId !== rebuild.estimate?.modelId
+        ? !props.shownEstimate ||
+          (props.shownEstimate.modelId !== rebuild.estimate?.modelId && !(file && coverage))
         : !!model && !localOnScreen && !props.seen?.isCurrent));
-  const pending = interim && !localOnScreen && !(estimated && coverage) && !props.pickedVersion;
+  const pending =
+    interim &&
+    !localOnScreen &&
+    !(estimated && coverage) &&
+    (!props.pickedVersion || shown === "local");
   const names = pending ? saved.names : missing.map((edit) => omittedName(edit, current));
-  const first = missing[0];
-  const parts = !pending && first && "missingParts" in first ? first.missingParts : undefined;
+  const parts = pending
+    ? []
+    : missing.map((edit) => ("missingParts" in edit ? edit.missingParts : undefined));
   const omission = !checkedOnScreen && !cause && names.length > 0;
   const issue =
     cause?._tag === "failed" ? (
@@ -794,15 +800,23 @@ function UndrawnEdits({
   deadline,
 }: {
   readonly names: readonly string[];
-  readonly parts: readonly string[] | undefined;
+  readonly parts: readonly (readonly string[] | undefined)[];
   readonly deadline: number | null;
 }) {
   const gt = useGT();
   const elapsed = useDeadlinePassed(deadline);
   if (deadline !== null && !elapsed) return null;
   const name = names[0]!;
-  const missing = parts?.[0];
-  const count = (missing ? parts.length : names.length) - 1;
+  const first = parts[0];
+  const missing = first?.[0];
+  const count = (missing ? first.length : names.length) - 1;
+  const details =
+    missing && names.length === 1
+      ? first
+      : names.map((label, index) => {
+          const omitted = parts[index];
+          return omitted?.length ? `${label} (${omitted.join(", ")})` : label;
+        });
   const text = missing
     ? count
       ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
@@ -817,10 +831,11 @@ function UndrawnEdits({
   return (
     <p className="flex h-14 items-center justify-center font-medium">
       <SharedTooltipTrigger
-        label={(missing ? parts : names).join(", ")}
+        label={details.join(", ")}
         render={<span tabIndex={0} className="line-clamp-3 leading-4" />}
       >
         {text}
+        {missing && names.length > 1 ? ` +${names.length - 1}` : null}
       </SharedTooltipTrigger>
     </p>
   );

@@ -748,13 +748,17 @@ it("lists an older missing feature with a newly partial size", async () => {
     { on: threadWithHistory("mixed-partial", 1) },
   );
   await expect.poll(app.model, SLOW).toBe("local");
-  await act(() => app.cad.set({
-    draft: { ...draft, revision: 4, variableChanges: [motor] },
-    rebuild: { rebuilding: null, result: rebuiltHere(4, null, { coverage: gap }) },
-  }));
+  await act(() =>
+    app.cad.set({
+      draft: { ...draft, revision: 4, variableChanges: [motor] },
+      rebuild: { rebuilding: null, result: rebuiltHere(4, null, { coverage: gap }) },
+    }),
+  );
   const notice = page.getByText(/“Base Plate” doesn’t show “motorC” yet/);
   await expect.element(notice, SLOW).toBeVisible();
   expect.soft(notice.element().textContent).toContain("+1");
   await notice.hover();
-  await expect.element(page.getByText("motorC (Base Plate), Hole 4"), { timeout: 4000 }).toBeVisible();
+  await expect
+    .element(page.getByText("motorC (Base Plate), Hole 4"), { timeout: 4000 })
+    .toBeVisible();
 });
