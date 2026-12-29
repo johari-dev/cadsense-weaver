@@ -422,6 +422,42 @@ describe("a feature that goes by a part's edge", () => {
     expect([...run.geometry!.entities.values()].filter((e) => e.createdBy[0] === last)).toEqual([]);
   });
 
+  // Six ways at once, one of which decides together with all others.
+  const bySix = (goal: number) => `var count = 0;
+        for (var edge in [${[
+          [0, 0, 3],
+          [0, 40, 3],
+          [60, 0, 3],
+          [30, 20, 6],
+          [30, 0, 0],
+          [0, 20, 0],
+        ]
+          .map(([x, y, z]) => at(made("Wedge", "EDGE"), x!, y!, z!))
+          .join(", ")}])
+          { const way = evAxis(context, { "axis" : edge }).direction; if (way[0] + 2 * way[1] + 4 * way[2] > 0) count += 1; }
+        opPoint(context, id + "Point", { "point" : vector(count == ${goal} ? 1 : 0, 0, 0) * millimeter });`;
+
+  // A saved feature can make a point depend on a combination that sampling
+  // misses. Nesting it under an ordinary feature must not change the answer.
+  it("checks combinations of edge directions in saved features and subfeatures", () => {
+    const namespace = "saved";
+    const source = `FeatureScript 3095;
+      import(path : "onshape/std/geometry.fs", version : "3095.0");
+      export const mark = defineFeature(function(context is Context, id is Id, definition is map)
+        precondition {} { ${bySix(0)} });`;
+    const studio = runtime.partStudio();
+    const mark = feature("Mark", "mark", [], { namespace });
+    for (const one of [mark, { ...pointAt("0.5"), subFeatures: [mark] }]) {
+      const run = studio.rebuild(
+        { features: [...wedge, one] },
+        { customFeatures: [{ namespace, source }] },
+      );
+      expect(run.features.at(-1)?.fault?.message, one.featureId).toMatch(
+        /^Which way Onshape takes/,
+      );
+    }
+  });
+
   it("stops a feature of one's own the same way", () => {
     const { source, features } = runtime.readFeatureList({ features: [...wedge, ...rod] });
     const own = {
@@ -435,20 +471,7 @@ describe("a feature that goes by a part's edge", () => {
         skSolve(sketch);
         opEditCurve(context, id + "edit", { "wire" : sketchEntityQuery(id + "sketch" + "wireOp", EntityType.BODY, "l"), "edge" : ${edge} });
         opPoint(context, id + "Point", { "point" : evVertexPoint(context, { "vertex" : sketchEntityQuery(id + "sketch" + "wireOp", EntityType.VERTEX, "l.start") }) });`,
-      // Six ways at once, one of which decides together with all others.
-      bySix: `var count = 0;
-        for (var edge in [${[
-          [0, 0, 3],
-          [0, 40, 3],
-          [60, 0, 3],
-          [30, 20, 6],
-          [30, 0, 0],
-          [0, 20, 0],
-        ]
-          .map(([x, y, z]) => at(made("Wedge", "EDGE"), x!, y!, z!))
-          .join(", ")}])
-          { const way = evAxis(context, { "axis" : edge }).direction; if (way[0] + 2 * way[1] + 4 * way[2] > 0) count += 1; }
-        opPoint(context, id + "Point", { "point" : vector(count == 3 ? 1 : 0, 0, 0) * millimeter });`,
+      bySix: bySix(3),
       // What it notes is kept, until something goes by it.
       byNote: `const start = evVertexPoint(context, { "vertex" : qEdgeVertex(${edge}, true) });
         setAttribute(context, { "entities" : ${made("Wedge", "BODY")}, "name" : "side", "attribute" : { "east" : start[0] > 30 * millimeter } });
