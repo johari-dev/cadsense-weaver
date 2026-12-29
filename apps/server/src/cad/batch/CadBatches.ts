@@ -6156,9 +6156,10 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     revision: number,
     draft: CadDraft,
+    checkingSizes = false,
   ) {
     if (
-      draft.revision !== revision ||
+      (draft.revision !== revision && !checkingSizes) ||
       !draft.manifest ||
       draft.workingFilesProblem !== null ||
       (!draft.variableChanges.length && sameJson(draft.baseFeatures, draft.workingFeatures))
@@ -6166,7 +6167,10 @@ const make = Effect.gen(function* () {
       return false;
     const sent = yield* SubscriptionRef.get(yield* open(threadId));
     return (
-      !sent || sent.batch.plan.draftRevision !== revision || !isFrom(sent, draft.manifest.source)
+      !sent ||
+      (sent.batch.plan.draftRevision !== revision &&
+        sent.batch.plan.draftRevision !== draft.revision) ||
+      !isFrom(sent, draft.manifest.source)
     );
   });
 
@@ -6593,31 +6597,32 @@ const make = Effect.gen(function* () {
     notifiedRevision?: number,
   ) {
     const { job } = drawing;
+    const read = mirror.readDraft({ threadId: job.threadId });
+    const current = drawing.scheduled
+      ? yield* read.pipe(Effect.orElseSucceed(() => null))
+      : yield* read;
+    if (!current) return yield* stopDrawing(drawing);
+    const { draftRevision } = job.saved.batch.plan;
+    const manualSize =
+      current.variableChanges.length > 0 && agentEdits.get(job.threadId) !== current.revision;
     if (drawing.scheduled) {
-      const draft = yield* mirror
-        .readDraft({ threadId: job.threadId })
-        .pipe(Effect.orElseSucceed(() => null));
+      // Only after the size write is proven can a manual edit and Undo
+      // restore the same inputs under a different revision.
+      const checkingSizes = !!drawing.reads && manualSize;
       if (
-        !draft?.manifest ||
-        draft.manifest.accountId !== job.saved.accountId ||
-        draft.manifest.apiVersion !== job.saved.apiVersion ||
-        !isFrom(job.saved, draft.manifest.source) ||
-        !(yield* needsCheck(job.threadId, job.saved.batch.plan.draftRevision, draft))
+        !current.manifest ||
+        current.manifest.accountId !== job.saved.accountId ||
+        current.manifest.apiVersion !== job.saved.apiVersion ||
+        !isFrom(job.saved, current.manifest.source) ||
+        !(yield* needsCheck(job.threadId, draftRevision, current, checkingSizes))
       )
-        yield* stopDrawing(drawing);
-      return;
+        return yield* stopDrawing(drawing);
     }
-    const current = yield* mirror.readDraft({ threadId: job.threadId });
-    if (current.revision === job.saved.batch.plan.draftRevision) return;
+    if (current.revision === draftRevision) return;
     if (notifiedRevision !== undefined && current.revision !== notifiedRevision) return;
     // The desktop holds its queue until the feature reply even if we cancel.
     // Compare shared sizes then, before any further checks. Undo may restore them.
-    if (
-      drawing.reads?.awaitingFeatures &&
-      current.variableChanges.length &&
-      agentEdits.get(job.threadId) !== current.revision
-    )
-      return;
+    if (drawing.reads?.awaitingFeatures && manualSize) return;
     if (current.manifest && !current.workingFilesProblem && current.variableChanges.length) {
       const part = yield* documentSnapshot(job.threadId, {
         ...current,

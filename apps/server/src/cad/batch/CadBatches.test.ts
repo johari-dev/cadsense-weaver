@@ -18591,6 +18591,8 @@ for (const pause of [
 for (const when of [
   "immediately",
   "later",
+  "after a quiet check and Undo",
+  "after a quiet check, Undo and the reply",
   "after a slow Undo",
   "after the reply",
   "without Undo",
@@ -18606,6 +18608,8 @@ for (const when of [
       });
       world.changeVariable();
       yield* world.built();
+      const scheduled = when.startsWith("after a quiet check");
+      if (scheduled) yield* world.checkDraft();
       const shown = yield* Deferred.make<string>();
       const edits = yield* Queue.unbounded<number>();
       const watching = yield* world.watch().pipe(
@@ -18618,17 +18622,21 @@ for (const when of [
         }),
         Effect.forkScoped,
       );
-      assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
-      yield* TestClock.adjust("1 second");
+      if (!scheduled) assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
+      yield* TestClock.adjust(scheduled ? "10 seconds" : "1 second");
       const first = yield* Deferred.await(shown);
       const branch = onshape.branches()[0]!;
       const before = onshape.calls.length;
       world.changeVariable("height", "30 mm");
       yield* world.built();
       assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
-      yield* TestClock.adjust(
-        when === "after a slow Undo" || when === "after the reply" ? "5900 millis" : "1700 millis",
-      );
+      if (scheduled) yield* TestClock.adjust("2400 millis");
+      else
+        yield* TestClock.adjust(
+          when === "after a slow Undo" || when === "after the reply"
+            ? "5900 millis"
+            : "1700 millis",
+        );
       const undo = when !== "without Undo";
       if (undo) {
         world.undoVariable();
@@ -18636,8 +18644,9 @@ for (const when of [
         yield* world.built();
         assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
       }
-      if (when !== "immediately") yield* TestClock.adjust("4 seconds");
-      if (when === "after the reply" || !undo) {
+      if (when === "after a quiet check and Undo") yield* TestClock.adjust("270 millis");
+      else if (when !== "immediately") yield* TestClock.adjust("4 seconds");
+      if (when.endsWith("the reply") || !undo) {
         yield* Deferred.succeed(release, undefined);
         yield* TestClock.adjust("100 millis");
       }
