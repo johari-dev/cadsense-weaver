@@ -824,6 +824,16 @@ export function evaluateBodyQuery(
     if (!(map instanceof FsMap)) return unsupported("Expected a body query.");
     const type = text(map.getField("queryType"));
     const entityType = text(map.getField("entityType"));
+    // A direct BODY filter is equivalent to the typed creator overload.
+    if (type === "ENTITY_FILTER" && entityType === "BODY") {
+      const sub = field(map, "subquery");
+      if (
+        sub instanceof FsMap &&
+        text(sub.getField("queryType")) === "CREATED_BY" &&
+        sub.getField("entityType") === undefined
+      )
+        return evaluate(sub.set("entityType", map.getField("entityType")));
+    }
     // An untyped creator can return a cut face even if its BODY answer is
     // empty. Its owner would then be missing from a nested exclusion.
     if (

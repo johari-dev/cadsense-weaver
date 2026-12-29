@@ -1026,7 +1026,8 @@ it.live("keeps the mirrored body readable when the worker can only rebuild the p
           saves.push(world.saved.get(mine)!.modelId);
         }),
       );
-      yield* world.edit(mine, [addLast(mirrorOf(madeBy("tool")), tool.featureId)]);
+      const bodies = 'qEntityFilter(qCreatedBy(makeId("tool")), EntityType.BODY)';
+      yield* world.edit(mine, [addLast(mirrorOf(bodies), tool.featureId)]);
       const interim = yield* world
         .until(mine, (s) => s.rebuilding !== null && !!s.result?.partly?.bodyPreview)
         .pipe(Effect.forkScoped({ startImmediately: true }));
