@@ -491,6 +491,8 @@ it.each([false, true])(
     });
     await using app = await openPanel({ ...world, ...rebuilt(source, 3) });
     await expect.poll(app.model, SLOW).toBe("local");
+    // A saved still has the same color. Only a live viewer accepts an estimate.
+    await expect.element(button("Clay view"), SLOW).toBeEnabled();
     const building = withEstimate(app);
     const estimate = {
       ...building.estimate,
