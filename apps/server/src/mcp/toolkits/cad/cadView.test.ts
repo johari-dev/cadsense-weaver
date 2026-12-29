@@ -1562,6 +1562,24 @@ live("withholds the finished picture if the draft changes while drawing", () =>
   }),
 );
 
+live("withholds a checked picture if the branch is discarded while drawing", () =>
+  Effect.gen(function* () {
+    const { call, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const checked = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    world.duringDraw = Effect.sync(() => {
+      world.batch = { ...checked, state: { _tag: "discarded", mayBeInMain: false } };
+    });
+    for (const onshape of [false, true]) {
+      world.batch = checked;
+      const reply = yield* call({ onshape });
+      expect(reply.isError).toBe(true);
+      expect(reply.content[0]?.text).toContain("branch");
+    }
+  }),
+);
+
 live("after the last edit is undone only an explicit comparison shows the checked branch", () =>
   Effect.gen(function* () {
     const { look, draft, edit, world } = yield* connect();

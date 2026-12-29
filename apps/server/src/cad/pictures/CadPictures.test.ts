@@ -193,6 +193,23 @@ const drawing = <A, E>(
 const isJpeg = (base64: string) =>
   Buffer.from(base64, "base64").subarray(0, 3).toString("hex") === "ffd8ff";
 
+// Check before the server layer or the separate Electron process shuts down.
+const expectClosed = (pid: number, modelFile: (id: string) => string) => {
+  if (process.platform !== "linux") return;
+  const directory = `/proc/${pid}/fd`;
+  const files = NodeFS.readdirSync(directory).flatMap((fd) => {
+    try {
+      return [NodeFS.readlinkSync(NodePath.join(directory, fd))];
+    } catch {
+      // An unrelated descriptor can close between listing it and reading it.
+      return [];
+    }
+  });
+  expect(
+    files.filter((file) => [MODEL, DAMAGED, PLATES].some((id) => file === modelFile(id))),
+  ).toEqual([]);
+};
+
 drawing("draws a model with the built page, one picture at a time", () =>
   Effect.gen(function* () {
     const { pictures } = yield* world();
@@ -217,12 +234,13 @@ drawing("draws a model with the built page, one picture at a time", () =>
 
 drawing("says when the model is gone or cannot be read, and goes on drawing others", () =>
   Effect.gen(function* () {
-    const { pictures } = yield* world();
+    const { pictures, modelFile } = yield* world();
     const gone = yield* pictures.draw("c".repeat(64), REQUEST).pipe(Effect.flip);
     expect(gone).toMatchObject({ reason: "model-gone" });
     const damaged = yield* pictures.draw(DAMAGED, REQUEST).pipe(Effect.flip);
     expect(damaged).toMatchObject({ reason: "failed" });
     expect((yield* pictures.draw(MODEL, REQUEST)).parts).toHaveLength(3);
+    expectClosed(process.pid, modelFile);
   }),
 );
 
@@ -507,7 +525,7 @@ it.live.skipIf(!electron)("draws offline on the desktop and never looks for Chro
           electron!,
           [
             "--ozone-platform=headless",
-            "--no-sandbox",
+            "--disable-setuid-sandbox",
             "--disable-gpu",
             "--enable-unsafe-swiftshader",
             "--host-resolver-rules=MAP * ~NOTFOUND",
@@ -531,7 +549,7 @@ it.live.skipIf(!electron)("draws offline on the desktop and never looks for Chro
           child.stdin.write(line);
         }),
     );
-    const { pictures } = yield* world({ channel });
+    const { pictures, modelFile } = yield* world({ channel });
     const request = {
       ...REQUEST,
       mark: [0, 0, 0] as const,
@@ -559,5 +577,6 @@ it.live.skipIf(!electron)("draws offline on the desktop and never looks for Chro
     const next = yield* pictures.draw(MODEL, { ...REQUEST, only: ["BODY0"] });
     expect(next.parts.map((part) => part.partId)).toEqual(["BODY0"]);
     expect(next.partsInShape).toBe(3);
+    expectClosed(child.pid!, modelFile);
   }).pipe(Effect.scoped, Effect.provide(layerStuck)),
 );

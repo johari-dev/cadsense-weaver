@@ -5,10 +5,11 @@ import {
   MODEL_CHUNK,
   openPictureModel,
 } from "@t3tools/shared/CadPictureModel";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import type * as Path from "effect/Path";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Electron from "electron";
@@ -26,7 +27,11 @@ export const makePictureRenderer = Effect.fn("desktop.makePictureRenderer")(func
   clientAssetsDir,
   devServerUrl,
 }: Pick<DesktopEnvironment["Service"], "stateDir" | "clientAssetsDir" | "devServerUrl">) {
-  const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  // Leave the file in the draw's scope, not the lifetime of the desktop.
+  const services = Context.pick(
+    FileSystem.FileSystem,
+    Path.Path,
+  )(yield* Effect.context<FileSystem.FileSystem | Path.Path>());
   const run = Effect.runPromiseWith(services);
   // A cancelled drawing must release the session handler before the next one can register it.
   const turns = yield* Semaphore.make(1);

@@ -427,7 +427,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           );
 
         // The renderer may have waited behind another drawing or a large model.
-        if (!onshape && !milestone) {
+        if ((!onshape && !milestone) || shape.branch) {
           const mirror = yield* CadMirror.CadMirror;
           const now = yield* mirror.readDraft({ threadId }).pipe(Effect.mapError(toFailure));
           if (
@@ -437,6 +437,20 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
             return yield* invalid(
               "The draft was edited while the picture was drawn. Look again to see it.",
             );
+          // Discard or a new check can replace the branch without editing the draft.
+          if (shape.branch) {
+            const current = yield* latestShape(threadId, now, onshape).pipe(
+              Effect.mapError(toFailure),
+            );
+            if (
+              current?.source !== "branch" ||
+              current.modelId !== shape.modelId ||
+              !sameJson(current.branch, shape.branch)
+            )
+              return yield* invalid(
+                "The checked branch changed while drawing. Look again to see the current shape.",
+              );
+          }
         }
 
         if (shape.isWithdrawn?.())

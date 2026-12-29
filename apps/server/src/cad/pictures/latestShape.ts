@@ -21,6 +21,7 @@ export interface LatestShape {
   readonly modelId: string;
   /** Onshape built the first two. A `local` one is this computer's own rebuild of the draft. */
   readonly source: "synced" | "branch" | "local";
+  readonly branch?: Pick<CadBatch, "batchId" | "checkedBranch">;
   /** A background check can reject a partial drawing without changing the draft. */
   readonly isWithdrawn?: () => boolean;
   /** Draft changes it does not have, as the draft has them now. */
@@ -124,6 +125,7 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
       return {
         modelId: branch.modelId,
         source: "branch",
+        branch: { batchId: batch.batchId, checkedBranch: checked },
         missing: draft.operations.filter((one) => !has(operations, one)),
         included: operations,
         outdated: operations.filter((one) => !has(draft.operations, one)),

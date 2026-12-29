@@ -15,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../../config.ts";
 import * as HeadlessChrome from "../../htmlRender/headlessChrome.ts";
@@ -113,9 +113,16 @@ const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const desktop = yield* DesktopBrowserChannel.DesktopBrowserChannel;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
-  const services = yield* Effect.context<
-    FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-  >();
+  // Never provide the layer's scope to a draw. Its file and browser belong to that attempt.
+  const services = Context.pick(
+    FileSystem.FileSystem,
+    Path.Path,
+    ChildProcessSpawner.ChildProcessSpawner,
+  )(
+    yield* Effect.context<
+      FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+    >(),
+  );
   const noSandbox = PreviewBrowserHost.sandboxDisabled(yield* HostProcess.Environment);
   const graphicsCard = GRAPHICS_CARD[yield* HostProcess.Platform];
   /** Off once the graphics card has failed, so later pictures do not wait for it to fail again. */
