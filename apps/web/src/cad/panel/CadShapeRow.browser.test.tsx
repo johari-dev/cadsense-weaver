@@ -79,9 +79,7 @@ it.each([
     await act(() => app.cad.set({ draft, ...rebuilt(rebuiltHere(3)) }));
     await expect.poll(app.model, SLOW).toBe("local");
     await expect.element(label).toHaveTextContent("Local only");
-    await expect
-      .element(label.getByRole("img", { name: "Local only. Not checked by Onshape" }))
-      .toBeVisible();
+    await expect.element(label.getByRole("img", { name: "Local only", exact: true })).toBeVisible();
     const canvas = app.panel.element().querySelector("canvas:not([aria-hidden])")!;
     expect(row.element().getBoundingClientRect().bottom).toBeLessThan(
       canvas.getBoundingClientRect().bottom,
@@ -281,7 +279,7 @@ it("keeps Main quiet from the size edit through the first local frame", async ()
       },
     }),
   );
-  await expect.element(page.getByText("Onshape could not rebuild this change.")).toBeVisible();
+  expect(page.getByText("Onshape could not rebuild this change.").elements()).toHaveLength(0);
 });
 
 it("keeps the part wait through a second local run of the same edit", async () => {
@@ -436,7 +434,10 @@ it.each(["missing", "inaccessible"] as const)(
       featureIds: {},
     } as const;
     await act(() => app.cad.set({ rebuild: { ...build, preview } }));
-    await expect.element(page.getByText(/The exact shape is unavailable/), SLOW).toBeVisible();
+    await expect
+      .poll(() => app.asked.some((s) => s._tag === "batch" && s.batchId === preview.batchId), SLOW)
+      .toBe(true);
+    await expect.element(page.getByText(/The exact shape is unavailable/)).not.toBeInTheDocument();
     await expect.poll(app.model, SLOW).toBe("local");
     const retry = row.getByRole("button", { name: "Try again" });
     if (problem === "missing") {
@@ -574,7 +575,7 @@ it("still warns of a feature that failed in a part without a preview", async () 
   await expect.element(app.panel).not.toMatchTextContent(/No preview of changes/);
 });
 
-it("shows a part of which only some solids are built here, and names those that may be others", async () => {
+it("keeps doubts quiet during a repeat but names actual omissions", async () => {
   const inParts = (names: ReadonlyArray<string>, leftOut: CadLocalResult["leftOut"] = []) =>
     withoutPreview(3, {
       partly: {
@@ -587,32 +588,34 @@ it("shows a part of which only some solids are built here, and names those that 
     });
   await using app = await openPanel({ draft, ...rebuilt(inParts(["Belt", "Gear"])) });
   await expect.element(now, SLOW).toHaveAttribute("aria-pressed", "true");
-  const title = app.panel.getByText("2 parts may be out of date").first();
-  await expect.element(title, SLOW).toBeVisible();
-  await expect
-    .element(app.panel)
-    .toMatchTextContent(
-      /Shown as before your changes: Belt, Gear\. Weaver cannot build “Timing belt” on this computer yet\. Sending your changes checks them in Onshape\./,
-    );
-  // Over the model as well, and that it is not Onshape's.
-  await expect.element(label, SLOW).toHaveTextContent("Local only2 parts may be out of date");
+  await expect.poll(app.model, SLOW).toBe("local");
+  // The canvas can draw before the viewer publishes its first label.
+  await expect.element(label, SLOW).toHaveTextContent("Local only");
+  const quiet = () => {
+    expect.soft(label.element().textContent).toBe("Local only");
+    expect.soft(app.panel.element().textContent).not.toMatch(/may be out of date|Shown as before/);
+    expect.soft(now.element()).toHaveAccessibleName("Now, from this computer");
+    expect.soft(now.element().querySelector(".bg-warning")).toBeNull();
+  };
+  quiet();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-in-parts.png" });
-  // A repeat check of the same drawing does not retract a confirmed warning.
   await act(() => app.cad.set(rebuilt(inParts(["Belt", "Gear"]), 3)));
-  expect
-    .soft(app.panel.element().textContent)
-    .toContain("Shown as before your changes: Belt, Gear");
-  expect.soft(now.element().querySelector(".bg-warning")).not.toBeNull();
-  expect.soft(label.element().textContent).toBe("Local only2 parts may be out of date");
-  // All that changed is there. Then nothing more is to say than that Onshape has not checked it.
+  quiet();
   await act(() => app.cad.set(rebuilt(inParts([]))));
-  await expect.element(app.panel).not.toMatchTextContent(/may be out of date/);
-  await expect.element(label).toHaveTextContent("Local only");
-  expect(now.element().querySelector(".bg-warning")).toBeNull();
+  quiet();
   // Neither does a part go missing without a word.
   const { partly } = inParts([]);
   await act(() =>
     app.cad.set(rebuilt({ ...inParts([]), partly: { ...partly!, missesParts: true } })),
+  );
+  await expect.element(app.panel.getByText("Some of your changes are not shown")).toBeVisible();
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        ...rebuilt({ ...inParts([]), partly: { ...partly!, missesParts: true } }).rebuild,
+        preview: { _tag: "building", draftRevision: 3 },
+      },
+    }),
   );
   await expect.element(app.panel.getByText("Some of your changes are not shown")).toBeVisible();
   // A change that is not in it is always said.
@@ -927,16 +930,22 @@ it("does not say that there is no shape while the user measures on one", async (
 });
 
 it("goes on to the next shape when one could not be read while measuring", async () => {
-  await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(4)) });
-  app.replaced.add(rebuiltHere(4).modelId!);
+  await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) });
   await main.click();
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
   await button("Measure").click();
+  // Mark the file missing before offering it, or opening the panel can cache it first.
+  const missing = rebuiltHere(4);
+  app.replaced.add(missing.modelId!);
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(missing) }));
   await now.click();
   await expect.element(page.getByText("There is no model to show yet."), SLOW).toBeVisible();
+  expect(app.asked.some((s) => s._tag === "local" && s.modelId === missing.modelId)).toBe(true);
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(rebuiltHere(5)) }));
   await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  expect(app.asked.some((s) => s._tag === "local" && s.draftRevision === 5)).toBe(true);
 });
 
 it("keeps the model under an open tool when an agent edits the draft", async () => {
@@ -1387,6 +1396,7 @@ it.each([380, 760])(
     await act(() => app.cad.set({ draft, ...rebuilt(rebuiltHere(3)) }));
     await expect.poll(app.model, SLOW).toBe("local");
     await expect.element(row).toBeVisible();
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
     expect(positions()).toEqual(before);
     await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, { agreed: {} }) }));
     await expect
@@ -1410,6 +1420,7 @@ it.each([380, 760])(
     );
     await expect.poll(app.model, SLOW).toBe("synced");
     await expect.element(row).not.toBeInTheDocument();
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
     expect(positions()).toEqual(before);
   },
 );
@@ -1488,7 +1499,7 @@ it.each([380, 760])(
     await act(() => app.cad.set({ batch: receipt }));
     await expect.element(button("In Onshape")).toBeEnabled();
     expect.soft(bounds()).toEqual(before);
-    // Hold the new file so the older picture has both warnings at once.
+    // During cleanup keep the painted file’s omission count without a stale warning.
     await expect.element(label, SLOW).toHaveTextContent("Local only3 features not shown");
     const read = Promise.withResolvers<void>();
     using _release = { [Symbol.dispose]: () => read.resolve() };
@@ -1498,8 +1509,10 @@ it.each([380, 760])(
       app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(rebuiltHere(5, "bolts")) }),
     );
     await expect
-      .element(label)
-      .toHaveTextContent("Local onlyWithout your latest changes3 features not shown");
+      .poll(() => app.asked.some((s) => s._tag === "local" && s.draftRevision === 5), SLOW)
+      .toBe(true);
+    await expect.element(label).toHaveTextContent("Local only3 features not shown");
+    await expect.element(label.getByText("3 features not shown")).toBeVisible();
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/send-warnings-${width}.png` });
     expect.soft(bounds()).toEqual(before);
     read.resolve();
@@ -1512,6 +1525,12 @@ it.each([380, 760])(
     );
     await expect.element(button("In Onshape")).not.toBeInTheDocument();
     await expect.element(button("More ways to send")).toBeEnabled();
+    await expect.element(label, SLOW).toHaveTextContent("Local only");
+    await expect.element(now).toHaveAttribute("aria-pressed", "true");
+    // The header names the clean drawing when Now is folded away.
+    await button("Hide shapes").click();
+    await expect.element(label).not.toHaveAttribute("data-silent");
+    await expect.element(label.getByRole("img", { name: "Local only" })).toBeVisible();
     expect(bounds()).toEqual(before);
     await send.click();
     const applied = () => app.cad.calls.filter((call) => call.method === "apply");
@@ -1557,6 +1576,9 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await shot("sending");
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4, "bolts")) }));
   await expect.element(next).toBeEnabled();
+  // The warning can arrive before the file and disappear during the swap.
+  // Measure it on the incomplete drawing that the rejected Send leaves in place.
+  await expect.element(label, SLOW).toHaveTextContent("Local only3 features not shown");
   await expect.element(close).toBeEnabled();
   await expect.element(page.getByText("59s", { exact: true })).toBeVisible();
   let previousY: number | undefined;
@@ -1592,10 +1614,12 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   await act(() =>
     app.cad.set({ batch: { ...sending, state: { _tag: "checking" } }, ...rebuilt(rebuiltHere(4)) }),
   );
+  await expect.element(label, SLOW).toMatchTextContent(/^Local only$/);
   expect(bounds(stop)).toEqual(initial);
   expect(bounds(next)).toEqual(queued);
   await shot("checking");
   await act(() => app.cad.set({ batch: { ...sending, state: { _tag: "merging" } } }));
+  await expect.element(stop).not.toBeInTheDocument();
   expect(bounds(next)).toEqual(queued);
   const sent = batchOf(
     { _tag: "merged", ...merge },
@@ -1607,6 +1631,7 @@ it.each([380, 760])("keeps Send actions anchored as notices change at %i px", as
   const landed = bounds(receipt);
   await shot("receipt");
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(rebuiltHere(5, "bolts")) }));
+  await expect.element(label, SLOW).toHaveTextContent("Local only3 features not shown");
   await expect.element(close).toBeEnabled();
   expect(bounds(close)).toEqual(dismiss);
   expect(bounds(receipt)).toEqual(landed);
@@ -1652,6 +1677,7 @@ it.each([380, 760])("keeps the part still under bottom notices at %i px", async 
   const live = app.panel.element().querySelector("[data-cad-status] [role=status]")!;
   expect(live.checkVisibility()).toBe(true);
   await act(() => app.cad.set(rebuilt(rebuiltHere(3, "bolts"))));
+  await expect.element(label, SLOW).toHaveTextContent("Local only3 features not shown");
   await expect.element(page.getByText("3 features cannot be shown here")).toBeVisible();
   await expect.element(button("Measure"), SLOW).toBeVisible();
   expect(live.textContent).toContain("3 features cannot be shown here");
@@ -1724,15 +1750,20 @@ it.each([380, 760])("keeps the part still under bottom notices at %i px", async 
         result: rebuiltHere(4),
         rebuilding: null,
         preview: { _tag: "failed", draftRevision: 4, problems: [problem()] },
+        verdict: {
+          _tag: "disagrees",
+          draftRevision: 4,
+          causes: [{ _tag: "failed", problem: problem() }],
+        },
       },
     }),
   );
-  expect(live.textContent).toContain("The edge this fillet used");
+  await expect.poll(() => live.textContent).toContain("Onshape couldn’t build “Bore lead-in”.");
   await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
   await expect.element(button("Measure"), SLOW).toBeVisible();
   for (const step of ["checking", "merging"] as const) {
     await act(() => app.cad.set({ batch: { ...sending, state: { _tag: step } } }));
-    expect(row.element().textContent).toContain("Sending");
+    await expect.element(row).toMatchTextContent(/Sending/);
     await expect.element(row.getByText("Not sent")).not.toBeInTheDocument();
     check();
   }

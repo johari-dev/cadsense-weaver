@@ -218,7 +218,7 @@ const connect = Effect.fn("connect")(function* (
               }),
           }),
           Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
-            current: () => Effect.die("unused"),
+            current: () => Effect.succeed({ result: null, rebuilding: null }),
             watch: () => Stream.never,
             releaseAssembly: Effect.void,
             withEstimates: (_, states) => states,
@@ -246,9 +246,21 @@ const connect = Effect.fn("connect")(function* (
           Layer.succeed(CadBatches.CadBatches)({
             sync: () => Effect.die("unused"),
             watchDraft: () => Stream.never,
-            checkDraft: () => Effect.void,
-            currentVerdict: () => Effect.succeed(null),
-            previewStatus: () => Stream.make(world.preview),
+            previewStatus: () => Stream.die("Never wait on the preview."),
+            checkDraft: () => Effect.die("Looking starts no checks."),
+            currentVerdict: () =>
+              Effect.sync(() =>
+                world.preview?._tag === "failed"
+                  ? {
+                      _tag: "disagrees" as const,
+                      draftRevision: world.preview.draftRevision,
+                      causes: world.preview.problems.map((problem) => ({
+                        _tag: "failed" as const,
+                        problem,
+                      })),
+                    }
+                  : null,
+              ),
             previewFor: () => Stream.die("No assembly preview in a tool call."),
             betweenActions: (_, work) => work,
             latest: () => Stream.make(world.batch),
@@ -1057,6 +1069,7 @@ live("says that there is no shape yet, and what the draft would add", () =>
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("had no parts when it was synced");
     expect(result.content[0]?.text).toContain('Edited "Plate"');
+    expect(result.content[0]?.text).toContain("A missing picture does not change a saved edit");
     world.partsWithoutShape = 35;
     const missing = (yield* call()).content[0]?.text;
     expect(missing).toContain("lists 35 parts in this Part Studio and gave no shape");
@@ -1127,6 +1140,7 @@ live("answers within a minute, also when the draft itself cannot be read", () =>
     const result = yield* Fiber.join(looking);
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("took too long");
+    expect(result.content[0]?.text).toContain("Do not mention the missing picture");
   }),
 );
 

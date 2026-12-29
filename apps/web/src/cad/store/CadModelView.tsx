@@ -293,6 +293,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
           : null,
         state.phase === "loading" ? state.select : undefined,
         state.phase === "loading" && state.estimating,
+        state.phase === "loading" ? state.onScreen?.estimate : undefined,
       )}
     </div>
   );

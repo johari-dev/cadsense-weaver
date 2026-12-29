@@ -121,7 +121,7 @@ export async function checkFrames(out: string, quickReturn: boolean, restart = f
   // After fitting the taller model, the view stays there for the second edit.
   const base = NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, short + ".png")));
   const raised = NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, tall + ".png")));
-  // A picked plate is blue. Exclude it and the inspector text from the extension mask.
+  // A picked plate is blue. Exclude it from the extension mask.
   const picked = quickReturn
     ? NodeChildProcess.execFileSync("ffmpeg", decode(NodePath.join(out, "return-refreshed.png")))
     : base;
@@ -129,8 +129,10 @@ export async function checkFrames(out: string, quickReturn: boolean, restart = f
   const original: number[] = [];
   const fixed: number[] = [];
   const extra: number[] = [];
-  for (let y = -94; y < 94; y++)
-    for (let x = -27; x < 27; x++) {
+  // At quarter scale the left tower and chassis sit just left of center.
+  // Stay left of the inspector and above the bottom status and Send controls.
+  for (let y = -94; y < 50; y++)
+    for (let x = -27; x < 0; x++) {
       const i = y * width + x;
       if (first[initial + i]! > 90 && raised[after + i]! < 40) original.push(i);
       if (raised[after + i]! < 90) continue;

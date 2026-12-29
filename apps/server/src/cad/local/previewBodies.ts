@@ -15,11 +15,23 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { sameJson } from "../mirror/featureList.ts";
+import { isJsonObject } from "../batch/sameFeatureJson.ts";
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
 
+function actsOnBodies(f: OnshapeFeature) {
+  if (f.namespace) return false;
+  if (f.featureType === "transform" || f.featureType === "deleteBodies") return true;
+  if (f.featureType !== "mirror" && f.featureType !== "linearPattern") return false;
+  return (
+    Array.isArray(f.parameters) &&
+    f.parameters.some(
+      (p) => isJsonObject(p) && p.parameterId === "patternType" && p.value === "PART",
+    )
+  );
+}
+
 // Only standard features added after the last synced feature can use the synced body's identity.
-export function bodyEdits(draft: CadDraft) {
+export function bodyEdits(draft: CadDraft, mode: "worker" | "estimate" = "worker") {
   const { baseFeatures, workingFeatures } = draft;
   if (
     draft.manifest?.isRolledToEnd !== true ||
@@ -32,19 +44,28 @@ export function bodyEdits(draft: CadDraft) {
   // Leave earlier insertions in place for the worker. The final operations
   // act on exactly the bodies it could draw, even when it skipped a pattern.
   const existing = new Set(baseFeatures.map((f) => f.featureId));
-  const last = workingFeatures.findLastIndex((f) => existing.has(f.featureId));
-  if (last < 0 || (last + 1 !== baseFeatures.length && !draft.variableChanges.length)) return null;
-  const tail = workingFeatures.slice(last + 1);
-  return tail.length &&
-    tail.every((f) =>
-      ["mirror", "deleteBodies", "transform", "linearPattern"].includes(f.featureType),
-    ) &&
-    sameJson(
-      baseFeatures,
-      workingFeatures.filter((f) => existing.has(f.featureId)),
+  // Earlier edits are replayed by the worker. A deleted or reordered
+  // creator would change the meaning of the synced body answers.
+  const kept = workingFeatures.filter((f) => existing.has(f.featureId));
+  if (
+    kept.length !== baseFeatures.length ||
+    kept.some(
+      (f, i) =>
+        f.featureId !== baseFeatures[i]!.featureId ||
+        f.featureType !== baseFeatures[i]!.featureType,
     )
-    ? tail
-    : null;
+  )
+    return null;
+  const last = workingFeatures.findLastIndex((f) => existing.has(f.featureId));
+  if (last < 0) return null;
+  const added = workingFeatures.slice(last + 1);
+  // The worker must see every operation through the last sketch, cut or
+  // feature pattern. Estimates can omit those and keep independent body edits.
+  const edits =
+    mode === "estimate"
+      ? added.filter(actsOnBodies)
+      : added.slice(added.findLastIndex((f) => !actsOnBodies(f)) + 1);
+  return edits.length ? edits : null;
 }
 
 const Parameter = Schema.Struct({
@@ -181,7 +202,9 @@ export function literalLength(expression: string) {
   return Math.abs(value) <= 500 ? value : null;
 }
 
-function placements(type: string, params: ParametersById) {
+type Quantity = (expression: string, kind: "distance" | "count") => number | null;
+
+function placements(type: string, params: ParametersById, quantity?: Quantity) {
   // A new parameter can change the meaning of the operation. Only accept
   // the options read on this branch, even if the others look harmless.
   const used = new Set(["entities"]);
@@ -200,7 +223,15 @@ function placements(type: string, params: ParametersById) {
   };
   const direction = (key: string, suffix: string): Offset | null => {
     const axis = planeOf(read(key));
-    const distance = lengthOf(read("distance" + suffix));
+    const param = read("distance" + suffix);
+    const distance =
+      lengthOf(param) ??
+      (type === "linearPattern" &&
+      param?.btType === "BTMParameterQuantity-147" &&
+      !param.isInteger &&
+      param.expression
+        ? (quantity?.(param.expression, "distance") ?? null)
+        : null);
     const reverse = flag("oppositeDirection" + suffix);
     if (axis === null || distance === null || distance < 1e-5 || reverse === null) return null;
     // The Front plane's normal is -Y.
@@ -248,7 +279,9 @@ function placements(type: string, params: ParametersById) {
     const count =
       n?.btType === "BTMParameterQuantity-147" && /^\d+$/.test(n.expression?.trim() ?? "")
         ? Number(n.expression)
-        : 0;
+        : n?.btType === "BTMParameterQuantity-147" && n.isInteger && n.expression
+          ? (quantity?.(n.expression, "count") ?? 0)
+          : 0;
     const centered = flag("isCentered" + suffix);
     if (!offset || count < 1 || count > 2500 || centered === null) return null;
     return { offset, count, start: centered ? 1 - count : 0 };
@@ -350,8 +383,10 @@ export function previewBodies(
     file: Uint8Array;
     made: readonly Replacement[];
     doubtful?: readonly { partId: string }[];
+    omitted?: readonly string[];
   },
   unavailable?: (feature: OnshapeFeature, reason: string) => void,
+  quantity?: Quantity,
 ) {
   const base = readShapeFile(file);
   const { bodyQueries, parts } = base.header;
@@ -402,12 +437,15 @@ export function previewBodies(
   const reflected = mirrored(source);
   const doubtful = new Set(resized?.doubtful?.map((p) => p.partId));
   const deleted = new Set<string>();
+  const omitted = new Set(resized?.omitted);
   const made = new Set<string>();
   for (const { syncedPartId } of resized?.made ?? []) {
     if (!syncedPartId || !live.has(syncedPartId)) return null;
     made.add(syncedPartId);
   }
-  for (const feature of edits) {
+  // A skipped creator has no answer, not an empty one. Explicit dependants
+  // therefore fail even inside a subtraction. Other edits see the live bodies.
+  const prepare = (feature: OnshapeFeature) => {
     // Configured suppression and a second, deterministic selection can change the result.
     const decoded = Option.getOrNull(standard(feature));
     const { featureId, featureType } = feature;
@@ -429,9 +467,10 @@ export function previewBodies(
         ids: live.keys(),
         solids,
         createdBy: byFeature,
+        omitted,
         deleted,
         unsupported(reason) {
-          unavailable?.(feature, reason);
+          refusal = reason;
           throw new Error(reason);
         },
       });
@@ -439,7 +478,26 @@ export function previewBodies(
       return null;
     }
     if (!picked.size || [...picked].some((id) => !solids.has(id) || !live.has(id))) return null;
-    if (featureType === "deleteBodies" && params.size === 1) {
+    if (featureType === "deleteBodies" && params.size === 1) return { picked, operation: null };
+    const operation = placements(featureType, params, quantity);
+    return operation && { picked, operation };
+  };
+  let applied = false;
+  let refusal: string;
+  for (const feature of edits) {
+    const { featureId } = feature;
+    if (byFeature.has(featureId)) return null;
+    refusal = "The local drawing cannot apply this operation to the available bodies.";
+    const step = prepare(feature);
+    if (!step) {
+      if (!unavailable) return null;
+      omitted.add(featureId);
+      unavailable(feature, refusal);
+      continue;
+    }
+    applied = true;
+    const { picked, operation } = step;
+    if (!operation) {
       for (const id of picked) {
         live.delete(id);
         deleted.add(id);
@@ -448,8 +506,6 @@ export function previewBodies(
       byFeature.set(featureId, []);
       continue;
     }
-    const operation = placements(featureType, params);
-    if (!operation) return null;
     const { copy, mirror, offsets } = operation;
     const copies: string[] = [];
     for (const offset of offsets)
@@ -472,7 +528,7 @@ export function previewBodies(
     if (copy) byFeature.set(featureId, copies);
   }
   const synced = new Set(parts.map((p) => p.partId));
-  if (!made.size && live.size === parts.length) return null;
+  if (!applied || (!made.size && live.size === parts.length)) return null;
   const joined = joinParts([...live.values()]);
   return (
     joined && {
