@@ -352,8 +352,13 @@ const withoutShape = (base: Base, draftStop: CadLocalStop | null): CadLocalStop 
 const decodeResult = Schema.decodeUnknownOption(CadLocalResult);
 const encodeParts = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+interface RebuildOptions extends LocalBuilder.LocalBuilderOptions {
+  /** Opt in only in tests until custom code can run outside the interactive worker. */
+  readonly loadFeatureStudios?: boolean;
+}
+
 const make = Effect.fn("CadLocalRebuilds.make")(function* (
-  options: LocalBuilder.LocalBuilderOptions,
+  options: RebuildOptions,
   estimate?: Estimate,
 ) {
   const mirror = yield* CadMirror.CadMirror;
@@ -371,7 +376,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   yield* fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore({ log: true }));
 
   const checks = yield* previewChecks(path.join(stateDir, "cad", "preview-checks.json"));
-  const bridge = yield* Effect.serviceOption(OnshapeBridge.OnshapeBridge);
+  const bridge = options.loadFeatureStudios
+    ? yield* Effect.serviceOption(OnshapeBridge.OnshapeBridge)
+    : Option.none();
   const readStudios = Option.isSome(bridge)
     ? yield* featureSources(path.join(stateDir, "cad", "feature-studios"), bridge.value)
     : null;
@@ -2698,6 +2705,6 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   });
 });
 
-export const layerWith = (options: LocalBuilder.LocalBuilderOptions, estimate?: Estimate) =>
+export const layerWith = (options: RebuildOptions, estimate?: Estimate) =>
   Layer.effect(CadLocalRebuilds, make(options, estimate));
 export const layer = layerWith(LocalBuilder.DEFAULT_OPTIONS);
