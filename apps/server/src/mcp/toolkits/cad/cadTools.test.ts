@@ -2439,6 +2439,39 @@ live("says which changes this computer could not rebuild", () =>
   }),
 );
 
+live("identifies a new unsupported feature that precedes the original stop", () =>
+  Effect.gen(function* () {
+    const foreign = { ...bracket.features[3], namespace: "d0123::e4567", parameters: [] };
+    const agent = yield* connect([
+      ...bracket.features,
+      { ...foreign, featureId: "FOriginal_1", name: "Original" },
+    ]);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        {
+          action: "add",
+          afterFeatureId: ids.boss,
+          feature: { ...foreign, featureId: "FNew_1", name: "New cut" },
+        },
+      ],
+    });
+    const { rebuilt } = yield* agent.call("cad_check");
+    expect(rebuilt.join(" ")).toContain('stopped at "New cut" (FNew_1)');
+    const source = agent.drafts.get(mine)!.manifest!.source;
+    const cut = { featureId: OnshapeFeatureId.make("FNew_1"), name: "New cut" };
+    for (const drawn of [false, true]) {
+      agent.picture((result) => ({
+        ...result,
+        coverage: { source, features: [{ ...cut, drawn }], sizes: [] },
+      }));
+      const answer = yield* agent.call("cad_check");
+      expect(answer.rebuilt.join(" ").includes('stopped at "New cut" (FNew_1)')).toBe(!drawn);
+      expect(answer.rebuilt.join(" ")).not.toContain("custom feature");
+    }
+  }),
+);
+
 live("names only the missing parts of a partially drawn size", () =>
   Effect.gen(function* () {
     const agent = yield* connect(plate);

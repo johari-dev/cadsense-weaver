@@ -44,8 +44,13 @@ const describeRebuild = (
       stop.reason === "differs-from-onshape" || stop.reason === "not-compared"
         ? sentence(stop.message)
         : `The rebuild on this computer ${verb}${at}: ${sentence(stop.message)}`;
-    if (originalStop?.reason === "not-supported" && stop.reason === "not-supported")
-      return known || partly || leftOut.length ? [] : ["No complete local drawing of this part."];
+    if (stop.reason === "not-supported" && stop.featureId !== null) {
+      if (originalStop?.reason === "not-supported" && originalStop.featureId === stop.featureId)
+        return known || partly || leftOut.length ? [] : ["No complete local drawing of this part."];
+      // The partial drawing can include a feature the full rebuild stopped at.
+      if (known?.features.some((edit) => edit.featureId === stop.featureId && !edit.drawn))
+        return [`The local rebuild stopped${at}.`];
+    }
     if (stop.reason === "failed" && !originalStop) return [happened];
     if (known && (partly || stop.isFinal || stop.reason === "not-supported")) return [];
     if (partly?.bodyPreview) return ["Local drawing from synced bodies."];
