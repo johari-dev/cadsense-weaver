@@ -477,7 +477,8 @@ it("shows an estimate through the real draw, without a blank, a second fit or a 
   await app.until("live");
   const estimate = estimateOf("green");
   app.estimate(estimate);
-  await vi.waitFor(() => expect(app.seen()).toBe("green"));
+  await app.fake.drew("green");
+  expect(app.seen()).toBe("green");
   expect(app.estimating).toBe(true);
   expect(app.reads).toEqual(["a"]);
   app.fake.orbit(3);
@@ -522,12 +523,14 @@ it("returns from a withdrawn estimate to the previous real frame and releases it
   app.open("a");
   await app.until("live");
   app.estimate(estimateOf("green"));
-  await vi.waitFor(() => expect(app.seen()).toBe("green"));
+  await app.fake.drew("green");
+  expect(app.seen()).toBe("green");
   app.show(synced);
   expect(await app.until("live")).toEqual(["green", "red"]);
   expect(app.fake.loaded.has("green")).toBe(false);
   app.estimate(estimateOf("blue", 3));
-  await vi.waitFor(() => expect(app.seen()).toBe("blue"));
+  await app.fake.drew("blue");
+  expect(app.seen()).toBe("blue");
   app.close();
   expect(app.fake.loaded.has("blue")).toBe(false);
 });
