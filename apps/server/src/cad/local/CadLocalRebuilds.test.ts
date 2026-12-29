@@ -57,6 +57,7 @@ import { diffFeatures } from "../mirror/featureList.ts";
 import { drawingCoverage } from "./drawingCoverage.ts";
 import { bodyEdits } from "./previewBodies.ts";
 import { fullEstimate, compareEstimate } from "./estimateFile.ts";
+import { featureSources } from "./featureSources.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import { makeOnshapeShape } from "./onshapeShape.testkit.ts";
@@ -199,6 +200,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   {
     puppet = false,
     bridge,
+    loadFeatureStudios,
     atEnd = false,
     brokenState = false,
     variableTables = [],
@@ -206,6 +208,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     estimate,
   }: {
     readonly puppet?: boolean;
+    readonly loadFeatureStudios?: boolean;
     readonly bridge?: OnshapeBridge.OnshapeBridge["Service"];
     readonly atEnd?: boolean;
     readonly brokenState?: boolean;
@@ -351,6 +354,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   }
   const options = {
     ...LocalBuilder.DEFAULT_OPTIONS,
+    ...(loadFeatureStudios && { loadFeatureStudios }),
     ...(puppet ? { worker, stepTimeout: "1 second" as const } : {}),
   };
   const withManifest = (draft: CadDraft) => {
@@ -692,6 +696,7 @@ it.live("loads custom code only after the picture and refreshes the worker witho
       let reads = 0;
       const world = yield* startWorld([[mine, [heel]]], {
         puppet: true,
+        loadFeatureStudios: true,
         bridge: {
           session: Stream.succeed(signedIn),
           call: (call) =>
@@ -746,6 +751,7 @@ it.live("recovers an open panel after sign-in and a temporary studio failure", (
       let reads = 0;
       const world = yield* startWorld([[mine, [heel]]], {
         puppet: true,
+        loadFeatureStudios: true,
         bridge: {
           session: SubscriptionRef.changes(session),
           call: () => Effect.sync(() => (++reads === 1 ? { status: 503, headers: {} } : studio)),
@@ -1528,6 +1534,51 @@ it.live("reuses a finished drawing across Undo and Redo until body answers chang
   ),
 );
 
+it.live("keeps the synced custom bodies without loading cached or missing studios by default", () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const features = [
+        { ...bodySources[0]!, namespace },
+        { ...bodySources[1]!, namespace: `e${"4".repeat(24)}::m${"5".repeat(24)}` },
+      ];
+      let reads = 0;
+      let sessions = 0;
+      const world = yield* startWorld([[mine, features]], {
+        atEnd: true,
+        bridge: {
+          session: Stream.succeed(signedIn).pipe(Stream.tap(() => Effect.sync(() => sessions++))),
+          call: () => Effect.sync(() => (++reads, studio)),
+        },
+      });
+      const draft = yield* world.mirror.readDraft({ threadId: mine });
+      // An older build already saved the first studio. The second would require a download.
+      const seed = yield* featureSources(
+        path.join(world.stateDir, "userdata", "cad", "feature-studios"),
+        {
+          session: Stream.succeed(signedIn),
+          call: () => Effect.succeed(studio),
+        },
+      );
+      const cached = yield* seed({ ...draft.manifest!, features: features.slice(0, 1) }, true);
+      assert.strictEqual(cached.length, 1);
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(""),
+        exampleBodies({ tool: ["one"], spent: [] }),
+      );
+      yield* world.edit(mine, [addLast(reflect, OnshapeFeatureId.make("spent"))]);
+      const { result } = yield* world.until(mine, (s) => !!s.result && s.rebuilding === null);
+      assert.strictEqual(reads, 0);
+      assert.strictEqual(sessions, 0);
+      assert.strictEqual(result?.stop?.reason, "not-supported");
+      assert.strictEqual(result?.partly?.made.length, 1);
+      const saved = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+      assert.strictEqual(saved.header.parts.length, 3);
+    }),
+  ),
+);
+
 it.live("mirrors and deletes whole bodies while the real rebuild stops on a custom feature", () =>
   run(
     Effect.gen(function* () {
@@ -1932,6 +1983,7 @@ it.live("requires a baseline match even when the downloaded feature builds a sol
         subFeatures: [skipped],
       });
       const world = yield* startWorld([[mine, [parent, hidden]]], {
+        loadFeatureStudios: true,
         bridge: {
           session: Stream.succeed(signedIn),
           call: () =>
@@ -4366,6 +4418,7 @@ it.live.each(["late", "signed-out"])(
           puppet: true,
           robot: true,
           variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+          loadFeatureStudios: true,
           bridge: {
             session: SubscriptionRef.changes(session),
             call: () => Deferred.await(release).pipe(Effect.as(studio)),
@@ -4996,6 +5049,7 @@ it.live.each([false, true])(
           customCode
             ? {
                 puppet: true,
+                loadFeatureStudios: true,
                 bridge: {
                   session: Stream.succeed(signedIn),
                   call: () =>
