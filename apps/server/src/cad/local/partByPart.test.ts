@@ -1042,32 +1042,160 @@ const repeatPair = (entities: string) => ({
   ],
 });
 
+const splitDiscs = (positions: number[], depth: string) => {
+  const [sketch, extrude] = disc("Pair", 0, depth);
+  const round = sketch!.entities![0]!;
+  const entities = positions.flatMap((xCenter, i) => [
+    { ...round, entityId: "round" + i, geometry: { ...round.geometry, xCenter } },
+    {
+      btType: "BTMSketchCurveSegment-155",
+      entityId: "line" + i,
+      startPointId: "line" + i + ".start",
+      endPointId: "line" + i + ".end",
+      startParam: 0,
+      endParam: 0.02,
+      geometry: {
+        btType: "BTCurveGeometryLine-117",
+        pntX: xCenter,
+        pntY: -0.01,
+        dirX: 0,
+        dirY: 1,
+      },
+    },
+  ]);
+  return [{ ...sketch, entities }, extrude!] as const;
+};
+
+// With no usable profile, only an untouched, unique maker can carry the
+// original occurrence through a new sketch. Never match siblings by order.
+it.each(["unused", "cut", "siblings", "inserted"])(
+  "checks an added sketch before matching a resized split disc (%s)",
+  (mode) => {
+    const positions = mode === "siblings" ? [0, 0.03] : [0];
+    const before = splitDiscs(positions, "10 mm");
+    const from = readShapeFile(asOnshape(before));
+    const onshape = joinParts(
+      from.header.parts.map((part, i) => ({ from, part: { ...part, partId: "J" + i } })),
+    )!;
+    const after: object[] = [...splitDiscs(positions, "15 mm")];
+    const bore = disc("Bore", 0, "25 mm", { cuts: "Pair", radius: 2 });
+    if (mode === "inserted") after.splice(1, 0, bore[0]!);
+    else after.push(...(mode === "cut" ? bore : [bore[0]!]));
+    const result = builder().buildPartly(given(after), { ...given(before), onshape })!;
+    expect(result.made).toHaveLength(positions.length);
+    expect(result.made.flatMap((part) => part.syncedPartId ?? [])).toEqual(
+      mode === "unused" ? ["J0"] : [],
+    );
+  },
+);
+
+// The same maker can switch regions without changing the number of bodies.
+// Neither half-disc has a unique profile to contradict a false match.
+it.each([false, true])("rejects a switched split region (trailing sketch %s)", (trailing) => {
+  const region = (x: number) => {
+    const [sketch, extrude] = splitDiscs([0, 0.03], "10 mm");
+    return [
+      sketch,
+      {
+        ...extrude,
+        parameters: extrude.parameters.map((p) =>
+          p.parameterId === "entities"
+            ? query(
+                "entities",
+                `qContainsPoint(qSketchRegion(makeId("PairSketch"), false), vector(${x}, 0, 0) * millimeter)`,
+              )
+            : p,
+        ),
+      },
+    ];
+  };
+  const before = region(-2);
+  const after = [...region(28), ...(trailing ? [disc("Extra", 80, "5 mm")[0]!] : [])];
+  const result = builder().buildPartly(given(after), {
+    ...given(before),
+    onshape: asOnshape(before),
+  });
+  expect(result?.made).toHaveLength(1);
+  const { header } = readShapeFile(result!.file!);
+  expect(header.parts).toHaveLength(1);
+  expect(header.bounds.min[0]).toBeCloseTo(0.025, 5);
+  expect(header.bounds.max[0]).toBeCloseTo(0.03, 5);
+  expect(result!.made[0]).not.toHaveProperty("syncedPartId");
+});
+
+// Changing a loft section or consuming the opposite sibling can leave one
+// output of the same maker with no usable profile.
+it.each(["loft", "deleteBodies", "booleanBodies"])(
+  "checks a switched %s pick before matching a single output",
+  (kind) => {
+    const shape = (x: number) => {
+      const step = {
+        btType: "BTMFeature-134",
+        featureId: "Step",
+        featureType: kind,
+        name: kind,
+        suppressed: false,
+      };
+      const pick = `qClosestTo(${bodyOf("Pair")}, vector(${x}, 0, 5) * millimeter)`;
+      if (kind === "booleanBodies")
+        return [
+          ...splitDiscs([0, 0.03], "10 mm"),
+          ...disc("Target", 15, "6 mm", { radius: 24 }),
+          {
+            ...step,
+            parameters: [
+              choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+              query("tools", pick),
+              query("targets", bodyOf("Target")),
+              flag("keepTools", false),
+            ],
+          },
+        ];
+      if (kind === "deleteBodies")
+        return [
+          ...splitDiscs([0, 0.03], "10 mm"),
+          {
+            ...step,
+            parameters: [query("entities", pick)],
+          },
+        ];
+      return [
+        disc("Left", 0, "10 mm")[0]!,
+        disc("RightDisc", 30, "10 mm")[0]!,
+        offsetGuide("High", TOP),
+        disc("Upper", 15, "10 mm", { on: 'qCreatedBy(makeId("High"), EntityType.FACE)' })[0]!,
+        {
+          ...step,
+          parameters: [
+            choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+            choice("operationType", "NewBodyOperationType", "NEW"),
+            {
+              btType: "BTMParameterArray-2025",
+              parameterId: "sheetProfilesArray",
+              items: [x ? "RightDisc" : "Left", "Upper"].map((id) => ({
+                parameters: [query("sheetProfileEntities", `qSketchRegion(makeId("${id}Sketch"))`)],
+              })),
+            },
+          ],
+        },
+      ];
+    };
+    const before = shape(0);
+    const base = { ...given(before), onshape: asOnshape(before) };
+    for (const extra of [[], [disc("Extra", 80, "5 mm")[0]!]]) {
+      const result = builder().buildPartly(given([...shape(30), ...extra]), base);
+      expect(result?.made).toHaveLength(kind === "booleanBodies" ? 2 : 1);
+      expect
+        .soft(result!.made.flatMap((part) => part.syncedPartId ?? []))
+        .toEqual(kind === "booleanBodies" ? ["JTarget"] : []);
+    }
+  },
+);
+
 // A divided circle still makes one cylinder, but the split curves cannot
 // prove which cylinder is which when the two sets of regions trade places.
 it("does not infer identity from equal shapes with split outlines", () => {
-  const pair = (swap: boolean) => {
-    const [sketch, extrude] = disc("Pair", 0, "10 mm");
-    const round = sketch!.entities![0]!;
-    const entities = (swap ? [0.03, 0] : [0, 0.03]).flatMap((xCenter, i) => [
-      { ...round, entityId: "round" + i, geometry: { ...round.geometry, xCenter } },
-      {
-        btType: "BTMSketchCurveSegment-155",
-        entityId: "line" + i,
-        startPointId: "line" + i + ".start",
-        endPointId: "line" + i + ".end",
-        startParam: 0,
-        endParam: 0.02,
-        geometry: {
-          btType: "BTCurveGeometryLine-117",
-          pntX: xCenter,
-          pntY: -0.01,
-          dirX: 0,
-          dirY: 1,
-        },
-      },
-    ]);
-    return [{ ...sketch, entities }, extrude!];
-  };
+  const pair = (swap: boolean) => splitDiscs(swap ? [0.03, 0] : [0, 0.03], "10 mm");
   const before = pair(false);
   const from = readShapeFile(asOnshape(before));
   expect(from.header.parts).toHaveLength(2);

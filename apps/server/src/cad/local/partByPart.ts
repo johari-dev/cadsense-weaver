@@ -2,6 +2,7 @@ import type { CadPart, OnshapeFeature } from "@t3tools/contracts";
 import { type Changes, type Entity, isPart, type Rebuild } from "@t3tools/featurescript";
 import * as Predicate from "effect/Predicate";
 
+import { sameJson } from "../mirror/featureList.ts";
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
 import { sameOutlines } from "./sameOutlines.ts";
 import { measureModel, twinsOf } from "./shapeDifference.ts";
@@ -67,20 +68,40 @@ const makersOf = ({ createdBy, alsoCreatedBy = [] }: Part) =>
 const meet = (one: Iterable<string>, others: ReadonlySet<string>) =>
   [...one].some((id) => others.has(id));
 
+// Array parameters (such as loft sections) keep their picks under each item.
+const selections = (one: unknown): unknown[] => {
+  if (!Predicate.hasProperty(one, "parameters") || !Array.isArray(one.parameters)) return [];
+  return one.parameters.flatMap((p: unknown): unknown[] => {
+    if (Predicate.hasProperty(p, "queries")) return [p];
+    if (!Predicate.hasProperty(p, "items") || !Array.isArray(p.items)) return [];
+    return [
+      {
+        parameterId: Predicate.hasProperty(p, "parameterId") ? p.parameterId : undefined,
+        items: p.items.map(selections),
+      },
+    ];
+  });
+};
+
 /** Record the makers a feature worked on separately from those it only copied. */
 const workIn = (rebuild: Rebuild, featureId: string) => {
   const index = rebuild.features.findIndex((one) => one.featureId === featureId);
   const makers = new Set<string>();
   const seeds = new Set<string>();
-  if (index < 0 || rebuild.leftOut.includes(featureId)) return { makers, seeds };
+  const consumed = new Set<string>();
+  if (index < 0 || rebuild.leftOut.includes(featureId)) return { makers, seeds, consumed };
   const [had, has] = [rebuild.models[index]!.geometry, rebuild.models[index + 1]!.geometry];
-  if (had === has) return { makers, seeds };
+  if (had === has) return { makers, seeds, consumed };
   const bodies = new Set<string>();
   for (const one of has.entities.values())
     if (had.entities.get(one.id) !== one) bodies.add(one.body);
   for (const one of had.entities.values()) if (!has.entities.has(one.id)) bodies.add(one.body);
   for (const id of bodies) {
-    for (const body of [had.entities.get(id), has.entities.get(id)])
+    const before = had.entities.get(id);
+    const after = has.entities.get(id);
+    if (before && !after && isPart(before))
+      for (const maker of makersOf(before)) consumed.add(maker);
+    for (const body of [before, after])
       for (const maker of body ? makersOf(body) : []) makers.add(maker);
     // A query for all solids names no makers. Read the actual seeds at
     // creation, while they still exist and before any subsequent moves.
@@ -92,7 +113,7 @@ const workIn = (rebuild: Rebuild, featureId: string) => {
       }
     }
   }
-  return { makers, seeds };
+  return { makers, seeds, consumed };
 };
 
 /** Follow a swept body's boundary through the sketch region to the original drawn curves.
@@ -205,6 +226,15 @@ export const partByPart = ({
   const theirs = readShapeFile(onshape);
   const ours = drawn && readShapeFile(drawn);
   const keepsOutlines = sameOutlines(original, features);
+  // A sketch at the end can support a mirror without changing earlier
+  // solids. An insertion or a redrawn outline has no such guarantee.
+  const appended =
+    !keepsOutlines &&
+    features.length > original.length &&
+    original.every((one, i) => one.featureId === features[i]?.featureId) &&
+    sameOutlines(original, features.slice(0, original.length))
+      ? features.slice(original.length)
+      : undefined;
   const unchangedSketches = keepsOutlines
     ? undefined
     : new Set<string>(
@@ -339,6 +369,18 @@ export const partByPart = ({
     works.set(featureId, work);
     return work;
   };
+  // Without a profile, a single output can also mean a different region or
+  // a different surviving sibling. A feature that consumes a sibling
+  // need not be a maker of the survivor.
+  const changedPicks = new Set<string>();
+  for (const prior of original) {
+    if (!edited.has(prior.featureId)) continue;
+    const next = features[at.get(prior.featureId) ?? -1];
+    if (!next || sameJson(selections(prior), selections(next))) continue;
+    changedPicks.add(prior.featureId);
+    for (const maker of base.work.get(prior.featureId)?.consumed ?? []) changedPicks.add(maker);
+    for (const maker of draftWork(next.featureId).consumed) changedPicks.add(maker);
+  }
   /** Whether one that is in doubt can have worked on a part of these makers. */
   const canReach = (one: OnshapeFeature, makers: ReadonlySet<string>) => {
     const targets = changes.targets.get(one.featureId) ?? new Set<string>();
@@ -576,13 +618,23 @@ export const partByPart = ({
       if (!ours || !part) continue;
       const alike = (all: ReadonlyArray<Part>) => all.filter((one) => wayOf(one) === wayOf(body));
       const [before, after] = [alike(old), alike(current)];
+      const independent =
+        appended &&
+        isKnown &&
+        before.length === 1 &&
+        after.length === 1 &&
+        !body.profile &&
+        !before[0]?.profile &&
+        !appended.some((one) => family.has(one.featureId) || canReach(one, family));
       // Multiple bodies from one operation can exchange places. Require a unique matching
       // profile in both complete sets, and only transfer an occurrence that is going away.
       const matching = (siblings: ReadonlyArray<Part>) =>
         siblings.filter((one) =>
           body.profile && one.profile
             ? one.profile === body.profile
-            : keepsOutlines && siblings.length === 1,
+            : (keepsOutlines || independent) &&
+              siblings.length === 1 &&
+              !meet(changedPicks, family),
         );
       const candidates = matching(before);
       const candidate =
