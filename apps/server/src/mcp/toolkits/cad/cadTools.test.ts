@@ -11,7 +11,8 @@ import {
   type CadDraft,
   type CadDraftPreview,
   type CadDraftVerdict,
-  type CadDrawingCoverage,
+  type CadLocalResult,
+  CadRequestError,
   type CadModelHeader,
   type CadOperation,
   type CadShapeCheck,
@@ -156,7 +157,7 @@ const connect = Effect.fn("connect")(function* (
   /** What the user sent last. */
   let batch: CadBatch | null = null;
   const scheduled: number[] = [];
-  let coverage: CadDrawingCoverage | undefined;
+  let picture = (result: CadLocalResult) => result;
   let verdict: CadDraftVerdict | null = null;
   const finished = yield* Queue.unbounded<number>();
   let build: Effect.Effect<void> = Effect.die("No local rebuild service.");
@@ -214,15 +215,15 @@ const connect = Effect.fn("connect")(function* (
             .current(input)
             .pipe(
               Effect.map((state) =>
-                coverage && state.result
-                  ? { ...state, result: { ...state.result, coverage } }
-                  : state,
+                state.result ? { ...state, result: picture(state.result) } : state,
               ),
             ),
         rebuild: (input) =>
-          local
-            .rebuild(input)
-            .pipe(Effect.tap((result) => Queue.offer(finished, result.draftRevision))),
+          isDiskFull
+            ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
+            : local
+                .rebuild(input)
+                .pipe(Effect.tap((result) => Queue.offer(finished, result.draftRevision))),
       })),
       Layer.provide(
         // The real engine. Only where the models are kept is stood in for.
@@ -452,7 +453,7 @@ const connect = Effect.fn("connect")(function* (
             : null;
       }),
     scheduled,
-    covered: (value: CadDrawingCoverage) => void (coverage = value),
+    picture: (change: typeof picture) => void (picture = change),
     judge: (state: CadDraftVerdict) => void (verdict = state),
     build,
     finished: Queue.take(finished),
@@ -829,6 +830,20 @@ live("cad_check skips slow metadata and never starts a build for a cold draft", 
     expect(answer.rebuilt).toEqual(["No local result for this revision yet."]);
     expect(answer.parts).toEqual([]);
     expect(answer.notChecked?.[0]).toContain("assembly");
+  }),
+);
+
+live("a failed local build reports a saved edit without promising another picture", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    agent.fillDisk();
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update(plateIds.plate, quantity("depth", "4 mm"))],
+    });
+    expect(saved.revision).toBe(2);
+    expect(saved.rebuilt.join(" ")).toMatch(/Saved.*could not draw/);
+    expect(saved.rebuilt.join(" ")).not.toContain("follows");
   }),
 );
 
@@ -2452,18 +2467,35 @@ live("tells an agent what the user sees of a part that is only built here in par
       drawn: true,
     };
     const missed = { featureId: OnshapeFeatureId.make("FTheirs_1"), name: "Cap", drawn: false };
-    agent.covered({ source, features: [drawn, missed], sizes: [] });
+    agent.picture((result) => ({
+      ...result,
+      coverage: { source, features: [drawn, missed], sizes: [] },
+    }));
     expect((yield* agent.call("cad_check")).rebuilt).toEqual([
       'Drawn locally: "Thickness"',
       'Not drawn locally: "Cap"',
     ]);
-    agent.covered({ source, features: [], sizes: [] });
+    agent.picture((result) => ({
+      ...result,
+      partly: { ...result.partly!, bodyPreview: true },
+      stop: {
+        featureId: OnshapeFeatureId.make(ids.bore),
+        reason: "failed",
+        message: "No intersecting body",
+      },
+      coverage: { source, features: [drawn], sizes: [] },
+    }));
+    expect((yield* agent.call("cad_check")).rebuilt.join(" ")).toContain("No intersecting body");
+    agent.picture((result) => ({ ...result, coverage: { source, features: [], sizes: [] } }));
     expect((yield* agent.call("cad_check")).rebuilt.join(" ")).not.toContain("Drawn locally");
-    agent.covered({
-      source: { ...source, elementId: OnshapeElementId.make("7".repeat(24)) },
-      features: [drawn],
-      sizes: [],
-    });
+    agent.picture((result) => ({
+      ...result,
+      coverage: {
+        source: { ...source, elementId: OnshapeElementId.make("7".repeat(24)) },
+        features: [drawn],
+        sizes: [],
+      },
+    }));
     expect((yield* agent.call("cad_check")).rebuilt[0]).toContain("No local result");
   }),
 );

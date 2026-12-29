@@ -543,7 +543,7 @@ const handlersWith = (
         const localBy = (yield* Clock.currentTimeMillis) - startedAt + LOCAL_RESULT_MS;
         const prior = previewNotice(
           caller,
-          verdict ?? (yield* currentVerdict(batches, caller, revision)),
+          (yield* currentVerdict(batches, caller, revision)) ?? verdict,
           revision,
         );
         let savedRevision = drawn.revision;

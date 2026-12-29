@@ -1,6 +1,7 @@
 import type { CadDraft, CadLocalResult, CadDrawingCoverage, ThreadId } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import { sameJson } from "../../../cad/mirror/featureList.ts";
@@ -41,6 +42,7 @@ const describeRebuild = (
       stop.reason === "differs-from-onshape" || stop.reason === "not-compared"
         ? sentence(stop.message)
         : `The rebuild on this computer ${verb}${at}: ${sentence(stop.message)}`;
+    if (stop.reason === "failed") return [happened];
     if (known && (partly || stop.isFinal || stop.reason === "not-supported")) return [];
     if (partly?.bodyPreview) return ["Local drawing from synced bodies."];
     return stop.isFinal
@@ -81,11 +83,10 @@ export const rebuildDraft = Effect.fn("CadToolkit.rebuildDraft")(function* (
   const built =
     waitMs === undefined
       ? null
-      : yield* inTime(
-          rebuilds.rebuild({ threadId }).pipe(Effect.orElseSucceed(() => null)),
-          waitMs,
-        );
-  const result = built ?? (yield* rebuilds.current({ threadId })).result;
+      : yield* inTime(Effect.result(rebuilds.rebuild({ threadId })), waitMs);
+  if (built && Result.isFailure(built))
+    return { lines: ["Saved in the draft. This computer could not draw it."], result: null };
+  const result = built?.success ?? (yield* rebuilds.current({ threadId })).result;
   if (
     result?.draftRevision === draft.revision &&
     (!result.coverage || sameJson(result.coverage.source, draft.manifest?.source))
@@ -93,7 +94,7 @@ export const rebuildDraft = Effect.fn("CadToolkit.rebuildDraft")(function* (
     return { lines: describeRebuild(draft, result), result };
   return {
     lines: [
-      waitMs === undefined
+      waitMs === undefined || built !== null
         ? "No local result for this revision yet."
         : "Saved in the draft. The picture follows.",
     ],
