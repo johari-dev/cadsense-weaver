@@ -65,8 +65,9 @@
         "src/preload.ts!",
         "src/preview-guest-preload.ts!",
         "src/preview-pip-preload.ts!",
-        // Its tests run this in a real Electron.
+        // Tests launch these files directly in Electron.
         "src/onshape/testing/harness.ts",
+        "src/preview/testing/pictures.ts",
       ],
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.
