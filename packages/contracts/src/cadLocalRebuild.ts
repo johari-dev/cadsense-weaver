@@ -320,6 +320,10 @@ export const CadSizeEstimate = Schema.Struct({
   draftRevision: NonNegativeInt,
   coverage: Schema.optionalKey(CadDrawingCoverage),
   baseModelId: TrimmedNonEmptyString,
+  /** An incremental estimate depends on this earlier worker drawing. */
+  sourceDrawing: Schema.optionalKey(
+    Schema.Struct({ draftRevision: NonNegativeInt, modelId: TrimmedNonEmptyString }),
+  ),
   /** Viewer identity only. This id cannot be used with readModel. */
   modelId: TrimmedNonEmptyString,
   relativeUrl: TrimmedNonEmptyString,

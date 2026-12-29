@@ -353,6 +353,13 @@ export const sizePictures = Effect.fnUntraced(function* (
                     baseModelId,
                     byteLength: file.byteLength,
                     ...asset,
+                    ...(held &&
+                      last && {
+                        sourceDrawing: {
+                          draftRevision: last.picture.draftRevision,
+                          modelId: last.picture.modelId,
+                        },
+                      }),
                     ...(held
                       ? { coverage: held }
                       : drawingCoverage(draft, undefined, undefined, undefined, {

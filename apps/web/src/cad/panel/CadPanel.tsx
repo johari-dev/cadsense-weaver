@@ -457,10 +457,25 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       before &&
       (onScreen?.paintedEstimate ??
         (before._tag === "local" && !before.preview ? before : undefined));
+    // Rebuilding a later save doesn't vouch for an older estimate when
+    // another chat has withdrawn the worker drawing it depended on.
+    const canCarry = (estimate: CadSizeEstimate | undefined) => {
+      const source = estimate?.sourceDrawing;
+      if (!source) return true;
+      return (
+        (rebuild?.result?.draftRevision === source.draftRevision &&
+          rebuild.result.partly?.modelId === source.modelId) ||
+        [rebuild?.estimate, rebuild?.retained].some(
+          (offer) =>
+            offer?.modelId === estimate.modelId && offer.draftRevision === estimate.draftRevision,
+        )
+      );
+    };
     // A second save can arrive before or after its rebuild, even after
     // completion. Only the matching revision may supply new coverage.
     const betweenSaves =
       lastKept &&
+      canCarry(onScreen?.paintedEstimate) &&
       rebuild &&
       !check.file &&
       !check.model &&
@@ -723,6 +738,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // old estimate must still be offered. Its absence means withdrawal.
     const continuing =
       priorEstimate &&
+      canCarry(priorEstimate) &&
       priorEstimate.draftRevision <= copy.draftRevision &&
       ((building != null && building > priorEstimate.draftRevision) ||
         (copy.draftRevision > priorEstimate.draftRevision &&
