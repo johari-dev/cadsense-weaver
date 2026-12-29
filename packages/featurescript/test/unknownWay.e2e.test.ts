@@ -481,6 +481,38 @@ describe("a feature that goes by a part's edge", () => {
     }
   });
 
+  // The standard API pops outstanding pattern transforms when their
+  // parent ends. Otherwise a later feature can see an arbitrary direction.
+  it("closes a saved feature's pattern scope before the following feature", () => {
+    const namespace = "saved";
+    const source = `FeatureScript 3095;
+      import(path : "onshape/std/geometry.fs", version : "3095.0");
+      export const write = defineFeature(function(context is Context, id is Id, definition is map)
+        precondition {} {
+          const way = evAxis(context, { "axis" : ${edge} }).direction;
+          setFeaturePatternInstanceData(context, id + "i", { "transform" : {
+            "linear" : [[1,0,0],[0,1,0],[0,0,1]], "translation" : [way[0],0,0] } });
+          if (getFullPatternTransform(context).translation[0] == 0 * meter)
+            throw "missing transform inside parent";
+        });
+      export const read = defineFeature(function(context is Context, id is Id, definition is map)
+        precondition {} {
+          if (getFullPatternTransform(context).translation[0] != 0 * meter)
+            throw "stale pattern transform";
+        });`;
+    const result = runtime.partStudio().rebuild(
+      {
+        features: [
+          ...wedge,
+          feature("Write", "write", [], { namespace }),
+          feature("Read", "read", [], { namespace }),
+        ],
+      },
+      { customFeatures: [{ namespace, source }], leaveOut: true },
+    );
+    expect(result.leftOut).toEqual([]);
+  });
+
   // Six ways at once, one of which decides together with all others.
   const bySix = (goal: number) => `var count = 0;
         for (var edge in [${[

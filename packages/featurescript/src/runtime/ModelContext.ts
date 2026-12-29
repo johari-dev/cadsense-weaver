@@ -280,6 +280,7 @@ export class ModelContext {
    * determine what a later custom feature builds. */
   sameRecords(other: ModelContext) {
     if (
+      this.patternInstances !== other.patternInstances ||
       this.statuses.size !== other.statuses.size ||
       this.started.size !== other.started.size ||
       !identical(this.instancesRun, other.instancesRun) ||
@@ -389,7 +390,13 @@ export class ModelContext {
    */
   end(token: number | null, id: FsValue) {
     const found = this.find(token, id);
-    if (found !== undefined) this.closeFrom(found);
+    if (found === undefined) return;
+    // setFeaturePatternInstanceData scopes a transform to the parent.
+    // Finishing it drops outstanding transforms but keeps outer instances.
+    const { patternInstances } = this.transactions.get(found)!.state;
+    if (this.patternInstances !== patternInstances)
+      this.state = { ...this.state, patternInstances };
+    this.closeFrom(found);
   }
   /**
    * Rolls back a feature's changes, with any feature still open inside it, so a child's held-back
