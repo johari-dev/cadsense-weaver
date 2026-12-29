@@ -41,6 +41,7 @@ const describeRebuild = (
       stop.reason === "differs-from-onshape" || stop.reason === "not-compared"
         ? sentence(stop.message)
         : `The rebuild on this computer ${verb}${at}: ${sentence(stop.message)}`;
+    if (known && (partly || stop.isFinal || stop.reason === "not-supported")) return [];
     if (partly?.bodyPreview) return ["Local drawing from synced bodies."];
     return stop.isFinal
       ? [happened, "This is a local limitation. Keep the requested feature."]
@@ -84,22 +85,12 @@ export const rebuildDraft = Effect.fn("CadToolkit.rebuildDraft")(function* (
           rebuilds.rebuild({ threadId }).pipe(Effect.orElseSucceed(() => null)),
           waitMs,
         );
-  const state = built ? null : yield* rebuilds.current({ threadId });
-  const result = built ?? state?.result;
+  const result = built ?? (yield* rebuilds.current({ threadId })).result;
   if (
     result?.draftRevision === draft.revision &&
     (!result.coverage || sameJson(result.coverage.source, draft.manifest?.source))
   )
     return { lines: describeRebuild(draft, result), result };
-  const estimate = state?.estimate;
-  if (
-    estimate?.draftRevision === draft.revision &&
-    estimate.coverage &&
-    sameJson(estimate.source, draft.manifest?.source) &&
-    sameJson(estimate.coverage.source, estimate.source) &&
-    (estimate.coverage.features.length || estimate.coverage.sizes.length)
-  )
-    return { lines: coverageLines(estimate.coverage), result: null };
   return {
     lines: [
       waitMs === undefined

@@ -47,7 +47,7 @@ import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { withObviousConstraints, withoutOutdated } from "./obviousConstraints.ts";
 import { incompleteInputs, newProblems, unknownName } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
-import { currentVerdict, previewNotice } from "./preview.ts";
+import { currentVerdict, previewNotice, scheduleCheck } from "./preview.ts";
 import { rebuildDraft } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
 import { settled } from "./settled.ts";
@@ -532,7 +532,7 @@ const handlersWith = (
               },
               "agent",
             )
-            .pipe(Effect.catch(refusal)),
+            .pipe(Effect.catch(refusal), Effect.tap(scheduleCheck(thread))),
           yield* left(ANSWERED_BY_MS),
         );
         if (drawn === null)
@@ -540,15 +540,12 @@ const handlersWith = (
             "Saving takes very long on this computer, and nobody knows yet whether this edit is saved. Use cad_read before you send it again.",
           );
         // The edit is saved, so nothing after this may look like a failed edit, not even a defect.
-        const prior = previewNotice(caller, verdict, revision);
         const localBy = (yield* Clock.currentTimeMillis) - startedAt + LOCAL_RESULT_MS;
-        yield* batches
-          .checkDraft({ threadId: thread })
-          .pipe(
-            Effect.catchDefect((defect) =>
-              Effect.logWarning("Could not schedule the background draft check.", { defect }),
-            ),
-          );
+        const prior = previewNotice(
+          caller,
+          verdict ?? (yield* currentVerdict(batches, caller, revision)),
+          revision,
+        );
         let savedRevision = drawn.revision;
         return yield* Effect.gen(function* () {
           const named =

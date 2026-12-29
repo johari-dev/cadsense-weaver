@@ -1,19 +1,35 @@
-import type { CadDraftCause, CadDraftVerdict } from "@t3tools/contracts";
+import type { CadDraftCause, CadDraftVerdict, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import type * as CadBatches from "../../../cad/batch/CadBatches.ts";
+import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import type { McpThreadCaller } from "../../McpInvocationContext.ts";
 import { inTime } from "./inTime.ts";
 
 export const currentVerdict = (
   batches: CadBatches.CadBatches["Service"],
   caller: McpThreadCaller,
+  draftRevision?: number,
 ) =>
   inTime(
     batches
-      .currentVerdict({ threadId: caller.threadId })
+      .currentVerdict({
+        threadId: caller.threadId,
+        ...(draftRevision === undefined ? {} : { draftRevision }),
+      })
       .pipe(Effect.catchDefect(() => Effect.succeed(null))),
     100,
   );
+
+/** Schedule inside the save fiber so a late disk write still gets checked. */
+export const scheduleCheck =
+  (threadId: ThreadId) =>
+  ({ revision }: { readonly revision: number }) =>
+    Effect.flatMap(CadBatches.CadBatches, (batches) =>
+      batches.checkDraft({ threadId, draftRevision: revision }),
+    ).pipe(
+      Effect.catchDefect((defect) =>
+        Effect.logWarning("Could not schedule the background draft check.", { defect }),
+      ),
+    );
 
 // The registry keeps this caller for the lifetime of its credential, across all CAD tools.
 const delivered = new WeakMap<McpThreadCaller, { revision: number; causes: Set<string> }>();
@@ -56,7 +72,7 @@ export const previewNotice = (
     if (seen.causes.has(key)) continue;
     const line = describe(cause);
     if (line === null) continue;
-    seen.causes.add(key);
+    if (lines.length < 12) seen.causes.add(key);
     lines.push(line.slice(0, 500));
   }
   if (!lines.length) return [];

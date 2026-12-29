@@ -18,6 +18,7 @@ import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { bodyFor, givenIn } from "../../../cad/models/partLooks.ts";
 import { inTime } from "./inTime.ts";
+import { scheduleCheck } from "./preview.ts";
 import type { CadEdit } from "./tools.ts";
 
 const hexOf = (color: NonNullable<CadPartLook["color"]>) =>
@@ -273,7 +274,9 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
   }).pipe(Effect.catch((error) => Effect.succeed(failed(error))));
   const ready =
     (yield* inTime(looking, waitMs.forShape)) ??
-    none("The shape was not built yet when it was time to name its parts.");
+    none(
+      "The shape was not built yet. Retry only set_part once the part is available, without repeating the saved features.",
+    );
   const { looks, bodies, refused } = ready;
   if (looks === null || refused.length === meant.length) return ready;
   const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
@@ -283,6 +286,7 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
         joinsLast: true,
       })
       .pipe(
+        Effect.tap(scheduleCheck(threadId)),
         Effect.map((saved) => ({ revision: saved.revision, refused, bodies, isUnsure: false })),
         Effect.catch((error) => Effect.succeed(failed(error))),
       ),
