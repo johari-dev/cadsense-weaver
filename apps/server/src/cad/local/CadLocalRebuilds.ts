@@ -996,7 +996,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         );
       }
     }
-    if (estimates && published && partly) yield* estimates.settle(threadId, draft, delivery, partly);
+    if (estimates && published && partly)
+      yield* estimates.settle(threadId, draft, delivery, partly);
 
     const built = checked ?? (yield* check);
     let isThere = isWhole || inParts !== null;
