@@ -762,3 +762,36 @@ it("lists an older missing feature with a newly partial size", async () => {
     .element(page.getByText("motorC (Base Plate), Hole 4"), { timeout: 4000 })
     .toBeVisible();
 });
+
+// A completed estimate can be the only picture that shows the raised tower.
+// Saving the next change must not expose the less complete file it replaced.
+it("keeps the completed estimate when the next save leads the rebuild", async () => {
+  const tower = sizeDraft(3, "48 mm");
+  const size = tower.variableChanges[0]!;
+  await using app = await openPanel(
+    { draft: tower, shapeModelId: "synced", rebuild: { rebuilding: 3, result: null } },
+    { on: threadWithHistory("terminal-next", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const estimate = {
+    source, draftRevision: 3, baseModelId: "synced", modelId: "tower", ...app.temporaryFile,
+    coverage: { source, sizes: [{ ...size, drawn: true }], features: [] },
+  };
+  await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: null, estimate } }));
+  await expect.poll(app.model, SLOW).toBe("batch");
+  const worse = rebuiltHere(3, null, {
+    coverage: { source, sizes: [{ ...size, drawn: false }], features: [] },
+  });
+  await act(() => app.cad.set({ rebuild: { rebuilding: null, result: worse, estimate } }));
+  const next = { ...tower, revision: 4, operations: CHANGES };
+  app.asked.length = 0;
+  await act(() => app.cad.set({ draft: next }));
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  expect.soft(app.asked).toEqual([]);
+  await act(() => app.cad.set({ rebuild: { rebuilding: 4, result: worse } }));
+  expect.soft(app.asked).toEqual([]);
+  expect(button("Measure").element()).toBeDisabled();
+  await act(() => app.cad.set({ rebuild: { rebuilding: null, result: rebuiltHere(4) } }));
+  await expect.poll(app.model, SLOW).toBe("local");
+  expect(app.asked).toEqual([{ _tag: "local", draftRevision: 4, modelId: rebuiltHere(4).modelId }]);
+});
