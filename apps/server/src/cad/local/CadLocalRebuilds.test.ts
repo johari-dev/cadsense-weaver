@@ -4483,6 +4483,88 @@ it.live("estimates the first height with a mirror and names the missing edits af
   ),
 );
 
+// A checked preview clears the subscription's previous local drawing.
+// An earlier cut still counts. A new mirror outside the trailing body
+// operations must also prevent an estimate on the wrong side.
+it.live.each(["checked cut", "inserted mirror", "earlier pattern"])(
+  "never estimates away a %s",
+  (scenario) =>
+    run(
+      Effect.gen(function* () {
+        const base = withoutSizes.slice(0, 2);
+        const attempts: number[] = [];
+        const world = yield* startWorld([[mine, base]], {
+          puppet: true,
+          robot: true,
+          atEnd: true,
+          variableTables: [studioTable(width), ownTable()],
+          estimate: ({ target, edits }) => {
+            attempts.push(target);
+            return Effect.succeed({
+              file: new Uint8Array([1]),
+              boxes: new Map(),
+              omitted: edits?.map((f) => f.featureId) ?? [],
+            });
+          },
+        });
+        const input = { threadId: mine };
+        world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+        yield* world.onshapeHasText("");
+        if (scenario !== "inserted mirror") {
+          const earlier = scenario === "checked cut"
+            ? decodeFeature({ featureId: "cut", name: "Cut", featureType: "extrude" })
+            : decodeFeature({
+                featureId: "pattern",
+                name: "Pattern",
+                featureType: "linearPattern",
+                parameters: [{ parameterId: "patternType", value: "PART" }],
+              });
+          yield* world.edit(mine, [addLast(earlier, base[1]!.featureId)]);
+        }
+        const before = yield* world.mirror.readDraft(input);
+        world.showStudio(before.manifest!.source);
+        const checked = {
+          _tag: "ready" as const,
+          draftRevision: before.revision,
+          modelId: "checked",
+          batchId: CadBatchId.make("exact"),
+          featureIds: {},
+        };
+        const started = yield* Deferred.make<void>();
+        const done = yield* Deferred.make<void>();
+        const issued: number[] = [];
+        const states = world.rebuilds.watch(input).pipe(
+          Stream.map((s) => ({ ...s, preview: checked })),
+        );
+        yield* world.rebuilds
+          .withEstimates(input, states, () =>
+            Effect.succeed({ modelId: "estimate", relativeUrl: "/temp", release: () => {} }),
+          )
+          .pipe(
+            Stream.runForEach((s) => {
+              if (s.estimate) issued.push(s.estimate.draftRevision);
+              if (s.rebuilding !== null || !s.result) return Effect.void;
+              return Deferred.succeed(s.result.draftRevision === before.revision ? started : done, undefined);
+            }),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"));
+        yield* world.mirror.updateDraft(
+          {
+            ...input,
+            revision: before.revision,
+            operations: scenario === "inserted mirror" ? [addLast(reflect, base[0]!.featureId)] : [],
+            variableChanges: [{ elementId: SIZES, name: "width", expression: "90 mm" }],
+          },
+          "user",
+        );
+        yield* Deferred.await(done).pipe(Effect.timeout("5 seconds"));
+        if (scenario !== "earlier pattern") assert.deepEqual(attempts, []);
+        assert.deepEqual(issued, []);
+      }),
+    ),
+);
+
 // An earlier size can move a body even when the worker cannot prove which
 // size moved it. A synced-file estimate for the next size would move it back.
 it.live("never estimates over another size or a changed base feature", () =>
