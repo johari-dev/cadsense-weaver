@@ -267,6 +267,7 @@ export function CadRobot(props: {
   readonly restored: CadDraft["variableChanges"] | null;
   readonly draft: CadDraft | null;
   readonly rebuild: CadLocalRebuild | null;
+  readonly waitingForRebuild: boolean;
   readonly repeatingRevision: number | undefined;
   readonly batch: CadBatch | null;
   /** The part that is open beside it, null when there is none. */
@@ -286,10 +287,10 @@ export function CadRobot(props: {
   const pieces = useEnvironmentQuery(
     cadEnvironment.assemblyPieces({ environmentId, input: { threadId } }),
   );
-  /** A small one can be read before its list is here. */
-  const [isFirstRead, setFirstRead] = useState(false);
-  if (isBeingOpened(status) && !isFirstRead && !status.shapes.includes("failed"))
-    setFirstRead(true);
+  /** A small new assembly can finish loading before its list arrives. */
+  const [opening, setOpening] = useState<"new" | "reopened" | null>(null);
+  if (isBeingOpened(status) && opening !== "new" && !status.shapes.includes("failed"))
+    setOpening("new");
   const [lastPicture, setPrevious] = useState<RobotPicture | null>(null);
   if (pieces.data === null) {
     return pieces.error === null ? (
@@ -350,6 +351,23 @@ export function CadRobot(props: {
       : null;
   const part = copy?.onshape?.source;
   const { robot, ref } = status;
+  if (opening === null && robot && !status.isLoading) {
+    // The list can beat the first subscription answer. A saved preview
+    // then names the part before the server validates its assembly file.
+    if (
+      changed &&
+      (props.waitingForRebuild ||
+        (preview?._tag === "ready" &&
+          preview.draftRevision === copy.draftRevision &&
+          preview.microversionId &&
+          !preview.assemblyUnavailable &&
+          !props.rebuild?.placingDraft &&
+          !drawing &&
+          !afterSend))
+    )
+      return <Centered title={gt`Loading`} />;
+    setOpening("reopened");
+  }
   const early =
     changed &&
     !current &&
@@ -616,12 +634,13 @@ export function CadRobot(props: {
       : null;
   const pendingShape = (phase: CadModelPhase) => {
     if (!pending) return null;
-    // Placement and the first frame are part of showing the local drawing.
-    // A merged Send waiting for Main has its own progress, independent of the worker.
+    // Local placement comes before progress starts. Placing a ready Onshape
+    // preview is part of the wait for the exact robot's first frame.
     if (
       pendingEdit &&
       props.repeatingRevision !== pending.revision &&
-      (!finishedLocalResult(props.rebuild, pending.revision) || props.rebuild?.placingDraft)
+      (!finishedLocalResult(props.rebuild, pending.revision) ||
+        (props.rebuild?.placingDraft && pending.preview?._tag !== "ready"))
     )
       return null;
     if (pending.preview?._tag === "failed") return pending;
@@ -719,7 +738,7 @@ export function CadRobot(props: {
             }
             failure={failure}
             viewer={viewer}
-            isFirstRead={isFirstRead}
+            isFirstRead={opening === "new"}
             copy={copy}
             syncing={props.syncing}
             link={props.link}

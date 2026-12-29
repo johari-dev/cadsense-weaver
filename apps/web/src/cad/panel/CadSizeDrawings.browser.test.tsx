@@ -671,6 +671,7 @@ it("keeps the previous size if the next worker cannot draw before Main arrives",
     { on: threadWithHistory("missing-next-size", 1) },
   );
   await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(button("Measure"), SLOW).toBeVisible();
   const count = app.asked.length;
   app.synced.isThere = false;
   await act(() =>
@@ -704,6 +705,7 @@ it.each([false, true])(
       { on: threadWithHistory("second-size-" + ready, 1) },
     );
     await expect.poll(app.model, SLOW).toBe("local");
+    await expect.element(button("Measure"), SLOW).toBeVisible();
     const count = app.asked.length;
     app.synced.isThere = ready;
     await act(() => app.cad.set({ draft: sizeDraft(6, "36 mm", MOVED) }));

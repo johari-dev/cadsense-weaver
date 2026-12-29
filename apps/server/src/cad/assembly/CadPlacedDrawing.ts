@@ -19,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -522,7 +523,12 @@ const make = Effect.gen(function* () {
 
   /** This drawing never replaces the synced assembly. */
   const drawDraft = Effect.fn("CadPlacedDrawing.drawDraft")(
-    function* (threadId: ThreadId, baseModelId: string, status: DraftStatus) {
+    function* (
+      threadId: ThreadId,
+      baseModelId: string,
+      status: DraftStatus,
+      onMiss?: Effect.Effect<unknown>,
+    ) {
       const { preview, rebuilding, picture } = status;
       const early = pendingSize(status);
       const result = early?.result ?? status.result;
@@ -593,6 +599,9 @@ const make = Effect.gen(function* () {
         return yield* stillCurrent(threadId, current);
       }
       if (!modelId) return "unmatched" as const;
+      // The saved part has no matching assembly file. The panel can open
+      // Main now while we ask Onshape for the new placements.
+      if (ready && onMiss) yield* onMiss;
       const header = (id: string) =>
         readModelHeader(cadModelPath(path, stateDir, id)).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
@@ -834,8 +843,8 @@ const make = Effect.gen(function* () {
         // Keep the local drawing on screen while the exact one is put together.
         const first = last ? { ...local, drawing: last.drawing } : local;
         // A large assembly can take another moment to put together. Emit the part immediately.
-        const draw = (state: DraftStatus) =>
-          drawDraft(threadId, baseModelId, state).pipe(
+        const draw = (state: DraftStatus, onMiss?: Effect.Effect<unknown>) =>
+          drawDraft(threadId, baseModelId, state, onMiss).pipe(
             Effect.catch((cause) =>
               Effect.logDebug("Could not draw a draft in its assembly.", { cause }).pipe(
                 Effect.as(null),
@@ -864,10 +873,23 @@ const make = Effect.gen(function* () {
         };
         const placingDraft = !last && !exact && !!(early || local.result?.partly?.level);
         const initial: DraftStatus = placingDraft ? { ...first, placingDraft: true } : first;
+        // Only the first exact drawing can hold up a cold open. Report
+        // the cache miss within the same locked placement and subscription.
+        const answers =
+          exact && !last
+            ? Stream.callback<Effect.Success<ReturnType<typeof draw>> | "placing">((queue) =>
+                Effect.gen(function* () {
+                  const answer = yield* draw(local, Queue.offer(queue, "placing"));
+                  yield* Queue.offer(queue, answer);
+                  yield* Queue.end(queue);
+                }),
+              )
+            : Stream.fromEffect(draw(local));
         return Stream.make(initial).pipe(
           Stream.concat(
-            Stream.fromEffect(draw(local)).pipe(
+            answers.pipe(
               Stream.flatMap((answer): Stream.Stream<DraftStatus> => {
+                if (answer === "placing") return Stream.make({ ...first, placingDraft: true });
                 if (exact && (!answer || answer === "unmatched"))
                   return Stream.make(unavailable(first));
                 if (answer && answer !== "unmatched") return Stream.make(show(local, answer));
