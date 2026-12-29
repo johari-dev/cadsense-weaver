@@ -4134,7 +4134,9 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
               features:
                 drawingCoverage(current).coverage?.features.map((f) => ({
                   ...f,
-                  drawn: (drawn && end !== "restore solid") || (partial && f.featureId === "replacement"),
+                  drawn:
+                    (drawn && end !== "restore solid") ||
+                    (partial && f.featureId === "replacement"),
                 })) ?? [],
               sizes: variableChanges.map(({ elementId, name }) => ({
                 elementId,
@@ -4147,8 +4149,9 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         return (yield* until(revision))!;
       });
       const twin = { ...reflect, featureId: OnshapeFeatureId.make("twin") };
-      const update = (id:string): CadOperation => ({
-        _tag:"update-feature", feature: {...withoutSizes[1]!, parameters: [bodyPick("entities", madeBy(id))]},
+      const update = (id: string): CadOperation => ({
+        _tag: "update-feature",
+        feature: { ...withoutSizes[1]!, parameters: [bodyPick("entities", madeBy(id))] },
       });
       if (end === "identical survivor" || end === "updated pick" || end === "ambiguous pick")
         yield* world.edit(mine, [
@@ -4182,20 +4185,31 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         return;
       }
       if (end === "identical survivor") {
-        yield* world.edit(mine, [{_tag:"delete-feature", featureId:twin.featureId}]);
+        yield* world.edit(mine, [{ _tag: "delete-feature", featureId: twin.featureId }]);
         const held = (yield* publish(false)).retained;
-        assert.deepEqual(held?.coverage.features.map(f => [f.featureId,f.drawn]), [["copy",true],["twin",false]]);
+        assert.deepEqual(
+          held?.coverage.features.map((f) => [f.featureId, f.drawn]),
+          [
+            ["copy", true],
+            ["twin", false],
+          ],
+        );
         return;
       }
       if (end === "updated pick" || end === "ambiguous pick") {
         yield* world.edit(mine, [
-          {_tag:"delete-feature",featureId:reflect.featureId},
-          ...(end === "ambiguous pick" ? [{_tag:"delete-feature" as const,featureId:twin.featureId}] : []),
-          addLast({...reflect, featureId:OnshapeFeatureId.make("replacement")}, withoutSizes[0]!.featureId),
+          { _tag: "delete-feature", featureId: reflect.featureId },
+          ...(end === "ambiguous pick"
+            ? [{ _tag: "delete-feature" as const, featureId: twin.featureId }]
+            : []),
+          addLast(
+            { ...reflect, featureId: OnshapeFeatureId.make("replacement") },
+            withoutSizes[0]!.featureId,
+          ),
           update("replacement"),
         ]);
-        yield* setValues(world,{ thk:"30 mm" });
-        const held = (yield* publish(false,false,true)).retained;
+        yield* setValues(world, { thk: "30 mm" });
+        const held = (yield* publish(false, false, true)).retained;
         assert.strictEqual(held?.modelId, "plate");
         assert.strictEqual(held?.coverage.features[1]?.drawn, end === "updated pick");
         return;

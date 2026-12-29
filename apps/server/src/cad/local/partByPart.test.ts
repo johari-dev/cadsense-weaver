@@ -2678,29 +2678,57 @@ it.each(["early", "late", "unmatched", "sketch", "round", "measured", "union", "
     };
     const indirect = () => {
       const measure = {
-        btType:"BTMFeature-134", featureType:"assignVariable", featureId:"Distance", name:"Distance",
+        btType: "BTMFeature-134",
+        featureType: "assignVariable",
+        featureId: "Distance",
+        name: "Distance",
         parameters: [
           choice("mode", "VariableMode", "MEASURED"),
-          choice("measurementMode","VariableMeasurementMode","DISTANCE"),
-          {btType:"BTMParameterString-149", parameterId:"name", value:"d"},
-          query("entityCouple", `qUnion([qCreatedBy(makeId("Origin"), EntityType.VERTEX), ${face}])`),
+          choice("measurementMode", "VariableMeasurementMode", "DISTANCE"),
+          { btType: "BTMParameterString-149", parameterId: "name", value: "d" },
+          query(
+            "entityCouple",
+            `qUnion([qCreatedBy(makeId("Origin"), EntityType.VERTEX), ${face}])`,
+          ),
         ],
       };
       const offset = offsetGuide("Plane", TOP);
-      return [move, measure, {...offset, parameters:offset.parameters.map(p => p.parameterId === "offset" ? {...p,expression:"#d"} : p)}, mirror];
+      return [
+        move,
+        measure,
+        {
+          ...offset,
+          parameters: offset.parameters.map((p) =>
+            p.parameterId === "offset" ? { ...p, expression: "#d" } : p,
+          ),
+        },
+        mirror,
+      ];
     };
-    const prefix = ["late","measured","round","union","rank"].includes(kind) ? seed : [...seed, guide];
+    const prefix = ["late", "measured", "round", "union", "rank"].includes(kind)
+      ? seed
+      : [...seed, guide];
     const edits =
-      kind === "measured" ? indirect() :
-      kind === "union" ? [row, guide, flipPin("Flip", 'qUnion([qCreatedBy(makeId("Plane"), EntityType.FACE), qCreatedBy(makeId("Row"), EntityType.FACE)])')] :
-      kind === "rank" ? [row, flipPin("Flip", 'qNthElement(qCreatedBy(makeId("Guide"), EntityType.FACE), 0)')] :
-      kind === "round"
-        ? [pattern]
-        : kind === "late"
-          ? [move, guide, mirror]
-          : kind === "early"
-            ? [move, mirror]
-            : [mirror];
+      kind === "measured"
+        ? indirect()
+        : kind === "union"
+          ? [
+              row,
+              guide,
+              flipPin(
+                "Flip",
+                'qUnion([qCreatedBy(makeId("Plane"), EntityType.FACE), qCreatedBy(makeId("Row"), EntityType.FACE)])',
+              ),
+            ]
+          : kind === "rank"
+            ? [row, flipPin("Flip", 'qNthElement(qCreatedBy(makeId("Guide"), EntityType.FACE), 0)')]
+            : kind === "round"
+              ? [pattern]
+              : kind === "late"
+                ? [move, guide, mirror]
+                : kind === "early"
+                  ? [move, mirror]
+                  : [mirror];
     const result = builder().buildPartly(
       { ...given(prefix), changesOnly: true, bodyEdits: decodeFeatures(edits) },
       base,

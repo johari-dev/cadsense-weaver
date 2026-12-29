@@ -102,12 +102,13 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
   for (const op of draft.operations) {
     if (op._tag !== "add-feature") continue;
     const { feature } = op;
-    const survives = additions.some(old => old.featureId === feature.featureId);
+    const survives = additions.some((old) => old.featureId === feature.featureId);
     const candidates = additions.filter(
       (old) =>
         old.featureType === feature.featureType &&
-        (survives ? old.featureId === feature.featureId :
-          !positions.has(old.featureId) && !mapped.has(old.featureId)),
+        (survives
+          ? old.featureId === feature.featureId
+          : !positions.has(old.featureId) && !mapped.has(old.featureId)),
     );
     const matches = candidates.filter((old) => {
       const renamed = mapped.size ? withFeatureIds(old, Object.fromEntries(mapped)) : old;
@@ -124,7 +125,7 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
     }
   }
   const remapped = Object.fromEntries(mapped);
-  const unresolved = additions.some(f => !positions.has(f.featureId) && !mapped.has(f.featureId));
+  const unresolved = additions.some((f) => !positions.has(f.featureId) && !mapped.has(f.featureId));
   let last = -1;
   const ordered = previous.edits.workingFeatures.every((f) => {
     const index = positions.get(mapped.get(f.featureId) ?? f.featureId);
@@ -139,14 +140,21 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
       op._tag === "add-feature"
         ? original.get(featureId)
         : previous.edits.operations.some((old) =>
-          op._tag === "update-feature" && old._tag === "update-feature" && old.feature.featureId === featureId
-            ? sameJson({...withFeatureIds(old.feature,remapped), name:op.feature.name},op.feature)
-            : sameJson(op, old))
+              op._tag === "update-feature" &&
+              old._tag === "update-feature" &&
+              old.feature.featureId === featureId
+                ? sameJson(
+                    { ...withFeatureIds(old.feature, remapped), name: op.feature.name },
+                    op.feature,
+                  )
+                : sameJson(op, old),
+            )
           ? featureId
           : undefined;
     // If we cannot pair the old definitions, a surviving edit may only
     // differ because a pick now refers to one of the rewritten additions.
-    if ((id && !ordered && drawn.has(id)) || (!id && unresolved && drawn.has(featureId))) uncertain.add(featureId);
+    if ((id && !ordered && drawn.has(id)) || (!id && unresolved && drawn.has(featureId)))
+      uncertain.add(featureId);
     const old = ordered && id && before.features.find((f) => f.featureId === id);
     return old
       ? { ...old, featureId, ...(name && { name }) }

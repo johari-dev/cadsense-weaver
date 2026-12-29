@@ -41,7 +41,13 @@ import { readShapeFile } from "../models/joinParts.ts";
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
-import { type MirrorPlane, type Present, isReference, simplePlacement, previewBodies } from "./previewBodies.ts";
+import {
+  type MirrorPlane,
+  type Present,
+  isReference,
+  simplePlacement,
+  previewBodies,
+} from "./previewBodies.ts";
 import { knownParts, originalParts, partByPart, type PartByPart } from "./partByPart.ts";
 
 export type TableVariable = { readonly name: string } & (
@@ -457,6 +463,7 @@ function placementGeometry(
   available: (id: string) => boolean,
   synced: ReadonlyMap<string, string>,
   uses: Changes["uses"],
+  list: FeatureListJson,
   input: DraftToBuild,
   doubtful: ReadonlySet<string>,
 ) {
@@ -472,24 +479,42 @@ function placementGeometry(
       supports.set(maker, parts);
     }
   }
+  const definitions = new Map(list.features.map((f) => [f.featureId, f]));
   const pending = new Set(input.bodyEdits?.map((f) => f.featureId));
   const uncertain = new Set<string>();
-  const readsUnknown = (text: string) => [...text.matchAll(VARIABLE_REFERENCE)].some(([,name]) => uncertain.has(name!));
+  const readsUnknown = (text: string) =>
+    [...text.matchAll(VARIABLE_REFERENCE)].some(([, name]) => uncertain.has(name!));
   const reference = (feature: OnshapeFeature, present: Present) => {
     const { featureId } = feature;
     const parents = uses.get(featureId);
-    const definition = feature as unknown as FeatureListJson["features"][number];
-    const {parameters = [], entities = [], constraints = []} = definition;
-    const inputs = [...parameters,...entities.flatMap(e => e.parameters ?? []), ...constraints.flatMap(c => c.parameters ?? [])];
-    const safe = available(featureId) && parents && !definition.subFeatures?.length &&
-      inputs.every(p => !p.items?.length && (!p.expression || !readsUnknown(p.expression)) &&
-        (p.queries ?? []).every(q => q.queryString ? simplePlacement(q.queryString, parents) :
-          q.deterministicIds?.length && q.deterministicIds.every(id => ["IB","JCC","JDC","JEC"].includes(id))));
+    const definition = definitions.get(featureId);
+    if (!definition?.parameters) return false;
+    const { parameters, entities = [], constraints = [] } = definition;
+    const inputs = [
+      ...parameters,
+      ...entities.flatMap((e) => e.parameters ?? []),
+      ...constraints.flatMap((c) => c.parameters ?? []),
+    ];
+    const safe =
+      available(featureId) &&
+      parents &&
+      !definition.subFeatures?.length &&
+      inputs.every(
+        (p) =>
+          !p.items?.length &&
+          (!p.expression || !readsUnknown(p.expression)) &&
+          (p.queries ?? []).every((q) =>
+            q.queryString
+              ? simplePlacement(q.queryString, parents)
+              : q.deterministicIds?.length &&
+                q.deterministicIds.every((id) => ["IB", "JCC", "JDC", "JEC"].includes(id)),
+          ),
+      );
     // A measurement may have read bodies before the operation that moved
     // them. Do not use it, even through another variable or a sketch.
     if (feature.featureType === "assignVariable") {
-      const name = parameters.find(p => p.parameterId === "name")?.value;
-      const mode = parameters.find(p => p.parameterId === "mode")?.value;
+      const name = parameters.find((p) => p.parameterId === "name")?.value;
+      const mode = parameters.find((p) => p.parameterId === "mode")?.value;
       if (typeof name !== "string") return false;
       if (!safe || (mode !== undefined && mode !== "ASSIGNED") || parents.size) {
         uncertain.add(name);
@@ -890,6 +915,7 @@ export const makeBuilder = (
           (id) => built.has(id) && !byId.get(id)?.suppressed && !restored?.has(id),
           placed,
           changes.uses,
+          draft.list,
           input,
           new Set(shown.doubtful.map((p) => p.partId)),
         ),

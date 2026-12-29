@@ -154,24 +154,46 @@ function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE") {
 // copies exist. Only take direct picks by maker. Guides can also collect
 // several named points, provided every maker was checked.
 export function simplePlacement(text: string, parents?: ReadonlySet<string>) {
-  const {expression, diagnostics} = parseExpression(sourceFile("placement", text.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "")));
-  const direct = (e:Expression):boolean => {
+  const { expression, diagnostics } = parseExpression(
+    sourceFile("placement", text.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "")),
+  );
+  const direct = (e: Expression): boolean => {
     if (parents) {
-      const union = call(e,"qUnion",1)?.[0];
+      const union = call(e, "qUnion", 1)?.[0];
       if (union?.kind === "Array") return union.elements.every(direct);
-      const points = call(e,"qBodyType",2);
-      if (points && member(points[1],"BodyType","POINT")) return direct(points[0]!);
-      if (call(e,"qCompressed",3)) return parents.size > 0 && [...parents].every(id => BUILT_IN.has(id));
+      const points = call(e, "qBodyType", 2);
+      if (points && member(points[1], "BodyType", "POINT")) return direct(points[0]!);
+      if (call(e, "qCompressed", 3))
+        return parents.size > 0 && [...parents].every((id) => BUILT_IN.has(id));
     }
-    const sketch = call(e,"sketchEntityQuery",3);
-    const args = sketch ?? call(e,"qCreatedBy",2) ?? call(e,"qCapEntity",3) ?? call(e,"qSketchRegion",2);
-    if (!args || !args.slice(1).every(a => a.kind === "String" || a.kind === "Boolean" || (a.kind === "Member" && a.object.kind === "Identifier"))) return false;
+    const sketch = call(e, "sketchEntityQuery", 3);
+    const args =
+      sketch ?? call(e, "qCreatedBy", 2) ?? call(e, "qCapEntity", 3) ?? call(e, "qSketchRegion", 2);
+    if (
+      !args ||
+      !args
+        .slice(1)
+        .every(
+          (a) =>
+            a.kind === "String" ||
+            a.kind === "Boolean" ||
+            (a.kind === "Member" && a.object.kind === "Identifier"),
+        )
+    )
+      return false;
     const id = args[0];
-    const maker = sketch && id?.kind === "Binary" && id.operator === "+" && id.right.kind === "String" && id.right.value === "wireOp" ? id.left : id;
-    const name = call(maker,"makeId",1)?.[0];
+    const maker =
+      sketch &&
+      id?.kind === "Binary" &&
+      id.operator === "+" &&
+      id.right.kind === "String" &&
+      id.right.value === "wireOp"
+        ? id.left
+        : id;
+    const name = call(maker, "makeId", 1)?.[0];
     return name?.kind === "String" && (!parents || parents.has(name.value));
   };
-  return !diagnostics.length && direct(expression);
+  return !diagnostics.length && expression !== null && direct(expression);
 }
 
 // Evaluate only std query constructors. A saved selection must not run
