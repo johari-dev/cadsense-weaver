@@ -81,6 +81,7 @@ type Seen = {
   readonly source: CadModelSource;
   readonly isCurrent: boolean;
   readonly localResult: CadLocalResult | null;
+  readonly retained: CadLocalRebuild["retained"];
 } | null;
 
 /** Whether the user has folded the row of shapes away, in every chat. */
@@ -141,8 +142,15 @@ export function CadShapeRow(props: {
     rebuild.preview?.draftRevision === copy.draftRevision ? rebuild.preview : undefined;
   const legacy = useLocalNews(copy, batch, result, preview, shapes, shown, props.seen);
   const { model, file } = props.check;
-  const seen = props.seen?.source;
-  const onDraft = seen?._tag === "local" && seen.draftRevision === copy.draftRevision && !estimated;
+  // The viewer can paint the selected file before show() acknowledges it.
+  // Follow that frame for the notice only. The tools still wait for the reply.
+  const local = shapes.find((shape) => shape._tag === "local");
+  const repainted =
+    props.seen?.repainted && props.shown === "local" && !rebuild.estimate ? local : undefined;
+  const seen = repainted ?? props.seen?.source;
+  const estimateVisible = estimated && !repainted;
+  const onDraft =
+    seen?._tag === "local" && seen.draftRevision === copy.draftRevision && !estimateVisible;
   const checkedOnScreen =
     onDraft &&
     seen.preview &&
@@ -155,17 +163,26 @@ export function CadShapeRow(props: {
   const saved = useSavedEdits(copy.draftRevision, current);
   const coverage =
     props.retained?.coverage ??
-    (estimated ? drawingCoverage(copy, props.shownEstimate) : props.check.coverage);
-  const omissions = estimated || props.retained ? undrawnEdits(coverage) : props.check.missing;
+    (estimateVisible ? drawingCoverage(copy, props.shownEstimate) : props.check.coverage);
+  const omissions =
+    estimateVisible || props.retained ? undrawnEdits(coverage) : props.check.missing;
   // Coverage is in model order. Lead with the latest save still missing
   // from this picture, but only ever name rows in its actual coverage.
-  const rank = (edit: Omissions[number]) => saved.changed.get(editKey(edit)) ?? -1;
-  const missing = omissions.toSorted((a, b) => rank(b) - rank(a));
+  const rank = (edit: Omissions[number]) => saved.changed.get(editKey(edit))?.revision ?? -1;
+  const latest = omissions.toSorted((a, b) => rank(b) - rank(a));
+  // A later save can start rebuilding before the copy advances. Its
+  // progress does not make the previous drawing's omissions pending.
+  const noticeResult =
+    rebuild.rebuilding !== null &&
+    rebuild.rebuilding > copy.draftRevision &&
+    rebuild.result?.draftRevision === copy.draftRevision
+      ? rebuild.result
+      : result;
   const interim =
-    !result ||
-    !!result.referencePending ||
+    !noticeResult ||
+    !!noticeResult.referencePending ||
     (!props.retained &&
-      (estimated
+      (estimateVisible
         ? !props.shownEstimate ||
           (props.shownEstimate.modelId !== rebuild.estimate?.modelId && !(file && coverage))
         : !!model && !localOnScreen && !props.seen?.isCurrent));
@@ -188,52 +205,61 @@ export function CadShapeRow(props: {
       )
     : [];
   const visibleRows = saved.rows.filter((row) => !hidden.some((edit) => editKey(edit) === row.key));
-  const names = pending
+  const newRemoval =
+    latest[0] &&
+    rank(latest[0]) === copy.draftRevision &&
+    omissionAction(latest[0], current) !== null;
+  const delayed = interim || newRemoval;
+  const elapsed = useDeadlinePassed(delayed ? saved.deadline : null);
+  // A save can arrive before its rows, and their notice may itself be
+  // delayed. Keep naming omissions of the visible drawing in the meantime.
+  const waiting =
+    (delayed && !elapsed) ||
+    (pending && !visibleRows.length) ||
+    (undone && painted?.draftRevision !== saved.undoFrom) ||
+    (!current && (!!saved.draft || !!props.retained));
+  const noticeDraft = current ?? saved.draft;
+  // A partial result can already be on screen while rebuilding continues.
+  // Keep the rows this drawing still omits, excluding the new save's rows.
+  const visible = !interim || localOnScreen || (estimateVisible && !!coverage) || !!props.retained;
+  const ahead =
+    !current && rebuild.result?.draftRevision === copy.draftRevision ? rebuild.result : undefined;
+  // Recreating additions can change all their IDs. An intervening edit
+  // still counts as an addition, but Undo withdraws the old warning.
+  const replacing =
+    pending && !undone && noticeDraft?.operations.some((op) => op._tag === "add-feature");
+  const missing = !waiting
+    ? latest
+    : visible
+      ? latest.filter(
+          (edit) => rank(edit) < copy.draftRevision && appliesTo(edit, noticeDraft, ahead),
+        )
+      : previousOmissions(props.seen, copy, estimateVisible ? props.shownEstimate : undefined)
+          .filter(
+            (edit) =>
+              appliesTo(edit, noticeDraft) ||
+              (replacing && saved.changed.get(editKey(edit))?.added),
+          )
+          .sort((a, b) => rank(b) - rank(a));
+  const showRows = pending && !waiting;
+  const names = showRows
     ? visibleRows.map((row) => row.name)
-    : missing.map((edit) => omittedName(edit, current));
-  const parts = pending
+    : missing.map((edit) => omittedName(edit, noticeDraft));
+  const parts = showRows
     ? []
     : missing.map((edit) => ("missingParts" in edit ? edit.missingParts : undefined));
-  const actions = pending
+  const actions = showRows
     ? visibleRows.map((row) => (row.deleted ? "deleted" : undone ? "undone" : null))
-    : missing.map((edit) => {
-        if (props.retained && "removed" in edit && edit.removed) {
-          // Removing an addition deletes it. Reverting an existing feature
-          // or a size undoes the edit, not the feature itself.
-          return "featureId" in edit &&
-            current &&
-            !current.baseFeatures.some((f) => f.featureId === edit.featureId)
-            ? "deleted"
-            : "undone";
-        }
-        return "featureId" in edit &&
-          current?.operations.some(
-            (op) => op._tag === "delete-feature" && op.featureId === edit.featureId,
-          )
-          ? "deleted"
-          : null;
-      });
-  const newRemoval = actions[0] && missing[0] && rank(missing[0]) === copy.draftRevision;
+    : missing.map((edit) => omissionAction(edit, noticeDraft));
   const omission =
-    !checkedOnScreen &&
-    !cause &&
-    // The retained file can arrive before the draft that identifies a
-    // deletion and ranks it against the other omissions.
-    (!props.retained || current !== null) &&
-    names.length > 0 &&
-    (!undone || painted?.draftRevision === saved.undoFrom);
+    !checkedOnScreen && !cause && !(props.pickedVersion && shown === "synced") && names.length > 0;
   const issue =
     cause?._tag === "failed" ? (
       gt`Onshape couldn’t build “${{ name: problemName(cause.problem) }}”.`
     ) : cause ? (
       gt`Onshape built “${{ name: cause.name }}” differently.`
     ) : omission ? (
-      <UndrawnEdits
-        actions={actions}
-        names={names}
-        parts={parts}
-        deadline={interim || newRemoval ? saved.deadline : null}
-      />
+      <UndrawnEdits actions={actions} names={names} parts={parts} pending={!!delayed && !waiting} />
     ) : !estimated && props.check.missesParts && preview && !checkedOnScreen ? (
       gt`Some of your changes are not shown`
     ) : null;
@@ -331,7 +357,7 @@ export function CadShapeRow(props: {
     }
   });
 
-  const now = props.estimate ? undefined : shapes.find((shape) => shape._tag === "local");
+  const now = props.estimate ? undefined : local;
   const fromOnshape = !!now?.preview;
   const partialPreview = now?.preview?._tag === "partial";
   const waitingForPreview =
@@ -826,7 +852,7 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
     revision,
     draft: null as CadDraft | null,
     rows: [] as { name: string; key: string; deleted: boolean }[],
-    changed: new Map<string, number>(),
+    changed: new Map<string, { revision: number; added: boolean }>(),
     undoFrom: undefined as number | undefined,
     deadline: deadlineAfter(1000),
   }));
@@ -846,7 +872,10 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
         : undefined;
     const rows = reverted ? [...reverted.sizes, ...reverted.features] : changes;
     const changed = new Map(before ? saved.changed : undefined);
-    for (const edit of rows) changed.set(editKey(edit), revision);
+    for (const edit of rows) {
+      const added = !reverted && "kind" in edit && edit.kind === "added";
+      changed.set(editKey(edit), { revision, added });
+    }
     setSaved({
       ...saved,
       draft,
@@ -878,20 +907,79 @@ function changedRows(draft: CadDraft, before: CadDraft | null) {
   return { features: cadChanges(edits, draft.baseFeatures), sizes };
 }
 
+function previousOmissions(
+  seen: Seen,
+  copy: LocalCopy,
+  estimate: CadLocalRebuild["estimate"],
+): Omissions {
+  if (!seen) return [];
+  const { source, localResult, retained } = seen;
+  const model = localResult?.modelId ?? localResult?.partly?.modelId;
+  // An automatic fallback to Main can have a fileless result. A preview
+  // or estimate has its own coverage, independent of the file underneath.
+  const matches =
+    source._tag === "local"
+      ? !source.preview &&
+        source.modelId === model &&
+        source.draftRevision === localResult?.draftRevision
+      : source._tag === "synced" && !model;
+  const picture = retained ?? estimate ?? (matches ? localResult : null);
+  if (!picture || picture.draftRevision >= copy.draftRevision) return [];
+  const { coverage } = picture;
+  if (coverage)
+    return Equal.equals(coverage.source, copy.onshape?.source) ? undrawnEdits(coverage) : [];
+  // Older partial files name the missing edits directly.
+  return picture === localResult ? (localResult.partly?.leftOut ?? []) : [];
+}
+
+function appliesTo(edit: Omissions[number], draft: CadDraft | null, ahead?: CadLocalResult) {
+  if (!draft) return false;
+  const removed = "removed" in edit && edit.removed;
+  if (!("featureId" in edit)) {
+    const present = draft.variableChanges.some((size) => editKey(size) === editKey(edit));
+    return removed ? !present : present;
+  }
+  const op = draft.operations.find(
+    (op) => ("feature" in op ? op.feature.featureId : op.featureId) === edit.featureId,
+  );
+  if (removed) return !op;
+  if (!op) return false;
+  // An update and a deletion share an ID. Until the new rows arrive,
+  // only carry the old operation if the result still agrees on existence.
+  if (!ahead) return true;
+  const features = ahead.features.length ? ahead.features : (ahead.partly?.features ?? []);
+  const exists = features.some((f) => f.featureId === edit.featureId);
+  return op._tag === "delete-feature" ? !exists : exists;
+}
+
+function omissionAction(edit: Omissions[number], draft: CadDraft | null) {
+  if ("removed" in edit && edit.removed) {
+    // Reverting an addition deletes it. Reverting an existing feature
+    // or a size undoes the edit, not the feature itself.
+    return "featureId" in edit &&
+      draft &&
+      !draft.baseFeatures.some((f) => f.featureId === edit.featureId)
+      ? "deleted"
+      : "undone";
+  }
+  return "featureId" in edit &&
+    draft?.operations.some((op) => op._tag === "delete-feature" && op.featureId === edit.featureId)
+    ? "deleted"
+    : null;
+}
+
 function UndrawnEdits({
   actions,
   names,
   parts,
-  deadline,
+  pending,
 }: {
   readonly actions: readonly ("deleted" | "undone" | null)[];
   readonly names: readonly string[];
   readonly parts: readonly (readonly string[] | undefined)[];
-  readonly deadline: number | null;
+  readonly pending: boolean;
 }) {
   const gt = useGT();
-  const elapsed = useDeadlinePassed(deadline);
-  if (deadline !== null && !elapsed) return null;
   const name = names[0]!;
   const first = parts[0];
   const missing = first?.[0];
@@ -917,7 +1005,7 @@ function UndrawnEdits({
           ? count
             ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
             : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
-          : deadline !== null
+          : pending
             ? count
               ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
               : gt`“${{ name }}” isn’t drawn yet.`
