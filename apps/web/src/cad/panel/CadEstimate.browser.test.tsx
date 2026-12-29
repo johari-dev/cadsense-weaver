@@ -202,6 +202,7 @@ it.each([
   "idle",
   "typing again",
   "before copy",
+  "rows first",
   "during download",
   "withdrawn",
   "section",
@@ -282,6 +283,18 @@ it.each([
     await expect.poll(() => app.asked.at(-1)?._tag).toBe("local");
     expect(app.model()).toBe("batch");
   }
+  if (order === "rows first") {
+    // A read started when the table users became known can return the
+    // just-saved rows before the next copy status reaches the panel.
+    app.cad.holdDrafts(file.promise);
+    await act(() =>
+      app.cad.set({
+        draft: { ...draft, variableStudios: [{ ...sizes, usedBy: ["Cover"] }] },
+        rebuild: withEstimate(app, 4),
+      }),
+    );
+    await act(() => app.cad.set({ isSilent: true }));
+  }
   if (order === "before copy") {
     // The rebuild can lead the debounced local copy subscription.
     await act(() => app.cad.set(rebuilt(null, 4)));
@@ -291,7 +304,13 @@ it.each([
   }
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => app.cad.draft()?.revision).toBe(4);
-  if (order === "before copy") {
+  if (order === "rows first") {
+    file.resolve();
+    await expect.element(field).toHaveAttribute("data-saved");
+    expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
+    await act(() => app.cad.set({ isSilent: false }));
+  }
+  if (order === "before copy" || order === "rows first") {
     await expect.poll(() => offered.at(-1)).toBe("ephemeral-4");
     return;
   }
@@ -315,47 +334,55 @@ it.each([
   expect(field.element()).toHaveValue(order === "typing again" ? "40 mm" : "48 mm");
 });
 
-it("keeps Main available after an estimate download returns 404, then shows the real drawing", async () => {
-  await using app = await openPanel(world);
-  await expect.element(measure, SLOW).toBeEnabled();
-  const building = withEstimate(app);
-  const relativeUrl = building.estimate.relativeUrl;
-  const downloading = Promise.withResolvers<() => void>();
-  const post = Worker.prototype.postMessage;
-  using _observe = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
-    this: Worker,
-    ...args
-  ) {
-    const request: DownloadRequest = args[0];
-    if (request.type === "download" && request.url === relativeUrl) {
-      downloading.resolve(() => {
-        const data: DownloadReply = {
-          id: request.id,
-          error: "The model download failed with 404.",
-          lost: false,
-        };
-        this.dispatchEvent(new MessageEvent("message", { data }));
-      });
+it.each(["automatic", "picked"])(
+  "keeps Main available after an estimate download returns 404 (%s)",
+  async (mode) => {
+    await using app = await openPanel(world);
+    await expect.element(measure, SLOW).toBeEnabled();
+    const building = withEstimate(app);
+    const relativeUrl = building.estimate.relativeUrl;
+    const downloading = Promise.withResolvers<() => void>();
+    const post = Worker.prototype.postMessage;
+    using _observe = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+      this: Worker,
+      ...args
+    ) {
+      const request: DownloadRequest = args[0];
+      if (request.type === "download" && request.url === relativeUrl) {
+        downloading.resolve(() => {
+          const data: DownloadReply = {
+            id: request.id,
+            error: "The model download failed with 404.",
+            lost: false,
+          };
+          this.dispatchEvent(new MessageEvent("message", { data }));
+        });
+        return;
+      }
+      Reflect.apply(post, this, args);
+    });
+    await act(() =>
+      app.cad.set({
+        rebuild: { ...building, estimate: { ...building.estimate, relativeUrl } },
+      }),
+    );
+    const revoke = await downloading.promise;
+    await act(revoke);
+    await expect.element(main).toHaveAttribute("aria-pressed", "true");
+    expect(app.model()).toBe("synced");
+    expect(measure.element()).toBeEnabled();
+    expect(now.element()).toBeDisabled();
+    expect(page.getByText(/could not open|download failed/i).elements()).toHaveLength(0);
+    if (mode === "picked") {
+      await main.click();
+      expect(now.element()).toBeDisabled();
       return;
     }
-    Reflect.apply(post, this, args);
-  });
-  await act(() =>
-    app.cad.set({
-      rebuild: { ...building, estimate: { ...building.estimate, relativeUrl } },
-    }),
-  );
-  const revoke = await downloading.promise;
-  await act(revoke);
-  await expect.element(main).toHaveAttribute("aria-pressed", "true");
-  expect(app.model()).toBe("synced");
-  expect(measure.element()).toBeEnabled();
-  expect(now.element()).toBeDisabled();
-  expect(page.getByText(/could not open|download failed/i).elements()).toHaveLength(0);
-  await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
-  await expect.poll(app.model, SLOW).toBe("local");
-  await expect.element(now).toHaveAttribute("aria-pressed", "true");
-});
+    await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
+    await expect.poll(app.model, SLOW).toBe("local");
+    await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  },
+);
 
 it.each(["first edit", "restore"])(
   "keeps the header quiet through Enter and the real frame (%s)",
