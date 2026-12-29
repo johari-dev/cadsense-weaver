@@ -62,6 +62,8 @@ interface BatchCardProps {
   readonly batch: CadBatch;
   /** Null while it is not known, and when the batch is of another part than the draft. */
   readonly draft: CadDraft | null;
+  /** A held comparison or milestone must never look like the draft being sent. */
+  readonly hideDraftActions?: boolean;
   readonly isOfOtherPart: boolean;
   readonly syncing: boolean;
   readonly actions: CadActions;
@@ -1886,6 +1888,7 @@ function NextSend({
   openEdits,
   leavesCopies,
   unreadableEdits,
+  hideDraftActions,
 }: BatchCardProps) {
   const gt = useGT();
   const summaryId = useId();
@@ -1916,7 +1919,7 @@ function NextSend({
       <NewerChanges batch={batch} draft={draft} />
       {openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
       <InModelHeader at="end">
-        <div className="flex items-center gap-1.5">
+        <div className={cn("flex items-center gap-1.5", hideDraftActions && "invisible")}>
           <SendCount id={summaryId} changes={changes} summary={summary} />
           <CadSendButton
             threadRef={actions.threadRef}

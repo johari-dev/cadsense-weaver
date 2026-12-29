@@ -7817,12 +7817,25 @@ it.each([380, 760])(
     await page
       .getByRole("region", { name: "CAD: Practice robot" })
       .screenshot({ path: `__screenshots__/cad-panel/assembly-queue-${width}.png` });
+    // Adding another part must not make the queued draft look like it sends that part too.
+    await act(() =>
+      app.cad.set({
+        placing: {
+          ...world.placing,
+          revision: 8,
+          parts: [...BRACES, newPart(3, "Shaft", 0.3)],
+        },
+      }),
+    );
+    await expect.element(page.getByText("This can go after the send above.")).toBeVisible();
+    expect(bounds()).toEqual(before);
     await send.click();
     await vi.waitFor(() =>
       expect(sent(app, "apply")).toMatchObject([
         { input: { queueAfter: batch.batchId, revision: 4, mergesWhenClean: true } },
       ]),
     );
+    expect(sent(app, "apply")[0]!.input).not.toHaveProperty("placing");
   },
 );
 

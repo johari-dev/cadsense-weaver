@@ -357,13 +357,13 @@ export function RobotSend(props: {
   const changes = draft === null ? 0 : changeCount(draft);
   const count = placing?.parts.length ?? 0;
   // As it was sent, all of it is on that card. The parts in Onshape leave the list, which is a change too.
+  const sameParts = !hasNew || (isOfThisRobot && card?.plan.placed?.revision === placing.revision);
   const isAsSent =
-    card !== null &&
-    (changes === 0 || draft?.revision === card.plan.draftRevision) &&
-    (!hasNew || (isOfThisRobot && card.plan.placed?.revision === placing.revision));
-  // The card already offers to queue the newer draft, even with placed parts still on screen.
+    card !== null && (changes === 0 || draft?.revision === card.plan.draftRevision) && sameParts;
+  // Only the draft can queue. Keep the explanation for any new placements beside the card.
+  const queueOffered = card !== null && canQueueDraft(card, cardDraft);
   if (
-    (card && canQueueDraft(card, cardDraft)) ||
+    (queueOffered && sameParts) ||
     (!hasNew && (changes === 0 || (card?.agreed && isBusyWithSend))) ||
     isAsSent
   )
@@ -466,7 +466,7 @@ export function RobotSend(props: {
   return (
     <>
       {lastSend}
-      {link.isAsking && copy !== null ? (
+      {queueOffered ? null : link.isAsking && copy !== null ? (
         <CadFirstSend
           statusLine={statusLine}
           threadRef={threadRef}
@@ -542,7 +542,7 @@ export function RobotSend(props: {
           </div>
         </InModelHeader>
       )}
-      {openEdits.isStopped ? <OpenEditNote className={CAD_NOTE_CLASS} /> : null}
+      {!queueOffered && openEdits.isStopped ? <OpenEditNote className={CAD_NOTE_CLASS} /> : null}
       {reason === null ? null : (
         <div
           className={cn(

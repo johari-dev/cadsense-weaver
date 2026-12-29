@@ -640,18 +640,24 @@ it.each(["running", "waiting"] as const)(
       state === "running"
         ? button("Stop")
         : page.getByText("This waits for you because an assembly may lose a part.");
+    const next = button("Send to Onshape and merge");
     await expect.element(control).toBeVisible();
+    if (state === "running") await expect.element(next).toBeEnabled();
     await gears.click();
     await expect.poll(app.model, SLOW).toBe("milestone");
+    expect.soft(next.query()).toBeNull();
     await now.click();
     await expect.poll(app.model, SLOW).toBe("local");
+    if (state === "running") await expect.element(next).toBeEnabled();
     await press("b");
     try {
       await expect.poll(app.model, SLOW).toBe("milestone");
       await expect.element(control).toBeVisible();
+      expect.soft(next.query()).toBeNull();
     } finally {
       await letGo("b");
     }
+    if (state === "running") await expect.element(next).toBeEnabled();
   },
 );
 
