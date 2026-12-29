@@ -191,7 +191,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly branch: string | null;
     readonly source: CadModelSource;
     readonly rowsRevision: number | null;
-    readonly estimateRevision: number | undefined;
+    readonly estimate: CadSizeEstimate | undefined;
     readonly byTool: boolean;
     readonly result: CadLocalResult | null;
     readonly provisional: boolean;
@@ -663,15 +663,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isInUse = held?.threadKey === threadKey;
     const isHeld =
       isInUse &&
+      canCarry(held.estimate) &&
       (branch === null ||
         held.branch === branch ||
         (batch?.agreed && held.source._tag !== "batch")) &&
       // Typing holds the picture, not the fallback behind it. Its real drawing
       // can take over without committing or discarding the next value.
       !(
-        held.estimateRevision !== undefined &&
+        held.estimate !== undefined &&
         newest?._tag === "local" &&
-        newest.draftRevision >= held.estimateRevision &&
+        newest.draftRevision >= held.estimate.draftRevision &&
         newest.draftRevision === copy.draftRevision
       ) &&
       canStay[held.source._tag];
@@ -1124,7 +1125,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                       branch,
                       source,
                       rowsRevision,
-                      estimateRevision: onScreen?.estimate?.draftRevision,
+                      estimate: onScreen?.estimate,
                       byTool: isOn === true,
                       result,
                       provisional,
