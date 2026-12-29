@@ -978,6 +978,33 @@ it("does not infer identity from equal shapes with split outlines", () => {
     expect(result.made).toHaveLength(0);
     expect(result.doubtful.map((p) => p.partId).sort()).toEqual(swap ? ["J0", "J1"] : []);
   }
+  // A move retains the original maker. The sketch and extrusion can both
+  // stay unchanged while later moves swap their indistinguishable outputs.
+  const move = (x: number, dx: number) => ({
+    btType: "BTMFeature-134",
+    featureId: "Move" + x,
+    name: "Move" + x,
+    featureType: "transform",
+    suppressed: false,
+    parameters: [
+      query("entities", `qClosestTo(${bodyOf("Pair")}, vector(${x}, 0, 5) * millimeter)`),
+      choice("transformType", "TransformType", "TRANSLATION_3D"),
+      ...["dx", "dy", "dz"].map((parameterId) => ({
+        btType: "BTMParameterQuantity-147",
+        parameterId,
+        expression: (parameterId === "dx" ? dx : 0) + " mm",
+      })),
+      flag("makeCopy", false),
+    ],
+  });
+  const moved = [...before, move(0, 60), move(30, -30), move(60, -30)];
+  const swapped = worker.buildPartly(given(moved), base, prepared)!;
+  expect(swapped.features.slice(-3).map((f) => f.status)).toEqual(["OK", "OK", "OK"]);
+  expect(swapped.made).toHaveLength(0);
+  expect(swapped.doubtful.map((p) => p.partId).sort()).toEqual(["J0", "J1"]);
+  const undone = builder().buildPartly(given(before), { ...given(moved), onshape })!;
+  expect(undone.made).toHaveLength(0);
+  expect(undone.doubtful.map((p) => p.partId).sort()).toEqual(["J0", "J1"]);
 });
 
 // Copies in one instance share a maker. Each must follow its own seed if the

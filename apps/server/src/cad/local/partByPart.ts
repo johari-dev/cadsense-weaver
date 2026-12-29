@@ -336,6 +336,13 @@ export const partByPart = ({
   // that is made with it later, and to all that this works on. It is kept from where on each part is in doubt.
   const doubtful = new Map<string, number>();
   const removed = original.filter(({ featureId }) => !at.has(featureId));
+  // A move keeps a body's original creator. Check work done on its outputs
+  // in either version, including a move that has since been removed.
+  const touched = (maker: string) =>
+    changes.features.has(maker) ||
+    meet(madeWith(maker), changes.features) ||
+    changed.some((one) => workOf(one).has(maker)) ||
+    removed.some((one) => workOf(one).has(maker));
   const unsure = new Map<ReadonlySet<string>, number>();
   const infected = new Set<string>();
   const lower = <Key>(all: Map<Key, number>, key: Key, since: number) => {
@@ -365,15 +372,13 @@ export const partByPart = ({
       if (!other || twin === undefined) continue;
       const sibling = (one: Part) => wayOf(one) === wayOf(part);
       // Split curves give neither sibling a usable profile. Equal geometry
-      // then only suffices while their source has not changed.
+      // then only suffices while the operations on them are unchanged.
       if (
         !sibling(other) ||
         other.profile !== part.profile ||
         (!part.profile &&
           (old.filter(sibling).length > 1 || current.filter(sibling).length > 1) &&
-          makersOf(part).some(
-            (maker) => changes.features.has(maker) || meet(madeWith(maker), changes.features),
-          ))
+          makersOf(part).some(touched))
       )
         lower(doubtful, twin, -1);
     }
