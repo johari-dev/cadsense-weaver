@@ -856,7 +856,7 @@ live("a failed local build reports a saved edit without promising another pictur
 const movedPoints = (result: CadLocalResult): CadLocalResult => ({
   ...result,
   partly: {
-    modelId: "partial",
+    modelId: result.partly?.modelId ?? result.modelId ?? "partial",
     features: [],
     made: [],
     doubtful: [],
