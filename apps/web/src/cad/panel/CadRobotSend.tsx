@@ -10,15 +10,13 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { FileDiffIcon } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { InModelHeader } from "../CadToolRail";
 import { Button } from "../../components/ui/button";
 import { CadConfirm } from "./CadConfirm";
-import { CadSendButton } from "./CadSendButton";
+import { CadSendButton, SendCount } from "./CadSendButton";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/query";
@@ -27,6 +25,7 @@ import { CadPreviewNote } from "./CadPreviewNote";
 import {
   BatchAnnouncement,
   CadBatchCard,
+  canQueueDraft,
   UnreadableEdits,
   isSendProgress,
   isSendResult,
@@ -247,6 +246,7 @@ export function RobotSend(props: {
     isSendResult(card) &&
     !card.agreed?.missingLooks?.length &&
     (hasBranches(card) || isCopyBehind(card, draft));
+  const cardDraft = isOther || (awaitingCopy && isCopyBehind(card, draft)) ? null : draft;
   const result =
     card === null ? null : needsSignIn ? (
       <div className={CAD_NOTE_CLASS}>{notices}</div>
@@ -258,7 +258,7 @@ export function RobotSend(props: {
         <CadBatchCard
           key={card.batchId}
           batch={card}
-          draft={isOther || (awaitingCopy && isCopyBehind(card, draft)) ? null : draft}
+          draft={cardDraft}
           isOfOtherPart={isOther}
           syncing={props.syncing}
           actions={actions}
@@ -361,7 +361,12 @@ export function RobotSend(props: {
     card !== null &&
     (changes === 0 || draft?.revision === card.plan.draftRevision) &&
     (!hasNew || (isOfThisRobot && card.plan.placed?.revision === placing.revision));
-  if ((!hasNew && (changes === 0 || (card?.agreed && isBusyWithSend))) || isAsSent)
+  // The card already offers to queue the newer draft, even with placed parts still on screen.
+  if (
+    (card && canQueueDraft(card, cardDraft)) ||
+    (!hasNew && (changes === 0 || (card?.agreed && isBusyWithSend))) ||
+    isAsSent
+  )
     // At the same place as below, or the card would lose the question it asks as soon as the draft changes.
     return (
       <>
@@ -488,27 +493,7 @@ export function RobotSend(props: {
         <InModelHeader at="end">
           <div className="flex flex-col items-end gap-0.5">
             <div className="flex items-center gap-1.5">
-              {changes === 0 ? (
-                <span id={summaryId} hidden>
-                  {summary}
-                </span>
-              ) : (
-                <SharedTooltipTrigger
-                  label={summary}
-                  render={
-                    <span
-                      id={summaryId}
-                      role="img"
-                      tabIndex={0}
-                      aria-label={summary}
-                      className="flex items-center gap-1"
-                    >
-                      <FileDiffIcon aria-hidden className="size-3.5" />
-                      <span>{changes}</span>
-                    </span>
-                  }
-                />
-              )}
+              <SendCount id={summaryId} changes={changes} summary={summary} />
               {needsLink && !isBusyWithSend ? (
                 // Asking before the last batch is known could start on top of unfinished work.
                 <CadSendButton

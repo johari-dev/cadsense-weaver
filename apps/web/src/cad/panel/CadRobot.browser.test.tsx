@@ -7712,6 +7712,120 @@ it("shows the newest size while the last Send is loading, only on the matching t
   expect(app.asked.models.at(-1)).toBe(assembly.status.robot!.modelId);
 });
 
+it.each([380, 760])(
+  "keeps Parts and Mates in place as the selected part opens at %i px",
+  async (width) => {
+    const world = withNew([]);
+    const { pieces } = world.assembly;
+    await using app = await openRobot(
+      {
+        ...world,
+        assembly: {
+          ...world.assembly,
+          pieces: { ...pieces, assembly: { ...pieces.assembly, mates: MATES } },
+        },
+      },
+      width,
+    );
+    const mates = button("Mates that need a look");
+    await expect.element(mates).toBeVisible();
+    const controls = [button(/^\d+ parts$/), mates];
+    await document.fonts.ready;
+    const bounds = () =>
+      controls.map((control) => control.element().getBoundingClientRect().toJSON());
+    const before = bounds();
+    await app.click("arm p1");
+    await act(() => app.cad.set({ draft: partOf("4", 401, []) }));
+    await expect.element(button("Back to Bracket")).toBeEnabled();
+    expect(bounds()).toEqual(before);
+  },
+);
+
+it.each([380, 760])(
+  "keeps All sizes in place as the Changed group comes and goes at %i px",
+  async (width) => {
+    const elementId = OnshapeElementId.make(id("b"));
+    const variables = [
+      { name: "length", type: "LENGTH", expression: "80 mm", value: "0.08 meter" },
+    ];
+    const draft = {
+      ...partOf("4", 4450, []),
+      variableTables: [{ variableStudioReference: { referenceElementId: elementId }, variables }],
+      variableStudios: [{ elementId, name: "Robot", variables }],
+    };
+    await using app = await openRobot({ ...withNew([]), draft }, width);
+    await app.click("arm p1");
+    const all = button(/^All sizes/);
+    await expect.element(all).toBeEnabled();
+    await document.fonts.ready;
+    const before = all.element().getBoundingClientRect().toJSON();
+    await act(() =>
+      app.cad.set({
+        draft: {
+          ...draft,
+          revision: 4451,
+          variableChanges: [{ elementId, name: "length", expression: "90 mm" }],
+        },
+      }),
+    );
+    await expect.element(sizesCard.getByText("Changed", { exact: true })).toBeVisible();
+    expect.soft(all.element().getBoundingClientRect().toJSON()).toEqual(before);
+    await act(() => app.cad.set({ draft: { ...draft, revision: 4452 } }));
+    await expect.element(sizesCard.getByText("Changed", { exact: true })).not.toBeInTheDocument();
+    expect(all.element().getBoundingClientRect().toJSON()).toEqual(before);
+    await all.click();
+    await expect.element(sizesCard.getByRole("searchbox")).toBeVisible();
+  },
+);
+
+it.each([380, 760])(
+  "keeps a single assembly Send in the header through a newer edit at %i px",
+  async (width) => {
+    const world = sendable(BRACES);
+    await using app = await openRobot(world, width);
+    const send = button("Send to Onshape and merge");
+    const sync = button(/Sync$/);
+    const changes = page.getByRole("img", { name: /^3 changes/ });
+    await expect.element(send).toBeEnabled();
+    await document.fonts.ready;
+    const bounds = () => {
+      expect(send.elements()).toHaveLength(1);
+      const rect = send.element().getBoundingClientRect();
+      expect(sync.element().getBoundingClientRect().top).toBeLessThan(rect.bottom);
+      expect(sync.element().getBoundingClientRect().bottom).toBeGreaterThan(rect.top);
+      const count = changes.element().getBoundingClientRect();
+      expect(count.right).toBeLessThanOrEqual(rect.left);
+      expect(count.top).toBeLessThan(rect.bottom);
+      expect(count.bottom).toBeGreaterThan(rect.top);
+      expect(rect.right).toBeLessThanOrEqual(sync.element().getBoundingClientRect().left);
+      expect(
+        send
+          .element()
+          .contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+      ).toBe(true);
+      return rect.toJSON();
+    };
+    const before = bounds();
+    const batch = agreedBatch(world, { _tag: "checking" });
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse(batch.createdAt) + 9000);
+    await act(() => app.cad.set({ batch, draft: { ...world.draft, revision: 4 } }));
+    await expect.element(button("Stop")).toBeVisible();
+    expect(send.elements()).toHaveLength(1);
+    await expect.element(send).toBeEnabled();
+    expect(bounds()).toEqual(before);
+    await expect.element(button("More ways to send")).not.toBeInTheDocument();
+    await page
+      .getByRole("region", { name: "CAD: Practice robot" })
+      .screenshot({ path: `__screenshots__/cad-panel/assembly-queue-${width}.png` });
+    await send.click();
+    await vi.waitFor(() =>
+      expect(sent(app, "apply")).toMatchObject([
+        { input: { queueAfter: batch.batchId, revision: 4, mergesWhenClean: true } },
+      ]),
+    );
+  },
+);
+
 it.each([380, 760, 840])(
   "keeps the same assembly tools in place through preview and Send at %i px",
   async (width) => {
@@ -7855,9 +7969,7 @@ it.each([380, 760])("keeps the assembly still under bottom notices at %i px", as
   await act(() => app.cad.set({ draft: partOf("4", 303) }));
   await expect.element(progress.getByText(/Your draft has newer changes/)).toBeVisible();
   expect(button("Stop").element().getBoundingClientRect().toJSON()).toEqual(nine[1]);
-  await expect
-    .element(progress.getByRole("button", { name: "Send to Onshape and merge" }))
-    .toBeVisible();
+  await expect.element(button("Send to Onshape and merge")).toBeVisible();
   check();
   await act(() => app.cad.set({ batch: sent }));
   const receipt = button("In Onshape");

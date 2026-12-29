@@ -99,7 +99,7 @@ export function CadSyncButton(props: {
         disabled={actions.pending !== null}
       >
         {time === null ? null : (
-          <span className="hidden @2xl:inline">
+          <span className="hidden min-w-28 text-start @2xl:inline">
             <T>
               Synced <Var>{time}</Var>
             </T>
@@ -128,7 +128,7 @@ export function CadSyncButton(props: {
               <span className="@xl:hidden">
                 <T>Sync</T>
               </span>
-              <span className="hidden @xl:inline">
+              <span className="hidden min-w-28 text-start @xl:inline">
                 {time === null ? (
                   <T>Sync</T>
                 ) : (

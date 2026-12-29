@@ -611,6 +611,15 @@ function Variables(props: CardProps) {
     );
     return (
       <>
+        <button
+          type="button"
+          className="flex w-full items-center gap-1 border-b px-2.5 py-2 hover:bg-accent"
+          onClick={() => setAll(true)}
+        >
+          <T>All sizes</T>
+          <span className="ml-auto text-muted-foreground">{total}</span>
+          <ChevronRightIcon className="size-3.5" />
+        </button>
         <ul className="pb-1">
           {[
             ...(changed.length
@@ -621,15 +630,6 @@ function Variables(props: CardProps) {
               : []),
           ]}
         </ul>
-        <button
-          type="button"
-          className="flex w-full items-center gap-1 border-t px-2.5 py-2 hover:bg-accent"
-          onClick={() => setAll(true)}
-        >
-          <T>All sizes</T>
-          <span className="ml-auto text-muted-foreground">{total}</span>
-          <ChevronRightIcon className="size-3.5" />
-        </button>
       </>
     );
   }

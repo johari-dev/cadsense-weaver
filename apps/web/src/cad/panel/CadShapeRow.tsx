@@ -483,7 +483,9 @@ export function CadShapeRow(props: {
           />
         )}
       </div>
-      {folded || !canSave ? null : (
+      {folded ? null : !canSave ? (
+        <span className="size-7 shrink-0 sm:size-6 pointer-coarse:size-11" />
+      ) : (
         <SharedTooltipTrigger
           label={gt`Save milestone`}
           render={
