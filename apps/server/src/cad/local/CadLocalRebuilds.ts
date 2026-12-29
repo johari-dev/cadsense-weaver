@@ -709,7 +709,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   // their lineage and size evidence private to the same bounded drawing cache.
   type Evidence = Pick<
     BuiltPartly,
-    "origins" | "sketchSigns" | "targets" | "variablesByBody" | "missingParts"
+    "origins" | "sketchSigns" | "targets" | "variablesByBody" | "missingParts" | "omittedPartIds"
   >;
   const sources = new WeakMap<Parts["made"], Evidence>();
   type RemovalInput = {
@@ -1107,6 +1107,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const { origins, targets, variablesByBody, missingParts } = inParts;
       sources.set(inParts.made, {
         ...(origins && { origins }),
+        ...(inParts.omittedPartIds && { omittedPartIds: inParts.omittedPartIds }),
         ...(inParts.sketchSigns && { sketchSigns: inParts.sketchSigns }),
         ...(targets && { targets }),
         ...(variablesByBody && { variablesByBody }),

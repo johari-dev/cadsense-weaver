@@ -511,6 +511,7 @@ export function previewBodies(
     made: readonly Replacement[];
     doubtful?: readonly { partId: string }[];
     omitted?: readonly string[];
+    omittedPartIds?: readonly string[];
   },
   unavailable?: (feature: OnshapeFeature, reason: string) => void,
   solved?: Solved,
@@ -549,14 +550,16 @@ export function previewBodies(
     string,
     { part: CadPart; from: ShapeFile; origin: string; signs: Signs | null }
   >();
+  const absent = new Set(resized?.omittedPartIds);
   for (const { partId } of parts) {
+    if (absent.has(partId)) continue;
     const id = ids.get(partId) ?? partId;
     const part = current.get(id);
     if (!part) return null;
     current.delete(id);
     live.set(partId, { part, from: source, origin: partId, signs: [1, 1] });
   }
-  if (live.size !== parts.length || current.size) return null;
+  if (live.size + absent.size !== parts.length || current.size) return null;
   // This path runs on the server. Bound the work even for nested mirrors of
   // instances that all share one tiny mesh in the input file.
   let coordinates = 0;
@@ -569,6 +572,7 @@ export function previewBodies(
   if (!source.header.parts.every(fits)) return null;
   const reflected = mirrored(source);
   const doubtful = new Set(resized?.doubtful?.map((p) => p.partId));
+  for (const [id, partId] of ids) if (id && doubtful.has(partId)) doubtful.add(id);
   // A moved body still answers to its original id, but its old face
   // no longer supplies the position of a subsequent mirror.
   const present: Present = (id) =>
@@ -601,7 +605,9 @@ export function previewBodies(
     let picked: Set<string>;
     try {
       picked = evaluateBodyQuery(queryValue(expr), {
-        ids: live.keys(),
+        // Query the full set. A pick including a withheld solid fails the
+        // live check below, while independent operations can still proceed.
+        ids: [...live.keys(), ...absent],
         solids,
         createdBy: byFeature,
         omitted,

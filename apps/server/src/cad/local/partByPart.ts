@@ -16,7 +16,7 @@ export interface PartByPart {
   readonly file: Uint8Array | null;
   /**
    * The change reaches them, or that cannot be told, and what this computer has of them was never the same
-   * as Onshape's, or something that was left out may work on them. They are in the file as Onshape had them.
+   * as Onshape's, or something that was left out may work on them. Omitted parts keep their synced id here.
    */
   readonly doubtful: ReadonlyArray<ShownPart>;
   /**
@@ -24,8 +24,10 @@ export interface PartByPart {
    * the change, and so were all that the same features made, or it is new and made with nothing unknown.
    */
   readonly made: ReadonlyArray<ShownPart & { readonly syncedPartId?: string }>;
-  /** The draft makes a part that is not in the file, and no part in it is doubtful for that. */
+  /** The draft is missing a part in the drawing. */
   readonly missesParts: boolean;
+  /** Synced solids withheld from the drawing even before a deletion. */
+  readonly omittedPartIds?: readonly string[];
   /** The features that made a part which was built here, and may not be shown. */
   readonly withheld: ReadonlySet<string>;
 }
@@ -199,7 +201,7 @@ export const partByPart = ({
   readonly changes: Changes;
   readonly sizeOnly: boolean;
   readonly changesOnly?: boolean;
-}): PartByPart & { unchanged: boolean } => {
+}): PartByPart & { unchanged: boolean; incomplete: ReadonlyMap<string, string> } => {
   const theirs = readShapeFile(onshape);
   const ours = drawn && readShapeFile(drawn);
   const keepsOutlines = sameOutlines(original, features);
@@ -485,6 +487,8 @@ export const partByPart = ({
 
   const replaced = new Set<string>();
   const withheld = new Set<string>();
+  // Synced id to the missing operation, or an empty name for an undrawn change.
+  const incomplete = new Map<string, string>();
   // What someone's feature did is not known here. Once it is gone or another, a part can be back that it took.
   const undone = [...wasLeftOut].filter((id) => changes.features.has(id));
   const isBack = (family: ReadonlySet<string>) =>
@@ -498,7 +502,7 @@ export const partByPart = ({
     readonly part: CadPart;
     readonly syncedPartId?: string;
   }> = [];
-  for (const { family, old, current, gone, made } of sorted) {
+  for (const { family, old, current, gone, made, isKnown } of sorted) {
     // More are here as they were than Onshape had.
     const isLost =
       current.length - made.length >
@@ -506,17 +510,58 @@ export const partByPart = ({
       !unknown.some(({ makers }) => meet(makers, family)) &&
       isBack(family);
     if (isLost) missesParts = true;
-    if (unsure.has(family)) {
+    const since = unsure.get(family);
+    const cut = since === undefined ? undefined : features[since];
+    // A failed scoped subtraction leaves the already built solid intact. Show
+    // that solid only when this is its sole missing operation, the creator
+    // succeeded, and nothing else of uncertain origin has worked on it.
+    const missingCut =
+      cut &&
+      isKnown &&
+      family.size === 1 &&
+      gone.length > 0 &&
+      gone.length === made.length &&
+      old.every(({ createdBy }) => (at.get(createdBy[0] ?? "") ?? Infinity) < since!) &&
+      cut.featureType === "extrude" &&
+      !cut.namespace &&
+      leftOut.has(cut.featureId) &&
+      !wasLeftOut.has(cut.featureId) &&
+      meet(changes.targets.get(cut.featureId) ?? [], family) &&
+      meet(base.work.get(cut.featureId)?.makers ?? [], family) &&
+      !features.some(
+        (one) =>
+          one !== cut &&
+          !one.suppressed &&
+          (infected.has(one.featureId) || isUnseen(one)) &&
+          (family.has(one.featureId) || canReach(one, family)),
+      )
+        ? cut
+        : undefined;
+    if (since !== undefined) {
       for (const { id } of old) {
         const twin = known.get(id);
-        if (twin !== undefined) doubtful.set(twin, 0);
+        if (twin === undefined) continue;
+        doubtful.set(twin, 0);
+        // The changed body disappeared from the rebuilt set. Leaving its
+        // original mesh in place would silently undo an earlier size edit.
+        if (changes.gone.has(id)) {
+          // A split with unmatched siblings cannot establish which synced
+          // occurrences to take out. Keep them with a warning instead.
+          if (isKnown) replaced.add(twin);
+          incomplete.set(twin, "");
+        }
       }
+      // An unmatched maker cannot identify a replacement. Keep its synced
+      // occurrences, but say which of their dimensions are not current.
+      if (gone.length && !isKnown)
+        for (const { part, makers } of unknown)
+          if (doubtful.has(part.partId) && meet(makers, family)) incomplete.set(part.partId, "");
       if (made.length > 0) for (const id of family) withheld.add(id);
       const isTold =
         old.some(({ id }) => known.has(id)) ||
         unknown.some(({ part, makers }) => doubtful.has(part.partId) && meet(makers, family));
       if (made.length > 0 && !isTold) missesParts = true;
-      continue;
+      if (!missingCut) continue;
     }
     for (const { id } of gone) replaced.add(known.get(id)!);
     // The one that was made in the same way before gives it its name and color.
@@ -544,6 +589,10 @@ export const partByPart = ({
         prior && theirs.header.parts.filter((one) => one.partId === prior).length === 1
           ? prior
           : undefined;
+      if (missingCut) {
+        if (!syncedPartId) continue;
+        incomplete.set(syncedPartId, missingCut.name || missingCut.featureId);
+      }
       const twin = before.length === after.length ? before[after.indexOf(body)] : undefined;
       const lookId = syncedPartId ?? known.get(twin?.id ?? "");
       const look = theirs.header.parts.find(({ partId }) => partId === lookId);
@@ -612,22 +661,31 @@ export const partByPart = ({
     return "probable";
   };
   const level = levelOf();
+  const omittedPartIds = [...incomplete.keys()].filter(
+    (id) => replaced.has(id) && !incomplete.get(id),
+  );
   const kept = theirs.header.parts.filter(({ partId }) => !replaced.has(partId));
   const unchanged = !shown.length && !replaced.size;
   return {
+    incomplete,
     unchanged,
     ...(level && { level }),
     file:
       changesOnly && unchanged
         ? null
         : joinParts([...kept.map((part) => ({ from: theirs, part })), ...shown]),
-    doubtful: kept.flatMap(({ partId, name }) => (doubtful.has(partId) ? [{ partId, name }] : [])),
+    doubtful: theirs.header.parts.flatMap(({ partId, name }) => {
+      if (!doubtful.has(partId)) return [];
+      const current = shown.find((p) => p.syncedPartId === partId);
+      return [{ partId: current?.part.partId ?? partId, name }];
+    }),
     made: shown.map(({ part: { partId, name }, syncedPartId }) => ({
       partId,
       name,
       ...(syncedPartId !== undefined && { syncedPartId }),
     })),
-    missesParts,
+    ...(omittedPartIds.length && { omittedPartIds }),
+    missesParts: missesParts || omittedPartIds.length > 0,
     withheld,
   };
 };
