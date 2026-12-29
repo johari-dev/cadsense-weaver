@@ -6,7 +6,6 @@ import type {
   CadPictureResult,
   CadPictureView,
 } from "@t3tools/contracts";
-import * as Base64 from "effect/encoding/Base64";
 
 import { cameraFrame, dot, fitCamera, projectPoint, STANDARD_VIEWS } from "../viewer/cadCamera";
 import {
@@ -20,9 +19,8 @@ import { createCadViewer } from "../viewer/cadViewer";
 import { isCadViewerError, type CadCamera, type Vec3 } from "../viewer/cadViewerTypes";
 
 /**
- * Draws one picture of a model with the app's own viewer. The server opens this page in its headless
- * browser (apps/server/src/cad/pictures) and answers its requests itself, so the page needs no
- * network, no session and no window.
+ * Draws with the app's viewer in a private Electron page or the standalone server's
+ * headless browser. Both serve the model locally without touching the user's view.
  */
 
 /** Small enough to pass through the browser's debugging pipe. The server answers each separately. */
@@ -37,7 +35,7 @@ const MAX_LABELS = 16;
 const FEATURE_SURROUNDINGS = 0.14;
 
 type Bounds = CadModelHeader["bounds"];
-type Context2d = OffscreenCanvasRenderingContext2D;
+type Context2d = CanvasRenderingContext2D;
 
 const mm = (meters: number) => Math.round(meters * 1e5) / 100;
 const degrees = (radians: number) => Math.round((radians * 1800) / Math.PI) / 10;
@@ -286,10 +284,13 @@ function wrap(context: Context2d, text: string, width: number) {
   return [...lines, line];
 }
 
-/** A tenth of the size of a PNG, and an agent sends its pictures along again with every request. */
-async function encode(canvas: OffscreenCanvas) {
-  const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.9 });
-  return Base64.encode(new Uint8Array(await jpeg.arrayBuffer()));
+// Chromium can defer convertToBlob for a second on a hidden page. This page has
+// no input to block, so encode the finished sheet immediately at the same quality.
+function encode(canvas: HTMLCanvasElement) {
+  const url = canvas.toDataURL("image/jpeg", 0.9);
+  const prefix = "data:image/jpeg;base64,";
+  if (!url.startsWith(prefix)) throw new Error("Could not encode the picture.");
+  return url.slice(prefix.length);
 }
 
 // Agents read these, in the language of the tools.
@@ -304,6 +305,20 @@ const notMarked = (items: CadPictureRequest["highlight"]) => {
 
 async function draw(request: CadPictureRequest): Promise<CadPictureResult> {
   const started = performance.now();
+  // Compile the worker's shaders while the model arrives.
+  const viewer = createCadViewer();
+  try {
+    return await compose(request, viewer, started);
+  } finally {
+    viewer.dispose();
+  }
+}
+
+async function compose(
+  request: CadPictureRequest,
+  viewer: ReturnType<typeof createCadViewer>,
+  started: number,
+): Promise<CadPictureResult> {
   const file = await download(request.byteLength);
   const isMoved = Object.keys(request.places ?? {}).length > 0;
   let bytes = isMoved ? movedTo(file, request.places!) : file;
@@ -356,8 +371,9 @@ async function draw(request: CadPictureRequest): Promise<CadPictureResult> {
   const columns = Math.min(2, request.views.length);
   const rows = Math.ceil(request.views.length / columns);
   const width = columns * tile.width + (columns - 1) * GAP;
-  const ruler = new OffscreenCanvas(1, 1).getContext("2d")!;
-  ruler.font = font(CAPTION.size, 600);
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d")!;
+  context.font = font(CAPTION.size, 600);
   const lines = [
     ...request.caption,
     ...(selected.length === 0 ? [] : [{ text: request.highlightCaption, warning: false }]),
@@ -368,11 +384,11 @@ async function draw(request: CadPictureRequest): Promise<CadPictureResult> {
       : [{ text: onlySome(parts.length, all.length), warning: true }]),
   ];
   const caption = lines.flatMap(({ text, warning }) =>
-    wrap(ruler, text, width - 2 * CAPTION.padding).map((line) => ({ line, warning })),
+    wrap(context, text, width - 2 * CAPTION.padding).map((line) => ({ line, warning })),
   );
   const top = caption.length * CAPTION.line + 2 * CAPTION.padding;
-  const canvas = new OffscreenCanvas(width, top + rows * tile.height + (rows - 1) * GAP);
-  const context = canvas.getContext("2d")!;
+  canvas.width = width;
+  canvas.height = top + rows * tile.height + (rows - 1) * GAP;
   context.fillStyle = "#0b0d11";
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.font = font(CAPTION.size, 600);
@@ -382,7 +398,6 @@ async function draw(request: CadPictureRequest): Promise<CadPictureResult> {
     context.fillText(line, CAPTION.padding, CAPTION.padding + index * CAPTION.line + 3);
   }
 
-  const viewer = createCadViewer();
   const host = document.createElement("div");
   host.style.cssText = `position:absolute;inset:0 auto auto 0;width:${tile.width}px;height:${tile.height}px`;
   host.append(viewer.canvas);
@@ -424,12 +439,11 @@ async function draw(request: CadPictureRequest): Promise<CadPictureResult> {
       slowest = Math.max(slowest, performance.now() - start);
     }
   } finally {
-    viewer.dispose();
     host.remove();
   }
   return {
     _tag: "drawn",
-    jpeg: await encode(canvas),
+    jpeg: encode(canvas),
     width: canvas.width,
     height: canvas.height,
     cameras,

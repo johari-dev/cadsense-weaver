@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./CadPictureModel": "./src/CadPictureModel.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./orchestrationV2ThreadError": {
       "types": "./src/orchestrationV2ThreadError.ts",

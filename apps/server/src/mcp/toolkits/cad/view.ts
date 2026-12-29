@@ -38,7 +38,7 @@ const Lines = Schema.Array(Schema.String);
 
 export const CadViewTool = Tool.make("cad_view", {
   description:
-    "See the model with your draft edits, at any time, also in the middle of an edit. Edits that Onshape has not built are rebuilt on this computer for the picture. If that ends early, you see how far it got, or the last shape Onshape built. The picture and the text always say which shape it is and what is missing from it. Look before placing something on a side or a face. Skip this after a clean size edit unless the user asks for a view. Parts and features go by id or part name. Drawn in perspective, so take exact positions from numbers. Drawn for you alone: the user's view does not change.",
+    "See the model with your draft edits, at any time, also in the middle of an edit. Edits that Onshape has not built are rebuilt on this computer for the picture. If only some edits are drawn, the picture names the rest. If none are drawn, ask for onshape: true to see the last shape Onshape built. The picture and the text always say which shape it is and what is missing from it. Look before placing something on a side or a face. Skip this after a clean size edit unless the user asks for a view. Parts and features go by id or part name. Drawn in perspective, so take exact positions from numbers. Drawn for you alone: the user's view does not change.",
   parameters: Schema.Struct({
     views: Schema.optional(
       Schema.Array(CadPictureView)
@@ -159,6 +159,7 @@ const TITLES = {
 /** What to draw. `draft` is what it is a shape of, and for a milestone the draft it was. */
 interface Shown {
   readonly draft: CadDraft;
+  readonly canCompare?: boolean;
   readonly shape: LatestShape | null;
   /** Why it is not another shape, or none. */
   readonly reasons: ReadonlyArray<string>;
@@ -172,8 +173,8 @@ const unlikeDraft = ({ missing, outdated, missingValues, outdatedValues }: Lates
   missing.length + outdated.length + missingValues.length + outdatedValues.length;
 
 /**
- * Onshape's shape where it has all of the draft, since only that one counts. Otherwise the draft as
- * rebuilt on this computer, if that shows more of it.
+ * Use a checked shape if it covers the draft. With outstanding edits only a current
+ * rebuild can show them. Looking at the older Onshape shape is an explicit choice.
  */
 const shapeToShow = Effect.fn("CadView.shapeToShow")(function* (
   threadId: ThreadId,
@@ -181,7 +182,7 @@ const shapeToShow = Effect.fn("CadView.shapeToShow")(function* (
 ) {
   const mirror = yield* CadMirror.CadMirror;
   const draft = yield* mirror.readDraft({ threadId });
-  const built = yield* latestShape(threadId, draft);
+  const built = yield* latestShape(threadId, draft, onlyOnshape);
   const shown = (of: CadDraft, shape: LatestShape | null, reasons: ReadonlyArray<string> = []) =>
     ({ draft: of, shape, reasons, milestone: null }) satisfies Shown;
   const isWhole =
@@ -189,16 +190,14 @@ const shapeToShow = Effect.fn("CadView.shapeToShow")(function* (
       ? draft.operations.length + draft.variableChanges.length === 0
       : unlikeDraft(built) === 0;
   if (onlyOnshape || isWhole) return shown(draft, built);
-  const local = yield* localShape(threadId);
+  const local = yield* localShape(threadId, draft);
   const reasons = local.reason === null ? [] : [local.reason];
   // Somebody can edit, sync, apply or discard meanwhile, and all that is said must be about one moment.
-  const now = local.draft ?? draft;
+  const now = local.draft ?? (yield* mirror.readDraft({ threadId }));
   const current = yield* latestShape(threadId, now);
   if (current !== null && unlikeDraft(current) === 0) return shown(now, current);
-  return local.shape !== null &&
-    (current === null || unlikeDraft(local.shape) < unlikeDraft(current))
-    ? shown(now, local.shape)
-    : shown(now, current, reasons);
+  if (local.shape) return shown(now, local.shape);
+  return { ...shown(now, null, reasons), canCompare: current !== null };
 });
 
 /** What turned `before`, a milestone's draft, into `now`. Both are from the same sync. */
@@ -279,7 +278,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         const { threadId } = thread;
         // Asked for in the same moment as an edit, the picture is meant to show what came of it.
         const { early, lag } = yield* settled;
-        const { draft, shape, reasons, milestone }: Shown =
+        const { draft, shape, reasons, milestone, canCompare }: Shown =
           wanted === undefined
             ? yield* shapeToShow(threadId, onshape).pipe(Effect.mapError(toFailure))
             : yield* milestoneToShow(threadId, wanted).pipe(
@@ -294,6 +293,15 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
               ...reasons,
             ].join("\n"),
           );
+        if (shape === null && canCompare) {
+          return yield* invalid(
+            [
+              "These changes cannot be shown yet. Ask for `onshape: true` to see the last shape Onshape built.",
+              ...reasons,
+              ...firstOf(linesFor(draft, draft.operations, draft.variableChanges)),
+            ].join("\n"),
+          );
+        }
         if (shape === null) {
           const models = yield* CadModels.CadModels;
           const { partsWithoutShape } = yield* models
@@ -316,6 +324,10 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
 
         const notShown = linesFor(draft, shape.missing, shape.missingValues);
         const outdated = linesFor(draft, shape.outdated, shape.outdatedValues);
+        const missing =
+          shape.source === "local" && milestone === null && notShown.length > 0
+            ? `Not in this picture: ${notShown.join("; ")}`
+            : null;
         const what =
           milestone === null
             ? TITLES[shape.source](draft)
@@ -384,10 +396,13 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
               names,
               ...(mark && { mark }),
               caption: [
+                ...(missing ? [{ text: clip(missing, MAX_CAPTION), warning: true }] : []),
                 { text: `${what}. Draft revision ${draft.revision}.`, warning: isLocal },
                 ...(warnings.length === 0 && !isPartial
                   ? [{ text: `Every change in the ${whole} is in this picture.`, warning: false }]
-                  : warnings.map((text) => ({ text: clip(text, MAX_CAPTION), warning: true }))),
+                  : warnings
+                      .slice(missing ? 1 : 0)
+                      .map((text) => ({ text: clip(text, MAX_CAPTION), warning: true }))),
                 ...removal.map((text) => ({ text: clip(text, MAX_CAPTION), warning: false })),
                 ...(mark
                   ? [
@@ -411,6 +426,38 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
             ),
           );
 
+        // The renderer may have waited behind another drawing or a large model.
+        if ((!onshape && !milestone) || shape.branch) {
+          const mirror = yield* CadMirror.CadMirror;
+          const now = yield* mirror.readDraft({ threadId }).pipe(Effect.mapError(toFailure));
+          if (
+            now.revision !== draft.revision ||
+            !sameJson(now.manifest?.source ?? null, draft.manifest?.source ?? null)
+          )
+            return yield* invalid(
+              "The draft was edited while the picture was drawn. Look again to see it.",
+            );
+          // Discard or a new check can replace the branch without editing the draft.
+          if (shape.branch) {
+            const current = yield* latestShape(threadId, now, onshape).pipe(
+              Effect.mapError(toFailure),
+            );
+            if (
+              current?.source !== "branch" ||
+              current.modelId !== shape.modelId ||
+              !sameJson(current.branch, shape.branch)
+            )
+              return yield* invalid(
+                "The checked branch changed while drawing. Look again to see the current shape.",
+              );
+          }
+        }
+
+        if (shape.isWithdrawn && (yield* shape.isWithdrawn))
+          return yield* invalid(
+            "The local drawing was replaced, withdrawn or became unavailable. Look again for a new drawing.",
+          );
+
         const missingFrom = (list: ReadonlyArray<string>, items: ReadonlyArray<string>) =>
           [...new Set(items)].filter((item) => list.includes(shape.idInShape(item)));
         const asked = [...fit, ...marks.map(({ id }) => id)];
@@ -419,7 +466,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         const faceless = unknown.filter((item) => named.has(item));
         const size = picture.size.map((side) => String(side)).join(" x ");
         return {
-          shape: what,
+          shape: missing ? `${missing}\n${what}` : what,
           draftRevision: draft.revision,
           notShown: firstOf(notShown),
           notes: [

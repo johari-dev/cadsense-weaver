@@ -20,6 +20,7 @@ import * as ServerConfig from "../../config.ts";
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 import { importParts } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as DesktopBrowserChannel from "../../preview/DesktopBrowserChannel.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
@@ -57,6 +58,7 @@ it.live.skipIf(!BROWSER)("shows a part and an edit of it that Onshape has not se
     const context = yield* Layer.build(
       Layer.mergeAll(
         CadPictures.layer.pipe(
+          Layer.provide(DesktopBrowserChannel.layer),
           Layer.provide(
             Layer.succeed(PreviewBrowser.PreviewBrowser)({
               executable: Effect.succeed(BROWSER!),

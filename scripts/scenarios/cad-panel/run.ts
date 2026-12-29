@@ -392,8 +392,10 @@ const waitForDrawing = async (name: string | RegExp) => {
 const bracketOnScreen = async (page: Page) => {
   await seesLiveModel(page);
   const canvas = (await panel().locator("canvas").first().boundingBox())!;
-  const [width, height] = [Math.round(canvas.width), 200];
-  const y = Math.round(canvas.y + canvas.height * 0.42);
+  // Keep both corners of the tilted bracket in the crop as the comparison panel resizes the view.
+  const width = Math.round(canvas.width);
+  const height = Math.round(canvas.height / 2);
+  const y = Math.round(canvas.y + (canvas.height - height) / 2);
   const data = await pixels(page, { x: Math.round(canvas.x), y, width, height });
   const lit = Array.from({ length: width }, (_, column) =>
     Array.from({ length: height }, (_, row) => data[(row * width + column) * 4 + 1]!),

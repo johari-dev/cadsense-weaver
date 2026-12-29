@@ -1,8 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- finds the web build and keeps the pictures for people to look at
+import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { type CadPictureRequest, OnshapeFeatureId } from "@t3tools/contracts";
@@ -21,6 +24,7 @@ import { TestClock } from "effect/testing";
 import { chromium } from "playwright-core";
 
 import * as ServerConfig from "../../config.ts";
+import * as DesktopBrowserChannel from "../../preview/DesktopBrowserChannel.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import { cadModelPath } from "../models/modelPath.ts";
 import { robotBodies } from "../models/measure/syntheticRobot.ts";
@@ -115,7 +119,12 @@ function modelOf(raw: ReturnType<typeof syntheticTessellation>, folder: string) 
 const world = Effect.fn("world")(function* ({
   platform,
   loseModel = false,
-}: { platform?: NodeJS.Platform; loseModel?: boolean } = {}) {
+  channel,
+}: {
+  channel?: DesktopBrowserChannel.DesktopBrowserChannel["Service"];
+  platform?: NodeJS.Platform;
+  loseModel?: boolean;
+} = {}) {
   const config = { ...(yield* ServerConfig.ServerConfig), staticDir: WEB_BUILD };
   const path = yield* Path.Path;
   const modelFile = (id: string) => cadModelPath(path, config.stateDir, id);
@@ -142,8 +151,15 @@ const world = Effect.fn("world")(function* ({
   const context = yield* Layer.build(
     CadPictures.layer.pipe(
       Layer.provide(
+        channel
+          ? Layer.succeed(DesktopBrowserChannel.DesktopBrowserChannel)(channel)
+          : DesktopBrowserChannel.layer,
+      ),
+      Layer.provide(
         Layer.succeed(PreviewBrowser.PreviewBrowser)({
-          executable: Effect.succeed(BROWSER!),
+          executable: channel
+            ? Effect.die("Desktop tried to install Chrome")
+            : Effect.succeed(BROWSER!),
           installed: Effect.succeedSome(BROWSER!),
         }),
       ),
@@ -178,6 +194,23 @@ const drawing = <A, E>(
 const isJpeg = (base64: string) =>
   Buffer.from(base64, "base64").subarray(0, 3).toString("hex") === "ffd8ff";
 
+// Check before the server layer or the separate Electron process shuts down.
+const expectClosed = (pid: number, modelFile: (id: string) => string) => {
+  if (!NodeFS.existsSync("/proc/self/fd")) return;
+  const directory = `/proc/${pid}/fd`;
+  const files = NodeFS.readdirSync(directory).flatMap((fd) => {
+    try {
+      return [NodeFS.readlinkSync(NodePath.join(directory, fd))];
+    } catch {
+      // An unrelated descriptor can close between listing it and reading it.
+      return [];
+    }
+  });
+  expect(
+    files.filter((file) => [MODEL, DAMAGED, PLATES].some((id) => file === modelFile(id))),
+  ).toEqual([]);
+};
+
 drawing("draws a model with the built page, one picture at a time", () =>
   Effect.gen(function* () {
     const { pictures } = yield* world();
@@ -202,12 +235,13 @@ drawing("draws a model with the built page, one picture at a time", () =>
 
 drawing("says when the model is gone or cannot be read, and goes on drawing others", () =>
   Effect.gen(function* () {
-    const { pictures } = yield* world();
+    const { pictures, modelFile } = yield* world();
     const gone = yield* pictures.draw("c".repeat(64), REQUEST).pipe(Effect.flip);
     expect(gone).toMatchObject({ reason: "model-gone" });
     const damaged = yield* pictures.draw(DAMAGED, REQUEST).pipe(Effect.flip);
     expect(damaged).toMatchObject({ reason: "failed" });
     expect((yield* pictures.draw(MODEL, REQUEST)).parts).toHaveLength(3);
+    expectClosed(process.pid, modelFile);
   }),
 );
 
@@ -406,6 +440,7 @@ const stuckBrowser = Effect.fn("stuckBrowser")(function* (platform: NodeJS.Platf
   );
   const context = yield* Layer.build(
     CadPictures.layer.pipe(
+      Layer.provide(DesktopBrowserChannel.layer),
       Layer.provide(
         Layer.succeed(PreviewBrowser.PreviewBrowser)({
           executable: Effect.succeed("stuck-browser"),
@@ -476,5 +511,89 @@ it.effect("leaves a stuck graphics card alone after the first time", () =>
     expect(yield* Fiber.join(first)).toMatchObject({ reason: "too-slow" });
     yield* draw;
     expect(yield* Queue.take(launches)).toContain("--disable-gpu");
+  }).pipe(Effect.scoped, Effect.provide(layerStuck)),
+);
+
+// An isolated Electron with no network or Chrome installation. Exercise the same two streams as
+// the desktop backend and the real picture page. The fixtures also run through standalone Chrome.
+const electron = process.env.T3CODE_TEST_ELECTRON;
+it.live.skipIf(!electron)("draws offline on the desktop and never looks for Chrome", () =>
+  Effect.gen(function* () {
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const child = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        NodeChildProcess.spawn(
+          electron!,
+          [
+            "--ozone-platform=headless",
+            "--disable-setuid-sandbox",
+            "--disable-gpu",
+            "--enable-unsafe-swiftshader",
+            "--host-resolver-rules=MAP * ~NOTFOUND",
+            `--user-data-dir=${NodePath.join(stateDir, "profile")}`,
+            NodePath.resolve(WEB_BUILD, "../../desktop/src/preview/testing/pictures.ts"),
+            `--assets=${WEB_BUILD}`,
+            `--state=${stateDir}`,
+          ],
+          { stdio: ["pipe", "pipe", "inherit"] },
+        ),
+      ),
+      (child) =>
+        Effect.gen(function* () {
+          // Let Electron flush its profile before the test removes stateDir.
+          if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+          const closed = NodeEvents.EventEmitter.once(child, "close", {
+            signal: AbortSignal.timeout(5_000),
+          });
+          child.stdin.end();
+          const wait = Effect.promise(() => closed);
+          yield* wait.pipe(
+            Effect.interruptible,
+            Effect.timeoutOrElse({
+              duration: "2 seconds",
+              orElse: () => Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(wait)),
+            }),
+          );
+        }),
+    );
+    const channel = yield* DesktopBrowserChannel.makeFromInput(
+      NodeStream.fromReadable({
+        evaluate: () => child.stdout,
+        onError: (cause) => new Error(String(cause)),
+      }),
+      (line) =>
+        Effect.sync(() => {
+          child.stdin.write(line);
+        }),
+    );
+    const { pictures, modelFile } = yield* world({ channel });
+    const request = {
+      ...REQUEST,
+      mark: [0, 0, 0] as const,
+      highlight: [{ id: "F1", name: "Edge" }],
+    };
+    const first = yield* pictures.draw(PLATES, request);
+    expect(first.cameras).toHaveLength(4);
+    expect(first.unknown).toEqual([]);
+    expect(first.parts).toHaveLength(2);
+    expect(isJpeg(first.jpeg)).toBe(true);
+    if (KEEP_IN)
+      NodeFS.writeFileSync(
+        NodePath.join(KEEP_IN, "desktop.jpg"),
+        Buffer.from(first.jpeg, "base64"),
+      );
+    expect(yield* pictures.draw("c".repeat(64), request).pipe(Effect.flip)).toMatchObject({
+      reason: "model-gone",
+    });
+    expect(yield* pictures.draw(DAMAGED, request).pipe(Effect.flip)).toMatchObject({
+      reason: "failed",
+    });
+    expect(
+      yield* pictures.draw(MODEL, request).pipe(Effect.timeoutOption("5 millis")),
+    ).toMatchObject({ _tag: "None" });
+    const next = yield* pictures.draw(MODEL, { ...REQUEST, only: ["BODY0"] });
+    expect(next.parts.map((part) => part.partId)).toEqual(["BODY0"]);
+    expect(next.partsInShape).toBe(3);
+    expectClosed(child.pid!, modelFile);
   }).pipe(Effect.scoped, Effect.provide(layerStuck)),
 );

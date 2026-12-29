@@ -120,11 +120,14 @@ const connect = Effect.fn("connect")(function* (
       CadLocalError
     >,
     rebuilds: 0,
+    current: { rebuilding: null, result: null } as CadLocalRebuilds.RebuildState,
+    duringDraw: Effect.void as Effect.Effect<void>,
+    withdrawn: false,
     /** The same for a milestone, given the draft it was. */
     rebuildMilestone: (_draft: CadDraft): Effect.Effect<CadLocalResult, CadLocalError> =>
       Effect.die("Looking at the draft rebuilds no milestone."),
     milestonesBuilt: [] as Array<string>,
-    rebuiltRevision: -1,
+    savedModelId: null as string | null,
     /** Why the part is older than the robot. */
     lag: null as CadPartAndRobot.PartLag | null,
     /** Why saved working files were refused. */
@@ -178,7 +181,7 @@ const connect = Effect.fn("connect")(function* (
               const noModel = Effect.fail(new CadRequestError({ reason: "no-model" }));
               // As in `CadModels`, only the last shape is there.
               if (source._tag === "local")
-                return source.modelId === `${of} local ${world.rebuiltRevision}`
+                return of === mine && source.modelId === world.savedModelId
                   ? Effect.succeed({
                       modelId: source.modelId,
                       relativeUrl: "/model",
@@ -218,12 +221,12 @@ const connect = Effect.fn("connect")(function* (
               }),
           }),
           Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
-            current: () => Effect.succeed({ result: null, rebuilding: null }),
+            current: () => Effect.succeed(world.current),
             watch: () => Stream.never,
             releaseAssembly: Effect.void,
             withEstimates: (_, states) => states,
             preparePart: () => Effect.die("unused"),
-            isBlocked: () => false,
+            isBlocked: () => world.withdrawn,
             compareDraft: () => Effect.succeed(null),
             comparePreview: () => Effect.succeed(null),
             compareSent: () => Effect.die("Looking compares nothing."),
@@ -239,8 +242,8 @@ const connect = Effect.fn("connect")(function* (
             rebuild: () =>
               Effect.suspend(() => {
                 world.rebuilds += 1;
-                return Effect.tap(world.rebuild, ({ draftRevision }) =>
-                  Effect.sync(() => (world.rebuiltRevision = draftRevision)),
+                return Effect.tap(world.rebuild, ({ modelId, partly }) =>
+                  Effect.sync(() => (world.savedModelId = modelId ?? partly?.modelId ?? null)),
                 );
               }),
           }),
@@ -275,7 +278,8 @@ const connect = Effect.fn("connect")(function* (
           }),
           Layer.succeed(CadPictures.CadPictures)({
             draw: (modelId, request, deadline) =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
+                yield* world.duringDraw;
                 asked.push({ modelId, request, deadline });
                 return {
                   _tag: "drawn",
@@ -339,6 +343,7 @@ const connect = Effect.fn("connect")(function* (
     );
   return {
     world,
+    asked,
     draft,
     call,
     listed: post("tools/list", {}, session).pipe(Effect.flatMap((response) => response.json)),
@@ -492,7 +497,7 @@ live("names every draft change the synced shape lacks, in the text and on the pi
   Effect.gen(function* () {
     const { look, edit } = yield* connect();
     yield* edit(remove(plateIds.group), remove(plateIds.loft));
-    const view = yield* look();
+    const view = yield* look({ onshape: true });
     expect(view.modelId).toBe("thread-mine synced");
     expect(view.notShown).toEqual(expect.arrayContaining(['Deleted "Group"', 'Deleted "Neck"']));
     expect(view.caption).toContain("NOT SHOWN, 2 draft changes");
@@ -535,7 +540,7 @@ live("tells apart what changed in the draft after the branch was made", () =>
       afterFeatureId: OnshapeFeatureId.make(plateIds.loft),
     });
     yield* edit(remove(plateIds.edges));
-    const view = yield* look();
+    const view = yield* look({ onshape: true });
     expect(view.modelId).toBe("thread-mine batch");
     expect(view.notShown).toEqual(['Deleted "Slot edges"']);
     expect(view.caption).toContain('SHOWN BUT NO LONGER IN THE DRAFT: Deleted "Group"');
@@ -556,7 +561,7 @@ live("never draws a branch that stands for nothing any more", () =>
       { _tag: "merged-broken", ...merged, problems: [] },
     ] as const) {
       world.batch = { ...checked, state };
-      const view = yield* look();
+      const view = yield* look({ onshape: true });
       expect(view.modelId, state._tag).toBe("thread-mine synced");
       expect(view.notShown, state._tag).toEqual(['Deleted "Neck"']);
     }
@@ -580,7 +585,7 @@ live("lists the changes as not shown while a checked branch is being sent again"
       { _tag: "checking" },
     ] as const) {
       world.batch = { ...checked, state, plan: { ...checked.plan, operations } };
-      const view = yield* look();
+      const view = yield* look({ onshape: true });
       expect(view.modelId).toBe("thread-mine synced");
       expect(view.notShown).toEqual([expect.stringMatching(/Edited "Plate".*7 mm/)]);
       expect(view.caption).not.toContain("NO LONGER IN THE DRAFT");
@@ -620,7 +625,7 @@ live("falls back to the synced shape, and says so, when the branch's own is miss
     world.batch = checkedBatch(yield* draft);
     for (const version of [null, EARLIER]) {
       world.branch = version;
-      const view = yield* look();
+      const view = yield* look({ onshape: true });
       expect(view.modelId).toBe("thread-mine synced");
       expect(view.notShown).toEqual(['Deleted "Neck"']);
       expect(view.caption).toContain("that shape is not here");
@@ -702,7 +707,7 @@ live("never draws the branch of another Part Studio, workspace or document", () 
     ]) {
       const source = { ...checked.plan.source, ...other };
       world.batch = { ...checked, plan: { ...checked.plan, source } };
-      const view = yield* look();
+      const view = yield* look({ onshape: true });
       expect(view.modelId, Object.keys(other).join()).toBe("thread-mine synced");
       expect(view.caption).not.toContain("temporary branch");
     }
@@ -731,6 +736,21 @@ const rebuilt = (
   );
   return decodeResult({
     draftRevision: revision,
+    ...(draft.manifest && {
+      coverage: {
+        source: draft.manifest.source,
+        features: operations.map((operation) => {
+          const featureId =
+            operation._tag === "delete-feature" ? operation.featureId : operation.feature.featureId;
+          return { featureId, drawn: !absent.has(featureId) };
+        }),
+        sizes: draft.variableChanges.map(({ elementId, name }) => ({
+          elementId,
+          name,
+          drawn: true,
+        })),
+      },
+    }),
     features: workingFeatures.map(({ featureId }) => ({
       featureId,
       status: absent.has(featureId) ? "NOT_BUILT" : "OK",
@@ -805,9 +825,9 @@ live("says where the rebuild ended and everything that is not in its shape", () 
   }),
 );
 
-live("shows Onshape's shape, and says why, when the rebuild has nothing more to show", () =>
+live("offers Onshape's shape without drawing it, when the rebuild has nothing more to show", () =>
   Effect.gen(function* () {
-    const { look, edit, draft, world } = yield* connect();
+    const { call, edit, draft, world, asked } = yield* connect();
     yield* edit(rename(plateIds.loft, "Long neck"));
     const now = yield* draft;
     const failed = { featureId: null, message: "Not as Onshape has it." };
@@ -841,33 +861,31 @@ live("shows Onshape's shape, and says why, when the rebuild has nothing more to 
       ],
     ] as const) {
       world.rebuild = rebuild;
-      const view = yield* look();
-      expect(view.modelId, reason).toBe("thread-mine synced");
-      expect(view.caption, reason).toContain(reason);
-      expect(view.notShown, reason).toHaveLength(1);
-      expect(view.caption, reason).not.toContain("LOCAL PREVIEW");
-      // What the other shape lacks says nothing about this one.
-      expect(view.caption + view.notes.join(), reason).not.toContain("NOT BUILT");
+      const reply = yield* call();
+      expect(reply.isError).toBe(true);
+      expect(reply.content[0]?.text).toContain(reason);
+      expect(reply.content[0]?.text).toContain("onshape");
+      expect(asked).toHaveLength(0);
     }
   }),
 );
 
 live("does not wait long for a rebuild", () =>
   Effect.gen(function* () {
-    const { look, edit, world } = yield* connect();
+    const { call, edit, world } = yield* connect();
     yield* edit(resize("7 mm"));
     const [asked, done] = [yield* Deferred.make<void>(), yield* Deferred.make<never>()];
     // Parts of the real one cannot be interrupted either.
     world.rebuild = Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(done)).pipe(
       Effect.uninterruptible,
     );
-    const looking = yield* Effect.forkChild(look());
+    const calling = yield* Effect.forkChild(call());
     yield* Deferred.await(asked);
     yield* TestClock.adjust("15 seconds");
-    const view = yield* Fiber.join(looking);
+    const view = yield* Fiber.join(calling);
     yield* Deferred.interrupt(done);
-    expect(view.modelId).toBe("thread-mine synced");
-    expect(view.caption).toContain("still rebuilding the draft");
+    expect(view.isError).toBe(true);
+    expect(view.content[0]?.text).toContain("still rebuilding the draft");
   }),
 );
 
@@ -900,7 +918,7 @@ live("names features that failed in the rebuild, also when it went on to the end
 
 live("speaks of the newer draft when somebody edits it during the rebuild", () =>
   Effect.gen(function* () {
-    const { look, edit, draft, world } = yield* connect();
+    const { look, call, edit, draft, world } = yield* connect();
     yield* edit(resize("7 mm"));
     const before = (yield* draft).revision;
     const edited = Effect.andThen(edit(rename(plateIds.loft, "Long neck")), draft).pipe(
@@ -915,13 +933,12 @@ live("speaks of the newer draft when somebody edits it during the rebuild", () =
     expect(view.caption).toContain(`Draft revision ${revision}.`);
     expect(view.request.highlight.map(({ id }) => id)).toEqual([plateIds.plate, plateIds.loft]);
 
-    // The same when the rebuild shows nothing more, so that Onshape's shape is drawn.
+    // The same when the rebuild shows nothing more, so the old picture is withheld.
     const again = Effect.andThen(edit(rename(plateIds.edges, "Rounded")), draft).pipe(Effect.orDie);
     world.rebuild = Effect.map(again, (now) => rebuilt(now, plateIds.plate));
-    const fallback = yield* look();
-    expect(fallback.modelId).toBe("thread-mine synced");
-    expect(fallback.draftRevision).toBe(revision + 1);
-    expect(fallback.notShown).toHaveLength(3);
+    const fallback = yield* call();
+    expect(fallback.isError).toBe(true);
+    expect(fallback.content[0]?.text).toContain("Rounded");
   }),
 );
 
@@ -942,7 +959,7 @@ live("goes back to Onshape's shape when that has everything after the rebuild", 
 
 live("notices a branch that is checked or discarded during the rebuild", () =>
   Effect.gen(function* () {
-    const { look, edit, draft, world } = yield* connect();
+    const { look, call, edit, draft, world } = yield* connect();
     yield* edit(resize("7 mm"));
     const now = yield* draft;
     const checked = checkedBatch(now);
@@ -959,9 +976,9 @@ live("notices a branch that is checked or discarded during the rebuild", () =>
       world.batch = { ...checked, state: { _tag: "discarded", mayBeInMain: false } };
       return rebuilt(later, plateIds.plate);
     });
-    const view = yield* look();
-    expect(view.modelId).toBe("thread-mine synced");
-    expect(view.caption).not.toContain("temporary branch");
+    const view = yield* call();
+    expect(view.isError).toBe(true);
+    expect(view.content[0]?.text).not.toContain("temporary branch");
   }),
 );
 
@@ -1055,7 +1072,7 @@ live("says beside the picture that the part is older than the robot", () =>
     // Also when something else is said first.
     yield* edit(resize("7 mm"));
     world.lag = "has-work";
-    const { notShown, notes } = (yield* call()).structuredContent;
+    const { notShown, notes } = (yield* call({ onshape: true })).structuredContent;
     expect(notShown).toHaveLength(1);
     expect(notes.join(" ")).toContain("OLDER THAN THE ASSEMBLY");
   }),
@@ -1116,14 +1133,14 @@ live("waits for an edit that was asked for in the same moment, and not forever",
       );
     const edit = yield* Effect.forkChild(editing(first));
     yield* Deferred.await(running);
-    const looking = yield* Effect.forkChild(look());
+    const looking = yield* Effect.forkChild(look({ onshape: true }));
     yield* TestClock.adjust("10 seconds");
     yield* Deferred.succeed(first, undefined);
     const { revision } = yield* Fiber.join(edit);
     expect((yield* Fiber.join(looking)).draftRevision).toBe(revision);
 
     yield* Effect.forkChild(editing(second));
-    const waiting = yield* Effect.forkChild(look());
+    const waiting = yield* Effect.forkChild(look({ onshape: true }));
     yield* TestClock.withLive(Effect.sleep("300 millis"));
     yield* TestClock.adjust("46 seconds");
     expect((yield* Fiber.join(waiting)).draftRevision).toBe(revision);
@@ -1292,7 +1309,7 @@ live("counts values in Variable Studios like any other change of the draft", () 
     const table = sizes({ span: "80 mm", gap: "4 mm" });
     const { look, draft, world, setValues } = yield* connect(mine, [table]);
     yield* setValues({ span: "120 mm" });
-    const old = yield* look();
+    const old = yield* look({ onshape: true });
     expect(old.modelId).toBe("thread-mine synced");
     expect(old.notShown).toEqual([expect.stringMatching(/^Set #span .*80 mm -> 120 mm$/)]);
 
@@ -1433,5 +1450,189 @@ live("rebuilds a part that only a value in a Variable Studio makes solid", () =>
     yield* setValues({ span: "80 mm" });
     world.rebuild = Effect.succeed(rebuilt(yield* draft));
     expect((yield* look()).modelId).toMatch(/^thread-mine local/);
+  }),
+);
+
+live("uses a current partial file immediately and names the size missing from it first", () =>
+  Effect.gen(function* () {
+    const { look, call, edit, draft, world, setValues } = yield* connect(mine, [
+      sizes({ span: "80 mm" }),
+    ]);
+    yield* edit(resize("7 mm"));
+    yield* setValues({ span: "120 mm" });
+    const result = rebuilt(yield* draft, plateIds.edges);
+    world.savedModelId = result.modelId;
+    world.current = {
+      rebuilding: null,
+      result: {
+        ...result,
+        modelId: null,
+        partly: {
+          modelId: result.modelId!,
+          features: result.features,
+          made: [],
+          doubtful: [],
+          leftOut: [],
+        },
+        coverage: {
+          ...result.coverage!,
+          sizes: [{ elementId: SIZES, name: "span", drawn: false, reason: "Unsupported radius" }],
+        },
+      },
+    };
+    const view = yield* look();
+    expect(world.rebuilds).toBe(0);
+    expect(view.modelId).toMatch(/^thread-mine local/);
+    expect(view.request.caption[0]?.text).toMatch(/^Not in this picture.*#span/);
+    expect(view.shape).toMatch(/^Not in this picture.*#span/);
+    expect(view.notes.join()).toContain("Unsupported radius");
+    expect(view.notShown).toHaveLength(1);
+    // A comparison can withdraw the same revision even while its JPEG is being encoded.
+    const partial = world.current.result!;
+    world.current = {
+      rebuilding: partial.draftRevision,
+      result: null,
+      partPicture: {
+        source: partial.coverage!.source,
+        draftRevision: partial.draftRevision,
+        modelId: partial.partly!.modelId,
+        partly: partial.partly!,
+        result: partial,
+      },
+    };
+    world.duringDraw = Effect.sync(() => {
+      world.withdrawn = true;
+    });
+    const reply = yield* call();
+    expect(world.withdrawn).toBe(true);
+    expect(reply.isError).toBe(true);
+    expect(reply.content[0]?.text).toContain("withdrawn");
+
+    // A retained Studio picture can still be readable when the full rebuild takes over.
+    world.withdrawn = false;
+    world.duringDraw = Effect.sync(() => {
+      world.current = { rebuilding: null, result: { ...result, modelId: "full" } };
+    });
+    const replaced = yield* call();
+    expect(replaced.isError).toBe(true);
+    expect(replaced.content.map(({ type }) => type)).toEqual(["text"]);
+  }),
+);
+
+live("withholds a saved preview replaced during drawing at the same revision", () =>
+  Effect.gen(function* () {
+    const { call, look, edit, draft, world, asked } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const now = yield* draft;
+    const strict = rebuilt(now);
+    const preview = rebuilt(now, undefined, {
+      modelId: null,
+      stop: { featureId: null, reason: "not-compared", message: "Still rebuilding." },
+      partly: {
+        bodyPreview: true,
+        modelId: "interim",
+        features: strict.features,
+        made: [],
+        doubtful: [],
+        leftOut: [],
+      },
+    });
+    world.current = { rebuilding: strict.draftRevision, result: preview };
+    world.savedModelId = preview.partly!.modelId;
+    // The model store changes before the rebuild publishes its final state.
+    world.duringDraw = Effect.sync(() => {
+      world.savedModelId = strict.modelId;
+    });
+    const reply = yield* call();
+    expect(asked[0]?.modelId).toBe("interim");
+    expect(reply.isError).toBe(true);
+    expect(reply.content.map(({ type }) => type)).toEqual(["text"]);
+    world.current = { rebuilding: null, result: strict };
+    expect((yield* look()).modelId).toBe(strict.modelId);
+    expect(world.rebuilds).toBe(0);
+  }),
+);
+
+live("rejects stale, unknown and other-table evidence and never draws an estimate", () =>
+  Effect.gen(function* () {
+    const { call, draft, world, setValues, asked } = yield* connect(mine, [
+      sizes({ span: "80 mm" }),
+    ]);
+    yield* setValues({ span: "120 mm" });
+    const now = yield* draft;
+    const { coverage, ...result } = rebuilt(now);
+    const source = now.manifest!.source;
+    world.current = {
+      rebuilding: now.revision,
+      result: null,
+      estimate: {
+        source,
+        draftRevision: now.revision,
+        modelId: "estimate",
+        baseModelId: "base",
+        relativeUrl: "/not-a-file",
+        byteLength: 100,
+      },
+    };
+    for (const wrong of [
+      result,
+      { ...result, coverage: { source, features: [], sizes: [] } },
+      { ...result, coverage: { ...coverage!, source: { ...source, microversionId: EARLIER } } },
+      {
+        ...result,
+        coverage: {
+          ...coverage!,
+          sizes: [{ elementId: OnshapeElementId.make("b".repeat(24)), name: "span", drawn: true }],
+        },
+      },
+    ]) {
+      world.rebuild = Effect.succeed(wrong);
+      const reply = yield* call();
+      expect(reply.isError).toBe(true);
+      expect(reply.content[0]?.text).toContain("onshape");
+      expect(asked).toHaveLength(0);
+    }
+  }),
+);
+live("withholds the finished picture if the draft changes while drawing", () =>
+  Effect.gen(function* () {
+    const { call, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    world.rebuild = Effect.succeed(rebuilt(yield* draft));
+    world.duringDraw = edit(resize("8 mm")).pipe(Effect.asVoid, Effect.orDie);
+    const reply = yield* call();
+    expect(reply.isError).toBe(true);
+    expect(reply.content[0]?.text).toContain("edited");
+  }),
+);
+
+live("withholds a checked picture if the branch is discarded while drawing", () =>
+  Effect.gen(function* () {
+    const { call, edit, draft, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const checked = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    world.duringDraw = Effect.sync(() => {
+      world.batch = { ...checked, state: { _tag: "discarded", mayBeInMain: false } };
+    });
+    for (const onshape of [false, true]) {
+      world.batch = checked;
+      const reply = yield* call({ onshape });
+      expect(reply.isError).toBe(true);
+      expect(reply.content[0]?.text).toContain("branch");
+    }
+  }),
+);
+
+live("after the last edit is undone only an explicit comparison shows the checked branch", () =>
+  Effect.gen(function* () {
+    const { look, draft, edit, world } = yield* connect();
+    yield* edit(resize("7 mm"));
+    world.batch = checkedBatch(yield* draft);
+    world.branch = CHECKED;
+    yield* edit(resize("6 mm"));
+    expect((yield* look()).modelId).toBe("thread-mine synced");
+    expect((yield* look({ onshape: true })).modelId).toBe("thread-mine batch");
+    expect(world.rebuilds).toBe(0);
   }),
 );

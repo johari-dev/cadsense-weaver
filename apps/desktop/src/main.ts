@@ -56,6 +56,7 @@ import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
 import * as OnshapeHost from "./onshape/OnshapeHost.ts";
 import * as OnshapeProfile from "./onshape/OnshapeProfile.ts";
 import * as BrowserSession from "./preview/BrowserSession.ts";
+import { makePictureRenderer } from "./preview/DesktopPictures.ts";
 import * as DesktopBrowserHost from "./preview/DesktopBrowserHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as DesktopWindow from "./window/DesktopWindow.ts";
@@ -112,7 +113,15 @@ const layerDesktopFoundation = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerDesktopEnvironment));
 
 const layerDesktopPreview = PreviewManager.layer.pipe(
-  Layer.provideMerge(DesktopBrowserHost.layer),
+  Layer.provideMerge(
+    Layer.effect(
+      DesktopBrowserHost.DesktopBrowserHost,
+      DesktopEnvironment.DesktopEnvironment.pipe(
+        Effect.flatMap(makePictureRenderer),
+        Effect.flatMap(DesktopBrowserHost.makeWithPictures),
+      ),
+    ),
+  ),
   Layer.provideMerge(BrowserSession.layer),
   Layer.provideMerge(layerDesktopFoundation),
 );

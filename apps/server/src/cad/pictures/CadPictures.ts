@@ -1,4 +1,10 @@
 import { type CadPictureRequest, CadPictureResult } from "@t3tools/contracts";
+import {
+  PICTURE_PAGE,
+  PICTURE_FILE,
+  MODEL_CHUNK,
+  openPictureModel,
+} from "@t3tools/shared/CadPictureModel";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -9,13 +15,13 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../../config.ts";
 import * as HeadlessChrome from "../../htmlRender/headlessChrome.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../../preview/PreviewBrowserHost.ts";
-import { cadModelPath } from "../models/modelPath.ts";
+import * as DesktopBrowserChannel from "../../preview/DesktopBrowserChannel.ts";
 
 export class CadPictureError extends Schema.TaggedError<CadPictureError>()("CadPictureError", {
   reason: Schema.Literals([
@@ -80,11 +86,6 @@ export class CadPictures extends Context.Service<
   }
 >()("t3/cad/pictures/CadPictures") {}
 
-const PAGE = "/cad-picture.html";
-/** What the built page may ask for besides the model. */
-const BUILT_FILE = /^\/(?:cad-picture\.html|assets\/[\w.-]+\.js)$/;
-const MODEL_CHUNK = /^\/model\/(\d+)-(\d+)$/;
-
 const DRAW_TIMEOUT_MS = 35_000;
 const TURN_TIMEOUT = "20 seconds";
 /** Even a whole robot takes a few seconds on a graphics card, so past this the card is stuck. */
@@ -110,10 +111,18 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const http = yield* HttpClient.HttpClient;
+  const desktop = yield* DesktopBrowserChannel.DesktopBrowserChannel;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
-  const services = yield* Effect.context<
-    FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-  >();
+  // Never provide the layer's scope to a draw. Its file and browser belong to that attempt.
+  const services = Context.pick(
+    FileSystem.FileSystem,
+    Path.Path,
+    ChildProcessSpawner.ChildProcessSpawner,
+  )(
+    yield* Effect.context<
+      FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+    >(),
+  );
   const noSandbox = PreviewBrowserHost.sandboxDisabled(yield* HostProcess.Environment);
   const graphicsCard = GRAPHICS_CARD[yield* HostProcess.Platform];
   /** Off once the graphics card has failed, so later pictures do not wait for it to fail again. */
@@ -126,7 +135,7 @@ const make = Effect.gen(function* () {
       ? "text/html; charset=utf-8"
       : "text/javascript; charset=utf-8";
     if (staticDir !== undefined) {
-      if (!BUILT_FILE.test(requested)) return null;
+      if (!PICTURE_FILE.test(requested)) return null;
       return { contentType, bytes: yield* fs.readFile(path.join(staticDir, requested)) };
     }
     if (devUrl === undefined) return null;
@@ -137,30 +146,6 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /** Reads through one open file, so a cleanup meanwhile cannot swap or end it halfway. */
-  const openModel = Effect.fn("CadPictures.openModel")(function* (modelId: string) {
-    const file = yield* fs
-      .open(cadModelPath(path, stateDir, modelId), { flag: "r" })
-      .pipe(Effect.mapError((cause) => new CadPictureError({ reason: "model-gone", cause })));
-    const { size } = yield* file.stat.pipe(
-      Effect.mapError((cause) => new CadPictureError({ reason: "model-gone", cause })),
-    );
-    const byteLength = Number(size);
-    // The file has one position, which each read moves.
-    const reading = yield* Semaphore.make(1);
-    const read = Effect.fnUntraced(function* (from: number, to: number) {
-      const bytes = new Uint8Array(Math.min(to, byteLength) - from);
-      yield* file.seek(BigInt(from), "start");
-      for (let filled = 0; filled < bytes.length;) {
-        const count = Number(yield* file.read(bytes.subarray(filled)));
-        if (count === 0) return null;
-        filled += count;
-      }
-      return { contentType: "application/octet-stream", bytes };
-    }, reading.withPermit);
-    return { byteLength, read };
-  });
-
   const attempt = Effect.fn("CadPictures.attempt")(function* (
     executable: string,
     modelId: string,
@@ -168,7 +153,10 @@ const make = Effect.gen(function* () {
     graphics: ReadonlyArray<string>,
     mustEndAt: number,
   ) {
-    const model = yield* openModel(modelId);
+    const model = yield* openPictureModel(stateDir, modelId).pipe(
+      Effect.mapError((cause) => new CadPictureError({ reason: "model-gone", cause })),
+      Effect.provideContext(services),
+    );
     // A graphics card that failed first has used some of the time.
     const left = mustEndAt - (yield* Clock.currentTimeMillis);
     const timeForViewsMs = Math.max(0, left - DRAW_MARGIN_MS);
@@ -177,7 +165,7 @@ const make = Effect.gen(function* () {
       executable,
       noSandbox,
       graphics,
-      path: PAGE,
+      path: PICTURE_PAGE,
       files: (requested) => {
         const chunk = MODEL_CHUNK.exec(requested);
         return (
@@ -192,31 +180,48 @@ const make = Effect.gen(function* () {
       },
       expression: `drawCadPicture(${json})`,
     }).pipe(HeadlessChrome.explainLaunchFailure(executable), Effect.provideContext(services));
+    return yield* readPicture(result);
+  }, Effect.scoped);
+
+  const readPicture = Effect.fn("CadPictures.readPicture")(function* (result: unknown) {
     const picture = yield* decodeResult(result).pipe(
       Effect.mapError(
         (cause) => new CadPictureError({ reason: "failed", detail: cause.message, cause }),
       ),
     );
     if (picture._tag === "drawn") return picture;
+    if (picture.reason === "model-gone")
+      return yield* new CadPictureError({ reason: "model-gone" });
     if (picture.reason === "nothing-left")
       return yield* new CadPictureError({ reason: "nothing-left" });
     return yield* new CadPictureError({
       reason: GRAPHICS_TROUBLE.has(picture.reason) ? "graphics" : "failed",
       detail: `${picture.reason}: ${picture.detail}`,
     });
-  }, Effect.scoped);
+  });
 
   const draw: CadPictures["Service"]["draw"] = Effect.fn("CadPictures.draw")(function* (
     modelId,
     request,
     deadline = Infinity,
   ) {
-    if (staticDir === undefined ? devUrl === undefined : !(yield* hasPage(staticDir)))
+    if (
+      !desktop.available &&
+      (staticDir === undefined ? devUrl === undefined : !(yield* hasPage(staticDir)))
+    )
       return yield* new CadPictureError({ reason: "page-missing" });
-    const executable = yield* previewBrowser.executable;
+    const executable = desktop.available ? null : yield* previewBrowser.executable;
     // Decided when its turn comes: a picture ahead of this one may find out that the card fails.
     const drawing = Effect.flatMap(Clock.currentTimeMillis, (since) => {
       const mustEndAt = Math.min(since + DRAW_TIMEOUT_MS, deadline);
+      if (executable === null) {
+        return desktop
+          .drawCadPicture(modelId, {
+            ...request,
+            timeForViewsMs: Math.max(0, mustEndAt - since - DRAW_MARGIN_MS),
+          })
+          .pipe(Effect.flatMap(readPicture));
+      }
       const inSoftware = attempt(executable, modelId, request, SOFTWARE, mustEndAt);
       return graphicsCard === undefined || !useGraphicsCard
         ? inSoftware
@@ -263,7 +268,7 @@ const make = Effect.gen(function* () {
     );
   }, Effect.scoped);
   const hasPage = (directory: string) =>
-    fs.exists(path.join(directory, PAGE)).pipe(Effect.orElseSucceed(() => false));
+    fs.exists(path.join(directory, PICTURE_PAGE)).pipe(Effect.orElseSucceed(() => false));
 
   return CadPictures.of({ draw });
 });
