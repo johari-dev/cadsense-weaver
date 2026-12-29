@@ -28,6 +28,7 @@ import {
 
 import { resolveCenters } from "../mates/resolveCenters.ts";
 import { isEdited, isJsonObject } from "../batch/sameFeatureJson.ts";
+import { readShapeFile } from "../models/joinParts.ts";
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
@@ -96,6 +97,7 @@ export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
   }>;
   readonly bodyPreview?: true;
   readonly drawnVariables?: readonly string[];
+  readonly missingParts?: Readonly<Record<string, readonly string[]>>;
   readonly centers?: ReadonlyArray<CadMateCenter>;
   readonly baseCenters?: ReadonlyArray<CadMateCenter>;
   /**
@@ -645,22 +647,44 @@ export const makeBuilder = (
       return stateOf(featureId, ran.get(featureId));
     });
     if (input.bodyEdits && shown.file && shown.made.length) {
-      // Trace only expressions of successful features that changed geometry.
-      // Follow the same qualified table rows used to execute the draft.
-      const used = new Set<string>();
-      const read = (text: string) => {
-        for (const [, name] of text.matchAll(VARIABLE_REFERENCE)) used.add(name!);
+      // Trace the makers of the actual replaced and retained bodies. A size
+      // can reach an extrusion through its sketch constraints alone.
+      const byId = new Map<string, OnshapeFeature>(input.features.map((f) => [f.featureId, f]));
+      const namesIn = (ids: Iterable<string>) => {
+        const used = new Set<string>();
+        const read = (text: string) => {
+          for (const [, name] of text.matchAll(VARIABLE_REFERENCE)) used.add(name!);
+        };
+        const makers = new Set(ids);
+        for (const id of makers) {
+          const f = byId.get(id);
+          if (!f || f.suppressed) continue;
+          read(JSON.stringify([f.parameters, f.constraints]));
+          for (const parent of changes.shapedBy.get(id) ?? []) makers.add(parent);
+        }
+        for (const v of input.variables.toReversed())
+          if (used.has(v.name) && "formula" in v) read(v.formula);
+        return used;
       };
-      const rows = draft.rebuild.features.length - input.features.length;
-      input.features.forEach((f, i) => {
-        if (states[i]?.status !== "OK" || f.suppressed || !changes.features.has(f.featureId))
-          return;
-        const at = rows + i;
-        if (draft.rebuild.models[at]?.geometry === draft.rebuild.models[at + 1]?.geometry) return;
-        if (f.parameters) read(JSON.stringify(f.parameters));
-      });
-      for (const v of input.variables.toReversed())
-        if (used.has(v.name) && "formula" in v) read(v.formula);
+      const parts = readShapeFile(shown.file).header.parts;
+      const made = new Set(shown.made.map((p) => p.partId));
+      const used = namesIn(
+        parts.filter((p) => made.has(p.partId)).flatMap((p) => p.faceFeatureIds.flat()),
+      );
+      const missing = new Map<string, Set<string>>();
+      const doubtful = new Set(shown.doubtful.map((p) => p.partId));
+      for (const p of parts) {
+        if (!doubtful.has(p.partId) || !p.name.trim()) continue;
+        for (const name of namesIn(p.faceFeatureIds.flat())) {
+          if (!used.has(name)) continue;
+          const names = missing.get(name) ?? new Set<string>();
+          names.add(p.name);
+          missing.set(name, names);
+        }
+      }
+      const missingParts = Object.fromEntries(
+        [...missing].map(([name, parts]) => [name, [...parts]]),
+      );
       const drawnVariables = [...used];
       const issues = new Map<OnshapeFeatureId, string>();
       const combined = previewBodies(
@@ -683,12 +707,13 @@ export const makeBuilder = (
         return {
           ...combined,
           drawnVariables,
+          missingParts,
           features,
           bodyPreview: true,
           ...(shown.level && { level: shown.level }),
           missesParts: shown.missesParts,
         };
-      return { ...shown, drawnVariables, features };
+      return { ...shown, drawnVariables, missingParts, features };
     }
     // Resolve while the kernel still has the draft. Never place an assembly on a
     // withheld body or on one whose original occurrence is ambiguous.

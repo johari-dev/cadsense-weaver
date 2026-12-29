@@ -1088,7 +1088,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ...(isTrusted && syncedFaces !== undefined && { syncedFaces }),
         ...(isThere && partly && { partly }),
       } satisfies CadLocalResult;
-      return { ...result, ...drawingCoverage(draft, result, reasons, inParts?.drawnVariables) };
+      return { ...result, ...drawingCoverage(draft, result, reasons, inParts ?? undefined) };
     };
     /** What a milestone has stays to look at once its base is gone, so nothing is changed after that. */
     const inPlace = <A, E>(change: Effect.Effect<A, E>) =>
@@ -1137,7 +1137,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const assessed = checks.assess(draft, base.request, yield* engineId, result);
       result = {
         ...assessed,
-        ...drawingCoverage(draft, assessed, reasons, inParts?.drawnVariables),
+        ...drawingCoverage(draft, assessed, reasons, inParts ?? undefined),
       };
     }
     if (estimates && !ahead && published && partly)

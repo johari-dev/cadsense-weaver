@@ -6,13 +6,15 @@ import type {
   OnshapeFeature,
 } from "@t3tools/contracts";
 
+import type { BuiltPartly } from "./buildDraft.ts";
+
 /** A claim about the file this revision actually delivered. The strict
  * rebuild can stop before features that a body drawing still represents. */
 export function drawingCoverage(
   draft: CadDraft,
   result?: CadLocalResult,
   reasons?: ReadonlyMap<OnshapeFeatureId, string>,
-  drawnVariables?: readonly string[],
+  worker?: Pick<BuiltPartly, "drawnVariables" | "missingParts">,
   estimate?: { change: CadVariableChange; edits: readonly OnshapeFeature[] },
 ) {
   if (!draft.manifest || (!draft.operations.length && !draft.variableChanges.length)) return {};
@@ -55,21 +57,26 @@ export function drawingCoverage(
   });
   const sizes = draft.variableChanges.map((change) => {
     const { elementId, name } = change;
+    const key = name + "_" + elementId;
+    const missingParts = part && worker?.missingParts?.[key];
     const drawn =
       picture &&
       (estimate
         ? change === estimate.change
         : part
-          ? (drawnVariables?.includes(name + "_" + elementId) ?? !!part.level)
+          ? !missingParts?.length && (worker?.drawnVariables?.includes(key) ?? !!part.level)
           : !result?.stop);
     return {
       elementId,
       name,
       drawn,
+      ...(missingParts?.length && { missingParts }),
       ...(!drawn && {
         reason: estimate
           ? "This size needs the local rebuild."
-          : "The local rebuild could not establish which bodies this size changed.",
+          : missingParts?.length
+            ? "These parts do not show the size change: " + missingParts.join(", ")
+            : "The local rebuild could not establish which bodies this size changed.",
       }),
     };
   });
