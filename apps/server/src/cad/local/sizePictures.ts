@@ -16,7 +16,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { SecretStoreError } from "../../auth/ServerSecretStore.ts";
 import type { CadAssemblies } from "../assembly/CadAssemblies.ts";
-import type { CadMirror } from "../mirror/CadMirror.ts";
+import type { CadMirror, CommittedSizes } from "../mirror/CadMirror.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { insertedVariables } from "../mirror/variableChanges.ts";
 import type { CadModels } from "../models/CadModels.ts";
@@ -252,21 +252,33 @@ export const sizePictures = Effect.fnUntraced(function* (
         };
         yield* Effect.addFinalizer(() => Effect.sync(clear));
         const draw = Effect.fn("CadLocalRebuilds.estimate")(
-          function* (draft: CadDraft) {
+          function* ({ draft, before }: CommittedSizes) {
             if (
               !draft.manifest ||
               draft.partLooks?.length ||
               draft.workingFilesProblem ||
               draft.otherParts?.length ||
               draft.documentHistory ||
-              draft.variableChanges.length !== 1
+              !draft.variableChanges.length ||
+              (draft.variableChanges.length > 1 && before.variableChanges.length > 0)
             )
               return null;
-            // The synced file cannot reproduce an earlier size or feature edit.
-            // Only a trailing set of body operations can be applied in full.
+            const synced = new Set(draft.baseFeatures.map((f) => f.featureId));
+            const kept = draft.workingFeatures.filter((f) => synced.has(f.featureId));
+            if (!sameJson(kept, draft.baseFeatures)) return null;
             const edits = bodyEdits(draft, "estimate");
-            if (!sameJson(draft.workingFeatures, [...draft.baseFeatures, ...(edits ?? [])]))
-              return null;
+            // A checked preview can replace our previous local picture. Only
+            // newly added features may be pending, and never a change of hand.
+            const earlierIds = new Set(before.workingFeatures.map((f) => f.featureId));
+            const required = draft.workingFeatures.filter(
+              (f) =>
+                !synced.has(f.featureId) &&
+                (earlierIds.has(f.featureId) ||
+                  f.featureType === "mirror" ||
+                  f.featureType === "transform" ||
+                  f.featureType === "deleteBodies"),
+            );
+            if (required.some((f) => !edits?.includes(f))) return null;
             if (yield* assemblies.readFrom(input)) return null;
             const { source } = draft.manifest;
             const base = yield* models.shapesOf(input.threadId, source);
@@ -288,7 +300,7 @@ export const sizePictures = Effect.fnUntraced(function* (
               last?.partly?.bodyPreview &&
               !last.estimate &&
               last.base === baseModelId &&
-              last.picture.draftRevision < draft.revision &&
+              last.picture.draftRevision === draft.revision - 1 &&
               !blocked(last.partly) &&
               earlier.length &&
               extra.length === 1 &&
@@ -340,8 +352,8 @@ export const sizePictures = Effect.fnUntraced(function* (
                   variableChanges: held ? draft.variableChanges : [change],
                 }),
               });
-              if (!drawn || drawn.omitted?.length || disabled.has(key) || checking.has(key))
-                continue;
+              if (!drawn || disabled.has(key) || checking.has(key)) continue;
+              if (required.some((f) => drawn.omitted?.includes(f.featureId))) continue;
               const { file, boxes } = drawn;
               const now = yield* mirror.readDraft(input);
               if (
@@ -370,7 +382,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                       ? { coverage: held }
                       : drawingCoverage(draft, undefined, undefined, undefined, {
                           change,
-                          edits: edits ?? [],
+                          edits: edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ?? [],
                         })),
                   };
                   if (
@@ -523,7 +535,8 @@ export const sizePictures = Effect.fnUntraced(function* (
           Stream.changes,
         );
         const states = Stream.zipLatestAll(results, edits, local).pipe(
-          Stream.switchMap(([state, draft, last]) => {
+          Stream.switchMap(([state, saved, last]) => {
+            const draft = saved?.draft;
             const replaced = Math.max(replacedThrough(state), (state.rebuilding ?? 0) - 1);
             finished = Math.max(finished, replaced, state.result?.draftRevision ?? -1);
             // Enter reaches us before the worker advances. Removing the estimate
@@ -557,7 +570,7 @@ export const sizePictures = Effect.fnUntraced(function* (
             if (delivery) return Stream.make(state);
             return Stream.make(state).pipe(
               Stream.concat(
-                Stream.fromEffect(draw(draft)).pipe(
+                Stream.fromEffect(draw(saved)).pipe(
                   Stream.filter((picture) => picture !== null),
                   Stream.map((estimate) => ({ ...state, estimate })),
                 ),
