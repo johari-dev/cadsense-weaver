@@ -2460,6 +2460,8 @@ export const validateWindowsPackagedPayload = Effect.fn(
   const unpackedFiles = yield* Effect.try({
     try: () => {
       // @electron/asar requires host separators even for archive entry names.
+      // Cross-builds skip the worker launch until the native Windows job.
+      statFile(asarPath, path.join("apps", "server", "dist", "cad-estimate-worker.mjs"));
       statFile(asarPath, path.join("apps", "server", "dist", "bin.mjs"));
       return [...collectUnpackedAsarFiles(getRawHeader(asarPath).header)].sort();
     },

@@ -133,7 +133,7 @@ export interface CadEditLayerProps {
   /** For Escape when no tool is on. Returns whether there was something to close. */
   readonly onEscape?: () => boolean;
   /** Whether something is in use that would be lost if the panel showed another model now. */
-  readonly onHoldModel: (isHeld: boolean) => void;
+  readonly onHoldModel: (hold: boolean | "typing") => void;
   /** A field has text that is not saved, until what this returns is called. */
   readonly onTyping: (isSaving: () => boolean) => () => void;
   readonly updateDraft: UpdateDraft;
@@ -304,15 +304,15 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     (open !== null && open.viewer !== null) ||
     circling !== null ||
     (props.measuring && viewer !== null) ||
-    typing.length > 0 ||
-    deleting !== null;
+    deleting !== null ||
+    (typing.length > 0 && "typing");
   /** Main and the branch are of one version, and a new check gives the branch another shape. */
   const onScreen = shows === "batch" ? `branch ${props.batch?.checkedBranch}` : "";
   const holdModel = useEffectEvent(props.onHoldModel);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the panel, which chooses the model, must know while it has to stay, also when this layer goes away or the user chose another model
   useEffect(() => {
     if (!isHeld) return;
-    holdModel(true);
+    holdModel(isHeld);
     return () => holdModel(false);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- what is held is the model on screen
   }, [isHeld, modelVersion, onScreen]);
