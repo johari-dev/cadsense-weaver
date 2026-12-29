@@ -753,7 +753,7 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial",
         }
         if (order === "first" || order === "partial") yield* setValues(world, { thk: "20 mm" });
         if (order === "shadowed") yield* setValues(world, { width: "90 mm", thk: "20 mm" });
-        if (order === "pattern") yield* setValues(world, { thk: "20 mm" });
+        if (order === "pattern") yield* setValues(world, { thk: "20 mm", unused: "20 mm" });
         yield* world.edit(mine, [
           addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
           addLast(reverseSolids[1]!, reflect.featureId),
@@ -793,13 +793,13 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial",
               {
                 btType: "BTMParameterQuantity-147",
                 parameterId: "distance",
-                expression: "2 * #thk",
+                expression: "2 * #unused",
               },
               {
                 btType: "BTMParameterQuantity-147",
                 parameterId: "instanceCount",
                 isInteger: true,
-                expression: "floor((#width / #thk - 1) / 2) + 1",
+                expression: "floor((#width / #unused - 1) / 2) + 1",
               },
             ],
           });
@@ -848,11 +848,13 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial",
         );
         assert.deepEqual(
           result.coverage?.sizes.map((s) => s.drawn),
-          order === "shadowed"
-            ? [false, true]
-            : order.startsWith("insert")
-              ? [true, false]
-              : [true],
+          order === "pattern"
+            ? [true, true]
+            : order === "shadowed"
+              ? [false, true]
+              : order.startsWith("insert")
+                ? [true, false]
+                : [true],
         );
         const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
         assert.lengthOf(header.parts, order === "pattern" ? 3 : 2);
@@ -3415,7 +3417,14 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
 
 // On a later failed rebuild, keep the old picture only for unchanged
 // edits still in this draft. Undo and a different base both invalidate it.
-const endings = ["undo", "undo last edit", "new base", "insertion", "undo omission"];
+const endings = [
+  "undo",
+  "undo last edit",
+  "new base",
+  "insertion",
+  "undo omission",
+  "restore solid",
+];
 it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
   run(
     Effect.gen(function* () {
@@ -3482,11 +3491,21 @@ it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
       });
       if (end === "insertion")
         yield* world.edit(mine, [addLast(reflect, (yield* draft).baseFeatures.at(-1)!.featureId)]);
+      if (end === "restore solid")
+        yield* world.edit(mine, [
+          { _tag: "delete-feature", featureId: (yield* draft).baseFeatures.at(-1)!.featureId },
+        ]);
       yield* setValues(
         world,
         end === "undo omission" ? { thk: "22 mm", gap: "8 mm" } : { thk: "22 mm" },
       );
       const before = yield* publish(true, end === "undo");
+      if (end === "restore solid") {
+        const { baseFeatures } = yield* draft;
+        yield* world.edit(mine, [addLast(baseFeatures[1]!, baseFeatures[0]!.featureId)]);
+        assert.isUndefined((yield* publish(false)).retained);
+        return;
+      }
       if (end === "undo omission") {
         yield* setValues(world, { thk: "22 mm" });
         assert.strictEqual((yield* publish(false)).retained?.modelId, "plate");

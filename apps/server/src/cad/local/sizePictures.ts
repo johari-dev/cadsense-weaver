@@ -392,13 +392,12 @@ export const sizePictures = Effect.fnUntraced(function* (
               picture: { modelId, draftRevision: revision, coverage },
               base: base.shapeModelId,
               edits: {
-                operations: draft.operations.filter((op) =>
-                  coverage.features.some(
-                    (f) =>
-                      f.drawn &&
-                      f.featureId ===
-                        (op._tag === "delete-feature" ? op.featureId : op.feature.featureId),
-                  ),
+                // A partial drawing can remove a solid even if it cannot
+                // certify the entire deletion. Undo must restore that solid.
+                operations: draft.operations.filter(
+                  (op) =>
+                    op._tag === "delete-feature" ||
+                    coverage.features.some((f) => f.drawn && f.featureId === op.feature.featureId),
                 ),
                 workingFeatures: draft.workingFeatures,
                 variableChanges: draft.variableChanges.filter((v) =>

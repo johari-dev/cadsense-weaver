@@ -654,6 +654,23 @@ export const makeBuilder = (
       const built = new Set<string>(
         states.filter((s) => s.status === "OK").map((s) => s.featureId),
       );
+      const synced = new Set(original.features.map((f) => f.featureId));
+      const issues = new Map<OnshapeFeatureId, string>();
+      const combined = previewBodies(
+        original.onshape,
+        input.bodyEdits,
+        original.features,
+        {
+          file: shown.file,
+          made: shown.made,
+          doubtful: shown.doubtful,
+          omitted: states
+            .filter((f) => !built.has(f.featureId) && !synced.has(f.featureId))
+            .map((f) => f.featureId),
+        },
+        (f, reason) => issues.set(f.featureId, reason),
+        (text, kind) => runtime.dialogQuantity(draft.rebuild.context, text, kind),
+      );
       const namesIn = (ids: Iterable<string>, drawn: boolean) => {
         const used = new Set<string>();
         const read = (text: string) => {
@@ -674,6 +691,24 @@ export const makeBuilder = (
               (!drawn || built.has(parent))
             )
               read(JSON.stringify([sketch.parameters, sketch.constraints]));
+          }
+        }
+        // A size can affect only the spacing or count of newly drawn copies.
+        if (drawn && combined) {
+          for (const f of input.bodyEdits ?? []) {
+            if (
+              f.featureType !== "linearPattern" ||
+              issues.has(f.featureId) ||
+              !Array.isArray(f.parameters)
+            )
+              continue;
+            for (const p of f.parameters)
+              if (
+                isJsonObject(p) &&
+                p.btType === "BTMParameterQuantity-147" &&
+                typeof p.expression === "string"
+              )
+                read(p.expression);
           }
         }
         for (const v of inputs.table.toReversed())
@@ -701,15 +736,6 @@ export const makeBuilder = (
         [...missing].map(([name, parts]) => [name, [...parts]]),
       );
       const drawnVariables = [...used];
-      const issues = new Map<OnshapeFeatureId, string>();
-      const combined = previewBodies(
-        original.onshape,
-        input.bodyEdits,
-        original.features,
-        { file: shown.file, made: shown.made, doubtful: shown.doubtful },
-        (f, reason) => issues.set(f.featureId, reason),
-        (text, kind) => runtime.dialogQuantity(draft.rebuild.context, text, kind),
-      );
       const features = [
         ...states,
         ...input.bodyEdits.map(({ featureId }): CadLocalFeature => ({

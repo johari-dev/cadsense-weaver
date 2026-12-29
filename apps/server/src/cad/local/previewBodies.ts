@@ -369,6 +369,7 @@ export function previewBodies(
     file: Uint8Array;
     made: readonly Replacement[];
     doubtful?: readonly { partId: string }[];
+    omitted?: readonly string[];
   },
   unavailable?: (feature: OnshapeFeature, reason: string) => void,
   quantity?: Quantity,
@@ -422,7 +423,7 @@ export function previewBodies(
   const reflected = mirrored(source);
   const doubtful = new Set(resized?.doubtful?.map((p) => p.partId));
   const deleted = new Set<string>();
-  const omitted = new Set<string>();
+  const omitted = new Set(resized?.omitted);
   const made = new Set<string>();
   for (const { syncedPartId } of resized?.made ?? []) {
     if (!syncedPartId || !live.has(syncedPartId)) return null;
