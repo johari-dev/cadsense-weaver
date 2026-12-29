@@ -71,6 +71,7 @@ export function losesEdits(before?: CadDrawingCoverage, after?: CadDrawingCovera
 
 type Previous = {
   picture: NonNullable<CadLocalRebuild["retained"]>;
+  kept?: { result: CadLocalResult; coverage: CadDrawingCoverage };
   base: string;
   estimate: boolean;
   partly: CadLocalResult["partly"];
@@ -238,6 +239,9 @@ export const sizePictures = Effect.fnUntraced(function* (
       Effect.forkIn(scope),
     );
   });
+  // The worker repeats the same result object while its successor builds.
+  // A new subscription has no previous pixels and must skip a rejected file.
+  const rejected = new WeakSet<CadLocalResult>();
   const withEstimates: WithEstimates = (input, results, issue) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -439,8 +443,10 @@ export const sizePictures = Effect.fnUntraced(function* (
                 sameJson(last.source, visible.coverage.source)))
           )
             prior = undefined;
+          const repeat = !picture && result && rejected.has(result);
           // A synced-body drawing is already visible while the strict pass runs.
-          if (state.rebuilding !== null && state.rebuilding !== revision && !picture) return state;
+          if (state.rebuilding !== null && state.rebuilding !== revision && !picture && !repeat)
+            return state;
           if (
             revision === undefined ||
             state.partPicture ||
@@ -452,7 +458,23 @@ export const sizePictures = Effect.fnUntraced(function* (
             return state;
           }
           const draft = yield* mirror.readDraft(input).pipe(Effect.orElseSucceed(() => null));
-          if (!draft || draft.revision !== revision) return state;
+          // The save can reach this stream before the worker starts. Keep
+          // the decision for the repeated result, including its own labels.
+          if (!draft || draft.revision !== revision) {
+            if (!repeat) return state;
+            if (
+              !draft?.manifest ||
+              (!draft.operations.length && !draft.variableChanges.length) ||
+              draft.workingFilesProblem ||
+              draft.partLooks?.length ||
+              draft.otherParts?.length ||
+              !sameJson(draft.manifest.source, prior?.picture.coverage.source)
+            )
+              prior = undefined;
+            return prior?.kept?.result === result
+              ? { ...state, retained: { ...prior.picture, coverage: prior.kept.coverage } }
+              : { ...state, result: null };
+          }
           const coverage = picture?.coverage ?? result?.coverage;
           const source = draft.manifest?.source;
           if (!source || (!draft.operations.length && !draft.variableChanges.length)) {
@@ -484,6 +506,10 @@ export const sizePictures = Effect.fnUntraced(function* (
           ) {
             const held = retainedCoverage(previous, draft);
             if (held && (!modelId || losesEdits(held, coverage))) {
+              if (result) {
+                rejected.add(result);
+                previous.kept = { result, coverage: held };
+              }
               prior = previous;
               return { ...state, retained: { ...previous.picture, coverage: held } };
             }

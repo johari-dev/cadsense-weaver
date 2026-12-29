@@ -3993,6 +3993,11 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
 const endings = [
   "undo",
   "undo last edit",
+  "busy",
+  "busy undo",
+  "busy restored",
+  "busy restart",
+  "busy clear",
   "new base",
   "insertion",
   "undo omission",
@@ -4068,6 +4073,11 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
       });
       if (end === "insertion" || end === "recreated edits")
         yield* world.edit(mine, [addLast(reflect, (yield* draft).baseFeatures.at(-1)!.featureId)]);
+      if (end.startsWith("busy"))
+        yield* world.edit(mine, [
+          addLast(reverseSolids[0]!, (yield* draft).baseFeatures.at(-1)!.featureId),
+          addLast(reverseSolids[1]!, reflect.featureId),
+        ]);
       if (end === "restore solid")
         yield* world.edit(mine, [
           { _tag: "delete-feature", featureId: (yield* draft).baseFeatures.at(-1)!.featureId },
@@ -4077,6 +4087,66 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         end === "undo omission" ? { thk: "22 mm", gap: "8 mm" } : { thk: "22 mm" },
       );
       const before = yield* publish(true, end === "undo");
+      if (end.startsWith("busy")) {
+        // The worker finished with a file but lost both body edits. A save,
+        // then a busy notification, repeat that file before the next result.
+        yield* setValues(world, { thk: "30 mm" });
+        const rejected = yield* publish(false, false, true);
+        assert.strictEqual(rejected.retained?.draftRevision, before.result!.draftRevision);
+        assert.deepEqual(
+          rejected.retained?.coverage.features.map((f) => [f.featureId, f.drawn]),
+          [
+            ["copy", true],
+            ["remove", true],
+          ],
+        );
+        const repeat = Effect.fnUntraced(function* (rebuilding: number | null) {
+          yield* SubscriptionRef.set(status, {
+            rebuilding,
+            result: rejected.result,
+            ...(rebuilding === null && { placingDraft: true as const }),
+          });
+          return yield* SubscriptionRef.changes(seen).pipe(
+            Stream.filter((s) => s !== rejected && s?.rebuilding === rebuilding),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+            Effect.timeout("3 seconds"),
+          );
+        });
+        yield* setValues(world, { thk: "32 mm" });
+        const saved = yield* repeat(null);
+        const busy = yield* repeat((yield* draft).revision);
+        if (end === "busy restart") {
+          const fresh = yield* world.rebuilds
+            .withEstimates(input, SubscriptionRef.changes(status), () => Effect.die("no estimate"))
+            .pipe(Stream.runHead, Effect.map(Option.getOrThrow), Effect.timeout("3 seconds"));
+          assert.isNull(fresh.result);
+          assert.isUndefined(fresh.retained);
+          return;
+        }
+        assert.deepEqual(busy?.retained, rejected.retained);
+        assert.deepEqual(saved?.retained, rejected.retained);
+        if (end === "busy undo") {
+          yield* setValues(world, { thk: "30 mm" });
+          assert.deepEqual((yield* repeat((yield* draft).revision))?.retained, rejected.retained);
+        }
+        if (end === "busy clear") {
+          yield* world.edit(mine, [
+            { _tag: "delete-feature", featureId: reverseSolids[1]!.featureId },
+            { _tag: "delete-feature", featureId: reflect.featureId },
+          ]);
+          yield* setValues(world, {});
+          assert.isUndefined((yield* repeat((yield* draft).revision))?.retained);
+          assert.isUndefined((yield* publish(false)).retained);
+        } else if (end === "busy restored") {
+          const restored = yield* publish(true);
+          assert.isUndefined(restored.retained);
+          assert.strictEqual(restored.result?.draftRevision, (yield* draft).revision);
+        } else {
+          assert.deepEqual((yield* publish(false, false, true)).retained, rejected.retained);
+        }
+        return;
+      }
       if (end === "restore solid") {
         const { baseFeatures } = yield* draft;
         yield* world.edit(mine, [addLast(baseFeatures[1]!, baseFeatures[0]!.featureId)]);
