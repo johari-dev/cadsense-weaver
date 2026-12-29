@@ -214,6 +214,8 @@ export class DraftWriter {
       readonly explain: (failure: SaveFailure) => string;
       /** Set for an edit that reads the version list. Says that the list did not arrive in time. */
       readonly historyProblem?: string;
+      /** The server accepted the edit. The rows on screen may still be catching up. */
+      readonly onCommitted?: (revision: number) => void;
     },
     build: BuildEdit,
   ): Promise<EditProblem> {
@@ -246,6 +248,7 @@ export class DraftWriter {
       });
       if (saved._tag === "Failure") return input.explain(saved);
       this.#own.add(saved.value.revision);
+      input.onCommitted?.(saved.value.revision);
       // A document step or a save that crossed a merge can include changes
       // this writer hasn't seen. Never build the next edit on the old base.
       if (edit.step || saved.value.revision > revision + 1) {

@@ -31,8 +31,14 @@ export function CadSizeField(props: {
   readonly unknownVariable: (expression: string) => string | null;
   /** It is a size in a Variable Studio, and not in a feature. */
   readonly isShared?: boolean;
+  /** A standalone studio can show this revision before the size rows arrive. */
+  readonly newestRevision?: number | undefined;
   /** `expected` is the value the user was replacing, so a change by anyone else is not overwritten. */
-  readonly onSave: (expression: string, expected: string) => Promise<EditProblem>;
+  readonly onSave: (
+    expression: string,
+    expected: string,
+    onCommitted: (revision: number) => void,
+  ) => Promise<EditProblem>;
   /** What the field holds now, null while it is empty, unfinished or as saved. */
   readonly onSizeChange: (expression: string | null) => void;
   /** The field closed with text that was not saved, so its own message is gone. */
@@ -100,7 +106,17 @@ export function CadSizeField(props: {
   const startTyping = useEffectEvent(() =>
     props.onTyping(() => (queued.current?.text ?? savedText.current) === input.current?.value),
   );
-  const isTyping = typed !== null;
+  // Only the exact text accepted by the server can release the model early.
+  // Further typing, even in this same field, needs its own hold.
+  const [committed, setCommitted] = useState<{
+    typed: NonNullable<typeof typed>;
+    revision: number;
+  }>();
+  const isTyping =
+    typed !== null &&
+    (committed?.typed !== typed ||
+      props.newestRevision === undefined ||
+      props.newestRevision < committed.revision);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the model for as long as the text is not saved, also if the field goes away
   useEffect(() => (isTyping ? startTyping() : undefined), [isTyping]);
 
@@ -149,7 +165,9 @@ export function CadSizeField(props: {
     const expected = queued.current?.expression ?? size.expression;
     const mine = { expression, text: typed.text };
     queued.current = mine;
-    const failure = await props.onSave(expression, expected);
+    const failure = await props.onSave(expression, expected, (revision) => {
+      if (queued.current === mine) setCommitted({ typed, revision });
+    });
     // A newer value is on its way, and reports for both.
     if (queued.current !== mine) return;
     queued.current = null;

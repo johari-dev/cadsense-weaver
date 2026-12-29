@@ -156,10 +156,12 @@ it.each(["48 mm", "36 mm"])("checks late size rows against %s after Send", async
   app.cad.holdDrafts(read.promise);
   await act(() => app.cad.set({ draft: sizeDraft(4, "48 mm"), ...rebuilt(rebuiltHere(4)) }));
   await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 4 });
-  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await expect.element(button("Clay view"), SLOW).toBeEnabled();
+  expect(button("Measure").element()).toBeDisabled();
   expect(live.size).toBeUndefined();
   await act(() => read.resolve());
   await expect.poll(() => live.size).toBe("48 mm");
+  await expect.element(button("Measure")).toBeEnabled();
   const count = app.asked.length;
   await act(() =>
     app.cad.set({
@@ -863,7 +865,7 @@ it.each([false, true])(
 
 // A saved size holds its text while the server rereads the draft. That wait must not
 // hold back its picture, enable picks on a different revision, or discard later typing.
-it.each(["ready", "repeat", "newer edit", "measuring", "two saves"])(
+it.each(["ready", "repeat", "newer edit", "measuring", "two saves", "later typing"])(
   "shows a committed size before readDraft returns (%s)",
   async (order) => {
     const initial = sizeDraft(3, "48 mm");
@@ -935,13 +937,19 @@ it.each(["ready", "repeat", "newer edit", "measuring", "two saves"])(
       await expect.element(button("Clay view"), SLOW).toBeEnabled();
       expect(button("Measure").element()).toBeDisabled();
     }
-    if (order === "newer edit") {
+    if (order === "later typing") await userEvent.fill(field, "55 mm");
+    if (order === "newer edit" || order === "later typing") {
       await act(() =>
         app.cad.set({
           draft: { ...draft, revision: 5, variableChanges: sizeDraft(5, "42 mm").variableChanges },
           ...rebuilt(rebuiltHere(5)),
         }),
       );
+      if (order === "later typing") {
+        expect(app.asked.at(-1)).toMatchObject({ draftRevision: 4 });
+        expect(field.element()).toHaveValue("55 mm");
+        await userEvent.keyboard("{Escape}");
+      }
       await expect.poll(() => app.asked.at(-1)).toMatchObject({ draftRevision: 5 });
       await expect.element(button("Clay view"), SLOW).toBeEnabled();
       expect(button("Measure").element()).toBeDisabled();
@@ -950,7 +958,7 @@ it.each(["ready", "repeat", "newer edit", "measuring", "two saves"])(
     if (order === "repeat") await expect.element(warning.first()).toBeVisible();
     await expect
       .element(field)
-      .toHaveValue(order === "newer edit" || order === "two saves" ? "42 mm" : "60 mm");
+      .toHaveValue(order === "ready" || order === "repeat" ? "60 mm" : "42 mm");
     await expect.element(field).toHaveAttribute("data-saved");
     await expect.element(button("Measure")).toBeEnabled();
     await expect.element(button("Section")).toBeEnabled();
