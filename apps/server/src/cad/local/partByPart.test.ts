@@ -1032,33 +1032,38 @@ it("does not infer identity from equal shapes with split outlines", () => {
 
   // The pattern itself did not change, but it copied the exchanged seeds.
   // Inserting or removing the moves has to invalidate all four copies too.
-  const row = repeatPair(bodyOf("Pair"));
-  const repeated = [...before, row];
-  const exchanged = [...moved, row];
-  const file = readShapeFile(asOnshape(repeated));
-  const synced = joinParts(
-    file.header.parts.map((part, i) => ({
-      from: file,
-      part: { ...part, partId: "J" + i },
-    })),
-  )!;
-  // Moves after the pattern change only the originals. Moving the exact
-  // same operations across it changes only the copies, in either direction.
-  const afterwards = [...repeated, ...moved.slice(before.length)];
-  const originals = ["J0", "J1"];
-  const copies = ["J2", "J3", "J4", "J5"];
-  for (const [original, edited, doubtful] of [
-    [repeated, repeated, []],
-    [repeated, exchanged, [...originals, ...copies]],
-    [exchanged, repeated, [...originals, ...copies]],
-    [repeated, afterwards, originals],
-    [afterwards, repeated, originals],
-    [exchanged, afterwards, copies],
-    [afterwards, exchanged, copies],
-  ] as const) {
-    const result = builder().buildPartly(given(edited), { ...given(original), onshape: synced })!;
-    expect(result.made).toHaveLength(0);
-    expect.soft(result.doubtful.map((p) => p.partId).sort()).toEqual(doubtful);
+  for (const selector of [
+    bodyOf("Pair"),
+    "qBodyType(qEverything(EntityType.BODY), BodyType.SOLID)",
+  ]) {
+    const row = repeatPair(selector);
+    const repeated = [...before, row];
+    const exchanged = [...moved, row];
+    const file = readShapeFile(asOnshape(repeated));
+    const synced = joinParts(
+      file.header.parts.map((part, i) => ({
+        from: file,
+        part: { ...part, partId: "J" + i },
+      })),
+    )!;
+    // Moves after the pattern change only the originals. Moving the exact
+    // same operations across it changes only the copies, in either direction.
+    const afterwards = [...repeated, ...moved.slice(before.length)];
+    const originals = ["J0", "J1"];
+    const copies = ["J2", "J3", "J4", "J5"];
+    for (const [original, edited, doubtful] of [
+      [repeated, repeated, []],
+      [repeated, exchanged, [...originals, ...copies]],
+      [exchanged, repeated, [...originals, ...copies]],
+      [repeated, afterwards, originals],
+      [afterwards, repeated, originals],
+      [exchanged, afterwards, copies],
+      [afterwards, exchanged, copies],
+    ] as const) {
+      const result = builder().buildPartly(given(edited), { ...given(original), onshape: synced })!;
+      expect(result.made).toHaveLength(0);
+      expect.soft(result.doubtful.map((p) => p.partId).sort()).toEqual(doubtful);
+    }
   }
 });
 

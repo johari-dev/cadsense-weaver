@@ -65,21 +65,32 @@ const makersOf = ({ createdBy, alsoCreatedBy = [] }: Part) =>
 const meet = (one: Iterable<string>, others: ReadonlySet<string>) =>
   [...one].some((id) => others.has(id));
 
-/** What made the bodies that a feature did something to in a rebuild, also those that it left nothing of. */
+/** Record the makers a feature worked on separately from those it only copied. */
 const workIn = (rebuild: Rebuild, featureId: string) => {
   const index = rebuild.features.findIndex((one) => one.featureId === featureId);
   const makers = new Set<string>();
-  if (index < 0 || rebuild.leftOut.includes(featureId)) return makers;
+  const seeds = new Set<string>();
+  if (index < 0 || rebuild.leftOut.includes(featureId)) return { makers, seeds };
   const [had, has] = [rebuild.models[index]!.geometry, rebuild.models[index + 1]!.geometry];
-  if (had === has) return makers;
+  if (had === has) return { makers, seeds };
   const bodies = new Set<string>();
   for (const one of has.entities.values())
     if (had.entities.get(one.id) !== one) bodies.add(one.body);
   for (const one of had.entities.values()) if (!has.entities.has(one.id)) bodies.add(one.body);
-  for (const id of bodies)
+  for (const id of bodies) {
     for (const body of [had.entities.get(id), has.entities.get(id)])
       for (const maker of body ? makersOf(body) : []) makers.add(maker);
-  return makers;
+    // A query for all solids names no makers. Read the actual seeds at
+    // creation, while they still exist and before any subsequent moves.
+    for (const origin of has.origins.get(id) ?? []) {
+      if (origin.kind !== "COPY" || origin.operation[0] !== featureId) continue;
+      for (const source of origin.from) {
+        const seed = had.entities.get(source);
+        if (seed) for (const maker of makersOf(seed)) seeds.add(maker);
+      }
+    }
+  }
+  return { makers, seeds };
 };
 
 /** Follow a swept body's boundary through the sketch region to the original drawn curves.
@@ -311,7 +322,7 @@ export const partByPart = ({
     return { family, old, current, gone, made, isKnown };
   });
 
-  const currentWork = new Map<string, ReadonlySet<string>>();
+  const currentWork = new Map<string, ReturnType<typeof workIn>>();
   const draftWork = (id: string) => {
     const work = currentWork.get(id) ?? workIn(draft, id);
     currentWork.set(id, work);
@@ -322,7 +333,7 @@ export const partByPart = ({
   const workOf = ({ featureId }: OnshapeFeature) => {
     const work =
       works.get(featureId) ??
-      new Set([...draftWork(featureId), ...(base.work.get(featureId) ?? [])]);
+      new Set([...draftWork(featureId).makers, ...(base.work.get(featureId)?.makers ?? [])]);
     works.set(featureId, work);
     return work;
   };
@@ -348,7 +359,7 @@ export const partByPart = ({
   const history = (
     maker: string,
     list: readonly OnshapeFeature[],
-    work: (id: string) => ReadonlySet<string> | undefined,
+    work: (id: string) => ReturnType<typeof workIn> | undefined,
   ) => {
     const sources = new Set([maker]);
     const steps: string[] = [];
@@ -356,7 +367,8 @@ export const partByPart = ({
       const { featureId: id } = list[i]!;
       if (sources.delete(id)) {
         for (const seed of changes.shapedBy.get(id) ?? []) sources.add(seed);
-      } else if (!meet(work(id) ?? [], sources)) continue;
+        for (const seed of work(id)?.seeds ?? []) sources.add(seed);
+      } else if (!meet(work(id)?.makers ?? [], sources)) continue;
       steps.push(id);
       if (!sources.size) break;
     }
