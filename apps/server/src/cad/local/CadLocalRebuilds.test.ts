@@ -3813,7 +3813,7 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
             return span;
           },
         });
-        let comparisonFile: string | undefined;
+        const comparing = yield* Deferred.make<void>();
         const file = new Uint8Array([1, 2, 3]);
         const sizes: number[][] = [];
         const started = yield* Deferred.make<void>();
@@ -3844,15 +3844,20 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
         ).pipe(
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
-            // The publishing span may already be over by the time the file arrives.
+            // The Undo cache reads the same file before rebuild can finish.
+            // Only delay the comparison until after publication.
             readFile: (path) =>
-              fs
-                .readFile(path)
-                .pipe(
-                  Effect.tap(() =>
-                    path === comparisonFile ? Deferred.await(allowComparison) : Effect.void,
-                  ),
+              fs.readFile(path).pipe(
+                Effect.tap(
+                  Effect.gen(function* () {
+                    if (order !== "handoff") return;
+                    const span = yield* Effect.currentSpan.pipe(Effect.orElseSucceed(() => null));
+                    if (span?.name !== "CadLocalRebuilds.compareEstimate") return;
+                    yield* Deferred.succeed(comparing, undefined);
+                    yield* Deferred.await(allowComparison);
+                  }),
                 ),
+              ),
           }),
         );
         yield* world.rebuild(other);
@@ -3919,7 +3924,6 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
           Effect.suspend(() => {
             const { modelId, bytes } = world.saved.get(mine)!;
             const target = path.join(folder, modelId + ".cadm");
-            if (order === "handoff") comparisonFile = target;
             return fs.writeFile(target, Buffer.from(bytes, "base64")).pipe(Effect.orDie);
           }),
         );
@@ -3975,6 +3979,7 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
         assert.isTrue(records.every((s) => !s.partPicture || !s.estimate));
         assert.isUndefined(records.at(-1)?.estimate);
         assert.isAbove(verdict.partly!.made.length, 0);
+        if (order === "handoff") yield* Deferred.await(comparing).pipe(Effect.timeout("5 seconds"));
         yield* Deferred.succeed(allowComparison, undefined);
         yield* setValues(world, { thk: "23 mm" });
         const next = yield* world.rebuild();
