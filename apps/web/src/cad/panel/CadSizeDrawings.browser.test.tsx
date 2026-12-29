@@ -2,7 +2,15 @@ import { CadBatchId, OnshapeElementId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { batchOf, CHANGES, draftOf, MOVED, rebuiltHere, SYNCED } from "../../../test/fakeCad";
+import {
+  batchOf,
+  CHANGES,
+  draftOf,
+  milestoneOf,
+  MOVED,
+  rebuiltHere,
+  SYNCED,
+} from "../../../test/fakeCad";
 import { threadWithHistory } from "../../../test/fakeEnvironment";
 import { act } from "../../../test/render";
 import type { CadViewer } from "../viewer/cadViewerTypes";
@@ -881,6 +889,7 @@ it.each([
   "later typing",
   "restoring",
   "section",
+  "milestone",
 ])("shows a committed size before readDraft returns (%s)", async (order) => {
   const initial = sizeDraft(3, "48 mm");
   const sizes = {
@@ -982,6 +991,29 @@ it.each([
   expect(warning.elements()).toHaveLength(0);
   if (order === "ready")
     await app.panel.screenshot({ path: "__screenshots__/cad-panel/committed-size.png" });
+  if (order === "milestone") {
+    const file = Promise.withResolvers<void>();
+    using _finish = { [Symbol.dispose]: () => file.resolve() };
+    app.waiting.of = ["milestone"];
+    app.waiting.for = file.promise;
+    await act(() =>
+      app.cad.set({
+        milestones: [milestoneOf("Gears", 2)],
+        milestoneShapes: { "milestone-2": rebuiltHere(2) },
+      }),
+    );
+    await button(/^Gears, a milestone/).click();
+    await expect.poll(() => app.asked.at(-1)?._tag).toBe("milestone");
+    const viewer = live.viewer!;
+    const picked = vi.fn();
+    using _off = { [Symbol.dispose]: viewer.onSelect(picked) };
+    await page.elementLocator(viewer.canvas).click();
+    await viewer.capture();
+    expect(picked).not.toHaveBeenCalled();
+    file.resolve();
+    await expect.poll(app.model, SLOW).toBe("milestone");
+    return;
+  }
   if (order === "two saves") {
     await userEvent.fill(field, "42 mm");
     await userEvent.keyboard("{Enter}");

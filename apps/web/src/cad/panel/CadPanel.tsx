@@ -1390,16 +1390,17 @@ function OpenedPartStudio(props: {
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
   const cutting = cutPart === openPart;
-  // The previous canvas still receives clicks during a download, even
-  // though the editor has no viewer until the next drawing is live.
-  const [canvasViewer, setCanvasViewer] = useState(viewer);
-  if (viewer && canvasViewer !== viewer) setCanvasViewer(viewer);
+  // A request for another model leaves the previous canvas interactive.
+  // Change its pick mode only when the viewer reports a live drawing.
+  const [blockedViewer, setBlockedViewer] = useState<CadViewer | null>(null);
+  if (viewer && blockedViewer !== (savedSizePending ? viewer : null))
+    setBlockedViewer(savedSizePending ? viewer : null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- switch the shared viewer's pick mode before it can receive input
   useLayoutEffect(() => {
-    if (!canvasViewer || !savedSizePending) return;
-    canvasViewer.setPickMode("none");
-    return () => canvasViewer.setPickMode("geometry");
-  }, [canvasViewer, savedSizePending]);
+    if (!blockedViewer) return;
+    blockedViewer.setPickMode("none");
+    return () => blockedViewer.setPickMode("geometry");
+  }, [blockedViewer]);
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
   // A milestone is not the draft, so there is nothing on it to edit. What is only there while a button is
   // held is not for editing either.
