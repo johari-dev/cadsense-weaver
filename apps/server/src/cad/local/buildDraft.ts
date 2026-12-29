@@ -740,7 +740,7 @@ export const makeBuilder = (
     // partByPart takes every unchanged mesh straight from the synced file.
     const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made, previousDrawing);
     if (drawn === "undrawable") return null;
-    const { withheld, ...shown } = partByPart({
+    const { withheld, unchanged, ...shown } = partByPart({
       onshape: original.onshape,
       known,
       base,
@@ -769,9 +769,7 @@ export const makeBuilder = (
     });
     // A solved sketch or construction plane can change placement without
     // changing a single source mesh. Never resurrect a removed solid.
-    const source =
-      shown.file ??
-      (input.changesOnly && !changes.gone.size && !shown.made.length ? original.onshape : null);
+    const source = shown.file ?? (unchanged ? original.onshape : null);
     if (input.bodyEdits && source) {
       // Only the maker and its input sketches describe this body's dimensions.
       // Following every upstream pick also counts unrelated sizes on other bodies.

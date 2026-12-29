@@ -18,7 +18,7 @@ import * as Schema from "effect/Schema";
 import { isJsonObject } from "../batch/sameFeatureJson.ts";
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
 
-function actsOnBodies(f: OnshapeFeature) {
+export function actsOnBodies(f: OnshapeFeature) {
   if (f.namespace) return false;
   if (f.featureType === "transform" || f.featureType === "deleteBodies") return true;
   if (f.featureType !== "mirror" && f.featureType !== "linearPattern") return false;
@@ -59,13 +59,11 @@ export function bodyEdits(draft: CadDraft, mode: "worker" | "estimate" = "worker
   const last = workingFeatures.findLastIndex((f) => existing.has(f.featureId));
   if (last < 0) return null;
   const added = workingFeatures.slice(last + 1);
-  // The worker must see every operation through the last sketch, cut or
-  // feature pattern. Estimates can omit those and keep independent body edits.
-  const edits =
-    mode === "estimate"
-      ? added.filter(actsOnBodies)
-      : added.slice(added.findLastIndex((f) => !actsOnBodies(f)) + 1);
-  return edits.length ? edits : null;
+  // Once a body operation uses synced solids, later engine operations
+  // cannot see its result. Keep the tail in order to report those omissions.
+  const first = added.findIndex(actsOnBodies);
+  if (first < 0) return null;
+  return mode === "estimate" ? added.filter(actsOnBodies) : added.slice(first);
 }
 
 const Parameter = Schema.Struct({
@@ -539,11 +537,14 @@ export function previewBodies(
   const targets = new Map<string, readonly string[]>();
   let applied = false;
   let refusal: string;
+  let needsEngine = false;
   for (const feature of edits) {
     const { featureId } = feature;
     if (byFeature.has(featureId)) return null;
     refusal = "The local drawing cannot apply this operation to the available bodies.";
-    const step = prepare(feature);
+    if (!actsOnBodies(feature)) needsEngine = true;
+    if (needsEngine) refusal = "The local engine cannot continue from the drawn bodies.";
+    const step = needsEngine ? null : prepare(feature);
     if (!step) {
       if (!unavailable) return null;
       omitted.add(featureId);

@@ -12,13 +12,14 @@ import { isJsonObject } from "../batch/sameFeatureJson.ts";
 import { diffFeatures, sameJson } from "../mirror/featureList.ts";
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import type { BuiltPartly } from "./buildDraft.ts";
-import { bodyEdits } from "./previewBodies.ts";
+import { actsOnBodies, bodyEdits } from "./previewBodies.ts";
 
 // Only set operations distribute over the remaining bodies. A selection
 // by index, volume, etc. could change even on a previously untouched part.
 const independent = new Set([
   "qCreatedBy",
   "qSketchRegion",
+  "sketchEntityQuery",
   "qUnion",
   "qIntersection",
   "qSubtraction",
@@ -126,7 +127,7 @@ export function independentRemovals(draft: CadDraft, { parts, bodyQueries }: Cad
     workingFeatures: before,
     operations: diffFeatures(baseFeatures, before),
   };
-  const edits = new Set(bodyEdits(restored));
+  const edits = new Set(bodyEdits(restored)?.filter(actsOnBodies));
   const bodies = new Set<string>();
   const names = new Set<string>();
   for (const id of removed) {

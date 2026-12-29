@@ -199,7 +199,7 @@ export const partByPart = ({
   readonly changes: Changes;
   readonly sizeOnly: boolean;
   readonly changesOnly?: boolean;
-}): PartByPart => {
+}): PartByPart & { unchanged: boolean } => {
   const theirs = readShapeFile(onshape);
   const ours = drawn && readShapeFile(drawn);
   const keepsOutlines = sameOutlines(original, features);
@@ -613,10 +613,12 @@ export const partByPart = ({
   };
   const level = levelOf();
   const kept = theirs.header.parts.filter(({ partId }) => !replaced.has(partId));
+  const unchanged = !shown.length && !replaced.size;
   return {
+    unchanged,
     ...(level && { level }),
     file:
-      changesOnly && !shown.length && !replaced.size
+      changesOnly && unchanged
         ? null
         : joinParts([...kept.map((part) => ({ from: theirs, part })), ...shown]),
     doubtful: kept.flatMap(({ partId, name }) => (doubtful.has(partId) ? [{ partId, name }] : [])),
