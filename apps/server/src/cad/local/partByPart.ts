@@ -65,21 +65,32 @@ const makersOf = ({ createdBy, alsoCreatedBy = [] }: Part) =>
 const meet = (one: Iterable<string>, others: ReadonlySet<string>) =>
   [...one].some((id) => others.has(id));
 
-/** What made the bodies that a feature did something to in a rebuild, also those that it left nothing of. */
+/** Record the makers a feature worked on separately from those it only copied. */
 const workIn = (rebuild: Rebuild, featureId: string) => {
   const index = rebuild.features.findIndex((one) => one.featureId === featureId);
   const makers = new Set<string>();
-  if (index < 0 || rebuild.leftOut.includes(featureId)) return makers;
+  const seeds = new Set<string>();
+  if (index < 0 || rebuild.leftOut.includes(featureId)) return { makers, seeds };
   const [had, has] = [rebuild.models[index]!.geometry, rebuild.models[index + 1]!.geometry];
-  if (had === has) return makers;
+  if (had === has) return { makers, seeds };
   const bodies = new Set<string>();
   for (const one of has.entities.values())
     if (had.entities.get(one.id) !== one) bodies.add(one.body);
   for (const one of had.entities.values()) if (!has.entities.has(one.id)) bodies.add(one.body);
-  for (const id of bodies)
+  for (const id of bodies) {
     for (const body of [had.entities.get(id), has.entities.get(id)])
       for (const maker of body ? makersOf(body) : []) makers.add(maker);
-  return makers;
+    // A query for all solids names no makers. Read the actual seeds at
+    // creation, while they still exist and before any subsequent moves.
+    for (const origin of has.origins.get(id) ?? []) {
+      if (origin.kind !== "COPY" || origin.operation[0] !== featureId) continue;
+      for (const source of origin.from) {
+        const seed = had.entities.get(source);
+        if (seed) for (const maker of makersOf(seed)) seeds.add(maker);
+      }
+    }
+  }
+  return { makers, seeds };
 };
 
 /** Follow a swept body's boundary through the sketch region to the original drawn curves.
@@ -311,12 +322,18 @@ export const partByPart = ({
     return { family, old, current, gone, made, isKnown };
   });
 
+  const currentWork = new Map<string, ReturnType<typeof workIn>>();
+  const draftWork = (id: string) => {
+    const work = currentWork.get(id) ?? workIn(draft, id);
+    currentWork.set(id, work);
+    return work;
+  };
   const works = new Map<string, ReadonlySet<string>>();
   /** That, now and before. What it cuts here it can miss in Onshape, and the other way round. */
   const workOf = ({ featureId }: OnshapeFeature) => {
     const work =
       works.get(featureId) ??
-      new Set([...workIn(draft, featureId), ...(base.work.get(featureId) ?? [])]);
+      new Set([...draftWork(featureId).makers, ...(base.work.get(featureId)?.makers ?? [])]);
     works.set(featureId, work);
     return work;
   };
@@ -336,6 +353,39 @@ export const partByPart = ({
   // that is made with it later, and to all that this works on. It is kept from where on each part is in doubt.
   const doubtful = new Map<string, number>();
   const removed = original.filter(({ featureId }) => !at.has(featureId));
+  // Moves preserve the creator, and can exchange identical siblings. Walk
+  // backwards so each pattern reads its seeds only up to the time it ran.
+  // Compare order too: the same moves before and after a pattern differ.
+  const history = (
+    maker: string,
+    list: readonly OnshapeFeature[],
+    work: (id: string) => ReturnType<typeof workIn> | undefined,
+  ) => {
+    const sources = new Set([maker]);
+    const steps: string[] = [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const { featureId: id } = list[i]!;
+      if (sources.delete(id)) {
+        for (const seed of changes.shapedBy.get(id) ?? []) sources.add(seed);
+        for (const seed of work(id)?.seeds ?? []) sources.add(seed);
+      } else if (!meet(work(id)?.makers ?? [], sources)) continue;
+      steps.push(id);
+      if (!sources.size) break;
+    }
+    return steps;
+  };
+  const touchedMakers = new Map<string, boolean>();
+  const touched = (maker: string) => {
+    const cached = touchedMakers.get(maker);
+    if (cached !== undefined) return cached;
+    const was = history(maker, original, (id) => base.work.get(id));
+    const current = history(maker, features, draftWork);
+    const different =
+      was.length !== current.length ||
+      was.some((id, i) => id !== current[i] || changes.features.has(id));
+    touchedMakers.set(maker, different);
+    return different;
+  };
   const unsure = new Map<ReadonlySet<string>, number>();
   const infected = new Set<string>();
   const lower = <Key>(all: Map<Key, number>, key: Key, since: number) => {
@@ -365,15 +415,13 @@ export const partByPart = ({
       if (!other || twin === undefined) continue;
       const sibling = (one: Part) => wayOf(one) === wayOf(part);
       // Split curves give neither sibling a usable profile. Equal geometry
-      // then only suffices while their source has not changed.
+      // then only suffices while the operations on them are unchanged.
       if (
         !sibling(other) ||
         other.profile !== part.profile ||
         (!part.profile &&
           (old.filter(sibling).length > 1 || current.filter(sibling).length > 1) &&
-          makersOf(part).some(
-            (maker) => changes.features.has(maker) || meet(madeWith(maker), changes.features),
-          ))
+          makersOf(part).some(touched))
       )
         lower(doubtful, twin, -1);
     }

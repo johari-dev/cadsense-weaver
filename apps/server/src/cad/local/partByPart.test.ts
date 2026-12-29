@@ -934,6 +934,30 @@ it("pairs siblings by their original sketch profiles when the discs trade places
   for (const part of redrawn.made) expect(part).not.toHaveProperty("syncedPartId");
 });
 
+const repeatPair = (entities: string) => ({
+  btType: "BTMFeature-134",
+  featureId: "Row",
+  featureType: "linearPattern",
+  name: "Row",
+  suppressed: false,
+  parameters: [
+    choice("patternType", "PatternType", "PART"),
+    choice("operationType", "NewBodyOperationType", "NEW"),
+    query("entities", entities),
+    query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+    { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "100 mm" },
+    {
+      btType: "BTMParameterQuantity-147",
+      parameterId: "instanceCount",
+      expression: "3",
+      isInteger: true,
+    },
+    flag("oppositeDirection", false),
+    flag("isCentered", false),
+    flag("hasSecondDir", false),
+  ],
+});
+
 // A divided circle still makes one cylinder, but the split curves cannot
 // prove which cylinder is which when the two sets of regions trade places.
 it("does not infer identity from equal shapes with split outlines", () => {
@@ -977,6 +1001,69 @@ it("does not infer identity from equal shapes with split outlines", () => {
     )!;
     expect(result.made).toHaveLength(0);
     expect(result.doubtful.map((p) => p.partId).sort()).toEqual(swap ? ["J0", "J1"] : []);
+  }
+  // A move retains the original maker. The sketch and extrusion can both
+  // stay unchanged while later moves swap their indistinguishable outputs.
+  const move = (x: number, dx: number) => ({
+    btType: "BTMFeature-134",
+    featureId: "Move" + x,
+    name: "Move" + x,
+    featureType: "transform",
+    suppressed: false,
+    parameters: [
+      query("entities", `qClosestTo(${bodyOf("Pair")}, vector(${x}, 0, 5) * millimeter)`),
+      choice("transformType", "TransformType", "TRANSLATION_3D"),
+      ...["dx", "dy", "dz"].map((parameterId) => ({
+        btType: "BTMParameterQuantity-147",
+        parameterId,
+        expression: (parameterId === "dx" ? dx : 0) + " mm",
+      })),
+      flag("makeCopy", false),
+    ],
+  });
+  const moved = [...before, move(0, 60), move(30, -30), move(60, -30)];
+  const swapped = worker.buildPartly(given(moved), base, prepared)!;
+  expect(swapped.features.slice(-3).map((f) => f.status)).toEqual(["OK", "OK", "OK"]);
+  expect(swapped.made).toHaveLength(0);
+  expect(swapped.doubtful.map((p) => p.partId).sort()).toEqual(["J0", "J1"]);
+  const undone = builder().buildPartly(given(before), { ...given(moved), onshape })!;
+  expect(undone.made).toHaveLength(0);
+  expect(undone.doubtful.map((p) => p.partId).sort()).toEqual(["J0", "J1"]);
+
+  // The pattern itself did not change, but it copied the exchanged seeds.
+  // Inserting or removing the moves has to invalidate all four copies too.
+  for (const selector of [
+    bodyOf("Pair"),
+    "qBodyType(qEverything(EntityType.BODY), BodyType.SOLID)",
+  ]) {
+    const row = repeatPair(selector);
+    const repeated = [...before, row];
+    const exchanged = [...moved, row];
+    const file = readShapeFile(asOnshape(repeated));
+    const synced = joinParts(
+      file.header.parts.map((part, i) => ({
+        from: file,
+        part: { ...part, partId: "J" + i },
+      })),
+    )!;
+    // Moves after the pattern change only the originals. Moving the exact
+    // same operations across it changes only the copies, in either direction.
+    const afterwards = [...repeated, ...moved.slice(before.length)];
+    const originals = ["J0", "J1"];
+    const copies = ["J2", "J3", "J4", "J5"];
+    for (const [original, edited, doubtful] of [
+      [repeated, repeated, []],
+      [repeated, exchanged, [...originals, ...copies]],
+      [exchanged, repeated, [...originals, ...copies]],
+      [repeated, afterwards, originals],
+      [afterwards, repeated, originals],
+      [exchanged, afterwards, copies],
+      [afterwards, exchanged, copies],
+    ] as const) {
+      const result = builder().buildPartly(given(edited), { ...given(original), onshape: synced })!;
+      expect(result.made).toHaveLength(0);
+      expect.soft(result.doubtful.map((p) => p.partId).sort()).toEqual(doubtful);
+    }
   }
 });
 
@@ -1024,34 +1111,9 @@ it.each(["two regions", "a region and its copy", "two independent sketches"])(
         extrude!,
         ...(copied ? [copy] : []),
         ...(separate ? [{ ...other, entities: [at(second, swap ? 0 : 0.03)] }, seed!] : []),
-        {
-          btType: "BTMFeature-134",
-          featureId: "Row",
-          featureType: "linearPattern",
-          name: "Row",
-          suppressed: false,
-          parameters: [
-            choice("patternType", "PatternType", "PART"),
-            choice("operationType", "NewBodyOperationType", "NEW"),
-            query(
-              "entities",
-              copied || separate
-                ? `qUnion([${bodyOf("Pair")}, ${bodyOf("Copy")}])`
-                : bodyOf("Pair"),
-            ),
-            query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
-            { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "100 mm" },
-            {
-              btType: "BTMParameterQuantity-147",
-              parameterId: "instanceCount",
-              expression: "3",
-              isInteger: true,
-            },
-            flag("oppositeDirection", false),
-            flag("isCentered", false),
-            flag("hasSecondDir", false),
-          ],
-        },
+        repeatPair(
+          copied || separate ? `qUnion([${bodyOf("Pair")}, ${bodyOf("Copy")}])` : bodyOf("Pair"),
+        ),
       ];
     };
     const before = row(false);
