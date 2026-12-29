@@ -4076,6 +4076,13 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
 const endings = [
   "undo",
   "undo last edit",
+  "busy",
+  "busy undo",
+  "busy restored",
+  "busy restart",
+  "busy second viewer",
+  "busy refusal",
+  "busy clear",
   "new base",
   "insertion",
   "undo omission",
@@ -4186,7 +4193,7 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         ]);
       if (end === "insertion" || end === "recreated edits")
         yield* world.edit(mine, [addLast(reflect, (yield* draft).baseFeatures.at(-1)!.featureId)]);
-      if (end === "renamed pair")
+      if (end === "renamed pair" || end.startsWith("busy"))
         yield* world.edit(mine, [
           addLast(reverseSolids[0]!, (yield* draft).baseFeatures.at(-1)!.featureId),
           addLast(reverseSolids[1]!, reflect.featureId),
@@ -4200,6 +4207,137 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         end === "undo omission" ? { thk: "22 mm", gap: "8 mm" } : { thk: "22 mm" },
       );
       const before = yield* publish(true, end === "undo");
+      if (end.startsWith("busy")) {
+        // The worker finished with a file but lost both body edits. A save,
+        // then a busy notification, repeat that file before the next result.
+        yield* setValues(world, { thk: "30 mm" });
+        const rejected = yield* publish(false, false, true);
+        assert.strictEqual(rejected.retained?.draftRevision, before.result!.draftRevision);
+        assert.deepEqual(
+          rejected.retained?.coverage.features.map((f) => [f.featureId, f.drawn]),
+          [
+            ["copy", true],
+            ["remove", true],
+          ],
+        );
+        const repeat = Effect.fnUntraced(function* (rebuilding: number | null) {
+          yield* SubscriptionRef.set(status, {
+            rebuilding,
+            result: rejected.result,
+            ...(rebuilding === null && { placingDraft: true as const }),
+          });
+          return yield* SubscriptionRef.changes(seen).pipe(
+            Stream.filter((s) => s !== rejected && s?.rebuilding === rebuilding),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+            Effect.timeout("3 seconds"),
+          );
+        });
+        if (end === "busy refusal") {
+          // A failed check can return the local result to the panel.
+          const draftRevision = rejected.result!.draftRevision;
+          const problem = {
+            featureId: reflect.featureId,
+            name: "Mirror",
+            featureType: "mirror",
+            status: "ERROR" as const,
+            reason: null,
+            parameterId: null,
+            operationIndex: 0,
+            brokenBefore: false,
+          };
+          yield* SubscriptionRef.set(status, {
+            rebuilding: null,
+            result: rejected.result,
+            preview: {
+              _tag: "failed",
+              draftRevision,
+              problems: [problem],
+              partial: {
+                _tag: "partial",
+                draftRevision,
+                batchId: CadBatchId.make("checked"),
+                modelId: "checked",
+                omitted: 1,
+                featureIds: {},
+              },
+            },
+            verdict: { _tag: "disagrees", draftRevision, causes: [{ _tag: "failed", problem }] },
+          });
+          const shown = yield* SubscriptionRef.changes(seen).pipe(
+            Stream.filter((s) => s?.preview?._tag === "failed"),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+            Effect.timeout("3 seconds"),
+          );
+          assert.isUndefined(shown?.retained);
+          assert.strictEqual(shown?.result, rejected.result);
+          yield* setValues(world, { thk: "32 mm" });
+          const busy = yield* repeat((yield* draft).revision);
+          assert.strictEqual(busy?.result, rejected.result);
+          assert.isUndefined(busy?.retained);
+          return;
+        }
+        // A second panel opened before the save has already displayed
+        // the partial result. Only the first panel has the older drawing.
+        const second = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
+        const secondAt = (matches: (s: CadLocalRebuild) => boolean) =>
+          SubscriptionRef.changes(second).pipe(
+            Stream.filter((s) => !!s && matches(s)),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+            Effect.timeout("3 seconds"),
+          );
+        if (end === "busy second viewer") {
+          yield* world.rebuilds
+            .withEstimates(input, SubscriptionRef.changes(status), () => Effect.die("no estimate"))
+            .pipe(
+              Stream.runForEach((s) => SubscriptionRef.set(second, s)),
+              Effect.forkScoped,
+            );
+          assert.strictEqual((yield* secondAt(() => true))?.result, rejected.result);
+        }
+        yield* setValues(world, { thk: "32 mm" });
+        const saved = yield* repeat(null);
+        if (end === "busy second viewer")
+          assert.strictEqual((yield* secondAt((s) => !!s.placingDraft))?.result, rejected.result);
+        const busy = yield* repeat((yield* draft).revision);
+        if (end === "busy second viewer") {
+          const otherPanel = yield* secondAt((s) => s.rebuilding === busy?.rebuilding);
+          assert.strictEqual(otherPanel?.result, rejected.result);
+          assert.isUndefined(otherPanel?.retained);
+        }
+        if (end === "busy restart") {
+          const fresh = yield* world.rebuilds
+            .withEstimates(input, SubscriptionRef.changes(status), () => Effect.die("no estimate"))
+            .pipe(Stream.runHead, Effect.map(Option.getOrThrow), Effect.timeout("3 seconds"));
+          assert.isNull(fresh.result);
+          assert.isUndefined(fresh.retained);
+          return;
+        }
+        assert.deepEqual(busy?.retained, rejected.retained);
+        assert.deepEqual(saved?.retained, rejected.retained);
+        if (end === "busy undo") {
+          yield* setValues(world, { thk: "30 mm" });
+          assert.deepEqual((yield* repeat((yield* draft).revision))?.retained, rejected.retained);
+        }
+        if (end === "busy clear") {
+          yield* world.edit(mine, [
+            { _tag: "delete-feature", featureId: reverseSolids[1]!.featureId },
+            { _tag: "delete-feature", featureId: reflect.featureId },
+          ]);
+          yield* setValues(world, {});
+          assert.isUndefined((yield* repeat((yield* draft).revision))?.retained);
+          assert.isUndefined((yield* publish(false)).retained);
+        } else if (end === "busy restored") {
+          const restored = yield* publish(true);
+          assert.isUndefined(restored.retained);
+          assert.strictEqual(restored.result?.draftRevision, (yield* draft).revision);
+        } else {
+          assert.deepEqual((yield* publish(false, false, true)).retained, rejected.retained);
+        }
+        return;
+      }
       if (end === "restore solid") {
         const { baseFeatures } = yield* draft;
         yield* world.edit(mine, [addLast(baseFeatures[1]!, baseFeatures[0]!.featureId)]);

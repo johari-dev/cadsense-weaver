@@ -76,6 +76,7 @@ export function losesEdits(before?: CadDrawingCoverage, after?: CadDrawingCovera
 
 type Previous = {
   picture: NonNullable<CadLocalRebuild["retained"]>;
+  kept?: { result: CadLocalResult; coverage: CadDrawingCoverage };
   base: string;
   estimate: boolean;
   partly: CadLocalResult["partly"];
@@ -331,6 +332,9 @@ export const sizePictures = Effect.fnUntraced(function* (
       Effect.forkIn(scope),
     );
   });
+  // The worker repeats the same result object while its successor builds.
+  // A new subscription has no previous pixels and must skip a rejected file.
+  const rejected = new WeakSet<CadLocalResult>();
   const withEstimates: WithEstimates = (input, results, issue) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -514,6 +518,9 @@ export const sizePictures = Effect.fnUntraced(function* (
         // Only the current subscriber can still have these pixels. Never
         // reissue the old file or attach the older drawing to the new result.
         let prior: Previous | undefined;
+        // Another panel may have kept an older drawing instead of the
+        // result this one already received. Each keeps its own choice.
+        let accepted: CadLocalResult | null = null;
         const replacedThrough = (state: CadLocalRebuild) =>
           Math.max(
             state.verdict?.models ? state.verdict.draftRevision : -1,
@@ -544,8 +551,10 @@ export const sizePictures = Effect.fnUntraced(function* (
                 sameJson(last.source, visible.coverage.source)))
           )
             prior = undefined;
+          const repeat = !picture && result && result !== accepted && rejected.has(result);
           // A synced-body drawing is already visible while the strict pass runs.
-          if (state.rebuilding !== null && state.rebuilding !== revision && !picture) return state;
+          if (state.rebuilding !== null && state.rebuilding !== revision && !picture && !repeat)
+            return state;
           if (
             revision === undefined ||
             state.partPicture ||
@@ -557,7 +566,23 @@ export const sizePictures = Effect.fnUntraced(function* (
             return state;
           }
           const draft = yield* mirror.readDraft(input).pipe(Effect.orElseSucceed(() => null));
-          if (!draft || draft.revision !== revision) return state;
+          // The save can reach this stream before the worker starts. Keep
+          // the decision for the repeated result, including its own labels.
+          if (!draft || draft.revision !== revision) {
+            if (!repeat) return state;
+            if (
+              !draft?.manifest ||
+              (!draft.operations.length && !draft.variableChanges.length) ||
+              draft.workingFilesProblem ||
+              draft.partLooks?.length ||
+              draft.otherParts?.length ||
+              !sameJson(draft.manifest.source, prior?.picture.coverage.source)
+            )
+              prior = undefined;
+            return prior?.kept?.result === result
+              ? { ...state, retained: { ...prior.picture, coverage: prior.kept.coverage } }
+              : { ...state, result: null };
+          }
           const coverage = picture?.coverage ?? result?.coverage;
           const source = draft.manifest?.source;
           if (!source || (!draft.operations.length && !draft.variableChanges.length)) {
@@ -589,6 +614,10 @@ export const sizePictures = Effect.fnUntraced(function* (
           ) {
             const held = retainedCoverage(previous, draft);
             if (held && (!modelId || held.loses(coverage))) {
+              if (result) {
+                rejected.add(result);
+                previous.kept = { result, coverage: held.coverage };
+              }
               prior = previous;
               return { ...state, retained: { ...previous.picture, coverage: held.coverage } };
             }
@@ -674,9 +703,17 @@ export const sizePictures = Effect.fnUntraced(function* (
         );
         return Stream.zipLatestAll(states, SubscriptionRef.changes(rejections)).pipe(
           Stream.mapEffect(([state]) => keepPrevious(state)),
-          // Recheck after the async draft and model reads. A different
-          // subscriber may have rejected the source while we waited.
           Stream.map((state) => {
+            // Record the actual choice, including when a check ends retention.
+            if (
+              state.result &&
+              !state.retained &&
+              !state.estimate &&
+              (state.rebuilding === null || state.rebuilding === state.result.draftRevision)
+            )
+              accepted = state.result;
+            // Recheck after the async draft and model reads. A different
+            // subscriber may have rejected the source while we waited.
             const source = state.estimate && derived.get(state.estimate);
             if (!source || !blocked(source)) return state;
             if (shown?.picture === state.estimate) clear();
