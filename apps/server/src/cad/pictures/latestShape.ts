@@ -23,6 +23,8 @@ export interface LatestShape {
   /** Onshape built the first two. A `local` one is this computer's own rebuild of the draft. */
   readonly source: "synced" | "branch" | "local";
   readonly branch?: Pick<CadBatch, "batchId" | "checkedBranch">;
+  /** A previous drawing kept because the latest one lost edits. */
+  readonly retainedRevision?: number;
   /** A rebuild or comparison can replace a local drawing without editing the draft. */
   readonly isWithdrawn?: Effect.Effect<boolean>;
   /** Draft changes it does not have, as the draft has them now. */

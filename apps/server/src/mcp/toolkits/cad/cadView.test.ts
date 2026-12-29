@@ -1588,7 +1588,7 @@ live("separates partially drawn sizes from omitted bodies and wholly undrawn siz
       partsInShape: 3,
       parts: [
         { partId: "wall", name: "Wall" },
-        { partId: "floor", name: "Floor (grip tape)" },
+        { partId: "floor", name: "Plate (textured)" },
         { partId: "lid", name: "Lid" },
       ],
     };
@@ -1610,7 +1610,7 @@ live("separates partially drawn sizes from omitted bodies and wholly undrawn siz
             elementId: SIZES,
             name: "plate",
             drawn: false,
-            missingParts: [...rails, ...posts, "Floor (grip tape)", "Lid (missing Bore)"],
+            missingParts: [...rails, ...posts, "Plate (textured)", "Lid (missing Bore)"],
           },
           {
             elementId: SIZES,
@@ -1625,12 +1625,12 @@ live("separates partially drawn sizes from omitted bodies and wholly undrawn siz
     const view = yield* look();
     expect(view.notShown).toEqual([expect.stringContaining("#width")]);
     expect(view.shape).not.toMatch(/#wall|#plate/);
-    expect(view.notes).toContain("#plate isn't shown on: Floor (grip tape), Lid (missing Bore).");
+    expect(view.notes).toContain("#plate isn't shown on: Plate (textured), Lid (missing Bore).");
     expect(view.notes).toContain("Left out of this picture, not deleted: Rail 1–2, Post 1–8.");
     expect(view.notes.join(" ")).not.toMatch(/These parts do not show|Rail 1.*Rail 1/);
     expect(view.notes).toContain("No width result");
     world.result = { partsInShape: 3, parts: [{ partId: "wall", name: "Wall" }] };
-    world.fullParts = ["Wall", "Lid", "Floor (grip tape)"].map((name) => ({
+    world.fullParts = ["Wall", "Lid", "Plate (textured)"].map((name) => ({
       name,
       partId: name,
       shape: name,
@@ -1864,5 +1864,57 @@ live("after the last edit is undone only an explicit comparison shows the checke
     expect((yield* look()).modelId).toBe("thread-mine synced");
     expect((yield* look({ onshape: true })).modelId).toBe("thread-mine batch");
     expect(world.rebuilds).toBe(0);
+  }),
+);
+
+// The new wall size drew, but the mirror disappeared. The panel kept its
+// earlier picture. Its coverage, not the worker's, describes those pixels.
+live("shows the retained mirror and labels the new wall size missing", () =>
+  Effect.gen(function* () {
+    const { look, call, edit, draft, world, setValues, asked } = yield* connect(mine, [
+      sizes({ wall: "6 in" }),
+    ]);
+    yield* edit({
+      _tag: "add-feature",
+      afterFeatureId: OnshapeFeatureId.make(plateIds.edges),
+      feature: decodeFeature({
+        btType: "BTMFeature-134",
+        featureId: "mirror",
+        featureType: "mirror",
+        name: "Mirror plate",
+        parameters: [],
+      }),
+    });
+    const prior = rebuilt(yield* draft);
+    yield* setValues({ wall: "7 in" });
+    const now = yield* draft;
+    const rejected = rebuilt(now, "mirror");
+    world.savedModelId = rejected.modelId;
+    const retained = {
+      modelId: prior.modelId!,
+      draftRevision: prior.draftRevision,
+      coverage: {
+        ...prior.coverage!,
+        sizes: [{ elementId: SIZES, name: "wall", drawn: false }],
+      },
+    };
+    world.current = { rebuilding: null, result: rejected, retained };
+    const seen = yield* look();
+    expect(seen.modelId).toBe(prior.modelId);
+    expect(seen.shape).toContain("revision " + prior.draftRevision);
+    expect(seen.draftRevision).toBe(now.revision);
+    expect(seen.request.caption[0]?.text).toContain("#wall");
+    expect(seen.notShown).toHaveLength(1);
+    expect(seen.notes.join()).not.toContain("This pick finds nothing");
+    expect(world.rebuilds).toBe(0);
+    expect((yield* look({ onshape: true })).modelId).toBe("thread-mine synced");
+    world.duringDraw = Effect.sync(() => {
+      world.current = { rebuilding: null, result: rebuilt(now) };
+    });
+    const withdrawn = yield* call();
+    expect(withdrawn.isError).toBe(true);
+    expect(withdrawn.content[0]?.text).toContain("withdrawn");
+    expect(asked.map((a) => a.modelId)).not.toContain(rejected.modelId);
+    expect((yield* look()).modelId).toBe(rejected.modelId);
   }),
 );

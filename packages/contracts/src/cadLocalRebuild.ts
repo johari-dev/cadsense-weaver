@@ -101,6 +101,9 @@ export const CadDrawingCoverage = Schema.Struct({
       ...drawnEdit,
       /** A partially drawn size. These parts have not followed it yet. */
       missingParts: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+      /** A partial size (drawn: false). These parts may not show it. Unlike
+       * missingParts, their origin could not be verified. Name known misses first. */
+      uncertainParts: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
     }),
   ),
 });

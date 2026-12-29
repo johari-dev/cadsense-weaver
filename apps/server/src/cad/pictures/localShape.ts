@@ -1,5 +1,6 @@
 import type {
   CadDraft,
+  CadDrawingCoverage,
   CadLocalResult,
   CadLocalStop,
   CadOperation,
@@ -88,8 +89,16 @@ export const shapeFrom = (
   result: CadLocalResult,
   modelId: string,
 ): LatestShape => {
-  const absent = new Set(result.leftOut.map(({ featureId }) => featureId));
-  const coverage = result.coverage;
+  return localDrawing(draft, modelId, result.coverage, result);
+};
+
+const localDrawing = (
+  draft: CadDraft,
+  modelId: string,
+  coverage: CadDrawingCoverage | undefined,
+  result?: CadLocalResult,
+): LatestShape => {
+  const absent = new Set(result?.leftOut.map(({ featureId }) => featureId));
   const isShown = (operation: CadOperation) => {
     const id =
       operation._tag === "delete-feature" ? operation.featureId : operation.feature.featureId;
@@ -119,14 +128,20 @@ export const shapeFrom = (
     doubts: [
       ...refusedEdits(draft),
       ...(coverage ? undrawnReferences(draft, coverage) : []),
-      ...gapsOf(draft, result),
+      ...(result ? gapsOf(draft, result) : []),
+      ...(coverage?.features
+        .filter((f) => f.removed)
+        .map((f) => `Still shown from an earlier draft: ${f.name ?? f.featureId}.`) ?? []),
+      ...(coverage?.sizes
+        .filter((s) => s.removed)
+        .map((s) => `Still shown from an earlier draft: #${s.name}.`) ?? []),
       ...(coverage
         ? [
             ...coverage.features,
             ...coverage.sizes.filter((size) => !size.missingParts?.length),
           ].flatMap((one) =>
             // Coverage can fall back to the full rebuild's stop, even for a later edit.
-            !one.drawn && one.reason && one.reason !== result.stop?.message ? [one.reason] : [],
+            !one.drawn && one.reason && one.reason !== result?.stop?.message ? [one.reason] : [],
           )
         : []),
     ],
@@ -141,7 +156,7 @@ const matches = (draft: CadDraft, result: CadLocalResult) =>
   sameJson(result.coverage.source, draft.manifest?.source);
 
 const savedResult = (draft: CadDraft, saved: CadLocalRebuilds.RebuildState) =>
-  [saved.result, saved.partPicture?.result].find(
+  [saved.partPicture?.result, saved.result].find(
     (one): one is CadLocalResult =>
       !!one && matches(draft, one) && !!(one.modelId ?? one.partly?.modelId),
   );
@@ -152,17 +167,49 @@ export const localShape = Effect.fn("cad.localShape")(
     const mirror = yield* CadMirror.CadMirror;
     const models = yield* CadModels.CadModels;
     const before = initial ?? (yield* mirror.readDraft({ threadId }));
-    const ready = savedResult(before, yield* rebuilds.current({ threadId }));
+    const picture = () => rebuilds.current({ threadId }, "picture");
+    const initialState = yield* picture();
+    const ready =
+      initialState.retained && initialState.result?.draftRevision === before.revision
+        ? initialState.result
+        : savedResult(before, initialState);
     // A rebuild can outlive the caller's wait. It never asks Onshape.
     const result =
       ready ?? (yield* Fiber.join(yield* Effect.forkDetach(rebuilds.rebuild({ threadId }))));
     const draft = ready ? before : yield* mirror.readDraft({ threadId });
+    const state = ready ? initialState : yield* picture();
     const { draftRevision } = result;
     if (draftRevision !== draft.revision)
       return none(
         "The draft was edited while this computer rebuilt it. Look again to see it.",
         draft,
       );
+    if (state.pictureUnavailable)
+      return none("The previous drawing is no longer available.", draft);
+    const kept = state.retained;
+    if (kept) {
+      if (
+        state.result?.draftRevision !== draftRevision ||
+        kept.draftRevision >= draftRevision ||
+        !sameJson(kept.coverage.source, draft.manifest?.source)
+      )
+        return none("The previous drawing is not from this draft.", draft);
+      // Only the rebuild service can vouch for this older file. The local
+      // model slot already belongs to the worker result the panel declined.
+      const isWithdrawn = Effect.gen(function* () {
+        const now = yield* picture();
+        return now.result?.draftRevision !== draftRevision || !sameJson(now.retained, kept);
+      });
+      return {
+        draft,
+        reason: null,
+        shape: {
+          ...localDrawing(draft, kept.modelId, kept.coverage),
+          retainedRevision: kept.draftRevision,
+          isWithdrawn,
+        },
+      } satisfies LocalShape;
+    }
     const reason = reasonOf(draft, result.stop);
     const modelId = result.modelId ?? result.partly?.modelId;
     if (!modelId) {
@@ -186,8 +233,10 @@ export const localShape = Effect.fn("cad.localShape")(
     const isWithdrawn = Effect.gen(function* () {
       if (yield* Effect.isFailure(models.read({ threadId, source }))) return true;
       if (result.partly && rebuilds.isBlocked(result.partly)) return true;
-      if (!ready) return false;
-      const current = savedResult(draft, yield* rebuilds.current({ threadId }));
+      const latest = yield* picture();
+      if (latest.retained || latest.pictureUnavailable) return true;
+      if (!ready && (!draft.manifest || !state.result?.coverage)) return false;
+      const current = savedResult(draft, latest);
       return (
         !current ||
         (current.modelId ?? current.partly?.modelId) !== modelId ||
