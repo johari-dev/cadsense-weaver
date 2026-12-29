@@ -48,11 +48,11 @@ const describeRebuild = (
       if (originalStop?.reason === "not-supported" && originalStop.featureId === stop.featureId)
         return known || partly || leftOut.length ? [] : ["No complete local drawing of this part."];
       // The partial drawing can include a feature the full rebuild stopped at.
-      if (known?.features.some((edit) => edit.featureId === stop.featureId && !edit.drawn))
-        return [`The local rebuild stopped${at}.`];
+      const edited = known?.features.find((edit) => edit.featureId === stop.featureId);
+      if (edited) return edited.drawn ? [] : [`The local rebuild stopped${at}.`];
     }
     if (stop.reason === "failed" && !originalStop) return [happened];
-    if (known && (partly || stop.isFinal || stop.reason === "not-supported")) return [];
+    if (known && (partly || stop.isFinal)) return [];
     if (partly?.bodyPreview) return ["Local drawing from synced bodies."];
     return stop.isFinal
       ? [happened, "This is a local limitation. Keep the requested feature."]

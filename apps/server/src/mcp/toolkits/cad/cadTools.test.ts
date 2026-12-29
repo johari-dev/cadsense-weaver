@@ -2394,13 +2394,14 @@ live("an agent finds the feature its edit broke, and fixes it, without Onshape",
     yield* agent.build;
     expect(yield* check).toEqual(["The whole draft was rebuilt on this computer."]);
 
-    // The boss no longer reaches the plate's top, so the fillet around its foot has no edge left.
+    // Boss is drawn, but its new depth leaves the bore point without the face it picked.
     const saved = yield* agent.call("cad_edit", {
       revision: 1,
       edits: [update(ids.boss, quantity("depth", "2 mm"))],
     });
     const [broken = "", ...more] = yield* check;
-    expect(broken).toMatch(/^The rebuild on this computer (?:failed|stopped) at "/);
+    expect(broken).toContain(`stopped at "Bore point" (${ids.borePoint})`);
+    expect(more).toContain('Drawn locally: "Boss"');
     expect(more.join(" ")).not.toMatch(/cad_check|wait for/i);
     expect([broken, ...more].join(" ")).not.toMatch(/Onshape (?:rebuilt|failed|refused)/);
 
