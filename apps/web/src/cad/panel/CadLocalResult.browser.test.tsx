@@ -802,7 +802,7 @@ it("keeps the completed estimate when the next save leads the rebuild", async ()
 
 // With two consecutive undrawable saves the worker's previous result has
 // no file. Neither delivery order may replace the only live picture with Main.
-it.each(["worker first", "copy first"])(
+it.each(["worker first", "copy first", "worker finishes"])(
   "keeps the same picture across deletion, another edit and Undo until withdrawal (%s)",
   async (order) => {
     const raised = sizeDraft(6, "24 in");
@@ -857,14 +857,21 @@ it.each(["worker first", "copy first"])(
       steady();
       expect.soft(message.elements()).toHaveLength(1);
       const busy = { rebuilding: 8, result: kept(7).result };
-      if (order === "worker first") await act(() => app.cad.set({ rebuild: busy }));
+      if (order !== "copy first") await act(() => app.cad.set({ rebuild: busy }));
       else await act(() => app.cad.set({ draft: taller }));
       steady();
-      await act(() => app.cad.set({ draft: taller, rebuild: busy }));
-      await act(() => vi.advanceTimersByTime(1000));
-      steady();
-      expect.soft(page.getByText("“wallHeight” isn’t drawn yet.").elements()).toHaveLength(1);
-      await act(() => app.cad.set({ rebuild: kept(8) }));
+      if (order === "worker finishes") {
+        await act(() => app.cad.set({ rebuild: kept(8) }));
+        steady();
+        expect.soft(app.panel.element().textContent).not.toContain("wallHeight");
+        await act(() => app.cad.set({ draft: taller }));
+      } else {
+        await act(() => app.cad.set({ draft: taller, rebuild: busy }));
+        await act(() => vi.advanceTimersByTime(1000));
+        steady();
+        expect.soft(page.getByText("“wallHeight” isn’t drawn yet.").elements()).toHaveLength(1);
+        await act(() => app.cad.set({ rebuild: kept(8) }));
+      }
       steady();
       expect
         .soft(page.getByText(/“wallHeight” and 1 more can’t be shown yet/).elements())
@@ -885,3 +892,35 @@ it.each(["worker first", "copy first"])(
     expect(message.elements()).toHaveLength(0);
   },
 );
+
+// An earlier undrawn size belongs in the count and tooltip, never in the
+// number of features the user deleted.
+it("names the deletion separately from a missing size", async () => {
+  const sized = sizeDraft(3, "24 in");
+  const sizes = [{ ...sized.variableChanges[0]!, drawn: false }];
+  const belt = { featureId: OnshapeFeatureId.make("bolts"), name: "Bolt holes", drawn: false };
+  const state = (revision: number, features: (typeof belt)[]) => ({
+    rebuilding: null,
+    result: rebuiltHere(revision, null, { coverage: { source, features, sizes } }),
+  });
+  await using app = await openPanel(
+    { draft: sized, rebuild: state(3, []) },
+    { on: threadWithHistory("mixed-deletion", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  await act(() =>
+    app.cad.set({
+      draft: {
+        ...sized,
+        revision: 4,
+        operations: [{ _tag: "delete-feature", featureId: belt.featureId }],
+      },
+      rebuild: state(4, [belt]),
+    }),
+  );
+  const notice = page.getByText(/“Bolt holes” is deleted but still shown here\./);
+  await expect.element(notice, { timeout: 4000 }).toBeVisible();
+  expect(notice.element().textContent).toContain("+1");
+  await notice.hover();
+  await expect.element(page.getByText("Bolt holes, width"), { timeout: 4000 }).toBeVisible();
+});
