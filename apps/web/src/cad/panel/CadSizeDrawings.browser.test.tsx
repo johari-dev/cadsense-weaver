@@ -865,7 +865,7 @@ it.each([false, true])(
 
 // A saved size holds its text while the server rereads the draft. That wait must not
 // hold back its picture, enable picks on a different revision, or discard later typing.
-it.each(["ready", "repeat", "newer edit", "measuring", "two saves", "later typing"])(
+it.each(["ready", "repeat", "newer edit", "measuring", "two saves", "later typing", "restoring"])(
   "shows a committed size before readDraft returns (%s)",
   async (order) => {
     const initial = sizeDraft(3, "48 mm");
@@ -896,9 +896,29 @@ it.each(["ready", "repeat", "newer edit", "measuring", "two saves", "later typin
     using _release = { [Symbol.dispose]: () => read.resolve() };
     app.cad.holdDrafts(read.promise);
     if (order === "measuring") await button("Measure").click();
-    await userEvent.fill(field, "60 mm");
+    await userEvent.fill(field, order === "restoring" ? "36 mm" : "60 mm");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => app.cad.draft()?.revision).toBe(4);
+    if (order === "restoring") {
+      // The server drops a size change when it matches the original again.
+      await act(() =>
+        app.cad.set({
+          draft: { ...draft, revision: 4, variableChanges: [] },
+          ...rebuilt(null),
+        }),
+      );
+      await expect.poll(app.model, SLOW).toBe("synced");
+      await expect.element(button("Clay view"), SLOW).toBeEnabled();
+      expect(button("Measure").element()).toBeDisabled();
+      await act(() => userEvent.fill(field, "55 mm"));
+      expect(button("Measure").element()).toBeDisabled();
+      expect(button("Section").element()).toBeDisabled();
+      expect(page.getByText(/does not show your changes yet/).elements()).toHaveLength(0);
+      read.resolve();
+      await expect.element(button("Measure")).toBeEnabled();
+      expect(field.element()).toHaveValue("55 mm");
+      return;
+    }
     const result = order === "repeat" ? partialSize(4) : rebuiltHere(4);
     await act(() => app.cad.set(rebuilt(result)));
     if (order === "measuring") {

@@ -183,6 +183,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly threadKey: string;
     readonly branch: string | null;
     readonly source: CadModelSource;
+    readonly rowsRevision: number | null;
     readonly result: CadLocalResult | null;
     readonly provisional: boolean;
   } | null>(null);
@@ -602,17 +603,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isMilestoneShown = isFlipped && canFlip ? flippedTo === "version" : isMilestoneChosen;
     const draftSource = isFlipped && canFlip ? now : wanted;
     const source = isHeld ? held.source : isMilestoneShown ? milestoneSource! : draftSource;
-    // A second save may already be in flight. Compare the requested drawing
-    // directly with its rows, independent of which save answered last.
-    const savedSizePending =
-      !!draft &&
-      (source._tag === "local"
-        ? source.draftRevision > draft.revision
-        : !isHeld &&
-          source._tag === "synced" &&
-          !hasChanges &&
-          copy.draftRevision > draft.revision &&
-          !!sizesOf(draft));
+    // Hold the drawing and its required rows together. A new keystroke
+    // cannot make a restored Main safe to pick before those rows arrive.
+    const rowsRevision = isHeld
+      ? held.rowsRevision
+      : source._tag === "local"
+        ? source.draftRevision
+        : source._tag === "synced" && !hasChanges && sizesOf(draft)
+          ? copy.draftRevision
+          : null;
+    const savedSizePending = !!draft && rowsRevision !== null && rowsRevision > draft.revision;
     const result = isHeld
       ? held.result
       : isMilestoneShown
@@ -892,7 +892,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               setLookingAt((now) => now && { ...now, choice: again });
             }}
             onHoldModel={(isOn) =>
-              setHeld(isOn ? { threadKey, branch, source, result, provisional } : null)
+              setHeld(
+                isOn ? { threadKey, branch, source, rowsRevision, result, provisional } : null,
+              )
             }
             openEdits={openEdits}
           />
