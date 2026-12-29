@@ -300,6 +300,9 @@ export const finishedLocalResult = (rebuild: CadLocalRebuild | null, revision: n
     ? rebuild.result
     : null;
 
+export const hasCoverage = (coverage: CadDrawingCoverage | undefined) =>
+  !!(coverage?.features.length || coverage?.sizes.length);
+
 export function drawingCoverage(
   copy: LocalCopy,
   drawing: Pick<CadLocalResult, "draftRevision" | "coverage"> | null | undefined,
@@ -309,7 +312,6 @@ export function drawingCoverage(
   return coverage &&
     source &&
     drawing.draftRevision === copy.draftRevision &&
-    (coverage.features.length || coverage.sizes.length) &&
     isSamePart(coverage.source, source) &&
     coverage.source.microversionId === source.microversionId
     ? coverage
@@ -338,13 +340,17 @@ export function studioCheck(copy: LocalCopy, rebuild: CadLocalRebuild | null) {
       ? answer
       : undefined;
   const cause = verdict?._tag === "disagrees" ? verdict.causes[0] : undefined;
-  const hasDrawing = coverage ? !undrawnEdit(coverage) : !!model && !result?.stop;
+  // A stopped local rebuild can still represent the whole edit. Only
+  // a known omission lets an unchecked preview take its place.
+  const omitted = hasCoverage(coverage)
+    ? !!undrawnEdit(coverage)
+    : !!((result?.partly ?? result)?.leftOut.length || result?.partly?.missesParts);
   return {
     cause,
     file,
-    coverage,
+    coverage: hasCoverage(coverage) ? coverage : undefined,
     model,
-    hold: !!model && !!file && (cause !== undefined || (hasDrawing && verdict?._tag !== "agrees")),
+    hold: !!model && !!file && (cause !== undefined || (!omitted && verdict?._tag !== "agrees")),
   };
 }
 

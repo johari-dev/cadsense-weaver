@@ -106,22 +106,70 @@ it("names a confirmed feature failure even when there is no Onshape file", async
   await using app = await openPanel({ draft, rebuild });
   await expect.poll(app.model, SLOW).toBe("local");
   const failure = problem({ name: "Fillet 3" });
+  const refusal = {
+    preview: { _tag: "failed", draftRevision: 3, problems: [failure] },
+    verdict: {
+      _tag: "disagrees",
+      draftRevision: 3,
+      causes: [{ _tag: "failed", problem: failure }],
+    },
+  } as const;
+  const message = page.getByText("Onshape couldn’t build “Fillet 3”.");
+  const empty = { source, features: [], sizes: [] };
+  for (const drawing of [
+    rebuiltHere(3, null, { coverage: { ...empty, source: { ...source, microversionId: MOVED } } }),
+    rebuiltHere(3, null, { coverage: empty }),
+    rebuiltHere(3),
+    result,
+  ]) {
+    await act(() => app.cad.set({ rebuild: { ...rebuild, result: drawing, ...refusal } }));
+    expect
+      .soft(message.elements())
+      .toHaveLength(drawing.coverage?.source.microversionId === MOVED ? 0 : 1);
+    expect(show.elements()).toHaveLength(0);
+    expect(app.model()).toBe("local");
+  }
+  const partial = { ...preview, _tag: "partial", omitted: 1 } as const;
+  await act(() =>
+    app.cad.set({ rebuild: { ...rebuild, ...refusal, preview: { ...refusal.preview, partial } } }),
+  );
+  await expect.element(show).toBeEnabled();
+  expect(app.model()).toBe("local");
+  await show.click();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await expect.element(message).toBeVisible();
+});
+
+it("retains a local size with no proven omissions until the comparison is known", async () => {
+  const drawing = withoutPreview(3, {
+    partly: {
+      modelId: "drawn",
+      made: [{ partId: "plate", name: "Plate" }],
+      doubtful: [{ partId: "bolt", name: "Bolt" }],
+      features: [],
+      leftOut: [],
+      level: "probable",
+    },
+  });
+  await using app = await openPanel(
+    { draft: sizeDraft(3, "48 mm"), rebuild: { result: drawing, rebuilding: null } },
+    { on: threadWithHistory("unknown-coverage", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  await act(() => app.cad.set({ rebuild: { result: drawing, rebuilding: null, preview } }));
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  expect(app.asked.map((s) => s._tag)).toEqual(["local"]);
   await act(() =>
     app.cad.set({
       rebuild: {
-        ...rebuild,
-        preview: { _tag: "failed", draftRevision: 3, problems: [failure] },
-        verdict: {
-          _tag: "disagrees",
-          draftRevision: 3,
-          causes: [{ _tag: "failed", problem: failure }],
-        },
+        result: drawing,
+        rebuilding: null,
+        preview,
+        verdict: { _tag: "agrees", draftRevision: 3, models: { ...models, localModelId: "drawn" } },
       },
     }),
   );
-  await expect.element(page.getByText("Onshape couldn’t build “Fillet 3”.")).toBeVisible();
-  expect(show.elements()).toHaveLength(0);
-  expect(app.model()).toBe("local");
+  await expect.poll(app.model, SLOW).toBe("batch");
 });
 
 it.each(["feature", "size"] as const)(

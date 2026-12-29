@@ -52,6 +52,7 @@ import {
   type CadShape,
   type studioCheck,
   drawingCoverage,
+  hasCoverage,
   undrawnEdit,
   problemName,
   finishedLocalResult,
@@ -162,7 +163,7 @@ export function CadShapeRow(props: {
       ? null
       : issue
         ? { title: issue, text: null, isProblem: !!cause }
-        : coverage || (model && preview && preview._tag !== "failed")
+        : coverage || (model && preview)
           ? null
           : legacy;
   const milestoneName = useMilestoneName();
@@ -754,8 +755,8 @@ function useLocalNews(
   const messages = useMessages();
   if (copy.operationCount === 0 || !result) return null;
   if (preview) {
-    // The local file can be ready before its first frame. Only an actual
-    // refusal or loss of the exact preview needs to interrupt that drawing.
+    // Keep the fallback for drafts without a local drawing. A local file
+    // gets its news only from confirmed comparisons and drawing coverage.
     if (
       preview._tag === "ready" ||
       (preview._tag === "building" &&
@@ -881,7 +882,7 @@ export function CadShapeLabel(props: {
           : CloudIcon;
   const doubtful = milestone ? (result?.partly?.doubtful.length ?? 0) : 0;
   const count =
-    isDraft && !isPreview && result?.coverage
+    isDraft && !isPreview && hasCoverage(result?.coverage)
       ? 0
       : isDraft && shown.preview?._tag === "partial"
         ? shown.preview.omitted

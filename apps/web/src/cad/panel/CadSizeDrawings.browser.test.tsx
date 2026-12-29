@@ -1160,21 +1160,22 @@ it.each(["same", "probable", "restored", "different", "omitted", "missing"])(
           };
     // Undo before the first merge leaves a queued Send with the original
     // file. No bodies were rebuilt, and the branch preview has finished.
-    const restored = studioPicture(sent.manifest!.source, 3, "original");
     const drawing =
       value === "restored"
         ? {
             rebuild: {
               ...rebuilt(withoutPreview(3)).rebuild,
               partPicture: {
-                ...restored,
-                result: {
-                  ...restored.result,
+                source: sent.manifest!.source,
+                result: withoutPreview(3, {
                   partly: {
-                    ...restored.result.partly!,
+                    modelId: "original",
+                    features: [],
+                    made: [],
+                    leftOut: [],
                     doubtful: partial.partly!.doubtful,
                   },
-                },
+                }),
               },
             },
           }

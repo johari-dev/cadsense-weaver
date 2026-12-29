@@ -279,7 +279,7 @@ it("keeps Main quiet from the size edit through the first local frame", async ()
       },
     }),
   );
-  await expect.element(page.getByText("Onshape could not rebuild this change.")).toBeVisible();
+  expect(page.getByText("Onshape could not rebuild this change.").elements()).toHaveLength(0);
 });
 
 it("keeps the part wait through a second local run of the same edit", async () => {
@@ -1716,10 +1716,15 @@ it.each([380, 760])("keeps the part still under bottom notices at %i px", async 
         result: rebuiltHere(4),
         rebuilding: null,
         preview: { _tag: "failed", draftRevision: 4, problems: [problem()] },
+        verdict: {
+          _tag: "disagrees",
+          draftRevision: 4,
+          causes: [{ _tag: "failed", problem: problem() }],
+        },
       },
     }),
   );
-  expect(live.textContent).toContain("The edge this fillet used");
+  expect(live.textContent).toContain("Onshape couldn’t build “Bore lead-in”.");
   await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
   await expect.element(button("Measure"), SLOW).toBeVisible();
   for (const step of ["checking", "merging"] as const) {
