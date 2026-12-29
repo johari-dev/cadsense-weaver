@@ -2126,6 +2126,12 @@ const make = Effect.gen(function* () {
 
     yield* job.set({ ...job.saved, creatingBranch: true });
     const notCreated = () => job.set({ ...job.saved, creatingBranch: false });
+    // Even the last local save can outlast the scheduled edit. No POST
+    // means cleanup needn't look for a branch with a lost reply.
+    if (job.obsolete && (yield* obsoletePreview(job, "scheduled"))) {
+      yield* notCreated();
+      return null;
+    }
     const branch = yield* job.onshape.createBranch(branchName(job.saved)).pipe(
       Effect.tapError((error) => (mayHaveLanded(error) ? Effect.void : notCreated())),
       rejected("create-branch"),
@@ -3979,7 +3985,11 @@ const make = Effect.gen(function* () {
         if (!isUntouched || version !== versionAfter) return yield* stopped("branch-changed");
       }
       // First, so that it cannot go out a second time, whatever fails from here on.
-      if (index === 0) yield* job.set({ ...job.saved, tables: { ...tables, isSending: true } });
+      if (index === 0) {
+        yield* job.set({ ...job.saved, tables: { ...tables, isSending: true } });
+        // A reused branch can start here without creating a workspace.
+        if (job.obsolete && (yield* obsoletePreview(job, "scheduled"))) return;
+      }
       yield* job.onshape.writeTable(branchId, table.before.elementId, rowsToSend(table.after)).pipe(
         Effect.tapError((error) =>
           index > 0 || mayHaveLanded(error) ? Effect.void : job.set({ ...job.saved, tables }),
@@ -4178,7 +4188,7 @@ const make = Effect.gen(function* () {
     const isResumed = job.saved.start !== null;
     const isMadeEarlier = !isResumed && job.saved.batch.branchWorkspaceId !== null;
     const branchId = yield* ensureBranch(job);
-    if (job.obsolete && (yield* Deferred.isDone(job.obsolete))) return;
+    if (branchId === null || (job.obsolete && (yield* Deferred.isDone(job.obsolete)))) return;
     if (job.saved.previewThread !== undefined) {
       // If the branch was made during a Send, main could already contain its new features.
       // Stop before writing unless the check knows all their ids.
@@ -5757,6 +5767,7 @@ const make = Effect.gen(function* () {
   };
   interface Drawing {
     readonly job: Job;
+    readonly scheduled: boolean;
     readonly joining: Deferred.Deferred<Job>;
     reads?: {
       readonly branchId: OnshapeWorkspaceId;
@@ -6119,7 +6130,31 @@ const make = Effect.gen(function* () {
     return { ...result, draftRevision: part.batch.plan.draftRevision };
   });
 
-  const preview = Effect.fn("CadBatches.preview")(function* (threadId: ThreadId, part: SavedBatch) {
+  // Discard removes the branch but deliberately keeps the edited files and
+  // revision. Only a new viewer may ask to restore that missing picture.
+  const needsCheck = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    revision: number,
+    draft: CadDraft,
+  ) {
+    if (
+      draft.revision !== revision ||
+      !draft.manifest ||
+      draft.workingFilesProblem !== null ||
+      (!draft.variableChanges.length && sameJson(draft.baseFeatures, draft.workingFeatures))
+    )
+      return false;
+    const sent = yield* SubscriptionRef.get(yield* open(threadId));
+    return (
+      !sent || sent.batch.plan.draftRevision !== revision || !isFrom(sent, draft.manifest.source)
+    );
+  });
+
+  const preview = Effect.fn("CadBatches.preview")(function* (
+    threadId: ThreadId,
+    part: SavedBatch,
+    scheduled: boolean,
+  ) {
     const { documentId } = part.batch.plan.source;
     const current = yield* mirror.readDraft({ threadId });
     if (
@@ -6129,6 +6164,7 @@ const make = Effect.gen(function* () {
       !isFrom(part, current.manifest.source)
     )
       return null;
+    if (scheduled && !(yield* needsCheck(threadId, current.revision, current))) return null;
     const old = yield* readPreview(documentId);
     let replacement: SavedBatch | null = null;
     const kept = old && (yield* keptPreview(threadId, part, old.saved));
@@ -6168,13 +6204,10 @@ const make = Effect.gen(function* () {
         const sent = yield* SubscriptionRef.get(yield* open(threadId));
         // Discard can finish during the typing delay or while this preview waits for Send.
         if (refusedCheck(sent, part)) return null;
-        if (
-          sent &&
-          isFrom(sent, source) &&
-          sent.batch.plan.draftRevision === current.revision &&
-          sent.batch.state._tag !== "discarded"
-        )
-          return { sent: sent.batch.batchId };
+        if (sent && isFrom(sent, source) && sent.batch.plan.draftRevision === current.revision) {
+          if (scheduled) return null;
+          if (sent.batch.state._tag !== "discarded") return { sent: sent.batch.batchId };
+        }
         if (yield* FiberSet.size(sends)) return "sending" as const;
         const next = withState(
           {
@@ -6192,6 +6225,7 @@ const make = Effect.gen(function* () {
         );
         const active: Drawing = {
           job,
+          scheduled,
           joining: yield* Deferred.make<Job>(),
           finished: yield* Deferred.make<boolean>(),
         };
@@ -6291,6 +6325,13 @@ const make = Effect.gen(function* () {
   // Observe the actual check for both a local rebuild gap and an assembly placement gap.
   // A mesh displayed by Send isn't a verdict, and the panel may hide an unavailable result.
   const observed = new Map<ThreadId, SubscriptionRef.SubscriptionRef<CadDraftPreview | null>>();
+  const observationFor = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const prior = observed.get(threadId);
+    if (prior) return prior;
+    const ref = yield* SubscriptionRef.make<CadDraftPreview | null>(null);
+    observed.set(threadId, ref);
+    return ref;
+  });
   const comparisons = yield* FiberMap.make<ThreadId>();
   const remember = Effect.fnUntraced(function* (threadId: ThreadId, answer: BranchPreview) {
     const refusal = refusalOf(answer);
@@ -6350,7 +6391,7 @@ const make = Effect.gen(function* () {
       yield* FiberMap.run(
         quietChecks,
         threadId,
-        previewFor(threadId, draftRevision, true, true).pipe(Stream.runDrain),
+        previewFor(threadId, draftRevision, true, "retry").pipe(Stream.runDrain),
         { onlyIfMissing: true },
       );
     }
@@ -6364,7 +6405,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     draftRevision: number,
     early = false,
-    quiet = false,
+    quiet?: "timer" | "retry",
   ): Stream.Stream<BranchPreview | null> => {
     const unavailable: CadDraftPreview = { _tag: "unavailable", draftRevision, reason: "unknown" };
     const start = Effect.gen(function* () {
@@ -6412,7 +6453,7 @@ const make = Effect.gen(function* () {
         // Cancelling a listener must never interrupt a write between Onshape's reply and our
         // record of it. Queued jobs re-read the revision under the lock before doing anything.
         const attempt = Effect.forkIn(
-          previews.withLock(manifest.source.documentId, preview(threadId, part)),
+          previews.withLock(manifest.source.documentId, preview(threadId, part, quiet === "timer")),
           scope,
         ).pipe(Effect.flatMap(Fiber.join));
         let result = yield* attempt;
@@ -6506,10 +6547,11 @@ const make = Effect.gen(function* () {
 
   // Undo can reach disk before the rebuild notification while we wait for the
   // workspace list or write history. Check again before starting the next phase.
-  const obsoletePreview = Effect.fnUntraced(function* (job: Job) {
+  const obsoletePreview = Effect.fnUntraced(function* (job: Job, only?: "scheduled") {
     if (!job.obsolete) return false;
     const active = drawingNow.get(job.saved.batch.plan.source.documentId);
-    if (active?.job === job && !active.release) yield* supersede(active);
+    if (active?.job === job && !active.release && (!only || active.scheduled))
+      yield* supersede(active);
     return yield* Deferred.isDone(job.obsolete);
   });
 
@@ -6527,6 +6569,20 @@ const make = Effect.gen(function* () {
     notifiedRevision?: number,
   ) {
     const { job } = drawing;
+    if (drawing.scheduled) {
+      const draft = yield* mirror
+        .readDraft({ threadId: job.threadId })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (
+        !draft?.manifest ||
+        draft.manifest.accountId !== job.saved.accountId ||
+        draft.manifest.apiVersion !== job.saved.apiVersion ||
+        !isFrom(job.saved, draft.manifest.source) ||
+        !(yield* needsCheck(job.threadId, job.saved.batch.plan.draftRevision, draft))
+      )
+        yield* stopDrawing(drawing);
+      return;
+    }
     const current = yield* mirror.readDraft({ threadId: job.threadId });
     if (current.revision === job.saved.batch.plan.draftRevision) return;
     if (notifiedRevision !== undefined && current.revision !== notifiedRevision) return;
@@ -6716,9 +6772,7 @@ const make = Effect.gen(function* () {
         const scope = yield* Effect.scope;
         const geometry = yield* verdictFor(threadId);
         const kept = yield* reopenPreview(threadId).pipe(Effect.orElseSucceed(() => null));
-        const status =
-          observed.get(threadId) ?? (yield* SubscriptionRef.make<CadDraftPreview | null>(null));
-        observed.set(threadId, status);
+        const status = yield* observationFor(threadId);
         const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
         const watching: OpenPanels = panels.get(threadId) ?? new Map();
         panels.set(threadId, watching);
@@ -6934,18 +6988,11 @@ const make = Effect.gen(function* () {
         }
         yield* Effect.sleep("10 seconds");
         const draft = yield* mirror.readDraft({ threadId });
-        if (draft.revision !== draftRevision) return;
-        if (
-          !draft.manifest ||
-          draft.workingFilesProblem ||
-          (!draft.variableChanges.length && sameJson(draft.baseFeatures, draft.workingFeatures))
-        )
-          return;
         // Never impersonate a panel. In particular the next tool must not see
         // progress and wait on it, or treat a signed-out check as a refusal.
-        if (!observed.has(threadId))
-          observed.set(threadId, yield* SubscriptionRef.make<CadDraftPreview | null>(null));
-        yield* previewFor(threadId, draft.revision, true, true).pipe(Stream.runDrain);
+        yield* observationFor(threadId);
+        if (!(yield* needsCheck(threadId, draftRevision, draft))) return;
+        yield* previewFor(threadId, draftRevision, true, "timer").pipe(Stream.runDrain);
       }).pipe(Effect.ignore()),
     );
   });
@@ -8080,7 +8127,19 @@ const make = Effect.gen(function* () {
         }),
       );
       if (job.saved.refusal) yield* retireRefusedPreview(job);
-      if (!isLost) return yield* dropModel(job);
+      if (!isLost) {
+        yield* dropModel(job);
+        // Send may have won before the timer produced any picture. Leave the
+        // same retry signal as a missing check for a viewer opened later.
+        const { draftRevision } = job.saved.batch.plan;
+        if (!job.saved.refusal && agentEdits.get(job.threadId) === draftRevision)
+          yield* SubscriptionRef.update(yield* observationFor(job.threadId), (prior) =>
+            prior && prior.draftRevision >= draftRevision
+              ? prior
+              : ({ _tag: "unavailable", draftRevision, reason: "unknown" } as const),
+          );
+        return;
+      }
       // A lost merge may have landed until its branch was gone. Now it cannot any more. Without an answer
       // the user is told that main may hold it.
       const { isUnknown } = yield* settleIfThere(job, input).pipe(

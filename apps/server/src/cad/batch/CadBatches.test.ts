@@ -5748,6 +5748,154 @@ const previewed = (world: World) =>
     Effect.timeout("6 seconds"),
   );
 
+// Discard keeps the working files and revision. The timer must not recreate
+// the workspace Send just removed, or start checking a superseded edit.
+for (const action of ["Discard", "Send", "Undo", "Sync", "Close", "wait"]) {
+  scenario(`Preview: P6 quiet timer after ${action}`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Boss", "depth", "106 mm"));
+      yield* world.built(true);
+      yield* world.checkDraft();
+      const watching = yield* Effect.forkScoped(world.preview());
+      yield* TestClock.adjust("8 seconds");
+      assert.deepEqual(world.onshape.calls, []);
+      if (action === "Send" || action === "Discard") {
+        assert.strictEqual((yield* applyAndSettle(world)).state._tag, "ready-to-merge");
+        if (action === "Discard") yield* world.discard;
+      } else if (action === "Undo") world.change(() => world.draft().baseFeatures);
+      else if (action === "Sync") world.sync();
+      else if (action === "Close") world.closePart();
+      const calls = world.onshape.calls.length;
+      const reads = world.sessionReads();
+      yield* TestClock.adjust("2 seconds");
+      if (action === "wait") {
+        yield* world.observed().pipe(
+          Stream.filter((p) => p?._tag === "ready"),
+          Stream.runHead,
+        );
+        assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+        assert.lengthOf(world.onshape.calls.filter(isUpdate), 1);
+        assert.isFalse(world.onshape.calls.some(isMerge));
+      } else {
+        yield* Fiber.join(watching);
+        assert.lengthOf(world.onshape.calls, calls);
+        assert.strictEqual(world.sessionReads(), reads);
+        assert.lengthOf(world.onshape.branches(), action === "Send" ? 1 : 0);
+      }
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
+
+scenario("Preview: P6 quiet timer waits for sign-in across Send and Discard", (world) =>
+  Effect.gen(function* () {
+    yield* world.sessionStarted;
+    world.change(setValue("Boss", "depth", "106 mm"));
+    yield* world.built(true);
+    const waiting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    world.onRestart(
+      Stream.fromEffect(
+        Deferred.succeed(waiting, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as(owner),
+        ),
+      ),
+    );
+    yield* world.checkDraft();
+    const watching = yield* Effect.forkScoped(world.preview());
+    yield* TestClock.adjust("10 seconds");
+    yield* Deferred.await(waiting);
+    world.onRestart(Stream.make(owner));
+    yield* applyAndSettle(world);
+    yield* world.discard;
+    const calls = world.onshape.calls.length;
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(watching);
+    assert.lengthOf(world.onshape.calls, calls);
+    assert.lengthOf(world.onshape.branches(), 0);
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+);
+
+for (const when of ["before", "after"]) {
+  scenario(
+    `Preview: P6 quiet timer cancelled by Send, Discard ${when} wake, later viewer`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(setValue("Boss", "depth", "106 mm"));
+        yield* world.built();
+        yield* world.checkDraft();
+        const watching = yield* Effect.forkScoped(world.preview());
+        yield* TestClock.adjust("8 seconds");
+        yield* applyAndSettle(world);
+        if (when === "before") yield* world.discard;
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(watching);
+        if (when === "after") yield* world.discard;
+        assert.lengthOf(world.onshape.branches(), 0);
+        assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+        const reopened = yield* Effect.forkScoped(previewed(world));
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual((yield* Fiber.join(reopened))._tag, "ready");
+        assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 2);
+      }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
+
+// Close before the POST must prevent it. Once Onshape has the request,
+// record its answer and retire the branch instead.
+for (const when of ["before", "during"]) {
+  scenario(`Preview: P6 quiet timer loses the draft ${when} the first write`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Boss", "depth", "106 mm"));
+      yield* world.built(true);
+      if (when === "before")
+        world.holdSave(
+          true,
+          Effect.sync(() => world.holdSave(true, Effect.sync(world.closePart))),
+        );
+      else world.onshape.interfere({ on: isCreateBranch, after: Effect.sync(world.closePart) });
+      yield* world.checkDraft();
+      const watching = yield* Effect.forkScoped(world.preview());
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(watching);
+      assert.isFalse(world.isPartOpen());
+      if (when === "before") assert.deepEqual(world.onshape.calls, []);
+      else assert.lengthOf(world.onshape.calls.filter(isDeleteBranch), 1);
+      assert.lengthOf(world.onshape.branches(), 0);
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
+
+scenario(
+  "Preview: P6 quiet timer loses the shared size while saving on a reused branch",
+  (world) =>
+    Effect.gen(function* () {
+      world.changeVariable("height", "24 mm");
+      yield* world.built();
+      yield* world.checkDraft();
+      yield* TestClock.adjust("10 seconds");
+      yield* world.preview();
+      assert.lengthOf(world.onshape.calls.filter(isTableWrite), 1);
+      world.sync();
+      world.changeVariable();
+      yield* world.built();
+      world.holdSave(
+        true,
+        Effect.sync(() => world.holdSave(true, Effect.sync(world.undoVariable))),
+      );
+      yield* world.checkDraft();
+      const watching = yield* Effect.forkScoped(world.preview());
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(watching);
+      assert.lengthOf(world.draft().variableChanges, 0);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(world.onshape.calls.filter(isTableWrite), 1);
+      assert.lengthOf(world.onshape.branches(), 0);
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  plate,
+  withSizes,
+);
+
 // An open viewer must neither suppress a complete edit's check nor start a
 // duplicate for an incomplete one. A delayed save callback must not win.
 for (const complete of [true, false]) {
