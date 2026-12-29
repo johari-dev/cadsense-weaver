@@ -12,11 +12,13 @@ import {
   SYNCED,
 } from "../../../test/fakeCad";
 import { threadWithHistory } from "../../../test/fakeEnvironment";
-import { act } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { CadModelView } from "../store/CadModelView";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { type CadModelSlotProps, cadPanelSlots } from "./slots";
 import {
   SLOW,
+  ref,
   thread,
   stuckThread,
   openPanel,
@@ -1080,4 +1082,48 @@ it.each([
   await expect.element(field).toHaveAttribute("data-saved");
   await expect.element(button("Measure")).toBeEnabled();
   await expect.element(button("Section")).toBeEnabled();
+});
+
+// The worker is shared. Neither pausing nor closing a panel should change the
+// selection mode of the panel that has taken its canvas.
+it("leaves picking to the popped-out panel when the original pauses and closes", async () => {
+  using observed = observeLocalDrawing();
+  await using app = await openPanel(
+    { draft: sizeDraft(3, "48 mm"), ...rebuilt(rebuiltHere(3)) },
+    { on: threadWithHistory("original-size", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const viewer = observed.live.viewer!;
+  const ready = Promise.withResolvers<CadViewer>();
+  await using popout = await render(
+    <div className="fixed inset-0 z-50">
+      <CadModelView
+        visible
+        threadRef={ref}
+        source={{ _tag: "local", draftRevision: 4, modelId: "other-size" }}
+        revision="4"
+        facts={null}
+      >
+        {(_, active) => {
+          if (active) ready.resolve(active);
+          return null;
+        }}
+      </CadModelView>
+    </div>,
+  );
+  expect(await ready.promise).toBe(viewer);
+  expect(popout.container.contains(viewer.canvas)).toBe(true);
+  const picked = vi.fn();
+  using _off = { [Symbol.dispose]: viewer.onSelect(picked) };
+  const click = async () => {
+    await page.elementLocator(viewer.canvas).click();
+    await viewer.capture();
+  };
+  await click();
+  expect.soft(picked).toHaveBeenCalled();
+  picked.mockClear();
+  viewer.setPickMode("none");
+  await app[Symbol.asyncDispose]();
+  await click();
+  expect(picked).not.toHaveBeenCalled();
 });
