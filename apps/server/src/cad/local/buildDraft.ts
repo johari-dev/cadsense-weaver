@@ -49,6 +49,7 @@ import {
   previewBodies,
 } from "./previewBodies.ts";
 import { knownParts, originalParts, partByPart, type PartByPart } from "./partByPart.ts";
+import { syncedMirrorPlane } from "./syncedMirrorPlane.ts";
 
 export type TableVariable = { readonly name: string } & (
   | {
@@ -468,6 +469,8 @@ function placementGeometry(
   list: FeatureListJson,
   input: DraftToBuild,
   doubtful: ReadonlySet<string>,
+  original: Original | undefined,
+  confirmed: Set<string>,
 ) {
   // A plane keeps the position it had when it was defined. Verify every
   // intermediate sketch/plane there, before a later move can change its support.
@@ -581,7 +584,30 @@ function placementGeometry(
   const plane = (query: string, present: Present): MirrorPlane | null => {
     try {
       const selected = resolve(query, present);
-      if (!selected) return null;
+      if (!selected) {
+        if (!original) return null;
+        const result = syncedMirrorPlane(
+          runtime,
+          input,
+          original,
+          list.features,
+          query,
+          (q) => {
+            const vertex = resolve(q, present);
+            return vertex?.entity.type === "VERTEX"
+              ? vector(
+                  runtime.callStd("evaluate.fs", "evVertexPoint", [
+                    rebuild.context,
+                    FsMap.empty.set("vertex", vertex.pick),
+                  ]),
+                )
+              : null;
+          },
+          (expr) => runtime.dialogQuantity(rebuild.context, expr, "distance"),
+        );
+        if (result) confirmed.add(list.features.at(-1)!.featureId);
+        return result;
+      }
       const plane = runtime.callStd("evaluate.fs", "evPlane", [
         rebuild.context,
         FsMap.empty.set("face", selected.pick),
@@ -948,6 +974,7 @@ export const makeBuilder = (
       }
       for (const part of shown.made)
         if (part.syncedPartId) placed.set(part.partId, part.syncedPartId);
+      const confirmed = new Set<string>();
       const combined = previewBodies(
         original.onshape,
         input.bodyEdits ?? [],
@@ -972,6 +999,8 @@ export const makeBuilder = (
           draft.list,
           input,
           new Set(shown.doubtful.map((p) => p.partId)),
+          unchanged && !restored ? original : undefined,
+          confirmed,
         ),
       );
       const namesIn = (ids: Iterable<string>, origin?: string) => {
@@ -1055,7 +1084,7 @@ export const makeBuilder = (
       );
       const drawnVariables = [...used];
       const features = [
-        ...states,
+        ...states.map((s) => (confirmed.has(s.featureId) ? stateOf(s.featureId) : s)),
         ...(input.bodyEdits ?? []).map(({ featureId }): CadLocalFeature => ({
           featureId,
           status: combined && !issues.has(featureId) ? "OK" : "NOT_BUILT",
