@@ -265,7 +265,7 @@ export function CadSection(props: {
       Home: -Infinity,
       End: Infinity,
     }[event.key];
-    if (steps === undefined) return;
+    if (!viewer || steps === undefined) return;
     event.preventDefault();
     moveTo(now + steps * step * meters);
   };

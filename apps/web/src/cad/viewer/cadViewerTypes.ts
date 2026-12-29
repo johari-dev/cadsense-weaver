@@ -24,10 +24,11 @@ export type CadStandardView = "front" | "back" | "left" | "right" | "top" | "bot
 
 /**
  * What the pointer picks: whole parts, or the edge near it and otherwise the face under it.
+ * "none" keeps camera controls active while a drawing is not safe to pick.
  * With a part id, only that copy offers faces and edges. The cut
  * face that a section gives a part is no face of the model, so it always picks the part.
  */
-export type CadPickMode = "part" | "geometry" | { readonly partId: string };
+export type CadPickMode = "none" | "part" | "geometry" | { readonly partId: string };
 
 export interface CadPick {
   readonly kind: "part" | "face" | "edge";

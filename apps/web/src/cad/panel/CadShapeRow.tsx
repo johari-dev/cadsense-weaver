@@ -85,6 +85,7 @@ export function CadShapeRow(props: {
   readonly batch: CadBatch | null;
   readonly rebuild: CadLocalRebuild;
   readonly repeatedResult: CadLocalResult | null;
+  readonly savedSizePending: boolean;
   /** Of this Part Studio, oldest first. */
   readonly milestones: ReadonlyArray<CadMilestone>;
   readonly lookingAt: LookedAtMilestone | null;
@@ -288,6 +289,7 @@ export function CadShapeRow(props: {
       : null;
   const shownNews =
     !isDraftShown ||
+    (props.savedSizePending && !!partly && !preview) ||
     isOnshapesTurn ||
     (isOpen && !folded) ||
     (warningKey && warningKey === props.closedWarning)

@@ -183,6 +183,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly threadKey: string;
     readonly branch: string | null;
     readonly source: CadModelSource;
+    readonly rowsRevision: number | null;
     readonly result: CadLocalResult | null;
     readonly provisional: boolean;
   } | null>(null);
@@ -602,6 +603,19 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isMilestoneShown = isFlipped && canFlip ? flippedTo === "version" : isMilestoneChosen;
     const draftSource = isFlipped && canFlip ? now : wanted;
     const source = isHeld ? held.source : isMilestoneShown ? milestoneSource! : draftSource;
+    // Hold the drawing and its required rows together. A new keystroke
+    // cannot make a restored Main safe to pick before those rows arrive.
+    const rowsRevision = isHeld
+      ? held.rowsRevision
+      : source._tag === "local"
+        ? source.draftRevision
+        : source._tag === "synced"
+          ? copy.draftRevision
+          : null;
+    const savedSizePending =
+      !!draft &&
+      ((rowsRevision !== null && rowsRevision > draft.revision) ||
+        (liveSource?._tag === "local" && liveSource.draftRevision > draft.revision));
     const result = isHeld
       ? held.result
       : isMilestoneShown
@@ -671,6 +685,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           statusLine={statusLine}
           restoredRevision={original?.revision ?? (restored ? revision : null)}
           closedWarning={closedWarning}
+          savedSizePending={savedSizePending}
           repeatedResult={repeat}
           onCloseWarning={setClosedWarning}
           threadRef={threadRef}
@@ -855,6 +870,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             }
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
+            savedSizePending={savedSizePending}
             provisional={provisional}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? showShape : null}
@@ -879,7 +895,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               setLookingAt((now) => now && { ...now, choice: again });
             }}
             onHoldModel={(isOn) =>
-              setHeld(isOn ? { threadKey, branch, source, result, provisional } : null)
+              setHeld(
+                isOn ? { threadKey, branch, source, rowsRevision, result, provisional } : null,
+              )
             }
             openEdits={openEdits}
           />
@@ -1212,6 +1230,7 @@ function OpenedPartStudio(props: {
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
   readonly provisional: boolean;
+  readonly savedSizePending: boolean;
   readonly updating: boolean;
   readonly previewing: boolean;
   /** The draft’s last one, whatever is on screen. */
@@ -1311,7 +1330,8 @@ function OpenedPartStudio(props: {
   const partial =
     source._tag === "local" && !source.preview ? props.localResult?.partly : undefined;
   const bodyPreview = partial?.bodyPreview === true;
-  const provisional = props.provisional || bodyPreview;
+  const { savedSizePending } = props;
+  const provisional = props.provisional || bodyPreview || savedSizePending;
   const [wantsToMeasure, setMeasuring] = useState(false);
   const measuring = wantsToMeasure && !provisional;
   /** The part that is cut open, so that another one opens whole. */
@@ -1372,7 +1392,21 @@ function OpenedPartStudio(props: {
       : null;
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
-  const cutting = cutPart === openPart && !provisional;
+  const cutting = cutPart === openPart;
+  // The same canvas can display a superseded drawing without reporting
+  // live, or move to a popout. Only its current panel owns the pick mode.
+  const lastCanvas = useRef<{ viewer: CadViewer; home: Element | null } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- switch the shared viewer's pick mode before it can receive input
+  useLayoutEffect(() => {
+    if (viewer) lastCanvas.current = { viewer, home: viewer.canvas.parentElement };
+    const last = lastCanvas.current;
+    if (!last || last.viewer.canvas.parentElement !== last.home) return;
+    if (last.viewer.canvas.style.visibility === "hidden") {
+      lastCanvas.current = null;
+      return;
+    }
+    last.viewer.setPickMode(viewer && !savedSizePending ? "geometry" : "none");
+  }, [viewer, savedSizePending]);
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
   // A milestone is not the draft, so there is nothing on it to edit. What is only there while a button is
   // held is not for editing either.
@@ -1480,6 +1514,7 @@ function OpenedPartStudio(props: {
         </p>
       ) : props.onCompare === null &&
         !props.hasRow &&
+        !savedSizePending &&
         draft !== null &&
         changeCount(draft) > 0 &&
         phase === "live" ? (
@@ -1613,7 +1648,7 @@ function OpenedPartStudio(props: {
       {cutting ? (
         <CadSection
           key={openPart}
-          viewer={viewer}
+          viewer={provisional ? null : viewer}
           unit={draft === null ? "mm" : lengthUnit(draft.workingFeatures)}
           bar={sectionBar}
           onClose={() => setCutPart(null)}
@@ -1622,7 +1657,7 @@ function OpenedPartStudio(props: {
       {draft === null || shows === null ? null : (
         <EditLayer
           threadRef={threadRef}
-          viewer={bodyPreview || isOlderSync ? null : viewer}
+          viewer={bodyPreview || isOlderSync || savedSizePending ? null : viewer}
           writer={writer ?? undefined}
           draft={draft}
           batch={isOther ? null : latest}
@@ -1668,7 +1703,7 @@ function OpenedPartStudio(props: {
                   copy.draftRevision > showsMerge.plan.draftRevision
             }
             isPreviewing={props.previewing}
-            updating={props.updating}
+            updating={props.updating || savedSizePending}
             result={labelled.localResult}
             milestone={labelled.milestone}
             isSaidBelow={

@@ -1,14 +1,24 @@
 import { CadBatchId, OnshapeElementId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
-import { batchOf, CHANGES, draftOf, MOVED, rebuiltHere, SYNCED } from "../../../test/fakeCad";
+import {
+  batchOf,
+  CHANGES,
+  draftOf,
+  milestoneOf,
+  MOVED,
+  rebuiltHere,
+  SYNCED,
+} from "../../../test/fakeCad";
 import { threadWithHistory } from "../../../test/fakeEnvironment";
-import { act } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { CadModelView } from "../store/CadModelView";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { type CadModelSlotProps, cadPanelSlots } from "./slots";
 import {
   SLOW,
+  ref,
   thread,
   stuckThread,
   openPanel,
@@ -124,23 +134,31 @@ it.each(["Undo", "typed", "different value", "two studios"])(
   },
 );
 
-// The file can win the race with readDraft. A later receipt must not replace that file
-// with Main if the same sizes survive, or retain it if those sizes were changed.
-it.each(["48 mm", "36 mm"])("checks late size rows against %s after Send", async (expression) => {
+function observeLocalDrawing() {
   const { Model } = cadPanelSlots;
-  using _slot = { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }) };
-  const live: { size: string | undefined } = { size: undefined };
+  const live: { viewer?: CadViewer; revision?: number; size?: string | undefined } = {};
   Object.assign(cadPanelSlots, {
     Model: (props: CadModelSlotProps) => (
       <Model {...props}>
         {(phase, viewer, facts, ...rest) => {
-          if (viewer && facts?.source._tag === "local" && facts.source.draftRevision === 4)
+          if (viewer && facts?.source._tag === "local") {
+            live.viewer = viewer;
+            live.revision = facts.source.draftRevision;
             live.size = facts.sizes?.[0]?.expression;
+          }
           return props.children(phase, viewer, facts, ...rest);
         }}
       </Model>
     ),
   });
+  return { live, [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }) };
+}
+
+// The file can win the race with readDraft. A later receipt must not replace that file
+// with Main if the same sizes survive, or retain it if those sizes were changed.
+it.each(["48 mm", "36 mm"])("checks late size rows against %s after Send", async (expression) => {
+  using observed = observeLocalDrawing();
+  const { live } = observed;
   const sent = sizeDraft(3, "60 mm");
   const fields = {
     plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges },
@@ -156,10 +174,25 @@ it.each(["48 mm", "36 mm"])("checks late size rows against %s after Send", async
   app.cad.holdDrafts(read.promise);
   await act(() => app.cad.set({ draft: sizeDraft(4, "48 mm"), ...rebuilt(rebuiltHere(4)) }));
   await expect.poll(() => app.asked.at(-1), SLOW).toMatchObject({ draftRevision: 4 });
-  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await expect.element(button("Clay view"), SLOW).toBeEnabled();
+  expect(button("Measure").element()).toBeDisabled();
+  expect(live.revision).toBe(4);
   expect(live.size).toBeUndefined();
+  const viewer = live.viewer!;
+  const picked = vi.fn();
+  const stop = viewer.onSelect(picked);
+  using _stop = { [Symbol.dispose]: stop };
+  await page.elementLocator(viewer.canvas).click();
+  // A capture answers after the worker handles the click.
+  await viewer.capture();
+  expect(picked).not.toHaveBeenCalled();
   await act(() => read.resolve());
   await expect.poll(() => live.size).toBe("48 mm");
+  await expect.element(button("Measure")).toBeEnabled();
+  // Clear the hover and selection before reading the model's center color below.
+  await page.elementLocator(viewer.canvas).click({ position: { x: 8, y: 300 } });
+  await expect.poll(() => picked.mock.calls.length).toBe(1);
+  await viewer.capture();
   const count = app.asked.length;
   await act(() =>
     app.cad.set({
@@ -215,6 +248,7 @@ it.each([false, true])("keeps the header quiet during a new size, sending %s", a
     { on: threadWithHistory("header-size-" + sending, 1) },
   );
   await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(label, SLOW).toBeInTheDocument();
   const quiet = () => {
     expect.soft(label.element().textContent).toBe("Local only");
     expect.soft(isSeen(label)).toBe(false);
@@ -456,22 +490,8 @@ it.each([
 ])(
   "keeps a local drawing when the receipt interrupts the $next $step from $shown, Main ready $hasMain",
   async ({ shown, next, hasMain, step }) => {
-    const { Model } = cadPanelSlots;
-    using _slot = { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }) };
-    const live: { viewer?: CadViewer; revision?: number } = {};
-    Object.assign(cadPanelSlots, {
-      Model: (props: CadModelSlotProps) => (
-        <Model {...props}>
-          {(phase, viewer, facts, ...rest) => {
-            if (viewer && facts?.source._tag === "local") {
-              live.viewer = viewer;
-              live.revision = facts.source.draftRevision;
-            }
-            return props.children(phase, viewer, facts, ...rest);
-          }}
-        </Model>
-      ),
-    });
+    using observed = observeLocalDrawing();
+    const { live } = observed;
     const sent = sizeDraft(3, "60 mm");
     const fields = {
       plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges },
@@ -859,3 +879,260 @@ it.each([false, true])(
     await expect.poll(app.model, SLOW).toBe("synced");
   },
 );
+
+// Resizing briefly adds an identical canvas over the interactive one.
+async function clickCanvas(viewer: CadViewer) {
+  viewer.canvas.dataset.testid = "interactive-model";
+  try {
+    await page.getByTestId("interactive-model").click();
+    await viewer.capture();
+  } finally {
+    delete viewer.canvas.dataset.testid;
+  }
+}
+
+// A saved size holds its text while the server rereads the draft. That wait must not
+// hold back its picture, enable picks on a different revision, or discard later typing.
+it.each([
+  "ready",
+  "repeat",
+  "newer edit",
+  "measuring",
+  "two saves",
+  "superseded",
+  "later typing",
+  "restoring",
+  "section",
+  "milestone",
+])("shows a committed size before readDraft returns (%s)", async (order) => {
+  const initial = sizeDraft(3, "48 mm");
+  const sizes = {
+    elementId: initial.variableChanges[0]!.elementId,
+    name: "Sizes",
+    variables: [{ name: "width", type: "LENGTH", expression: "36 mm", value: "0.036 meter" }],
+  };
+  const draft = {
+    ...initial,
+    variableStudios: [sizes],
+    variableTables: [
+      { variableStudioReference: { referenceElementId: sizes.elementId }, ...sizes },
+    ],
+  };
+  using observed = observeLocalDrawing();
+  const { live } = observed;
+  await using app = await openPanel(
+    { draft, ...rebuilt(rebuiltHere(3)) },
+    {
+      on: threadWithHistory("committed-size-" + order, 1),
+    },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await button(/^\d+ features$/).click();
+  await button("Variables").click();
+  const field = page.getByLabelText("#width Value");
+  await expect.element(field).toHaveValue("48 mm");
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.cad.holdDrafts(read.promise);
+  if (order === "measuring") await button("Measure").click();
+  if (order === "section") {
+    await button("Section").click();
+    await button("Cut across Y").click();
+  }
+  await userEvent.fill(field, order === "restoring" ? "36 mm" : "60 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.cad.draft()?.revision).toBe(4);
+  if (order === "restoring") {
+    // The server drops a size change when it matches the original again.
+    await act(() =>
+      app.cad.set({
+        draft: { ...draft, revision: 4, variableChanges: [] },
+        ...rebuilt(null, 4),
+      }),
+    );
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(button("Clay view"), SLOW).toBeEnabled();
+    expect(button("Measure").element()).toBeDisabled();
+    await userEvent.fill(field, "55 mm");
+    await act(() => app.cad.set(rebuilt(null)));
+    expect(button("Measure").element()).toBeDisabled();
+    expect(button("Section").element()).toBeDisabled();
+    expect(page.getByText(/does not show your changes yet/).elements()).toHaveLength(0);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => app.cad.draft()?.revision).toBe(5);
+    await act(() => app.cad.set(rebuilt(null, 5)));
+    expect(button("Measure").element()).toBeDisabled();
+    expect(button("Section").element()).toBeDisabled();
+    expect(button("Add fillet").element()).toHaveAttribute("aria-disabled", "true");
+    read.resolve();
+    await expect.element(button("Measure")).toBeEnabled();
+    expect(field.element()).toHaveValue("55 mm");
+    return;
+  }
+  const viewer = live.viewer!;
+  const verifyNoPick = async () => {
+    const picked = vi.fn();
+    using _off = { [Symbol.dispose]: viewer.onSelect(picked) };
+    await clickCanvas(viewer);
+    expect(picked).not.toHaveBeenCalled();
+  };
+  const saveAgain = async (finishFirst?: () => Promise<void>) => {
+    await userEvent.fill(field, "42 mm");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => app.cad.draft()?.revision).toBe(5);
+    expect(button("Measure").element()).toBeDisabled();
+    const second = Promise.withResolvers<void>();
+    using _finish = { [Symbol.dispose]: () => second.resolve() };
+    app.waiting.of = ["local"];
+    app.waiting.for = second.promise;
+    await act(() => app.cad.set(rebuilt(rebuiltHere(5))));
+    await expect.poll(() => app.asked.at(-1)).toMatchObject({ draftRevision: 5 });
+    await finishFirst?.();
+    await verifyNoPick();
+    second.resolve();
+    await expect.element(button("Clay view"), SLOW).toBeEnabled();
+    expect(button("Measure").element()).toBeDisabled();
+  };
+  if (order === "superseded") {
+    const pending = Promise.withResolvers<void>();
+    using _finish = { [Symbol.dispose]: () => pending.resolve() };
+    const show = viewer.show.bind(viewer);
+    using swap = vi.spyOn(viewer, "show").mockImplementationOnce(async (...args) => {
+      await pending.promise;
+      return show(...args);
+    });
+    await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
+    await expect.poll(() => swap.mock.calls.length, SLOW).toBe(1);
+    await saveAgain(async () => {
+      pending.resolve();
+      await swap.mock.results[0]!.value;
+    });
+    read.resolve();
+    await expect.element(button("Measure")).toBeEnabled();
+    return;
+  }
+  const result = order === "repeat" || order === "milestone" ? partialSize(4) : rebuiltHere(4);
+  await act(() => app.cad.set(rebuilt(result)));
+  if (order === "measuring") {
+    expect(button("Measure").element()).toHaveAttribute("aria-pressed", "true");
+    expect(app.asked.at(-1)).toMatchObject({ draftRevision: 3 });
+    read.resolve();
+    await expect.element(field).toHaveAttribute("data-saved");
+    await button("Measure").click();
+  }
+  // The writer gives up on the missing text after five seconds. The request must precede that.
+  await expect
+    .poll(() => app.asked.at(-1), { timeout: 2500 })
+    .toMatchObject({ _tag: "local", draftRevision: 4 });
+  await expect.element(button("Clay view"), SLOW).toBeEnabled();
+  expect(field.element()).toHaveValue("60 mm");
+  if (order === "measuring") return;
+  if (order === "section") {
+    const direction = button("Cut across Y");
+    expect(direction.element()).toHaveAttribute("aria-disabled", "true");
+    read.resolve();
+    await expect.element(direction).toHaveAttribute("aria-disabled", "false");
+    expect(direction.element()).toHaveAttribute("aria-pressed", "true");
+    return;
+  }
+  expect(field.element()).not.toHaveAttribute("data-saved");
+  expect(button("Measure").element()).toBeDisabled();
+  expect(button("Section").element()).toBeDisabled();
+  expect(button("Add fillet").element()).toHaveAttribute("aria-disabled", "true");
+  expect(now.element()).toHaveAttribute("aria-pressed", "true");
+  expect(
+    page.getByText(/Without your latest changes|does not show your changes yet/).elements(),
+  ).toHaveLength(0);
+  const warning = page.getByText(/parts may be out of date/);
+  expect(warning.elements()).toHaveLength(0);
+  if (order === "ready")
+    await app.panel.screenshot({ path: "__screenshots__/cad-panel/committed-size.png" });
+  if (order === "milestone") {
+    const file = Promise.withResolvers<void>();
+    using _finish = { [Symbol.dispose]: () => file.resolve() };
+    app.waiting.of = ["milestone"];
+    app.waiting.for = file.promise;
+    await act(() =>
+      app.cad.set({
+        milestones: [milestoneOf("Gears", 2)],
+        milestoneShapes: { "milestone-2": rebuiltHere(2) },
+      }),
+    );
+    await button(/^Gears, a milestone/).click();
+    await expect.poll(() => app.asked.at(-1)?._tag).toBe("milestone");
+    expect(warning.elements()).toHaveLength(0);
+    await verifyNoPick();
+    file.resolve();
+    await expect.poll(app.model, SLOW).toBe("milestone");
+    return;
+  }
+  if (order === "two saves") await saveAgain();
+  if (order === "later typing") await userEvent.fill(field, "55 mm");
+  if (order === "newer edit" || order === "later typing") {
+    await act(() =>
+      app.cad.set({
+        draft: { ...draft, revision: 5, variableChanges: sizeDraft(5, "42 mm").variableChanges },
+        ...rebuilt(rebuiltHere(5)),
+      }),
+    );
+    if (order === "later typing") {
+      expect(app.asked.at(-1)).toMatchObject({ draftRevision: 4 });
+      expect(field.element()).toHaveValue("55 mm");
+      await userEvent.keyboard("{Escape}");
+    }
+    await expect.poll(() => app.asked.at(-1)).toMatchObject({ draftRevision: 5 });
+    await expect.element(button("Clay view"), SLOW).toBeEnabled();
+    expect(button("Measure").element()).toBeDisabled();
+  }
+  read.resolve();
+  if (order === "repeat") await expect.element(warning.first()).toBeVisible();
+  await expect
+    .element(field)
+    .toHaveValue(order === "ready" || order === "repeat" ? "60 mm" : "42 mm");
+  await expect.element(field).toHaveAttribute("data-saved");
+  await expect.element(button("Measure")).toBeEnabled();
+  await expect.element(button("Section")).toBeEnabled();
+});
+
+// The worker is shared. Neither pausing nor closing a panel should change the
+// selection mode of the panel that has taken its canvas.
+it("leaves picking to the popped-out panel when the original pauses and closes", async () => {
+  using observed = observeLocalDrawing();
+  await using app = await openPanel(
+    { draft: sizeDraft(3, "48 mm"), ...rebuilt(rebuiltHere(3)) },
+    { on: threadWithHistory("original-size", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const viewer = observed.live.viewer!;
+  const ready = Promise.withResolvers<CadViewer>();
+  await using popout = await render(
+    <div className="fixed inset-0 z-50">
+      <CadModelView
+        visible
+        threadRef={ref}
+        source={{ _tag: "local", draftRevision: 4, modelId: "other-size" }}
+        revision="4"
+        facts={null}
+      >
+        {(_, active) => {
+          if (active) ready.resolve(active);
+          return null;
+        }}
+      </CadModelView>
+    </div>,
+  );
+  expect(await ready.promise).toBe(viewer);
+  expect(popout.container.contains(viewer.canvas)).toBe(true);
+  const picked = vi.fn();
+  using _off = { [Symbol.dispose]: viewer.onSelect(picked) };
+  const click = async () => {
+    await clickCanvas(viewer);
+  };
+  await click();
+  expect.soft(picked).toHaveBeenCalled();
+  picked.mockClear();
+  viewer.setPickMode("none");
+  await app[Symbol.asyncDispose]();
+  await click();
+  expect(picked).not.toHaveBeenCalled();
+});

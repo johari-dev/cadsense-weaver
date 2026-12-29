@@ -556,7 +556,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
 
   const edit = (
     build: Parameters<DraftWriter["run"]>[1],
-    options?: { readonly historyProblem: string },
+    options?: Pick<Parameters<DraftWriter["run"]>[0], "historyProblem" | "onCommitted">,
   ) => {
     const run = (updateDraft: UpdateDraft) =>
       writer.run(
@@ -627,14 +627,18 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     name: string,
     expression: string,
     expected: string,
+    onCommitted: (revision: number) => void,
   ) =>
-    edit(({ draft: latest }) => {
-      const now = sharedValue(latest, elementId, name);
-      if (now === null) return { problem: gt`This size is no longer in the Variable Studio.` };
-      if (now !== expected) return { problem: changedMeanwhile(now) };
-      const change = { elementId, name, expression };
-      return { operations: [], variableChanges: withValue(latest.variableChanges, change) };
-    });
+    edit(
+      ({ draft: latest }) => {
+        const now = sharedValue(latest, elementId, name);
+        if (now === null) return { problem: gt`This size is no longer in the Variable Studio.` };
+        if (now !== expected) return { problem: changedMeanwhile(now) };
+        const change = { elementId, name, expression };
+        return { operations: [], variableChanges: withValue(latest.variableChanges, change) };
+      },
+      { onCommitted },
+    );
 
   const suppress = (feature: OnshapeFeature) =>
     void editOrNotify(({ draft: latest }) => {
@@ -881,7 +885,10 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       onTyping={(isSaving) => startTyping(isSaving, `${studio.elementId} ${name}`)}
       // Only a feature's own size can be drawn on the model while it is typed.
       onSizeChange={() => {}}
-      onSave={(expression, expected) => saveShared(studio, name, expression, expected)}
+      newestRevision={props.card === undefined ? props.newestRevision : undefined}
+      onSave={(expression, expected, onCommitted) =>
+        saveShared(studio, name, expression, expected, onCommitted)
+      }
       readOnly={readOnly}
       size={size}
       unknownVariable={(expression) => unknownInTable(studio, name, expression)}
