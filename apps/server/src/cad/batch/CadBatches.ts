@@ -3336,7 +3336,10 @@ const make = Effect.gen(function* () {
   // revision then has one timer, regardless of how many viewers come and go.
   const agentEdits = new Map<ThreadId, number>();
   const lastRefusal = new Map<ThreadId, CadDraftVerdict>();
-  const panels = new Map<ThreadId, Set<Panel>>();
+  // A viewer can retry only the unavailable answer it opened with. Replacing
+  // the part or placing it again in the assembly does not open a new viewer.
+  type OpenPanels = Map<Panel, Extract<CadDraftPreview, { _tag: "unavailable" }> | null>;
+  const panels = new Map<ThreadId, OpenPanels>();
   const showDrawing = Effect.fn("CadBatches.showDrawing")(function* (
     job: Job,
     microversionId: OnshapeMicroversionId,
@@ -3367,7 +3370,7 @@ const make = Effect.gen(function* () {
       current.revision !== plan.draftRevision
     )
       return;
-    for (const panel of panels.get(job.threadId) ?? [])
+    for (const panel of panels.get(job.threadId)?.keys() ?? [])
       yield* SubscriptionRef.set(panel, {
         _tag: "ready",
         ...(sent.previewThread && {
@@ -6211,7 +6214,8 @@ const make = Effect.gen(function* () {
         // revision can leave the download behind without waiting for it.
         if (agentEdits.get(threadId) !== result.draftRevision) {
           if (panels.has(threadId)) yield* remember(threadId, result);
-          for (const panel of panels.get(threadId) ?? []) yield* SubscriptionRef.set(panel, result);
+          for (const panel of panels.get(threadId)?.keys() ?? [])
+            yield* SubscriptionRef.set(panel, result);
         }
         const read = yield* Effect.race(
           Fiber.await(drawing.partial.faces),
@@ -6308,7 +6312,11 @@ const make = Effect.gen(function* () {
       const value = ref && (yield* SubscriptionRef.get(ref));
       if (value?.draftRevision !== draftRevision) return null;
       if (value._tag === "ready" && !(yield* readable(threadId, value))) return "missing" as const;
-      if (value._tag === "unavailable") return "missing" as const;
+      if (value._tag === "unavailable") {
+        const watching = panels.get(threadId);
+        if (watching && ![...watching.values()].includes(value)) return null;
+        return "missing" as const;
+      }
       return value._tag === "ready" || value._tag === "failed" ? value : null;
     });
     // Only a later viewer can retry after sign-in or Back to draft. A listener
@@ -6449,7 +6457,7 @@ const make = Effect.gen(function* () {
           const failed = { ...answer, problems };
           return Effect.gen(function* () {
             yield* remember(threadId, failed);
-            for (const panel of panels.get(threadId) ?? [])
+            for (const panel of panels.get(threadId)?.keys() ?? [])
               yield* SubscriptionRef.set(panel, failed);
           });
         }
@@ -6621,10 +6629,11 @@ const make = Effect.gen(function* () {
           observed.get(threadId) ?? (yield* SubscriptionRef.make<CadDraftPreview | null>(null));
         observed.set(threadId, status);
         const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
-        const watching = panels.get(threadId) ?? new Set<Panel>();
+        const watching: OpenPanels = panels.get(threadId) ?? new Map();
         panels.set(threadId, watching);
-        watching.add(panel);
+        watching.set(panel, null);
         const prior = yield* SubscriptionRef.get(status);
+        if (prior?._tag === "unavailable") watching.set(panel, prior);
         if (
           prior?._tag === "failed" &&
           refusalOf(prior) &&

@@ -5908,6 +5908,66 @@ scenario("Preview: P6 Back to draft cannot replay a dropped quiet drawing", (wor
   }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("5 seconds")),
 );
 
+// The part finishing without a picture restarts assembly placement. This and
+// another local result in the same viewer must not retry a refused request.
+scenario(
+  "Preview: P6 only a new assembly viewer can retry an unavailable check",
+  (world) =>
+    Effect.gen(function* () {
+      world.changeVariable();
+      const local = () =>
+        world.built(false, {
+          bodyPreview: true,
+          modelId: "local",
+          doubtful: [],
+          features: [],
+          leftOut: [],
+          made: [{ partId: "Boss", name: "Boss", syncedPartId: "Boss" }],
+        });
+      yield* local();
+      const requests = yield* Queue.unbounded<void>();
+      const finished = yield* Queue.unbounded<void>();
+      // As in CadPlacedDrawing.withDraft, each unmatched local picture asks
+      // for placement again, even though the part viewer remains open.
+      const open = () =>
+        world.watch().pipe(
+          Stream.switchMap(({ preview }) =>
+            preview
+              ? Stream.empty
+              : world
+                  .placementPreview()
+                  .pipe(
+                    Stream.onStart(Queue.offer(requests, undefined)),
+                    Stream.onEnd(Queue.offer(finished, undefined)),
+                  ),
+          ),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      for (let i = 0; i < 4; i++)
+        world.onshape.interfere({ on: isCreateBranch, answer: { status: 403, body: {} } });
+      yield* world.checkDraft();
+      const viewer = yield* open();
+      yield* Queue.take(requests);
+      yield* TestClock.adjust("10 seconds");
+      yield* Queue.take(finished);
+      yield* TestClock.adjust("1 second");
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      yield* Queue.clear(finished);
+      yield* local();
+      yield* Queue.take(finished);
+      yield* Fiber.interrupt(viewer);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      yield* Queue.clear(finished);
+      const reopened = yield* open();
+      yield* Queue.take(finished);
+      yield* Fiber.interrupt(reopened);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 2);
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  plate,
+  withSizes,
+);
+
 // Closing a listener cannot swallow a quiet refusal. A listener that stays
 // must use the same check even if it asked before the refusal was known.
 for (const close of [false, true]) {
