@@ -5752,6 +5752,7 @@ for (const action of ["Discard", "Send", "Undo", "Sync", "Close", "wait"]) {
       world.change(setValue("Boss", "depth", "106 mm"));
       yield* world.built(true);
       yield* world.checkDraft();
+      const watching = yield* Effect.forkScoped(world.preview());
       yield* TestClock.adjust("8 seconds");
       assert.deepEqual(world.onshape.calls, []);
       if (action === "Send" || action === "Discard") {
@@ -5772,7 +5773,7 @@ for (const action of ["Discard", "Send", "Undo", "Sync", "Close", "wait"]) {
         assert.lengthOf(world.onshape.calls.filter(isUpdate), 1);
         assert.isFalse(world.onshape.calls.some(isMerge));
       } else {
-        if (action === "Send" || action === "Discard") yield* world.preview();
+        yield* Fiber.join(watching);
         assert.lengthOf(world.onshape.calls, calls);
         assert.strictEqual(world.sessionReads(), reads);
         assert.lengthOf(world.onshape.branches(), action === "Send" ? 1 : 0);
@@ -5797,6 +5798,7 @@ scenario("Preview: P6 quiet timer waits for sign-in across Send and Discard", (w
       ),
     );
     yield* world.checkDraft();
+    const watching = yield* Effect.forkScoped(world.preview());
     yield* TestClock.adjust("10 seconds");
     yield* Deferred.await(waiting);
     world.onRestart(Stream.make(owner));
@@ -5804,11 +5806,36 @@ scenario("Preview: P6 quiet timer waits for sign-in across Send and Discard", (w
     yield* world.discard;
     const calls = world.onshape.calls.length;
     yield* Deferred.succeed(release, undefined);
-    yield* world.preview();
+    yield* Fiber.join(watching);
     assert.lengthOf(world.onshape.calls, calls);
     assert.lengthOf(world.onshape.branches(), 0);
   }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
 );
+
+for (const when of ["before", "after"]) {
+  scenario(
+    `Preview: P6 quiet timer cancelled by Send, Discard ${when} wake, later viewer`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(setValue("Boss", "depth", "106 mm"));
+        yield* world.built();
+        yield* world.checkDraft();
+        const watching = yield* Effect.forkScoped(world.preview());
+        yield* TestClock.adjust("8 seconds");
+        yield* applyAndSettle(world);
+        if (when === "before") yield* world.discard;
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(watching);
+        if (when === "after") yield* world.discard;
+        assert.lengthOf(world.onshape.branches(), 0);
+        assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+        const reopened = yield* Effect.forkScoped(previewed(world));
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual((yield* Fiber.join(reopened))._tag, "ready");
+        assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 2);
+      }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
 
 // Close before the POST must prevent it. Once Onshape has the request,
 // record its answer and retire the branch instead.

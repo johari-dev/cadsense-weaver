@@ -6345,6 +6345,13 @@ const make = Effect.gen(function* () {
   // Observe the actual check for both a local rebuild gap and an assembly placement gap.
   // A mesh displayed by Send isn't a verdict, and the panel may hide an unavailable result.
   const observed = new Map<ThreadId, SubscriptionRef.SubscriptionRef<CadDraftPreview | null>>();
+  const observationFor = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const prior = observed.get(threadId);
+    if (prior) return prior;
+    const ref = yield* SubscriptionRef.make<CadDraftPreview | null>(null);
+    observed.set(threadId, ref);
+    return ref;
+  });
   const remember = (threadId: ThreadId, answer: CadDraftPreview) => {
     const refusal = refusalOf(answer);
     if (refusal && (lastRefusal.get(threadId)?.draftRevision ?? -1) < refusal.draftRevision)
@@ -6720,9 +6727,7 @@ const make = Effect.gen(function* () {
         const scope = yield* Effect.scope;
         let comparing: { key: string; retry: boolean; pending: boolean } | undefined;
         const kept = yield* reopenPreview(threadId).pipe(Effect.orElseSucceed(() => null));
-        const status =
-          observed.get(threadId) ?? (yield* SubscriptionRef.make<CadDraftPreview | null>(null));
-        observed.set(threadId, status);
+        const status = yield* observationFor(threadId);
         const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
         const watching: OpenPanels = panels.get(threadId) ?? new Map();
         panels.set(threadId, watching);
@@ -6958,8 +6963,7 @@ const make = Effect.gen(function* () {
         const draft = yield* mirror.readDraft({ threadId });
         // Never impersonate a panel. In particular the next tool must not see
         // progress and wait on it, or treat a signed-out check as a refusal.
-        if (!observed.has(threadId))
-          observed.set(threadId, yield* SubscriptionRef.make<CadDraftPreview | null>(null));
+        yield* observationFor(threadId);
         if (!(yield* needsCheck(threadId, draftRevision, draft))) return;
         yield* previewFor(threadId, draftRevision, true, "timer").pipe(Stream.runDrain);
       }).pipe(Effect.ignore()),
@@ -8108,7 +8112,19 @@ const make = Effect.gen(function* () {
         }),
       );
       if (job.saved.refusal) yield* retireRefusedPreview(job);
-      if (!isLost) return yield* dropModel(job);
+      if (!isLost) {
+        yield* dropModel(job);
+        // Send may have won before the timer produced any picture. Leave the
+        // same retry signal as a missing check for a viewer opened later.
+        const { draftRevision } = job.saved.batch.plan;
+        if (!job.saved.refusal && agentEdits.get(job.threadId) === draftRevision)
+          yield* SubscriptionRef.update(yield* observationFor(job.threadId), (prior) =>
+            prior && prior.draftRevision >= draftRevision
+              ? prior
+              : { _tag: "unavailable", draftRevision, reason: "unknown" },
+          );
+        return;
+      }
       // A lost merge may have landed until its branch was gone. Now it cannot any more. Without an answer
       // the user is told that main may hold it.
       const { isUnknown } = yield* settleIfThere(job, input).pipe(
