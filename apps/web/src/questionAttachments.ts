@@ -1,4 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isSameAttachmentUpload } from "@t3tools/client-runtime/state/attachments";
 import { type PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   onThreadRequestsResolved,
@@ -17,6 +18,8 @@ import {
 import { create } from "zustand";
 import { movePendingKeys, pendingKeyOwners } from "./components/chat/pendingKeys";
 import {
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
   type ComposerThreadTarget,
   composerTargetKey,
   DraftId,
@@ -114,15 +117,33 @@ export function changeQuestionAttachmentPreparation(key: DraftId, delta: number)
   );
 }
 
-/** Releases the draft's attachments except `keepIds`, which have moved to another draft. */
+/** Different local ids can share a pending upload. Releasing either would delete it for both. */
+function releaseUnmovedAttachments(
+  attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
+  movedIds: ReadonlySet<string>,
+  retainedFiles: ReadonlyArray<ComposerFileAttachment> = [],
+): void {
+  releaseDraftAttachments(
+    attachments.filter((attachment) => {
+      if (movedIds.has(attachment.id)) return false;
+      return (
+        attachment.type !== "file" ||
+        !retainedFiles.some((held) => isSameAttachmentUpload(held, attachment))
+      );
+    }),
+  );
+}
+
+/** Releases attachments except those moved to another draft or sharing an upload with it. */
 export function clearQuestionAttachmentDraft(
   key: DraftId,
   keepIds: ReadonlySet<string> = new Set(),
+  retainedFiles?: ReadonlyArray<ComposerFileAttachment>,
 ): void {
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(key);
   if (draft) {
-    releaseDraftAttachments([...draft.images, ...draft.files].filter(({ id }) => !keepIds.has(id)));
+    releaseUnmovedAttachments([...draft.images, ...draft.files], keepIds, retainedFiles);
     for (const image of draft.images) {
       if (!keepIds.has(image.id) && image.previewUrl.startsWith("blob:")) {
         URL.revokeObjectURL(image.previewUrl);
@@ -137,8 +158,8 @@ export function clearQuestionAttachmentDraft(
 /**
  * Moves a draft's files and images (only `ids`, when given) to another draft and returns the
  * ids that arrived. One the destination has no room for, or already holds a copy of, is
- * released. Only the ones without room trigger a warning. Thread chips stay behind because
- * an answer restored with undo still references them.
+ * released unless it shares a retained upload. Only the ones without room trigger a warning.
+ * Thread chips stay behind because an answer restored with undo still references them.
  */
 export function moveDraftAttachments(
   from: ComposerThreadTarget,
@@ -159,7 +180,7 @@ export function moveDraftAttachments(
   );
   // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
   void store.appendPersistedAttachments(to, images, draft.persistedAttachments);
-  releaseDraftAttachments(attachments.filter(({ id }) => !arrived.has(id)));
+  releaseUnmovedAttachments(attachments, arrived, destination?.files);
   store.removeMovedAttachments(from, new Set(attachments.map(({ id }) => id)));
   return attachments.filter(({ id }) => arrived.has(id)).map(({ id }) => id);
 }
@@ -289,7 +310,9 @@ function returnUnsentAnswersToThreadDraft(
     images,
     questionDrafts.flatMap(([, draft]) => draft.persistedAttachments),
   );
-  for (const [key] of questionDrafts) clearQuestionAttachmentDraft(DraftId.make(key), movedIds);
+  for (const [key] of questionDrafts) {
+    clearQuestionAttachmentDraft(DraftId.make(key), movedIds, moved?.files);
+  }
 }
 
 // Resolution can come from anywhere: another device, an interrupt, the turn

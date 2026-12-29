@@ -21,6 +21,27 @@ import {
   type AtomCommand,
 } from "./runtime.ts";
 
+interface AttachmentSource {
+  readonly file?: object | null | undefined;
+  readonly uploadedAttachmentId?: string | undefined;
+  readonly uploadEnvironmentId?: EnvironmentId | undefined;
+}
+
+/** A pending upload belongs to its environment, independently of the local draft id. */
+export function isSameAttachmentUpload(a: AttachmentSource, b: AttachmentSource): boolean {
+  return (
+    a.uploadedAttachmentId !== undefined &&
+    a.uploadEnvironmentId !== undefined &&
+    a.uploadedAttachmentId === b.uploadedAttachmentId &&
+    a.uploadEnvironmentId === b.uploadEnvironmentId
+  );
+}
+
+/** Matching name, type and size alone cannot distinguish an edited copy. */
+export function isSameAttachmentFile(a: AttachmentSource, b: AttachmentSource): boolean {
+  return (a.file != null && a.file === b.file) || isSameAttachmentUpload(a, b);
+}
+
 export function createAttachmentEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {

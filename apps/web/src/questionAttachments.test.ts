@@ -42,7 +42,9 @@ import {
   useQuestionAttachmentPreparation,
 } from "./questionAttachments";
 
-const release = vi.hoisted(() => vi.fn());
+const release = vi.hoisted(() =>
+  vi.fn<typeof import("./lib/attachmentUploadQueue").releaseDraftAttachments>(),
+);
 vi.mock("./lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: release }));
 const environmentId = EnvironmentId.make("environment-1");
 const threadId = ThreadId.make("thread-1");
@@ -291,6 +293,115 @@ it.each(["cancelled"] as const)(
   },
 );
 
+it.each(["same File", "same-size edit", "same upload", "different environment"] as const)(
+  "stopping a question keeps answer chips on their own files in order (%s)",
+  (source) => {
+    const request = RuntimeRequestId.make("duplicate");
+    const notify = captureToasts();
+    const store = useComposerDraftStore.getState();
+    const first = questionAttachmentDraftId(environmentId, threadId, request, "first");
+    const second = questionAttachmentDraftId(environmentId, threadId, request, "second");
+    const persisted = source === "same upload" || source === "different environment";
+    const notes = file("notes");
+    const original = {
+      ...notes,
+      file: persisted ? null : notes.file,
+      uploadEnvironmentId: environmentId,
+      uploadedAttachmentId: "upload-1",
+    };
+    const other = {
+      ...original,
+      id: "copy",
+      file:
+        source === "same-size edit"
+          ? new File(["y"], notes.name, { type: notes.mimeType })
+          : original.file,
+      uploadedAttachmentId: persisted ? "upload-1" : "upload-2",
+      uploadEnvironmentId:
+        source === "different environment" ? EnvironmentId.make("environment-2") : environmentId,
+    };
+    const last = file("last");
+    store.addFiles(first, [original]);
+    store.addFiles(second, [other, last]);
+    const chip = formatInlineContextReference(fileContextReference(original));
+    const copy = formatInlineContextReference(fileContextReference(other));
+    usePendingUserInputAnswers.setState({
+      [userInputDraftKey(environmentId, threadId, request)]: {
+        first: { customAnswer: `Like ${chip}` },
+        second: { customAnswer: `Also ${copy} and ${copy}` },
+      },
+    });
+
+    makeThreadRequestsResolvedAnnouncer(
+      environmentId,
+      threadId,
+    )([{ id: request, status: "cancelled" }]);
+
+    const draft = store.getComposerDraft({ environmentId, threadId });
+    const shared = source === "same File" || source === "same upload";
+    const expected = shared ? [original, last] : [original, other, last];
+    expect(draft?.files).toEqual(expected);
+    expected.forEach((entry, index) => expect(draft?.files[index]?.file).toBe(entry.file));
+    const restored = shared ? chip : copy;
+    expect.soft(draft?.prompt).toBe(`Like ${chip}\n\nAlso ${restored} and ${restored}`);
+    expect(release.mock.calls.flatMap(([items]) => items)).toEqual(
+      source === "same File" ? [other] : [],
+    );
+    expect(store.getComposerDraft(first)).toBeNull();
+    expect(store.getComposerDraft(second)).toBeNull();
+    expect(usePendingUserInputAnswers.getState()).toEqual({});
+    expect(notify).not.toHaveBeenCalled();
+  },
+);
+
+it("moving an answer skips a shared upload without releasing it or claiming its local id", () => {
+  const store = useComposerDraftStore.getState();
+  const thread = { environmentId, threadId };
+  const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
+  const held = {
+    ...file("notes"),
+    file: null,
+    uploadEnvironmentId: environmentId,
+    uploadedAttachmentId: "shared",
+  };
+  store.addFiles(thread, [held]);
+  store.addFiles(key, [{ ...held, id: "copy" }]);
+  expect(moveDraftAttachments(key, thread)).toEqual([]);
+  expect(store.getComposerDraft(key)).toBeNull();
+  expect(store.getComposerDraft(thread)?.files).toEqual([held]);
+  expect(release.mock.calls.flatMap(([items]) => items)).toEqual([]);
+});
+
+it("a same-size edit gets the last slot before the next file on a failed send", () => {
+  const notify = captureToasts();
+  const store = useComposerDraftStore.getState();
+  const thread = { environmentId, threadId };
+  const original = file("notes");
+  const edit = {
+    ...original,
+    id: "edit",
+    file: new File(["y"], original.name, { type: original.mimeType }),
+  };
+  const extra = file("extra");
+  store.addFiles(thread, [original, ...fillerFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2)]);
+  const editChip = formatInlineContextReference(fileContextReference(edit));
+  restoreComposerDraft(
+    thread,
+    snapshotComposerSend({
+      prompt: `Keep ${editChip} ${formatInlineContextReference(fileContextReference(extra))}`,
+      images: [],
+      files: [edit, extra],
+      threadContexts: [],
+      replyTo: null,
+    }),
+  );
+  const draft = store.getComposerDraft(thread);
+  expect(draft?.files.at(-1)?.file).toBe(edit.file);
+  expect(draft?.prompt).toBe(`Keep ${editChip}`);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(renderToStaticMarkup(notify.mock.calls[0]![0].description)).toContain(extra.name);
+});
+
 it.each(["failed send", "cancelled", "expired"] as const)(
   "%s: fills the last slot and warns only for attachments over the limit",
   (path) => {
@@ -372,15 +483,17 @@ it("silently skips duplicates and replaces a reattach marker even at the limit",
   const duplicate = file("duplicate");
   const picked = file("picked");
   const marker = { ...picked, id: "marker", file: null };
+  const imageCopy = { ...existing, id: "another-image" };
+  const fileCopy = { ...duplicate, id: "another-file" };
   store.addImages(thread, [existing]);
   store.addFiles(thread, [duplicate, marker], { appendReference: true });
   store.addFiles(thread, fillerFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 3));
   restoreComposerDraft(
     thread,
     snapshotComposerSend({
-      prompt: "Retry",
-      images: [{ ...existing, id: "another-image" }],
-      files: [{ ...duplicate, id: "another-file" }, picked],
+      prompt: `Retry ${formatInlineContextReference(imageContextReference(imageCopy))} ${formatInlineContextReference(fileContextReference(fileCopy))}`,
+      images: [imageCopy],
+      files: [fileCopy, picked],
       threadContexts: [],
       replyTo: null,
     }),
@@ -389,6 +502,9 @@ it("silently skips duplicates and replaces a reattach marker even at the limit",
   expect(draft?.images).toEqual([existing]);
   expect(draft?.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1);
   expect(draft?.files.slice(0, 2)).toEqual([duplicate, picked]);
+  expect(draft?.prompt).toContain(
+    `Retry ${formatInlineContextReference(imageContextReference(existing))} ${formatInlineContextReference(fileContextReference(duplicate))}`,
+  );
   expect(draft?.prompt).toContain(formatInlineContextReference(fileContextReference(picked)));
   expect(notify).not.toHaveBeenCalled();
 });
