@@ -75,13 +75,21 @@ export class ShapeSet<T> {
   has(shape: Shape) {
     return this.get(shape) !== undefined;
   }
-  set(shape: Shape, value: T) {
+  /** Updates the value and returns true only for the first occurrence. */
+  set(shape: Shape, value: T): boolean {
     const hash = this.hash(shape);
-    const bucket = this.buckets.get(hash) ?? [];
+    const bucket = this.buckets.get(hash);
+    if (!bucket) {
+      this.buckets.set(hash, [{ shape, value }]);
+      return true;
+    }
     const existing = bucket.find((entry) => entry.shape.IsSame(shape));
-    if (existing) existing.value = value;
-    else bucket.push({ shape, value });
-    this.buckets.set(hash, bucket);
+    if (existing) {
+      existing.value = value;
+      return false;
+    }
+    bucket.push({ shape, value });
+    return true;
   }
 }
 
@@ -95,9 +103,7 @@ export function subShapes(oc: Oc, shape: Shape, kind: ShapeKind): Shape[] {
     explorer.Next()
   ) {
     const current = explorer.Current();
-    if (seen.has(current)) continue;
-    seen.set(current, true);
-    out.push(current);
+    if (seen.set(current, true)) out.push(current);
   }
   return out;
 }

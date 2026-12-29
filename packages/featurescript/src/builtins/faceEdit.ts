@@ -829,7 +829,10 @@ export function fillAndCut(
 /** What `history` says of `shapes` now, whatever becomes of the operation it asks. */
 function settled(oc: Oc, history: History, shapes: readonly Shape[]): History {
   const known = new ShapeSet<{ deleted: boolean; modified: Shape[]; generated: Shape[] }>(oc);
-  for (const shape of shapes)
+  // The algorithm's argument and tool lists also contain the supplied inputs.
+  const visited = new ShapeSet<true>(oc);
+  for (const shape of shapes) {
+    if (!visited.set(shape, true)) continue;
     for (const kind of ["FACE", "EDGE", "VERTEX"] as const)
       for (const part of subShapes(oc, shape, kind))
         if (!known.has(part))
@@ -838,6 +841,7 @@ function settled(oc: Oc, history: History, shapes: readonly Shape[]): History {
             modified: history.modified(part),
             generated: history.generated(part),
           });
+  }
   return {
     deleted: (shape) => known.get(shape)?.deleted ?? false,
     modified: (shape) => known.get(shape)?.modified ?? [],
@@ -1005,29 +1009,13 @@ function sameCurve(oc: Oc, a: Shape, b: Shape): boolean {
   return false;
 }
 
-/**
- * Vertices of `shape` that only mark where OpenCascade starts a circle: a vertex joining two arcs
- * of one circle at the circle's parameter origin. Parasolid's full circle has no vertex, so these
- * aren't splits to keep. (While a closed face's seam still ends there, OpenCascade needs the
- * vertex, so a split circle on a whole cylinder keeps one more vertex and edge than Parasolid.)
- */
-function seamJoints(oc: Oc, shape: Shape): Shape[] {
-  // A closed face's own seam edge also ends there; it isn't an edge Parasolid has.
-  const seams = seamEdges(oc, shape);
-  const atVertex = new ShapeSet<Shape[]>(oc);
-  for (const edge of subShapes(oc, shape, "EDGE"))
-    if (!seams.has(edge) && !oc.BRep_Tool.Degenerated(oc.TopoDS.Edge(edge)))
-      for (const vertex of subShapes(oc, edge, "VERTEX"))
-        atVertex.set(vertex, [...(atVertex.get(vertex) ?? []), edge]);
-  return subShapes(oc, shape, "VERTEX").filter((vertex) => {
-    const meeting = atVertex.get(vertex) ?? [];
-    if (meeting.length !== 2 || !sameCurve(oc, meeting[0]!, meeting[1]!)) return false;
-    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(meeting[0]!));
-    if (curveKind(curve) !== "Circle") return false;
-    const at = oc.BRep_Tool.Parameter(oc.TopoDS.Vertex(vertex), oc.TopoDS.Edge(meeting[0]!));
-    const turn = 2 * Math.PI;
-    return Math.abs(at - turn * Math.round(at / turn)) < 1e-9;
-  });
+/** A circle's parameter origin is a kernel artifact, not a split to preserve. */
+function circleStart(oc: Oc, edge: Shape, vertex: Shape): boolean {
+  const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
+  if (curveKind(curve) !== "Circle") return false;
+  const at = oc.BRep_Tool.Parameter(oc.TopoDS.Vertex(vertex), oc.TopoDS.Edge(edge));
+  const turn = 2 * Math.PI;
+  return Math.abs(at - turn * Math.round(at / turn)) < 1e-9;
 }
 
 /**
@@ -1036,23 +1024,24 @@ function seamJoints(oc: Oc, shape: Shape): Shape[] {
  * purpose).
  */
 function redundancies(oc: Oc, shape: Shape): Shape[] {
-  // One pass over the faces: each edge's faces, and seams (planes have none).
+  // Collect each edge's faces and seams together for both kinds of split.
   const incidence = new ShapeSet<Domain[]>(oc);
   const seams = new ShapeSet<true>(oc);
   for (const face of subShapes(oc, shape, "FACE")) {
     const domain = domainOf(oc, face);
     for (const edge of subShapes(oc, face, "EDGE")) {
       incidence.set(edge, [...(incidence.get(edge) ?? []), domain]);
-      if (!domain.plane && oc.BRep_Tool.IsClosed(oc.TopoDS.Edge(edge), oc.TopoDS.Face(face)))
-        seams.set(edge, true);
+      if (oc.BRep_Tool.IsClosed(oc.TopoDS.Edge(edge), oc.TopoDS.Face(face))) seams.set(edge, true);
     }
   }
   // An edge along a cylinder's start is closed on it even where it has another face beside it.
-  const edges = subShapes(oc, shape, "EDGE").filter(
-    (edge) =>
-      !(seams.has(edge) && incidence.get(edge)?.length === 1) &&
-      !oc.BRep_Tool.Degenerated(oc.TopoDS.Edge(edge)),
-  );
+  const edges = subShapes(oc, shape, "EDGE").filter((edge) => {
+    if (seams.has(edge)) {
+      const faces = incidence.get(edge);
+      if (faces?.length === 1 && !faces[0]!.plane) return false;
+    }
+    return !oc.BRep_Tool.Degenerated(oc.TopoDS.Edge(edge));
+  });
   const split = edges.filter((edge) => {
     const [a, b, more] = incidence.get(edge) ?? [];
     return a && b && !more && sameDomain(oc, a, b);
@@ -1061,13 +1050,12 @@ function redundancies(oc: Oc, shape: Shape): Shape[] {
   for (const edge of edges)
     for (const vertex of subShapes(oc, edge, "VERTEX"))
       atVertex.set(vertex, [...(atVertex.get(vertex) ?? []), edge]);
-  const artifacts = new ShapeSet<true>(oc);
-  for (const joint of seamJoints(oc, shape)) artifacts.set(joint, true);
   const joints = subShapes(oc, shape, "VERTEX").filter((vertex) => {
-    const meeting = atVertex.get(vertex) ?? [];
-    return (
-      meeting.length === 2 && !artifacts.has(vertex) && sameCurve(oc, meeting[0]!, meeting[1]!)
-    );
+    const [a, b, more] = atVertex.get(vertex) ?? [];
+    if (!a || !b || more || !sameCurve(oc, a, b)) return false;
+    // A circle start needs two non-seam arcs. A shared seam can be a real
+    // split edge above, but excluding it leaves fewer than two arcs here.
+    return seams.has(a) || seams.has(b) || !circleStart(oc, a, vertex);
   });
   return [...split, ...joints];
 }

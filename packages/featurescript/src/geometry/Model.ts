@@ -5,7 +5,6 @@ import {
   commonOf,
   fromList,
   planeFacing,
-  seamEdges,
   shapeKind,
   ShapeSet,
   runOn,
@@ -285,9 +284,14 @@ export function topology(
     return { faces: [], edges: [], vertices: subShapes(oc, shape, "VERTEX") };
   const faces = subShapes(oc, shape, "FACE");
   const users = new ShapeSet<number>(oc);
-  for (const face of faces)
-    for (const edge of subShapes(oc, face, "EDGE")) users.set(edge, (users.get(edge) ?? 0) + 1);
-  const seams = seamEdges(oc, shape);
+  const seams = new ShapeSet<true>(oc);
+  for (const face of faces) {
+    const surface = oc.TopoDS.Face(face);
+    for (const edge of subShapes(oc, face, "EDGE")) {
+      users.set(edge, (users.get(edge) ?? 0) + 1);
+      if (oc.BRep_Tool.IsClosed(oc.TopoDS.Edge(edge), surface)) seams.set(edge, true);
+    }
+  }
   const edges = allEdges.filter(
     (edge) =>
       !(seams.has(edge) && users.get(edge) === 1) &&
