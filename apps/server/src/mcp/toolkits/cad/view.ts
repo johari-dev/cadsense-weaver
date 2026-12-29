@@ -339,7 +339,15 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
               : `Kept the drawing of revision ${shape.retainedRevision}. The draft is now at revision ${draft.revision}.`
             : `MILESTONE "${milestoneName(milestone.saved)}", saved ${milestone.saved.savedAt}, not the draft as it is now. Rebuilt on this computer. ONSHAPE HAS NOT CHECKED IT`;
         const isLocal = shape.source === "local";
-        const partialSizes = shape.partialSizes ?? [];
+        // Coverage puts the plate first. Its thickness is visible but unchecked,
+        // so only the other parts belong in the "may not show" list for this size.
+        const thicknessWarnings: string[] = [];
+        const partialSizes = (shape.partialSizes ?? []).map((size) => {
+          if (!size.reason || !size.uncertainParts?.[0]?.endsWith(" (unchecked thickness)"))
+            return size;
+          thicknessWarnings.push(size.reason);
+          return { ...size, uncertainParts: size.uncertainParts.slice(1) };
+        });
         const whole = milestone === null ? "draft" : "milestone";
         const warnings = [
           ...(notShown.length === 0
@@ -350,7 +358,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
             : [`SHOWN BUT NO LONGER IN THE DRAFT: ${outdated.join("; ")}`]),
           ...(early === null ? [] : [early]),
           ...(lag === null ? [] : [lag.words]),
-          ...new Set([...shape.doubts, ...reasons]),
+          ...new Set([...thicknessWarnings, ...shape.doubts, ...reasons]),
         ];
         // Against a milestone, what matters is what changed since, which the notes say.
         const included = milestone === null ? shape.included : [];

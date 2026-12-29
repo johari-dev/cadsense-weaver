@@ -1739,6 +1739,46 @@ live("shows the motor picture when the size may have missed some parts", () =>
   }),
 );
 
+// The same plate can have a visible thickness and an unrelated uncertain
+// wall edit. Keep the measured warning once, and keep other uncertain parts.
+live("reports the unchecked plate thickness shown in the drawing", () =>
+  Effect.gen(function* () {
+    const { look, draft, world, setValues } = yield* connect(mine, [
+      sizes({ wall: "6 in", top: "1 in" }),
+    ]);
+    yield* setValues({ wall: "7 in", top: "1.25 in" });
+    const result = rebuilt(yield* draft);
+    const reason = "Plate (lower) is shown at 0.25 in. This thickness couldn’t be checked here.";
+    world.savedModelId = result.modelId;
+    world.rebuild = Effect.succeed({
+      ...result,
+      modelId: null,
+      partly: { modelId: result.modelId!, features: [], made: [], doubtful: [], leftOut: [] },
+      coverage: {
+        ...result.coverage!,
+        sizes: [
+          { elementId: SIZES, name: "wall", drawn: false, uncertainParts: ["Plate (lower)"] },
+          {
+            elementId: SIZES,
+            name: "top",
+            drawn: false,
+            uncertainParts: ["Plate (lower) (unchecked thickness)", "Clip"],
+            reason,
+          },
+        ],
+      },
+    });
+    const view = yield* look();
+    expect(view.notShown).toEqual([]);
+    expect(view.caption.split("\n").filter((line) => line === reason)).toEqual([reason]);
+    expect(view.notes).toEqual([
+      "#wall may not show on every part yet: Plate (lower).",
+      "#top may not show on every part yet: Clip.",
+      reason,
+    ]);
+  }),
+);
+
 // A partially drawn size alone can justify showing the model. A withheld
 // part is different from a visible part still missing a cut or a size.
 live("separates partially drawn sizes from omitted bodies and wholly undrawn sizes", () =>
