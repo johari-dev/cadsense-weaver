@@ -311,12 +311,18 @@ export const partByPart = ({
     return { family, old, current, gone, made, isKnown };
   });
 
+  const currentWork = new Map<string, ReadonlySet<string>>();
+  const draftWork = (id: string) => {
+    const work = currentWork.get(id) ?? workIn(draft, id);
+    currentWork.set(id, work);
+    return work;
+  };
   const works = new Map<string, ReadonlySet<string>>();
   /** That, now and before. What it cuts here it can miss in Onshape, and the other way round. */
   const workOf = ({ featureId }: OnshapeFeature) => {
     const work =
       works.get(featureId) ??
-      new Set([...workIn(draft, featureId), ...(base.work.get(featureId) ?? [])]);
+      new Set([...draftWork(featureId), ...(base.work.get(featureId) ?? [])]);
     works.set(featureId, work);
     return work;
   };
@@ -336,16 +342,37 @@ export const partByPart = ({
   // that is made with it later, and to all that this works on. It is kept from where on each part is in doubt.
   const doubtful = new Map<string, number>();
   const removed = original.filter(({ featureId }) => !at.has(featureId));
-  // Moves keep the original creator. A pattern can copy an exchanged seed
-  // without naming the move, so check work on its sources in both versions.
+  // Moves preserve the creator, and can exchange identical siblings. Walk
+  // backwards so each pattern reads its seeds only up to the time it ran.
+  // Compare order too: the same moves before and after a pattern differ.
+  const history = (
+    maker: string,
+    list: readonly OnshapeFeature[],
+    work: (id: string) => ReadonlySet<string> | undefined,
+  ) => {
+    const sources = new Set([maker]);
+    const steps: string[] = [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const { featureId: id } = list[i]!;
+      if (sources.delete(id)) {
+        for (const seed of changes.shapedBy.get(id) ?? []) sources.add(seed);
+      } else if (!meet(work(id) ?? [], sources)) continue;
+      steps.push(id);
+      if (!sources.size) break;
+    }
+    return steps;
+  };
+  const touchedMakers = new Map<string, boolean>();
   const touched = (maker: string) => {
-    const sources = madeWith(maker);
-    sources.add(maker);
-    return (
-      meet(sources, changes.features) ||
-      changed.some((one) => meet(workOf(one), sources)) ||
-      removed.some((one) => meet(workOf(one), sources))
-    );
+    const cached = touchedMakers.get(maker);
+    if (cached !== undefined) return cached;
+    const was = history(maker, original, (id) => base.work.get(id));
+    const current = history(maker, features, draftWork);
+    const different =
+      was.length !== current.length ||
+      was.some((id, i) => id !== current[i] || changes.features.has(id));
+    touchedMakers.set(maker, different);
+    return different;
   };
   const unsure = new Map<ReadonlySet<string>, number>();
   const infected = new Set<string>();

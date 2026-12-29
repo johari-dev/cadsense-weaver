@@ -1042,16 +1042,23 @@ it("does not infer identity from equal shapes with split outlines", () => {
       part: { ...part, partId: "J" + i },
     })),
   )!;
-  for (const [original, edited] of [
-    [repeated, repeated],
-    [repeated, exchanged],
-    [exchanged, repeated],
+  // Moves after the pattern change only the originals. Moving the exact
+  // same operations across it changes only the copies, in either direction.
+  const afterwards = [...repeated, ...moved.slice(before.length)];
+  const originals = ["J0", "J1"];
+  const copies = ["J2", "J3", "J4", "J5"];
+  for (const [original, edited, doubtful] of [
+    [repeated, repeated, []],
+    [repeated, exchanged, [...originals, ...copies]],
+    [exchanged, repeated, [...originals, ...copies]],
+    [repeated, afterwards, originals],
+    [afterwards, repeated, originals],
+    [exchanged, afterwards, copies],
+    [afterwards, exchanged, copies],
   ] as const) {
     const result = builder().buildPartly(given(edited), { ...given(original), onshape: synced })!;
     expect(result.made).toHaveLength(0);
-    expect(result.doubtful.map((p) => p.partId).sort()).toEqual(
-      original === edited ? [] : ["J0", "J1", "J2", "J3", "J4", "J5"],
-    );
+    expect.soft(result.doubtful.map((p) => p.partId).sort()).toEqual(doubtful);
   }
 });
 
