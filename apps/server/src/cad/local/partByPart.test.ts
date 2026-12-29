@@ -2625,7 +2625,7 @@ it.each([0, 1, 2])("keeps a renamed mirror when a pattern precedes guide step %i
   }
 });
 
-it.each(["early", "late", "unmatched", "sketch", "round"])(
+it.each(["early", "late", "unmatched", "sketch", "round", "measured", "union", "rank"])(
   "checks the indirect support of a guide (%s)",
   (kind) => {
     const pin = disc("Pin", 0, "5 mm");
@@ -2676,8 +2676,24 @@ it.each(["early", "late", "unmatched", "sketch", "round"])(
           : p,
       ),
     };
-    const prefix = kind === "late" || kind === "round" ? seed : [...seed, guide];
+    const indirect = () => {
+      const measure = {
+        btType:"BTMFeature-134", featureType:"assignVariable", featureId:"Distance", name:"Distance",
+        parameters: [
+          choice("mode", "VariableMode", "MEASURED"),
+          choice("measurementMode","VariableMeasurementMode","DISTANCE"),
+          {btType:"BTMParameterString-149", parameterId:"name", value:"d"},
+          query("entityCouple", `qUnion([qCreatedBy(makeId("Origin"), EntityType.VERTEX), ${face}])`),
+        ],
+      };
+      const offset = offsetGuide("Plane", TOP);
+      return [move, measure, {...offset, parameters:offset.parameters.map(p => p.parameterId === "offset" ? {...p,expression:"#d"} : p)}, mirror];
+    };
+    const prefix = ["late","measured","round","union","rank"].includes(kind) ? seed : [...seed, guide];
     const edits =
+      kind === "measured" ? indirect() :
+      kind === "union" ? [row, guide, flipPin("Flip", 'qUnion([qCreatedBy(makeId("Plane"), EntityType.FACE), qCreatedBy(makeId("Row"), EntityType.FACE)])')] :
+      kind === "rank" ? [row, flipPin("Flip", 'qNthElement(qCreatedBy(makeId("Guide"), EntityType.FACE), 0)')] :
       kind === "round"
         ? [pattern]
         : kind === "late"
