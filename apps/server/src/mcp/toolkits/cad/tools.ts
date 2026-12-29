@@ -49,7 +49,14 @@ const Part = Schema.optional(
     description: "Exact assembly part name or id from cad_read_robot. Copies share one design.",
   }),
 );
-const Revision = Schema.Union([NonNegativeInt, Schema.NonEmptyString]).annotate({
+const DraftRevision = Schema.Union([
+  NonNegativeInt,
+  Schema.String.check(Schema.isPattern(/^\d+$/)).pipe(
+    Schema.decodeTo(Schema.NumberFromString),
+    Schema.decodeTo(NonNegativeInt),
+  ),
+]);
+const EditRevision = Schema.Union([DraftRevision, Schema.String]).annotate({
   description:
     "From cad_read, cad_start or cad_edit. For a shared size use the assembly revision from the message.",
 });
@@ -74,7 +81,7 @@ const CadReadTool = Tool.make("cad_read", {
     cursor: Schema.optional(NonNegativeInt),
   }),
   success: Schema.Struct({
-    revision: Revision,
+    revision: Schema.Union([NonNegativeInt, Schema.NonEmptyString]),
     sent: Schema.optional(Lines),
     partStudio: Schema.optional(Schema.String),
     features: Schema.optional(Lines),
@@ -179,7 +186,7 @@ const CadEditTool = Tool.make("cad_edit", {
   description:
     'Add, update or delete features in the draft, all or none. Make requested changes directly, with no plan or file. For a named part pass part and its cad_read revision. For a shared size in the message use set_variable directly with the assembly revision, name and new expression. It changes every part that uses it. Change a local variable via its feature. If a revision is stale read again. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Draw only points in that sketch and pick them as `qBodyType(qCreatedBy(makeId(id), EntityType.VERTEX), BodyType.POINT)`: a sketch on a face holds the outline of that face too, so without qBodyType the hole is also drilled at every corner of the part. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Give each part you draw a telling name with set_part in the same call, by the feature that begins it, and a color if the user wants one. The shape is saved also when a name cannot be set, which `notNamed` says. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. You edit the draft. If this computer cannot show the whole change, the open CAD panel may preview it on a temporary Onshape branch. Only the user can send it to main. Assembly size edits return before preview. For other edits: `rebuilt` says how that went, and `parts` what came out and how large. Compare the sizes with what the user asked for, and fix what is wrong. They are of a box around the drawn shape, so a round side can measure a little less, and a turned copy more, without being wrong. For a clean shared size edit answer immediately. For features, if the rebuild is incomplete or a preview is running, use cad_check. Fix refusals and broken features yourself and check again. Do not say done or pending before seeing the change work. Give the old and new draft values in everyday terms. For shared sizes omit variable names and local preview limitations. Add one sentence only for a problem or something that no longer fits. No tables, plans or instructions. Ask one short question only if two equally likely meanings would change different things.',
   parameters: Schema.Struct({
-    revision: Revision,
+    revision: EditRevision,
     part: Part,
     steps: Schema.optional(Schema.String.annotate({ description: STEPS })),
     edits: Schema.optional(
@@ -236,7 +243,7 @@ const CadMilestoneTool = Tool.make("cad_milestone", {
   description:
     "Keep the draft as it is now under a name, for the user to look at and compare. Older versions of a draft are dropped after 50 edits; milestones never are. Save one when a stage of the design is done and checked, and before you change much of it. Not after every edit. The name says what the design has now, in at most 80 characters, such as `Housing with bearing seats`. Use a new name each time. Tell the user the name: only they can go back to it, and only until the draft is merged into main, the Part Studio changes in Onshape, or another part is opened. For a design of about five parts or more, such as a whole mechanism, show a rough version before any detail. In a few minutes, build each main part as a plain block, plate or cylinder with its real outer size, in its real place. Check it, save it, and end your turn: say in a few lines what it shows and what you assumed, and ask one short question that settles the direction. Once per design, never for fewer parts or a small change, and not if the user told you to go on to the finished design.",
   parameters: Schema.Struct({
-    revision: NonNegativeInt,
+    revision: DraftRevision,
     name: CadMilestoneName,
   }),
   success: Schema.Struct({

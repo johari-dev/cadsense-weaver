@@ -476,6 +476,41 @@ const update = (featureId: string, ...parameters: ReadonlyArray<object>) => ({
   changes: { parameters },
 });
 
+live("quoted draft revisions keep the same edit, stale and milestone checks", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const edits = [update(ids.width, quantity("lengthValue", "96 mm"))];
+    const saved = yield* agent.call("cad_edit", { revision: "1", edits });
+    expect(saved.revision).toBe(2);
+    expect(saved.changes.join(" ")).toContain("96 mm");
+    expect(yield* agent.refusal("cad_edit", { revision: "1", edits })).toMatch(/draft changed/i);
+    expect(yield* agent.call("cad_milestone", { revision: "2", name: "Wider" })).toMatchObject({
+      saved: "Wider",
+    });
+  }),
+);
+
+live(
+  "bad revisions and assembly-only arguments identify the input without changing the draft",
+  () =>
+    Effect.gen(function* () {
+      const agent = yield* connect(bracket.features);
+      const edits = [update(ids.width, quantity("lengthValue", "96 mm"))];
+      for (const revision of [" ", "-1", "1.5", "1e0", "9007199254740993", "Awrong"]) {
+        expect(yield* agent.refusal("cad_edit", { revision, edits })).toMatch(
+          /revision.*whole number/i,
+        );
+      }
+      expect(yield* agent.refusal("cad_edit", { revision: "1", part: "Bracket", edits })).toMatch(
+        /part.*assembly/i,
+      );
+      expect(yield* agent.refusal("cad_read", { variable: "width" })).toMatch(
+        /variable.*assembly/i,
+      );
+      expect((yield* agent.call("cad_read")).revision).toBe(1);
+    }),
+);
+
 live("says that a part started here is not in Onshape, and works on it like any other", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);

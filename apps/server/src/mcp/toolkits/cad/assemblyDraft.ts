@@ -34,8 +34,6 @@ const failure = (error: CadError) => {
       return invalid(
         "Onshape has changed since the assembly was opened. Sync is needed before changing parts. No edit was saved.",
       );
-    if (error.reason === "no-assembly")
-      return invalid("There is no assembly here. Use cad_read for the current draft.");
     if (error.reason === "draft-has-edits")
       return invalid(
         "Changing parts would lose unsent work or undo history. The current draft is intact.",
@@ -75,9 +73,25 @@ const viewOf = (robot: Robot, draft: CadDraft | null) => {
   return { ...robot, draft, variables, revisionKey: `A${robot.revision}-${draft?.revision ?? 0}` };
 };
 type View = ReturnType<typeof viewOf>;
-const view = Effect.fnUntraced(function* (threadId: ThreadId, waitForSizes = false) {
+const view = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  argument: "part" | "variable" | "revision",
+  waitForSizes = false,
+) {
   const assemblies = yield* CadAssemblies.CadAssemblies;
-  const robot = yield* assemblies.read({ threadId, waitForSizes }).pipe(Effect.mapError(failure));
+  const robot = yield* assemblies
+    .read({ threadId, waitForSizes })
+    .pipe(
+      Effect.mapError((error) =>
+        error._tag === "CadRequestError" && error.reason === "no-assembly"
+          ? invalid(
+              argument === "revision"
+                ? "Use the whole number revision from cad_read for this draft."
+                : `${argument} is only for an assembly. Omit ${argument} to work with this draft.`,
+            )
+          : failure(error),
+      ),
+    );
   return viewOf(robot, yield* draftOrNone(threadId));
 });
 
@@ -141,7 +155,7 @@ export const readSizes = Effect.fnUntraced(function* (
   variable: string,
   cursor: number,
 ) {
-  const robot = yield* view(threadId);
+  const robot = yield* view(threadId, "variable");
   const { variables, revisionKey } = robot;
   const warning = sizesWarning(robot);
   const wanted = fromBrief(variable).toLowerCase().replace(/^#/, "");
@@ -222,7 +236,7 @@ const resolvePart = (assembly: CadAssembly, written: string) => {
 
 /** Prefer unsent edits over the assembly's saved version. A read never changes the selection. */
 export const inspectPart = Effect.fn("inspectPart")(function* (threadId: ThreadId, part: string) {
-  const { assembly, draft, revisionKey } = yield* view(threadId);
+  const { assembly, draft, revisionKey } = yield* view(threadId, "part");
   const target = resolvePart(assembly, part);
   if (!("elementId" in target)) return yield* target;
   const { elementId, about, key } = target;
@@ -344,10 +358,14 @@ export const selectForEdit = Effect.fn("selectForEdit")(function* (
   part: string | undefined,
   edits: ReadonlyArray<CadEdit>,
 ) {
+  if (typeof revision === "string" && !/^A\d+-\d+(?:-.+-.+)?$/.test(revision))
+    return yield* invalid(
+      "revision must be a nonnegative whole number or the assembly key from cad_read.",
+    );
   // Check both revisions after the wait, before choosing a part or changing the draft.
   const shared =
     part === undefined && edits.length > 0 && edits.every((e) => e.action === "set_variable");
-  const seen = yield* view(threadId, shared);
+  const seen = yield* view(threadId, part === undefined ? "revision" : "part", shared);
   const { draft, assembly, revisionKey } = seen;
   const { documentId, workspaceId, microversionId } = assembly.ref;
   const current = sameDocument(draft, assembly) ? draft?.manifest?.source : undefined;
