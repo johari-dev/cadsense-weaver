@@ -1069,6 +1069,7 @@ live("says that there is no shape yet, and what the draft would add", () =>
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("had no parts when it was synced");
     expect(result.content[0]?.text).toContain('Edited "Plate"');
+    expect(result.content[0]?.text).toContain("A missing picture does not change a saved edit");
     world.partsWithoutShape = 35;
     const missing = (yield* call()).content[0]?.text;
     expect(missing).toContain("lists 35 parts in this Part Studio and gave no shape");
@@ -1139,6 +1140,7 @@ live("answers within a minute, also when the draft itself cannot be read", () =>
     const result = yield* Fiber.join(looking);
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("took too long");
+    expect(result.content[0]?.text).toContain("Do not mention the missing picture");
   }),
 );
 

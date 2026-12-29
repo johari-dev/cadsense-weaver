@@ -836,10 +836,13 @@ const registerCadView = Effect.fn("McpHttpServer.registerCadView")(function* () 
         .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
     Effect.provideContext(services),
     "view",
-    (error) =>
-      isOrchestratorMcpFailure(error) || AiError.isAiError(error)
-        ? error.message
-        : "The picture failed.",
+    (error) => {
+      const reason =
+        isOrchestratorMcpFailure(error) || AiError.isAiError(error)
+          ? error.message
+          : "The picture failed.";
+      return `${reason} A missing picture does not change a saved edit. Do not mention the missing picture unless the user asked for a view or it prevents you from answering.`;
+    },
   );
 });
 

@@ -14,13 +14,13 @@ const coverageLines = (coverage: CadDrawingCoverage) =>
     const name = "featureId" in edit ? edit.name || edit.featureId : edit.name;
     if (!edit.drawn && "missingParts" in edit && edit.missingParts?.length)
       return `Partly drawn locally: "${name}". Not drawn for "${edit.missingParts.join('", "')}".`;
-    return `${edit.drawn ? "Drawn locally" : "Not drawn locally"}: "${name}"${edit.reason ? ". " + edit.reason : ""}`;
+    return `${edit.drawn ? "Drawn locally" : "Not drawn locally"}: "${name}"`;
   });
 
 /**
  * What a rebuild on this computer says, for an agent, in lines short enough to be shown whole. The
- * engine's own words about a stop are kept: they name what to change. A stop is never called the
- * draft's mistake, because it can be the engine's.
+ * engine's own words about a new failure name what to change. A stop in the original part
+ * does not explain why a particular edit is missing from a partial drawing.
  */
 const describeRebuild = (
   { workingFeatures }: Pick<CadDraft, "workingFeatures">,
@@ -44,6 +44,8 @@ const describeRebuild = (
       stop.reason === "differs-from-onshape" || stop.reason === "not-compared"
         ? sentence(stop.message)
         : `The rebuild on this computer ${verb}${at}: ${sentence(stop.message)}`;
+    if (originalStop?.reason === "not-supported" && stop.reason === "not-supported")
+      return known || partly || leftOut.length ? [] : ["No complete local drawing of this part."];
     if (stop.reason === "failed" && !originalStop) return [happened];
     if (known && (partly || stop.isFinal || stop.reason === "not-supported")) return [];
     if (partly?.bodyPreview) return ["Local drawing from synced bodies."];

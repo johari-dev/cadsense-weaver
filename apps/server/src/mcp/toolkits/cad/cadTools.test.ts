@@ -2478,6 +2478,10 @@ live("tells an agent what the user sees of a part that is only built here in par
       parameters: [],
     };
     const agent = yield* connect([...bracket.features, foreign]);
+    // A stop inherited from the original part cannot explain why a later edit is missing.
+    yield* agent.build;
+    const original = yield* agent.call("cad_check");
+    expect(original.rebuilt.join(" ")).not.toMatch(/custom feature|Someone's feature/);
     yield* agent.call("cad_edit", {
       revision: 1,
       edits: [update(ids.thickness, quantity("lengthValue", "14 mm"))],
@@ -2494,7 +2498,12 @@ live("tells an agent what the user sees of a part that is only built here in par
       name: "Thickness",
       drawn: true,
     };
-    const missed = { featureId: OnshapeFeatureId.make("FTheirs_1"), name: "Cap", drawn: false };
+    const missed = {
+      featureId: OnshapeFeatureId.make("FTheirs_1"),
+      name: "Cap",
+      drawn: false,
+      reason: "A custom feature was not supported.",
+    };
     agent.picture((result) => ({
       ...result,
       coverage: { source, features: [drawn, missed], sizes: [] },
