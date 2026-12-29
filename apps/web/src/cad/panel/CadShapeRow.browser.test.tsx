@@ -47,7 +47,7 @@ import {
   merge,
   sizeDraft,
   withoutPreview,
-} from "./cadShapeTest";
+} from "../../../test/cadShapeTest";
 
 // Failures these guard against: this computer's shape passes for Onshape's, or an older one for the
 // draft as it is; something is missing from a shape and nothing says so; a picture is of another

@@ -45,7 +45,7 @@ import {
   untrusted,
   merge,
   isSeen,
-} from "./cadShapeTest";
+} from "../../../test/cadShapeTest";
 
 // With milestones, these guard against: one seems lost, or cannot be reached among many; going back loses what came later,
 // happens unasked, or is offered where it would undo Onshape's changes; a refusal goes unexplained.

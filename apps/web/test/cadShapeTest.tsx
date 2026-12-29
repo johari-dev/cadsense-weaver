@@ -30,18 +30,18 @@ import {
   MOVED,
   rebuiltHere,
   SYNCED,
-} from "../../../test/fakeCad";
+} from "./fakeCad";
 import {
   answerRpc,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
-} from "../../../test/fakeEnvironment";
-import { installFakeSocket } from "../../../test/fakeSocket";
-import { act, render } from "../../../test/render";
-import blockUrl from "../store/fixtures/block.cadm?url";
+} from "./fakeEnvironment";
+import { installFakeSocket } from "./fakeSocket";
+import { act, render } from "./render";
+import blockUrl from "../src/cad/store/fixtures/block.cadm?url";
 
-// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- CI draws the real viewer in software, where opening it took over 15 s, all of it drawing and not a hidden wait.
+// Drawing the viewer in software on CI can take longer than the default 15 seconds.
 vi.setConfig({ testTimeout: 60_000 });
 
 /** The viewer draws in software here, which can take seconds. */

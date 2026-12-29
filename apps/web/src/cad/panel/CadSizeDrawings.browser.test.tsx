@@ -24,7 +24,7 @@ import {
   sizeDraft,
   withoutPreview,
   isSeen,
-} from "./cadShapeTest";
+} from "../../../test/cadShapeTest";
 
 // An Undo and typing the old value both leave no rows on the old base. The
 // old file must not pass for Main, nor may its replacement flash the sent size.
