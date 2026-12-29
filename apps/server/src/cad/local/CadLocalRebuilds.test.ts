@@ -4074,6 +4074,7 @@ const endings = [
   "undo omission",
   "restore solid",
   "recreated edits",
+  "renamed pair",
 ];
 it.live.each(endings)("selects and labels the previous drawing after %s", (end) =>
   run(
@@ -4144,6 +4145,11 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
       });
       if (end === "insertion" || end === "recreated edits")
         yield* world.edit(mine, [addLast(reflect, (yield* draft).baseFeatures.at(-1)!.featureId)]);
+      if (end === "renamed pair")
+        yield* world.edit(mine, [
+          addLast(reverseSolids[0]!, (yield* draft).baseFeatures.at(-1)!.featureId),
+          addLast(reverseSolids[1]!, reflect.featureId),
+        ]);
       if (end === "restore solid")
         yield* world.edit(mine, [
           { _tag: "delete-feature", featureId: (yield* draft).baseFeatures.at(-1)!.featureId },
@@ -4162,6 +4168,22 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         assert.isFalse(held?.coverage.features[0]?.drawn);
         return;
       }
+      if (end === "renamed pair") {
+        const next = OnshapeFeatureId.make("next");
+        yield* world.edit(mine, [
+          { _tag: "delete-feature", featureId: reverseSolids[1]!.featureId },
+          { _tag: "delete-feature", featureId: reflect.featureId },
+          addLast({ ...reverseSolids[0]!, featureId: next, name: "New" }, (yield* draft).baseFeatures.at(-1)!.featureId),
+          addLast({...removeBodies(`qSubtraction(${otherSolids}, ${madeBy("next")})`), featureId: OnshapeFeatureId.make("again")}, next),
+        ]);
+        yield* setValues(world, { thk: "30 mm" });
+        const held = (yield* publish(false, false, true)).retained;
+        assert.strictEqual(held?.modelId, "plate");
+        assert.deepEqual(held?.coverage.features.map(f => [f.featureId,f.drawn]), [["next", true], ["again", true]]);
+        yield* setValues(world, { thk: "32 mm" });
+        assert.isUndefined((yield* publish(true)).retained);
+        return;
+      }
       if (end === "recreated edits") {
         const anchor = (yield* draft).baseFeatures.at(-1)!.featureId;
         let last = reflect.featureId;
@@ -4171,7 +4193,7 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
           const next = OnshapeFeatureId.make(last + "-new");
           yield* world.edit(mine, [
             { _tag: "delete-feature", featureId: last },
-            addLast({ ...reflect, featureId: next }, anchor),
+            addLast({ ...reflect, featureId: next, name: "New" }, anchor),
           ]);
           last = next;
           yield* setValues(world, thk ? { thk, gap: "9 mm" } : { gap: "9 mm" });
@@ -4180,8 +4202,7 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
           assert.deepEqual(
             held?.coverage.features.map((f) => [f.featureId, f.drawn, f.removed]),
             [
-              [next, false, undefined],
-              [reflect.featureId, false, true],
+              [next, true, undefined],
             ],
           );
           const size = held?.coverage.sizes.find((s) => s.name === "thk");
@@ -4189,8 +4210,7 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
           assert.strictEqual(!!size?.removed, !thk);
           yield* setValues(world, thk ? { thk, gap: "10 mm" } : { gap: "10 mm" });
           const replacement = yield* publish(false, false, true);
-          if (thk === "22 mm") assert.strictEqual(replacement.retained?.modelId, "plate");
-          else assert.isUndefined(replacement.retained);
+          assert.strictEqual(replacement.retained?.modelId, "plate");
           // Restore the original picture for the next combination.
           yield* world.edit(mine, [
             { _tag: "delete-feature", featureId: last },

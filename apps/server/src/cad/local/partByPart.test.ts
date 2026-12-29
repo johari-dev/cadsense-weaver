@@ -2554,3 +2554,101 @@ it.each(["moved", "deleted", "unmatched", "resized", "unchanged"])(
     }
   },
 );
+
+const offsetGuide = (id: string, face: string) => ({
+  btType: "BTMFeature-134",
+  featureId: id,
+  featureType: "cPlane",
+  name: id,
+  parameters: [
+    choice("cplaneType", "CPlaneType", "OFFSET"),
+    query("entities", face),
+    { btType: "BTMParameterQuantity-147", parameterId: "offset", expression: "20 mm" },
+  ],
+});
+const flipPin = (id: string, face: string) => ({
+  btType: "BTMFeature-134",
+  featureId: id,
+  featureType: "mirror",
+  name: id,
+  parameters: [
+    choice("patternType", "MirrorType", "PART"),
+    choice("operationType", "NewBodyOperationType", "NEW"),
+    query("entities", bodyOf("Pin")),
+    query("mirrorPlane", face),
+  ],
+});
+
+it.each([0, 1, 2])("keeps a renamed mirror when a pattern precedes guide step %i", (at) => {
+  const seed = disc("Pin", 35, "9 mm");
+  const base = {
+    ...given(seed),
+    onshape: withPartDetails(asOnshape(seed), (p) => p, {
+      solids: ["JPin"],
+      createdBy: { Pin: ["JPin"] },
+    }),
+  };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  for (const revision of [2, 3, 4]) {
+    const id = revision === 4 ? "New" : "Old";
+    const pin = revision === 2 ? seed : disc("Pin", 35, "12 mm");
+    const steps = [
+      disc(id, 0, "1 mm")[0]!,
+      offsetGuide(id + "Plane", `qSketchRegion(makeId("${id}Sketch"), false)`),
+      flipPin(id + "Flip", `qCreatedBy(makeId("${id}Plane"), EntityType.FACE)`),
+      {
+        btType: "BTMFeature-134", featureId: id + "Delete", featureType: "deleteBodies",
+        name: id + "Delete",
+        parameters: [query("entities", `qSubtraction(${bodyOf("Pin")}, ${bodyOf(id + "Flip")})`)],
+      },
+    ];
+    const edits: object[] = [...steps];
+    if (revision === 4) edits.splice(at, 0, repeatPair(bodyOf("Pin")));
+    const split = revision === 4 ? at : 2;
+    const result = worker.buildPartly({
+      ...given([...pin, ...edits.slice(0, split)]), changesOnly: true,
+      bodyEdits: decodeFeatures(edits.slice(split)),
+    }, base, prepared)!;
+    const expected = asOnshape([...pin, ...edits]);
+    expect(result.features.map(f => [f.featureId, f.status])).toEqual(
+      decodeFeatures([...pin, ...edits]).map(f => [f.featureId, "OK"]),
+    );
+    expect(shapeDifference(result.file!, expected)).toBeNull();
+  }
+});
+
+it.each(["early", "late", "unmatched", "sketch", "round"])(
+  "checks the indirect support of a guide (%s)", (kind) => {
+    const pin = disc("Pin", 0, "5 mm");
+    const seed = [...pin, ...disc("Guide", 30, "10 mm")];
+    const visible = kind === "unmatched" || kind === "sketch" ? [...pin, ...disc("Guide", 30, "17 mm")] : seed;
+    const base = {
+      ...given(seed),
+      onshape: withPartDetails(asOnshape(visible), (p) => p, {
+        solids: ["JPin", "JGuide"], createdBy: { Pin: ["JPin"], Guide: ["JGuide"] },
+      }),
+    };
+    const move = {
+      btType: "BTMFeature-134", featureId: "Move", name: "Move", featureType: "transform",
+      parameters: [
+        query("entities", bodyOf("Guide")),
+        choice("transformType", "TransformType", "TRANSLATION_3D"),
+        ...["dx", "dy", "dz"].map((parameterId) => ({
+          btType: "BTMParameterQuantity-147", parameterId, expression: "10 mm",
+        })),
+        flag("makeCopy", false),
+      ],
+    };
+    const face = 'qCapEntity(makeId("Guide"), CapType.END, EntityType.FACE)';
+    const guide = kind === "sketch" ? disc("Ref", 0, "1 mm", {on:face})[0]! : offsetGuide("Plane", face);
+    const mirror = flipPin("Flip", kind === "sketch" ? 'qSketchRegion(makeId("RefSketch"), false)' : 'qCreatedBy(makeId("Plane"), EntityType.FACE)');
+    const row = repeatPair(bodyOf("Pin"));
+    const pattern = {...row, parameters: row.parameters.map(p => p.parameterId === "directionOne" ?
+      query("directionOne", 'qGeometry(qCreatedBy(makeId("Guide"), EntityType.FACE), GeometryType.CYLINDER)') : p)};
+    const prefix = kind === "late" || kind === "round" ? seed : [...seed, guide];
+    const edits = kind === "round" ? [pattern] : kind === "late" ? [move, guide, mirror] : kind === "early" ? [move, mirror] : [mirror];
+    const result = builder().buildPartly({...given(prefix), changesOnly: true, bodyEdits: decodeFeatures(edits)}, base)!;
+    expect(result.features.at(-1)?.status).toBe(kind === "early" ? "OK" : "NOT_BUILT");
+    if (kind === "early") expect(shapeDifference(result.file!, asOnshape([...prefix,...edits]))).toBeNull();
+  });
