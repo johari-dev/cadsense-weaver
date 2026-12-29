@@ -465,6 +465,7 @@ const connect = Effect.fn("connect")(function* (
     holdStart: (next: Effect.Effect<void>) => void (beforeStart = next),
     /** From here on, Onshape has the shape that this computer made last. */
     syncShape: () => void (synced = shape),
+    drawnParts: () => shape?.parts ?? [],
     fillDisk: () => void (isDiskFull = true),
     loseShape: (next: boolean) => void (isShapeLost = next),
     addStray: () => void (hasStray = true),
@@ -1872,10 +1873,45 @@ live("never gives the sizes of an older shape for those of the edit", () =>
     });
     expect(second.rebuilt[0]).toContain('"Special" (special)');
     expect(second.parts).toEqual([]);
-    // The check still lists what there is to name, but not how large it was.
-    const { parts } = yield* call("cad_check");
-    expect(parts).toHaveLength(1);
-    expect(parts[0]).not.toContain(" mm");
+    expect((yield* call("cad_check")).parts).toEqual([]);
+  }),
+);
+
+// A stopped rebuild can leave both a synced file and a different local drawing.
+// The latter may keep a doubtful part, or go away before the check reads it.
+live("cad_check measures the partial drawing and identifies retained parts", () =>
+  Effect.gen(function* () {
+    const agent = yield* emptyPart();
+    const first = yield* agent.call("cad_edit", {
+      revision: agent.revision,
+      edits: adding(...blocks("rail", "Rail", [0])),
+    });
+    agent.syncShape();
+    yield* agent.call("cad_edit", {
+      revision: first.revision,
+      edits: adding(...blocks("lid", "Lid", [0.2])),
+    });
+    const rail = agent.drawnParts().find(({ name }) => name === "Rail")!;
+    expect(rail).toBeDefined();
+    agent.picture((result) => ({
+      ...result,
+      modelId: null,
+      stop: { reason: "not-supported", featureId: null, message: "Incomplete" },
+      partly: {
+        modelId: result.modelId!,
+        made: [],
+        features: [],
+        leftOut: [],
+        doubtful: [{ partId: rail.partId, name: rail.name }],
+      },
+    }));
+    const { parts } = yield* agent.call("cad_check");
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toMatch(/"Rail".*may still show the synced shape.*60 x 40 x 6 mm/);
+    expect(parts[1]).toMatch(/"Lid".*60 x 40 x 6 mm along X, Y, Z, from 200, 0, 0/);
+    expect(parts[1]).not.toContain("synced");
+    agent.loseShape(true);
+    expect((yield* agent.call("cad_check")).parts).toEqual([]);
   }),
 );
 
@@ -2628,8 +2664,7 @@ live("tells an agent what the user sees of a part that is only built here in par
     agent.picture(({ coverage: _, ...result }) => result);
     expect((yield* agent.call("cad_check")).rebuilt.join(" ")).toContain("1 part built locally");
     expect(rebuilt.join(" ")).not.toMatch(/not checked by Onshape|May be out of date|cad_check/i);
-    // It is no measurement of the draft: no part has a size.
-    expect(parts.join(" ")).not.toMatch(/ mm/);
+    expect(parts.join(" ")).toContain(" mm along X, Y, Z");
     // Drawing the edited feature doesn't require rebuilding an unrelated custom feature.
     const source = agent.drafts.get(mine)!.manifest!.source;
     const drawn = {
