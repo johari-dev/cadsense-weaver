@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- finds the web build and keeps the pictures for people to look at
 import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -537,7 +538,23 @@ it.live.skipIf(!electron)("draws offline on the desktop and never looks for Chro
           { stdio: ["pipe", "pipe", "inherit"] },
         ),
       ),
-      (child) => Effect.sync(() => child.kill()),
+      (child) =>
+        Effect.gen(function* () {
+          // Let Electron flush its profile before the test removes stateDir.
+          if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+          const closed = NodeEvents.EventEmitter.once(child, "close", {
+            signal: AbortSignal.timeout(5_000),
+          });
+          child.stdin.end();
+          const wait = Effect.promise(() => closed);
+          yield* wait.pipe(
+            Effect.interruptible,
+            Effect.timeoutOrElse({
+              duration: "2 seconds",
+              orElse: () => Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(wait)),
+            }),
+          );
+        }),
     );
     const channel = yield* DesktopBrowserChannel.makeFromInput(
       NodeStream.fromReadable({
