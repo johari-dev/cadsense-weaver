@@ -102,7 +102,6 @@ export type BuiltinImpl = (args: readonly FsValue[], call: BuiltinCall) => FsVal
 export type BuiltinTable = Readonly<Record<string, BuiltinImpl | "unsupported">>;
 
 export interface InterpreterOptions {
-  readonly maxCollectionSize?: number;
   /** Statements and calls before the run is stopped. Default 2e8. */
   readonly maxSteps?: number;
   /**
@@ -145,7 +144,7 @@ export class Interpreter {
   readonly loader: ModuleLoader;
   private readonly builtins: BuiltinTable;
   private readonly maxSteps: number;
-  private readonly maxCollectionSize: number;
+  private readonly savedConstants = new Set<ConstSlot>();
   private readonly maxDepth: number;
   private steps = 0;
   private patternWork = 0;
@@ -170,7 +169,6 @@ export class Interpreter {
     this.loader = loader;
     this.builtins = builtins;
     this.maxSteps = options.maxSteps ?? 2e8;
-    this.maxCollectionSize = options.maxCollectionSize ?? Infinity;
     this.maxDepth = options.maxDepth ?? 600;
   }
 
@@ -214,6 +212,13 @@ export class Interpreter {
       throw error;
     } finally {
       this.calls.length = 0;
+      // Values may capture mutable boxes. Keep module and type identities,
+      // but start every feature and each direction retry with fresh values.
+      for (const slot of this.savedConstants) {
+        slot.state = "pending";
+        slot.value = undefined;
+      }
+      this.savedConstants.clear();
     }
   }
 
@@ -249,10 +254,11 @@ export class Interpreter {
   }
 
   private step(env: Env, span: Span) {
-    if (++this.steps > this.maxSteps)
+    const limit = this.ranSavedStudio ? Math.min(this.maxSteps, 2_000_000) : this.maxSteps;
+    if (++this.steps > limit)
       this.fault(
         "limit",
-        `Stopped after ${this.maxSteps} steps; is there an infinite loop?`,
+        `Stopped after ${limit} steps; is there an infinite loop?`,
         env.module,
         span,
       );
@@ -809,6 +815,10 @@ export class Interpreter {
     if (slot.state === "done") return slot.value;
     if (slot.state === "evaluating")
       this.fault("internal", `Constant ${slot.node.name} depends on itself.`, slot.module, span);
+    if (!slot.module.isStd && this.loader.isSavedStudio(slot.module.path)) {
+      this.ranSavedStudio = true;
+      this.savedConstants.add(slot);
+    }
     slot.state = "evaluating";
     try {
       const env = this.topEnv(slot.module);
@@ -1060,14 +1070,17 @@ export class Interpreter {
   // Transforms alone miss the expensive case: copying a many-faced tool and
   // joining its faces. Budget face pairs per instance across the whole feature.
   chargePattern(faces: number, copies: number, { module, span }: BuiltinCall) {
-    this.patternWork += Math.max(1, faces) ** 2 * copies;
-    if (this.patternWork > 2048)
+    const work = Math.max(1, faces) ** 2 * copies;
+    this.patternWork += work;
+    // Bound both the peak size of one pattern and the sum of smaller ones.
+    if (work > 2048 || this.patternWork > 8192)
       this.fault("limit", "The custom feature patterns too much geometry.", module, span);
   }
 
-  /** Refuse large allocations before a builtin allocates the result. */
+  // These checks bound individual allocations, not total memory or native
+  // run time. Saved source still needs the worker's memory and time limits.
   checkSize(size: number, { module, span }: BuiltinCall) {
-    if (size > this.maxCollectionSize)
+    if (this.ranSavedStudio && size > 1_000_000)
       this.fault("limit", "The result is too large.", module, span);
   }
 

@@ -850,6 +850,7 @@ export function featureListModule(
     let body: string;
     let problem: string | null = null;
     let isFinal = false;
+    let custom = false;
     try {
       // Neither function could be called, and which one others mean isn't certain.
       if (named.get(functionName(featureId))! > 1)
@@ -858,6 +859,7 @@ export function featureListModule(
         const studio = one.namespace ? studios.get(one.namespace) : undefined;
         if (one.namespace && !studio)
           unbuildable(`A custom feature from another document (${one.featureType})`);
+        if (studio) custom = true;
         const library = studio ? { ...std, dialog: studio.dialog } : std;
         checkEnums(library, one);
         return [
@@ -872,7 +874,7 @@ export function featureListModule(
       const { diagnostics } = parseModule(sourceFile("feature", `${HEADER}${written(body)}`));
       if (diagnostics.length) unreplayable("An input written this way");
     } catch (error) {
-      if (error instanceof RangeError && feature.namespace && studios?.has(feature.namespace)) {
+      if (error instanceof RangeError && custom) {
         problem = "The custom feature is too deeply nested.";
       } else {
         if (!(error instanceof UnreplayableError)) throw error;

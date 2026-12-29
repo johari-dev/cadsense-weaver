@@ -1,6 +1,11 @@
+// oxlint-disable effecttsgo/node-builtin-import -- private copy of std for a replay with a large standard feature.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { expect, it } from "vite-plus/test";
 
-import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import { FeatureScriptRuntime, STD_DIR } from "../src/Runtime.ts";
 import { amount, choice, feature } from "./featureJson.ts";
 import { solidVolumes } from "./partStudio.ts";
 
@@ -208,7 +213,7 @@ it("uses the same custom type in a reused prefix and a rebuilt suffix", () => {
 // statements. A rejected pattern must roll back its seed and allow the next
 // independent feature. The same studio must still run small patterns.
 it("bounds native pattern work per saved feature before making copies", () => {
-  const pattern = (copies: number) =>
+  const pattern = (copies: number, groups = 1) =>
     block(4).replace(
       "    });\n    });",
       `    });
@@ -219,11 +224,14 @@ it("bounds native pattern work per saved feature before making copies", () => {
             placements = append(placements, transform(vector(10*i, 0, 0) * millimeter));
             names = append(names, "part" ~ i);
         }
-        opPattern(context, id + "copies", {
-            "entities" : qCreatedBy(id + "box", EntityType.BODY),
-            "transforms" : placements,
-            "instanceNames" : names
-        });
+        for (var group = 0; group < ${groups}; group += 1)
+        {
+            opPattern(context, id + ("copies" ~ group), {
+                "entities" : qCreatedBy(id + "box", EntityType.BODY),
+                "transforms" : placements,
+                "instanceNames" : names
+            });
+        }
     });`,
     );
   const studio = runtime.partStudio();
@@ -238,6 +246,21 @@ it("bounds native pattern work per saved feature before making copies", () => {
   expect(result.leftOut).toEqual(["large"]);
   expect(result.features[0]?.fault?.reason).toBe("limit");
   expect(solidVolumes(result).map(Math.round)).toEqual([24, 24, 24]);
+  // Several small patterns may run together. Splitting an unbounded
+  // number of copies across calls must still stop the entire feature.
+  const grouped = studio.rebuild(
+    { features: [make("many", first), make("pair", second)] },
+    {
+      leaveOut: true,
+      customFeatures: [
+        { namespace: first, source: pattern(40, 6) },
+        { namespace: second, source: pattern(32, 2) },
+      ],
+    },
+  );
+  expect(grouped.leftOut).toEqual(["many"]);
+  expect(grouped.features[0]?.fault?.reason).toBe("limit");
+  expect(solidVolumes(grouped)).toHaveLength(65);
 });
 
 // Identical feature JSON must not keep an unavailable, stale or faulting
@@ -258,4 +281,79 @@ it("forgets retained work across source changes, including after failure", () =>
   expect(solidVolumes(run(block(7))).map(Math.round)).toEqual([42]);
   expect(studio.rebuild(list, { leaveOut: true }).leftOut).toEqual(["a"]);
   expect(solidVolumes(run(block(5))).map(Math.round)).toEqual([30]);
+});
+
+// A saved feature must not tighten an unrelated standard operation's limits,
+// even if it failed immediately before that operation. Test both kinds of work.
+it("keeps the standard feature budget when a saved studio is supplied", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "studio-std-"));
+  try {
+    NodeFS.cpSync(STD_DIR, dir, { recursive: true });
+    NodeFS.appendFileSync(
+      NodePath.join(dir, "geometry.fs"),
+      `
+export function wide(context is Context, id is Id, definition is map) {
+    const values = makeArray(1000001, 0);
+}
+export function longRun(context is Context, id is Id, definition is map) {
+    var i = 0;
+    while (i < 2100000) i += 1;
+}
+`,
+    );
+    const rt = new FeatureScriptRuntime({ stdDir: NodeURL.pathToFileURL(dir + "/") });
+    const list = { features: [feature("array", "wide", []), feature("loop", "longRun", [])] };
+    expect(rt.partStudio().rebuild(list).complete).toBe(true);
+    const result = rt.partStudio().rebuild(
+      { features: [make("over", first), ...list.features] },
+      {
+        leaveOut: true,
+        customFeatures: [
+          { namespace: first, source: block(4).replace("const w =", "while (true) {} const w =") },
+        ],
+      },
+    );
+    expect(result.features[0]?.fault?.reason).toBe("limit");
+    expect(result.leftOut).toEqual(["over"]);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A saved constant can hold a mutable box. Neither a preceding feature nor
+// a warm edit may change its initial value for the next call.
+it("starts each saved call with fresh top-level values", () => {
+  const source = block(4)
+    .replace("export enum", "const n = new box(0); export enum")
+    .replace("const w = definition.mode == Size.WIDE ? 4 : 1;", "n[] += 1; const w = n[];");
+  const customFeatures = [{ namespace: first, source }];
+  const studio = runtime.partStudio();
+  const list = (height: string) => ({ features: [make("a", first), make("b", first, height)] });
+  expect(studio.rebuild(list("5 mm"), { customFeatures }).complete).toBe(true);
+  const warm = studio.rebuild(list("4 mm"), { customFeatures });
+  const cold = runtime.partStudio().rebuild(list("4 mm"), { customFeatures });
+  expect(warm.reused).toBe(1);
+  expect(solidVolumes(warm).map(Math.round)).toEqual(solidVolumes(cold).map(Math.round));
+  expect(solidVolumes(cold).map(Math.round)).toEqual([6, 8]);
+});
+
+// The parent has no namespace of its own. A bad child dialog must not
+// abort the feature list and lose the independent block after the parent.
+it("leaves out a cyclic dialog nested under a standard feature", () => {
+  const source = block(4)
+    .replace("export enum", 'const field = field ~ "x"; export enum')
+    .replace("definition.mode is Size", "definition[field] is Size");
+  const parent = feature("parent", "assignVariable", [], { subFeatures: [make("child", first)] });
+  const result = runtime.partStudio().rebuild(
+    { features: [parent, make("after", second)] },
+    {
+      leaveOut: true,
+      customFeatures: [
+        { namespace: first, source },
+        { namespace: second, source: block(4) },
+      ],
+    },
+  );
+  expect(result.leftOut).toEqual(["parent"]);
+  expect(solidVolumes(result).map(Math.round)).toEqual([24]);
 });

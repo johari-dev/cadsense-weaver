@@ -75,7 +75,6 @@ export interface RuntimeOptions {
   /** Sources for non-std modules, by import path. */
   readonly readModule?: (path: string) => string | undefined;
   readonly maxSteps?: number;
-  readonly maxCollectionSize?: number;
   /** Where the vendored std lives, as a directory URL ending in `/`. Defaults to {@link STD_DIR}. */
   readonly stdDir?: URL;
   /** The geometry kernel. Without it, geometry builtins stop the run as unsupported. */
@@ -528,8 +527,7 @@ export class FeatureScriptRuntime {
       const isolated = new FeatureScriptRuntime({
         oc: this.oc,
         stdDir: this.options.stdDir ?? STD_DIR,
-        maxSteps: Math.min(this.options.maxSteps ?? Infinity, 2_000_000),
-        maxCollectionSize: Math.min(this.options.maxCollectionSize ?? Infinity, 1_000_000),
+        ...(this.options.maxSteps !== undefined && { maxSteps: this.options.maxSteps }),
       });
       return isolated.studioEngine(sources);
     });
