@@ -915,6 +915,12 @@ it.each(["ready", "repeat", "newer edit", "measuring", "two saves", "later typin
       expect(button("Measure").element()).toBeDisabled();
       expect(button("Section").element()).toBeDisabled();
       expect(page.getByText(/does not show your changes yet/).elements()).toHaveLength(0);
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => app.cad.draft()?.revision).toBe(5);
+      await act(() => app.cad.set(rebuilt(null, 5)));
+      expect(button("Measure").element()).toBeDisabled();
+      expect(button("Section").element()).toBeDisabled();
+      expect(button("Add fillet").element()).toHaveAttribute("aria-disabled", "true");
       read.resolve();
       await expect.element(button("Measure")).toBeEnabled();
       expect(field.element()).toHaveValue("55 mm");

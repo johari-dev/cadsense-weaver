@@ -609,7 +609,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       ? held.rowsRevision
       : source._tag === "local"
         ? source.draftRevision
-        : source._tag === "synced" && !hasChanges && sizesOf(draft)
+        : source._tag === "synced"
           ? copy.draftRevision
           : null;
     const savedSizePending = !!draft && rowsRevision !== null && rowsRevision > draft.revision;
