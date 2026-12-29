@@ -1027,7 +1027,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         );
       }
     }
-    if (estimates && published && partly)
+    if (estimates && published === false) yield* estimates.settle(threadId, draft, "withdraw");
+    if (estimates && ahead && published && partly)
       yield* estimates.settle(threadId, draft, delivery, partly);
 
     const built = checked ?? (yield* check);
@@ -1119,10 +1120,23 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         isThere = false;
       }
     }
-    const result = resultOf(isThere);
-    if (result.partly?.level !== "probable" && !result.partly?.bodyPreview) return result;
-    const assessed = checks.assess(draft, base.request, yield* engineId, result);
-    return { ...assessed, ...drawingCoverage(draft, assessed, reasons, inParts?.drawnVariables) };
+    let result = resultOf(isThere);
+    if (result.partly?.level === "probable" || result.partly?.bodyPreview) {
+      const assessed = checks.assess(draft, base.request, yield* engineId, result);
+      result = {
+        ...assessed,
+        ...drawingCoverage(draft, assessed, reasons, inParts?.drawnVariables),
+      };
+    }
+    if (estimates && !ahead && published && partly)
+      yield* estimates.settle(
+        threadId,
+        draft,
+        result.partly ? "publish" : "withdraw",
+        partly,
+        result.coverage,
+      );
+    return result;
   });
 
   // Switching parts releases the synced model. Keep only proof of the exact bases
@@ -2087,7 +2101,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
               item.original.visible.modelId = null;
             const next = picture && !removed ? { ...rest, ...ofPicture(picture) } : rest;
             if (!result?.partly || !checks.blocked(result.partly)) return { ...next, result };
-            const { partly: _, ...stopped } = result;
+            const { partly: _, coverage: _coverage, ...stopped } = result;
             return { ...next, result: stopped };
           });
         }

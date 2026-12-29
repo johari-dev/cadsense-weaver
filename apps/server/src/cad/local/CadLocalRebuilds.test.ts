@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type CadAssembly,
+  type CadDraft,
   type CadAssemblyStatus,
   type CadPartStudioRef,
   type CadLocalRebuild,
@@ -327,6 +328,14 @@ const startWorld = Effect.fn("startWorld")(function* (
     ...LocalBuilder.DEFAULT_OPTIONS,
     ...(puppet ? { worker, stepTimeout: "1 second" as const } : {}),
   };
+  const withManifest = (draft: CadDraft) => ({
+    ...draft,
+    manifest: draft.manifest && {
+      ...draft.manifest,
+      featureStatuses,
+      ...(atEnd && { isRolledToEnd: true as const }),
+    },
+  });
   const context = yield* Layer.build(
     CadLocalRebuilds.layerWith(options, estimate).pipe(
       Layer.provide(robotLayer),
@@ -344,17 +353,9 @@ const startWorld = Effect.fn("startWorld")(function* (
                   originals: [],
                 }
               : copies.mirror.sizesBeforeSend(threadId, revision),
-          readDraft: (input) =>
-            copies.mirror.readDraft(input).pipe(
-              Effect.map((draft) => ({
-                ...draft,
-                manifest: draft.manifest && {
-                  ...draft.manifest,
-                  featureStatuses,
-                  ...(atEnd && { isRolledToEnd: true as const }),
-                },
-              })),
-            ),
+          readDraft: (input) => copies.mirror.readDraft(input).pipe(Effect.map(withManifest)),
+          committedSizes: (input) =>
+            copies.mirror.committedSizes(input).pipe(Stream.map(withManifest)),
           sketchText: () => Effect.sync(() => text && text.path),
           whileRestorable: (input, save) =>
             Effect.suspend(() => beforeMilestone).pipe(
@@ -835,6 +836,8 @@ it.live("keeps a resized plate when a mirror lacks a nested body answer", () =>
           [other, panel],
         ],
         {
+          robot: true,
+          estimate: () => Effect.succeed({ file: new Uint8Array([1]), boxes: new Map() }),
           atEnd: true,
           variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
         },
@@ -866,8 +869,75 @@ it.live("keeps a resized plate when a mirror lacks a nested body answer", () =>
         [false, false],
       );
       assert.match(missing.coverage!.features[0]!.reason!, /synced list/);
+      // Hold the saved plate until the panel has received a picture with the mirror.
+      const input = { threadId: mine };
+      world.showStudio((yield* world.mirror.readDraft(input)).manifest!.source);
+      const checked = yield* SubscriptionRef.make<CadLocalRebuild["preview"]>(undefined);
+      const states = Stream.zipLatestAll(
+        world.rebuilds.watch(input),
+        SubscriptionRef.changes(checked),
+      ).pipe(Stream.map(([state, preview]) => (preview ? { ...state, preview } : state)));
+      const released = yield* Deferred.make<void>();
+      const issued = yield* Deferred.make<CadLocalRebuild>();
+      const delivered = yield* Deferred.make<CadLocalRebuild>();
+      const started = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const revision = missing.draftRevision + 1;
+      const spans: Tracer.NativeSpan[] = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      yield* world.rebuilds
+        .withEstimates(input, states, () =>
+          Effect.succeed({
+            modelId: "temporary",
+            relativeUrl: "/temp",
+            release: () => Deferred.doneUnsafe(released, Exit.void),
+          }),
+        )
+        .pipe(
+          Stream.runForEach((state) => {
+            if (state.result?.draftRevision === revision && state.rebuilding === null)
+              return Deferred.succeed(delivered, state);
+            if (state.estimate) return Deferred.succeed(issued, state);
+            return Deferred.succeed(started, undefined);
+          }),
+          Effect.withTracer(tracer),
+          Effect.forkScoped,
+        );
+      yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"));
+      world.beforeSave(Deferred.await(resume));
       yield* setValues(world, { thk: "20 mm" });
-      const changed = yield* world.rebuild();
+      const first = yield* Deferred.await(issued).pipe(
+        Effect.timeout("5 seconds"),
+        Effect.ensuring(Deferred.succeed(resume, undefined)),
+      );
+      assert.deepEqual(
+        first.estimate?.coverage?.features.map((f) => f.drawn),
+        [true, true],
+      );
+      const terminal = yield* Deferred.await(delivered).pipe(Effect.timeout("10 seconds"));
+      assert.strictEqual(terminal.estimate, first.estimate);
+      assert.isFalse(yield* Deferred.isDone(released));
+      assert.isUndefined((yield* world.rebuilds.current(input)).estimate);
+      const changed = terminal.result!;
+      assert.isTrue(
+        spans
+          .flatMap((span) => span.events)
+          .some(([name]) => name.includes("CAD size estimate comparison skipped")),
+      );
+      yield* SubscriptionRef.set(checked, {
+        _tag: "ready",
+        draftRevision: revision,
+        batchId: CadBatchId.make("checked"),
+        featureIds: {},
+        modelId: "exact",
+      });
+      yield* Deferred.await(released).pipe(Effect.timeout("5 seconds"));
       assert.deepEqual(
         changed.coverage?.features.map((f) => f.drawn),
         [false, false],
