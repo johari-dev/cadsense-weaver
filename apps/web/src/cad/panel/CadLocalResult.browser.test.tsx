@@ -799,3 +799,89 @@ it("keeps the completed estimate when the next save leads the rebuild", async ()
   await expect.poll(app.model, SLOW).toBe("local");
   expect(app.asked).toEqual([{ _tag: "local", draftRevision: 4, modelId: rebuiltHere(4).modelId }]);
 });
+
+// With two consecutive undrawable saves the worker's previous result has
+// no file. Neither delivery order may replace the only live picture with Main.
+it.each(["worker first", "copy first"])(
+  "keeps the same picture across deletion, another edit and Undo until withdrawal (%s)",
+  async (order) => {
+    const raised = sizeDraft(6, "24 in");
+    const height = { ...raised.variableChanges[0]!, drawn: true };
+    const local = withoutPreview(6, {
+      partly: {
+        modelId: "raised",
+        made: [{ partId: "tower", name: "Tower" }],
+        features: [],
+        doubtful: [],
+        leftOut: [],
+        level: "probable",
+      },
+      coverage: { source, features: [], sizes: [height] },
+    });
+    const belt = { featureId: OnshapeFeatureId.make("bolts"), name: "Bolt holes", drawn: false };
+    const wall = { ...height, name: "wallHeight", expression: "7.5 in", drawn: false };
+    const deleted = {
+      ...raised,
+      revision: 7,
+      operations: [{ _tag: "delete-feature", featureId: belt.featureId }],
+    } as const;
+    const taller = { ...deleted, revision: 8, variableChanges: [...raised.variableChanges, wall] };
+    const kept = (revision: number) => ({
+      rebuilding: null,
+      result: withoutPreview(revision),
+      retained: {
+        draftRevision: 6,
+        modelId: "raised",
+        coverage: { source, features: [belt], sizes: revision === 8 ? [height, wall] : [height] },
+      },
+    });
+    await using app = await openPanel(
+      { draft: raised, rebuild: { result: local, rebuilding: null } },
+      { on: threadWithHistory("retained-twice-" + order.replace(" ", "-"), 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    app.asked.length = 0;
+    const steady = () => {
+      expect.soft(app.model()).toBe("local");
+      expect.soft(app.asked).toEqual([]);
+      expect.soft(now.element()).toHaveAttribute("aria-pressed", "true");
+      expect.soft(app.panel.element().textContent).not.toContain("Without your latest changes");
+    };
+    const message = page.getByText("“Bolt holes” is deleted but still shown here.");
+    {
+      using _clock = fakeTimers();
+      await act(() => app.cad.set({ draft: deleted, rebuild: { rebuilding: 7, result: local } }));
+      await act(() => vi.advanceTimersByTime(1000));
+      expect.soft(message.elements()).toHaveLength(1);
+      await act(() => app.cad.set({ rebuild: kept(7) }));
+      steady();
+      expect.soft(message.elements()).toHaveLength(1);
+      const busy = { rebuilding: 8, result: kept(7).result };
+      if (order === "worker first") await act(() => app.cad.set({ rebuild: busy }));
+      else await act(() => app.cad.set({ draft: taller }));
+      steady();
+      await act(() => app.cad.set({ draft: taller, rebuild: busy }));
+      await act(() => vi.advanceTimersByTime(1000));
+      steady();
+      expect.soft(page.getByText("“wallHeight” isn’t drawn yet.").elements()).toHaveLength(1);
+      await act(() => app.cad.set({ rebuild: kept(8) }));
+      steady();
+      expect
+        .soft(page.getByText(/“wallHeight” and 1 more can’t be shown yet/).elements())
+        .toHaveLength(1);
+      await act(() =>
+        app.cad.set({
+          draft: { ...deleted, revision: 9 },
+          rebuild: { rebuilding: 9, result: kept(8).result },
+        }),
+      );
+      steady();
+      await act(() => app.cad.set({ rebuild: kept(9) }));
+      steady();
+      expect.soft(message.elements()).toHaveLength(1);
+    }
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: kept(9).result } }));
+    await expect.poll(app.model, SLOW).toBe("synced");
+    expect(message.elements()).toHaveLength(0);
+  },
+);
