@@ -1542,12 +1542,21 @@ it.live.each(["tool", "plate", "largest", "indexed", "unsupported", "spacing", "
 
 // A new failing size can retain an unchanged neighbour, even after a deletion.
 // A part already resized in the preceding draft must not snap back to sync.
-it.live.each(["unchanged", "resized", "deletion only", "blocked Undo"])(
-  "checks the last plate before keeping it after a deletion (%s)",
+const plateCases = [
+  "unchanged",
+  "resized",
+  "deletion only",
+  "blocked Undo",
+  "custom neighbour",
+  "sizes only",
+];
+it.live.each(plateCases)(
+  "checks the last plate before keeping it with or without a deletion (%s)",
   (mode) =>
     run(
       Effect.gen(function* () {
-        const resized = mode === "resized";
+        const neighbour = mode === "custom neighbour";
+        const resized = mode === "resized" || neighbour;
         const deletionOnly = mode === "deletion only";
         const tool = decodeFeature({ ...custom("tool"), featureType: "external", parameters: [] });
         const panel = withoutSizes.slice(0, 2);
@@ -1558,11 +1567,18 @@ it.live.each(["unchanged", "resized", "deletion only", "blocked Undo"])(
             .replace('"Base"', '"Tall"'),
         );
         const both = [...panel, otherPlate];
+        const customPlate = decodeFeature({
+          ...custom("unbuilt"),
+          featureType: "external",
+          parameters: [
+            { btType: "BTMParameterQuantity-147", parameterId: "depth", expression: "#height" },
+          ],
+        });
         const fs = yield* FileSystem.FileSystem;
         let saved: string | undefined;
         const world = yield* startWorld(
           [
-            [mine, [...both, tool]],
+            [mine, [...both, ...(neighbour ? [customPlate] : []), tool]],
             [other, both],
           ],
           {
@@ -1592,58 +1608,82 @@ it.live.each(["unchanged", "resized", "deletion only", "blocked Undo"])(
         }));
         const synced = joinParts([
           ...plates.map((part) => ({ from, part })),
+          ...(neighbour ? [{ from: extra, part: extra.header.parts[0]! }] : []),
           { from: extra, part: extra.header.parts[1]! },
         ])!;
         const [small, large] = plates;
         yield* fs.writeFile(
           yield* world.onshapeHasText(""),
-          withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
-            solids: [small!.partId, large!.partId, "two"],
-            createdBy: {
-              [panel[1]!.featureId]: [small!.partId],
-              tall: [large!.partId],
-              tool: ["two"],
-            },
-          }),
-        );
-        if (!deletionOnly) {
-          yield* setValues(world, { height: "40 mm", ...(resized && { thk: "16 mm" }) });
-          yield* world.rebuild();
-        }
-        yield* world.edit(mine, [{ _tag: "delete-feature", featureId: tool.featureId }]);
-        // The next edit can interrupt the Undo read after the drawing is published.
-        if (mode === "blocked Undo")
-          world.afterSave(
-            Effect.sync(() => {
-              saved ??= world.saved.get(mine)?.modelId;
+          withPartDetails(
+            synced,
+            (p) => ({
+              ...p,
+              isSolid: true,
+              ...(p.partId === "one" && { faceFeatureIds: [[customPlate.featureId]] }),
             }),
-          );
-        const before = yield* world.rebuild();
-        assert.isDefined(before.partly);
-        if (mode === "blocked Undo") assert.strictEqual(saved, before.partly.modelId);
+            {
+              solids: [small!.partId, large!.partId, "two", ...(neighbour ? ["one"] : [])],
+              createdBy: {
+                [panel[1]!.featureId]: [small!.partId],
+                tall: [large!.partId],
+                tool: ["two"],
+                ...(neighbour && { unbuilt: ["one"] }),
+              },
+            },
+          ),
+        );
+        if (mode !== "sizes only") {
+          if (!deletionOnly) {
+            yield* setValues(world, { height: "40 mm", ...(resized && { thk: "16 mm" }) });
+            yield* world.rebuild();
+          }
+          yield* world.edit(mine, [{ _tag: "delete-feature", featureId: tool.featureId }]);
+          // The next edit can interrupt the Undo read after the drawing is published.
+          if (mode === "blocked Undo")
+            world.afterSave(
+              Effect.sync(() => {
+                saved ??= world.saved.get(mine)?.modelId;
+              }),
+            );
+          const before = yield* world.rebuild();
+          assert.isDefined(before.partly);
+          if (mode === "blocked Undo") assert.strictEqual(saved, before.partly.modelId);
+        }
         yield* setValues(world, { ...(!deletionOnly && { height: "40 mm" }), thk: "0 mm" });
         const result = yield* world.rebuild();
         assert.isDefined(result.partly);
         const bytes = Buffer.from(world.saved.get(mine)!.bytes, "base64");
         const { header } = readShapeFile(bytes);
-        assert.notInclude(
-          header.parts.map((p) => p.partId),
-          "two",
+        assert.strictEqual(
+          header.parts.some((p) => p.partId === "two"),
+          mode === "sizes only",
         );
-        assert.isTrue(
-          result.coverage?.features.some((f) => f.featureId === tool.featureId && f.drawn),
-        );
+        if (mode !== "sizes only")
+          assert.isTrue(
+            result.coverage?.features.some((f) => f.featureId === tool.featureId && f.drawn),
+          );
         assert.include(
           result.coverage?.sizes.find((s) => s.name === "thk")?.missingParts ?? [],
           small!.name,
         );
-        assert.lengthOf(header.parts, resized ? 1 : 2);
+        if (mode === "resized" || mode === "sizes only")
+          assert.isTrue(result.coverage?.sizes.find((s) => s.name === "height")?.drawn);
+        if (neighbour) {
+          const height = result.coverage?.sizes.find((s) => s.name === "height");
+          assert.isFalse(height?.drawn);
+          assert.deepEqual(height?.missingParts, ["Plate one"]);
+        }
+        assert.lengthOf(header.parts, mode === "resized" ? 1 : 2);
         assert.strictEqual(
           header.parts.some((p) => p.partId === small!.partId),
-          !resized,
+          !resized && mode !== "sizes only",
         );
         const expectedHeight = deletionOnly ? 0.032 : 0.04;
-        assert.closeTo(header.bounds.max[2] - header.bounds.min[2], expectedHeight, 1e-6);
+        const tall = header.parts.find((p) => p.name === large!.name)!;
+        const { bounds } = readShapeFile(
+          joinParts([{ from: readShapeFile(bytes), part: tall }])!,
+        ).header;
+        assert.closeTo(bounds.max[2] - bounds.min[2], expectedHeight, 1e-6);
       }),
     ),
 );
@@ -4870,89 +4910,111 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
   ),
 );
 
-// A saved deletion cannot explain a newly missing body. Keep a quick
-// picture until a rebuild can show the requested size without losing other parts.
-it.live.each(["quick", "no estimate", "lost body", "unrelated deletion", "drawn", "one of two"])(
-  "chooses a size picture on a mirrored base (%s)",
-  (mode) =>
-    run(
-      Effect.gen(function* () {
-        const quick =
-          mode !== "no estimate" && mode !== "unrelated deletion" && mode !== "one of two";
-        const world = yield* startWorld([[mine, [...withoutSizes.slice(0, 2), ...reverseSolids]]], {
-          puppet: true,
-          robot: true,
-          variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
-          estimate: () =>
-            Effect.succeed(quick ? { file: exampleBodies(), boxes: new Map() } : null),
-        });
-        const fs = yield* FileSystem.FileSystem;
-        const drawn = mode === "drawn" || mode === "one of two";
-        yield* fs.writeFileString(
-          world.worker + ".partial",
-          JSON.stringify({
-            modelId: "partial",
-            made: drawn || mode === "lost body" ? [{ partId: "plate" }] : [],
-            drawnVariables: drawn ? ["thk_" + SIZES] : [],
-            omittedPartIds: mode === "drawn" || mode === "quick" ? [] : ["two"],
+// A synced deletion does not explain a newly lost body. A drawing
+// that made the parts but cannot attribute the size must still win.
+it.live.each([
+  "quick",
+  "no estimate",
+  "lost body",
+  "unrelated deletion",
+  "deletion without a plan",
+  "drawn",
+  "one of two",
+  "uncertain motor",
+])("chooses a size picture on a mirrored base (%s)", (mode) =>
+  run(
+    Effect.gen(function* () {
+      const motor = mode === "uncertain motor";
+      const deletion = mode === "unrelated deletion" || mode === "deletion without a plan";
+      const quick = mode !== "no estimate" && !deletion && mode !== "one of two";
+      const world = yield* startWorld([[mine, [...withoutSizes.slice(0, 2), ...reverseSolids]]], {
+        puppet: true,
+        robot: true,
+        variableTables: [
+          studioTable(width, ["thk", "12 mm", "0.012 meter"], ["pinGap", "5.5 in", "0.1397 meter"]),
+          ownTable(),
+        ],
+        estimate: () => Effect.succeed(quick ? { file: exampleBodies(), boxes: new Map() } : null),
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const drawn = mode === "drawn" || mode === "one of two";
+      yield* fs.writeFileString(
+        world.worker + ".partial",
+        JSON.stringify({
+          modelId: "partial",
+          made: motor
+            ? Array.from({ length: 88 }, (_, i) => ({ partId: "p" + i }))
+            : drawn || mode === "lost body"
+              ? [{ partId: "plate" }]
+              : [],
+          drawnVariables: drawn ? ["thk_" + SIZES] : [],
+          omittedPartIds:
+            mode === "deletion without a plan" || motor || mode === "drawn" || mode === "quick"
+              ? []
+              : ["two"],
+        }),
+      );
+      world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+      yield* world.onshapeHasText("");
+      const input = { threadId: mine };
+      const initial = yield* world.mirror.readDraft(input);
+      world.showStudio(initial.manifest!.source);
+      const seen = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
+      const issued = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      yield* world.rebuilds
+        .withEstimates(input, world.rebuilds.watch(input), () =>
+          Effect.succeed({
+            modelId: "quick",
+            relativeUrl: "/temp",
+            release: () => Deferred.doneUnsafe(released, Exit.void),
           }),
+        )
+        .pipe(
+          Stream.runForEach((state) => {
+            if (state.estimate) Deferred.doneUnsafe(issued, Exit.void);
+            return SubscriptionRef.set(seen, state);
+          }),
+          Effect.forkScoped({ startImmediately: true }),
         );
-        world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
-        yield* world.onshapeHasText("");
-        const input = { threadId: mine };
-        const initial = yield* world.mirror.readDraft(input);
-        world.showStudio(initial.manifest!.source);
-        const seen = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
-        const issued = yield* Deferred.make<void>();
-        const released = yield* Deferred.make<void>();
-        yield* world.rebuilds
-          .withEstimates(input, world.rebuilds.watch(input), () =>
-            Effect.succeed({
-              modelId: "quick",
-              relativeUrl: "/temp",
-              release: () => Deferred.doneUnsafe(released, Exit.void),
-            }),
-          )
-          .pipe(
-            Stream.runForEach((state) => {
-              if (state.estimate) Deferred.doneUnsafe(issued, Exit.void);
-              return SubscriptionRef.set(seen, state);
-            }),
-            Effect.forkScoped({ startImmediately: true }),
-          );
-        const settled = (revision: number) =>
-          SubscriptionRef.changes(seen).pipe(
-            Stream.filter((s) => s?.rebuilding === null && s.result?.draftRevision === revision),
-            Stream.runHead,
-            Effect.map(Option.getOrThrow),
-            Effect.timeout("5 seconds"),
-          );
-        yield* settled(initial.revision);
-        if (quick) {
-          world.beforeSave(Deferred.await(issued));
-          world.beforeDrop(Deferred.await(issued));
-        }
-        if (mode === "unrelated deletion")
-          yield* world.edit(mine, [
-            { _tag: "delete-feature", featureId: reverseSolids[1]!.featureId },
-          ]);
-        yield* setValues(
-          world,
-          mode === "one of two" ? { thk: "22 mm", width: "90 mm" } : { thk: "22 mm" },
+      const settled = (revision: number) =>
+        SubscriptionRef.changes(seen).pipe(
+          Stream.filter((s) => s?.rebuilding === null && s.result?.draftRevision === revision),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("5 seconds"),
         );
-        const state = yield* settled((yield* world.mirror.readDraft(input)).revision);
-        const keep = !drawn && quick;
-        assert.strictEqual(state?.estimate?.modelId, keep ? "quick" : undefined);
-        assert.strictEqual(yield* Deferred.isDone(released), drawn && quick);
-        assert.strictEqual(
-          state?.result?.coverage?.sizes.find((s) => s.name === "thk")?.drawn,
-          drawn,
-        );
-        assert.strictEqual(state?.result?.partly?.modelId, drawn ? "partial" : undefined);
-        assert.strictEqual(world.saved.get(mine)?.modelId, drawn ? "partial" : undefined);
-        assert.isUndefined((yield* world.rebuilds.current(input)).estimate);
-      }),
-    ),
+      yield* settled(initial.revision);
+      if (quick) {
+        world.beforeSave(Deferred.await(issued));
+        world.beforeDrop(Deferred.await(issued));
+      }
+      if (deletion)
+        yield* world.edit(mine, [
+          { _tag: "delete-feature", featureId: reverseSolids[1]!.featureId },
+        ]);
+      yield* setValues(
+        world,
+        motor
+          ? { pinGap: "6.5 in" }
+          : mode === "one of two"
+            ? { thk: "22 mm", width: "90 mm" }
+            : { thk: "22 mm" },
+      );
+      const state = yield* settled((yield* world.mirror.readDraft(input)).revision);
+      const wins = drawn || motor || mode === "deletion without a plan";
+      const keep = !wins && quick;
+      assert.strictEqual(state?.estimate?.modelId, keep ? "quick" : undefined);
+      assert.strictEqual(yield* Deferred.isDone(released), wins && quick);
+      assert.strictEqual(
+        state?.result?.coverage?.sizes.find((s) => s.name === (motor ? "pinGap" : "thk"))?.drawn,
+        drawn,
+      );
+      assert.strictEqual(state?.result?.partly?.modelId, wins ? "partial" : undefined);
+      assert.strictEqual(world.saved.get(mine)?.modelId, wins ? "partial" : undefined);
+      assert.isUndefined((yield* world.rebuilds.current(input)).estimate);
+    }),
+  ),
 );
 
 // A second Enter can reach the estimate stream before the worker sees the edit.

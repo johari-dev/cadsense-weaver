@@ -929,7 +929,9 @@ export const makeBuilder = (
     // A solved sketch or construction plane can change placement without
     // changing a single source mesh. Never resurrect a removed solid.
     const source = shown.file ?? (unchanged ? original.onshape : null);
-    let omissions: BuiltPartly["missingParts"];
+    let coverage:
+      | Pick<BuiltPartly, "missingParts" | "variablesByBody" | "drawnVariables">
+      | undefined;
     if ((input.bodyEdits || incomplete.size) && source) {
       // Only the maker and its input sketches describe this body's dimensions.
       // Following every upstream pick also counts unrelated sizes on other bodies.
@@ -1033,11 +1035,7 @@ export const makeBuilder = (
       // both its size inputs and the operations absent from the drawing.
       for (const p of readShapeFile(original.onshape).header.parts) {
         const operation = incomplete.get(p.partId);
-        if (
-          (operation === undefined && !(input.bodyEdits && doubtful.has(p.partId))) ||
-          !p.name.trim()
-        )
-          continue;
+        if ((operation === undefined && !doubtful.has(p.partId)) || !p.name.trim()) continue;
         // Repeated bodies carry the pattern's faces. Their dimensions come
         // from the original solids, not from the line chosen as the axis.
         const makers = new Set<string>(p.faceFeatureIds.flat());
@@ -1078,7 +1076,9 @@ export const makeBuilder = (
         };
       if (input.bodyEdits)
         return { ...shown, variablesByBody, drawnVariables, missingParts, features };
-      omissions = missingParts;
+      // Keep the sizes this drawing does show. A later deletion also
+      // needs the per-body evidence to recompute them after trimming.
+      coverage = { missingParts, variablesByBody, drawnVariables };
     }
     // Resolve while the kernel still has the draft. Never place an assembly on a
     // withheld body or on one whose original occurrence is ambiguous.
@@ -1092,7 +1092,7 @@ export const makeBuilder = (
     );
     return {
       ...shown,
-      ...(omissions && { missingParts: omissions }),
+      ...coverage,
       features: states,
       ...(centers.length > 0 && { centers, baseCenters }),
     };

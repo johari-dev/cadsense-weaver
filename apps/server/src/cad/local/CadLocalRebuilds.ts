@@ -1287,37 +1287,44 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // Saving replaces the local file reference. If this rebuild already drew the
     // synced bodies, choose between the two drawings before replacing it.
     const candidate = prepared ? partlyOf(prepared) : undefined;
-    const proposal = {
-      draftRevision: draft.revision,
-      modelId: null,
-      stop: null,
-      features: [],
-      leftOut: [],
-      ...(candidate && { partly: candidate }),
-    };
     const blocked =
       candidate?.bodyPreview &&
-      !checks.assess(draft, base.request, yield* engineId, proposal).partly;
-    // A size rebuild can return only a subset of Main. A planned removal
-    // explains just those bodies, and a successful delete can make none.
-    // Always pass through a drawing that does show a requested size, and
-    // let a known rejection withdraw the estimate as usual.
+      !checks.assess(draft, base.request, yield* engineId, {
+        draftRevision: draft.revision,
+        modelId: null,
+        stop: null,
+        features: [],
+        leftOut: [],
+        partly: candidate,
+      }).partly;
+    // A deletion may produce a valid file without making anything. It
+    // only explains an omitted body if the plan identifies that body.
+    const losesBodies = (parts: NonNullable<typeof prepared>) => {
+      if (parts.omittedPartIds?.some((id) => !removal?.plan.bodies.has(id))) return true;
+      if (parts.made.length || removal) return false;
+      return !draft.operations.some((op) => {
+        if (op._tag === "add-feature")
+          return (
+            op.feature.featureType === "deleteBodies" &&
+            parts.features.some((f) => f.featureId === op.feature.featureId && f.status === "OK")
+          );
+        if (op._tag === "update-feature" && !op.feature.suppressed) return false;
+        const id = op._tag === "delete-feature" ? op.featureId : op.feature.featureId;
+        return draft.baseFeatures.some((f) => f.featureId === id && !f.suppressed);
+      });
+    };
+    // A plate can show a size even if another plate missed it. Coverage
+    // reports that gap, while the worker tells us which sizes are visible.
+    // A known rejection still withdraws the estimate.
     const inParts =
       prepared &&
       !blocked &&
       draft.variableChanges.length &&
-      (prepared.omittedPartIds?.some((id) => !removal?.plan.bodies.has(id)) ||
-        (!prepared.made.length &&
-          !removal &&
-          !draft.operations.some(
-            (op) =>
-              op._tag === "add-feature" &&
-              op.feature.featureType === "deleteBodies" &&
-              prepared.features.some(
-                (f) => f.featureId === op.feature.featureId && f.status === "OK",
-              ),
-          ))) &&
-      !drawingCoverage(draft, proposal, reasons, prepared).coverage?.sizes.some((s) => s.drawn)
+      losesBodies(prepared) &&
+      !draft.variableChanges.some(
+        ({ name, elementId }) =>
+          prepared.drawnVariables?.includes(name + "_" + elementId) ?? !!candidate?.level,
+      )
         ? null
         : prepared;
     const published =
