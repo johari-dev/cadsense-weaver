@@ -449,6 +449,38 @@ describe("a feature that goes by a part's edge", () => {
     expect(result.features.at(-2)?.fault?.message).toMatch(/mutable/);
   });
 
+  // A later feature can read a status by id. Even an INFO on a nested
+  // feature can carry an arbitrary direction past the one that asked.
+  it("rejects direction-dependent status text and rolls it back before the next feature", () => {
+    const namespace = "saved";
+    for (const suffix of ["", ' + "child"']) {
+      const source = `FeatureScript 3095;
+        import(path : "onshape/std/geometry.fs", version : "3095.0");
+        export const write = defineFeature(function(context is Context, id is Id, definition is map)
+          precondition {} {
+            const way = evAxis(context, { "axis" : ${edge} }).direction;
+            reportFeatureInfo(context, id${suffix}, way[0] > 0 ? "east" : "west");
+          });
+        export const read = defineFeature(function(context is Context, id is Id, definition is map)
+          precondition {} {
+            if (getFeatureInfo(context, makeId("Write")${suffix}) != undefined)
+              throw "stale status";
+          });`;
+      const result = runtime.partStudio().rebuild(
+        {
+          features: [
+            ...wedge,
+            feature("Write", "write", [], { namespace }),
+            feature("Read", "read", [], { namespace }),
+          ],
+        },
+        { customFeatures: [{ namespace, source }], leaveOut: true },
+      );
+      expect(result.leftOut, suffix).toEqual(["Write"]);
+      expect(result.features.at(-2)?.fault?.message).toMatch(/^Which way Onshape takes/);
+    }
+  });
+
   // Six ways at once, one of which decides together with all others.
   const bySix = (goal: number) => `var count = 0;
         for (var edge in [${[

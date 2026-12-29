@@ -342,7 +342,11 @@ export class FeatureScriptRuntime {
       else throw error;
     }
     // A fault skips std's own rollback; undo what the feature got done the same way.
-    if (fault) model.undoFeature(before);
+    if (fault)
+      model.undoFeature(
+        before,
+        start && this.interpreter.ranSavedStudio ? modelOf(start) : undefined,
+      );
     const status = model.status(id);
     const statusType = untag(status.getField("statusType"));
     const statusEnum = untag(status.getField("statusEnum"));
@@ -403,10 +407,12 @@ export class FeatureScriptRuntime {
     const outcome = (one: ModelContext) => untag(one.status(id).getField("statusType"));
     // Taken the other way round, it may ask about others, which then have to be tried as well.
     const asked = new Map<string, boolean>();
+    let saved = this.interpreter.ranSavedStudio;
     const note = (one: ModelContext) => {
+      saved ||= this.interpreter.ranSavedStudio;
       // A saved function can combine all the directions even when a standard
       // feature ran it. Only the standard library alone can use samples.
-      const sample = isStd && !this.interpreter.ranSavedStudio;
+      const sample = isStd && !saved;
       for (const [id, inPick] of one.waysAsked)
         asked.set(id, inPick || !sample || asked.get(id) === true);
     };
@@ -420,12 +426,13 @@ export class FeatureScriptRuntime {
         run(again);
         note(other);
         return outcome(other) === outcome(model)
-          ? sameResult(model.oc!, modelOf(start), model, other)
+          ? sameResult(model.oc!, modelOf(start), model, other, saved)
           : null;
       } catch (error) {
         if (!(error instanceof FsFault || error instanceof FsThrow)) throw error;
         return null;
       } finally {
+        this.interpreter.ranSavedStudio ||= saved;
         this.interpreter.console.length = consoleEnd;
         this.interpreter.notices.length = noticesEnd;
       }
