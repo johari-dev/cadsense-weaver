@@ -32,7 +32,14 @@ export function actsOnBodies(f: OnshapeFeature) {
 
 // These definitions can be solved without running the intervening solid
 // operations. Their supports still have to be checked in source order.
-const references = new Set(["newSketch", "cPlane", "cAxis", "cPoint", "mateConnector", "assignVariable"]);
+const references = new Set([
+  "newSketch",
+  "cPlane",
+  "cAxis",
+  "cPoint",
+  "mateConnector",
+  "assignVariable",
+]);
 export const isReference = (f: OnshapeFeature) => !f.namespace && references.has(f.featureType);
 
 // Only standard features added after the last synced feature can use the synced body's identity.

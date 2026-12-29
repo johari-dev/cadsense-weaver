@@ -472,9 +472,9 @@ function placementGeometry(
       supports.set(maker, parts);
     }
   }
-  const pending = new Set(input.bodyEdits?.map(f => f.featureId));
+  const pending = new Set(input.bodyEdits?.map((f) => f.featureId));
   const reference = (feature: OnshapeFeature, present: Present) => {
-    const {featureId} = feature;
+    const { featureId } = feature;
     pending.delete(featureId);
     if (!available(featureId)) return false;
     const parents = uses.get(featureId);
@@ -482,16 +482,21 @@ function placementGeometry(
     for (const id of parents) {
       if (verified.has(id)) continue;
       const parts = supports.get(id);
-      if (!available(id) || !parts?.length || !parts.every(part => {
-        const mapped = synced.get(part);
-        return mapped !== undefined && present(mapped);
-      })) return false;
+      if (
+        !available(id) ||
+        !parts?.length ||
+        !parts.every((part) => {
+          const mapped = synced.get(part);
+          return mapped !== undefined && present(mapped);
+        })
+      )
+        return false;
     }
     verified.add(featureId);
     return true;
   };
   for (const f of input.features)
-    if (isReference(f) && !pending.has(f.featureId)) reference(f, id => !doubtful.has(id));
+    if (isReference(f) && !pending.has(f.featureId)) reference(f, (id) => !doubtful.has(id));
   const resolve = (query: string, present: Present) => {
     const found = rebuild.find(rebuild.features.length, query);
     const entity = found?.length === 1 ? rebuild.geometry?.entities.get(found[0]!) : undefined;
@@ -508,29 +513,35 @@ function placementGeometry(
     return { entity, pick };
   };
   const plane = (query: string, present: Present): MirrorPlane | null => {
-      try {
-        const selected = resolve(query, present);
-        if (!selected) return null;
-        const plane = runtime.callStd("evaluate.fs", "evPlane", [
-          rebuild.context,
-          FsMap.empty.set("face", selected.pick),
-        ]);
-        if (!(plane instanceof FsTagged) || !(plane.value instanceof FsMap)) return null;
-        const normal = vector(plane.value.getField("normal"));
-        const origin = vector(plane.value.getField("origin"));
-        return normal && origin && Math.abs(Math.hypot(...normal) - 1) < 1e-8
-          ? { normal, origin }
-          : null;
-      } catch {
-        return null;
-      }
-    };
+    try {
+      const selected = resolve(query, present);
+      if (!selected) return null;
+      const plane = runtime.callStd("evaluate.fs", "evPlane", [
+        rebuild.context,
+        FsMap.empty.set("face", selected.pick),
+      ]);
+      if (!(plane instanceof FsTagged) || !(plane.value instanceof FsMap)) return null;
+      const normal = vector(plane.value.getField("normal"));
+      const origin = vector(plane.value.getField("origin"));
+      return normal && origin && Math.abs(Math.hypot(...normal) - 1) < 1e-8
+        ? { normal, origin }
+        : null;
+    } catch {
+      return null;
+    }
+  };
   return {
-    plane, reference,
+    plane,
+    reference,
     quantity(text: string, kind: "distance" | "count") {
       // A later variable assignment must never change an earlier pattern.
-      if (text.includes("#") && input.bodyEdits?.some(f =>
-        f.featureType === "assignVariable" && !verified.has(f.featureId))) return null;
+      if (
+        text.includes("#") &&
+        input.bodyEdits?.some(
+          (f) => f.featureType === "assignVariable" && !verified.has(f.featureId),
+        )
+      )
+        return null;
       return runtime.dialogQuantity(rebuild.context, text, kind);
     },
     direction(query: string, present: Present) {
@@ -854,14 +865,14 @@ export const makeBuilder = (
         },
         (f, reason) => issues.set(f.featureId, reason),
         placementGeometry(
-            runtime,
-            draft.rebuild,
-            (id) => built.has(id) && !byId.get(id)?.suppressed && !restored?.has(id),
-            placed,
-            changes.uses,
-            input,
-            new Set(shown.doubtful.map(p => p.partId)),
-          ),
+          runtime,
+          draft.rebuild,
+          (id) => built.has(id) && !byId.get(id)?.suppressed && !restored?.has(id),
+          placed,
+          changes.uses,
+          input,
+          new Set(shown.doubtful.map((p) => p.partId)),
+        ),
       );
       const namesIn = (ids: Iterable<string>, origin?: string) => {
         const drawn = origin !== undefined;
@@ -1078,12 +1089,26 @@ export const makeBuilder = (
   const withReferences = (input: DraftToBuild, original: Original, judged?: JudgedOriginal) => {
     const refs = input.bodyEdits?.filter(isReference);
     if (!refs?.length) return buildPartly(input, original, judged);
-    const picture = buildPartly({...input, features: [...input.features, ...refs]}, original, judged);
+    const picture = buildPartly(
+      { ...input, features: [...input.features, ...refs] },
+      original,
+      judged,
+    );
     if (!picture) return null;
     // The body pass has the final word on references, in their original order.
-    const states = new Map(picture.features.map(f => [f.featureId, f]));
-    return {...picture, features: [...input.features, ...input.bodyEdits!].map(({featureId}) =>
-      states.get(featureId) ?? {featureId, status: "NOT_BUILT" as const, message:null, parameterId:null})};
+    const states = new Map(picture.features.map((f) => [f.featureId, f]));
+    return {
+      ...picture,
+      features: [...input.features, ...input.bodyEdits!].map(
+        ({ featureId }) =>
+          states.get(featureId) ?? {
+            featureId,
+            status: "NOT_BUILT" as const,
+            message: null,
+            parameterId: null,
+          },
+      ),
+    };
   };
   return { build, buildPartly: withReferences, prepare, prime };
 };

@@ -92,25 +92,31 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
   const positions = new Map(draft.workingFeatures.map((f, i) => [f.featureId, i]));
   // A rewrite can give each addition a fresh id. Walk in definition order
   // so the plane's new id is known when comparing its mirror, and so on.
-  const additions = previous.edits.operations.flatMap(op => op._tag === "add-feature" ? [op.feature] : []);
+  const additions = previous.edits.operations.flatMap((op) =>
+    op._tag === "add-feature" ? [op.feature] : [],
+  );
   const mapped = new Map<OnshapeFeatureId, OnshapeFeatureId>();
   const original = new Map<OnshapeFeatureId, OnshapeFeatureId>();
   const uncertain = new Set<OnshapeFeatureId>();
-  const drawn = new Set(before.features.filter(f => f.drawn).map(f => f.featureId));
+  const drawn = new Set(before.features.filter((f) => f.drawn).map((f) => f.featureId));
   for (const op of draft.operations) {
     if (op._tag !== "add-feature") continue;
-    const {feature} = op;
-    const candidates = additions.filter(old => old.featureType === feature.featureType &&
-      (old.featureId === feature.featureId || (!positions.has(old.featureId) && !mapped.has(old.featureId))));
-    const matches = candidates.filter(old => {
+    const { feature } = op;
+    const candidates = additions.filter(
+      (old) =>
+        old.featureType === feature.featureType &&
+        (old.featureId === feature.featureId ||
+          (!positions.has(old.featureId) && !mapped.has(old.featureId))),
+    );
+    const matches = candidates.filter((old) => {
       const renamed = mapped.size ? withFeatureIds(old, Object.fromEntries(mapped)) : old;
-      return sameJson({...renamed, featureId: feature.featureId, name: feature.name}, feature);
+      return sameJson({ ...renamed, featureId: feature.featureId, name: feature.name }, feature);
     });
     if (matches.length === 1) {
       const id = matches[0]!.featureId;
       original.set(feature.featureId, id);
       if (feature.featureId !== id) mapped.set(id, feature.featureId);
-    } else if (candidates.some(f => drawn.has(f.featureId) && !positions.has(f.featureId))) {
+    } else if (candidates.some((f) => drawn.has(f.featureId) && !positions.has(f.featureId))) {
       // Do not label an uncertain match drawn, or discard the old picture
       // in favor of one that explicitly leaves that operation out.
       uncertain.add(feature.featureId);
@@ -126,11 +132,17 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
   });
   const features = current.features.map(({ featureId, name }, index) => {
     const op = draft.operations[index]!;
-    const id = op._tag === "add-feature" ? original.get(featureId)
-      : previous.edits.operations.some(old => sameJson(op,old)) ? featureId : undefined;
+    const id =
+      op._tag === "add-feature"
+        ? original.get(featureId)
+        : previous.edits.operations.some((old) => sameJson(op, old))
+          ? featureId
+          : undefined;
     if (id && !ordered && drawn.has(id)) uncertain.add(featureId);
-    const old = ordered && id && before.features.find(f => f.featureId === id);
-    return old ? {...old, featureId, ...(name && {name})} : {featureId, ...(name && {name}), drawn: false};
+    const old = ordered && id && before.features.find((f) => f.featureId === id);
+    return old
+      ? { ...old, featureId, ...(name && { name }) }
+      : { featureId, ...(name && { name }), drawn: false };
   });
   const sizes = current.sizes.map(({ elementId, name }, index) => {
     const unchanged = previous.edits.variableChanges.some((old) =>
@@ -147,7 +159,11 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
       previous.edits.operations.some(
         (op) => op._tag === "delete-feature" && op.featureId === featureId,
       );
-    if ((drawn || deleted) && !(ordered && mapped.has(featureId)) && !features.some((f) => f.featureId === featureId))
+    if (
+      (drawn || deleted) &&
+      !(ordered && mapped.has(featureId)) &&
+      !features.some((f) => f.featureId === featureId)
+    )
       features.push({ featureId, ...(name && { name }), drawn: false, removed: true });
   }
   for (const { elementId, name, drawn, missingParts } of before.sizes)
@@ -160,7 +176,8 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
   return {
     coverage,
     loses: (next?: CadDrawingCoverage) =>
-      losesEdits(coverage, next) || next?.features.some(f => !f.drawn && uncertain.has(f.featureId)),
+      losesEdits(coverage, next) ||
+      next?.features.some((f) => !f.drawn && uncertain.has(f.featureId)),
   };
 }
 

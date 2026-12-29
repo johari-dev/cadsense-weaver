@@ -4173,13 +4173,28 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         yield* world.edit(mine, [
           { _tag: "delete-feature", featureId: reverseSolids[1]!.featureId },
           { _tag: "delete-feature", featureId: reflect.featureId },
-          addLast({ ...reverseSolids[0]!, featureId: next, name: "New" }, (yield* draft).baseFeatures.at(-1)!.featureId),
-          addLast({...removeBodies(`qSubtraction(${otherSolids}, ${madeBy("next")})`), featureId: OnshapeFeatureId.make("again")}, next),
+          addLast(
+            { ...reverseSolids[0]!, featureId: next, name: "New" },
+            (yield* draft).baseFeatures.at(-1)!.featureId,
+          ),
+          addLast(
+            {
+              ...removeBodies(`qSubtraction(${otherSolids}, ${madeBy("next")})`),
+              featureId: OnshapeFeatureId.make("again"),
+            },
+            next,
+          ),
         ]);
         yield* setValues(world, { thk: "30 mm" });
         const held = (yield* publish(false, false, true)).retained;
         assert.strictEqual(held?.modelId, "plate");
-        assert.deepEqual(held?.coverage.features.map(f => [f.featureId,f.drawn]), [["next", true], ["again", true]]);
+        assert.deepEqual(
+          held?.coverage.features.map((f) => [f.featureId, f.drawn]),
+          [
+            ["next", true],
+            ["again", true],
+          ],
+        );
         yield* setValues(world, { thk: "32 mm" });
         assert.isUndefined((yield* publish(true)).retained);
         return;
@@ -4201,9 +4216,7 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
           assert.strictEqual(held?.modelId, "plate");
           assert.deepEqual(
             held?.coverage.features.map((f) => [f.featureId, f.drawn, f.removed]),
-            [
-              [next, true, undefined],
-            ],
+            [[next, true, undefined]],
           );
           const size = held?.coverage.sizes.find((s) => s.name === "thk");
           assert.strictEqual(size?.drawn, thk === "22 mm");
