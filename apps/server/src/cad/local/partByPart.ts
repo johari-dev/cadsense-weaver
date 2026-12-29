@@ -208,6 +208,7 @@ export const partByPart = ({
   changes,
   sizeOnly,
   changesOnly,
+  previouslySynced,
 }: {
   readonly onshape: Uint8Array;
   readonly known: ReadonlyMap<string, string>;
@@ -222,6 +223,7 @@ export const partByPart = ({
   readonly changes: Changes;
   readonly sizeOnly: boolean;
   readonly changesOnly?: boolean;
+  readonly previouslySynced?: ReadonlySet<string>;
 }): PartByPart & { unchanged: boolean; incomplete: ReadonlyMap<string, string> } => {
   const theirs = readShapeFile(onshape);
   const ours = drawn && readShapeFile(drawn);
@@ -543,6 +545,7 @@ export const partByPart = ({
       return one === undefined || one.suppressed || mayWorkOn(one, family);
     });
   let missesParts = false;
+  let retained = false;
   const shown: Array<{
     readonly from: ShapeFile;
     readonly part: CadPart;
@@ -595,7 +598,10 @@ export const partByPart = ({
         if (changes.gone.has(id)) {
           // A split with unmatched siblings cannot establish which synced
           // occurrences to take out. Keep them with a warning instead.
-          if (isKnown) replaced.add(twin);
+          if (isKnown) {
+            if (!missingCut && previouslySynced?.has(twin)) retained = true;
+            else replaced.add(twin);
+          }
           incomplete.set(twin, "");
         }
       }
@@ -728,8 +734,9 @@ export const partByPart = ({
     incomplete,
     unchanged,
     ...(level && { level }),
+    // Even if every mesh was retained, an independent deletion still needs a file to trim.
     file:
-      changesOnly && unchanged
+      changesOnly && unchanged && !retained
         ? null
         : joinParts([...kept.map((part) => ({ from: theirs, part })), ...shown]),
     doubtful: theirs.header.parts.flatMap(({ partId, name }) => {

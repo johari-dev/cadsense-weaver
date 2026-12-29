@@ -73,6 +73,8 @@ export type TableVariable = { readonly name: string } & (
 export interface DraftToBuild {
   /** A partial drawing of an edit must differ from the synced file. */
   readonly changesOnly?: boolean;
+  /** Synced parts unchanged in the last drawing, before additional sizes. */
+  readonly previouslySynced?: readonly string[];
   /** Apply to the result of the size pass, never to the original mesh. */
   readonly bodyEdits?: readonly OnshapeFeature[];
   /** Names the draft. Another draft than the last one is built from its first feature. */
@@ -914,6 +916,8 @@ export const makeBuilder = (
         ),
       changes,
       ...(input.changesOnly && { changesOnly: true }),
+      ...(sameSelections &&
+        input.previouslySynced && { previouslySynced: new Set(input.previouslySynced) }),
     });
     const leftOut = new Set(draft.rebuild.leftOut);
     const ran = new Map(draft.rebuild.features.map((one) => [one.featureId, one]));
