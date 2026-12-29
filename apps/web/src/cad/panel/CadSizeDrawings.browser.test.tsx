@@ -636,6 +636,8 @@ it("blocks picks and measurements on a temporary body until the real drawing arr
     { on: threadWithHistory("temporary-body", 1) },
   );
   await expect.poll(app.model, SLOW).toBe("local");
+  // The canvas can paint before React mounts the tools. Check their first visible state.
+  await expect.element(button("Measure"), SLOW).toBeVisible();
   expect(button("Measure").element()).toBeDisabled();
   expect(button("Section").element()).toBeDisabled();
   expect(button("Circle an area to ask about").element()).toBeDisabled();
