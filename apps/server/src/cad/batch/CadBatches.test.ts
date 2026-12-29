@@ -1022,6 +1022,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         rebuild: () => Effect.die("A batch needs no preview."),
         rebuildMilestone: () => Effect.die("A batch needs no milestone."),
         releaseAssembly: Effect.void,
+        withEstimates: (_, states) => states,
         preparePart: () => Effect.die("unused"),
         isBlocked: (partly) => comparing.withdrawn.has(partly),
         comparePreview: (input) => {

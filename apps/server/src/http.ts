@@ -870,6 +870,14 @@ export const layerAssetRoute = HttpRouter.add(
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
+    if (asset.kind === "cad-estimate") {
+      return bytesOrHeadResponse(
+        asset.bytes,
+        { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
+        request.method === "HEAD" ? "HEAD" : "GET",
+        "application/octet-stream",
+      );
+    }
     if (asset.kind === "bytes") {
       const digest = yield* Digest.Digest;
       const hash = yield* digest.digestHex(Digest.sha256, asset.bytes);

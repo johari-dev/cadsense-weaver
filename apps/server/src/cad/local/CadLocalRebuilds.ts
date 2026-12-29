@@ -61,6 +61,9 @@ import {
   type SizePicture,
   type StudioPicture,
 } from "./afterSendPicture.ts";
+import { estimateWorker } from "./estimateWorker.ts";
+import { sizePictures, type WithEstimates, type Estimate } from "./sizePictures.ts";
+export type { Estimate } from "./sizePictures.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import { bodyEdits, previewBodies } from "./previewBodies.ts";
@@ -91,6 +94,7 @@ export class CadLocalRebuilds extends Context.Service<
   {
     /** Drop the idle engine when opening a different robot. */
     readonly releaseAssembly: Effect.Effect<void>;
+    readonly withEstimates: WithEstimates;
     /** Prepare a comparison only, without opening a draft or publishing a result. */
     readonly preparePart: (
       input: CadMirror.PickInputs &
@@ -334,6 +338,7 @@ const encodeParts = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const make = Effect.fn("CadLocalRebuilds.make")(function* (
   options: LocalBuilder.LocalBuilderOptions,
+  estimate?: Estimate,
 ) {
   const mirror = yield* CadMirror.CadMirror;
   const assemblies = yield* Effect.serviceOption(CadAssemblies.CadAssemblies);
@@ -348,6 +353,19 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const folder = path.join(stateDir, "cad", "local-builds");
   // What a server that was killed left behind. Without it, nothing is lost but some space.
   yield* fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore({ log: true }));
+
+  const worker = yield* estimateWorker();
+  const estimates = Option.isSome(assemblies)
+    ? yield* sizePictures(
+        mirror,
+        models,
+        assemblies.value,
+        estimate ?? worker.estimate,
+        estimate ? Effect.void : worker.warm,
+        (id) => fs.readFile(cadModelPath(path, stateDir, id)),
+        scope,
+      )
+    : undefined;
 
   const checks = yield* previewChecks(path.join(stateDir, "cad", "preview-checks.json"));
   const built = yield* LocalBuilder.builtEngine();
@@ -951,6 +969,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // synced bodies, choose between the two drawings before replacing it.
     const published = inParts && !drawing ? yield* savePartial(inParts.modelId) : null;
     const partly = inParts && published !== false ? partlyOf(inParts) : undefined;
+    let delivery: "publish" | "withdraw" = ahead ? "withdraw" : "publish";
     if (ahead && partly && draft.manifest) {
       const assessed = checks.assess(draft, base.request, yield* engineId, {
         draftRevision: draft.revision,
@@ -970,13 +989,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           partly: assessed.partly,
           result: assessed,
         };
-        yield* SubscriptionRef.update(ahead.state, (state) =>
+        delivery = yield* SubscriptionRef.modify(ahead.state, (state) =>
           state.rebuilding === draft.revision && !isWithdrawn(partPicture)
-            ? { ...state, partPicture }
-            : state,
+            ? ["publish" as const, { ...state, partPicture }]
+            : ["withdraw" as const, state],
         );
       }
     }
+    if (estimates && published && partly)
+      yield* estimates.settle(threadId, draft, delivery, partly);
 
     const built = checked ?? (yield* check);
     let isThere = isWhole || inParts !== null;
@@ -1399,6 +1420,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         comparedWith: null,
         picture: original.visible,
       });
+      if (estimates && saved && assessedParts)
+        yield* estimates.settle(threadId, draft, "publish", assessedParts);
       return saved ? picture : null;
     }
     const header = yield* readModelHeader(modelPath).pipe(
@@ -1666,6 +1689,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           return;
         }
         const picture = drawn && !isWithdrawn(drawn) ? drawn : null;
+        if (!picture && !original.assembly && estimates)
+          yield* estimates.settle(threadId, draft, "withdraw");
         if (picture) {
           yield* Effect.annotateCurrentSpan(
             "picture",
@@ -2155,6 +2180,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   );
 
   return CadLocalRebuilds.of({
+    withEstimates: estimates?.withEstimates ?? ((_, states) => states),
     // A different robot gets the engine, while an existing picture can
     // still be needed for a pending check in its own chat.
     releaseAssembly: Effect.forEach(
@@ -2182,6 +2208,6 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   });
 });
 
-export const layerWith = (options: LocalBuilder.LocalBuilderOptions) =>
-  Layer.effect(CadLocalRebuilds, make(options));
+export const layerWith = (options: LocalBuilder.LocalBuilderOptions, estimate?: Estimate) =>
+  Layer.effect(CadLocalRebuilds, make(options, estimate));
 export const layer = layerWith(LocalBuilder.DEFAULT_OPTIONS);
