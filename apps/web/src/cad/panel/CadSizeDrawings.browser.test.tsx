@@ -880,6 +880,17 @@ it.each([false, true])(
   },
 );
 
+// Resizing briefly adds an identical canvas over the interactive one.
+async function clickCanvas(viewer: CadViewer) {
+  viewer.canvas.dataset.testid = "interactive-model";
+  try {
+    await page.getByTestId("interactive-model").click();
+    await viewer.capture();
+  } finally {
+    delete viewer.canvas.dataset.testid;
+  }
+}
+
 // A saved size holds its text while the server rereads the draft. That wait must not
 // hold back its picture, enable picks on a different revision, or discard later typing.
 it.each([
@@ -962,8 +973,7 @@ it.each([
   const verifyNoPick = async () => {
     const picked = vi.fn();
     using _off = { [Symbol.dispose]: viewer.onSelect(picked) };
-    await page.elementLocator(viewer.canvas).click();
-    await viewer.capture();
+    await clickCanvas(viewer);
     expect(picked).not.toHaveBeenCalled();
   };
   const saveAgain = async (finishFirst?: () => Promise<void>) => {
@@ -1116,8 +1126,7 @@ it("leaves picking to the popped-out panel when the original pauses and closes",
   const picked = vi.fn();
   using _off = { [Symbol.dispose]: viewer.onSelect(picked) };
   const click = async () => {
-    await page.elementLocator(viewer.canvas).click();
-    await viewer.capture();
+    await clickCanvas(viewer);
   };
   await click();
   expect.soft(picked).toHaveBeenCalled();
