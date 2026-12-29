@@ -17,6 +17,7 @@ type Resolved =
       onRegion: boolean;
     }
   | { extrude: Vec3; start: number; end: number; transform: number[] | null }
+  | { revolve: Vec3; origin: Vec3; from: number; to: number }
   | { pattern: string[]; transforms: number[][]; copy: boolean }
   | { faces: string[]; transforms: number[][]; copy: boolean }
   | { boolean: string; tools: number }
