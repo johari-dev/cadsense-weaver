@@ -270,8 +270,7 @@ export const sizePictures = Effect.fnUntraced(function* (
             }
             const synced = new Set(draft.baseFeatures.map((f) => f.featureId));
             const kept = draft.workingFeatures.filter((f) => synced.has(f.featureId));
-            if (!sameJson(kept, draft.baseFeatures))
-              return null;
+            if (!sameJson(kept, draft.baseFeatures)) return null;
             const edits = bodyEdits(draft, "estimate");
             if (yield* assemblies.readFrom(input)) return null;
             const { source } = draft.manifest;
@@ -349,7 +348,11 @@ export const sizePictures = Effect.fnUntraced(function* (
               if (!drawn || disabled.has(key) || checking.has(key)) continue;
               // A row pattern may need the other size. Never lose the mirror,
               // transform or deletion that placed the existing parts.
-              if (edits?.some((f) => f.featureType !== "linearPattern" && drawn.omitted?.includes(f.featureId)))
+              if (
+                edits?.some(
+                  (f) => f.featureType !== "linearPattern" && drawn.omitted?.includes(f.featureId),
+                )
+              )
                 continue;
               const { file, boxes } = drawn;
               const now = yield* mirror.readDraft(input);

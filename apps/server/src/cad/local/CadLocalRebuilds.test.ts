@@ -4374,14 +4374,18 @@ it.live("estimates the first height with a mirror and names the missing edits af
           studioTable(["height", "1000 mm", "1 meter"], ["seat", "960 mm", "0.96 meter"]),
           ownTable(),
         ],
-        estimate: (input) => Effect.sync(() => fullEstimate(file, input.value, input.target, input)),
+        estimate: (input) =>
+          Effect.sync(() => fullEstimate(file, input.value, input.target, input)),
       });
       world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
       yield* world.onshapeHasText("");
       const input = { threadId: mine };
       const initial = yield* world.mirror.readDraft(input);
       world.showStudio(initial.manifest!.source);
-      const status = yield* SubscriptionRef.make<CadLocalRebuild>({ rebuilding: null, result: null });
+      const status = yield* SubscriptionRef.make<CadLocalRebuild>({
+        rebuilding: null,
+        result: null,
+      });
       const seen = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
       const pictures: Uint8Array[] = [];
       yield* world.rebuilds
@@ -4438,15 +4442,29 @@ it.live("estimates the first height with a mirror and names the missing edits af
         assert.closeTo(header.bounds.min[0], -0.1, 1e-6);
         assert.deepEqual(
           quick.coverage?.features.map((f) => [f.name, f.drawn]),
-          [["Someone's feature", false], ["Rows", false], ["Mirror", true], ["Delete", true]],
+          [
+            ["Someone's feature", false],
+            ["Rows", false],
+            ["Mirror", true],
+            ["Delete", true],
+          ],
         );
         assert.deepEqual(
           quick.coverage?.sizes.map((s) => [s.name, s.drawn]),
-          [["height", true], ["seat", false]],
+          [
+            ["height", true],
+            ["seat", false],
+          ],
         );
         yield* SubscriptionRef.set(status, {
           rebuilding: null,
-          result: { draftRevision: revision, features: [], leftOut: [], stop: null, modelId: "exact" },
+          result: {
+            draftRevision: revision,
+            features: [],
+            leftOut: [],
+            stop: null,
+            modelId: "exact",
+          },
         });
         assert.isUndefined((yield* until((s) => s.result?.modelId === "exact"))?.estimate);
         if (redo) break;
