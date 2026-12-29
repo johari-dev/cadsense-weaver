@@ -930,16 +930,22 @@ it("does not say that there is no shape while the user measures on one", async (
 });
 
 it("goes on to the next shape when one could not be read while measuring", async () => {
-  await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(4)) });
-  app.replaced.add(rebuiltHere(4).modelId!);
+  await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) });
   await main.click();
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
   await button("Measure").click();
+  // Mark the file missing before offering it, or opening the panel can cache it first.
+  const missing = rebuiltHere(4);
+  app.replaced.add(missing.modelId!);
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(missing) }));
   await now.click();
   await expect.element(page.getByText("There is no model to show yet."), SLOW).toBeVisible();
+  expect(app.asked.some((s) => s._tag === "local" && s.modelId === missing.modelId)).toBe(true);
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(rebuiltHere(5)) }));
   await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  expect(app.asked.some((s) => s._tag === "local" && s.draftRevision === 5)).toBe(true);
 });
 
 it("keeps the model under an open tool when an agent edits the draft", async () => {
