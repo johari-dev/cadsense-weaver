@@ -434,7 +434,10 @@ it.each(["missing", "inaccessible"] as const)(
       featureIds: {},
     } as const;
     await act(() => app.cad.set({ rebuild: { ...build, preview } }));
-    await expect.element(page.getByText(/The exact shape is unavailable/), SLOW).toBeVisible();
+    await expect
+      .poll(() => app.asked.some((s) => s._tag === "batch" && s.batchId === preview.batchId), SLOW)
+      .toBe(true);
+    await expect.element(page.getByText(/The exact shape is unavailable/)).not.toBeInTheDocument();
     await expect.poll(app.model, SLOW).toBe("local");
     const retry = row.getByRole("button", { name: "Try again" });
     if (problem === "missing") {

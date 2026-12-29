@@ -51,6 +51,8 @@ import { stopText } from "./cadErrorText";
 import {
   type CadShape,
   type studioCheck,
+  drawingCoverage,
+  undrawnEdit,
   problemName,
   finishedLocalResult,
   isFromSameBase,
@@ -88,6 +90,7 @@ export function CadShapeRow(props: {
   readonly batch: CadBatch | null;
   readonly rebuild: CadLocalRebuild;
   readonly check: ReturnType<typeof studioCheck>;
+  readonly shownEstimate: CadLocalRebuild["estimate"];
   readonly draft: CadDraft | null;
   readonly onShowComparison: (() => void) | null;
   readonly repeatedResult: CadLocalResult | null;
@@ -126,13 +129,19 @@ export function CadShapeRow(props: {
   const preview =
     rebuild.preview?.draftRevision === copy.draftRevision ? rebuild.preview : undefined;
   const legacy = useLocalNews(copy, batch, result, preview, shapes, shown, props.seen);
-  const { cause, missing, coverage, model, file } = props.check;
+  const { model, file } = props.check;
   const seen = props.seen?.source;
+  const onDraft = seen?._tag === "local" && seen.draftRevision === copy.draftRevision && !estimated;
   const checkedOnScreen =
-    seen?._tag === "local" &&
+    onDraft &&
     seen.preview &&
-    seen.draftRevision === copy.draftRevision &&
-    seen.preview.batchId === file?.batchId;
+    seen.preview.batchId === file?.batchId &&
+    seen.modelId === file.modelId;
+  const localOnScreen = onDraft && !seen.preview && seen.modelId === model;
+  const cause =
+    localOnScreen || props.check.cause?._tag === "failed" ? props.check.cause : undefined;
+  const coverage = estimated ? drawingCoverage(copy, props.shownEstimate) : props.check.coverage;
+  const missing = undrawnEdit(coverage);
   const named =
     missing?.name ??
     (missing && "featureId" in missing && props.draft?.revision === copy.draftRevision
@@ -333,8 +342,8 @@ export function CadShapeRow(props: {
       : null;
   const shownNews =
     !isDraftShown ||
-    estimated ||
-    (props.savedSizePending && !!partly && !preview) ||
+    (estimated && !issue) ||
+    (!issue && props.savedSizePending && !!partly && !preview) ||
     isOnshapesTurn ||
     (isOpen && !folded) ||
     (warningKey && warningKey === props.closedWarning)

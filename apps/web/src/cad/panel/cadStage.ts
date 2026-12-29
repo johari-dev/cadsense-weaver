@@ -1,6 +1,7 @@
 import type {
   CadBatch,
   CadDraft,
+  CadDrawingCoverage,
   CadFeatureProblem,
   CadLocalCopyStatus,
   CadLocalRebuild,
@@ -299,38 +300,48 @@ export const finishedLocalResult = (rebuild: CadLocalRebuild | null, revision: n
     ? rebuild.result
     : null;
 
+export function drawingCoverage(
+  copy: LocalCopy,
+  drawing: Pick<CadLocalResult, "draftRevision" | "coverage"> | null | undefined,
+) {
+  const coverage = drawing?.coverage;
+  const source = copy.onshape?.source;
+  return coverage &&
+    source &&
+    drawing.draftRevision === copy.draftRevision &&
+    (coverage.features.length || coverage.sizes.length) &&
+    isSamePart(coverage.source, source) &&
+    coverage.source.microversionId === source.microversionId
+    ? coverage
+    : undefined;
+}
+
+export const undrawnEdit = (coverage: CadDrawingCoverage | undefined) =>
+  coverage?.features.find((edit) => !edit.drawn) ?? coverage?.sizes.find((edit) => !edit.drawn);
+
 /** Only compare the two files of this edit. A ready preview can arrive
  * before the comparison, while an undrawn edit needs it immediately. */
 export function studioCheck(copy: LocalCopy, rebuild: CadLocalRebuild | null) {
-  const { draftRevision, onshape } = copy;
+  const { draftRevision } = copy;
   const result = rebuild?.result?.draftRevision === draftRevision ? rebuild.result : null;
   const preview = rebuild?.preview?.draftRevision === draftRevision ? rebuild.preview : null;
   const file =
     preview?._tag === "ready" ? preview : preview?._tag === "failed" ? preview.partial : undefined;
   const model = result?.modelId ?? result?.partly?.modelId;
-  const source = result?.coverage?.source;
-  const coverage =
-    source &&
-    onshape &&
-    isSamePart(source, onshape.source) &&
-    source.microversionId === onshape.source.microversionId
-      ? result?.coverage
-      : undefined;
-  const missing =
-    coverage?.features.find((edit) => !edit.drawn) ?? coverage?.sizes.find((edit) => !edit.drawn);
+  const coverage = drawingCoverage(copy, result);
   const answer = rebuild?.verdict;
   const verdict =
     answer?.draftRevision === draftRevision &&
+    (!result?.coverage || coverage) &&
     (!answer.models ||
       (answer.models.localModelId === model && answer.models.onshapeModelId === file?.modelId))
       ? answer
       : undefined;
   const cause = verdict?._tag === "disagrees" ? verdict.causes[0] : undefined;
-  const hasDrawing = coverage ? !missing : !!model && !result?.stop;
+  const hasDrawing = coverage ? !undrawnEdit(coverage) : !!model && !result?.stop;
   return {
     cause,
     file,
-    missing,
     coverage,
     model,
     hold: !!model && !!file && (cause !== undefined || (hasDrawing && verdict?._tag !== "agrees")),

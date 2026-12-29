@@ -205,3 +205,66 @@ it("shows a mixed estimate for a feature and a size only on the right base", asy
   );
   await expect.poll(app.model, SLOW).toBe("synced");
 });
+
+// A visible estimate may be of the last edit. Never name its missing feature
+// for the next edit, nor let the previous real file speak for the estimate.
+it("reports only the current estimate's missing feature until the next edit", async () => {
+  const mixed = { ...sizeDraft(3, "48 mm"), operations: CHANGES };
+  await using app = await openPanel(
+    { draft: mixed, shapeModelId: "synced", rebuild: { rebuilding: 3, result: null } },
+    { on: threadWithHistory("estimate-gap", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const estimate = {
+    source,
+    draftRevision: 3,
+    baseModelId: "synced",
+    modelId: "mixed-gap",
+    ...app.temporaryFile,
+    coverage: {
+      source,
+      features: [{ ...feature, drawn: false }],
+      sizes: [{ ...mixed.variableChanges[0]!, drawn: true }],
+    },
+  };
+  await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: null, estimate } }));
+  await expect.poll(app.model, SLOW).toBe("batch");
+  const gap = page.getByText(/“Hole 4” can’t be shown yet/);
+  expect.soft(gap.elements()).toHaveLength(1);
+  await act(() =>
+    app.cad.set({ draft: { ...mixed, revision: 4 }, rebuild: { rebuilding: 4, result: null } }),
+  );
+  expect(app.model()).toBe("batch");
+  expect(gap.elements()).toHaveLength(0);
+  await act(() =>
+    app.cad.set({ rebuild: { rebuilding: null, result: rebuiltHere(4, null, { coverage }) } }),
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  expect(gap.elements()).toHaveLength(0);
+});
+
+it("ignores an earlier comparison while the local file replaces Main", async () => {
+  const waiting = { rebuilding: 3, result: null };
+  await using app = await openPanel(
+    { draft, rebuild: waiting },
+    { on: threadWithHistory("mismatch-paints", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const file = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => file.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = file.promise;
+  await act(() => app.cad.set({ rebuild: { ...rebuild, preview, verdict: differs } }));
+  await expect.poll(() => app.asked.at(-1)?._tag).toBe("local");
+  expect(app.model()).toBe("synced");
+  expect.soft(show.elements()).toHaveLength(0);
+  file.resolve();
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(show).toBeEnabled();
+  await main.click();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  expect.soft(show.elements()).toHaveLength(0);
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(show).toBeEnabled();
+});

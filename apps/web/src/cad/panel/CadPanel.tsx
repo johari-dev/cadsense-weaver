@@ -776,6 +776,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           key={`shapes ${threadKey}`}
           statusLine={statusLine}
           check={check}
+          shownEstimate={onScreen?.estimating ? onScreen.estimate : undefined}
           draft={draft}
           onShowComparison={
             comparison && !choseComparison ? () => showShape("local", comparison) : null
