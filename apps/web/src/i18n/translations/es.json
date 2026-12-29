@@ -4677,6 +4677,14 @@
   ],
   "5ce0a9e744bc0d05": "Formas",
   "561cb97be847181e": "Onshape",
+  "7fd2ef0870b81c70": [
+    "«",
+    ["name"],
+    "» y ",
+    ["count"],
+    " más se eliminaron, pero siguen visibles aquí."
+  ],
+  "709718f277476dd8": ["«", ["name"], "» se eliminó, pero sigue visible aquí."],
   "30a2223e423dd390": [
     "«",
     ["missing"],

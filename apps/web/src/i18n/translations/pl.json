@@ -4942,6 +4942,14 @@
   ],
   "5ce0a9e744bc0d05": "Kształty",
   "561cb97be847181e": "Onshape",
+  "7fd2ef0870b81c70": [
+    "Usunięto „",
+    ["name"],
+    "” i inne elementy (",
+    ["count"],
+    "), ale nadal je tu widać."
+  ],
+  "709718f277476dd8": ["Usunięto „", ["name"], "”, ale nadal widać to tutaj."],
   "30a2223e423dd390": [
     "Na części „",
     ["missing"],
