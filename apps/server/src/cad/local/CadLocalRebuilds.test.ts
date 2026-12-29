@@ -3420,14 +3420,17 @@ it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
 
 // A second Enter can reach the estimate stream before the worker sees the edit.
 // Dropping the first estimate in that gap looks like a rejection to the viewer.
-it.live.each(["building", "finished", "withdrawn"])(
+it.live.each(["building", "finished", "withdrawn", "superseded"])(
   "a second Enter while the estimate is %s",
   (phase) =>
     run(
       Effect.gen(function* () {
         const world = yield* startWorld([[mine, withoutSizes.slice(0, 2)]], {
           robot: true,
-          variableTables: [studioTable(width, ["thk", "36 in", "0.9144 meter"]), ownTable()],
+          variableTables: [
+            studioTable(width, ["thk", "36 in", "0.9144 meter"], ["gap", "4 mm", "0.004 meter"]),
+            ownTable(),
+          ],
           estimate: () => Effect.succeed({ file: new Uint8Array([1]), boxes: new Map() }),
         });
         world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
@@ -3468,6 +3471,44 @@ it.live.each(["building", "finished", "withdrawn"])(
         const first = initial.revision + 1;
         yield* SubscriptionRef.set(status, { rebuilding: first, result: null });
         yield* until(first);
+        if (phase === "superseded") {
+          yield* SubscriptionRef.set(status, {
+            rebuilding: first,
+            result: null,
+            preview: {
+              _tag: "ready",
+              draftRevision: first,
+              modelId: "checked",
+              batchId: CadBatchId.make("exact"),
+              featureIds: {},
+            },
+          });
+          yield* until(undefined);
+          assert.deepEqual(released, ["estimate-1"]);
+          yield* setValues(world, { thk: "54 in", gap: "8 mm" });
+          yield* SubscriptionRef.set(status, {
+            rebuilding: null,
+            result: {
+              draftRevision: first + 1,
+              features: [],
+              leftOut: [],
+              stop: null,
+              modelId: null,
+              coverage: {
+                source: initial.manifest!.source,
+                features: [],
+                sizes: ["thk", "gap"].map((name) => ({ elementId: SIZES, name, drawn: false })),
+              },
+            },
+          });
+          yield* SubscriptionRef.changes(seen).pipe(
+            Stream.filter((s) => s?.result?.draftRevision === first + 1),
+            Stream.runHead,
+            Effect.timeout("3 seconds"),
+          );
+          assert.isUndefined(records.at(-1)?.retained);
+          return;
+        }
         const previous: CadLocalRebuild =
           phase === "building"
             ? { rebuilding: first, result: null }

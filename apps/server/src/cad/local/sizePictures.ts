@@ -262,11 +262,33 @@ export const sizePictures = Effect.fnUntraced(function* (
               sizes: CadDraft["variableChanges"];
             }
           | undefined;
+        const replacedThrough = (state: CadLocalRebuild) =>
+          Math.max(
+            state.verdict?.draftRevision ?? -1,
+            state.partPicture?.result.draftRevision ?? -1,
+            state.drawing?.draftRevision ?? -1,
+            state.afterSend?.draftRevision ?? -1,
+            state.preview?._tag === "ready" || state.preview?._tag === "failed"
+              ? state.preview.draftRevision
+              : -1,
+          );
         const keepPrevious = Effect.fnUntraced(function* (
           state: CadLocalRebuild,
         ): Effect.fn.Return<CadLocalRebuild> {
-          const { result, preview, estimate: picture } = state;
+          const { result, estimate: picture } = state;
           const revision = picture?.draftRevision ?? result?.draftRevision;
+          // A replacement or withdrawal can arrive before any worker result.
+          const last = SubscriptionRef.getUnsafe(settled).get(input.threadId);
+          const visible = prior?.picture;
+          const replaced = replacedThrough(state);
+          if (
+            visible &&
+            (replaced >= visible.draftRevision ||
+              (last?.delivery === "withdraw" &&
+                last.revision === visible.draftRevision &&
+                sameJson(last.source, visible.coverage.source)))
+          )
+            prior = undefined;
           // A synced-body drawing is already visible while the strict pass runs.
           if (state.rebuilding !== null && state.rebuilding !== revision && !picture) return state;
           const coverage = picture?.coverage ?? result?.coverage;
@@ -276,10 +298,7 @@ export const sizePictures = Effect.fnUntraced(function* (
             state.partPicture ||
             state.drawing ||
             state.afterSend ||
-            (state.verdict && state.verdict.draftRevision >= revision) ||
-            (preview &&
-              preview.draftRevision >= revision &&
-              (preview._tag === "ready" || preview._tag === "failed"))
+            replaced >= revision
           ) {
             prior = undefined;
             return state;
@@ -360,16 +379,7 @@ export const sizePictures = Effect.fnUntraced(function* (
         );
         return Stream.zipLatestAll(results, edits, local).pipe(
           Stream.switchMap(([state, draft, last]) => {
-            const replaced = Math.max(
-              state.verdict?.draftRevision ?? -1,
-              state.partPicture?.result.draftRevision ?? -1,
-              state.drawing?.draftRevision ?? -1,
-              state.afterSend?.draftRevision ?? -1,
-              state.preview?._tag === "ready" || state.preview?._tag === "failed"
-                ? state.preview.draftRevision
-                : -1,
-              (state.rebuilding ?? 0) - 1,
-            );
+            const replaced = Math.max(replacedThrough(state), (state.rebuilding ?? 0) - 1);
             finished = Math.max(finished, replaced, state.result?.draftRevision ?? -1);
             // Enter reaches us before the worker advances. Removing the estimate
             // from the old building state would tell the viewer it was rejected.
