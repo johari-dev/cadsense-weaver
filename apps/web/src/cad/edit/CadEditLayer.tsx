@@ -222,9 +222,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const root = useRef<HTMLDivElement>(null);
   const [writer] = useState(() => props.writer ?? new DraftWriter({ draft, history }));
   // A save can outlast the field (switching tabs) and finish before its rows arrive.
-  const [accepted, setAccepted] = useState<Record<string, { revision: number; expression: string }>>(
-    {},
-  );
+  const [accepted, setAccepted] = useState<
+    Record<string, { revision: number; expression: string }>
+  >({});
   const [versions] = useState(() => new VersionCache());
   const [isOwnCardOpen, setOwnCardOpen] = useState(false);
   const cardOpen = props.card?.isOpen ?? isOwnCardOpen;
@@ -901,7 +901,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         }
         readOnly={readOnly}
         size={
-          saved && saved.revision > draft.revision ? { ...size, expression: saved.expression } : size
+          saved && saved.revision > draft.revision
+            ? { ...size, expression: saved.expression }
+            : size
         }
         unknownVariable={(expression) => unknownInTable(studio, name, expression)}
         was={was}
