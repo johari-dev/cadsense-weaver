@@ -1,0 +1,207 @@
+import { OnshapeFeatureId } from "@t3tools/contracts";
+import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { CHANGES, MOVED, problem, rebuiltHere } from "../../../test/fakeCad";
+import { threadWithHistory } from "../../../test/fakeEnvironment";
+import { act } from "../../../test/render";
+import {
+  button,
+  draft,
+  main,
+  now,
+  openPanel,
+  ready,
+  sizeDraft,
+  SLOW,
+  withoutPreview,
+} from "../../../test/cadShapeTest";
+
+// An old revision, a different pair of files, an unavailable check or the old
+// frame during download must never speak for this edit. An undrawn edit must
+// not appear done just because there was a local file.
+const source = draft.manifest!.source;
+const feature = { featureId: OnshapeFeatureId.make("hole-4"), name: "Hole 4", drawn: true };
+const coverage = { source, features: [feature], sizes: [] };
+const result = rebuiltHere(3, null, { coverage });
+const preview = {
+  _tag: "ready",
+  draftRevision: 3,
+  modelId: "exact",
+  batchId: ready.batchId,
+  featureIds: {},
+} as const;
+const models = { localModelId: result.modelId!, onshapeModelId: preview.modelId };
+const differs = {
+  _tag: "disagrees",
+  draftRevision: 3,
+  causes: [{ _tag: "different", name: "Plate", partId: "plate", off: 0.02 }],
+  models,
+} as const;
+const rebuild = { result, rebuilding: null };
+const show = button("Show Onshape’s shape");
+const uncertain =
+  /not checked|out of date|exact shape|Checking in Onshape|Some changes may not|Loading the model/i;
+
+it.each(["same", "different", "missing", "extra"] as const)(
+  "keeps the painted local result through a background check (%s)",
+  async (kind) => {
+    await using app = await openPanel(
+      { draft, rebuild },
+      { on: threadWithHistory("compared-" + kind, 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    for (const check of [
+      { preview: { _tag: "building", draftRevision: 3 } },
+      { preview: { _tag: "unavailable", draftRevision: 3, reason: "offline" } },
+      { preview },
+      { preview, verdict: { ...differs, draftRevision: 2 } },
+      { preview, verdict: { ...differs, models: { ...models, localModelId: "old" } } },
+      { preview, verdict: { ...differs, models: { ...models, onshapeModelId: "old" } } },
+    ] as const) {
+      await act(() => app.cad.set({ rebuild: { ...rebuild, ...check } }));
+      expect(app.panel.element().textContent).not.toMatch(uncertain);
+      expect(show.elements()).toHaveLength(0);
+      expect(app.asked.map((s) => s._tag)).toEqual(["local"]);
+    }
+    const file = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => file.resolve() };
+    app.waiting.of = ["batch"];
+    app.waiting.for = file.promise;
+    if (kind === "same") {
+      await act(() =>
+        app.cad.set({
+          rebuild: { ...rebuild, preview, verdict: { _tag: "agrees", draftRevision: 3, models } },
+        }),
+      );
+      await expect.poll(() => app.asked.at(-1)?._tag).toBe("batch");
+      expect(app.panel.element().textContent).not.toMatch(uncertain);
+      expect(show.elements()).toHaveLength(0);
+    } else {
+      const verdict = { ...differs, causes: [{ ...differs.causes[0], _tag: kind }] };
+      await act(() => app.cad.set({ rebuild: { ...rebuild, preview, verdict } }));
+      await expect.element(show).toBeEnabled();
+      expect(app.asked.map((s) => s._tag)).toEqual(["local"]);
+      expect(page.getByText("Onshape built “Plate” differently.").elements()).toHaveLength(1);
+      if (kind === "different")
+        await app.panel.screenshot({ path: "__screenshots__/cad-panel/studio-difference.png" });
+      await show.click();
+    }
+    expect(app.model()).toBe("local");
+    file.resolve();
+    await expect.poll(app.model, SLOW).toBe("batch");
+    expect(show.elements()).toHaveLength(0);
+    await act(() =>
+      app.cad.set({
+        draft: { ...draft, revision: 4 },
+        rebuild: { result: rebuiltHere(4), rebuilding: null, preview, verdict: differs },
+      }),
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    expect(show.elements()).toHaveLength(0);
+    expect(app.cad.calls).toEqual([]);
+  },
+);
+
+it("names a confirmed feature failure even when there is no Onshape file", async () => {
+  await using app = await openPanel({ draft, rebuild });
+  await expect.poll(app.model, SLOW).toBe("local");
+  const failure = problem({ name: "Fillet 3" });
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        ...rebuild,
+        preview: { _tag: "failed", draftRevision: 3, problems: [failure] },
+        verdict: {
+          _tag: "disagrees",
+          draftRevision: 3,
+          causes: [{ _tag: "failed", problem: failure }],
+        },
+      },
+    }),
+  );
+  await expect.element(page.getByText("Onshape couldn’t build “Fillet 3”.")).toBeVisible();
+  expect(show.elements()).toHaveLength(0);
+  expect(app.model()).toBe("local");
+});
+
+it.each(["feature", "size"] as const)(
+  "names the undrawn %s immediately and keeps the notice up until it paints",
+  async (kind) => {
+    const size = sizeDraft(3, "48 mm").variableChanges[0]!;
+    const mixed = { ...draft, variableChanges: [size] };
+    const gap = {
+      source,
+      features: [{ ...feature, drawn: kind !== "feature" }],
+      sizes: [{ ...size, drawn: kind !== "size" }],
+    };
+    const drawing = withoutPreview(3, { coverage: gap });
+    const waiting = { rebuilding: 3, result: drawing };
+    await using app = await openPanel(
+      {
+        draft: mixed,
+        rebuild: {
+          ...waiting,
+          result: {
+            ...drawing,
+            coverage: { ...gap, source: { ...source, microversionId: MOVED } },
+          },
+        },
+      },
+      { on: threadWithHistory("undrawn-" + kind, 1) },
+    );
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await expect.poll(app.model, SLOW).toBe("synced");
+    const title = page.getByText(
+      "“" +
+        (kind === "feature" ? "Hole 4" : "width") +
+        "” can’t be shown yet. It appears once Onshape has built it.",
+    );
+    expect(title.elements()).toHaveLength(0);
+    await act(() => app.cad.set({ rebuild: waiting }));
+    await expect.element(title).toBeVisible();
+    const file = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => file.resolve() };
+    app.waiting.of = ["batch"];
+    app.waiting.for = file.promise;
+    await act(() => app.cad.set({ rebuild: { ...waiting, preview } }));
+    await expect.poll(() => app.asked.at(-1)?._tag).toBe("batch");
+    expect(title.element()).toBeVisible();
+    file.resolve();
+    await expect.poll(app.model, SLOW).toBe("batch");
+    await expect.element(title).not.toBeInTheDocument();
+  },
+);
+
+it("shows a mixed estimate for a feature and a size only on the right base", async () => {
+  const mixed = { ...sizeDraft(3, "48 mm"), operations: CHANGES };
+  await using app = await openPanel(
+    {
+      draft: mixed,
+      shapeModelId: "synced",
+      rebuild: { rebuilding: 3, result: null },
+    },
+    { on: threadWithHistory("mixed-estimate", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  const estimate = {
+    source,
+    draftRevision: 3,
+    baseModelId: "synced",
+    modelId: "combined",
+    ...app.temporaryFile,
+  };
+  await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: null, estimate } }));
+  await expect.poll(app.model, SLOW).toBe("batch");
+  expect(button("Measure").element()).toBeDisabled();
+  await main.click();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await act(() =>
+    app.cad.set({
+      rebuild: { rebuilding: 3, result: null, estimate: { ...estimate, baseModelId: "previous" } },
+    }),
+  );
+  await expect.poll(app.model, SLOW).toBe("synced");
+});

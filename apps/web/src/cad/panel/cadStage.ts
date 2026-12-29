@@ -299,6 +299,44 @@ export const finishedLocalResult = (rebuild: CadLocalRebuild | null, revision: n
     ? rebuild.result
     : null;
 
+/** Only compare the two files of this edit. A ready preview can arrive
+ * before the comparison, while an undrawn edit needs it immediately. */
+export function studioCheck(copy: LocalCopy, rebuild: CadLocalRebuild | null) {
+  const { draftRevision, onshape } = copy;
+  const result = rebuild?.result?.draftRevision === draftRevision ? rebuild.result : null;
+  const preview = rebuild?.preview?.draftRevision === draftRevision ? rebuild.preview : null;
+  const file =
+    preview?._tag === "ready" ? preview : preview?._tag === "failed" ? preview.partial : undefined;
+  const model = result?.modelId ?? result?.partly?.modelId;
+  const source = result?.coverage?.source;
+  const coverage =
+    source &&
+    onshape &&
+    isSamePart(source, onshape.source) &&
+    source.microversionId === onshape.source.microversionId
+      ? result?.coverage
+      : undefined;
+  const missing =
+    coverage?.features.find((edit) => !edit.drawn) ?? coverage?.sizes.find((edit) => !edit.drawn);
+  const answer = rebuild?.verdict;
+  const verdict =
+    answer?.draftRevision === draftRevision &&
+    (!answer.models ||
+      (answer.models.localModelId === model && answer.models.onshapeModelId === file?.modelId))
+      ? answer
+      : undefined;
+  const cause = verdict?._tag === "disagrees" ? verdict.causes[0] : undefined;
+  const hasDrawing = coverage ? !missing : !!model && !result?.stop;
+  return {
+    cause,
+    file,
+    missing,
+    coverage,
+    model,
+    hold: !!model && !!file && (cause !== undefined || (hasDrawing && verdict?._tag !== "agrees")),
+  };
+}
+
 /** Main, this computer's rebuild of the draft or of a milestone, or the temporary branch. */
 export type CadShape = CadModelSource["_tag"];
 
@@ -312,6 +350,7 @@ export const shapesOf = (
   batch: CadBatch | null,
   rebuild: CadLocalRebuild | null,
   previous?: CadModelSource,
+  holdLocal = studioCheck(copy, rebuild).hold,
 ): ReadonlyArray<CadModelSource> => {
   const { onshape } = copy;
   const shapes: CadModelSource[] =
@@ -333,6 +372,7 @@ export const shapesOf = (
   const preview = verdict?._tag === "failed" ? verdict.partial : verdict;
   if (
     copy.operationCount > 0 &&
+    !holdLocal &&
     (preview?._tag === "ready" || preview?._tag === "partial") &&
     preview.draftRevision === copy.draftRevision &&
     (rebuild?.rebuilding ?? local?.draftRevision) === copy.draftRevision

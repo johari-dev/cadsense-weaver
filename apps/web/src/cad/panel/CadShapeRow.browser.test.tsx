@@ -79,9 +79,7 @@ it.each([
     await act(() => app.cad.set({ draft, ...rebuilt(rebuiltHere(3)) }));
     await expect.poll(app.model, SLOW).toBe("local");
     await expect.element(label).toHaveTextContent("Local only");
-    await expect
-      .element(label.getByRole("img", { name: "Local only. Not checked by Onshape" }))
-      .toBeVisible();
+    await expect.element(label.getByRole("img", { name: "Local only", exact: true })).toBeVisible();
     const canvas = app.panel.element().querySelector("canvas:not([aria-hidden])")!;
     expect(row.element().getBoundingClientRect().bottom).toBeLessThan(
       canvas.getBoundingClientRect().bottom,
@@ -574,7 +572,7 @@ it("still warns of a feature that failed in a part without a preview", async () 
   await expect.element(app.panel).not.toMatchTextContent(/No preview of changes/);
 });
 
-it("shows a part of which only some solids are built here, and names those that may be others", async () => {
+it("keeps doubts quiet during a repeat but names actual omissions", async () => {
   const inParts = (names: ReadonlyArray<string>, leftOut: CadLocalResult["leftOut"] = []) =>
     withoutPreview(3, {
       partly: {
@@ -587,28 +585,19 @@ it("shows a part of which only some solids are built here, and names those that 
     });
   await using app = await openPanel({ draft, ...rebuilt(inParts(["Belt", "Gear"])) });
   await expect.element(now, SLOW).toHaveAttribute("aria-pressed", "true");
-  const title = app.panel.getByText("2 parts may be out of date").first();
-  await expect.element(title, SLOW).toBeVisible();
-  await expect
-    .element(app.panel)
-    .toMatchTextContent(
-      /Shown as before your changes: Belt, Gear\. Weaver cannot build “Timing belt” on this computer yet\. Sending your changes checks them in Onshape\./,
-    );
-  // Over the model as well, and that it is not Onshape's.
-  await expect.element(label, SLOW).toHaveTextContent("Local only2 parts may be out of date");
+  await expect.poll(app.model, SLOW).toBe("local");
+  const quiet = () => {
+    expect.soft(label.element().textContent).toBe("Local only");
+    expect.soft(app.panel.element().textContent).not.toMatch(/may be out of date|Shown as before/);
+    expect.soft(now.element()).toHaveAccessibleName("Now, from this computer");
+    expect.soft(now.element().querySelector(".bg-warning")).toBeNull();
+  };
+  quiet();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-in-parts.png" });
-  // A repeat check of the same drawing does not retract a confirmed warning.
   await act(() => app.cad.set(rebuilt(inParts(["Belt", "Gear"]), 3)));
-  expect
-    .soft(app.panel.element().textContent)
-    .toContain("Shown as before your changes: Belt, Gear");
-  expect.soft(now.element().querySelector(".bg-warning")).not.toBeNull();
-  expect.soft(label.element().textContent).toBe("Local only2 parts may be out of date");
-  // All that changed is there. Then nothing more is to say than that Onshape has not checked it.
+  quiet();
   await act(() => app.cad.set(rebuilt(inParts([]))));
-  await expect.element(app.panel).not.toMatchTextContent(/may be out of date/);
-  await expect.element(label).toHaveTextContent("Local only");
-  expect(now.element().querySelector(".bg-warning")).toBeNull();
+  quiet();
   // Neither does a part go missing without a word.
   const { partly } = inParts([]);
   await act(() =>

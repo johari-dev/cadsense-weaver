@@ -81,6 +81,7 @@ import {
   shownBatch,
   sizesOf,
   studioDrawing,
+  studioCheck,
   showsRebasedSizes,
   type CadShape,
 } from "./cadStage";
@@ -178,6 +179,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly threadKey: string;
     readonly shape: CadShape;
     readonly estimateId: string | undefined;
+    readonly comparison: string | undefined;
     readonly revision: string | null;
     readonly branch: string | null;
   }>();
@@ -426,6 +428,18 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isRebuildKnown = !hasChanges || rebuild !== null || rebuildQuery.error !== null;
     if (!isBatchKnown || !isRebuildKnown) return <Centered title={gt`Loading`} />;
     const before = onScreen?.facts.base === base ? onScreen.facts.source : undefined;
+    const check = studioCheck(copy, rebuild);
+    const comparison =
+      check.cause && check.file && check.hold
+        ? JSON.stringify([
+            threadKey,
+            copy.draftRevision,
+            check.model,
+            check.file.batchId,
+            check.file.modelId,
+          ])
+        : undefined;
+    const choseComparison = comparison !== undefined && picked?.comparison === comparison;
     const shapes = shapesOf(
       copy,
       batch,
@@ -433,6 +447,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       before?._tag === "local" && before.preview?.batchId !== missingPreview?.id
         ? before
         : undefined,
+      check.hold && !choseComparison,
     );
     const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
     const branch = hasBranch ? `${batch?.batchId} ${batch?.checkedBranch}` : null;
@@ -658,7 +673,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       !isFlipped &&
       !!draft &&
       (draft.revision < copy.draftRevision ||
-        (!!sizesOf(draft) &&
+        (draft.variableChanges.length > 0 &&
+          !draft.partLooks?.length &&
+          !draft.otherParts?.length &&
+          !draft.workingFilesProblem &&
           (draft.revision === copy.draftRevision ||
             (priorEstimate && candidate?.modelId === priorEstimate.modelId))));
     const estimate =
@@ -721,7 +739,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const revision =
       source === retained && original ? original.revision : modelRevision(source, copy, batch);
     const pickedVersion = isWanted && picked.shape === source._tag && picked.revision === revision;
-    const showShape = (shape: CadShape) => {
+    const showShape = (shape: CadShape, comparisonKey?: string) => {
       if (shape === "local") setClosedWarning(null);
       const next = find(shape);
       const chosen = next ? modelRevision(next, copy, batch) : null;
@@ -731,10 +749,18 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         shape === "synced"
           ? (priorEstimate?.modelId ?? (isWanted ? picked.estimateId : undefined))
           : undefined;
-      setPicked({ threadKey, shape, branch, revision: chosen, estimateId });
+      setPicked({
+        threadKey,
+        shape,
+        branch,
+        revision: comparisonKey && check.file ? check.file.modelId : chosen,
+        estimateId,
+        comparison: comparisonKey,
+      });
+
       setLookingAt((now) => now && { ...now, isWanted: false });
       // The user chose another model, and whatever was in use on this one closes with it.
-      if (next?._tag !== source._tag || chosen !== revision) setHeld(null);
+      if (comparisonKey || next?._tag !== source._tag || chosen !== revision) setHeld(null);
     };
     // A server that cannot rebuild a draft itself has nothing to put in the row.
     const row =
@@ -749,6 +775,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           // Not the same as that of its sibling, or React leaves copies of both behind.
           key={`shapes ${threadKey}`}
           statusLine={statusLine}
+          check={check}
+          draft={draft}
+          onShowComparison={
+            comparison && !choseComparison ? () => showShape("local", comparison) : null
+          }
           restoredRevision={original?.revision ?? (restored ? revision : null)}
           closedWarning={closedWarning}
           estimate={
@@ -1505,8 +1536,7 @@ function OpenedPartStudio(props: {
     onScreen.source.draftRevision === latest.plan.draftRevision &&
     drawn &&
     (drawn.partly
-      ? drawn.partly.level &&
-        drawn.partly.made.length &&
+      ? (onScreen.studioPicture || (drawn.partly.level && drawn.partly.made.length)) &&
         !drawn.partly.missesParts &&
         !drawn.partly.leftOut.length
       : !drawn.stop && !drawn.leftOut.length) &&

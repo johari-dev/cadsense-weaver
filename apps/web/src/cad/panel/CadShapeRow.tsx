@@ -1,5 +1,6 @@
 import type {
   CadBatch,
+  CadDraft,
   CadLocalCopyStatus,
   CadLocalRebuild,
   CadLocalResult,
@@ -49,6 +50,8 @@ import { differs } from "./CadShapeCheck";
 import { stopText } from "./cadErrorText";
 import {
   type CadShape,
+  type studioCheck,
+  problemName,
   finishedLocalResult,
   isFromSameBase,
   missingFeatures,
@@ -84,6 +87,9 @@ export function CadShapeRow(props: {
   readonly copy: LocalCopy;
   readonly batch: CadBatch | null;
   readonly rebuild: CadLocalRebuild;
+  readonly check: ReturnType<typeof studioCheck>;
+  readonly draft: CadDraft | null;
+  readonly onShowComparison: (() => void) | null;
   readonly repeatedResult: CadLocalResult | null;
   readonly estimate: "shown" | "available" | null;
   readonly savedSizePending: boolean;
@@ -119,7 +125,37 @@ export function CadShapeRow(props: {
       : finishedLocalResult(rebuild, copy.draftRevision);
   const preview =
     rebuild.preview?.draftRevision === copy.draftRevision ? rebuild.preview : undefined;
-  const news = useLocalNews(copy, batch, result, preview, shapes, shown, props.seen);
+  const legacy = useLocalNews(copy, batch, result, preview, shapes, shown, props.seen);
+  const { cause, missing, coverage, model, file } = props.check;
+  const seen = props.seen?.source;
+  const checkedOnScreen =
+    seen?._tag === "local" &&
+    seen.preview &&
+    seen.draftRevision === copy.draftRevision &&
+    seen.preview.batchId === file?.batchId;
+  const named =
+    missing?.name ??
+    (missing && "featureId" in missing && props.draft?.revision === copy.draftRevision
+      ? [...props.draft.workingFeatures, ...props.draft.baseFeatures].find(
+          (f) => f.featureId === missing.featureId,
+        )?.name
+      : undefined);
+  const issue =
+    cause?._tag === "failed"
+      ? gt`Onshape couldn’t build “${{ name: problemName(cause.problem) }}”.`
+      : cause
+        ? gt`Onshape built “${{ name: cause.name }}” differently.`
+        : named && !checkedOnScreen
+          ? gt`“${{ name: named }}” can’t be shown yet. It appears once Onshape has built it.`
+          : null;
+  const news: LocalNews | null =
+    !copy.operationCount || copy.workingFilesProblem
+      ? null
+      : issue
+        ? { title: issue, text: null, isProblem: !!cause }
+        : coverage || (model && preview && preview._tag !== "failed")
+          ? null
+          : legacy;
   const milestoneName = useMilestoneName();
   const [folded, setFolded] = useShapesFolded();
   /** Milestones whose saved previews leave features out. */
@@ -273,12 +309,16 @@ export function CadShapeRow(props: {
   const isReady = batch?.state._tag === "ready-to-merge";
   const isAnother = isReady && differs(batch.state.shape);
   const partly = result?.partly;
-  const isAllShown =
-    partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts;
+  const isAllShown = partly && partly.leftOut.length === 0 && !partly.missesParts;
   const isWithoutPreview = result?.originalStop !== undefined && partly === undefined;
   const isIncomplete =
     partialPreview ||
-    (!preview && result !== null && result.stop !== null && !isWithoutPreview && !isAllShown);
+    (!coverage &&
+      !preview &&
+      result !== null &&
+      result.stop !== null &&
+      !isWithoutPreview &&
+      !isAllShown);
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   // Send owns progress, but a partial picture still needs its warning until Main arrives.
@@ -299,7 +339,9 @@ export function CadShapeRow(props: {
     (isOpen && !folded) ||
     (warningKey && warningKey === props.closedWarning)
       ? null
-      : waitingForPreview &&
+      : !coverage &&
+          !cause &&
+          waitingForPreview &&
           result &&
           !result.modelId &&
           !partly &&
@@ -392,7 +434,6 @@ export function CadShapeRow(props: {
                   fromOnshape ? gt`Now, from Onshape` : gt`Now, from this computer`,
                   isBehind ? gt`Without your latest changes` : null,
                   isIncomplete ? gt`Incomplete` : null,
-                  fromOnshape ? null : gt`Not checked by Onshape`,
                 ]
                   .filter((each) => each !== null)
                   .join(". "),
@@ -449,6 +490,11 @@ export function CadShapeRow(props: {
                   >
                     {shownNews.title}
                   </p>
+                )}
+                {shownNews && cause && props.onShowComparison && !checkedOnScreen && (
+                  <Button size="xs" variant="outline" onClick={props.onShowComparison}>
+                    <T>Show Onshape’s shape</T>
+                  </Button>
                 )}
                 {shownNews === news && warningKey && (
                   <div className="absolute top-1 right-1">
@@ -758,42 +804,11 @@ function useLocalNews(
         ? gt`Your changes that are not shown: ${{ names: listed }} and ${{ count: more }} more.`
         : gt`Your changes that are not shown: ${{ names: listed }}.`;
   if (result.partly !== undefined) {
-    const { doubtful } = result.partly;
-    if (doubtful.length === 0 && missing === null && !result.partly.missesParts) return null;
-    const some = doubtful
-      .slice(0, NAMES_SHOWN)
-      .map(({ name }) => name)
-      .join(", ");
-    const others = doubtful.length - NAMES_SHOWN;
-    const which =
-      doubtful.length === 0
-        ? null
-        : others > 0
-          ? gt`Shown as before your changes: ${{ names: some }} and ${{ count: others }} more.`
-          : gt`Shown as before your changes: ${{ names: some }}.`;
-    const why =
-      originalStop?.unbuildable === undefined
-        ? null
-        : gt`Weaver cannot build “${{ name: originalStop.unbuildable }}” on this computer yet.`;
+    // A part that might depend on an edit is not evidence of an omission.
+    if (!missing && !result.partly.missesParts) return null;
     return {
-      title:
-        doubtful.length === 0
-          ? gt`Some of your changes are not shown`
-          : gt`${plural(
-              { count: doubtful.length },
-              {
-                one: part`${{ count: doubtful.length }} part may be out of date`,
-                other: part`${{ count: doubtful.length }} parts may be out of date`,
-              },
-            )}`,
-      text: [
-        which,
-        missing,
-        why,
-        batch === null ? gt`Sending your changes checks them in Onshape.` : null,
-      ]
-        .filter((each) => each !== null)
-        .join(" "),
+      title: gt`Some of your changes are not shown`,
+      text: missing,
       isProblem: false,
     };
   }
@@ -855,13 +870,15 @@ export function CadShapeLabel(props: {
         : shown._tag === "batch" && !props.merged
           ? GitBranchIcon
           : CloudIcon;
-  const doubtful = isLocal ? (result?.partly?.doubtful.length ?? 0) : 0;
+  const doubtful = milestone ? (result?.partly?.doubtful.length ?? 0) : 0;
   const count =
-    isDraft && shown.preview?._tag === "partial"
-      ? shown.preview.omitted
-      : isLocal && result !== null
-        ? (result.partly?.leftOut ?? missingFeatures(result)).length
-        : 0;
+    isDraft && !isPreview && result?.coverage
+      ? 0
+      : isDraft && shown.preview?._tag === "partial"
+        ? shown.preview.omitted
+        : isLocal && result !== null
+          ? (result.partly?.leftOut ?? missingFeatures(result)).length
+          : 0;
   // A previous frame stays visible while Now changes. Its age and uncertain
   // bodies say nothing about the result still being built or sent.
   const updating = props.updating && !milestone;
@@ -905,7 +922,7 @@ export function CadShapeLabel(props: {
             : gt`Onshape Main`;
   const detail = isOld
     ? gt`From before the last sync, to look at only`
-    : isLocal
+    : milestone
       ? gt`Not checked by Onshape`
       : shown._tag === "synced"
         ? gt`As last synced`
