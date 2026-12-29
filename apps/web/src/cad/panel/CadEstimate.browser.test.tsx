@@ -531,7 +531,7 @@ it.each([false, true])(
 );
 
 // Typing must not let the cached local file undo a worker withdrawal.
-it.each(["worker drawing", "height estimate"])(
+it.each(["worker drawing", "height estimate", "worker drawing with a pending milestone"])(
   "withdraws a held worker file while typing on a %s",
   async (mode) => {
     const source = withoutPreview(2, {
@@ -544,8 +544,14 @@ it.each(["worker drawing", "height estimate"])(
         bodyPreview: true,
       },
     });
-    await using app = await openPanel({ ...world, ...rebuilt(source, 3) });
+    const pending = mode === "worker drawing with a pending milestone";
+    await using app = await openPanel({
+      ...world,
+      ...rebuilt(source, 3),
+      milestones: pending ? [milestoneOf("Gears", 2)] : [],
+    });
     await expect.poll(app.model, SLOW).toBe("local");
+    if (pending) await button(/^Gears, a milestone/).click();
     await button(/^\d+ features$/).click();
     await button("Variables").click();
     const field = page.getByLabelText("#width Value");
@@ -556,15 +562,20 @@ it.each(["worker drawing", "height estimate"])(
     }
     await userEvent.fill(field, "42 mm");
     expect(app.model()).toBe(mode === "height estimate" ? "batch" : "local");
+    if (pending) {
+      await act(() => app.cad.set({ milestoneShapes: { "milestone-2": rebuiltHere(2) } }));
+      await expect
+        .element(page.getByRole("region", { name: "Gears compared with now" }))
+        .toMatchTextContent(/Press the milestone to see its own/);
+    }
     await act(() => app.cad.set(rebuilt(withoutPreview(2), 3)));
     await expect.poll(app.model, SLOW).toBe("synced");
     await expect.element(field).toHaveValue("42 mm");
-    // Ordinary typing can hold Main until the edit ends. On release
-    // only the new revision may replace it.
+    // A requested milestone must wait until the field releases its hold.
     await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
     await expect.element(field).toHaveValue("42 mm");
     await userEvent.keyboard("{Escape}");
-    await expect.poll(app.model, SLOW).toBe("local");
-    expect(app.asked.at(-1)).toMatchObject({ _tag: "local", draftRevision: 3 });
+    await expect.poll(app.model, SLOW).toBe(pending ? "milestone" : "local");
+    if (!pending) expect(app.asked.at(-1)).toMatchObject({ _tag: "local", draftRevision: 3 });
   },
 );
