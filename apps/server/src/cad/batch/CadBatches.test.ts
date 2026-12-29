@@ -1134,6 +1134,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     file,
     records,
     read,
+    lastSend: Effect.suspend(() => batches().lastSend({ threadId })),
     settled,
     landed,
     rested,
@@ -18525,6 +18526,52 @@ bigScenario(
       assert.lengthOf(world.onshape.calls.filter(isMerge), 1);
     }),
 );
+
+// A question just after Send can miss the click while its finished preview is
+// checked. Chat must neither wait for Main nor keep a rejected plan as a receipt.
+for (const rejected of [false, true]) {
+  bigScenario(
+    `Preview: chat sees the click during the Main read (rejected: ${rejected})`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.changeVariable();
+        yield* world.built();
+        assert.strictEqual((yield* previewed(world))._tag, "ready");
+        assert.isNull(yield* world.lastSend);
+        const waiting = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        onshape.interfere({
+          on: (call) => isTableRead(call) && call.path.includes(onshape.mainId),
+          before: Deferred.succeed(waiting, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          ),
+        });
+        const click = yield* Effect.forkScoped(Effect.result(world.sendAll));
+        yield* Deferred.await(waiting).pipe(Effect.timeout("3 seconds"));
+        if (rejected) world.breakWorkingFile();
+        else world.undoVariable();
+        const during = yield* world.lastSend.pipe(
+          Effect.timeout("1 second"),
+          Effect.ensuring(Deferred.succeed(release, undefined)),
+        );
+        const result = yield* Fiber.join(click);
+        assert.strictEqual(during?.batch.state._tag, "draft");
+        assert.strictEqual(during?.batch.plan.variableChanges?.[0]?.expression, "50 mm");
+        assert.isNotEmpty(during?.variableStudios);
+        if (rejected) {
+          assert.strictEqual(result._tag, "Failure");
+          assert.isNull(yield* world.lastSend);
+          assert.isFalse(onshape.calls.some(isMerge));
+        } else {
+          assert.strictEqual(result._tag, "Success");
+          assert.strictEqual((yield* world.rested).state._tag, "merged");
+          assert.strictEqual((yield* world.lastSend)?.batch.state._tag, "merged");
+          assert.lengthOf(onshape.calls.filter(isMerge), 1);
+        }
+      }),
+  );
+}
 
 // A slow feature list must not serialize geometry. A picture must never stand in for
 // checking other tabs, or make Send write the value and download the same faces twice.

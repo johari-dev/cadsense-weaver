@@ -7170,6 +7170,10 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.flatten);
   });
 
+  // A finished preview needs remote checks before Send can take it. Chat can
+  // already describe the frozen plan, but only a saved batch is a receipt.
+  const checkingClicks = new Map<ThreadId, { previous: SavedBatch | null; plan: SavedBatch }>();
+
   /** Already under actions. A follow-up uses the frozen click on the new base, never the live tips. */
   const applyNow: (input: CadApplyInput, frozen?: Queued) => Effect.Effect<CadBatch, CadError> =
     Effect.fn("CadBatches.apply")(function* (
@@ -7413,12 +7417,20 @@ const make = Effect.gen(function* () {
         return yield* joinPreview(threadId, ref, next, drawing);
       if (!next.places && !next.looks && lastUse.has(source.documentId)) {
         // Never queue the user's click behind a rebuild or cleanup, even one in another chat.
-        const taken = yield* previews.tryWithLock(
-          source.documentId,
-          takePreview(threadId, ref, next),
+        return yield* Effect.acquireUseRelease(
+          Effect.sync(() => checkingClicks.set(threadId, { previous, plan: next })),
+          () =>
+            previews
+              .tryWithLock(source.documentId, takePreview(threadId, ref, next))
+              .pipe(
+                Effect.flatMap((taken) =>
+                  Option.isSome(taken) && taken.value && taken.value !== "branch-changed"
+                    ? Effect.succeed(taken.value)
+                    : startApply(jobFor(threadId, ref, next), next),
+                ),
+              ),
+          () => Effect.sync(() => checkingClicks.delete(threadId)),
         );
-        if (Option.isSome(taken) && taken.value && taken.value !== "branch-changed")
-          return taken.value;
       }
       return yield* startApply(jobFor(threadId, ref, next), next);
     });
@@ -8058,7 +8070,9 @@ const make = Effect.gen(function* () {
     discard,
     betweenActions: actions.withLock,
     lastSend: Effect.fn("CadBatches.lastSend")(function* ({ threadId }) {
-      const saved = yield* SubscriptionRef.get(yield* open(threadId));
+      const current = yield* SubscriptionRef.get(yield* open(threadId));
+      const click = checkingClicks.get(threadId);
+      const saved = click?.previous === current ? click.plan : current;
       if (!saved) return null;
       return {
         accountId: saved.accountId,
