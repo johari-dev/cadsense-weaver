@@ -1,6 +1,7 @@
 import type {
   CadBatch,
   CadDraft,
+  CadDrawingCoverage,
   CadFeatureProblem,
   CadLocalCopyStatus,
   CadLocalRebuild,
@@ -299,6 +300,64 @@ export const finishedLocalResult = (rebuild: CadLocalRebuild | null, revision: n
     ? rebuild.result
     : null;
 
+export const hasCoverage = (coverage: CadDrawingCoverage | undefined) =>
+  !!(coverage?.features.length || coverage?.sizes.length);
+
+export function drawingCoverage(
+  copy: LocalCopy,
+  drawing: Pick<CadLocalResult, "draftRevision" | "coverage"> | null | undefined,
+) {
+  const coverage = drawing?.coverage;
+  const source = copy.onshape?.source;
+  return coverage &&
+    source &&
+    drawing.draftRevision === copy.draftRevision &&
+    isSamePart(coverage.source, source) &&
+    coverage.source.microversionId === source.microversionId
+    ? coverage
+    : undefined;
+}
+
+export const undrawnEdits = (coverage: CadDrawingCoverage | undefined) =>
+  coverage ? [...coverage.features, ...coverage.sizes].filter((edit) => !edit.drawn) : [];
+
+/** Only compare the two files of this edit. A ready preview can arrive
+ * before the comparison, while an undrawn edit needs it immediately. */
+export function studioCheck(copy: LocalCopy, rebuild: CadLocalRebuild | null) {
+  const { draftRevision } = copy;
+  const result = rebuild?.result?.draftRevision === draftRevision ? rebuild.result : null;
+  const preview = rebuild?.preview?.draftRevision === draftRevision ? rebuild.preview : null;
+  const file =
+    preview?._tag === "ready" ? preview : preview?._tag === "failed" ? preview.partial : undefined;
+  const model = result?.modelId ?? result?.partly?.modelId;
+  const coverage = drawingCoverage(copy, result);
+  const answer = rebuild?.verdict;
+  const verdict =
+    answer?.draftRevision === draftRevision &&
+    (!result?.coverage || coverage) &&
+    (!answer.models ||
+      (answer.models.localModelId === model && answer.models.onshapeModelId === file?.modelId))
+      ? answer
+      : undefined;
+  const cause = verdict?._tag === "disagrees" ? verdict.causes[0] : undefined;
+  // A stopped local rebuild can still represent the whole edit. Only
+  // a known omission lets an unchecked preview take its place.
+  const known = hasCoverage(coverage);
+  const missing = known ? undrawnEdits(coverage) : ((result?.partly ?? result)?.leftOut ?? []);
+  const missesParts = !known && result?.partly?.missesParts;
+  const omitted = missing.length > 0 || missesParts;
+  return {
+    cause,
+    file,
+    coverage: known ? coverage : undefined,
+    // Without coverage or a background check the original stop explains the omission.
+    missing: known || (model && preview && (!result?.coverage || coverage)) ? missing : [],
+    missesParts,
+    model,
+    hold: !!model && !!file && (cause !== undefined || (!omitted && verdict?._tag !== "agrees")),
+  };
+}
+
 /** Main, this computer's rebuild of the draft or of a milestone, or the temporary branch. */
 export type CadShape = CadModelSource["_tag"];
 
@@ -312,6 +371,8 @@ export const shapesOf = (
   batch: CadBatch | null,
   rebuild: CadLocalRebuild | null,
   previous?: CadModelSource,
+  holdLocal = studioCheck(copy, rebuild).hold,
+  keepPrevious = false,
 ): ReadonlyArray<CadModelSource> => {
   const { onshape } = copy;
   const shapes: CadModelSource[] =
@@ -333,6 +394,7 @@ export const shapesOf = (
   const preview = verdict?._tag === "failed" ? verdict.partial : verdict;
   if (
     copy.operationCount > 0 &&
+    !holdLocal &&
     (preview?._tag === "ready" || preview?._tag === "partial") &&
     preview.draftRevision === copy.draftRevision &&
     (rebuild?.rebuilding ?? local?.draftRevision) === copy.draftRevision
@@ -346,9 +408,10 @@ export const shapesOf = (
   } else if (
     copy.operationCount > 0 &&
     previous?._tag === "local" &&
-    previous.preview?._tag === "ready" &&
     previous.draftRevision < copy.draftRevision &&
-    (!modelId || !local || local.draftRevision <= previous.draftRevision)
+    (keepPrevious ||
+      (previous.preview?._tag === "ready" &&
+        (!modelId || !local || local.draftRevision <= previous.draftRevision)))
   ) {
     // The previous draft's exact shape is newer than or equal to its local one.
     shapes.push(previous);

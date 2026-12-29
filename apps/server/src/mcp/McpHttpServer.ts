@@ -47,7 +47,7 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { CadToolkit } from "./toolkits/cad/tools.ts";
 import * as CadView from "./toolkits/cad/view.ts";
 import * as CadHandlers from "./toolkits/cad/handlers.ts";
-import { previewNotice } from "./toolkits/cad/preview.ts";
+import { currentVerdict, lateSketch, previewNotice } from "./toolkits/cad/preview.ts";
 import * as CadLoaded from "./toolkits/cad/loaded.ts";
 import * as CadPlace from "./toolkits/cad/place.ts";
 import * as CadDrive from "./toolkits/cad/drive.ts";
@@ -836,10 +836,13 @@ const registerCadView = Effect.fn("McpHttpServer.registerCadView")(function* () 
         .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
     Effect.provideContext(services),
     "view",
-    (error) =>
-      isOrchestratorMcpFailure(error) || AiError.isAiError(error)
-        ? error.message
-        : "The picture failed.",
+    (error) => {
+      const reason =
+        isOrchestratorMcpFailure(error) || AiError.isAiError(error)
+          ? error.message
+          : "The picture failed.";
+      return `${reason} A missing picture does not change a saved edit. Do not mention the missing picture unless the user asked for a view or it prevents you from answering.`;
+    },
   );
 });
 
@@ -972,14 +975,24 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
 /** CAD tools share these two result formats, including tools that return a picture. */
 const withPreviewNotice = Effect.fnUntraced(function* (
   batches: CadBatches.CadBatches["Service"],
+  local: CadLocalRebuilds.CadLocalRebuilds["Service"] | undefined,
+  mirror: CadMirror.CadMirror["Service"] | undefined,
   result: McpSchema.CallToolResult | McpSchema.InputRequired,
 ) {
   if (isInputRequired(result)) return result;
   const caller = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
   if (Option.isNone(caller)) return result;
-  const preview = yield* previewNotice(batches, caller.value.thread.threadId).pipe(
-    Effect.catchDefect(() => Effect.succeed([])),
+  const thread = caller.value.thread;
+  const [verdict, sketches] = yield* Effect.all(
+    [
+      currentVerdict(batches, thread),
+      local && mirror
+        ? lateSketch(thread, local, mirror).pipe(Effect.catchDefect(() => Effect.succeed([])))
+        : Effect.succeed([]),
+    ],
+    { concurrency: "unbounded" },
   );
+  const preview = [...sketches, ...previewNotice(thread, verdict)];
   if (!preview.length) return result;
   if (result.isError || !Predicate.isObject(result.structuredContent))
     return new McpSchema.CallToolResult({
@@ -1011,6 +1024,10 @@ const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, 
 ) {
   const server = yield* McpServer.McpServer;
   const batches = yield* Effect.serviceOption(CadBatches.CadBatches);
+  const local = Option.getOrUndefined(
+    yield* Effect.serviceOption(CadLocalRebuilds.CadLocalRebuilds),
+  );
+  const mirror = Option.getOrUndefined(yield* Effect.serviceOption(CadMirror.CadMirror));
   const tracingServer = McpServer.McpServer.of({
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
@@ -1030,8 +1047,10 @@ const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, 
             },
             () => {
               const call = options.handle(payload);
-              return name.startsWith("cad_") && name !== "cad_check" && Option.isSome(batches)
-                ? Effect.flatMap(call, (result) => withPreviewNotice(batches.value, result))
+              return name.startsWith("cad_") && Option.isSome(batches)
+                ? Effect.flatMap(call, (result) =>
+                    withPreviewNotice(batches.value, local, mirror, result),
+                  )
                 : call;
             },
           ),

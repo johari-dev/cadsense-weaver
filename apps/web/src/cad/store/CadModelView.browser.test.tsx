@@ -393,7 +393,15 @@ it("keeps the exact part live as its preview becomes the branch and then Main", 
   } as const;
   const result = rebuiltHere(3);
   app.models.set("cad-live", "red");
-  app.cad.set({ draft: draftOf(CHANGES, 3), rebuild: { result, rebuilding: null, preview } });
+  const verdict = {
+    _tag: "agrees",
+    draftRevision: 3,
+    models: { localModelId: result.modelId!, onshapeModelId: preview.modelId },
+  } as const;
+  app.cad.set({
+    draft: draftOf(CHANGES, 3),
+    rebuild: { result, rebuilding: null, preview, verdict },
+  });
   await app.show();
   await vi.waitFor(() => expect(phases.at(-1)).toBe("local live"), SLOW);
   expect(seen()).toBe("red");

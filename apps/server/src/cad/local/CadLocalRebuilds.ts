@@ -62,7 +62,7 @@ import {
   type StudioPicture,
 } from "./afterSendPicture.ts";
 import { estimateWorker } from "./estimateWorker.ts";
-import { sizePictures, type WithEstimates, type Estimate } from "./sizePictures.ts";
+import { losesEdits, sizePictures, type WithEstimates, type Estimate } from "./sizePictures.ts";
 export type { Estimate } from "./sizePictures.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
@@ -355,6 +355,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   // What a server that was killed left behind. Without it, nothing is lost but some space.
   yield* fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore({ log: true }));
 
+  const checks = yield* previewChecks(path.join(stateDir, "cad", "preview-checks.json"));
   const worker = yield* estimateWorker();
   const estimates = Option.isSome(assemblies)
     ? yield* sizePictures(
@@ -364,11 +365,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         estimate ?? worker.estimate,
         estimate ? Effect.void : worker.warm,
         (id) => fs.readFile(cadModelPath(path, stateDir, id)),
+        checks.blocked,
         scope,
       )
     : undefined;
 
-  const checks = yield* previewChecks(path.join(stateDir, "cad", "preview-checks.json"));
   const built = yield* LocalBuilder.builtEngine();
   /** From source any edit can change the engine, so no shape from before this start counts. */
   const thisStart = NodeCrypto.randomUUID();
@@ -645,17 +646,30 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     readonly original: OriginalPicture["request"];
     readonly cache: NonNullable<BuildRequest["cache"]>;
   };
-  const recent: {
-    owner: OriginalPicture["visible"];
-    key: string;
-    file: Uint8Array;
-    answer: LocalBuilder.Built;
-    shown?: NonNullable<CadLocalResult["partly"]>;
-  }[] = [];
+  type Recent = { key: string; file: Uint8Array } & (
+    | {
+        owner: OriginalPicture["visible"];
+        answer: LocalBuilder.Built;
+        shown?: NonNullable<CadLocalResult["partly"]>;
+      }
+    | { owner: Base; result: CadLocalResult }
+  );
+  const recent: Recent[] = [];
   const sizeBudget = 128 * 1024 * 1024;
+  const remember = (row: Recent) => {
+    recent.unshift(row);
+    let bytes = 0;
+    for (const [index, item] of recent.entries()) {
+      bytes += item.file.byteLength;
+      if (bytes > sizeBudget || index >= 8) {
+        recent.length = index;
+        break;
+      }
+    }
+  };
   const allowRepeat = (shown: NonNullable<CadLocalResult["partly"]>) => {
-    const row = recent.find((row) => row.answer.partly?.made === shown.made);
-    if (row) row.shown = shown;
+    const row = recent.find((row) => "answer" in row && row.answer.partly?.made === shown.made);
+    if (row && "answer" in row) row.shown = shown;
   };
   const drawParts = Effect.fnUntraced(function* (
     request: PartialRequest,
@@ -676,7 +690,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (original && key) {
       const hit = recent.find((row) => row.owner === original.visible && row.key === key);
       if (
-        hit?.shown &&
+        hit &&
+        "answer" in hit &&
+        hit.shown &&
         !checks.blocked(hit.shown) &&
         // The next edit can use this same path as soon as this fiber exits.
         (yield* fs
@@ -703,15 +719,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         threads.get(request.draft)?.original === original &&
         NodeCrypto.createHash("sha256").update(file).digest("hex") === answer.modelId
       ) {
-        recent.unshift({ owner: original.visible, key, file, answer });
-        let bytes = 0;
-        for (const [index, row] of recent.entries()) {
-          bytes += row.file.byteLength;
-          if (bytes > sizeBudget || index >= 8) {
-            recent.length = index;
-            break;
-          }
-        }
+        remember({ owner: original.visible, key, file, answer });
       }
     }
     return answer;
@@ -782,9 +790,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           modelId,
           made: preview.made,
           doubtful: [],
-          leftOut: [],
+          leftOut: leftOutOf(
+            draft,
+            new Set(edits.filter((f) => !reasons.has(f.featureId)).map((f) => f.featureId)),
+            true,
+          ),
           features: features.map((f, i) =>
-            i < draft.baseFeatures.length ? f : { ...f, status: "OK" },
+            i < draft.baseFeatures.length || reasons.has(f.featureId) ? f : { ...f, status: "OK" },
           ),
         },
       });
@@ -806,7 +818,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         yield* models.dropLocal(threadId, source);
         return null;
       }
-      return { ...result, ...drawingCoverage(draft, result) };
+      return { ...result, ...drawingCoverage(draft, result, reasons) };
     },
     Effect.orElseSucceed(() => null),
   );
@@ -834,7 +846,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const edits =
       live && onshape?.path && !base.referencePending && !prepareFor ? bodyEdits(draft) : null;
     const reasons = new Map<OnshapeFeatureId, string>();
-    const mixed = edits && draft.variableChanges.length ? edits : null;
+    const mixed =
+      edits &&
+      (draft.variableChanges.length ||
+        !sameJson(draft.baseFeatures, draft.workingFeatures.slice(0, -edits.length)))
+        ? edits
+        : null;
     const drawing =
       edits && !mixed && onshape?.path
         ? yield* drawBodies(threadId, draft, modelPath, onshape.path, base, edits, reasons)
@@ -928,7 +945,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             ahead?.original?.base === base ? ahead.original : undefined,
           )
         : null;
+    const declined = [...reasons.values(), ...(inParts?.features.map((f) => f.message) ?? [])].find(
+      (reason) => reason?.startsWith("Query "),
+    );
+    if (declined) yield* Effect.logInfo("CAD body selection unavailable", { reason: declined });
     const partlyOf = ({
+      sketchMoves,
       level,
       bodyPreview,
       baseCenters,
@@ -948,6 +970,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const isUntold = missesParts && leftOut.length === 0;
       return {
         modelId,
+        ...(sketchMoves?.length && { sketchMoves }),
         ...(bodyPreview && { bodyPreview }),
         ...(!bodyPreview && level && !leftOut.length && { level }),
         ...(centers && { centers, baseCenters }),
@@ -1001,6 +1024,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       inParts && !drawing ? !blocked && (yield* savePartial(inParts.modelId)) : null;
     const partly = published !== false ? candidate : undefined;
     let delivery: "publish" | "withdraw" = ahead ? "withdraw" : "publish";
+    let aheadCoverage: CadLocalResult["coverage"];
     if (ahead && partly && draft.manifest) {
       const assessed = checks.assess(draft, base.request, yield* engineId, {
         draftRevision: draft.revision,
@@ -1010,6 +1034,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         leftOut: [],
         partly,
       });
+      const covered = drawingCoverage(draft, assessed, reasons, inParts ?? undefined);
+      aheadCoverage = covered.coverage;
       if (assessed.partly?.level && assessed.partly.made.length && !isIncompleteDrawing(assessed)) {
         allowRepeat(assessed.partly);
         const partPicture = {
@@ -1018,7 +1044,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           draftRevision: draft.revision,
           modelId: partly.modelId,
           partly: assessed.partly,
-          result: { ...assessed, ...drawingCoverage(draft, assessed) },
+          result: { ...assessed, ...covered },
         };
         delivery = yield* SubscriptionRef.modify(ahead.state, (state) =>
           state.rebuilding === draft.revision && !isWithdrawn(partPicture)
@@ -1027,8 +1053,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         );
       }
     }
-    if (estimates && published && partly)
-      yield* estimates.settle(threadId, draft, delivery, partly);
+    if (estimates && published === false) yield* estimates.settle(threadId, draft, "withdraw");
+    if (estimates && ahead && published && partly)
+      yield* estimates.settle(threadId, draft, delivery, partly, aheadCoverage);
 
     const built = checked ?? (yield* check);
     let isThere = isWhole || inParts !== null;
@@ -1076,22 +1103,22 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ...(isTrusted && syncedFaces !== undefined && { syncedFaces }),
         ...(isThere && partly && { partly }),
       } satisfies CadLocalResult;
-      return { ...result, ...drawingCoverage(draft, result, reasons, inParts?.drawnVariables) };
+      return { ...result, ...drawingCoverage(draft, result, reasons, inParts ?? undefined) };
     };
     /** What a milestone has stays to look at once its base is gone, so nothing is changed after that. */
     const inPlace = <A, E>(change: Effect.Effect<A, E>) =>
       of._tag === "local" ? change : mirror.whileRestorable({ threadId, ...of }, change);
     if (drawing?.partly && !isWhole) {
-      // Keep the complete drawing with the actual stop when the worker
-      // could only draw part of the edit. A comparison may have withdrawn it.
+      // A worker drawing may still be missing edits but include everything
+      // visible in the early drawing. Only keep the latter if it shows more.
       const verdict = resultOf(isThere);
       if (
         verdict.stop &&
-        (!inParts || isIncompleteDrawing(verdict)) &&
+        (!verdict.partly || losesEdits(drawing.coverage, verdict.coverage)) &&
         (yield* isCurrent(threadId, draft)) &&
         !checks.blocked(drawing.partly)
       )
-        return { ...verdict, partly: drawing.partly, ...drawingCoverage(draft, drawing) };
+        return { ...verdict, partly: drawing.partly, ...drawingCoverage(draft, drawing, reasons) };
     }
     if (modelId === null) yield* inPlace(models.dropLocal(threadId, of));
     else if (inParts) isThere = published ?? (yield* savePartial(inParts.modelId));
@@ -1119,10 +1146,24 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         isThere = false;
       }
     }
-    const result = resultOf(isThere);
-    if (result.partly?.level !== "probable" && !result.partly?.bodyPreview) return result;
-    const assessed = checks.assess(draft, base.request, yield* engineId, result);
-    return { ...assessed, ...drawingCoverage(draft, assessed, reasons, inParts?.drawnVariables) };
+    let result = resultOf(isThere);
+    const savedCoverage = result.coverage;
+    if (result.partly?.level === "probable" || result.partly?.bodyPreview) {
+      const assessed = checks.assess(draft, base.request, yield* engineId, result);
+      result = {
+        ...assessed,
+        ...drawingCoverage(draft, assessed, reasons, inParts ?? undefined),
+      };
+    }
+    if (estimates && !ahead && published && partly)
+      yield* estimates.settle(
+        threadId,
+        draft,
+        result.partly ? "publish" : "withdraw",
+        partly,
+        savedCoverage,
+      );
+    return result;
   });
 
   // Switching parts releases the synced model. Keep only proof of the exact bases
@@ -1455,7 +1496,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         picture: original.visible,
       });
       if (estimates && saved && assessedParts)
-        yield* estimates.settle(threadId, draft, "publish", assessedParts);
+        yield* estimates.settle(threadId, draft, "publish", assessedParts, picture.result.coverage);
       return saved ? picture : null;
     }
     const header = yield* readModelHeader(modelPath).pipe(
@@ -1497,6 +1538,106 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       ...(assessedParts && { partly: assessedParts }),
       modelId: robot,
     };
+  });
+
+  // A restored partial file is for display only. It must never supply the
+  // click's drawing to Send, or become a checked base or milestone.
+  const restored = new WeakSet<CadLocalResult>();
+  const withoutDrawing = ({ partly: _, coverage: _coverage, ...stopped }: CadLocalResult) =>
+    stopped;
+  const settledPartial = (base: Base) =>
+    base.comparison !== null && base.comparison.result !== "same";
+  const drawDraft = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    entry: Rebuilding,
+    draft: CadDraft,
+    base: Base,
+    buildDraft: ReturnType<typeof rebuildAs>,
+  ) {
+    const { manifest, revision } = draft;
+    const comparedWith = base.request.onshape?.path;
+    if (
+      !manifest ||
+      !comparedWith ||
+      base.referencePending ||
+      base.comparison?.result === "same" ||
+      draft.workingFilesProblem ||
+      !draft.operations.length ||
+      draft.otherParts?.length ||
+      draft.partLooks?.length
+    )
+      return yield* buildDraft;
+    // The base object's identity pins the content-addressed synced file
+    // (including any newly filled body answers), feature list and sketch text.
+    const key = NodeCrypto.createHash("sha256")
+      .update(
+        encodeParts([
+          manifest.accountId,
+          manifest.source,
+          manifest.isRolledToEnd,
+          draft.workingFeatures,
+          draft.operations,
+          draft.variableTables,
+          draft.variableStudios,
+          draft.variableChanges,
+          yield* connectors(threadId, manifest.source),
+        ]),
+      )
+      .digest("hex");
+    const hit = recent.find((row) => row.owner === base && row.key === key);
+    if (
+      settledPartial(base) &&
+      hit &&
+      "result" in hit &&
+      hit.result.partly &&
+      !checks.blocked(hit.result.partly)
+    ) {
+      const { partly } = hit.result;
+      const source = { _tag: "local", draftRevision: revision, modelId: partly.modelId } as const;
+      const saved = yield* fs.writeFile(entry.modelPath, hit.file).pipe(
+        Effect.uninterruptible,
+        Effect.andThen(
+          models.saveLocal({
+            threadId,
+            source,
+            modelPath: entry.modelPath,
+            comparedWith,
+            base: manifest.source,
+          }),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+      if (saved) {
+        if ((yield* isCurrent(threadId, draft)) && !checks.blocked(partly)) {
+          const result = { ...hit.result, draftRevision: revision };
+          restored.add(result);
+          return result;
+        }
+        yield* models.dropLocal(threadId, source);
+      }
+    }
+    const result = yield* buildDraft;
+    const { partly, stop } = result;
+    if (partly && checks.blocked(partly)) return withoutDrawing(result);
+    if (
+      settledPartial(base) &&
+      partly &&
+      !result.modelId &&
+      result.coverage &&
+      stop &&
+      !(stop.reason in ENDED) &&
+      !base.endedInParts
+    ) {
+      const file = yield* Effect.gen(function* () {
+        const target = cadModelPath(path, stateDir, partly.modelId);
+        if (Number((yield* fs.stat(target)).size) > sizeBudget) return null;
+        return yield* fs.readFile(target);
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (checks.blocked(partly)) return withoutDrawing(result);
+      if (file && NodeCrypto.createHash("sha256").update(file).digest("hex") === partly.modelId)
+        remember({ owner: base, key, file, result });
+    }
+    return result;
   });
 
   /** Takes `draft` in hand instead of an older one. Does nothing if that is done or under way. */
@@ -1571,7 +1712,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }),
     });
     const source = { _tag: "local", draftRevision: revision } as const;
-    const work = rebuildAs(
+    const rebuildDraft = rebuildAs(
       threadId,
       source,
       entry.modelPath,
@@ -1582,6 +1723,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       !!picture,
       entry.previewClosed,
       entry,
+    );
+    const work = (
+      picture || shapes.synced !== "same"
+        ? rebuildDraft
+        : drawDraft(threadId, entry, draft, base, rebuildDraft)
     ).pipe(
       Effect.tap((built) => {
         if (built.modelId && draft.manifest && base.comparison?.result === "same") {
@@ -2064,6 +2210,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       if (!verdict) return null;
       yield* checks.remember(partly, verdict);
       if (verdict === "differs") {
+        if (estimates) yield* estimates.recheck;
         if (partly.bodyPreview)
           yield* Effect.logWarning("Onshape corrected a drawing made from synced bodies.", {
             draftRevision,
@@ -2087,8 +2234,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
               item.original.visible.modelId = null;
             const next = picture && !removed ? { ...rest, ...ofPicture(picture) } : rest;
             if (!result?.partly || !checks.blocked(result.partly)) return { ...next, result };
-            const { partly: _, ...stopped } = result;
-            return { ...next, result: stopped };
+            return { ...next, result: withoutDrawing(result) };
           });
         }
       }
@@ -2226,6 +2372,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const entry = threads.get(threadId);
       if (!entry) return EMPTY;
       const state = yield* SubscriptionRef.get(entry.state);
+      if (state.result && restored.has(state.result))
+        return { ...state, result: withoutDrawing(state.result) };
       return entry.immediateSize === undefined
         ? state
         : { ...state, immediateSize: entry.immediateSize };

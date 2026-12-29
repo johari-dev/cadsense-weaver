@@ -76,7 +76,12 @@ const CadLeftOut = Schema.Struct({
   change: Schema.Literals(["added", "edited", "deleted"]),
 });
 
-const drawnEdit = { drawn: Schema.Boolean, reason: Schema.optionalKey(Schema.String) };
+const drawnEdit = {
+  drawn: Schema.Boolean,
+  reason: Schema.optionalKey(Schema.String),
+  /** A retained picture still shows an edit since removed from the draft. */
+  removed: Schema.optionalKey(Schema.Literal(true)),
+};
 
 /** Which changes the enclosing result or estimate represents at its draftRevision.
  * Only the viewer knows whether that drawing is already on screen. */
@@ -90,7 +95,13 @@ export const CadDrawingCoverage = Schema.Struct({
     }),
   ),
   sizes: Schema.Array(
-    Schema.Struct({ elementId: OnshapeElementId, name: Schema.String, ...drawnEdit }),
+    Schema.Struct({
+      elementId: OnshapeElementId,
+      name: Schema.String,
+      ...drawnEdit,
+      /** A partially drawn size. These parts have not followed it yet. */
+      missingParts: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+    }),
   ),
 });
 export type CadDrawingCoverage = typeof CadDrawingCoverage.Type;
@@ -123,6 +134,17 @@ export const CadLocalResult = Schema.Struct({
    */
   partly: Schema.optionalKey(
     Schema.Struct({
+      /** Dimensioned sketch points that reversed sides, in sketch metres. */
+      sketchMoves: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            featureId: OnshapeFeatureId,
+            entityId: Schema.String,
+            drawn: Schema.Tuple([Schema.Finite, Schema.Finite]),
+            solved: Schema.Tuple([Schema.Finite, Schema.Finite]),
+          }),
+        ),
+      ),
       /** A drawing of whole bodies on the synced mesh. Still request the exact preview. */
       bodyPreview: Schema.optionalKey(Schema.Literal(true)),
       /** Size preview only. A probable result still needs a check for implicit custom feature reads. */
@@ -352,6 +374,15 @@ export const CadLocalRebuild = Schema.Struct({
    */
   result: Schema.NullOr(CadLocalResult),
   estimate: Schema.optionalKey(CadSizeEstimate),
+  /** Keep this already displayed picture. Its id and revision are the old
+   * picture's. Coverage describes the current draft against that picture. */
+  retained: Schema.optionalKey(
+    Schema.Struct({
+      draftRevision: NonNegativeInt,
+      modelId: TrimmedNonEmptyString,
+      coverage: CadDrawingCoverage,
+    }),
+  ),
   preview: Schema.optionalKey(CadDraftPreview),
   /** Absent until the check has evidence of agreement or a specific problem. */
   verdict: Schema.optionalKey(CadDraftVerdict),
