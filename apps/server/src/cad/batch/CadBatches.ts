@@ -6506,7 +6506,10 @@ const make = Effect.gen(function* () {
       Effect.map((value) => refusalOf(Option.getOrNull(value))),
     );
 
-  const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
+  const watchDraft = (
+    { threadId }: CadThreadInput,
+    quietRevision?: number,
+  ): Stream.Stream<DraftStatus> =>
     Stream.unwrap(
       Effect.gen(function* () {
         const scope = yield* Effect.scope;
@@ -6588,16 +6591,27 @@ const make = Effect.gen(function* () {
               // interrupt a preview of this same edit, even when the local shape is complete.
               if (active && active.revision === (rebuilding ?? result?.draftRevision))
                 return active;
-              if (rebuilding !== null || !result || coversEdit(result)) return null;
+              if (
+                rebuilding !== null ||
+                !result ||
+                (quietRevision === undefined && coversEdit(result))
+              )
+                return null;
               return { revision: result.draftRevision, early: false };
             },
           ),
           Stream.drop(1),
           Stream.changes,
           Stream.switchMap((request) =>
-            request === null || request.revision === kept?.draftRevision
+            request === null ||
+            request.revision === kept?.draftRevision ||
+            (quietRevision !== undefined && quietRevision !== request.revision)
               ? Stream.make(null)
-              : previewFor(threadId, request.revision, request.early),
+              : previewFor(
+                  threadId,
+                  request.revision,
+                  request.early || quietRevision !== undefined,
+                ),
           ),
         );
         // A listener already open when the user goes back may never get another local rebuild.
@@ -6665,11 +6679,17 @@ const make = Effect.gen(function* () {
                 : preview;
             if (!shown || shown.draftRevision !== revision) return local;
             // A complete local drawing resolves an unavailable preview, never a feature failure.
-            if (shown._tag === "unavailable" && rebuilding === null && result && coversEdit(result))
+            if (
+              quietRevision === undefined &&
+              shown._tag === "unavailable" &&
+              rebuilding === null &&
+              result &&
+              coversEdit(result)
+            )
               return local;
             return { ...local, preview: shown };
           }),
-          Stream.map((state): DraftStatus => {
+          Stream.map((state: DraftStatus): DraftStatus => {
             const verdict = refusalOf(state.preview);
             return verdict ? { ...state, verdict } : state;
           }),
@@ -6730,10 +6750,10 @@ const make = Effect.gen(function* () {
             sameJson(draft.baseFeatures, draft.workingFeatures))
         )
           return;
-        yield* watchDraft({ threadId }).pipe(
+        yield* watchDraft({ threadId }, draft.revision).pipe(
           Stream.filter(
             ({ preview, rebuilding, result }) =>
-              (rebuilding ?? result?.draftRevision) !== draft.revision ||
+              (rebuilding ?? result?.draftRevision ?? -1) > draft.revision ||
               (!!preview &&
                 preview._tag !== "building" &&
                 !(preview._tag === "ready" && preview.checking)),
