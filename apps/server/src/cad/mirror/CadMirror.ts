@@ -67,6 +67,7 @@ import {
 import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import { findValueConflicts, withValues } from "../batch/tables.ts";
 import * as CadModels from "../models/CadModels.ts";
+import { readModelHeader } from "../models/readModelHeader.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { GeometryCalls, geometryCalls } from "../readGeometry.ts";
 import { readUses, standsAlone, usersOf } from "../variableUsers.ts";
@@ -658,6 +659,8 @@ const make = Effect.gen(function* () {
         const isEmpty = shape === null && partsWithoutShape === 0;
         if (isEmpty || (isDrawn && makers !== null))
           yield* copies.touch(threadId, { faceMakersKnown: true });
+        if (isDrawn && makers && PartStudioReads.separateBodies(features))
+          yield* readBodiesLater(threadId, source, reads.accountId);
       }).pipe((save) => copyLock.withLock(threadId, save));
     }).pipe(
       Effect.catchCause((cause) =>
@@ -703,6 +706,8 @@ const make = Effect.gen(function* () {
         if (yield* models.noteFaceMakers({ threadId, base: source, ...makers })) {
           yield* copies.touch(threadId, { faceMakersKnown: true });
           yield* announce(threadId);
+          if (PartStudioReads.separateBodies(features))
+            yield* readBodiesLater(threadId, source, reads.accountId);
         }
       }).pipe((save) => copyLock.withLock(threadId, save));
     }).pipe(
@@ -813,6 +818,80 @@ const make = Effect.gen(function* () {
   // Live answers need two sightings of the same Main version. The assembly supplies the
   // first and variables checks again. Saved answers were already checked at import.
   class Pick extends Data.Class<CadPartStudioRef & { readonly accountId: OnshapeUserId }> {}
+  const matchesPin = (manifest: CadManifest, source: CadPartStudioRef, accountId: OnshapeUserId) =>
+    manifest.accountId === accountId &&
+    manifest.apiVersion === OnshapeApiVersion.literal &&
+    sameJson(manifest.source, source);
+
+  // Older copies know who made the faces but not the bodies. If the first
+  // matching chat still has the old file, another can already have the answer.
+  const bodyAnswers = yield* Cache.makeWith(
+    Effect.fnUntraced(
+      function* ({ accountId, ...source }: Pick) {
+        let features: LocalCopies.OpenCopy["baseFeatures"] | undefined;
+        const seen = new Set<string>();
+        for (const { syncedThreadId, modelId } of yield* models.syncedCopies(source)) {
+          if (seen.has(modelId)) continue;
+          const copy = yield* copies.stored(syncedThreadId).pipe(Effect.orElseSucceed(() => null));
+          if (!copy?.manifest || !matchesPin(copy.manifest, source, accountId)) continue;
+          const shape = yield* models.shapesOf(syncedThreadId, source);
+          if (shape.shapeModelId !== modelId || !shape.onshapePath) continue;
+          seen.add(modelId);
+          features ??= copy.baseFeatures;
+          const header = yield* readModelHeader(shape.onshapePath).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          if (header?.bodyQueries) return header.bodyQueries;
+        }
+        if (!features) return null;
+        const reads = PartStudioReads.make(bridge, source, accountId);
+        const makers = yield* reads.faceMakers(source.microversionId, features, true);
+        return makers?.bodyQueries ?? null;
+      },
+      Effect.provideService(FileSystem.FileSystem, fs),
+    ),
+    {
+      capacity: 12,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && exit.value ? Duration.infinity : Duration.minutes(1),
+    },
+  );
+
+  const readBodiesLater = Effect.fn("CadMirror.readBodiesLater")(function* (
+    threadId: ThreadId,
+    source: CadPartStudioRef,
+    accountId: OnshapeUserId,
+  ) {
+    const reading = yield* Effect.gen(function* () {
+      const shape = yield* models.shapesOf(threadId, source);
+      if (!shape.onshapePath || !shape.shapeModelId) return;
+      const header = yield* readModelHeader(shape.onshapePath);
+      if (header.bodyQueries || !header.parts.length) return;
+      const bodyQueries = yield* Cache.get(bodyAnswers, new Pick({ ...source, accountId }));
+      if (!bodyQueries) return;
+      yield* Effect.gen(function* () {
+        const copy = yield* copies.stored(threadId);
+        if (!copy?.manifest || !matchesPin(copy.manifest, source, accountId)) return;
+        if ((yield* models.shapesOf(threadId, source)).shapeModelId !== shape.shapeModelId) return;
+        if (
+          yield* models.noteFaceMakers({
+            threadId,
+            base: source,
+            faceFeatureIds: null,
+            bodyQueries,
+          })
+        )
+          yield* announce(threadId);
+      }).pipe((save) => copyLock.withLock(threadId, save));
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.ignore({ log: true }),
+      Effect.interruptible,
+      Effect.forkIn(scope),
+    );
+    readingShape.set(threadId, reading);
+  }, Effect.uninterruptible);
+
   const ahead = yield* Cache.makeWith(
     ({ accountId, ...source }: Pick) => PartStudioReads.make(bridge, source, accountId).readPick,
     {
@@ -853,12 +932,7 @@ const make = Effect.gen(function* () {
       const copy = yield* copies.stored(from.syncedThreadId).pipe(Effect.orElseSucceed(() => null));
       if (!copy?.manifest) continue;
       const { unseenReferences: _, ...manifest } = copy.manifest;
-      if (
-        manifest.accountId !== accountId ||
-        manifest.apiVersion !== OnshapeApiVersion.literal ||
-        !sameJson(manifest.source, source)
-      )
-        continue;
+      if (!matchesPin(manifest, source, accountId)) continue;
       // The synced shape still belongs to this version even when an earlier
       // sync recovered a pick id or could not reach every Variable Studio.
       shape ??= { from, faceMakersKnown: copy.faceMakersKnown };
@@ -1861,6 +1935,12 @@ const make = Effect.gen(function* () {
       }
       if (adopted && (checked || !(reuse ?? latest)?.faceMakersKnown))
         yield* readMakersLater(threadId, reads, manifest.source, baseFeatures);
+      else if (
+        adopted ||
+        keepsShape ||
+        (shape && makers && PartStudioReads.separateBodies(features))
+      )
+        yield* readBodiesLater(threadId, manifest.source, manifest.accountId);
       yield* readSketchText(
         threadId,
         reads,
