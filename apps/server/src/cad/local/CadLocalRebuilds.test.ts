@@ -2785,14 +2785,16 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
         // The viewer can receive a building update after save, before
         // the public stream delivers the replacement picture.
         const states = Stream.zipLatestAll(
-          world.rebuilds.watch(input).pipe(
-            Stream.tap((state) =>
-              order === "handoff" &&
-              (state.partPicture || (state.result?.draftRevision ?? -1) > initial.revision)
-                ? Effect.andThen(Deferred.succeed(saved, undefined), Deferred.await(deliver))
-                : Effect.void,
+          world.rebuilds
+            .watch(input)
+            .pipe(
+              Stream.tap((state) =>
+                order === "handoff" &&
+                (state.partPicture || (state.result?.draftRevision ?? -1) > initial.revision)
+                  ? Effect.andThen(Deferred.succeed(saved, undefined), Deferred.await(deliver))
+                  : Effect.void,
+              ),
             ),
-          ),
           SubscriptionRef.changes(exact),
         ).pipe(
           Stream.map(([state, preview]) =>

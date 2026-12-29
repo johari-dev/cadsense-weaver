@@ -969,7 +969,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // synced bodies, choose between the two drawings before replacing it.
     const published = inParts && !drawing ? yield* savePartial(inParts.modelId) : null;
     const partly = inParts && published !== false ? partlyOf(inParts) : undefined;
-    let withheld = false;
+    let delivery: "publish" | "withdraw" = ahead ? "withdraw" : "publish";
     if (ahead && partly && draft.manifest) {
       const assessed = checks.assess(draft, base.request, yield* engineId, {
         draftRevision: draft.revision,
@@ -989,15 +989,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           partly: assessed.partly,
           result: assessed,
         };
-        yield* SubscriptionRef.update(ahead.state, (state) =>
+        delivery = yield* SubscriptionRef.modify(ahead.state, (state) =>
           state.rebuilding === draft.revision && !isWithdrawn(partPicture)
-            ? { ...state, partPicture }
-            : state,
+            ? ["publish" as const, { ...state, partPicture }]
+            : ["withdraw" as const, state],
         );
-      } else withheld = true;
+      }
     }
-    if (estimates && published && partly)
-      yield* estimates.settle(threadId, draft, withheld ? "withdraw" : "publish", partly);
+    if (estimates && published && partly) yield* estimates.settle(threadId, draft, delivery, partly);
 
     const built = checked ?? (yield* check);
     let isThere = isWhole || inParts !== null;
@@ -1689,7 +1688,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           return;
         }
         const picture = drawn && !isWithdrawn(drawn) ? drawn : null;
-        if (!picture && !original.assembly && estimates) yield* estimates.settle(threadId, draft, "withdraw");
+        if (!picture && !original.assembly && estimates)
+          yield* estimates.settle(threadId, draft, "withdraw");
         if (picture) {
           yield* Effect.annotateCurrentSpan(
             "picture",

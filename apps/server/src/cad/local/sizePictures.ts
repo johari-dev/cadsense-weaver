@@ -60,7 +60,7 @@ export const sizePictures = Effect.fnUntraced(function* (
   type Done = { source: CadPartStudioRef; revision: number };
   type Delivery = "publish" | "withdraw";
   const settled = yield* SubscriptionRef.make(new Map<ThreadId, Done & { delivery: Delivery }>());
-  const done = (id: ThreadId, draft: CadDraft) => {
+  const deliveryFor = (id: ThreadId, draft: CadDraft) => {
     const last = SubscriptionRef.getUnsafe(settled).get(id);
     if (!last || last.revision < draft.revision || !sameJson(last.source, draft.manifest?.source))
       return undefined;
@@ -190,7 +190,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                   disabled.has(key) ||
                   checking.has(key) ||
                   finished >= draft.revision ||
-                  done(input.threadId, draft)
+                  deliveryFor(input.threadId, draft)
                 ) {
                   release();
                   return null;
@@ -225,11 +225,12 @@ export const sizePictures = Effect.fnUntraced(function* (
                 : -1,
               (state.rebuilding ?? 0) - 1,
             );
+            const delivery = draft && deliveryFor(input.threadId, draft);
             if (
               !draft ||
               draft.revision <= finished ||
               state.rebuilding !== draft.revision ||
-              done(input.threadId, draft) === "withdraw"
+              delivery === "withdraw"
             ) {
               clear();
               return Stream.make(state);
@@ -237,7 +238,7 @@ export const sizePictures = Effect.fnUntraced(function* (
             if (shown?.picture.draftRevision === draft.revision)
               return Stream.make({ ...state, estimate: shown.picture });
             clear();
-            if (done(input.threadId, draft)) return Stream.make(state);
+            if (delivery) return Stream.make(state);
             return Stream.make(state).pipe(
               Stream.concat(
                 Stream.fromEffect(draw(draft)).pipe(
