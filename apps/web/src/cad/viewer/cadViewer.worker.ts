@@ -121,6 +121,12 @@ let replaced: {
 type Picture = Omit<CadScene, "highlights" | "clay"> &
   Pick<Shown, "modelId" | "model" | "estimating"> & { readonly size: typeof size };
 let onCanvas: Picture | null = null;
+/** When a rebuild needs the estimate's GPU space, keep just its framing until the next show. */
+let evictedEstimate: {
+  camera: CadCamera;
+  bounds: CadGeometry["header"]["bounds"];
+  whole: boolean;
+} | null = null;
 /** The surface still visible on the page during a resize. */
 let covered: Picture | "released" | null = null;
 // The old bitmap can outlast a model replacement. Its part indices only belong to that model.
@@ -550,8 +556,7 @@ function focused(
 }
 
 /** A small correction at an edge of the viewport must not cause a second camera jump. */
-function closeToEstimate(estimate: CadGpuModel, actual: CadGpuModel) {
-  const { min, max } = estimate.geometry.header.bounds;
+function closeToEstimate({ min, max }: CadGeometry["header"]["bounds"], actual: CadGpuModel) {
   const bounds = actual.geometry.header.bounds;
   return min.every((low, i) => {
     const tolerance = (max[i]! - low) * 0.02;
@@ -577,15 +582,18 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
   // A model that was never drawn has no view to carry on from, unless it was itself carrying one on.
   const last = neverDrawn && !showing?.keeps ? (replaced?.scene ?? null) : shown;
   const kept = keeps ? last : null;
-  const camera = keeps ? null : asked;
+  const evicted = !kept && asked === "rebuilt" ? evictedEstimate : null;
+  evictedEstimate = null;
+  const camera = keeps ? (evicted?.camera ?? null) : asked;
+  const estimatedBounds =
+    kept?.estimating && onCanvas?.model === kept.model
+      ? kept.model.geometry.header.bounds
+      : evicted?.bounds;
   const corrected =
-    asked === "rebuilt" &&
-    kept?.estimating === true &&
-    onCanvas?.model === kept.model &&
-    closeToEstimate(kept.model, model);
+    asked === "rebuilt" && !!estimatedBounds && closeToEstimate(estimatedBounds, model);
   // A tiny correction can cross the edge. Keep judging later growth against the
   // estimate that fit until a new edit or the user's own movement replaces it.
-  const isLookedAt = kept !== null && (asked === "current" || corrected);
+  const isLookedAt = (kept !== null && asked === "current") || corrected;
   const { estimating } = input;
   showing = { call, drawn: false, keeps: kept !== null };
   fitFrom = null;
@@ -593,7 +601,9 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
     goal = kept ? (replaced?.goal ?? null) : null;
     nextView = kept ? (replaced?.nextView ?? null) : null;
     movedAt = null;
-    fitFrom = kept || (camera && (!wasInView || camera.manual)) ? null : { margin, camera };
+    const whole = evicted?.whole ?? wasInView;
+    fitFrom =
+      kept || corrected || (camera && (!whole || camera.manual)) ? null : { margin, camera };
   }
   const before = kept ?? shown;
   if (before?.modelId !== modelId) {
@@ -840,6 +850,14 @@ function receive(message: CadViewerMessage) {
       renderer?.forget(model);
       if (replaced?.scene.modelId === message.modelId) replaced = null;
       if (onCanvas?.modelId === message.modelId) {
+        if (message.keepPicture && onCanvas.estimating) {
+          grewFrom = cornersOf(onCanvas);
+          evictedEstimate = {
+            camera: onCanvas.camera,
+            bounds: onCanvas.model.geometry.header.bounds,
+            whole: isInView(grewFrom, onCanvas.camera, onCanvas.size),
+          };
+        }
         onCanvas = null;
         // The canvas can keep the last frame without any of the old geometry.
         if (!message.keepPicture) renderer?.clear();

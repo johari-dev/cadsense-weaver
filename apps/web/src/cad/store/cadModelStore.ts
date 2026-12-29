@@ -413,7 +413,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
       const [file, last] = estimate
         ? ([
             estimate,
-            still ?? (live && stills.peek(stillKey(thread, live.request.source))),
+            still ??
+              (live ? stills.peek(stillKey(thread, live.request.source)) : await lastStill(key)),
           ] as const)
         : reuse
           ? ([previous.file, null] as const)
@@ -429,7 +430,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // What is on screen stays there until then, and so does what was said of it.
       if (isAheadOf(request, file)) return runLater(signal);
       const hasStill = last?.modelId === file.modelId;
-      if (live === null && !estimate) {
+      if (live === null && !estimate && !(still && replacesEstimate)) {
         const current = still?.modelId === file.modelId ? still : hasStill ? last : null;
         if (current !== still) setStill(current);
         if (current === null) waitForNext();
@@ -474,7 +475,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
             ? "assembly-draft"
             : "in-view";
       const lookedFrom = canHandOver ? null : (still?.camera ?? view ?? last?.camera ?? null);
-      const from = canHandOver ? handOver : lookedFrom;
+      const from = canHandOver || correction ? handOver : lookedFrom;
       forgetDrawn();
       // A cut belongs to the panel or thread that was here before, and the same model would keep it.
       // Not when that left, or the model would show whole until the page has painted without it.
@@ -550,7 +551,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
 
     /** Shows what the server has already said about this version, and nothing else. */
     const showKnown = () => {
-      if (live !== null || asked === null) return waitForNext();
+      // The real answer can overtake a temporary file before either has drawn.
+      if (live !== null || asked === null || (still && asked.replacesEstimate))
+        return waitForNext();
       const key = stillKey(thread, asked.source);
       const answer = known.get(key);
       const isAnswered = answer?.version === versionOf(asked.source, asked.revision);
@@ -597,7 +600,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
         live &&
         drawn &&
         (live.modelId === asked.modelId || versionOfPart(live.request) === versionOfPart(asked));
-      if (!keepsLive) showKnown();
+      if (keepsLive && live) onState({ phase: "live", viewer: live.viewer, modelId: live.modelId });
+      else showKnown();
       if (asked === null) return;
       start(asked, signal).catch((error: unknown) => {
         if (signal.aborted) return;

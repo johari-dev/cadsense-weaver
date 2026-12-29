@@ -527,7 +527,7 @@ it("keeps the real file live while fetching an estimate that expired", async () 
   app.broken.downloads = 1;
   app.estimate(estimateOf("green"));
   await vi.waitFor(() => expect(app.downloads).toContain("green"));
-  expect(app.states.slice(app.states.indexOf("live"))).toEqual(["live"]);
+  expect(new Set(app.states.slice(app.states.indexOf("live")))).toEqual(new Set(["live"]));
   expect(app.reads).toEqual(["a"]);
   expect(app.seen()).toBe("red");
 });
@@ -571,6 +571,58 @@ it("carries a whole automatic view to an estimate that evicts the original file"
   app.estimate(estimateOf("green"));
   await app.fake.drew("green");
   expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: view(0), wasInView: true });
+  app.models.set("a", "blue");
+  app.replace(estimateOf("green"));
+  await app.until("live");
+  expect(app.fake.shows.at(-1)?.camera).toBe("rebuilt");
+});
+
+it("keeps the prepared picture when the real file overtakes the estimate", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  app.open("a");
+  const release = app.fake.holdUpload("green");
+  const estimate = estimateOf("green");
+  app.estimate(estimate);
+  await app.uploading("green");
+  expect(app.seen()).toBe("red");
+  app.models.set("a", "blue");
+  app.replace(estimate);
+  release();
+  expect(await app.until("live")).toEqual(["red", "blue"]);
+});
+
+it("reopens an estimate at the saved view even before its still was prepared", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  app.fake.orbit(2);
+  await app.saved();
+  app.restart();
+  app.open("a");
+  app.estimate(estimateOf("green"));
+  await vi.waitFor(() => expect(app.seen()).toBe("green"));
+  expect(app.fake.viewer.camera()).toEqual(view(2));
+});
+
+it("restores live tools when an expired estimate cancels a pending switch", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  const release = app.holdReads();
+  app.show(batch);
+  expect(app.states.at(-1)).toBe("loading");
+  app.broken.downloads = 1;
+  app.estimate(estimateOf("green"));
+  release();
+  await vi.waitFor(() => expect(app.downloads).toContain("green"));
+  expect(app.states.at(-1)).toBe("live");
+  expect(app.seen()).toBe("red");
 });
 
 it("never shows another thread's model while switching", async () => {
@@ -1294,6 +1346,10 @@ it("gives the viewer to the panel opened last and back when that closes", async 
   expect(app.seen()).toBe("green");
   // G14: it may have grown.
   expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: view(0), wasInView: true });
+  app.models.set("a", "blue");
+  app.replace(estimateOf("green"));
+  await app.until("live");
+  expect(app.fake.shows.at(-1)?.camera).toBe("rebuilt");
 });
 
 it.each(["reopening", "another panel"] as const)(
