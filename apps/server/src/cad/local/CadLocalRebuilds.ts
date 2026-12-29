@@ -645,17 +645,30 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     readonly original: OriginalPicture["request"];
     readonly cache: NonNullable<BuildRequest["cache"]>;
   };
-  const recent: {
-    owner: OriginalPicture["visible"];
-    key: string;
-    file: Uint8Array;
-    answer: LocalBuilder.Built;
-    shown?: NonNullable<CadLocalResult["partly"]>;
-  }[] = [];
+  type Recent = { key: string; file: Uint8Array } & (
+    | {
+        owner: OriginalPicture["visible"];
+        answer: LocalBuilder.Built;
+        shown?: NonNullable<CadLocalResult["partly"]>;
+      }
+    | { owner: Base; result: CadLocalResult }
+  );
+  const recent: Recent[] = [];
   const sizeBudget = 128 * 1024 * 1024;
+  const remember = (row: Recent) => {
+    recent.unshift(row);
+    let bytes = 0;
+    for (const [index, item] of recent.entries()) {
+      bytes += item.file.byteLength;
+      if (bytes > sizeBudget || index >= 8) {
+        recent.length = index;
+        break;
+      }
+    }
+  };
   const allowRepeat = (shown: NonNullable<CadLocalResult["partly"]>) => {
-    const row = recent.find((row) => row.answer.partly?.made === shown.made);
-    if (row) row.shown = shown;
+    const row = recent.find((row) => "answer" in row && row.answer.partly?.made === shown.made);
+    if (row && "answer" in row) row.shown = shown;
   };
   const drawParts = Effect.fnUntraced(function* (
     request: PartialRequest,
@@ -676,7 +689,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (original && key) {
       const hit = recent.find((row) => row.owner === original.visible && row.key === key);
       if (
-        hit?.shown &&
+        hit &&
+        "answer" in hit &&
+        hit.shown &&
         !checks.blocked(hit.shown) &&
         // The next edit can use this same path as soon as this fiber exits.
         (yield* fs
@@ -703,15 +718,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         threads.get(request.draft)?.original === original &&
         NodeCrypto.createHash("sha256").update(file).digest("hex") === answer.modelId
       ) {
-        recent.unshift({ owner: original.visible, key, file, answer });
-        let bytes = 0;
-        for (const [index, row] of recent.entries()) {
-          bytes += row.file.byteLength;
-          if (bytes > sizeBudget || index >= 8) {
-            recent.length = index;
-            break;
-          }
-        }
+        remember({ owner: original.visible, key, file, answer });
       }
     }
     return answer;
@@ -1529,6 +1536,93 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     };
   });
 
+  // A restored partial file is for display only. It must never supply the
+  // click's drawing to Send, or become a checked base or milestone.
+  const restored = new WeakSet<CadLocalResult>();
+  const drawDraft = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    entry: Rebuilding,
+    draft: CadDraft,
+    base: Base,
+    buildDraft: ReturnType<typeof rebuildAs>,
+  ) {
+    const { manifest, revision } = draft;
+    const comparedWith = base.request.onshape?.path;
+    if (
+      !manifest ||
+      !comparedWith ||
+      base.referencePending ||
+      draft.workingFilesProblem ||
+      !draft.operations.length ||
+      draft.otherParts?.length ||
+      draft.partLooks?.length
+    )
+      return yield* buildDraft;
+    // The base object's identity pins the content-addressed synced file
+    // (including any newly filled body answers), feature list and sketch text.
+    const key = NodeCrypto.createHash("sha256")
+      .update(
+        encodeParts([
+          manifest.accountId,
+          manifest.source,
+          manifest.isRolledToEnd,
+          draft.workingFeatures,
+          draft.operations,
+          draft.variableTables,
+          draft.variableStudios,
+          draft.variableChanges,
+          yield* connectors(threadId, manifest.source),
+        ]),
+      )
+      .digest("hex");
+    const hit = recent.find((row) => row.owner === base && row.key === key);
+    if (hit && "result" in hit && hit.result.partly && !checks.blocked(hit.result.partly)) {
+      const { partly } = hit.result;
+      const source = { _tag: "local", draftRevision: revision, modelId: partly.modelId } as const;
+      const saved = yield* fs.writeFile(entry.modelPath, hit.file).pipe(
+        Effect.uninterruptible,
+        Effect.andThen(
+          models.saveLocal({
+            threadId,
+            source,
+            modelPath: entry.modelPath,
+            comparedWith,
+            base: manifest.source,
+          }),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+      if (saved) {
+        if ((yield* isCurrent(threadId, draft)) && !checks.blocked(partly)) {
+          const result = { ...hit.result, draftRevision: revision };
+          restored.add(result);
+          return result;
+        }
+        yield* models.dropLocal(threadId, source);
+      }
+    }
+    const result = yield* buildDraft;
+    const { partly, stop } = result;
+    if (
+      partly &&
+      !result.modelId &&
+      result.coverage &&
+      stop &&
+      !(stop.reason in ENDED) &&
+      !base.endedInParts &&
+      !checks.blocked(partly)
+    ) {
+      const file = yield* Effect.gen(function* () {
+        const target = cadModelPath(path, stateDir, partly.modelId);
+        if (Number((yield* fs.stat(target)).size) > sizeBudget) return null;
+        return yield* fs.readFile(target);
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (file && NodeCrypto.createHash("sha256").update(file).digest("hex") === partly.modelId)
+        remember({ owner: base, key, file, result });
+    }
+    return result;
+  });
+
   /** Takes `draft` in hand instead of an older one. Does nothing if that is done or under way. */
   const take = Effect.fn("CadLocalRebuilds.take")(function* (
     threadId: ThreadId,
@@ -1601,7 +1695,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }),
     });
     const source = { _tag: "local", draftRevision: revision } as const;
-    const work = rebuildAs(
+    const rebuildDraft = rebuildAs(
       threadId,
       source,
       entry.modelPath,
@@ -1612,6 +1706,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       !!picture,
       entry.previewClosed,
       entry,
+    );
+    const work = (
+      picture || shapes.synced !== "same"
+        ? rebuildDraft
+        : drawDraft(threadId, entry, draft, base, rebuildDraft)
     ).pipe(
       Effect.tap((built) => {
         if (built.modelId && draft.manifest && base.comparison?.result === "same") {
@@ -2256,6 +2355,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const entry = threads.get(threadId);
       if (!entry) return EMPTY;
       const state = yield* SubscriptionRef.get(entry.state);
+      if (state.result && restored.has(state.result)) return { ...state, result: null };
       return entry.immediateSize === undefined
         ? state
         : { ...state, immediateSize: entry.immediateSize };

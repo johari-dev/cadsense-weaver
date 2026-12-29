@@ -419,6 +419,14 @@ const startWorld = Effect.fn("startWorld")(function* (
           saveLocal: ({ threadId, source, modelPath, keep }) =>
             Effect.suspend(() => beforeSave).pipe(
               Effect.andThen(fs.readFile(modelPath)),
+              Effect.tap((bytes) =>
+                Effect.gen(function* () {
+                  if (source._tag !== "local" || !/^[0-9a-f]{64}$/.test(source.modelId)) return;
+                  const dir = path.join(stateDir, "userdata", "cad-models");
+                  yield* fs.makeDirectory(dir, { recursive: true });
+                  yield* fs.writeFile(path.join(dir, source.modelId + ".cadm"), bytes);
+                }),
+              ),
               Effect.orDie,
               Effect.map((bytes) => {
                 const content = Buffer.from(bytes).toString("base64");
@@ -1067,6 +1075,51 @@ it.live("never publishes an unchanged synced plate for a missing body answer", (
       assert.isUndefined(result.partly);
       assert.isFalse(world.saved.has(mine));
       assert.isFalse(result.coverage?.features[0]?.drawn);
+    }),
+  ),
+);
+
+it.live("reuses a finished drawing across Undo and Redo until body answers change", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, bodySources]], { atEnd: true });
+      const fs = yield* FileSystem.FileSystem;
+      const synced = Effect.fnUntraced(function* (id: string) {
+        const file = yield* world.onshapeHasText("", id);
+        yield* fs.writeFile(file, exampleBodies({ tool: [id], spent: [] }));
+      });
+      let builds = 0;
+      const tracer = Tracer.make({
+        span(options) {
+          if (options.name === "LocalBuilder.build") builds++;
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const step = Effect.fnUntraced(function* (op: CadOperation) {
+        yield* world.edit(mine, [op]);
+        const result = yield* world.rebuild().pipe(Effect.withTracer(tracer));
+        const saved = world.saved.get(mine)!;
+        assert.strictEqual(saved.revision, result.draftRevision);
+        assert.strictEqual(result.partly?.modelId, saved.modelId);
+        return { bytes: saved.bytes, coverage: result.coverage };
+      });
+      yield* synced("one");
+      const erase = addLast(removeBodies(madeBy("tool")), reflect.featureId);
+      const undo = { _tag: "delete-feature", featureId: OnshapeFeatureId.make("remove") } as const;
+      const original = yield* step(addLast(reflect, OnshapeFeatureId.make("spent")));
+      const deleted = yield* step(erase);
+      assert.notStrictEqual(original.bytes, deleted.bytes);
+      assert.isAbove(builds, 0);
+      builds = 0;
+      assert.deepEqual(yield* step(undo), original);
+      assert.deepEqual(yield* step(erase), deleted);
+      assert.deepEqual(yield* step(undo), original);
+      assert.strictEqual(builds, 0);
+      assert.isUndefined(world.saidOfDraft.get(mine));
+      assert.isNull((yield* world.rebuilds.current({ threadId: mine })).result);
+      yield* synced("two");
+      assert.notStrictEqual((yield* step(erase)).bytes, deleted.bytes);
+      assert.isAbove(builds, 0);
     }),
   ),
 );
