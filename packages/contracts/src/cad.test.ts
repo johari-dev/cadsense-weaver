@@ -2,7 +2,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { CadLocalResult } from "./cadLocalRebuild.ts";
+import { CadLocalRebuild, CadLocalResult } from "./cadLocalRebuild.ts";
 import { CadModelFile } from "./cadModel.ts";
 import { OnshapeCall } from "./cadOnshape.ts";
 import { CAD_WS_METHODS } from "./cadRpc.ts";
@@ -45,6 +45,30 @@ const feature = {
 const accountId = "0123456789abcdef01234567";
 
 describe("CAD contracts", () => {
+  it("carries a temporary size overlay separately from any readable model or rebuild result", () => {
+    const estimate = {
+      source: {
+        documentId: accountId,
+        workspaceId: accountId,
+        elementId: accountId,
+        microversionId: accountId,
+      },
+      draftRevision: 4,
+      baseModelId: "saved",
+      relativeUrl: "/assets/temporary/estimate.cadm",
+      byteLength: 128,
+      modelId: "estimate-1",
+    };
+    const decode = Schema.decodeUnknownSync(CadLocalRebuild);
+    const state = { rebuilding: 4, result: null };
+    expect(decode({ ...state, estimate: { ...estimate, level: "proven" } })).toEqual({
+      ...state,
+      estimate,
+    });
+    expect(Exit.isFailure(decodeLocalResult(estimate))).toBe(true);
+    expect(Exit.isFailure(decodeModelFile(estimate))).toBe(true);
+  });
+
   it("keeps every field of a feature across the RPC", () => {
     const payload = {
       threadId: "thread-1",

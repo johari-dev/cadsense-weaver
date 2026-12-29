@@ -272,6 +272,18 @@ export const CadDraftDrawing = Schema.Struct({
 });
 export type CadDraftDrawing = typeof CadDraftDrawing.Type;
 
+/** A temporary Part Studio picture. Only the panel may display it, with all geometry tools disabled. */
+export const CadSizeEstimate = Schema.Struct({
+  source: CadPartStudioRef,
+  draftRevision: NonNegativeInt,
+  baseModelId: TrimmedNonEmptyString,
+  /** Viewer identity only. This id cannot be used with readModel. */
+  modelId: TrimmedNonEmptyString,
+  relativeUrl: TrimmedNonEmptyString,
+  byteLength: NonNegativeInt,
+});
+export type CadSizeEstimate = typeof CadSizeEstimate.Type;
+
 export const CadLocalRebuild = Schema.Struct({
   /** The draft being rebuilt now, null when none is. A newer edit takes its place. */
   rebuilding: Schema.NullOr(NonNegativeInt),
@@ -280,6 +292,7 @@ export const CadLocalRebuild = Schema.Struct({
    * after an import or a sync that changed the features.
    */
   result: Schema.NullOr(CadLocalResult),
+  estimate: Schema.optionalKey(CadSizeEstimate),
   preview: Schema.optionalKey(CadDraftPreview),
   /** The local size result is ready, but the assembly is still trying to place its bodies. */
   placingDraft: Schema.optionalKey(Schema.Literal(true)),
