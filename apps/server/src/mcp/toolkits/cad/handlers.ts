@@ -20,7 +20,7 @@ import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
-import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
+import { BUILT_IN, sameJson } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -33,7 +33,7 @@ import {
   partLines,
   partsMeant,
 } from "./looks.ts";
-import { type CadProblem, checkDraft, usersOf } from "./check.ts";
+import { type CadProblem, type EditedSize, checkDraft, usersOf, sizeUsers } from "./check.ts";
 import {
   changeLines,
   featureLine,
@@ -45,11 +45,18 @@ import {
 import { fromBrief, inspectPart, readSizes, selectForEdit } from "./assemblyDraft.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { inTime } from "./inTime.ts";
-import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
+import { hasNotShown, inputsOf, isObject, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { withObviousConstraints, withoutOutdated } from "./obviousConstraints.ts";
 import { incompleteInputs, newProblems, unknownName } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
-import { currentVerdict, previewNotice, scheduleCheck, sketchNotice } from "./preview.ts";
+import {
+  changedParts,
+  currentVerdict,
+  previewNotice,
+  scheduleCheck,
+  sketchNotice,
+  trackEdit,
+} from "./preview.ts";
 import { rebuildDraft } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
 import { settled } from "./settled.ts";
@@ -63,6 +70,7 @@ const FEATURES_PER_PAGE = 60;
 const MAX_LINES = 60;
 /** One budget after the save for local geometry, names and dimensions. */
 const LOCAL_RESULT_MS = 2_000;
+const SIZE_RESULT_MS = 8_000;
 /**
  * Until then a name waits for the parts that were there before the edit. After it, the robot is looked at once
  * more, which can take over 15 seconds. Features that come along get more room for that: a name can wait.
@@ -166,6 +174,7 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
   );
   const order = draft.workingFeatures.map(({ featureId }) => featureId);
   const operations: Array<CadOperation> = [];
+  const sizes: EditedSize[] = [];
   /** What this call adds. */
   const fresh = new Set<string>();
   const existing = Effect.fnUntraced(function* (featureId: string) {
@@ -196,6 +205,10 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
           ...incomplete.map(({ input, problem, fix }) => `${input}: ${problem} ${fix}`),
         ].join("\n"),
       );
+    if (before) {
+      const name = assignedSize(before, next);
+      if (name) sizes.push({ name, featureId: before.featureId });
+    }
     current.set(next.featureId, next);
     return next;
   });
@@ -258,8 +271,31 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
     operations[at] = { ...last, feature };
     held.add(featureId);
   }
-  return { operations, held };
+  return { operations, held, sizes };
 });
+
+/** Only changing an assigned value gets the longer local window. Renaming,
+ * suppressing or changing the type of the same feature is an ordinary edit. */
+function assignedSize(before: OnshapeFeature, after: OnshapeFeature) {
+  if (before.featureType !== "assignVariable" || sameJson(before, after)) return null;
+  const inputs = inputsOf(before.parameters);
+  const name = inputs.get("name")?.value;
+  if (typeof name !== "string" || !Array.isArray(after.parameters)) return null;
+  const parameters = after.parameters.map((input: Schema.Json) => {
+    if (
+      !isObject(input) ||
+      typeof input.parameterId !== "string" ||
+      !/^(length|angle|number|any)Value$/.test(input.parameterId)
+    )
+      return input;
+    const old = inputs.get(input.parameterId);
+    if (!old) return input;
+    const { expression: _expression, value: _value, ...rest } = input;
+    const { expression: _, value: _oldValue, ...oldRest } = old;
+    return sameJson(rest, oldRest) ? old : input;
+  });
+  return sameJson(before, { ...after, parameters }) ? name : null;
+}
 
 /** The draft's new values for Variable Studios with the agent's, or undefined when it sets none. */
 const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
@@ -272,6 +308,7 @@ const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
       change,
     ]),
   );
+  const shared: EditedSize[] = [];
   const wanted = edits.flatMap((edit) => (edit.action === "set_variable" ? [edit] : []));
   for (const { table, name: written, expression: raw } of wanted) {
     const expression = fromBrief(raw);
@@ -306,9 +343,10 @@ const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
     if (expression.trim() === "")
       return yield* invalid(`#${name} needs an expression. Nothing was saved.`);
     const { elementId } = studio;
+    shared.push({ name, elementId });
     values.set(`${elementId} ${name}`, { elementId, name, expression });
   }
-  return wanted.length === 0 ? undefined : [...values.values()];
+  return { variableChanges: wanted.length === 0 ? undefined : [...values.values()], shared };
 });
 
 /** What cad_edit just listed as changed, by the agent's session, so that its next check need not repeat it. */
@@ -477,9 +515,9 @@ const handlersWith = (
                   lengthsBefore(draft, features),
                 );
           if (Result.isFailure(read)) return yield* invalid(`${read.failure} Nothing was saved.`);
-          const { operations, held } = yield* operationsFor(draft, read.success);
+          const { operations, held, sizes } = yield* operationsFor(draft, read.success);
           const edits = read.success.flatMap((one) => (one.action === "replace" ? [] : [one]));
-          const variableChanges = yield* valuesFor(
+          const { variableChanges, shared } = yield* valuesFor(
             draft.revision === revision ? draft : { ...draft, variableChanges: [] },
             tables
               ? edits.map((edit, i) =>
@@ -510,7 +548,23 @@ const handlersWith = (
           // Looking for the bodies can take long, and the robot can have been synced meanwhile.
           const late = (yield* partLag) ?? lag;
           const looks = isOnlyNames ? looksWith(draft, meant, bodies).looks : null;
-          return { draft, operations, held, variableChanges, meant, refused, late, looks, bodies };
+          return {
+            draft,
+            operations,
+            held,
+            sizes:
+              part === undefined &&
+              typeof asked === "number" &&
+              sizes.length + shared.length === read.success.length
+                ? [...sizes, ...shared]
+                : [],
+            variableChanges,
+            meant,
+            refused,
+            late,
+            looks,
+            bodies,
+          };
         });
         const ready = yield* inTime(preparing, yield* left(PREPARED_BY_MS));
         if (ready === null)
@@ -544,7 +598,12 @@ const handlersWith = (
             "Saving takes very long on this computer, and nobody knows yet whether this edit is saved. Use cad_read before you send it again.",
           );
         // The edit is saved, so nothing after this may look like a failed edit, not even a defect.
-        const localBy = (yield* Clock.currentTimeMillis) - startedAt + LOCAL_RESULT_MS;
+        const localBy = Math.min(
+          ANSWERED_BY_MS,
+          (yield* Clock.currentTimeMillis) -
+            startedAt +
+            (ready.sizes.length ? SIZE_RESULT_MS : LOCAL_RESULT_MS),
+        );
         const notices = previewNotice(
           caller,
           (yield* currentVerdict(batches, caller, revision)) ?? verdict,
@@ -553,6 +612,13 @@ const handlersWith = (
         notices.push(...sketchNotice(caller, previous.result, ready.draft, true));
         let savedRevision = drawn.revision;
         return yield* Effect.gen(function* () {
+          // The preceding build can finish during this save. Sample it again before
+          // naming or rebuilding starts work on the new revision.
+          const prior =
+            previous.rebuilding === null && previous.result?.draftRevision === ready.draft.revision
+              ? previous
+              : yield* local.current({ threadId: thread });
+          const finished = prior.rebuilding === null ? prior.result : null;
           const named =
             looks !== null || meant.length === 0
               ? { ...drawn, refused: [], bodies: looks === null ? [] : bodies, isUnsure: false }
@@ -589,6 +655,17 @@ const handlersWith = (
                   : "the draft changed again right after"
               }.`,
             };
+          notices.push(
+            ...(yield* changedParts(
+              caller,
+              local,
+              finished,
+              ready.draft,
+              Math.min(250, yield* left(localBy)),
+              true,
+            )),
+          );
+          trackEdit(caller, local, finished, ready.draft, after);
           // An assembly revision without a named part can only set shared sizes. The panel
           // follows the saved revision and builds its preview independently.
           if (tables && selected) {
@@ -609,11 +686,11 @@ const handlersWith = (
               ...(warning && { warning }),
             };
           }
-          const { lines: rebuilt, result } = yield* rebuildDraft(
-            thread,
-            after,
-            yield* left(localBy),
-          );
+          const {
+            lines: rebuilt,
+            result,
+            timedOut,
+          } = yield* rebuildDraft(thread, after, yield* left(localBy));
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
           const made =
             result &&
@@ -621,6 +698,7 @@ const handlersWith = (
               drawing.bodiesIn({ threadId: thread, result }).pipe(Effect.orElseSucceed(() => null)),
               yield* left(localBy),
             ));
+          const changed = yield* changedParts(caller, local, result, after, yield* left(localBy));
           const isOnlyNames = looks !== null;
           // Names alone can be for parts as Onshape had them, which are not what came of this edit.
           const cameOut = made ?? (isOnlyNames ? [] : named.bodies);
@@ -643,7 +721,10 @@ const handlersWith = (
               ...(result !== null && result.modelId !== null && !made?.length
                 ? ["Which parts came out could not be seen now."]
                 : []),
-              ...rebuilt,
+              ...rebuilt.slice(0, 1),
+              ...changed,
+              ...(timedOut && ready.sizes.length ? sizeUsers(after, ready.sizes) : []),
+              ...rebuilt.slice(1),
             ]),
             parts: bounded([
               // Without any, nobody knows where the names go.

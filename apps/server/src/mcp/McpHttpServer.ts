@@ -48,7 +48,7 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { CadToolkit } from "./toolkits/cad/tools.ts";
 import * as CadView from "./toolkits/cad/view.ts";
 import * as CadHandlers from "./toolkits/cad/handlers.ts";
-import { currentVerdict, lateSketch, previewNotice } from "./toolkits/cad/preview.ts";
+import { currentVerdict, lateDrawing, previewNotice } from "./toolkits/cad/preview.ts";
 import * as CadLoaded from "./toolkits/cad/loaded.ts";
 import * as CadPlace from "./toolkits/cad/place.ts";
 import * as CadDrive from "./toolkits/cad/drive.ts";
@@ -979,21 +979,24 @@ const withPreviewNotice = Effect.fnUntraced(function* (
   local: CadLocalRebuilds.CadLocalRebuilds["Service"] | undefined,
   mirror: CadMirror.CadMirror["Service"] | undefined,
   result: McpSchema.CallToolResult | McpSchema.InputRequired,
+  isEdit: boolean,
 ) {
   if (isInputRequired(result)) return result;
   const caller = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
   if (Option.isNone(caller)) return result;
   const thread = caller.value.thread;
-  const [verdict, sketches] = yield* Effect.all(
+  const [verdict, drawing] = yield* Effect.all(
     [
       currentVerdict(batches, thread),
       local && mirror
-        ? lateSketch(thread, local, mirror).pipe(Effect.catchDefect(() => Effect.succeed([])))
+        ? lateDrawing(thread, local, mirror, !isEdit || !!result.isError).pipe(
+            Effect.catchDefect(() => Effect.succeed([])),
+          )
         : Effect.succeed([]),
     ],
     { concurrency: "unbounded" },
   );
-  const preview = [...sketches, ...previewNotice(thread, verdict)];
+  const preview = [...drawing, ...previewNotice(thread, verdict)];
   if (!preview.length) return result;
   if (result.isError || !Predicate.isObject(result.structuredContent))
     return new McpSchema.CallToolResult({
@@ -1050,7 +1053,7 @@ const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, 
               const call = options.handle(payload);
               return name.startsWith("cad_") && Option.isSome(batches)
                 ? Effect.flatMap(call, (result) =>
-                    withPreviewNotice(batches.value, local, mirror, result),
+                    withPreviewNotice(batches.value, local, mirror, result, name === "cad_edit"),
                   )
                 : call;
             },
