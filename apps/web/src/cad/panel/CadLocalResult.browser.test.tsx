@@ -943,3 +943,71 @@ it("names the deletion separately from a missing size", async () => {
   await notice.hover();
   await expect.element(page.getByText("Bolt holes, width"), { timeout: 4000 }).toBeVisible();
 });
+
+// Undo can leave no new rows at all. Name only the reverted rows, after
+// one second, and keep them through download. A cache hit must stay quiet.
+it.each(["size", "size and feature", "cached", "partial", "estimate"])(
+  "waits for the painted Undo before clearing the notice (%s)",
+  async (kind) => {
+    const restored = sizeDraft(5, "24 in");
+    const band = { ...restored.variableChanges[0]!, name: "bandThk", expression: "0.125 in" };
+    const prior = {
+      ...restored,
+      revision: 4,
+      variableChanges: [...restored.variableChanges, band],
+      operations: kind === "size" ? [] : CHANGES.slice(0, 1),
+    };
+    const coverage = {
+      source,
+      features: [{ featureId: OnshapeFeatureId.make("plate"), drawn: false, name: "Plate" }],
+      sizes: [{ ...band, drawn: true }],
+    };
+    const quick = kind === "estimate";
+    const result = quick ? null : rebuiltHere(4, null, kind === "partial" ? { coverage } : {});
+    await using app = await openPanel(
+      { draft: prior, shapeModelId: "synced", rebuild: { rebuilding: quick ? 4 : null, result } },
+      { on: threadWithHistory("undo-notice-" + kind.replaceAll(" ", "-"), 1) },
+    );
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    if (quick) {
+      const estimate = {
+        source,
+        draftRevision: 4,
+        modelId: "band",
+        baseModelId: "synced",
+        ...app.temporaryFile,
+        coverage,
+      };
+      await act(() => app.cad.set({ rebuild: { rebuilding: 4, result, estimate } }));
+      await expect.poll(app.model, SLOW).toBe("batch");
+    }
+    const file = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => file.resolve() };
+    app.waiting.of = ["local"];
+    app.waiting.for = file.promise;
+    const notice = page.getByText(
+      kind === "size" || kind === "partial" || quick
+        ? "“bandThk” is undone but still shown here."
+        : "“bandThk” and 1 more are undone but still shown here.",
+    );
+    using _clock = fakeTimers();
+    await act(() => app.cad.set({ draft: restored, rebuild: { rebuilding: 5, result } }));
+    await act(() => vi.advanceTimersByTime(999));
+    expect(notice.elements()).toHaveLength(0);
+    if (kind !== "cached") {
+      await act(() => vi.advanceTimersByTime(1));
+      if (quick) expect(app.model()).toBe("batch");
+      expect.soft(notice.elements()).toHaveLength(1);
+    }
+    const replacement = rebuiltHere(5, null, { modelId: rebuiltHere(3).modelId });
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: replacement } }));
+    await expect
+      .poll(() => app.asked.some((s) => s._tag === "local" && s.draftRevision === 5))
+      .toBe(true);
+    expect.soft(notice.elements()).toHaveLength(kind === "cached" ? 0 : 1);
+    file.resolve();
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await act(() => vi.advanceTimersByTime(2000));
+    expect(app.panel.element().textContent).not.toContain("undone but still shown");
+  },
+);

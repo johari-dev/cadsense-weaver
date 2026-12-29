@@ -4701,6 +4701,18 @@
   ],
   "5ce0a9e744bc0d05": "Formes",
   "561cb97be847181e": "Onshape",
+  "c065fcf4f2c4ea5a": [
+    "Les modifications de « ",
+    ["name"],
+    " » et de ",
+    ["count"],
+    " autres éléments ont été annulées mais restent visibles ici."
+  ],
+  "a08720891050522a": [
+    "La modification de « ",
+    ["name"],
+    " » a été annulée mais reste visible ici."
+  ],
   "7fd2ef0870b81c70": [
     "« ",
     ["name"],

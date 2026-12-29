@@ -76,7 +76,11 @@ import { cadPanelSlots, type CadPictureSlotProps } from "./slots";
 type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
 /** What is on screen, and whether that is what was chosen last, or still loads. Null for nothing. */
-type Seen = { readonly source: CadModelSource; readonly isCurrent: boolean } | null;
+type Seen = {
+  readonly source: CadModelSource;
+  readonly isCurrent: boolean;
+  readonly localResult: CadLocalResult | null;
+} | null;
 
 /** Whether the user has folded the row of shapes away, in every chat. */
 export const useShapesFolded = () =>
@@ -169,12 +173,29 @@ export function CadShapeRow(props: {
     !localOnScreen &&
     !(estimated && coverage) &&
     (!props.pickedVersion || shown === "local");
-  const names = pending ? saved.names : missing.map((edit) => omittedName(edit, current));
+  // An estimate can cover a different revision from the file underneath.
+  // Never say a reverted edit is still visible if that picture omitted it.
+  const undone = pending && saved.undoFrom !== undefined;
+  const painted = estimated ? props.shownEstimate : seen?._tag === "local" ? seen : undefined;
+  const hidden = undone
+    ? undrawnEdits(
+        estimated
+          ? props.shownEstimate?.coverage
+          : seen?._tag === "local" && !seen.preview
+            ? props.seen?.localResult?.coverage
+            : undefined,
+      )
+    : [];
+  const names = pending
+    ? saved.rows
+        .filter((row) => !hidden.some((edit) => editKey(edit) === row.key))
+        .map((row) => row.name)
+    : missing.map((edit) => omittedName(edit, current));
   const parts = pending
     ? []
     : missing.map((edit) => ("missingParts" in edit ? edit.missingParts : undefined));
   const deleted = pending
-    ? saved.deleted
+    ? saved.rows.map((row) => row.deleted)
     : missing.map(
         (edit) =>
           "featureId" in edit &&
@@ -182,7 +203,11 @@ export function CadShapeRow(props: {
             (op) => op._tag === "delete-feature" && op.featureId === edit.featureId,
           ),
       );
-  const omission = !checkedOnScreen && !cause && names.length > 0;
+  const omission =
+    !checkedOnScreen &&
+    !cause &&
+    names.length > 0 &&
+    (!undone || painted?.draftRevision === saved.undoFrom);
   const issue =
     cause?._tag === "failed" ? (
       gt`Onshape couldn’t build “${{ name: problemName(cause.problem) }}”.`
@@ -190,6 +215,7 @@ export function CadShapeRow(props: {
       gt`Onshape built “${{ name: cause.name }}” differently.`
     ) : omission ? (
       <UndrawnEdits
+        undone={undone}
         deleted={deleted}
         names={names}
         parts={parts}
@@ -784,43 +810,61 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
   const [saved, setSaved] = useState(() => ({
     revision,
     draft: null as CadDraft | null,
-    names: NO_IDS,
+    rows: [] as { name: string; key: string; deleted: boolean }[],
     changed: new Map<string, number>(),
-    deleted: [] as boolean[],
+    undoFrom: undefined as number | undefined,
     deadline: deadlineAfter(1000),
   }));
   if (revision !== saved.revision) {
-    setSaved({ ...saved, revision, names: NO_IDS, deadline: deadlineAfter(1000) });
+    setSaved({ ...saved, revision, rows: [], undoFrom: undefined, deadline: deadlineAfter(1000) });
   } else if (draft && saved.draft?.revision !== revision) {
     const before = Equal.equals(saved.draft?.manifest?.source, draft.manifest?.source)
       ? saved.draft
       : null;
-    const edits = draft.operations.filter(
-      (op) => !before?.operations.some((old) => Equal.equals(old, op)),
-    );
-    const sizes = draft.variableChanges.filter(
-      (size) => !before?.variableChanges.some((old) => Equal.equals(old, size)),
-    );
-    const changes = [...cadChanges(edits, draft.baseFeatures), ...sizes];
+    const { features, sizes } = changedRows(draft, before);
+    const changes = [...features, ...sizes];
+    // Undo can remove every changed row from the delta. Read it in reverse
+    // only for the pending notice, never for ranking current omissions.
+    const reverted =
+      !changes.length && before && before.historySince === draft.historySince
+        ? changedRows(before, draft)
+        : undefined;
+    const rows = reverted ? [...reverted.sizes, ...reverted.features] : changes;
     const changed = new Map(before ? saved.changed : undefined);
     for (const edit of changes) changed.set(editKey(edit), revision);
     setSaved({
       ...saved,
       draft,
-      names: changes.map((edit) => edit.name),
-      deleted: changes.map((edit) => "kind" in edit && edit.kind === "deleted"),
+      rows: rows.map((edit) => ({
+        name: edit.name,
+        key: editKey(edit),
+        deleted: !reverted && "kind" in edit && edit.kind === "deleted",
+      })),
+      undoFrom: reverted ? before?.revision : undefined,
       changed,
     });
   }
   return saved;
 }
 
+function changedRows(draft: CadDraft, before: CadDraft | null) {
+  const edits = draft.operations.filter(
+    (op) => !before?.operations.some((old) => Equal.equals(old, op)),
+  );
+  const sizes = draft.variableChanges.filter(
+    (size) => !before?.variableChanges.some((old) => Equal.equals(old, size)),
+  );
+  return { features: cadChanges(edits, draft.baseFeatures), sizes };
+}
+
 function UndrawnEdits({
+  undone,
   deleted,
   names,
   parts,
   deadline,
 }: {
+  readonly undone: boolean;
   readonly deleted: readonly boolean[];
   readonly names: readonly string[];
   readonly parts: readonly (readonly string[] | undefined)[];
@@ -841,21 +885,25 @@ function UndrawnEdits({
           return omitted?.length ? `${label} (${omitted.join(", ")})` : label;
         });
   const mixedDeletion = deleted[0] && !deleted.every(Boolean);
-  const text = deleted[0]
-    ? count && !mixedDeletion
-      ? gt`“${{ name }}” and ${{ count }} more are deleted but still shown here.`
-      : gt`“${{ name }}” is deleted but still shown here.`
-    : missing
-      ? count
-        ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
-        : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
-      : deadline !== null
+  const text = undone
+    ? count
+      ? gt`“${{ name }}” and ${{ count }} more are undone but still shown here.`
+      : gt`“${{ name }}” is undone but still shown here.`
+    : deleted[0]
+      ? count && !mixedDeletion
+        ? gt`“${{ name }}” and ${{ count }} more are deleted but still shown here.`
+        : gt`“${{ name }}” is deleted but still shown here.`
+      : missing
         ? count
-          ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
-          : gt`“${{ name }}” isn’t drawn yet.`
-        : count
-          ? gt`“${{ name }}” and ${{ count }} more can’t be shown yet. They appear once Onshape has built them.`
-          : gt`“${{ name }}” can’t be shown yet. It appears once Onshape has built it.`;
+          ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
+          : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
+        : deadline !== null
+          ? count
+            ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
+            : gt`“${{ name }}” isn’t drawn yet.`
+          : count
+            ? gt`“${{ name }}” and ${{ count }} more can’t be shown yet. They appear once Onshape has built them.`
+            : gt`“${{ name }}” can’t be shown yet. It appears once Onshape has built it.`;
   return (
     <p className="flex h-14 items-center justify-center font-medium">
       <SharedTooltipTrigger

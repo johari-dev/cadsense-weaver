@@ -4677,6 +4677,14 @@
   ],
   "5ce0a9e744bc0d05": "Formas",
   "561cb97be847181e": "Onshape",
+  "c065fcf4f2c4ea5a": [
+    "Se deshicieron los cambios en «",
+    ["name"],
+    "» y ",
+    ["count"],
+    " más, pero siguen visibles aquí."
+  ],
+  "a08720891050522a": ["Se deshizo el cambio en «", ["name"], "», pero sigue visible aquí."],
   "7fd2ef0870b81c70": [
     "«",
     ["name"],

@@ -936,7 +936,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           pickedVersion={pickedVersion}
           // What the user has chosen. The label over the model says what they see while they hold a button.
           shown={!isFlipped ? source._tag : isMilestoneChosen ? "milestone" : wanted._tag}
-          seen={onScreen && { source: onScreen.facts.source, isCurrent: onScreen.isCurrent }}
+          seen={
+            onScreen && {
+              source: onScreen.facts.source,
+              isCurrent: onScreen.isCurrent,
+              localResult: onScreen.facts.localResult,
+            }
+          }
           onShow={showShape}
           retryPreview={
             expired && missingPreview?.retry
