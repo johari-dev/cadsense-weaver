@@ -2510,13 +2510,17 @@ it.each(["moved", "deleted", "unmatched", "resized", "unchanged"])(
       featureType: kind === "moved" ? "transform" : "deleteBodies",
       parameters: [
         query("entities", bodyOf("Guide")),
-        ...(kind === "moved" ? [
-          choice("transformType", "TransformType", "TRANSLATION_3D"),
-          ...["dx", "dy", "dz"].map((parameterId) => ({
-            btType: "BTMParameterQuantity-147", parameterId, expression: "10 mm",
-          })),
-          flag("makeCopy", false),
-        ] : []),
+        ...(kind === "moved"
+          ? [
+              choice("transformType", "TransformType", "TRANSLATION_3D"),
+              ...["dx", "dy", "dz"].map((parameterId) => ({
+                btType: "BTMParameterQuantity-147",
+                parameterId,
+                expression: "10 mm",
+              })),
+              flag("makeCopy", false),
+            ]
+          : []),
       ],
     };
     const mirror = {
@@ -2533,9 +2537,14 @@ it.each(["moved", "deleted", "unmatched", "resized", "unchanged"])(
     };
     const prefix = kind === "resized" ? [...pin, ...disc("Guide", 30, "15 mm")] : seed;
     const edits = kind === "moved" || kind === "deleted" ? [prior, mirror] : [mirror];
-    const result = builder().buildPartly({
-      ...given(prefix), changesOnly: true, bodyEdits: decodeFeatures(edits),
-    }, base)!;
+    const result = builder().buildPartly(
+      {
+        ...given(prefix),
+        changesOnly: true,
+        bodyEdits: decodeFeatures(edits),
+      },
+      base,
+    )!;
     if (edits.length === 2) expect(result.features.at(-2)?.status).toBe("OK");
     if (kind === "unchanged" || kind === "resized") {
       expect(result.features.at(-1)?.status).toBe("OK");
