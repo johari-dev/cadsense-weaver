@@ -820,19 +820,29 @@ it.each(["worker first", "copy first", "worker finishes"])(
     });
     const belt = { featureId: OnshapeFeatureId.make("bolts"), name: "Bolt holes", drawn: false };
     const wall = { ...height, name: "wallHeight", expression: "7.5 in", drawn: false };
+    const floor = { ...wall, name: "zFloorTop", expression: "#zFloorBot + 0.25 in" };
     const deleted = {
       ...raised,
       revision: 7,
       operations: [{ _tag: "delete-feature", featureId: belt.featureId }],
     } as const;
-    const taller = { ...deleted, revision: 8, variableChanges: [...raised.variableChanges, wall] };
+    const extra = order === "copy first" ? [wall, floor] : [wall];
+    const taller = {
+      ...deleted,
+      revision: 8,
+      variableChanges: [...raised.variableChanges, ...extra],
+    };
     const kept = (revision: number) => ({
       rebuilding: null,
       result: withoutPreview(revision),
       retained: {
         draftRevision: 6,
         modelId: "raised",
-        coverage: { source, features: [belt], sizes: revision === 8 ? [height, wall] : [height] },
+        coverage: {
+          source,
+          features: [belt],
+          sizes: revision === 8 ? [height, ...extra] : [height],
+        },
       },
     });
     await using app = await openPanel(
@@ -869,12 +879,18 @@ it.each(["worker first", "copy first", "worker finishes"])(
         await act(() => app.cad.set({ draft: taller, rebuild: busy }));
         await act(() => vi.advanceTimersByTime(1000));
         steady();
-        expect.soft(page.getByText("“wallHeight” isn’t drawn yet.").elements()).toHaveLength(1);
+        const waiting =
+          extra.length === 2
+            ? "“wallHeight” and 1 more aren’t drawn yet."
+            : "“wallHeight” isn’t drawn yet.";
+        expect.soft(page.getByText(waiting).elements()).toHaveLength(1);
         await act(() => app.cad.set({ rebuild: kept(8) }));
       }
       steady();
       expect
-        .soft(page.getByText(/“wallHeight” and 1 more can’t be shown yet/).elements())
+        .soft(
+          page.getByText(`“wallHeight” and ${extra.length} more can’t be shown yet.`).elements(),
+        )
         .toHaveLength(1);
       await act(() =>
         app.cad.set({
@@ -919,8 +935,7 @@ it("names the deletion separately from a missing size", async () => {
     }),
   );
   const notice = page.getByText(/“Bolt holes” is deleted but still shown here\./);
-  await expect.element(notice, { timeout: 4000 }).toBeVisible();
-  expect(notice.element().textContent).toContain("+1");
+  await expect.element(notice, SLOW).toHaveTextContent("+1");
   await notice.hover();
   await expect.element(page.getByText("Bolt holes, width"), { timeout: 4000 }).toBeVisible();
 });
