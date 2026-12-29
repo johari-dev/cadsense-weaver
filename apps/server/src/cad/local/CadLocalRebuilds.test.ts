@@ -698,7 +698,7 @@ const reverseSolids = [
   removeBodies(`qSubtraction(${otherSolids}, ${madeBy("copy")})`),
 ];
 
-it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial"])(
+it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial", "pattern"])(
   "keeps the mirror on a plate resized %s",
   (order) =>
     run(
@@ -753,6 +753,7 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial"]
         }
         if (order === "first" || order === "partial") yield* setValues(world, { thk: "20 mm" });
         if (order === "shadowed") yield* setValues(world, { width: "90 mm", thk: "20 mm" });
+        if (order === "pattern") yield* setValues(world, { thk: "20 mm" });
         yield* world.edit(mine, [
           addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
           addLast(reverseSolids[1]!, reflect.featureId),
@@ -767,6 +768,42 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial"]
             addLast(unavailable, panel.at(-1)!.featureId),
             addLast(dependent, unavailable.featureId),
           ]);
+        }
+        if (order === "pattern") {
+          const row = decodeFeature({
+            btType: "BTMFeature-134",
+            featureId: "row",
+            featureType: "linearPattern",
+            name: "Row",
+            parameters: [
+              {
+                btType: "BTMParameterEnum-145",
+                enumName: "PatternType",
+                value: "PART",
+                parameterId: "patternType",
+              },
+              {
+                btType: "BTMParameterEnum-145",
+                enumName: "NewBodyOperationType",
+                value: "NEW",
+                parameterId: "operationType",
+              },
+              bodyPick("entities", otherSolids),
+              bodyPick("directionOne", 'qCreatedBy(makeId("Top"), EntityType.FACE)'),
+              {
+                btType: "BTMParameterQuantity-147",
+                parameterId: "distance",
+                expression: "2 * #thk",
+              },
+              {
+                btType: "BTMParameterQuantity-147",
+                parameterId: "instanceCount",
+                isInteger: true,
+                expression: "floor((#width / #thk - 1) / 2) + 1",
+              },
+            ],
+          });
+          yield* world.edit(mine, [addLast(row, panel.at(-1)!.featureId)]);
         }
         if (order === "last") {
           const mirror = yield* world.rebuild();
@@ -801,9 +838,11 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial"]
             ? [false, false, true, true]
             : updated
               ? [false, true, true, true]
-              : order === "insert"
-                ? [false, true, true]
-                : [true, true],
+              : order === "pattern"
+                ? [true, true, true]
+                : order === "insert"
+                  ? [false, true, true]
+                  : [true, true],
         );
         assert.deepEqual(
           result.coverage?.sizes.map((s) => s.drawn),
@@ -814,7 +853,13 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial"]
               : [true],
         );
         const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
-        assert.lengthOf(header.parts, 2);
+        assert.lengthOf(header.parts, order === "pattern" ? 3 : 2);
+        if (order === "pattern")
+          assert.closeTo(
+            header.parts[2]!.transform[14]! - header.parts[1]!.transform[14]!,
+            0.04,
+            1e-6,
+          );
         assert.strictEqual(header.parts[0]!.partId, "two");
         const moved = header.parts[1]!;
         assert.match(moved.partId, /^local:copy:/);

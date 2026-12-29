@@ -708,6 +708,7 @@ export const makeBuilder = (
         original.features,
         { file: shown.file, made: shown.made, doubtful: shown.doubtful },
         (f, reason) => issues.set(f.featureId, reason),
+        (text, kind) => runtime.dialogQuantity(draft.rebuild.context, text, kind),
       );
       const features = [
         ...states,

@@ -188,7 +188,9 @@ export function literalLength(expression: string) {
   return Math.abs(value) <= 500 ? value : null;
 }
 
-function placements(type: string, params: ParametersById) {
+type Quantity = (expression: string, kind: "distance" | "count") => number | null;
+
+function placements(type: string, params: ParametersById, quantity?: Quantity) {
   // A new parameter can change the meaning of the operation. Only accept
   // the options read on this branch, even if the others look harmless.
   const used = new Set(["entities"]);
@@ -207,7 +209,15 @@ function placements(type: string, params: ParametersById) {
   };
   const direction = (key: string, suffix: string): Offset | null => {
     const axis = planeOf(read(key));
-    const distance = lengthOf(read("distance" + suffix));
+    const param = read("distance" + suffix);
+    const distance =
+      lengthOf(param) ??
+      (type === "linearPattern" &&
+      param?.btType === "BTMParameterQuantity-147" &&
+      !param.isInteger &&
+      param.expression
+        ? (quantity?.(param.expression, "distance") ?? null)
+        : null);
     const reverse = flag("oppositeDirection" + suffix);
     if (axis === null || distance === null || distance < 1e-5 || reverse === null) return null;
     // The Front plane's normal is -Y.
@@ -255,7 +265,9 @@ function placements(type: string, params: ParametersById) {
     const count =
       n?.btType === "BTMParameterQuantity-147" && /^\d+$/.test(n.expression?.trim() ?? "")
         ? Number(n.expression)
-        : 0;
+        : n?.btType === "BTMParameterQuantity-147" && n.isInteger && n.expression
+          ? (quantity?.(n.expression, "count") ?? 0)
+          : 0;
     const centered = flag("isCentered" + suffix);
     if (!offset || count < 1 || count > 2500 || centered === null) return null;
     return { offset, count, start: centered ? 1 - count : 0 };
@@ -359,6 +371,7 @@ export function previewBodies(
     doubtful?: readonly { partId: string }[];
   },
   unavailable?: (feature: OnshapeFeature, reason: string) => void,
+  quantity?: Quantity,
 ) {
   const base = readShapeFile(file);
   const { bodyQueries, parts } = base.header;
@@ -449,7 +462,7 @@ export function previewBodies(
     }
     if (!picked.size || [...picked].some((id) => !solids.has(id) || !live.has(id))) return null;
     if (featureType === "deleteBodies" && params.size === 1) return { picked, operation: null };
-    const operation = placements(featureType, params);
+    const operation = placements(featureType, params, quantity);
     return operation && { picked, operation };
   };
   let applied = false;
