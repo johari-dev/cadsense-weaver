@@ -221,9 +221,10 @@ const connect = Effect.fn("connect")(function* (
         rebuild: (input) =>
           isDiskFull
             ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
-            : local
-                .rebuild(input)
-                .pipe(Effect.tap((result) => Queue.offer(finished, result.draftRevision))),
+            : local.rebuild(input).pipe(
+                Effect.map(picture),
+                Effect.tap((result) => Queue.offer(finished, result.draftRevision)),
+              ),
       })),
       Layer.provide(
         // The real engine. Only where the models are kept is stood in for.
@@ -847,6 +848,99 @@ live("a failed local build reports a saved edit without promising another pictur
   }),
 );
 
+// A solved point can cross either axis. A late drawing must reach only one caller,
+// without losing a simultaneous refusal or attributing an old sketch to a new edit.
+const movedPoints = (result: CadLocalResult): CadLocalResult => ({
+  ...result,
+  partly: {
+    modelId: "partial",
+    features: [],
+    made: [],
+    doubtful: [],
+    leftOut: [],
+    sketchMoves: [
+      ...["pin", "hole"].map((entityId) => ({
+        featureId: OnshapeFeatureId.make("row"),
+        entityId,
+        drawn: [-0.0941, 0.02] as const,
+        solved: [0.0941, 0.02] as const,
+      })),
+      {
+        featureId: OnshapeFeatureId.make("edge"),
+        entityId: "slot",
+        drawn: [0, 0.02],
+        solved: [0, -0.02],
+      },
+      {
+        featureId: OnshapeFeatureId.make("offset"),
+        entityId: "boss",
+        drawn: [0.05, 0],
+        solved: [0.03, 0],
+      },
+    ],
+  },
+});
+
+live("cad_edit names moved sketch points once alongside a new refusal", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    agent.picture(movedPoints);
+    agent.afterSave(agent.show({ ...refusedPreview, draftRevision: 2 }));
+    const answer = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update(plateIds.plate, quantity("depth", "4 mm"))],
+    });
+    const text = answer.preview?.join(" ");
+    expect(text).toMatch(/row.*pin.*hole.*x -94\.1 to \+94\.1 mm/);
+    expect(text).toMatch(/left.*first.*origin second/);
+    expect(text).toMatch(/edge.*slot.*y \+20 to -20 mm/);
+    expect(text).toMatch(/above.*origin first/);
+    expect(text).toMatch(/offset.*boss.*x \+50 to \+30 mm/);
+    expect(text).not.toContain("right");
+    expect(text).toMatch(/depend.*not drawn/);
+    expect(text).toContain("Radius too large");
+    expect((yield* agent.call("cad_read")).preview).toBeUndefined();
+  }),
+);
+
+live("a late sketch warning reaches only one concurrent CAD call and skips stale drawings", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    yield* agent.build;
+    const source = agent.drafts.get(mine)!.manifest!.source;
+    agent.picture((result) => ({
+      ...movedPoints(result),
+      coverage: {
+        source: { ...source, elementId: OnshapeElementId.make("7".repeat(24)) },
+        features: [],
+        sizes: [],
+      },
+    }));
+    expect((yield* agent.call("cad_read")).preview).toBeUndefined();
+    agent.picture((result) => ({ ...movedPoints(result), draftRevision: 0 }));
+    expect((yield* agent.call("cad_read")).preview).toBeUndefined();
+    agent.picture(movedPoints);
+    const answers = yield* Effect.all([agent.call("cad_read"), agent.call("cad_check")], {
+      concurrency: "unbounded",
+    });
+    expect(answers.filter(({ preview }) => preview?.join(" ").includes("pin"))).toHaveLength(1);
+  }),
+);
+
+live("the next edit reports late sketch moves against the revision it replaced", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    yield* agent.build;
+    agent.picture((result) => (result.draftRevision === 1 ? movedPoints(result) : result));
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [update(plateIds.plate, quantity("depth", "4 mm"))],
+    });
+    expect(saved.preview?.join(" ")).toMatch(/revision 1 before this edit.*pin/);
+    expect((yield* agent.call("cad_read")).preview).toBeUndefined();
+  }),
+);
+
 live("a slow build outlives the edit, and a check never measures the previous drawing", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);
@@ -878,10 +972,13 @@ live("a slow build outlives the edit, and a check never measures the previous dr
     expect(before.parts).toEqual([]);
     expect(before.revision).toBe(2);
     expect(agent.scheduled).toEqual([saved.revision]);
+    agent.picture(movedPoints);
     yield* Deferred.succeed(gate, undefined);
     expect(yield* agent.finished).toBe(saved.revision);
     const after = yield* agent.call("cad_check");
     expect(after.parts.join(" ")).toContain("96 x");
+    expect(after.preview?.join(" ")).toContain("pin");
+    expect((yield* agent.call("cad_read")).preview).toBeUndefined();
   }),
 );
 

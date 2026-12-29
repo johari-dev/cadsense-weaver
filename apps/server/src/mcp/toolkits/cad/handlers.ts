@@ -17,6 +17,7 @@ import type { Toolkit } from "effect/ai";
 
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
+import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
@@ -47,7 +48,7 @@ import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { withObviousConstraints, withoutOutdated } from "./obviousConstraints.ts";
 import { incompleteInputs, newProblems, unknownName } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
-import { currentVerdict, previewNotice, scheduleCheck } from "./preview.ts";
+import { currentVerdict, previewNotice, scheduleCheck, sketchNotice } from "./preview.ts";
 import { rebuildDraft } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
 import { settled } from "./settled.ts";
@@ -508,7 +509,7 @@ const handlersWith = (
           // Looking for the bodies can take long, and the robot can have been synced meanwhile.
           const late = (yield* partLag) ?? lag;
           const looks = isOnlyNames ? looksWith(draft, meant, bodies).looks : null;
-          return { operations, held, variableChanges, meant, refused, late, looks, bodies };
+          return { draft, operations, held, variableChanges, meant, refused, late, looks, bodies };
         });
         const ready = yield* inTime(preparing, yield* left(PREPARED_BY_MS));
         if (ready === null)
@@ -520,6 +521,8 @@ const handlersWith = (
         const batches = yield* CadBatches.CadBatches;
         const caller = (yield* McpInvocationContext.McpInvocationContext).thread;
         const verdict = yield* currentVerdict(batches, caller);
+        const local = yield* CadLocalRebuilds.CadLocalRebuilds;
+        const previous = yield* local.current({ threadId: thread });
         const drawn = yield* inTime(
           mirror
             .updateDraft(
@@ -541,11 +544,12 @@ const handlersWith = (
           );
         // The edit is saved, so nothing after this may look like a failed edit, not even a defect.
         const localBy = (yield* Clock.currentTimeMillis) - startedAt + LOCAL_RESULT_MS;
-        const prior = previewNotice(
+        const notices = previewNotice(
           caller,
           (yield* currentVerdict(batches, caller, revision)) ?? verdict,
           revision,
         );
+        notices.push(...sketchNotice(caller, previous.result, ready.draft, true));
         let savedRevision = drawn.revision;
         return yield* Effect.gen(function* () {
           const named =
@@ -595,7 +599,7 @@ const handlersWith = (
               problems,
               rebuilt: [
                 "Saved in the draft. The panel previews separately.",
-                ...(!warning && problems.length === 0 && prior.length === 0
+                ...(!warning && problems.length === 0 && notices.length === 0
                   ? [
                       "Answer now without further reads or views. Give the old and new values without variable names.",
                     ]
@@ -628,6 +632,7 @@ const handlersWith = (
             looseSketches(operations, after.workingFeatures),
           ].flatMap((line) => (line === null ? [] : [clip(line)]));
           const stillNotNamed = allRefused.filter((one) => !isSetAlready(after, seen, one));
+          notices.push(...sketchNotice(caller, result, after));
           return {
             revision: named.revision,
             changes,
@@ -663,7 +668,7 @@ const handlersWith = (
               }),
             ),
           ),
-          Effect.map((answer) => (prior.length ? { ...answer, preview: prior } : answer)),
+          Effect.map((answer) => (notices.length ? { ...answer, preview: notices } : answer)),
         );
       }).pipe(withUserWords),
     // From the first moment, because agents ask for the result in the same one.

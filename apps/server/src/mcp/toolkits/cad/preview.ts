@@ -1,8 +1,17 @@
-import type { CadDraftCause, CadDraftVerdict, ThreadId } from "@t3tools/contracts";
+import type {
+  CadDraft,
+  CadDraftCause,
+  CadDraftVerdict,
+  CadLocalResult,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
+import type * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
+import type * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import type { McpThreadCaller } from "../../McpInvocationContext.ts";
 import { inTime } from "./inTime.ts";
+import { matchesDraft } from "./rebuilt.ts";
 
 export const currentVerdict = (
   batches: CadBatches.CadBatches["Service"],
@@ -34,6 +43,84 @@ export const scheduleCheck =
 // The registry keeps this caller for the lifetime of its credential, across all CAD tools.
 const delivered = new WeakMap<McpThreadCaller, { revision: number; causes: Set<string> }>();
 
+const seenFor = (caller: McpThreadCaller, revision: number) => {
+  const seen = delivered.get(caller);
+  if (seen && seen.revision > revision) return null;
+  if (seen?.revision === revision) return seen.causes;
+  const causes = new Set<string>();
+  delivered.set(caller, { revision, causes });
+  return causes;
+};
+
+const mm = (value: number) => `${value > 0 ? "+" : ""}${Number((value * 1000).toPrecision(5))}`;
+
+/** These are solved sketch coordinates, independent of any Onshape refusal. */
+export const sketchNotice = (
+  caller: McpThreadCaller,
+  result: CadLocalResult | null,
+  draft: CadDraft,
+  beforeEdit = false,
+) => {
+  const moves = result?.partly?.sketchMoves;
+  if (!result || !moves?.length || !matchesDraft(result, draft)) return [];
+  const seen = seenFor(caller, draft.revision);
+  if (!seen || seen.has("sketchMoves")) return [];
+  const groups = new Map<string, { feature: string; points: Set<string>; change: string }>();
+  const hints = new Set<string>();
+  for (const { featureId, entityId, drawn, solved } of moves) {
+    for (const axis of [0, 1] as const) {
+      if (mm(drawn[axis]) === mm(solved[axis])) continue;
+      const change = `${axis === 0 ? "x" : "y"} ${mm(drawn[axis])} to ${mm(solved[axis])} mm`;
+      const key = `${featureId}/${change}`;
+      const group = groups.get(key) ?? { feature: featureId, points: new Set<string>(), change };
+      group.points.add(entityId);
+      groups.set(key, group);
+      // The fixed end can be another point, away from the origin.
+      if (drawn[axis] * solved[axis] >= 0 || Math.abs(drawn[axis] + solved[axis]) > 1e-7) continue;
+      const negative = drawn[axis] < 0;
+      const side =
+        axis === 0 ? (negative ? "on the left" : "on the right") : negative ? "below" : "above";
+      const order = negative
+        ? "the point first and the origin second"
+        : "the origin first and the point second";
+      hints.add(
+        `To put the point ${side} with a positive ALIGNED distance from the origin, name ${order}.`,
+      );
+    }
+  }
+  if (!groups.size) return [];
+  seen.add("sketchMoves");
+  return [
+    `Check the sketch dimensions in draft revision ${draft.revision}${beforeEdit ? " before this edit" : ""}.`,
+    ...Array.from(groups.values())
+      .slice(0, 12)
+      .map(({ feature, points, change }) =>
+        `In ${feature} the dimensions put ${[...points].join(", ")} on the opposite side from where you drew them (${change}).`.slice(
+          0,
+          500,
+        ),
+      ),
+    ...(groups.size > 12 ? [`${groups.size - 12} more sketch movements.`] : []),
+    ...hints,
+    "Features that depend on these sketches are not drawn until the dimensions are corrected.",
+  ];
+};
+
+/** Sample a finished drawing only. Reopen the draft only to verify an unseen warning. */
+export const lateSketch = Effect.fnUntraced(function* (
+  caller: McpThreadCaller,
+  local: CadLocalRebuilds.CadLocalRebuilds["Service"],
+  mirror: CadMirror.CadMirror["Service"],
+) {
+  const input = { threadId: caller.threadId };
+  const { result } = yield* local.current(input);
+  if (!result?.partly?.sketchMoves?.length) return [];
+  const seen = delivered.get(caller);
+  if (seen?.revision === result.draftRevision && seen.causes.has("sketchMoves")) return [];
+  const draft = yield* inTime(mirror.readDraft(input).pipe(Effect.orElseSucceed(() => null)), 100);
+  return draft ? sketchNotice(caller, result, draft) : [];
+});
+
 const describe = (cause: CadDraftCause) => {
   switch (cause._tag) {
     case "failed": {
@@ -59,20 +146,16 @@ export const previewNotice = (
   if (!verdict || verdict._tag !== "disagrees") return [];
   const revision = verdict.draftRevision;
   if (beforeEdit !== undefined && revision !== beforeEdit) return [];
-  let seen = delivered.get(caller);
-  if (seen && seen.revision > revision) return [];
-  if (!seen || seen.revision !== revision) {
-    seen = { revision, causes: new Set() };
-    delivered.set(caller, seen);
-  }
+  const seen = seenFor(caller, revision);
+  if (!seen) return [];
   const lines: string[] = [];
   for (const cause of verdict.causes) {
     const id = cause._tag === "failed" ? cause.problem.featureId : cause.partId;
     const key = `${cause._tag}/${id}`;
-    if (seen.causes.has(key)) continue;
+    if (seen.has(key)) continue;
     const line = describe(cause);
     if (line === null) continue;
-    if (lines.length < 12) seen.causes.add(key);
+    if (lines.length < 12) seen.add(key);
     lines.push(line.slice(0, 500));
   }
   if (!lines.length) return [];

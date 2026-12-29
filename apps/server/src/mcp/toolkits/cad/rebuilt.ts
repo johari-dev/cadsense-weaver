@@ -82,6 +82,10 @@ const describeRebuild = (
   ];
 };
 
+export const matchesDraft = (result: CadLocalResult, draft: CadDraft) =>
+  result.draftRevision === draft.revision &&
+  (!result.coverage || sameJson(result.coverage.source, draft.manifest?.source));
+
 /** A check only samples the local state. An edit starts the build and can leave it running. */
 export const rebuildDraft = Effect.fn("CadToolkit.rebuildDraft")(function* (
   threadId: ThreadId,
@@ -96,10 +100,7 @@ export const rebuildDraft = Effect.fn("CadToolkit.rebuildDraft")(function* (
   if (built && Result.isFailure(built))
     return { lines: ["Saved in the draft. This computer could not draw it."], result: null };
   const result = built?.success ?? (yield* rebuilds.current({ threadId })).result;
-  if (
-    result?.draftRevision === draft.revision &&
-    (!result.coverage || sameJson(result.coverage.source, draft.manifest?.source))
-  )
+  if (result && matchesDraft(result, draft))
     return { lines: describeRebuild(draft, result), result };
   return {
     lines: [
