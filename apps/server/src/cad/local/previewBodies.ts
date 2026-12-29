@@ -16,9 +16,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { isJsonObject } from "../batch/sameFeatureJson.ts";
+import { BUILT_IN } from "../mirror/featureList.ts";
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
 
-function actsOnBodies(f: OnshapeFeature) {
+export function actsOnBodies(f: OnshapeFeature) {
   if (f.namespace) return false;
   if (f.featureType === "transform" || f.featureType === "deleteBodies") return true;
   if (f.featureType !== "mirror" && f.featureType !== "linearPattern") return false;
@@ -29,6 +30,18 @@ function actsOnBodies(f: OnshapeFeature) {
     )
   );
 }
+
+// These definitions can be solved without running the intervening solid
+// operations. Their supports still have to be checked in source order.
+const references = new Set([
+  "newSketch",
+  "cPlane",
+  "cAxis",
+  "cPoint",
+  "mateConnector",
+  "assignVariable",
+]);
+export const isReference = (f: OnshapeFeature) => !f.namespace && references.has(f.featureType);
 
 // Only standard features added after the last synced feature can use the synced body's identity.
 export function bodyEdits(draft: CadDraft, mode: "worker" | "estimate" = "worker") {
@@ -59,13 +72,10 @@ export function bodyEdits(draft: CadDraft, mode: "worker" | "estimate" = "worker
   const last = workingFeatures.findLastIndex((f) => existing.has(f.featureId));
   if (last < 0) return null;
   const added = workingFeatures.slice(last + 1);
-  // The worker must see every operation through the last sketch, cut or
-  // feature pattern. Estimates can omit those and keep independent body edits.
-  const edits =
-    mode === "estimate"
-      ? added.filter(actsOnBodies)
-      : added.slice(added.findLastIndex((f) => !actsOnBodies(f)) + 1);
-  return edits.length ? edits : null;
+  // Keep the suffix in order so each reference sees the right set of bodies.
+  const first = added.findIndex(actsOnBodies);
+  if (first < 0) return null;
+  return mode === "estimate" ? added.filter(actsOnBodies) : added.slice(first);
 }
 
 const Parameter = Schema.Struct({
@@ -97,7 +107,7 @@ const Standard = Schema.Struct({
 });
 const standard = Schema.decodeUnknownOption(Standard, { onExcessProperty: "error" });
 
-function pick(parameter: typeof Parameter.Type | undefined) {
+function pickText(parameter: typeof Parameter.Type | undefined) {
   const [query, ...others] = parameter?.queries ?? [];
   if (
     parameter?.btType !== "BTMParameterQueryList-148" ||
@@ -107,7 +117,12 @@ function pick(parameter: typeof Parameter.Type | undefined) {
   )
     return null;
   if (query.queryString.length > 64_000) return null;
-  const text = query.queryString.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "");
+  return query.queryString.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "");
+}
+
+function pick(parameter: typeof Parameter.Type | undefined) {
+  const text = pickText(parameter);
+  if (!text) return null;
   const { expression, diagnostics } = parseExpression(sourceFile("pick", text));
   return diagnostics.length ? null : expression;
 }
@@ -133,6 +148,71 @@ function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE") {
   const args = call(expr, "qCreatedBy", 2);
   const id = args && call(args[0], "makeId", 1)?.[0];
   return args && id?.kind === "String" && member(args[1], "EntityType", type) ? id.value : null;
+}
+
+// A query ranked over the engine prefix can pick a different face once
+// copies exist. Only take direct picks by maker. Guides can also collect
+// several named points, provided every maker was checked.
+export function simplePlacement(
+  text: string,
+  parents?: ReadonlySet<string>,
+  oneSketchVertex?: (pick: string) => boolean,
+) {
+  const source = sourceFile("placement", text.replace(/^\s*query\s*=\s*|\s*;\s*$/g, ""));
+  const { expression, diagnostics } = parseExpression(source);
+  const direct = (e: Expression): boolean => {
+    if (parents) {
+      const union = call(e, "qUnion", 1)?.[0];
+      if (union?.kind === "Array") return union.elements.every(direct);
+      const points = call(e, "qBodyType", 2);
+      if (points && member(points[1], "BodyType", "POINT")) {
+        return (
+          direct(points[0]!) && !!oneSketchVertex?.(source.text.slice(e.span.start, e.span.end))
+        );
+      }
+      const saved = call(e, "qCompressed", 3);
+      if (saved) {
+        const [version, packed, root] = saved;
+        return (
+          version?.kind === "Number" &&
+          version.value === 1 &&
+          packed?.kind === "String" &&
+          root?.kind === "Identifier" &&
+          !root.namespace.length &&
+          root.name === "id" &&
+          ((parents.size > 0 && [...parents].every((id) => BUILT_IN.has(id))) ||
+            !!oneSketchVertex?.(source.text.slice(e.span.start, e.span.end)))
+        );
+      }
+    }
+    const sketch = call(e, "sketchEntityQuery", 3);
+    const args =
+      sketch ?? call(e, "qCreatedBy", 2) ?? call(e, "qCapEntity", 3) ?? call(e, "qSketchRegion", 2);
+    if (
+      !args ||
+      !args
+        .slice(1)
+        .every(
+          (a) =>
+            a.kind === "String" ||
+            a.kind === "Boolean" ||
+            (a.kind === "Member" && a.object.kind === "Identifier"),
+        )
+    )
+      return false;
+    const id = args[0];
+    const maker =
+      sketch &&
+      id?.kind === "Binary" &&
+      id.operator === "+" &&
+      id.right.kind === "String" &&
+      id.right.value === "wireOp"
+        ? id.left
+        : id;
+    const name = call(maker, "makeId", 1)?.[0];
+    return name?.kind === "String" && (!parents || parents.has(name.value));
+  };
+  return !diagnostics.length && expression !== null && direct(expression);
 }
 
 // Evaluate only std query constructors. A saved selection must not run
@@ -182,6 +262,20 @@ function planeOf(param: typeof Parameter.Type | undefined) {
   return id === "Right" ? 0 : id === "Front" ? 1 : id === "Top" ? 2 : null;
 }
 
+/** Even a body-only edit can need the worker's solved construction geometry. */
+export function needsPlacement(feature: OnshapeFeature) {
+  if (isReference(feature)) return true;
+  if (feature.featureType !== "mirror" && feature.featureType !== "linearPattern") return false;
+  const decoded = Option.getOrNull(standard(feature));
+  return decoded?.parameters.some(
+    (p) =>
+      (p.parameterId === "mirrorPlane" ||
+        p.parameterId === "directionOne" ||
+        p.parameterId === "directionTwo") &&
+      planeOf(p) === null,
+  );
+}
+
 // No expression evaluation here. In particular, a resolved value alongside
 // a variable expression may belong to an older version of the studio.
 const meters = new Map([
@@ -204,12 +298,19 @@ export function literalLength(expression: string) {
 
 type Quantity = (expression: string, kind: "distance" | "count") => number | null;
 
+export type MirrorPlane = { normal: Offset; origin: Offset };
+type Reflection = number | MirrorPlane;
+
+export type Present = (syncedId: string) => boolean;
+
 type Solved = {
+  reference: (feature: OnshapeFeature, present: Present) => boolean;
   quantity: Quantity;
-  line: (id: string, query: Expression) => Offset | null;
+  direction: (query: string, present: Present) => Offset | null;
+  plane: (query: string, present: Present) => MirrorPlane | null;
 };
 
-function placements(type: string, params: ParametersById, solved?: Solved) {
+function placements(type: string, params: ParametersById, present: Present, solved?: Solved) {
   // A new parameter can change the meaning of the operation. Only accept
   // the options read on this branch, even if the others look harmless.
   const used = new Set(["entities"]);
@@ -242,10 +343,9 @@ function placements(type: string, params: ParametersById, solved?: Solved) {
     if (distance === null || distance < 1e-5 || reverse === null) return null;
     if (axis === null) {
       if (type !== "linearPattern" || !solved) return null;
-      const query = pick(selection);
-      const id = query && creator(query, "EDGE");
-      if (!query || !id) return null;
-      const unit = solved.line(id, query);
+      const query = pickText(selection);
+      if (!query) return null;
+      const unit = solved.direction(query, present);
       const scale = reverse ? -distance : distance;
       return unit && [unit[0] * scale, unit[1] * scale, unit[2] * scale];
     }
@@ -254,7 +354,7 @@ function placements(type: string, params: ParametersById, solved?: Solved) {
     delta[axis] = reverse !== (axis === 1) ? -distance : distance;
     return delta;
   };
-  const done = (offsets: readonly Offset[], copy = true, mirror: number | null = null) =>
+  const done = (offsets: readonly Offset[], copy = true, mirror: Reflection | null = null) =>
     used.size === params.size && offsets.length ? { offsets, copy, mirror } : null;
 
   if (type === "transform") {
@@ -277,10 +377,11 @@ function placements(type: string, params: ParametersById, solved?: Solved) {
 
   if (choice("operationType", "NewBodyOperationType") !== "NEW") return null;
   if (type === "mirror") {
-    const axis = planeOf(read("mirrorPlane"));
-    return axis !== null && choice("patternType", "MirrorType") === "PART"
-      ? done([zero], true, axis)
-      : null;
+    const selection = read("mirrorPlane");
+    const query = pickText(selection);
+    if (!query || choice("patternType", "MirrorType") !== "PART") return null;
+    const plane = planeOf(selection) ?? solved?.plane(query, present);
+    return plane == null ? null : done([zero], true, plane);
   }
   if (
     type !== "linearPattern" ||
@@ -352,7 +453,7 @@ function placed(
   part: CadPart,
   id: string,
   featureId: OnshapeFeatureId,
-  axis: number | null,
+  axis: Reflection | null,
   offset: Offset,
   copy: boolean,
 ): CadPart {
@@ -362,8 +463,19 @@ function placed(
     transform: part.transform.map((value, i) => {
       if (axis === null) return value + (offset[i - 12] ?? 0);
       const localX = i < 4;
-      const worldNormal = i % 4 === axis;
-      return localX !== worldNormal ? -value : value;
+      if (typeof axis === "number") return localX !== (i % 4 === axis) ? -value : value;
+      // Reflect the three basis vectors and the translation in world space.
+      // Only the translation is a point, measured from the plane origin.
+      const k = i % 4;
+      if (k === 3) return value;
+      const start = i - k;
+      const origin = start === 12 ? axis.origin : zero;
+      const dot = axis.normal.reduce(
+        (sum, n, j) => sum + n * (part.transform[start + j]! - origin[j]!),
+        0,
+      );
+      const reflected = value - 2 * axis.normal[k]! * dot;
+      return localX ? -reflected : reflected;
     }),
     faceIds: part.faceIds.map((_, i) => id + "/f" + i),
     edgeIds: part.edgeIds.map((edge, i) => edge && id + "/e" + i),
@@ -457,6 +569,10 @@ export function previewBodies(
   if (!source.header.parts.every(fits)) return null;
   const reflected = mirrored(source);
   const doubtful = new Set(resized?.doubtful?.map((p) => p.partId));
+  // A moved body still answers to its original id, but its old face
+  // no longer supplies the position of a subsequent mirror.
+  const present: Present = (id) =>
+    live.get(id)?.part.partId === (ids.get(id) ?? id) && !doubtful.has(id);
   const deleted = new Set<string>();
   const omitted = new Set(resized?.omitted);
   const made = new Set<string>();
@@ -500,17 +616,27 @@ export function previewBodies(
     }
     if (!picked.size || [...picked].some((id) => !solids.has(id) || !live.has(id))) return null;
     if (featureType === "deleteBodies" && params.size === 1) return { picked, operation: null };
-    const operation = placements(featureType, params, solved);
+    const operation = placements(featureType, params, present, solved);
     return operation && { picked, operation };
   };
   const targets = new Map<string, readonly string[]>();
   let applied = false;
   let refusal: string;
+  let needsEngine = false;
   for (const feature of edits) {
     const { featureId } = feature;
     if (byFeature.has(featureId)) return null;
     refusal = "The local drawing cannot apply this operation to the available bodies.";
-    const step = prepare(feature);
+    if (solved && isReference(feature)) {
+      if (solved.reference(feature, present)) continue;
+      if (!unavailable) return null;
+      omitted.add(featureId);
+      unavailable(feature, "The local drawing cannot verify the geometry for this reference.");
+      continue;
+    }
+    if (!actsOnBodies(feature)) needsEngine = true;
+    if (needsEngine) refusal = "The local engine cannot continue from the drawn bodies.";
+    const step = needsEngine ? null : prepare(feature);
     if (!step) {
       if (!unavailable) return null;
       omitted.add(featureId);
@@ -546,7 +672,7 @@ export function previewBodies(
         live.set(key, {
           origin,
           signs:
-            !signs || offset[0] || offset[1]
+            !signs || offset[0] || offset[1] || (mirror !== null && typeof mirror !== "number")
               ? null
               : [mirror === 0 ? -signs[0] : signs[0], mirror === 1 ? -signs[1] : signs[1]],
           from: mirror === null ? from : from === source ? reflected : source,

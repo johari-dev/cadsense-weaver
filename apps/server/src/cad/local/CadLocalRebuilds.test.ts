@@ -390,7 +390,9 @@ const startWorld = Effect.fn("startWorld")(function* (
               : copies.mirror.sizesBeforeSend(threadId, revision),
           readDraft: (input) => copies.mirror.readDraft(input).pipe(Effect.map(withManifest)),
           committedSizes: (input) =>
-            copies.mirror.committedSizes(input).pipe(Stream.map(withManifest)),
+            copies.mirror
+              .committedSizes(input)
+              .pipe(Stream.map(({ draft, before }) => ({ draft: withManifest(draft), before }))),
           sketchText: () => Effect.sync(() => text && text.path),
           whileRestorable: (input, save) =>
             Effect.suspend(() => beforeMilestone).pipe(
@@ -780,7 +782,7 @@ const bodyPick = (parameterId: string, text: string) => ({
 });
 const madeBy = (id: string) => `qCreatedBy(makeId("${id}"), EntityType.BODY)`;
 const solids = `qBodyType(qUnion([${madeBy("tool")}, ${madeBy("tool")}, ${madeBy("spent")}]), BodyType.SOLID)`;
-const mirrorOf = (pick: string) =>
+const mirrorOf = (pick: string, plane = 'qCreatedBy(makeId("Right"), EntityType.FACE)') =>
   decodeFeature({
     btType: "BTMFeature-134",
     featureId: "copy",
@@ -800,7 +802,7 @@ const mirrorOf = (pick: string) =>
         value: "NEW",
       },
       bodyPick("entities", pick),
-      bodyPick("mirrorPlane", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+      bodyPick("mirrorPlane", plane),
     ],
   });
 const reflect = mirrorOf(solids);
@@ -839,8 +841,19 @@ const reverseSolids = [
   removeBodies(`qSubtraction(${otherSolids}, ${madeBy("copy")})`),
 ];
 
-it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial", "pattern"])(
+const resizeOrders = [
+  "first",
+  "last",
+  "insert",
+  "insert + edit",
+  "shadowed",
+  "partial",
+  "pattern",
+  "after",
+];
+it.live.each(resizeOrders)(
   "keeps the mirror on a plate resized %s",
+  // A later engine feature has to wait for the mirrored bodies.
   (order) =>
     run(
       Effect.gen(function* () {
@@ -892,13 +905,21 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial",
           ]);
           yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
         }
-        if (order === "first" || order === "partial") yield* setValues(world, { thk: "20 mm" });
+        if (order === "first" || order === "partial" || order === "after")
+          yield* setValues(world, { thk: "20 mm" });
         if (order === "shadowed") yield* setValues(world, { width: "90 mm", thk: "20 mm" });
         if (order === "pattern") yield* setValues(world, { thk: "20 mm", unused: "20 mm" });
         yield* world.edit(mine, [
           addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
           addLast(reverseSolids[1]!, reflect.featureId),
         ]);
+        if (order === "after") {
+          const next = custom("cut");
+          yield* world.edit(mine, [
+            addLast(next, reverseSolids[1]!.featureId),
+            addLast(decodeFeature({ ...reflect, featureId: "late" }), next.featureId),
+          ]);
+        }
         if (order === "partial") {
           const unavailable = decodeFeature({
             ...mirrorOf(madeBy("unknown")),
@@ -971,21 +992,25 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial",
           result.partly?.leftOut.map((f) => f.featureId),
           order === "partial"
             ? ["missing", "depends"]
-            : order.startsWith("insert")
-              ? ["missing"]
-              : [],
+            : order === "after"
+              ? ["cut", "late"]
+              : order.startsWith("insert")
+                ? ["missing"]
+                : [],
         );
         assert.deepEqual(
           result.coverage?.features.map((f) => f.drawn),
           order === "partial"
             ? [false, false, true, true]
-            : updated
-              ? [false, true, true, true]
-              : order === "pattern"
-                ? [true, true, true]
-                : order === "insert"
-                  ? [false, true, true]
-                  : [true, true],
+            : order === "after"
+              ? [true, true, false, false]
+              : updated
+                ? [false, true, true, true]
+                : order === "pattern"
+                  ? [true, true, true]
+                  : order === "insert"
+                    ? [false, true, true]
+                    : [true, true],
         );
         assert.deepEqual(
           result.coverage?.sizes.map((s) => s.drawn),
@@ -1080,6 +1105,11 @@ it.live.each(
         exampleBodies({ tool: ["two"], later: ["one"] }),
         [bodyPick("entities", "qAllModifiableSolidBodies()")],
       ],
+      [
+        "sketch pick",
+        exampleBodies({ tool: ["two"], later: ["one"] }),
+        [bodyPick("entities", 'sketchEntityQuery(makeId("tool"), EntityType.VERTEX, "point")')],
+      ],
       ["no body answer", exampleBodies(), []],
       ["shared body", exampleBodies({ tool: ["two"], later: ["two"] }), []],
       ["other maker", exampleBodies({ tool: ["one"], later: ["two"] }), []],
@@ -1119,7 +1149,7 @@ it.live.each(
   ),
 );
 
-it.live.each(["tool", "plate", "largest", "indexed", "unsupported", "spacing"])(
+it.live.each(["tool", "plate", "largest", "indexed", "unsupported", "spacing", "plane", "sizes"])(
   "keeps a resized drawing with a removed creator and %s selection",
   (mode) =>
     run(
@@ -1156,6 +1186,54 @@ it.live.each(["tool", "plate", "largest", "indexed", "unsupported", "spacing"])(
           }),
         );
         const all = "qBodyType(qEverything(EntityType.BODY), BodyType.SOLID)";
+        if (mode === "plane" || mode === "sizes") {
+          yield* setValues(world, { thk: "20 mm" });
+          if (mode === "plane") {
+            const plane = decodeFeature({
+              btType: "BTMFeature-134",
+              featureId: "plane",
+              featureType: "cPlane",
+              name: "Plane",
+              parameters: [
+                bodyPick(
+                  "entities",
+                  'sketchEntityQuery(makeId("guide"), EntityType.VERTEX, "point")',
+                ),
+              ],
+            });
+            const copy = mirrorOf(all, 'qCreatedBy(makeId("plane"), EntityType.FACE)');
+            yield* world.edit(mine, [
+              addLast(plane, tool.featureId),
+              addLast(copy, plane.featureId),
+              addLast(removeBodies(`qSubtraction(${all}, ${madeBy("copy")})`), copy.featureId),
+            ]);
+          }
+          const prior = yield* world.rebuild();
+          assert.isDefined(prior.partly);
+          const first = yield* world
+            .until(mine, (s) => !!s.result && s.result.draftRevision > prior.draftRevision)
+            .pipe(Effect.forkScoped);
+          yield* world.edit(mine, [{ _tag: "delete-feature", featureId: tool.featureId }]);
+          const result = yield* world.rebuild();
+          const early = yield* Fiber.join(first);
+          assert.strictEqual(early.rebuilding, result.draftRevision);
+          assert.strictEqual(early.result?.partly?.modelId, result.partly?.modelId);
+          for (const height of [0.02, 0.024]) {
+            if (height === 0.024) yield* setValues(world, { thk: "24 mm" });
+            const answer = height === 0.02 ? result : yield* world.rebuild();
+            assert.isTrue(
+              answer.coverage?.features.find((f) => f.featureId === tool.featureId)?.drawn,
+            );
+            assert.isFalse(
+              answer.coverage?.features.some((f) => f.featureId !== tool.featureId && f.drawn),
+            );
+            const saved = Buffer.from(world.saved.get(mine)!.bytes, "base64");
+            const header = readShapeFile(saved).header;
+            assert.lengthOf(header.parts, 1);
+            assert.closeTo(header.bounds.max[2] - header.bounds.min[2], height, 1e-6);
+          }
+          return;
+        }
         if (mode === "spacing") {
           const pattern = decodeFeature({
             btType: "BTMFeature-134",
@@ -4005,6 +4083,12 @@ const endings = [
   "undo omission",
   "restore solid",
   "recreated edits",
+  "renamed pair",
+  "identical survivor",
+  "updated pick",
+  "ambiguous pick",
+  "same edge",
+  "changed edge",
 ];
 it.live.each(endings)("selects and labels the previous drawing after %s", (end) =>
   run(
@@ -4061,7 +4145,9 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
               features:
                 drawingCoverage(current).coverage?.features.map((f) => ({
                   ...f,
-                  drawn: drawn && end !== "restore solid",
+                  drawn:
+                    (drawn && end !== "restore solid") ||
+                    (partial && f.featureId === "replacement"),
                 })) ?? [],
               sizes: variableChanges.map(({ elementId, name }) => ({
                 elementId,
@@ -4073,9 +4159,36 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         });
         return (yield* until(revision))!;
       });
+      const twin = { ...reflect, featureId: OnshapeFeatureId.make("twin") };
+      const edge = end === "same edge" || end === "changed edge";
+      const update = (id: string): CadOperation => ({
+        _tag: "update-feature",
+        feature: {
+          ...withoutSizes[1]!,
+          parameters: [
+            bodyPick(
+              "entities",
+              edge
+                ? `sketchEntityQuery(makeId("${id}"), EntityType.EDGE, "${end === "same edge" ? "copy" : id}")`
+                : madeBy(id),
+            ),
+          ],
+        },
+      });
+      if (
+        edge ||
+        end === "identical survivor" ||
+        end === "updated pick" ||
+        end === "ambiguous pick"
+      )
+        yield* world.edit(mine, [
+          addLast(reflect, withoutSizes[0]!.featureId),
+          ...(edge || end === "updated pick" ? [] : [addLast(twin, reflect.featureId)]),
+          ...(end === "identical survivor" ? [] : [update("copy")]),
+        ]);
       if (end === "insertion" || end === "recreated edits")
         yield* world.edit(mine, [addLast(reflect, (yield* draft).baseFeatures.at(-1)!.featureId)]);
-      if (end.startsWith("busy"))
+      if (end === "renamed pair" || end.startsWith("busy"))
         yield* world.edit(mine, [
           addLast(reverseSolids[0]!, (yield* draft).baseFeatures.at(-1)!.featureId),
           addLast(reverseSolids[1]!, reflect.featureId),
@@ -4229,6 +4342,70 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         assert.isFalse(held?.coverage.features[0]?.drawn);
         return;
       }
+      if (end === "identical survivor") {
+        yield* world.edit(mine, [{ _tag: "delete-feature", featureId: twin.featureId }]);
+        const held = (yield* publish(false)).retained;
+        assert.deepEqual(
+          held?.coverage.features.map((f) => [f.featureId, f.drawn]),
+          [
+            ["copy", true],
+            ["twin", false],
+          ],
+        );
+        return;
+      }
+      if (edge || end === "updated pick" || end === "ambiguous pick") {
+        yield* world.edit(mine, [
+          { _tag: "delete-feature", featureId: reflect.featureId },
+          ...(end === "ambiguous pick"
+            ? [{ _tag: "delete-feature" as const, featureId: twin.featureId }]
+            : []),
+          addLast(
+            { ...reflect, featureId: OnshapeFeatureId.make("replacement") },
+            withoutSizes[0]!.featureId,
+          ),
+          update("replacement"),
+        ]);
+        yield* setValues(world, { thk: "30 mm" });
+        const held = (yield* publish(false, false, !edge)).retained;
+        assert.strictEqual(held?.modelId, "plate");
+        assert.strictEqual(
+          held?.coverage.features[1]?.drawn,
+          end === "updated pick" || end === "same edge",
+        );
+        return;
+      }
+      if (end === "renamed pair") {
+        const next = OnshapeFeatureId.make("next");
+        yield* world.edit(mine, [
+          { _tag: "delete-feature", featureId: reverseSolids[1]!.featureId },
+          { _tag: "delete-feature", featureId: reflect.featureId },
+          addLast(
+            { ...reverseSolids[0]!, featureId: next, name: "New" },
+            (yield* draft).baseFeatures.at(-1)!.featureId,
+          ),
+          addLast(
+            {
+              ...removeBodies(`qSubtraction(${otherSolids}, ${madeBy("next")})`),
+              featureId: OnshapeFeatureId.make("again"),
+            },
+            next,
+          ),
+        ]);
+        yield* setValues(world, { thk: "30 mm" });
+        const held = (yield* publish(false, false, true)).retained;
+        assert.strictEqual(held?.modelId, "plate");
+        assert.deepEqual(
+          held?.coverage.features.map((f) => [f.featureId, f.drawn]),
+          [
+            ["next", true],
+            ["again", true],
+          ],
+        );
+        yield* setValues(world, { thk: "32 mm" });
+        assert.isUndefined((yield* publish(true)).retained);
+        return;
+      }
       if (end === "recreated edits") {
         const anchor = (yield* draft).baseFeatures.at(-1)!.featureId;
         let last = reflect.featureId;
@@ -4238,7 +4415,7 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
           const next = OnshapeFeatureId.make(last + "-new");
           yield* world.edit(mine, [
             { _tag: "delete-feature", featureId: last },
-            addLast({ ...reflect, featureId: next }, anchor),
+            addLast({ ...reflect, featureId: next, name: "New" }, anchor),
           ]);
           last = next;
           yield* setValues(world, thk ? { thk, gap: "9 mm" } : { gap: "9 mm" });
@@ -4246,18 +4423,14 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
           assert.strictEqual(held?.modelId, "plate");
           assert.deepEqual(
             held?.coverage.features.map((f) => [f.featureId, f.drawn, f.removed]),
-            [
-              [next, false, undefined],
-              [reflect.featureId, false, true],
-            ],
+            [[next, true, undefined]],
           );
           const size = held?.coverage.sizes.find((s) => s.name === "thk");
           assert.strictEqual(size?.drawn, thk === "22 mm");
           assert.strictEqual(!!size?.removed, !thk);
           yield* setValues(world, thk ? { thk, gap: "10 mm" } : { gap: "10 mm" });
           const replacement = yield* publish(false, false, true);
-          if (thk === "22 mm") assert.strictEqual(replacement.retained?.modelId, "plate");
-          else assert.isUndefined(replacement.retained);
+          assert.strictEqual(replacement.retained?.modelId, "plate");
           // Restore the original picture for the next combination.
           yield* world.edit(mine, [
             { _tag: "delete-feature", featureId: last },
@@ -4493,6 +4666,222 @@ it.live.each(["building", "finished", "withdrawn", "superseded"])(
           if (state.rebuilding !== first + 1)
             assert.strictEqual(state.estimate?.draftRevision, previous.result ? undefined : first);
         }
+      }),
+    ),
+);
+
+// A first save can include a formula and new features the estimate cannot
+// draw. Undo must make the same save eligible again, even after a full result.
+it.live("estimates the first height with a mirror and names the missing edits after redo", () =>
+  run(
+    Effect.gen(function* () {
+      const base = [
+        ...estimateContext(1.25).features,
+        decodeFeature({ featureId: "fixed", featureType: "importDerived", name: "Imported" }),
+      ];
+      const file = withPartDetails(estimateModel(), (p) => ({ ...p, isSolid: true }), {
+        solids: ["fixed", "bar", "post", "cap"],
+        createdBy: { fixed: ["fixed"] },
+      });
+      const world = yield* startWorld([[mine, base]], {
+        robot: true,
+        atEnd: true,
+        variableTables: [
+          studioTable(["height", "1000 mm", "1 meter"], ["seat", "960 mm", "0.96 meter"]),
+          ownTable(),
+        ],
+        estimate: (input) =>
+          Effect.sync(() => fullEstimate(file, input.value, input.target, input)),
+      });
+      world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+      yield* world.onshapeHasText("");
+      const input = { threadId: mine };
+      const initial = yield* world.mirror.readDraft(input);
+      world.showStudio(initial.manifest!.source);
+      const status = yield* SubscriptionRef.make<CadLocalRebuild>({
+        rebuilding: null,
+        result: null,
+      });
+      const seen = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
+      const pictures: Uint8Array[] = [];
+      yield* world.rebuilds
+        .withEstimates(input, SubscriptionRef.changes(status), (bytes) => {
+          pictures.push(bytes);
+          return Effect.succeed({ modelId: "estimate", relativeUrl: "/temp", release: () => {} });
+        })
+        .pipe(
+          Stream.runForEach((state) => SubscriptionRef.set(seen, state)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      const until = (matches: (state: CadLocalRebuild) => boolean) =>
+        SubscriptionRef.changes(seen).pipe(
+          Stream.filter((s) => !!s && matches(s)),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("3 seconds"),
+        );
+      yield* until(() => true);
+      const pattern = decodeFeature({
+        featureId: "rows",
+        name: "Rows",
+        featureType: "linearPattern",
+        parameters: [{ parameterId: "patternType", value: "PART" }],
+      });
+      yield* world.edit(mine, [
+        addLast(mirrorOf(otherSolids), base.at(-1)!.featureId),
+        addLast(reverseSolids[1]!, reflect.featureId),
+      ]);
+      const before = yield* world.mirror.readDraft(input);
+      const values = { height: "1250 mm", seat: "#height - 20 mm" };
+      for (const redo of [false, true]) {
+        const draft = yield* world.mirror.readDraft(input);
+        const { revision } = yield* world.mirror.updateDraft(
+          {
+            ...input,
+            revision: draft.revision,
+            operations: [
+              addLast(custom("insert"), base[0]!.featureId),
+              addLast(pattern, base.at(-1)!.featureId),
+            ],
+            variableChanges: Object.entries(values).map(([name, expression]) => ({
+              elementId: SIZES,
+              name,
+              expression,
+            })),
+          },
+          "user",
+        );
+        yield* SubscriptionRef.set(status, { rebuilding: revision, result: null });
+        const quick = (yield* until((s) => s.estimate?.draftRevision === revision))!.estimate!;
+        const { header } = readShapeFile(pictures.at(-1)!);
+        assert.closeTo(header.bounds.max[2], 1.35, 1e-6);
+        assert.closeTo(header.bounds.min[0], -0.1, 1e-6);
+        assert.deepEqual(
+          quick.coverage?.features.map((f) => [f.name, f.drawn]),
+          [
+            ["Someone's feature", false],
+            ["Rows", false],
+            ["Mirror", true],
+            ["Delete", true],
+          ],
+        );
+        assert.deepEqual(
+          quick.coverage?.sizes.map((s) => [s.name, s.drawn]),
+          [
+            ["height", true],
+            ["seat", false],
+          ],
+        );
+        yield* SubscriptionRef.set(status, {
+          rebuilding: null,
+          result: {
+            draftRevision: revision,
+            features: [],
+            leftOut: [],
+            stop: null,
+            modelId: "exact",
+          },
+        });
+        assert.isUndefined((yield* until((s) => s.result?.modelId === "exact"))?.estimate);
+        if (redo) break;
+        const changed = yield* world.mirror.readDraft(input);
+        yield* world.mirror.updateDraft(
+          {
+            ...input,
+            revision,
+            operations: diffFeatures(changed.workingFeatures, before.workingFeatures),
+            variableChanges: before.variableChanges,
+          },
+          "user",
+        );
+      }
+    }),
+  ),
+);
+
+// A checked preview clears the subscription's previous local drawing.
+// An earlier cut still counts. A new mirror outside the trailing body
+// operations must also prevent an estimate on the wrong side.
+it.live.each(["checked cut", "inserted mirror", "earlier pattern"])(
+  "never estimates away an edit (%s)",
+  (scenario) =>
+    run(
+      Effect.gen(function* () {
+        const base = withoutSizes.slice(0, 2);
+        const attempts: number[] = [];
+        const world = yield* startWorld([[mine, base]], {
+          puppet: true,
+          robot: true,
+          atEnd: true,
+          variableTables: [studioTable(width), ownTable()],
+          estimate: ({ target, edits }) => {
+            attempts.push(target);
+            return Effect.succeed({
+              file: new Uint8Array([1]),
+              boxes: new Map(),
+              omitted: edits?.map((f) => f.featureId) ?? [],
+            });
+          },
+        });
+        const input = { threadId: mine };
+        world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+        yield* world.onshapeHasText("");
+        if (scenario !== "inserted mirror") {
+          const earlier =
+            scenario === "checked cut"
+              ? decodeFeature({ featureId: "cut", name: "Cut", featureType: "extrude" })
+              : decodeFeature({
+                  featureId: "pattern",
+                  name: "Pattern",
+                  featureType: "linearPattern",
+                  parameters: [{ parameterId: "patternType", value: "PART" }],
+                });
+          yield* world.edit(mine, [addLast(earlier, base[1]!.featureId)]);
+        }
+        const before = yield* world.mirror.readDraft(input);
+        world.showStudio(before.manifest!.source);
+        const checked = {
+          _tag: "ready" as const,
+          draftRevision: before.revision,
+          modelId: "checked",
+          batchId: CadBatchId.make("exact"),
+          featureIds: {},
+        };
+        const started = yield* Deferred.make<void>();
+        const done = yield* Deferred.make<void>();
+        const issued: number[] = [];
+        const states = world.rebuilds
+          .watch(input)
+          .pipe(Stream.map((s) => ({ ...s, preview: checked })));
+        yield* world.rebuilds
+          .withEstimates(input, states, () =>
+            Effect.succeed({ modelId: "estimate", relativeUrl: "/temp", release: () => {} }),
+          )
+          .pipe(
+            Stream.runForEach((s) => {
+              if (s.estimate) issued.push(s.estimate.draftRevision);
+              if (s.rebuilding !== null || !s.result) return Effect.void;
+              return Deferred.succeed(
+                s.result.draftRevision === before.revision ? started : done,
+                undefined,
+              );
+            }),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"));
+        yield* world.mirror.updateDraft(
+          {
+            ...input,
+            revision: before.revision,
+            operations:
+              scenario === "inserted mirror" ? [addLast(reflect, base[0]!.featureId)] : [],
+            variableChanges: [{ elementId: SIZES, name: "width", expression: "90 mm" }],
+          },
+          "user",
+        );
+        yield* Deferred.await(done).pipe(Effect.timeout("5 seconds"));
+        if (scenario !== "earlier pattern") assert.deepEqual(attempts, []);
+        assert.deepEqual(issued, []);
       }),
     ),
 );
@@ -5562,8 +5951,8 @@ it.live("shows the height and mirror across subsets and orders of mixed edits", 
               operations: diffFeatures(base, workingFeatures),
               variableChanges: extra ? [formula, change] : [change],
             };
-            const split = added.findLastIndex((f) => f.featureId === "holes") + 1;
-            assert.deepEqual(bodyEdits(draft) ?? [], added.slice(split));
+            const split = added.findIndex((f) => !cut.includes(f));
+            assert.deepEqual(bodyEdits(draft) ?? [], split < 0 ? [] : added.slice(split));
             const edits = bodyEdits(draft, "estimate") ?? [];
             const result = fullEstimate(file, 1, 1.25, {
               ...sample,

@@ -11,9 +11,12 @@ import { VARIABLE_REFERENCE } from "@t3tools/shared/cadVariables";
 import { shownName } from "@t3tools/shared/cadNames";
 import {
   type CustomFeatureSource,
+  type Changes,
+  isPart,
   changesBetween,
   curveKind,
-  type Expression,
+  FsMap,
+  type FsValue,
   FsTagged,
   changesSince,
   movesWithoutDeletedFaces,
@@ -31,13 +34,20 @@ import {
   tessellate,
 } from "@t3tools/featurescript";
 
+import { BUILT_IN } from "../mirror/featureList.ts";
 import { resolveCenters } from "../mates/resolveCenters.ts";
 import { isEdited, isJsonObject } from "../batch/sameFeatureJson.ts";
 import { readShapeFile } from "../models/joinParts.ts";
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
-import { previewBodies } from "./previewBodies.ts";
+import {
+  type MirrorPlane,
+  type Present,
+  isReference,
+  simplePlacement,
+  previewBodies,
+} from "./previewBodies.ts";
 import { knownParts, originalParts, partByPart, type PartByPart } from "./partByPart.ts";
 
 export type TableVariable = { readonly name: string } & (
@@ -431,43 +441,188 @@ function reversedDimensions(
   return moves;
 }
 
-function sketchDirection(
+function vector(value: FsValue): MirrorPlane["normal"] | null {
+  if (!(value instanceof FsTagged) || !Array.isArray(value.value) || value.value.length !== 3)
+    return null;
+  const [x, y, z] = value.value.map((v: FsValue) =>
+    v instanceof FsTagged && v.value instanceof FsMap ? v.value.getField("value") : v,
+  );
+  return typeof x === "number" &&
+    typeof y === "number" &&
+    typeof z === "number" &&
+    Number.isFinite(Math.hypot(x, y, z))
+    ? [x, y, z]
+    : null;
+}
+
+/** Resolve once against the worker's final prefix. Only pass the unique
+ * entity to std, which otherwise may use the first of several matches. */
+function placementGeometry(
   runtime: FeatureScriptRuntime,
   rebuild: Rebuild,
-  id: string,
-  query: Expression,
-): readonly [number, number, number] | null {
-  const { geometry, oc } = rebuild;
-  if (!geometry || !oc || !/^[\w+/]+$/.test(id)) return null;
-  try {
-    // Use the same signed direction as the standard pattern, and
-    // only when exactly one solved straight sketch edge supplies it.
-    const ids = rebuild.find(
-      rebuild.features.length,
-      `qCreatedBy(makeId(${JSON.stringify(id)}), EntityType.EDGE)`,
-    );
-    const edge = ids?.length === 1 ? geometry.entities.get(ids[0]!) : undefined;
-    if (
-      edge?.type !== "EDGE" ||
-      edge.sketch?.sketchId[0] !== id ||
-      !rebuild.models.at(-1)?.knowsWay(edge)
-    )
-      return null;
-    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge.shape));
-    if (curveKind(curve) !== "Line") return null;
-    const pick = runtime.interpreter.evaluate(query, runtime.load("onshape/std/query.fs"));
-    const v = runtime.callStd("topologyUtils.fs", "extractDirection", [rebuild.context, pick]);
-    if (!(v instanceof FsTagged) || !Array.isArray(v.value) || v.value.length !== 3) return null;
-    const [x, y, z] = v.value;
-    return typeof x === "number" &&
-      typeof y === "number" &&
-      typeof z === "number" &&
-      Math.abs(Math.hypot(x, y, z) - 1) < 1e-8
-      ? [x, y, z]
-      : null;
-  } catch {
-    return null;
+  available: (id: string) => boolean,
+  synced: ReadonlyMap<string, string>,
+  uses: Changes["uses"],
+  list: FeatureListJson,
+  input: DraftToBuild,
+  doubtful: ReadonlySet<string>,
+) {
+  // A plane keeps the position it had when it was defined. Verify every
+  // intermediate sketch/plane there, before a later move can change its support.
+  const verified = new Set(BUILT_IN);
+  const supports = new Map<string, string[]>();
+  for (const body of rebuild.geometry!.entities.values()) {
+    if (!isPart(body)) continue;
+    for (const maker of makersOf(body)) {
+      const parts = supports.get(maker) ?? [];
+      parts.push(body.id);
+      supports.set(maker, parts);
+    }
   }
+  const definitions = new Map(list.features.map((f) => [f.featureId, f]));
+  const pending = new Set(input.bodyEdits?.map((f) => f.featureId));
+  const uncertain = new Set<string>();
+  const readsUnknown = (text: string) =>
+    [...text.matchAll(VARIABLE_REFERENCE)].some(([, name]) => uncertain.has(name!));
+  const reference = (feature: OnshapeFeature, present: Present) => {
+    const { featureId } = feature;
+    const parents = uses.get(featureId);
+    const definition = definitions.get(featureId);
+    if (!definition?.parameters) return false;
+    const { parameters, entities = [], constraints = [] } = definition;
+    const inputs = [
+      ...parameters,
+      ...entities.flatMap((e) => e.parameters ?? []),
+      ...constraints.flatMap((c) => c.parameters ?? []),
+    ];
+    // Resolve saved picks at the guide's input, where the engine understands
+    // wireOp and sketch entity ids. A sketch-wide point pick must be unique too.
+    const oneSketchVertex = (pick: string) => {
+      const index = rebuild.features.findIndex((f) => f.featureId === featureId);
+      if (index < 0) return false;
+      const found = rebuild.find(index, pick);
+      if (found?.length !== 1) return false;
+      const vertex = rebuild.models[index]!.geometry.entities.get(found[0]!);
+      const sketch = vertex?.sketch;
+      return (
+        vertex?.type === "VERTEX" &&
+        !!sketch?.entityId &&
+        sketch.sketchId.length === 1 &&
+        !!parents?.has(sketch.sketchId[0]!)
+      );
+    };
+    const safe =
+      available(featureId) &&
+      parents &&
+      !definition.subFeatures?.length &&
+      inputs.every(
+        (p) =>
+          !p.items?.length &&
+          (!p.expression || !readsUnknown(p.expression)) &&
+          (p.queries ?? []).every((q) =>
+            q.queryString
+              ? simplePlacement(q.queryString, parents, oneSketchVertex)
+              : q.deterministicIds?.length &&
+                q.deterministicIds.every((id) => ["IB", "JCC", "JDC", "JEC"].includes(id)),
+          ),
+      );
+    // A measurement may have read bodies before the operation that moved
+    // them. Do not use it, even through another variable or a sketch.
+    if (feature.featureType === "assignVariable") {
+      const name = parameters.find((p) => p.parameterId === "name")?.value;
+      const mode = parameters.find((p) => p.parameterId === "mode")?.value;
+      if (typeof name !== "string") return false;
+      if (!safe || (mode !== undefined && mode !== "ASSIGNED") || parents.size) {
+        uncertain.add(name);
+        return false;
+      }
+      uncertain.delete(name);
+    }
+    if (!safe) return false;
+    for (const id of parents) {
+      if (verified.has(id)) continue;
+      const parts = supports.get(id);
+      if (
+        !available(id) ||
+        !parts?.length ||
+        !parts.every((part) => {
+          const mapped = synced.get(part);
+          return mapped !== undefined && present(mapped);
+        })
+      )
+        return false;
+    }
+    verified.add(featureId);
+    return true;
+  };
+  for (const f of input.features)
+    if (isReference(f) && !pending.has(f.featureId)) reference(f, (id) => !doubtful.has(id));
+  const resolve = (query: string, present: Present) => {
+    if (!simplePlacement(query)) return null;
+    const found = rebuild.find(rebuild.features.length, query);
+    const entity = found?.length === 1 ? rebuild.geometry?.entities.get(found[0]!) : undefined;
+    if (!entity || !entity.createdBy[0] || !available(entity.createdBy[0])) return null;
+    const body = rebuild.geometry?.entities.get(entity.body);
+    if (!body) return null;
+    if (body.construction || body.sketch) {
+      if (!verified.has(entity.createdBy[0])) return null;
+    } else {
+      const id = synced.get(body.id);
+      if (!id || !present(id)) return null;
+    }
+    const pick = runtime.callStd("query.fs", "qTransient", [entity.id]);
+    return { entity, pick };
+  };
+  const plane = (query: string, present: Present): MirrorPlane | null => {
+    try {
+      const selected = resolve(query, present);
+      if (!selected) return null;
+      const plane = runtime.callStd("evaluate.fs", "evPlane", [
+        rebuild.context,
+        FsMap.empty.set("face", selected.pick),
+      ]);
+      if (!(plane instanceof FsTagged) || !(plane.value instanceof FsMap)) return null;
+      const normal = vector(plane.value.getField("normal"));
+      const origin = vector(plane.value.getField("origin"));
+      return normal && origin && Math.abs(Math.hypot(...normal) - 1) < 1e-8
+        ? { normal, origin }
+        : null;
+    } catch {
+      return null;
+    }
+  };
+  return {
+    plane,
+    reference,
+    quantity(text: string, kind: "distance" | "count") {
+      // A later variable assignment must never change an earlier pattern.
+      if (
+        text.includes("#") &&
+        input.bodyEdits?.some(
+          (f) => f.featureType === "assignVariable" && !verified.has(f.featureId),
+        )
+      )
+        return null;
+      return readsUnknown(text) ? null : runtime.dialogQuantity(rebuild.context, text, kind);
+    },
+    direction(query: string, present: Present) {
+      try {
+        const selected = resolve(query, present);
+        if (!selected || !rebuild.oc) return null;
+        const { entity, pick } = selected;
+        if (entity.type === "FACE") return plane(query, present)?.normal ?? null;
+        if (entity.type !== "EDGE") return null;
+        const curve = new rebuild.oc.BRepAdaptor_Curve(rebuild.oc.TopoDS.Edge(entity.shape));
+        if (curveKind(curve) !== "Line" || !rebuild.models.at(-1)?.knowsWay(entity)) return null;
+        const unit = vector(
+          runtime.callStd("topologyUtils.fs", "extractDirection", [rebuild.context, pick]),
+        );
+        return unit && Math.abs(Math.hypot(...unit) - 1) < 1e-8 ? unit : null;
+      } catch {
+        return null;
+      }
+    },
+  };
 }
 
 /** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
@@ -711,7 +866,7 @@ export const makeBuilder = (
     // partByPart takes every unchanged mesh straight from the synced file.
     const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made, previousDrawing);
     if (drawn === "undrawable") return null;
-    const { withheld, ...shown } = partByPart({
+    const { withheld, unchanged, ...shown } = partByPart({
       onshape: original.onshape,
       known,
       base,
@@ -738,7 +893,10 @@ export const makeBuilder = (
         return { featureId, status: "NOT_BUILT", message: null, parameterId: null };
       return stateOf(featureId, ran.get(featureId));
     });
-    if (input.bodyEdits && shown.file && shown.made.length) {
+    // A solved sketch or construction plane can change placement without
+    // changing a single source mesh. Never resurrect a removed solid.
+    const source = shown.file ?? (unchanged ? original.onshape : null);
+    if (input.bodyEdits && source) {
       // Only the maker and its input sketches describe this body's dimensions.
       // Following every upstream pick also counts unrelated sizes on other bodies.
       const byId = new Map<string, OnshapeFeature>(input.features.map((f) => [f.featureId, f]));
@@ -747,12 +905,19 @@ export const makeBuilder = (
       );
       const synced = new Set(original.features.map((f) => f.featureId));
       const issues = new Map<OnshapeFeatureId, string>();
+      const placed = new Map<string, string>();
+      for (const [before, after] of changes.sameShape) {
+        const id = known.get(before);
+        if (id) placed.set(after, id);
+      }
+      for (const part of shown.made)
+        if (part.syncedPartId) placed.set(part.partId, part.syncedPartId);
       const combined = previewBodies(
         original.onshape,
         input.bodyEdits,
         original.features,
         {
-          file: shown.file,
+          file: source,
           made: shown.made,
           doubtful: shown.doubtful,
           omitted: states
@@ -760,22 +925,16 @@ export const makeBuilder = (
             .map((f) => f.featureId),
         },
         (f, reason) => issues.set(f.featureId, reason),
-        {
-          quantity: (text, kind) => runtime.dialogQuantity(draft.rebuild.context, text, kind),
-          line(id, query) {
-            const sketch = byId.get(id);
-            if (
-              !sketch ||
-              sketch.featureType !== "newSketch" ||
-              sketch.namespace ||
-              sketch.suppressed ||
-              restored?.has(id) ||
-              !built.has(id)
-            )
-              return null;
-            return sketchDirection(runtime, draft.rebuild, id, query);
-          },
-        },
+        placementGeometry(
+          runtime,
+          draft.rebuild,
+          (id) => built.has(id) && !byId.get(id)?.suppressed && !restored?.has(id),
+          placed,
+          changes.uses,
+          draft.list,
+          input,
+          new Set(shown.doubtful.map((p) => p.partId)),
+        ),
       );
       const namesIn = (ids: Iterable<string>, origin?: string) => {
         const drawn = origin !== undefined;
@@ -823,7 +982,7 @@ export const makeBuilder = (
           if (used.has(v.name) && "formula" in v) read(v.formula);
         return used;
       };
-      const parts = readShapeFile(shown.file).header.parts;
+      const parts = readShapeFile(source).header.parts;
       const made = new Map(shown.made.map((p) => [p.partId, p.syncedPartId]));
       const variablesByBody = Object.fromEntries(
         parts.map((p) => {
@@ -989,5 +1148,29 @@ export const makeBuilder = (
       reused,
     };
   };
-  return { build, buildPartly, prepare, prime };
+  const withReferences = (input: DraftToBuild, original: Original, judged?: JudgedOriginal) => {
+    const refs = input.bodyEdits?.filter(isReference);
+    if (!refs?.length) return buildPartly(input, original, judged);
+    const picture = buildPartly(
+      { ...input, features: [...input.features, ...refs] },
+      original,
+      judged,
+    );
+    if (!picture) return null;
+    // The body pass has the final word on references, in their original order.
+    const states = new Map(picture.features.map((f) => [f.featureId, f]));
+    return {
+      ...picture,
+      features: [...input.features, ...input.bodyEdits!].map(
+        ({ featureId }) =>
+          states.get(featureId) ?? {
+            featureId,
+            status: "NOT_BUILT" as const,
+            message: null,
+            parameterId: null,
+          },
+      ),
+    };
+  };
+  return { build, buildPartly: withReferences, prepare, prime };
 };

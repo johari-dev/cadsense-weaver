@@ -72,7 +72,7 @@ import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuiltPartly } from "./buildDraft.ts";
 import { drawingCoverage } from "./drawingCoverage.ts";
-import { bodyEdits, previewBodies } from "./previewBodies.ts";
+import { bodyEdits, needsPlacement, previewBodies } from "./previewBodies.ts";
 import { independentRemovals, withoutBodies, type Removal } from "./removedBodies.ts";
 import { previewChecks } from "./previewChecks.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
@@ -950,6 +950,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const mixed =
       edits &&
       (draft.variableChanges.length ||
+        edits.some(needsPlacement) ||
         !sameJson(draft.baseFeatures, previewDraft.workingFeatures.slice(0, -edits.length)))
         ? edits
         : null;
@@ -1034,7 +1035,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const isWhole = base.comparison?.result === "same";
     const partial =
       !hasPicture && of._tag === "local" && originalStopOf(base, null) !== null
-        ? yield* partialRequest(wanted, base, draft.manifest?.source ?? null)
+        ? yield* partialRequest(
+            removal
+              ? { ...toBuild(threadId, modelPath, base.request, previewDraft), looks }
+              : wanted,
+            base,
+            draft.manifest?.source ?? null,
+          )
         : null;
     // A clean panel already has the synced shape. The original can be prepared independently
     // of the published result, even if the user starts editing while the worker is busy.
@@ -1061,7 +1068,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // On a cold start the same drawing must also be possible without a
     // cached predecessor. The worker produced the other edits in their order.
     const inParts =
-      removal && builtParts && mixed
+      removal && builtParts
         ? yield* Effect.gen(function* () {
             const { plan } = removal;
             if ((yield* fs.stat(modelPath)).size > sizeBudget) return null;
@@ -1071,8 +1078,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             yield* fs.writeFile(modelPath, file);
             const byId = new Map(builtParts.features.map((f) => [f.featureId, f]));
             for (const id of byId.keys()) if (trimmed.emptied.has(id)) byId.delete(id);
+            const {
+              level: _,
+              centers: _centers,
+              baseCenters: _baseCenters,
+              ...picture
+            } = builtParts;
             return {
-              ...builtParts,
+              ...picture,
+              bodyPreview: true as const,
               ...parts,
               modelId: NodeCrypto.createHash("sha256").update(file).digest("hex"),
               features: draft.workingFeatures.map(({ featureId }): CadLocalFeature =>
@@ -1083,10 +1097,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             };
           }).pipe(Effect.orElseSucceed(() => null))
         : builtParts;
-    if (inParts?.origins && !removal) {
+    if (inParts && !removal) {
       const { origins, targets, variablesByBody, missingParts } = inParts;
       sources.set(inParts.made, {
-        origins,
+        ...(origins && { origins }),
         ...(inParts.sketchSigns && { sketchSigns: inParts.sketchSigns }),
         ...(targets && { targets }),
         ...(variablesByBody && { variablesByBody }),
@@ -1108,7 +1122,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       doubtful,
       missesParts,
       modelId,
-    }: NonNullable<typeof inParts>) => {
+    }: NonNullable<typeof builtParts>) => {
       const there = new Set(
         features.flatMap(({ featureId, status }) => (status === "NOT_BUILT" ? [] : [featureId])),
       );
@@ -1736,7 +1750,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       base.referencePending ||
       base.comparison?.result === "same" ||
       draft.workingFilesProblem ||
-      !draft.operations.length ||
+      (!draft.operations.length && !draft.variableChanges.length) ||
       draft.otherParts?.length ||
       draft.partLooks?.length
     )
@@ -1763,6 +1777,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const key = keyFor(draft);
     const hit = recent.find((row) => row.owner === base && row.key === key);
     if (
+      draft.operations.length &&
       settledPartial(base) &&
       hit &&
       "result" in hit &&
@@ -1813,7 +1828,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         if (
           prior &&
           "result" in prior &&
-          prior.result.partly?.bodyPreview &&
+          prior.result.partly &&
           !checks.blocked(prior.result.partly) &&
           settledPartial(base)
         ) {
@@ -2198,7 +2213,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const follow = Effect.fnUntraced(function* (threadId: ThreadId, entry: Rebuilding) {
     // A committed edit need not wait for typing or a working-file write to settle.
     yield* mirror.committedSizes({ threadId }).pipe(
-      Stream.runForEach((draft) => Effect.ignore(start(threadId, true, draft), { log: true })),
+      Stream.runForEach(({ draft }) => Effect.ignore(start(threadId, true, draft), { log: true })),
       Effect.forkScoped({ startImmediately: true }),
     );
     yield* mirror.status({ threadId }).pipe(
