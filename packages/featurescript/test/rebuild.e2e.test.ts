@@ -376,6 +376,36 @@ describe("independent solids after an edit", () => {
     ]),
   ];
 
+  // A rollback shifts later IDs into the old pin's range. Replaying old IDs or orders breaks
+  // picks and history. Refusing every shifted operation rebuilds the independent plate, while
+  // ignoring even one changed input keeps its old hole. Check both directions and another edit.
+  it("keeps independent shapes under new ids after an earlier extrusion is left out", () => {
+    const studio = runtime.partStudio();
+    const build = (missing: boolean, radius = 2) => {
+      const features = studioParts("5 mm", radius);
+      if (missing)
+        features[2] = { ...features[2]!, namespace: "d0123456789abcdef01234567::v1::m2" };
+      const result = studio.rebuild({ features }, { leaveOut: true });
+      const fresh = runtime.partStudio().rebuild({ features }, { leaveOut: true });
+      expect(result.leftOut).toEqual(missing ? ["Pin_2"] : []);
+      expect(outcomes(result)).toEqual(outcomes(fresh));
+      expect(shapeOf(result)).toEqual(shapeOf(fresh));
+      const state = result.geometry!;
+      for (const key of ["origins", "lineage", "continued"] as const)
+        expect([...state[key]]).toEqual([...fresh.geometry![key]]);
+      expect(tessellate(oc!, state)).toEqual(tessellate(oc!, fresh.geometry!));
+      return [...state.entities.values()].find(
+        (e) => e.type === "BODY" && e.createdBy[0] === "Plate_2",
+      )!;
+    };
+    const first = build(false);
+    const shifted = build(true);
+    expect(shifted.id).not.toBe(first.id);
+    expect(shifted.shape === first.shape).toBe(true);
+    expect(build(false).shape === first.shape).toBe(true);
+    expect(build(true, 3).shape === first.shape).toBe(false);
+  });
+
   // A shared cutter can leave a wall on both targets. Changing one target
   // must keep the other cut, but the wall IDs and histories still depend on
   // both results. A different cutter must invalidate both, even with the same ID.
