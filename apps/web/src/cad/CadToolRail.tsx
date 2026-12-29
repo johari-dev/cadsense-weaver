@@ -91,13 +91,23 @@ export function CadModelArea({
   const [start, setStart] = useState<HTMLDivElement | null>(null);
   const [source, setSource] = useState<HTMLDivElement | null>(null);
   const [end, setEnd] = useState<HTMLDivElement | null>(null);
+  // A part's source can wrap to three lines. Keep the controls centered on the original
+  // row (min-h-11 minus py-1 and the border), even while both warnings are visible.
+  const toolRow =
+    !back &&
+    !comparing &&
+    !reserveSource &&
+    "not-pointer-coarse:min-h-[calc(--spacing(9)-1px)] not-pointer-coarse:self-start";
   return (
     <div className="@container/model group/model flex h-full min-h-0 flex-1 flex-col overflow-hidden [--cad-rail:3rem] pointer-coarse:[--cad-rail:3.5rem]">
       <div className="hidden min-h-11 tabular-nums shrink-0 flex-wrap items-center justify-end gap-x-1 border-b px-2 py-1 has-[>div:not(:empty),>button]:flex">
         {/* Holding a milestone can hide every button. Keep their row in place. */}
         <div
           ref={setStart}
-          className="me-auto flex min-h-7 items-center gap-0.5 pointer-coarse:min-h-11"
+          className={cn(
+            "me-auto flex min-h-7 items-center gap-0.5 pointer-coarse:min-h-11",
+            toolRow,
+          )}
         >
           {back}
         </div>
@@ -118,7 +128,7 @@ export function CadModelArea({
             comparing && "@min-[460px]:@max-xl:min-h-12",
           )}
         />
-        <div ref={setEnd} className="flex items-center gap-1" />
+        <div ref={setEnd} className={cn("flex items-center gap-1", toolRow)} />
         {another}
       </div>
       <div

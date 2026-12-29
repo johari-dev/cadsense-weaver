@@ -1472,7 +1472,11 @@ it.each([380, 760])(
     const before = bounds();
     const sending = batchOf({ _tag: "checking" }, { agreed: {}, branchWorkspaceId: null });
     await act(() =>
-      app.cad.set({ batch: sending, draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4)) }),
+      app.cad.set({
+        batch: sending,
+        draft: draftOf(CHANGES, 4),
+        ...rebuilt(rebuiltHere(4, "bolts")),
+      }),
     );
     await expect.element(button("Stop")).toBeEnabled();
     await expect.element(send).toBeEnabled();
@@ -1484,11 +1488,26 @@ it.each([380, 760])(
     await act(() => app.cad.set({ batch: receipt }));
     await expect.element(button("In Onshape")).toBeEnabled();
     expect.soft(bounds()).toEqual(before);
+    // Hold the new file so the older picture has both warnings at once.
+    await expect.element(label, SLOW).toHaveTextContent("Local only3 features not shown");
+    const read = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => read.resolve() };
+    app.waiting.of = ["local"];
+    app.waiting.for = read.promise;
+    await act(() =>
+      app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(rebuiltHere(5, "bolts")) }),
+    );
+    await expect
+      .element(label)
+      .toHaveTextContent("Local onlyWithout your latest changes3 features not shown");
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/send-warnings-${width}.png` });
+    expect.soft(bounds()).toEqual(before);
+    read.resolve();
     await act(() =>
       app.cad.set({
         batch: batchOf(receipt.state, { agreed: {}, branchWorkspaceId: null }),
-        draft: draftOf(CHANGES, 5, MOVED),
-        ...rebuilt(rebuiltHere(5)),
+        draft: draftOf(CHANGES, 6, MOVED),
+        ...rebuilt(rebuiltHere(6)),
       }),
     );
     await expect.element(button("In Onshape")).not.toBeInTheDocument();
@@ -1497,7 +1516,7 @@ it.each([380, 760])(
     await send.click();
     const applied = () => app.cad.calls.filter((call) => call.method === "apply");
     await vi.waitFor(() =>
-      expect(applied()).toMatchObject([{ input: { revision: 5, mergesWhenClean: true } }]),
+      expect(applied()).toMatchObject([{ input: { revision: 6, mergesWhenClean: true } }]),
     );
     expect(applied()[0]!.input).not.toHaveProperty("queueAfter");
   },
