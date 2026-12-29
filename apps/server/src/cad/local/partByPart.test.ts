@@ -2314,3 +2314,154 @@ it("uses the rebuilt sketch line for a part pattern and declines ambiguous axes"
     expect(sizeOf(readShapeFile(result.file!).header, 0)).toBe(15);
   }
 });
+
+// A plane changes no solid itself. The trailing operations still need its
+// solved position and orientation, even when every source mesh is reused.
+it.each(["default", "offset", "three points", "line angle", "part face", "sketch"] as const)(
+  "places a mirror and a part pattern on a %s plane from the draft",
+  (kind) => {
+    const seed = disc("Pin", 35, "9 mm");
+    const guide = {
+      btType: "BTMSketch-151",
+      featureId: "Guide",
+      featureType: "newSketch",
+      name: "Guide",
+      suppressed: false,
+      parameters: [query("sketchPlane", 'qCreatedBy(makeId("Front"), EntityType.FACE)')],
+      constraints: [],
+      entities: [
+        {
+          btType: "BTMSketchCurveSegment-155",
+          entityId: "line",
+          startPointId: "line.start",
+          endPointId: "line.end",
+          startParam: 0,
+          endParam: 0.02,
+          geometry: { btType: "BTCurveGeometryLine-117", pntX: 0.01, pntY: 0, dirX: 0, dirY: 1 },
+        },
+      ],
+    };
+    const point = (id: string, name: string) =>
+      `sketchEntityQuery(makeId("${id}"), EntityType.VERTEX, "${name}")`;
+    const plane = (type: string, entities: string[], extra: object[] = []) => ({
+      btType: "BTMFeature-134",
+      featureId: "Plane",
+      featureType: "cPlane",
+      name: "Plane",
+      parameters: [
+        choice("cplaneType", "CPlaneType", type),
+        {
+          ...query("entities", ""),
+          queries: entities.flatMap((q) => query("entities", q).queries),
+        },
+        ...extra,
+      ],
+    });
+    const other = {
+      ...disc("Other", 0, "5 mm")[0]!,
+      entities: [
+        {
+          btType: "BTMSketchPoint-158",
+          entityId: "third",
+          x: 0.03,
+          y: 0.04,
+          isConstruction: false,
+        },
+      ],
+    };
+    const cases = {
+      default: { features: [], pick: TOP },
+      offset: {
+        features: [
+          plane(
+            "OFFSET",
+            [TOP],
+            [{ btType: "BTMParameterQuantity-147", parameterId: "offset", expression: "20 mm" }],
+          ),
+        ],
+      },
+      "three points": {
+        features: [
+          guide,
+          other,
+          plane("THREE_POINT", [
+            point("Guide", "line.start"),
+            point("Guide", "line.end"),
+            point("OtherSketch", "third"),
+          ]),
+        ],
+      },
+      "line angle": {
+        features: [
+          guide,
+          plane(
+            "LINE_ANGLE",
+            [
+              'qCreatedBy(makeId("Guide"), EntityType.EDGE)',
+              'qCreatedBy(makeId("Front"), EntityType.FACE)',
+            ],
+            [{ btType: "BTMParameterQuantity-147", parameterId: "angle", expression: "30 deg" }],
+          ),
+        ],
+      },
+      "part face": {
+        features: [],
+        pick: 'qCapEntity(makeId("Pin"), CapType.END, EntityType.FACE)',
+      },
+      sketch: { features: [], pick: 'qSketchRegion(makeId("PinSketch"), false)' },
+    };
+    const selected = cases[kind];
+    const pick =
+      "pick" in selected ? selected.pick : 'qCreatedBy(makeId("Plane"), EntityType.FACE)';
+    const prefix = [...seed, ...selected.features];
+    const mirror = {
+      btType: "BTMFeature-134",
+      featureId: "Flip",
+      featureType: "mirror",
+      name: "Flip",
+      parameters: [
+        choice("patternType", "MirrorType", "PART"),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+        query("entities", bodyOf("Pin")),
+        query("mirrorPlane", pick),
+      ],
+    };
+    const row = repeatPair(bodyOf("Pin"));
+    const pattern = {
+      ...row,
+      parameters: row.parameters.map((p) =>
+        p.parameterId === "directionOne" ? query("directionOne", pick) : p,
+      ),
+    };
+    const base = {
+      ...given(seed),
+      onshape: withPartDetails(asOnshape(seed), (p) => p, {
+        solids: ["JPin"],
+        createdBy: { Pin: ["JPin"] },
+      }),
+    };
+    const worker = builder();
+    const prepared = worker.prepare("test", base);
+    for (const edit of [mirror, pattern]) {
+      const expected = asOnshape([...prefix, edit]);
+      const result = worker.buildPartly(
+        { ...given(prefix), changesOnly: true, bodyEdits: decodeFeatures([edit]) },
+        base,
+        prepared,
+      )!;
+      expect(result.features.at(-1)?.status).toBe("OK");
+      expect(result.bodyPreview).toBe(true);
+      expect(shapeDifference(result.file!, expected)).toBeNull();
+    }
+    const broken = {
+      ...mirror,
+      parameters: [...mirror.parameters.slice(0, -1), query("mirrorPlane", bodyOf("Missing"))],
+    };
+    const result = worker.buildPartly(
+      { ...given(prefix), changesOnly: true, bodyEdits: decodeFeatures([broken]) },
+      base,
+      prepared,
+    );
+    expect(result?.file).toBeNull();
+  },
+);
