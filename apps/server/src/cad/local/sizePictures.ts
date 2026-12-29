@@ -27,6 +27,7 @@ import type { BuildRequest } from "./workerMessages.ts";
 
 export interface EstimateInput {
   readonly path: string;
+  readonly previous?: { path: string; origins: Readonly<Record<string, string>> };
   readonly value: number;
   readonly target: number;
   readonly original: BuildRequest["variables"];
@@ -69,7 +70,7 @@ type Previous = {
   base: string;
   estimate: boolean;
   partly: CadLocalResult["partly"];
-  edits: Pick<CadDraft, "operations" | "workingFeatures" | "variableChanges">;
+  edits: Pick<CadDraft, "operations" | "workingFeatures" | "variableChanges" | "variableTables">;
 };
 
 // Describe the pixels we already have against the current edits. A removed
@@ -140,6 +141,7 @@ export const sizePictures = Effect.fnUntraced(function* (
   warm: Effect.Effect<void>,
   read: (id: string) => Effect.Effect<Uint8Array, PlatformError.PlatformError>,
   blocked: (partly: NonNullable<CadLocalResult["partly"]>) => boolean,
+  previousFile: (partly: NonNullable<CadLocalResult["partly"]>) => EstimateInput["previous"],
   scope: Scope.Scope,
 ) {
   // Saving stops new estimates. A picture already shown stays until the
@@ -160,7 +162,12 @@ export const sizePictures = Effect.fnUntraced(function* (
   // Keep its bounds and drawn edits until the local rebuild is available.
   const pending = new Map<
     ThreadId,
-    Done & { key: string; boxes: Boxes; coverage: CadDrawingCoverage | undefined }
+    Done & {
+      key: string;
+      incremental: boolean;
+      boxes: Boxes;
+      coverage: CadDrawingCoverage | undefined;
+    }
   >();
   const disabled = new Set<string>();
   const checking = new Set<string>();
@@ -188,9 +195,10 @@ export const sizePictures = Effect.fnUntraced(function* (
     // A worker can draw more than the estimate, including only some of
     // the bodies for a second size. Their bounds cannot validate this size.
     if (
-      losesEdits(last.coverage, coverage) ||
-      losesEdits(coverage, last.coverage) ||
-      coverage?.sizes.some((s) => s.missingParts?.length)
+      !last.incremental &&
+      (losesEdits(last.coverage, coverage) ||
+        losesEdits(coverage, last.coverage) ||
+        coverage?.sizes.some((s) => s.missingParts?.length))
     )
       return yield* Effect.logInfo("CAD size estimate comparison skipped", {
         reason: "The local drawing and the estimate show different edits.",
@@ -200,11 +208,16 @@ export const sizePictures = Effect.fnUntraced(function* (
     checking.add(key);
     yield* Effect.gen(function* () {
       const file = yield* read(modelId);
-      const diff = compareEstimate(boxes, file, made);
+      // An incremental picture changes only these occurrences in the
+      // previous worker file, retaining their public drawing ids.
+      const comparable = last.incremental
+        ? made.filter((p) => boxes.has(p.partId)).map(({ partId }) => ({ partId }))
+        : made;
+      const diff = compareEstimate(boxes, file, comparable);
       if (!diff.matches) disabled.add(key);
       yield* Effect.logInfo("CAD size estimate compared", {
         estimated: boxes.size,
-        actual: made.length,
+        actual: comparable.length,
         ...diff,
       });
     }).pipe(
@@ -254,9 +267,35 @@ export const sizePictures = Effect.fnUntraced(function* (
             )
               return null;
             const baseModelId = base.shapeModelId;
-            // Estimate one supported height from the synced geometry. Other
-            // dimensions and features stay named until the worker draws them.
-            for (const change of draft.variableChanges) {
+            // For an additional size, start with the actual worker picture.
+            // The current edits still need a rebuild, including any associated cuts.
+            const last = prior;
+            const earlier = last?.edits.variableChanges ?? [];
+            const extra = draft.variableChanges.filter((c) => !earlier.some((v) => sameJson(c, v)));
+            const previous =
+              last?.partly?.bodyPreview &&
+              !last.estimate &&
+              last.base === baseModelId &&
+              last.picture.draftRevision < draft.revision &&
+              !blocked(last.partly) &&
+              earlier.length &&
+              extra.length === 1 &&
+              earlier.length + 1 === draft.variableChanges.length &&
+              sameJson(last.edits.variableTables, draft.variableTables) &&
+              sameJson(last.picture.coverage.source, source) &&
+              last.edits.workingFeatures.length === draft.workingFeatures.length &&
+              last.edits.workingFeatures.every(
+                (f, i) => f.featureId === draft.workingFeatures[i]?.featureId,
+              ) &&
+              last.edits.operations.every((op) => draft.operations.some((now) => sameJson(op, now)))
+                ? previousFile(last.partly)
+                : undefined;
+            const incremental = previous && last && retainedCoverage(last, draft);
+            const attempts = incremental
+              ? [...extra, ...draft.variableChanges]
+              : draft.variableChanges;
+            for (const [index, change] of attempts.entries()) {
+              const held = index === 0 ? incremental : undefined;
               const row = draft.variableStudios
                 .find((s) => s.elementId === change.elementId)
                 ?.variables.find((v) => v.name === change.name);
@@ -264,16 +303,30 @@ export const sizePictures = Effect.fnUntraced(function* (
               const value = literalLength(row.expression);
               const target = literalLength(change.expression);
               if (value === null || target === null || value === target) continue;
-              const key = [source.documentId, change.elementId, change.name].join("/");
+              const key = [
+                source.documentId,
+                change.elementId,
+                change.name,
+                held ? "sketch" : "height",
+              ].join("/");
               if (disabled.has(key) || checking.has(key)) continue;
               const drawn = yield* estimate({
                 path: base.onshapePath,
                 value,
                 target,
-                features: draft.baseFeatures,
-                ...(edits && { edits }),
-                original: insertedVariables({ ...draft, variableChanges: [] }),
-                variables: insertedVariables({ ...draft, variableChanges: [change] }),
+                features: held
+                  ? draft.baseFeatures.filter((f) =>
+                      draft.workingFeatures.some(
+                        (g) => g.featureId === f.featureId && sameJson(f, g),
+                      ),
+                    )
+                  : draft.baseFeatures,
+                ...(held && previous ? { previous } : edits ? { edits } : {}),
+                original: insertedVariables({ ...draft, variableChanges: held ? earlier : [] }),
+                variables: insertedVariables({
+                  ...draft,
+                  variableChanges: held ? draft.variableChanges : [change],
+                }),
               });
               if (!drawn || disabled.has(key) || checking.has(key)) continue;
               const { file, boxes } = drawn;
@@ -293,12 +346,15 @@ export const sizePictures = Effect.fnUntraced(function* (
                     baseModelId,
                     byteLength: file.byteLength,
                     ...asset,
-                    ...drawingCoverage(draft, undefined, undefined, undefined, {
-                      change,
-                      edits: edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ?? [],
-                    }),
+                    ...(held
+                      ? { coverage: held }
+                      : drawingCoverage(draft, undefined, undefined, undefined, {
+                          change,
+                          edits: edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ?? [],
+                        })),
                   };
                   if (
+                    (held && (prior !== last || !last?.partly || blocked(last.partly))) ||
                     disabled.has(key) ||
                     checking.has(key) ||
                     (prior &&
@@ -316,6 +372,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                     revision: draft.revision,
                     key,
                     boxes,
+                    incremental: !!held,
                     coverage: picture.coverage,
                   });
                   shown = { picture, release };
@@ -429,6 +486,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                 operations: draft.operations,
                 workingFeatures: draft.workingFeatures,
                 variableChanges: draft.variableChanges,
+                variableTables: draft.variableTables,
               },
             };
           return state;

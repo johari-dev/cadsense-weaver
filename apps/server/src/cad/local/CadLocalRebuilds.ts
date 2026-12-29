@@ -368,6 +368,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         estimate ? Effect.void : worker.warm,
         (id) => fs.readFile(cadModelPath(path, stateDir, id)),
         checks.blocked,
+        (partly) => {
+          const origins = sources.get(partly.made)?.origins;
+          return origins
+            ? { path: cadModelPath(path, stateDir, partly.modelId), origins }
+            : undefined;
+        },
         scope,
       )
     : undefined;
