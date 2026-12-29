@@ -90,7 +90,13 @@ export const CadDrawingCoverage = Schema.Struct({
     }),
   ),
   sizes: Schema.Array(
-    Schema.Struct({ elementId: OnshapeElementId, name: Schema.String, ...drawnEdit }),
+    Schema.Struct({
+      elementId: OnshapeElementId,
+      name: Schema.String,
+      ...drawnEdit,
+      /** A partially drawn size. These parts have not followed it yet. */
+      missingParts: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+    }),
   ),
 });
 export type CadDrawingCoverage = typeof CadDrawingCoverage.Type;
