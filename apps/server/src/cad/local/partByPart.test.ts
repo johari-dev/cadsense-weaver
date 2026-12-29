@@ -302,6 +302,15 @@ it("keeps the synced solid when its creator loses its sketch", () => {
   expect(edit?.parts).toEqual({ "Part A": 10, "new Part B": 22 });
   expect(edit?.doubtful).toEqual(["Part A"]);
   expect(shown(before.slice(2), { before, of })?.parts).toEqual({ "Part B": 20 });
+
+  const dependent = disc("D", 0, "4 mm", {
+    on: 'qCapEntity(makeId("A"), CapType.END, EntityType.FACE)',
+  });
+  const all = [...before, ...dependent];
+  const suppressed = dependent.map((one) => ({ ...one, suppressed: true }));
+  expect(
+    shown([...broken, ...before.slice(2), ...suppressed], { before: all, of: asOnshape(all) }),
+  ).toMatchObject({ count: 2, parts: { "Part A": 10, "Part B": 20 }, doubtful: ["Part A"] });
 });
 
 it("counts a cut through everything for every part", () => {

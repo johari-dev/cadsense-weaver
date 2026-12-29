@@ -381,6 +381,8 @@ export const partByPart = ({
   for (let isMore = true; isMore;) {
     isMore = false;
     features.forEach((one, index) => {
+      // A suppressed feature no longer reads the inputs from its old run.
+      if (one.suppressed) return;
       if (!infected.has(one.featureId)) {
         if (!isInDoubt(one, index)) return;
         infected.add(one.featureId);
