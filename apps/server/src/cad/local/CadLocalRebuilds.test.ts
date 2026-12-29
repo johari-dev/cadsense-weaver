@@ -117,9 +117,10 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   const { id, features, modelPath, onshape, original, prepareOnly, customFeatures } = JSON.parse(line);
   const file = process.argv[1];
   if (original && !prepareOnly && fs.existsSync(file + ".partial")) {
-    fs.writeFileSync(modelPath, "partial");
-    send({ type: "built", id, features: [], stop: null, modelId: "partial", memoryBytes: 1,
-      partly: { made: [{ partId: "part" }], features: [], doubtful: [], missesParts: true } });
+    const { modelId, drawnVariables } = JSON.parse(fs.readFileSync(file + ".partial", "utf8"));
+    fs.writeFileSync(modelPath, modelId);
+    send({ type: "built", id, features: [], stop: null, modelId, memoryBytes: 1,
+      partly: { made: [{ partId: "part" }], features: [], doubtful: [], missesParts: true, drawnVariables } });
     continue;
   }
   if (modelPath.endsWith(".picture")) {
@@ -4360,8 +4361,8 @@ it.live.each(["building", "finished", "withdrawn", "superseded"])(
     ),
 );
 
-// An incomplete early pass withdraws the estimate. The final partial picture
-// still belongs to the panel and must survive a later edit with no picture.
+// An incomplete first pass must not expose the previous size between the
+// estimate and the strict result. A later edit may still retain that result.
 it.live("keeps the final partial drawing after the early pass could not publish it", () =>
   run(
     Effect.gen(function* () {
@@ -4369,10 +4370,13 @@ it.live("keeps the final partial drawing after the early pass could not publish 
         puppet: true,
         robot: true,
         variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
-        estimate: () => Effect.succeed(null),
+        estimate: ({ target }) =>
+          Effect.succeed(target === 0.022 ? { file: new Uint8Array([1]), boxes: new Map() } : null),
       });
       const fs = yield* FileSystem.FileSystem;
-      yield* fs.writeFileString(world.worker + ".partial", "");
+      const partial = (modelId: string, drawnVariables: string[]) =>
+        fs.writeFileString(world.worker + ".partial", JSON.stringify({ modelId, drawnVariables }));
+      yield* partial("previous", []);
       world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
       yield* world.onshapeHasText("");
       const input = { threadId: mine };
@@ -4380,10 +4384,18 @@ it.live("keeps the final partial drawing after the early pass could not publish 
       const initial = yield* draft;
       world.showStudio(initial.manifest!.source);
       const seen = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
+      const frames: CadLocalRebuild[] = [];
+      const issued = yield* Deferred.make<void>();
       yield* world.rebuilds
-        .withEstimates(input, world.rebuilds.watch(input), () => Effect.die("no estimate"))
+        .withEstimates(input, world.rebuilds.watch(input), () =>
+          Effect.succeed({ modelId: "estimate", relativeUrl: "/temp", release: () => {} }),
+        )
         .pipe(
-          Stream.runForEach((state) => SubscriptionRef.set(seen, state)),
+          Stream.runForEach((state) => {
+            if (state.estimate) Deferred.doneUnsafe(issued, Exit.void);
+            if (state.estimate || frames.length) frames.push(state);
+            return SubscriptionRef.set(seen, state);
+          }),
           Effect.forkScoped({ startImmediately: true }),
         );
       const settled = (revision: number) =>
@@ -4394,9 +4406,20 @@ it.live("keeps the final partial drawing after the early pass could not publish 
           Effect.timeout("5 seconds"),
         );
       yield* settled(initial.revision);
-      yield* setValues(world, { thk: "22 mm" });
+      yield* setValues(world, { width: "90 mm" });
+      const previous = yield* settled((yield* draft).revision);
+      assert.strictEqual(previous?.result?.partly?.modelId, "previous");
+      yield* partial("partial", ["thk_" + SIZES]);
+      world.beforeSave(Deferred.await(issued));
+      yield* setValues(world, { thk: "22 mm", width: "90 mm" });
       const first = yield* settled((yield* draft).revision);
       assert.strictEqual(first?.result?.partly?.modelId, "partial");
+      assert.isUndefined(first?.estimate);
+      assert.strictEqual(frames[0]?.estimate?.modelId, "estimate");
+      assert.deepEqual(
+        frames.map((s) => s.estimate?.modelId ?? s.result?.partly?.modelId),
+        ["estimate", "partial"],
+      );
       yield* fs.remove(world.worker + ".partial");
       yield* setValues(world, { thk: "23 mm" });
       const next = yield* settled((yield* draft).revision);

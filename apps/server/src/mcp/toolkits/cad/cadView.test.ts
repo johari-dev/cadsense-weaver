@@ -36,6 +36,7 @@ import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http
 import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
+import { drawingCoverage } from "../../../cad/local/drawingCoverage.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
@@ -782,6 +783,75 @@ const rename = (featureId: string, name: string): CadOperation => ({
   feature: decodeFeature({ ...plate.find((one) => one.featureId === featureId)!, name }),
 });
 
+// The full rebuild stops in the synced part. The body drawing still includes that part
+// and the mirror, and may omit a later edit.
+for (const missing of [false, true]) {
+  live(
+    missing
+      ? "names only the missing edit after a mirror"
+      : "shows a mirror on synced bodies without rebuild warnings",
+    () =>
+      Effect.gen(function* () {
+        const { look, edit, draft, world } = yield* connect();
+        const mirror = decodeFeature({
+          btType: "BTMFeature-134",
+          featureId: "copy",
+          featureType: "mirror",
+          name: "Mirror",
+          parameters: [],
+        });
+        const removeBody = decodeFeature({
+          btType: "BTMFeature-134",
+          featureId: "remove",
+          featureType: "deleteBodies",
+          name: "Remove belt",
+          parameters: [],
+        });
+        yield* edit(
+          {
+            _tag: "add-feature",
+            feature: mirror,
+            afterFeatureId: OnshapeFeatureId.make(plateIds.group),
+          },
+          { _tag: "add-feature", feature: removeBody, afterFeatureId: mirror.featureId },
+        );
+        const now = yield* draft;
+        const strict = rebuilt(now, plateIds.outline, { modelId: null });
+        const result = decodeResult({
+          ...strict,
+          originalStop: strict.stop,
+          partly: {
+            bodyPreview: true,
+            modelId: "mirrored",
+            features: strict.features.map((row) =>
+              row.featureId === mirror.featureId ||
+              (!missing && row.featureId === removeBody.featureId)
+                ? { ...row, status: "OK" }
+                : row,
+            ),
+            made: [{ partId: "copy", name: "Mirrored plate" }],
+            doubtful: [],
+            leftOut: missing
+              ? [{ featureId: removeBody.featureId, name: removeBody.name, change: "added" }]
+              : [],
+          },
+        });
+        world.rebuild = Effect.succeed({ ...result, ...drawingCoverage(now, result) });
+        const view = yield* look();
+        expect(view.modelId).toBe("mirrored");
+        expect(view.notShown).toEqual(missing ? [expect.stringContaining("Remove belt")] : []);
+        expect(view.notes).toEqual([]);
+        const title = "Drawn on this computer, draft revision " + now.revision + ".";
+        expect(view.request.caption).toEqual([
+          ...(missing ? [{ text: "Not in this picture: " + view.notShown[0], warning: true }] : []),
+          { text: title, warning: false },
+        ]);
+        expect(view.shape).toBe(view.caption);
+        expect(view.request.highlight).toEqual([{ id: mirror.featureId, name: '"Mirror"' }]);
+      }),
+  );
+}
+
 live("shows the draft as this computer rebuilt it, and never as Onshape's", () =>
   Effect.gen(function* () {
     const { look, edit, draft, world } = yield* connect();
@@ -789,11 +859,8 @@ live("shows the draft as this computer rebuilt it, and never as Onshape's", () =
     world.rebuild = Effect.succeed(rebuilt(yield* draft));
     const view = yield* look();
     expect(view.modelId).toMatch(/^thread-mine local/);
-    expect(view.shape).toContain("ONSHAPE HAS NOT CHECKED IT");
-    expect(view.request.caption[0]).toEqual({
-      text: expect.stringMatching(/LOCAL PREVIEW.*ONSHAPE HAS NOT CHECKED IT/),
-      warning: true,
-    });
+    expect(view.shape).toBe(`Drawn on this computer, draft revision ${view.draftRevision}.`);
+    expect(view.request.caption[0]).toEqual({ text: view.shape, warning: false });
     expect(view.notShown).toEqual([]);
     expect(view.request.highlight).toEqual([{ id: plateIds.plate, name: '"Plate"' }]);
     expect(view.caption).toContain('Deleted in the draft: "Group"');
@@ -907,7 +974,7 @@ live("names features that failed in the rebuild, also when it went on to the end
       })),
     });
     const { caption } = yield* look();
-    expect(caption).toContain("LOCAL PREVIEW");
+    expect(caption).toContain("Drawn on this computer");
     expect(caption).toContain(
       'FAILED, as in Onshape before, so not in this shape, 1 feature: "Slot edges"',
     );
@@ -930,7 +997,7 @@ live("speaks of the newer draft when somebody edits it during the rebuild", () =
     expect(revision).toBeGreaterThan(before);
     expect(view.modelId).toBe(`thread-mine local ${revision}`);
     expect(view.draftRevision).toBe(revision);
-    expect(view.caption).toContain(`Draft revision ${revision}.`);
+    expect(view.caption).toContain(`draft revision ${revision}.`);
     expect(view.request.highlight.map(({ id }) => id)).toEqual([plateIds.plate, plateIds.loft]);
 
     // The same when the rebuild shows nothing more, so the old picture is withheld.
@@ -1317,7 +1384,7 @@ live("counts values in Variable Studios like any other change of the draft", () 
     const local = yield* look();
     expect(local.modelId).toMatch(/^thread-mine local/);
     expect(local.notShown).toEqual([]);
-    expect(local.caption).toContain("Every change in the draft is in this picture.");
+    expect(local.caption).toBe(`Drawn on this computer, draft revision ${local.draftRevision}.`);
   }),
 );
 
