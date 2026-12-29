@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 
 import type { Estimate, EstimateResult } from "./sizePictures.ts";
 
-/** One worker for all open panels. Drop obsolete requests instead of queuing large files. */
+/** One worker for all open panels. Only the latest outstanding caller can receive a file. */
 export const estimateWorker = Effect.fn("CadLocalRebuilds.estimateWorker")(function* () {
   let worker: NodeWorkerThreads.Worker | undefined;
   let serial = 0;

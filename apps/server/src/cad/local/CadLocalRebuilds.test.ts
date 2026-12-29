@@ -2672,15 +2672,73 @@ it.live.each(["agent", "user"] as const)(
     ),
 );
 
+// The editor sends a bare number with its previous unit. Arithmetic is a
+// valid draft, but the estimate must leave it to the normal rebuild.
+it.live("literal sizes go to the estimator while expressions still rebuild", () =>
+  run(
+    Effect.gen(function* () {
+      const targets: number[] = [];
+      const world = yield* startWorld(
+        [
+          [mine, withoutSizes.slice(0, 2)],
+          [other, withoutSizes.slice(0, 2)],
+        ],
+        {
+          robot: true,
+          variableTables: [studioTable(width, ["thk", "36 in", "0.9144 meter"]), ownTable()],
+          estimate: ({ target }) =>
+            Effect.sync(() => {
+              targets.push(target);
+              return null;
+            }),
+        },
+      );
+      yield* world.rebuild(other);
+      yield* world.onshapeHas(other);
+      const input = { threadId: mine };
+      const initial = yield* world.mirror.readDraft(input);
+      world.showStudio(initial.manifest!.source);
+      const done = yield* Deferred.make<void>();
+      let expected = -1;
+      const panel = world.rebuilds.withEstimates(input, world.rebuilds.watch(input), () =>
+        Effect.die("no estimate"),
+      );
+      yield* panel.pipe(
+        Stream.runForEach((state) =>
+          state.result?.draftRevision === initial.revision + 3
+            ? Deferred.succeed(done, undefined)
+            : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      yield* world.until(mine, (s) => s.result?.draftRevision === initial.revision);
+      for (const expression of ["60 in", "36 in + 2 in", "5 ft"]) {
+        expected = (yield* world.mirror.readDraft(input)).revision + 1;
+        yield* setValues(world, { thk: expression });
+        const result = yield* world.rebuild();
+        assert.strictEqual(result.draftRevision, expected);
+        assert.isNull(result.stop);
+      }
+      yield* Deferred.await(done).pipe(Effect.timeout("5 seconds"));
+      assert.deepEqual(
+        targets.map((n) => Math.round(n * 1000)),
+        [1524, 1524],
+      );
+    }),
+  ),
+);
+
 // The real rebuild can arrive after the estimate has already been replaced
 // by an exact preview. Even then a missed body must disable further estimates.
-it.live.each([false, true])(
-  "only the panel sees an estimate, and a missed body disables the next one (exact first %s)",
-  (exactFirst) =>
+it.live.each(["local", "exact", "held", "late"] as const)(
+  "only the panel sees an estimate, and a missed body disables the next one (%s)",
+  (order) =>
     run(
       Effect.gen(function* () {
         const file = new Uint8Array([1, 2, 3]);
         const sizes: number[][] = [];
+        const started = yield* Deferred.make<void>();
+        const cancelled = yield* Deferred.make<void>();
         const unknown = decodeFeature({
           ...custom("opaque"),
           featureType: "external",
@@ -2696,6 +2754,11 @@ it.live.each([false, true])(
             variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
             estimate: (input) => {
               sizes.push([input.value, input.target]);
+              if (order === "late")
+                return Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+                );
               return Effect.succeed({ file, boxes: new Map() });
             },
           },
@@ -2710,7 +2773,17 @@ it.live.each([false, true])(
         const records: CadLocalRebuild[] = [];
         const exact = yield* SubscriptionRef.make<CadLocalRebuild["preview"]>(undefined);
         const states = Stream.zipLatestAll(
-          world.rebuilds.watch(input),
+          // Hold back the public verdict as when an incomplete worker
+          // drawing cannot be displayed until the strict pass finishes.
+          world.rebuilds
+            .watch(input)
+            .pipe(
+              Stream.filter(
+                (state) =>
+                  (order !== "held" && order !== "late") ||
+                  (!state.partPicture && (state.result?.draftRevision ?? -1) <= initial.revision),
+              ),
+            ),
           SubscriptionRef.changes(exact),
         ).pipe(
           Stream.map(([state, preview]) =>
@@ -2751,6 +2824,13 @@ it.live.each([false, true])(
         );
         yield* setValues(world, { thk: "22 mm" });
         const { revision } = yield* world.mirror.readDraft(input);
+        if (order === "late") {
+          yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"));
+          yield* Deferred.succeed(resume, undefined);
+          yield* Deferred.await(cancelled).pipe(Effect.timeout("5 seconds"));
+          assert.isTrue(records.every((s) => !s.estimate));
+          return;
+        }
         const preview = yield* Deferred.await(seen).pipe(Effect.timeout("5 seconds"));
         assert.strictEqual(preview.rebuilding, revision);
         assert.strictEqual(preview.estimate?.baseModelId, world.saved.get(other)!.modelId);
@@ -2761,7 +2841,7 @@ it.live.each([false, true])(
         assert.isUndefined((yield* world.rebuilds.current(input)).estimate);
         assert.isUndefined((yield* world.until(mine, (s) => s.rebuilding === revision)).estimate);
         assert.strictEqual(world.saved.get(mine), previous);
-        if (exactFirst) {
+        if (order === "exact") {
           yield* SubscriptionRef.set(exact, {
             _tag: "ready",
             batchId: CadBatchId.make("checked"),
@@ -2790,7 +2870,7 @@ it.live.each([false, true])(
 it.live("a late estimate cannot displace an exact picture or a newer revision", () =>
   run(
     Effect.gen(function* () {
-      const started = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<number>();
       const cancelled = yield* Deferred.make<void>();
       const world = yield* startWorld(
         [
@@ -2800,8 +2880,8 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
         {
           robot: true,
           variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
-          estimate: () =>
-            Deferred.succeed(started, undefined).pipe(
+          estimate: ({ target }) =>
+            Deferred.succeed(started, target).pipe(
               Effect.andThen(Effect.never),
               Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
             ),
@@ -2832,11 +2912,15 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
         Effect.forkScoped,
       );
       yield* Deferred.await(seen).pipe(Effect.timeout("3 seconds"));
-      yield* setValues(world, { thk: "22 mm" });
+      yield* setValues(world, { thk: "5 ft" });
       const { revision } = yield* world.mirror.readDraft(input);
       const pending = { rebuilding: revision, result: null };
       yield* SubscriptionRef.set(status, pending);
-      yield* Deferred.await(started).pipe(Effect.timeout("3 seconds"));
+      assert.closeTo(
+        yield* Deferred.await(started).pipe(Effect.timeout("3 seconds")),
+        1.524,
+        1e-10,
+      );
       yield* SubscriptionRef.set(status, {
         ...pending,
         preview: {

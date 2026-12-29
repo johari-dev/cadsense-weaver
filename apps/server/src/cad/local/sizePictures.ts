@@ -3,6 +3,7 @@ import type {
   CadLocalRebuild,
   CadLocalResult,
   ThreadId,
+  CadPartStudioRef,
   CadSizeEstimate,
   CadThreadInput,
 } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import * as Effect from "effect/Effect";
 import type * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { SecretStoreError } from "../../auth/ServerSecretStore.ts";
 import type { CadAssemblies } from "../assembly/CadAssemblies.ts";
@@ -44,7 +46,7 @@ export type WithEstimates = (
 
 // The panel owns the estimate. It is never written into the state observed by
 // the worker, Send, measurements, saved models or non-preview subscriptions.
-export const sizePictures = (
+export const sizePictures = Effect.fnUntraced(function* (
   mirror: CadMirror["Service"],
   models: CadModels["Service"],
   assemblies: CadAssemblies["Service"],
@@ -52,19 +54,33 @@ export const sizePictures = (
   warm: Effect.Effect<void>,
   read: (id: string) => Effect.Effect<Uint8Array, PlatformError.PlatformError>,
   scope: Scope.Scope,
-) => {
+) {
+  // The local drawing can be incomplete and never become public. Even then
+  // the estimate must disappear, and a late one must never be issued.
+  type Done = { source: CadPartStudioRef; revision: number };
+  const settled = yield* SubscriptionRef.make(new Map<ThreadId, Done>());
+  const done = (id: ThreadId, draft: CadDraft) => {
+    const last = SubscriptionRef.getUnsafe(settled).get(id);
+    return last && last.revision >= draft.revision && sameJson(last.source, draft.manifest?.source);
+  };
   // A checked preview can replace the image before the local worker finishes.
   // Keep only its bounds until the real rebuild for that edit is available.
-  const pending = new Map<ThreadId, { revision: number; key: string; boxes: Boxes }>();
+  const pending = new Map<ThreadId, Done & { key: string; boxes: Boxes }>();
   const disabled = new Set<string>();
   const checking = new Set<string>();
   const check = Effect.fnUntraced(function* (
     threadId: ThreadId,
-    revision: number,
+    draft: CadDraft,
     actual: NonNullable<CadLocalResult["partly"]>,
   ) {
+    if (!draft.manifest || draft.variableChanges.length !== 1) return;
+    const { source } = draft.manifest;
+    const { revision } = draft;
+    yield* SubscriptionRef.update(settled, (map) =>
+      new Map(map).set(threadId, { source, revision }),
+    );
     const last = pending.get(threadId);
-    if (!last || last.revision !== revision) return;
+    if (!last || last.revision !== revision || !sameJson(last.source, source)) return;
     pending.delete(threadId);
     const { boxes, key } = last;
     const { modelId, made } = actual;
@@ -79,7 +95,13 @@ export const sizePictures = (
         ...diff,
       });
     }).pipe(
-      Effect.ignoreCause,
+      Effect.catchCause(() => {
+        disabled.add(key);
+        return Effect.logWarning("CAD size estimate comparison unavailable", {
+          estimated: boxes.size,
+          actual: made.length,
+        });
+      }),
       Effect.ensuring(Effect.sync(() => checking.delete(key))),
       Effect.forkIn(scope),
     );
@@ -117,8 +139,8 @@ export const sizePictures = (
             const target = literalLength(change.expression);
             if (value === null || target === null || value === target) return null;
             if (yield* assemblies.readFrom(input)) return null;
-            const { source, accountId } = draft.manifest;
-            const key = [accountId, source.documentId, change.elementId, change.name].join("/");
+            const { source } = draft.manifest;
+            const key = [source.documentId, change.elementId, change.name].join("/");
             if (disabled.has(key) || checking.has(key)) return null;
             const base = yield* models.shapesOf(input.threadId, source);
             if (
@@ -157,11 +179,16 @@ export const sizePictures = (
                   byteLength: file.byteLength,
                   ...asset,
                 };
-                if (disabled.has(key) || checking.has(key) || finished >= draft.revision) {
+                if (
+                  disabled.has(key) ||
+                  checking.has(key) ||
+                  finished >= draft.revision ||
+                  done(input.threadId, draft)
+                ) {
                   release();
                   return null;
                 }
-                pending.set(input.threadId, { revision: draft.revision, key, boxes });
+                pending.set(input.threadId, { source, revision: draft.revision, key, boxes });
                 shown = { picture, release };
                 return picture;
               }),
@@ -174,7 +201,11 @@ export const sizePictures = (
         // real picture arrives, even a retry of that revision must not undo it.
         let finished = -1;
         const edits = mirror.committedSizes(input).pipe(Stream.prepend([null]));
-        return Stream.zipLatestAll(results, edits).pipe(
+        const local = SubscriptionRef.changes(settled).pipe(
+          Stream.map((map) => map.get(input.threadId)),
+          Stream.changes,
+        );
+        return Stream.zipLatestAll(results, edits, local).pipe(
           Stream.switchMap(([state, draft]) => {
             finished = Math.max(
               finished,
@@ -187,7 +218,12 @@ export const sizePictures = (
                 : -1,
               (state.rebuilding ?? 0) - 1,
             );
-            if (!draft || draft.revision <= finished || state.rebuilding !== draft.revision) {
+            if (
+              !draft ||
+              draft.revision <= finished ||
+              state.rebuilding !== draft.revision ||
+              done(input.threadId, draft)
+            ) {
               clear();
               return Stream.make(state);
             }
@@ -208,4 +244,4 @@ export const sizePictures = (
       }),
     );
   return { check, withEstimates };
-};
+});

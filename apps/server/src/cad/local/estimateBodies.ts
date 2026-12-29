@@ -93,7 +93,10 @@ function levels(value: number, target: number, input: Inputs) {
           to === undefined ||
           !Number.isFinite(from) ||
           !Number.isFinite(to) ||
-          near(to, target)
+          near(to, target) ||
+          // A formula-driven seat can move to the opposite side of the
+          // plane. Crossing a fixed end would reverse this extrusion.
+          (near(from, to) && (value - from) * (target - to) <= 0)
         )
           return null;
         ends.push({ from, to });

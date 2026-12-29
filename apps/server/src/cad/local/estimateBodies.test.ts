@@ -1,10 +1,15 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { CadModelHeader, OnshapeFeatureId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 
 import { readShapeFile } from "../models/joinParts.ts";
 import type { TessellatedBody } from "../models/readTessellation.ts";
 import { writeModelFile } from "../models/writeModelFile.ts";
+import { estimateWorker } from "./estimateWorker.ts";
 import { estimateBodies } from "./estimateBodies.ts";
 import { fullEstimate, compareEstimate } from "./estimateFile.ts";
 
@@ -28,18 +33,19 @@ function strip(id: string, levels: number[], slope = 0): TessellatedBody {
     faceEnds: [(levels.length - 1) * 6],
   };
 }
-const model = (...extra: TessellatedBody[]) =>
+const withSeat = (seat: number, ...extra: TessellatedBody[]) =>
   writeModelFile(
     [
       strip("fixed", [0, 0.1]),
       strip("post", [0, 0.2, 0.95, 1]),
       strip("bar", [1, 1.1]),
-      strip("cap", [0.96, 1]),
+      strip("cap", [Math.min(seat, 1), Math.max(seat, 1)]),
       ...extra,
     ],
     new Map(),
     { partColors: {}, solidParts: {}, faceFeatureIds: {} },
   );
+const model = (...extra: TessellatedBody[]) => withSeat(0.96, ...extra);
 const context = (target: number) => ({
   original: [
     { name: "height", value: "1 meter" },
@@ -148,4 +154,43 @@ it("joins the full picture and checks the changed bodies by their synced identit
   expect(check(1.25, made.slice(1)).matches).toBe(false);
   expect(check(1.25, [...made, { partId: "fixed", syncedPartId: "fixed" }]).matches).toBe(false);
   expect(check(1.25, [made[0]!, made[0]!, made[2]!]).matches).toBe(false);
+});
+
+// Supersede an already posted request before the worker can reply. Neither
+// a busy worker nor the first reply may swallow or replace the second edit.
+it.live("the worker delivers the newest height when the first is interrupted", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* fs.makeTempFileScoped();
+    yield* fs.writeFile(path, model());
+    const worker = yield* estimateWorker();
+    yield* worker.warm;
+    const submit = (target: number) =>
+      worker.estimate({ path, value: 1, target, ...context(target) });
+    const first = yield* submit(1.25).pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Fiber.interrupt(first);
+    const second = yield* submit(0.75).pipe(Effect.timeout("10 seconds"));
+    expect(second?.boxes.get("bar")?.[5]).toBeCloseTo(0.85);
+    expect(readShapeFile(second!.file).header.bounds.max[2]).toBeCloseTo(0.85);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// Reversing across a fixed seat invents a cap. A seat that follows an
+// evaluated expression may legitimately end up on the other side.
+it.each([0.96, 1.04])("declines a crossing only for a fixed seat at %s", (seat) => {
+  const target = seat < 1 ? 0.75 : 1.25;
+  const sample = context(target);
+  const original = [sample.original[0]!, { name: "seat", value: seat + " meter" }];
+  const build = (formula: string) =>
+    fullEstimate(withSeat(seat), 1, target, {
+      ...sample,
+      original,
+      variables: [sample.variables[0]!, { ...sample.variables[1]!, formula }],
+    });
+  expect(build(seat + " meter")).toBeNull();
+  expect(build("#height")).toBeNull();
+  const moved = build(seat < 1 ? "#height + 40 mm" : "#height - 40 mm");
+  const bounds = moved?.boxes.get("cap");
+  expect(bounds?.[2]).toBeCloseTo(target + (seat < 1 ? 0 : -0.04));
+  expect(bounds?.[5]).toBeCloseTo(target + (seat < 1 ? 0.04 : 0));
 });

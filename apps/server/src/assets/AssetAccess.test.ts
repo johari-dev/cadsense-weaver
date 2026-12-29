@@ -181,21 +181,40 @@ const layerTest = Layer.mergeAll(
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) => {
+  // Withdraw before a viewer starts fetching, or after it has the headers.
+  // Neither may leave a cache entry or revoke another panel's lease.
   it.effect("serves a size estimate only at its temporary URL until withdrawn", () =>
-    Effect.gen(function* () {
-      const bytes = new Uint8Array([5, 8, 13]);
-      const first = yield* issueCadEstimate(bytes);
-      const second = yield* issueCadEstimate(bytes);
-      const token = (url: string) => url.slice(ASSET_ROUTE_PREFIX.length + 1).split("/")[0]!;
-      const read = (url: string) => resolveAsset(token(url), "estimate.cadm");
-      expect(first.relativeUrl).not.toEqual(second.relativeUrl);
-      expect(yield* read(first.relativeUrl)).toMatchObject({ kind: "cad-estimate", bytes });
-      expect(yield* resolveAsset(token(first.relativeUrl), "model.cadm")).toBeNull();
-      first.release();
-      expect(yield* read(first.relativeUrl)).toBeNull();
-      expect(yield* read(second.relativeUrl)).toMatchObject({ kind: "cad-estimate", bytes });
-      second.release();
-    }).pipe(Effect.provide(layerTest)),
+    Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const shared = yield* Layer.build(
+          Layer.mergeAll(layerTest, Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
+        );
+        const { handler, dispose } = HttpRouter.toWebHandler(
+          layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+          { disableLogger: true },
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const bytes = new Uint8Array([5, 8, 13]);
+        const issue = issueCadEstimate(bytes).pipe(Effect.provide(shared));
+        const first = yield* issue;
+        const second = yield* issue;
+        const get = (url: string) =>
+          Effect.promise(() => handler(new Request("http://localhost" + url)));
+        expect(first.relativeUrl).not.toEqual(second.relativeUrl);
+        const response = yield* get(first.relativeUrl);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toContain("no-store");
+        expect((yield* get(first.relativeUrl.replace("estimate.cadm", "model.cadm"))).status).toBe(
+          404,
+        );
+        first.release();
+        expect((yield* get(first.relativeUrl)).status).toBe(404);
+        expect(new Uint8Array(yield* Effect.promise(() => response.arrayBuffer()))).toEqual(bytes);
+        expect((yield* get(second.relativeUrl)).status).toBe(200);
+        second.release();
+      }),
+    ),
   );
 
   describe("readMcpAppHtml", () => {

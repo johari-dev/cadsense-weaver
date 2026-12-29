@@ -356,7 +356,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
 
   const worker = yield* estimateWorker();
   const estimates = Option.isSome(assemblies)
-    ? sizePictures(
+    ? yield* sizePictures(
         mirror,
         models,
         assemblies.value,
@@ -969,7 +969,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // synced bodies, choose between the two drawings before replacing it.
     const published = inParts && !drawing ? yield* savePartial(inParts.modelId) : null;
     const partly = inParts && published !== false ? partlyOf(inParts) : undefined;
-    if (estimates && published && partly) yield* estimates.check(threadId, draft.revision, partly);
+    if (estimates && published && partly) yield* estimates.check(threadId, draft, partly);
     if (ahead && partly && draft.manifest) {
       const assessed = checks.assess(draft, base.request, yield* engineId, {
         draftRevision: draft.revision,
@@ -1418,8 +1418,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         comparedWith: null,
         picture: original.visible,
       });
-      if (estimates && saved && picture.result.partly)
-        yield* estimates.check(threadId, draft.revision, picture.result.partly);
+      if (estimates && saved && assessedParts)
+        yield* estimates.check(threadId, draft, assessedParts);
       return saved ? picture : null;
     }
     const header = yield* readModelHeader(modelPath).pipe(
