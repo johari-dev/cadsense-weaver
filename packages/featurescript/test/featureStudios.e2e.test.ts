@@ -82,11 +82,9 @@ it("accepts final commas in saved studio lists and rejects incomplete members", 
     .rebuild(list, { customFeatures: [{ namespace: first, source }] });
   expect(result.complete).toBe(true);
   expect(solidVolumes(result).map(Math.round)).toEqual([24]);
-  const broken = runtime
-    .partStudio()
-    .rebuild(list, {
-      customFeatures: [{ namespace: first, source: source.replace("1, 2,", "1,, 2,") }],
-    });
+  const broken = runtime.partStudio().rebuild(list, {
+    customFeatures: [{ namespace: first, source: source.replace("1, 2,", "1,, 2,") }],
+  });
   expect(broken.complete).toBe(false);
 });
 it("isolates saved imports from the editor and stops unbounded features", () => {

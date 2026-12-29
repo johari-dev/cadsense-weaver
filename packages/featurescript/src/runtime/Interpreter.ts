@@ -102,6 +102,7 @@ export type BuiltinImpl = (args: readonly FsValue[], call: BuiltinCall) => FsVal
 export type BuiltinTable = Readonly<Record<string, BuiltinImpl | "unsupported">>;
 
 export interface InterpreterOptions {
+  readonly maxCollectionSize?: number;
   /** Statements and calls before the run is stopped. Default 2e8. */
   readonly maxSteps?: number;
   /**
@@ -144,8 +145,12 @@ export class Interpreter {
   readonly loader: ModuleLoader;
   private readonly builtins: BuiltinTable;
   private readonly maxSteps: number;
+  private readonly maxCollectionSize: number;
   private readonly maxDepth: number;
   private steps = 0;
+  private patternWork = 0;
+  /** Whether this top-level call ran saved code, even inside a standard feature pattern. */
+  ranSavedStudio = false;
   private readonly calls: CallRecord[] = [];
   private silentDepth = 0;
   /** The last predicate statement that came out false, for precondition error messages. */
@@ -165,6 +170,7 @@ export class Interpreter {
     this.loader = loader;
     this.builtins = builtins;
     this.maxSteps = options.maxSteps ?? 2e8;
+    this.maxCollectionSize = options.maxCollectionSize ?? Infinity;
     this.maxDepth = options.maxDepth ?? 600;
   }
 
@@ -198,6 +204,8 @@ export class Interpreter {
       return this.callValue(fn as FsFunction<FunctionImpl>, args, span, callerFile);
     // A top-level run: the step budget starts over, and a JS stack overflow becomes a limit fault.
     this.steps = 0;
+    this.patternWork = 0;
+    this.ranSavedStudio = false;
     try {
       return this.callValue(fn as FsFunction<FunctionImpl>, args, span, callerFile);
     } catch (error) {
@@ -1045,6 +1053,24 @@ export class Interpreter {
     );
   }
 
+  get inSavedStudio() {
+    return this.calls.some(({ callerFile }) => this.loader.isSavedStudio(callerFile));
+  }
+
+  // Transforms alone miss the expensive case: copying a many-faced tool and
+  // joining its faces. Budget face pairs per instance across the whole feature.
+  chargePattern(faces: number, copies: number, { module, span }: BuiltinCall) {
+    this.patternWork += Math.max(1, faces) ** 2 * copies;
+    if (this.patternWork > 2048)
+      this.fault("limit", "The custom feature patterns too much geometry.", module, span);
+  }
+
+  /** Refuse large allocations before a builtin allocates the result. */
+  checkSize(size: number, { module, span }: BuiltinCall) {
+    if (size > this.maxCollectionSize)
+      this.fault("limit", "The result is too large.", module, span);
+  }
+
   private callBuiltin(
     name: string,
     argExpressions: readonly Expression[],
@@ -1172,6 +1198,7 @@ export class Interpreter {
         `Calls nested more than ${this.maxDepth} deep.`,
         this.frames(callerFile, span),
       );
+    if (!module.isStd && this.loader.isSavedStudio(module.path)) this.ranSavedStudio = true;
     this.calls.push({ name, callerFile, span });
     const depth = this.calls.length;
     try {
