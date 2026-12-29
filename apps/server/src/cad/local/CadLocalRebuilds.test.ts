@@ -106,6 +106,12 @@ const send = (answer) => fs.writeSync(1, JSON.stringify(answer) + "\\n");
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { id, features, modelPath, onshape, original, prepareOnly } = JSON.parse(line);
   const file = process.argv[1];
+  if (modelPath.endsWith(".picture") && fs.existsSync(file + ".incomplete")) {
+    while (!fs.existsSync(file + ".answer")) await new Promise(resolve => setTimeout(resolve, 5));
+    send({ type: "built", id, features: [], stop: null, modelId: "incomplete", memoryBytes: 1,
+      partly: { made: [{ partId: "part" }], features: [], doubtful: [], missesParts: true } });
+    continue;
+  }
   if (onshape?.path?.endsWith("/retire.cadm") && fs.existsSync(file + ".pause")) {
     fs.writeFileSync(file + ".strict", "");
     while (!fs.existsSync(file + ".resume")) await new Promise(resolve => setTimeout(resolve, 5));
@@ -2937,6 +2943,61 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
       yield* SubscriptionRef.set(status, { rebuilding: expected, result: null });
       yield* Deferred.await(newer).pipe(Effect.timeout("3 seconds"));
       assert.isTrue(states.every((state) => !state.estimate));
+    }),
+  ),
+);
+
+// After Send the retained worker can finish without a publishable picture.
+// Do not wait for the slower rebuild against the new reference to withdraw it.
+it.live("an incomplete retained drawing withdraws the estimate before the strict pass", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, withoutSizes.slice(0, 2)]], {
+        puppet: true,
+        robot: true,
+        variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+        estimate: () => Effect.succeed({ file: new Uint8Array([1]), boxes: new Map() }),
+      });
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(world.worker + ".incomplete", "");
+      world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+      yield* world.onshapeHas(other);
+      const input = { threadId: mine };
+      const draft = world.mirror.readDraft(input);
+      world.showStudio((yield* draft).manifest!.source);
+      yield* setValues(world, { thk: "20 mm" });
+      const first = yield* draft;
+      const issued = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      yield* world.rebuilds
+        .withEstimates(input, world.rebuilds.watch(input), () =>
+          Effect.sync(() => {
+            Deferred.doneUnsafe(issued, Exit.void);
+            return {
+              modelId: "temporary",
+              relativeUrl: "/temp",
+              release: () => Deferred.doneUnsafe(released, Exit.void),
+            };
+          }),
+        )
+        .pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
+      yield* world.until(mine, (s) => s.result?.draftRevision === first.revision);
+      yield* world.syncTables(mine, thicker, first.revision);
+      world.checked((yield* draft).manifest!.source, null, false);
+      yield* setValues(world, { thk: "22 mm" });
+      const next = yield* draft;
+      yield* Deferred.await(issued).pipe(Effect.timeout("5 seconds"));
+      const reading = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      world.afterShapesRead(
+        Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(resume)),
+      );
+      yield* fs.writeFileString(world.worker + ".answer", "");
+      yield* Effect.gen(function* () {
+        yield* Deferred.await(reading).pipe(Effect.timeout("5 seconds"));
+        assert.strictEqual((yield* world.rebuilds.current(input)).rebuilding, next.revision);
+        yield* Deferred.await(released).pipe(Effect.timeout("2 seconds"));
+      }).pipe(Effect.ensuring(Deferred.succeed(resume, undefined)));
     }),
   ),
 );

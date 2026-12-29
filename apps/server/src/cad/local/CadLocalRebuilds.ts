@@ -969,7 +969,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // synced bodies, choose between the two drawings before replacing it.
     const published = inParts && !drawing ? yield* savePartial(inParts.modelId) : null;
     const partly = inParts && published !== false ? partlyOf(inParts) : undefined;
-    if (estimates && published && partly) yield* estimates.check(threadId, draft, partly);
+    if (estimates && published && partly) yield* estimates.settle(threadId, draft, partly);
     if (ahead && partly && draft.manifest) {
       const assessed = checks.assess(draft, base.request, yield* engineId, {
         draftRevision: draft.revision,
@@ -1419,7 +1419,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         picture: original.visible,
       });
       if (estimates && saved && assessedParts)
-        yield* estimates.check(threadId, draft, assessedParts);
+        yield* estimates.settle(threadId, draft, assessedParts);
       return saved ? picture : null;
     }
     const header = yield* readModelHeader(modelPath).pipe(
@@ -1687,6 +1687,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           return;
         }
         const picture = drawn && !isWithdrawn(drawn) ? drawn : null;
+        if (!picture && !original.assembly && estimates) yield* estimates.settle(threadId, draft);
         if (picture) {
           yield* Effect.annotateCurrentSpan(
             "picture",

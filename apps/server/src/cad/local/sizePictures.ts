@@ -68,10 +68,10 @@ export const sizePictures = Effect.fnUntraced(function* (
   const pending = new Map<ThreadId, Done & { key: string; boxes: Boxes }>();
   const disabled = new Set<string>();
   const checking = new Set<string>();
-  const check = Effect.fnUntraced(function* (
+  const settle = Effect.fnUntraced(function* (
     threadId: ThreadId,
     draft: CadDraft,
-    actual: NonNullable<CadLocalResult["partly"]>,
+    actual?: NonNullable<CadLocalResult["partly"]>,
   ) {
     if (!draft.manifest || draft.variableChanges.length !== 1) return;
     const { source } = draft.manifest;
@@ -79,6 +79,9 @@ export const sizePictures = Effect.fnUntraced(function* (
     yield* SubscriptionRef.update(settled, (map) =>
       new Map(map).set(threadId, { source, revision }),
     );
+    // A rejected retained picture has no saved file to compare. Leave the
+    // bounds for the following rebuild against the current reference.
+    if (!actual) return;
     const last = pending.get(threadId);
     if (!last || last.revision !== revision || !sameJson(last.source, source)) return;
     pending.delete(threadId);
@@ -243,5 +246,5 @@ export const sizePictures = Effect.fnUntraced(function* (
         );
       }),
     );
-  return { check, withEstimates };
+  return { settle, withEstimates };
 });
