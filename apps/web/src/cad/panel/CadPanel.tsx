@@ -191,7 +191,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly branch: string | null;
     readonly source: CadModelSource;
     readonly rowsRevision: number | null;
-    readonly estimateRevision: number | undefined;
+    readonly estimate: CadSizeEstimate | undefined;
     readonly byTool: boolean;
     readonly result: CadLocalResult | null;
     readonly provisional: boolean;
@@ -457,10 +457,25 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       before &&
       (onScreen?.paintedEstimate ??
         (before._tag === "local" && !before.preview ? before : undefined));
+    // Rebuilding a later save doesn't vouch for an older estimate when
+    // another chat has withdrawn the worker drawing it depended on.
+    const canCarry = (estimate: CadSizeEstimate | undefined) => {
+      const source = estimate?.sourceDrawing;
+      if (!source) return true;
+      return (
+        (rebuild?.result?.draftRevision === source.draftRevision &&
+          rebuild.result.partly?.modelId === source.modelId) ||
+        [rebuild?.estimate, rebuild?.retained].some(
+          (offer) =>
+            offer?.modelId === estimate.modelId && offer.draftRevision === estimate.draftRevision,
+        )
+      );
+    };
     // A second save can arrive before or after its rebuild, even after
     // completion. Only the matching revision may supply new coverage.
     const betweenSaves =
       lastKept &&
+      canCarry(onScreen?.paintedEstimate) &&
       rebuild &&
       !check.file &&
       !check.model &&
@@ -648,15 +663,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isInUse = held?.threadKey === threadKey;
     const isHeld =
       isInUse &&
+      canCarry(held.estimate) &&
       (branch === null ||
         held.branch === branch ||
         (batch?.agreed && held.source._tag !== "batch")) &&
       // Typing holds the picture, not the fallback behind it. Its real drawing
       // can take over without committing or discarding the next value.
       !(
-        held.estimateRevision !== undefined &&
+        held.estimate !== undefined &&
         newest?._tag === "local" &&
-        newest.draftRevision >= held.estimateRevision &&
+        newest.draftRevision >= held.estimate.draftRevision &&
         newest.draftRevision === copy.draftRevision
       ) &&
       canStay[held.source._tag];
@@ -723,6 +739,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // old estimate must still be offered. Its absence means withdrawal.
     const continuing =
       priorEstimate &&
+      canCarry(priorEstimate) &&
       priorEstimate.draftRevision <= copy.draftRevision &&
       ((building != null && building > priorEstimate.draftRevision) ||
         (copy.draftRevision > priorEstimate.draftRevision &&
@@ -1108,7 +1125,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                       branch,
                       source,
                       rowsRevision,
-                      estimateRevision: onScreen?.estimate?.draftRevision,
+                      estimate: onScreen?.estimate,
                       byTool: isOn === true,
                       result,
                       provisional,

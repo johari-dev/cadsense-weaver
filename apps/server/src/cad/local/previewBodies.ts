@@ -430,13 +430,19 @@ export function previewBodies(
   const ids = new Map(resized?.made.map((p) => [p.syncedPartId, p.partId]));
   if (ids.has(undefined) || ids.size !== (resized?.made.length ?? 0)) return null;
   const current = new Map(source.header.parts.map((p) => [p.partId, p]));
-  const live = new Map<string, { part: CadPart; from: ShapeFile; origin: string }>();
+  // Only untranslated occurrences can be matched to sketch coordinates.
+  // A translated copy can have exactly the same center as a reflection.
+  type Signs = readonly [number, number];
+  const live = new Map<
+    string,
+    { part: CadPart; from: ShapeFile; origin: string; signs: Signs | null }
+  >();
   for (const { partId } of parts) {
     const id = ids.get(partId) ?? partId;
     const part = current.get(id);
     if (!part) return null;
     current.delete(id);
-    live.set(partId, { part, from: source, origin: partId });
+    live.set(partId, { part, from: source, origin: partId, signs: [1, 1] });
   }
   if (live.size !== parts.length || current.size) return null;
   // This path runs on the server. Bound the work even for nested mirrors of
@@ -527,7 +533,7 @@ export function previewBodies(
     const copies: string[] = [];
     for (const offset of offsets)
       for (const id of picked) {
-        const { part, from, origin } = live.get(id)!;
+        const { part, from, origin, signs } = live.get(id)!;
         const partId = "local:" + featureId + ":" + copies.length;
         if (!fits(part) || live.has(partId) || deleted.has(partId)) return null;
         copies.push(partId);
@@ -539,6 +545,10 @@ export function previewBodies(
         solids.add(key);
         live.set(key, {
           origin,
+          signs:
+            !signs || offset[0] || offset[1]
+              ? null
+              : [mirror === 0 ? -signs[0] : signs[0], mirror === 1 ? -signs[1] : signs[1]],
           from: mirror === null ? from : from === source ? reflected : source,
           part: placed(part, partId, featureId, mirror, offset, copy),
         });
@@ -552,6 +562,11 @@ export function previewBodies(
     joined && {
       file: joined,
       targets: Object.fromEntries(targets),
+      sketchSigns: Object.fromEntries(
+        [...live.values()].flatMap(({ part, signs }) =>
+          signs ? [[part.partId, signs] as const] : [],
+        ),
+      ),
       origins: Object.fromEntries(
         [...live.values()].map(({ part, origin }) => [part.partId, origin]),
       ),

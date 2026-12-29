@@ -10,14 +10,23 @@ type Inputs = Pick<BuildRequest, "variables" | "features"> & {
   readonly original: BuildRequest["variables"];
 };
 
-// Only arithmetic needed to locate the ends of vertical extrusions. Never execute a feature.
+// Only arithmetic needed to locate extrusion ends and dimensioned circles. Never execute a feature.
 const units = new Map(
-  Object.entries({ meter: 1, m: 1, mm: 0.001, cm: 0.01, inch: 0.0254, ft: 0.3048 }),
+  Object.entries({
+    meter: 1,
+    m: 1,
+    mm: 0.001,
+    cm: 0.01,
+    inch: 0.0254,
+    ft: 0.3048,
+    deg: Math.PI / 180,
+    radian: 1,
+  }),
 );
-function evaluate(text: string | null, values: ReadonlyMap<string, number>) {
+export function evaluate(text: string | null, values: ReadonlyMap<string, number>) {
   if (!text || text.length > 512) return NaN;
   const source = text
-    .replace(/(\d|\))\s*(inch|in|mm|cm|m|meter|ft)\b/g, "$1 * $2")
+    .replace(/(\d|\))\s*(inch|in|mm|cm|m|meter|ft|deg|radian)\b/g, "$1 * $2")
     .replace(/\bin\b/g, "inch")
     .replace(VARIABLE_REFERENCE, "row_$1");
   const { expression, diagnostics } = parseExpression(sourceFile("quantity", source));
@@ -30,9 +39,18 @@ function evaluate(text: string | null, values: ReadonlyMap<string, number>) {
       case "Unary":
         return x.operator === "-" ? -number(x.operand) : NaN;
       case "Call":
-        return x.callee.kind === "Identifier" && x.callee.name === "floor" && x.args.length === 1
-          ? Math.floor(number(x.args[0]!))
-          : NaN;
+        if (x.callee.kind !== "Identifier" || x.callee.namespace.length || x.args.length !== 1)
+          return NaN;
+        switch (x.callee.name) {
+          case "floor":
+            return Math.floor(number(x.args[0]!));
+          case "sin":
+            return Math.sin(number(x.args[0]!));
+          case "cos":
+            return Math.cos(number(x.args[0]!));
+          default:
+            return NaN;
+        }
       case "Binary": {
         const a = number(x.left),
           b = number(x.right);
@@ -53,7 +71,7 @@ function evaluate(text: string | null, values: ReadonlyMap<string, number>) {
   return expression && !diagnostics.length ? number(expression) : NaN;
 }
 
-function table(rows: BuildRequest["variables"]) {
+export function table(rows: BuildRequest["variables"]) {
   const values = new Map<string, number>();
   for (const row of rows)
     values.set(row.name, evaluate("formula" in row ? row.formula : row.value, values));

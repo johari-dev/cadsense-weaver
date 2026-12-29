@@ -473,3 +473,59 @@ it.each(["first edit", "restore", "restore before save reply"])(
     await expect.element(measure, SLOW).toBeEnabled();
   },
 );
+
+// A different chat can reject the worker file underlying an estimate
+// after the next edit has already started and the old lease is gone.
+it.each([false, true])(
+  "withdraws a derived estimate across saves when its source is rejected (typing %s)",
+  async (typing) => {
+    const source = withoutPreview(2, {
+      partly: {
+        modelId: "source",
+        features: [],
+        made: [],
+        doubtful: [],
+        leftOut: [],
+        bodyPreview: true,
+      },
+    });
+    await using app = await openPanel({ ...world, ...rebuilt(source, 3) });
+    await expect.poll(app.model, SLOW).toBe("local");
+    // A saved still has the same color. Only a live viewer accepts an estimate.
+    await expect.element(button("Clay view"), SLOW).toBeEnabled();
+    const building = withEstimate(app);
+    const estimate = {
+      ...building.estimate,
+      sourceDrawing: { draftRevision: 2, modelId: "source" },
+    };
+    await act(() => app.cad.set({ rebuild: { ...building, result: source, estimate } }));
+    await expect.poll(app.model, SLOW).toBe("batch");
+    await act(() =>
+      app.cad.set({
+        draft: {
+          ...sizeDraft(4, "48 mm"),
+          variableStudios: draft.variableStudios,
+          variableTables: draft.variableTables,
+        },
+        ...rebuilt(source, 4),
+      }),
+    );
+    await expect.element(measure).toBeDisabled();
+    expect(app.model()).toBe("batch");
+    const field = page.getByLabelText("#width Value");
+    if (typing) {
+      await button(/^\d+ features$/).click();
+      await button("Variables").click();
+      await expect.element(field).toHaveValue("48 mm");
+      await userEvent.fill(field, "42 mm");
+      expect(app.model()).toBe("batch");
+    }
+    await act(() => app.cad.set(rebuilt(withoutPreview(2), 4)));
+    await expect.poll(app.model, SLOW).toBe("synced");
+    if (typing) await expect.element(field).toHaveValue("42 mm");
+    else await expect.element(measure).toBeEnabled();
+    await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
+    await expect.poll(app.model, SLOW).toBe("local");
+    if (typing) await expect.element(field).toHaveValue("42 mm");
+  },
+);
