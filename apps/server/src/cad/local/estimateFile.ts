@@ -49,7 +49,8 @@ export function fullEstimate(
     },
     (feature) => omitted.push(feature.featureId),
   );
-  if (!combined) return null;
+  // A missing selection invalidates the overlay, not the independent size.
+  if (!combined) return { file: joined, boxes, omitted: context.edits.map((f) => f.featureId) };
   const picture = readShapeFile(combined.file);
   boxes.clear();
   for (const { partId, syncedPartId } of combined.made)

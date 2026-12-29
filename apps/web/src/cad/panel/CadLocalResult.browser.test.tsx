@@ -1,3 +1,5 @@
+import { cadPanelSlots, type CadModelSlotProps } from "./slots";
+import type { CadViewer } from "../viewer/cadViewerTypes";
 import { OnshapeFeatureId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -1011,3 +1013,88 @@ it.each(["size", "size and feature", "cached", "partial", "estimate"])(
     expect(app.panel.element().textContent).not.toContain("undone but still shown");
   },
 );
+
+// A worker frame can reach the canvas before show resolves. The one-second
+// deadline must not bring back a notice about the picture it replaced.
+it.each(["Undo", "estimate"])("keeps the notice off a painted replacement (%s)", async (kind) => {
+  const { Model } = cadPanelSlots;
+  using _slot = { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }) };
+  const live = Promise.withResolvers<CadViewer>();
+  Object.assign(cadPanelSlots, {
+    Model: (props: CadModelSlotProps) => (
+      <Model {...props}>
+        {(...args) => {
+          if (args[1]) live.resolve(args[1]);
+          return props.children(...args);
+        }}
+      </Model>
+    ),
+  });
+  const next = sizeDraft(5, "24 in");
+  const width = next.variableChanges[0]!;
+  const undo = kind === "Undo";
+  const prior = undo
+    ? { ...next, revision: 4, variableChanges: [width, { ...width, name: "bandThk" }] }
+    : sizeDraft(4, "12 in");
+  const result = rebuiltHere(4);
+  await using app = await openPanel(
+    { draft: prior, shapeModelId: "synced", rebuild: { rebuilding: null, result } },
+    { on: threadWithHistory("paint-before-reply-" + kind, 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const viewer = await live.promise;
+  const show = viewer.show;
+  const drawn = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => reply.resolve() };
+  using _hold = vi.spyOn(viewer, "show").mockImplementationOnce(async (...args) => {
+    await show(...args);
+    drawn.resolve();
+    await reply.promise;
+  });
+  const estimate = {
+    source,
+    draftRevision: 5,
+    baseModelId: "synced",
+    modelId: "taller",
+    ...app.temporaryFile,
+    coverage: { source, features: [], sizes: [{ ...width, drawn: true }] },
+  };
+  using _clock = fakeTimers();
+  await act(() =>
+    app.cad.set({
+      draft: next,
+      rebuild: undo
+        ? { rebuilding: null, result: rebuiltHere(5) }
+        : { rebuilding: 5, result, estimate },
+    }),
+  );
+  await drawn.promise;
+  await act(() => vi.advanceTimersByTime(1200));
+  expect(app.panel.element().textContent).not.toMatch(/still shown here|isn’t drawn yet/);
+  reply.resolve();
+});
+
+it("counts only the insertion when the next added feature gets a new predecessor", async () => {
+  const mirror = CHANGES[2]!;
+  if (mirror._tag !== "add-feature") throw new Error("Expected the added hole");
+  const cut = {
+    ...mirror,
+    feature: { ...mirror.feature, featureId: OnshapeFeatureId.make("cut"), name: "Cut" },
+  };
+  const previous = { ...draft, operations: [mirror] };
+  const next = {
+    ...draft,
+    revision: 4,
+    operations: [cut, { ...mirror, afterFeatureId: cut.feature.featureId }],
+  };
+  await using app = await openPanel(
+    { draft: previous, rebuild },
+    { on: threadWithHistory("insert-before-mirror", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  using _clock = fakeTimers();
+  await act(() => app.cad.set({ draft: next, rebuild: { rebuilding: 4, result } }));
+  await act(() => vi.advanceTimersByTime(1000));
+  expect(page.getByText("“Cut” isn’t drawn yet.").elements()).toHaveLength(1);
+});

@@ -15,10 +15,23 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { isJsonObject } from "../batch/sameFeatureJson.ts";
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
 
+function actsOnBodies(f: OnshapeFeature) {
+  if (f.namespace) return false;
+  if (f.featureType === "transform" || f.featureType === "deleteBodies") return true;
+  if (f.featureType !== "mirror" && f.featureType !== "linearPattern") return false;
+  return (
+    Array.isArray(f.parameters) &&
+    f.parameters.some(
+      (p) => isJsonObject(p) && p.parameterId === "patternType" && p.value === "PART",
+    )
+  );
+}
+
 // Only standard features added after the last synced feature can use the synced body's identity.
-export function bodyEdits(draft: CadDraft) {
+export function bodyEdits(draft: CadDraft, mode: "worker" | "estimate" = "worker") {
   const { baseFeatures, workingFeatures } = draft;
   if (
     draft.manifest?.isRolledToEnd !== true ||
@@ -45,13 +58,14 @@ export function bodyEdits(draft: CadDraft) {
     return null;
   const last = workingFeatures.findLastIndex((f) => existing.has(f.featureId));
   if (last < 0) return null;
-  const tail = workingFeatures.slice(last + 1);
-  return tail.length &&
-    tail.every((f) =>
-      ["mirror", "deleteBodies", "transform", "linearPattern"].includes(f.featureType),
-    )
-    ? tail
-    : null;
+  const added = workingFeatures.slice(last + 1);
+  // The worker must see every operation through the last sketch, cut or
+  // feature pattern. Estimates can omit those and keep independent body edits.
+  const edits =
+    mode === "estimate"
+      ? added.filter(actsOnBodies)
+      : added.slice(added.findLastIndex((f) => !actsOnBodies(f)) + 1);
+  return edits.length ? edits : null;
 }
 
 const Parameter = Schema.Struct({

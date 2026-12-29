@@ -141,9 +141,15 @@ export const sizePictures = Effect.fnUntraced(function* (
     pending.delete(threadId);
     const { boxes, key } = last;
     const { modelId, made } = actual;
-    if (losesEdits(last.coverage, coverage))
+    // A worker can draw more than the estimate, including only some of
+    // the bodies for a second size. Their bounds cannot validate this size.
+    if (
+      losesEdits(last.coverage, coverage) ||
+      losesEdits(coverage, last.coverage) ||
+      coverage?.sizes.some((s) => s.missingParts?.length)
+    )
       return yield* Effect.logInfo("CAD size estimate comparison skipped", {
-        reason: "The local drawing omits edits shown in the estimate.",
+        reason: "The local drawing and the estimate show different edits.",
         estimated: boxes.size,
         actual: made.length,
       });
@@ -183,36 +189,17 @@ export const sizePictures = Effect.fnUntraced(function* (
         yield* Effect.addFinalizer(() => Effect.sync(clear));
         const draw = Effect.fn("CadLocalRebuilds.estimate")(
           function* (draft: CadDraft) {
-            const edits = bodyEdits(draft);
-            // Estimate just one literal height. Other edits stay visible as
-            // missing until the worker runs their formulas and features.
-            const [change, ...more] = draft.variableChanges.filter(
-              (c) => literalLength(c.expression) !== null,
-            );
             if (
               !draft.manifest ||
-              !change ||
-              more.length ||
-              (!edits && draft.variableChanges.length !== 1) ||
-              (!edits && draft.operations.length) ||
               draft.partLooks?.length ||
               draft.workingFilesProblem ||
               draft.otherParts?.length ||
-              draft.documentHistory ||
-              (!edits && !sameJson(draft.baseFeatures, draft.workingFeatures))
+              !draft.variableChanges.length
             )
               return null;
-            const row = draft.variableStudios
-              .find((s) => s.elementId === change.elementId)
-              ?.variables.find((v) => v.name === change.name);
-            if (row?.type !== "LENGTH") return null;
-            const value = literalLength(row.expression);
-            const target = literalLength(change.expression);
-            if (value === null || target === null || value === target) return null;
+            const edits = bodyEdits(draft, "estimate");
             if (yield* assemblies.readFrom(input)) return null;
             const { source } = draft.manifest;
-            const key = [source.documentId, change.elementId, change.name].join("/");
-            if (disabled.has(key) || checking.has(key)) return null;
             const base = yield* models.shapesOf(input.threadId, source);
             if (
               base.synced !== "same" ||
@@ -223,62 +210,76 @@ export const sizePictures = Effect.fnUntraced(function* (
             )
               return null;
             const baseModelId = base.shapeModelId;
-            const drawn = yield* estimate({
-              path: base.onshapePath,
-              value,
-              target,
-              features: draft.baseFeatures,
-              ...(edits && { edits }),
-              original: insertedVariables({ ...draft, variableChanges: [] }),
-              variables: insertedVariables({ ...draft, variableChanges: [change] }),
-            });
-            if (!drawn || disabled.has(key) || checking.has(key)) return null;
-            const { file, boxes } = drawn;
-            const now = yield* mirror.readDraft(input);
-            if (
-              now.revision !== draft.revision ||
-              !sameJson(now.manifest?.source, source) ||
-              now.manifest?.accountId !== draft.manifest.accountId ||
-              !sameJson(now.variableTables, draft.variableTables)
-            )
-              return null;
-            return yield* Effect.uninterruptible(
-              Effect.map(issue(file), ({ release, ...asset }) => {
-                const picture: CadSizeEstimate = {
-                  source,
-                  draftRevision: draft.revision,
-                  baseModelId,
-                  byteLength: file.byteLength,
-                  ...asset,
-                  ...drawingCoverage(draft, undefined, undefined, undefined, {
-                    change,
-                    edits: edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ?? [],
-                  }),
-                };
-                if (
-                  disabled.has(key) ||
-                  checking.has(key) ||
-                  (prior &&
-                    prior.base === baseModelId &&
-                    losesEdits(prior.picture.coverage, picture.coverage) &&
-                    keepsEdits(prior.edits, draft)) ||
-                  finished >= draft.revision ||
-                  deliveryFor(input.threadId, draft)
-                ) {
-                  release();
-                  return null;
-                }
-                pending.set(input.threadId, {
-                  source,
-                  revision: draft.revision,
-                  key,
-                  boxes,
-                  coverage: picture.coverage,
-                });
-                shown = { picture, release };
-                return picture;
-              }),
-            );
+            // Estimate one supported height from the synced geometry. Other
+            // dimensions and features stay named until the worker draws them.
+            for (const change of draft.variableChanges) {
+              const row = draft.variableStudios
+                .find((s) => s.elementId === change.elementId)
+                ?.variables.find((v) => v.name === change.name);
+              if (row?.type !== "LENGTH") continue;
+              const value = literalLength(row.expression);
+              const target = literalLength(change.expression);
+              if (value === null || target === null || value === target) continue;
+              const key = [source.documentId, change.elementId, change.name].join("/");
+              if (disabled.has(key) || checking.has(key)) continue;
+              const drawn = yield* estimate({
+                path: base.onshapePath,
+                value,
+                target,
+                features: draft.baseFeatures,
+                ...(edits && { edits }),
+                original: insertedVariables({ ...draft, variableChanges: [] }),
+                variables: insertedVariables({ ...draft, variableChanges: [change] }),
+              });
+              if (!drawn || disabled.has(key) || checking.has(key)) continue;
+              const { file, boxes } = drawn;
+              const now = yield* mirror.readDraft(input);
+              if (
+                now.revision !== draft.revision ||
+                !sameJson(now.manifest?.source, source) ||
+                now.manifest?.accountId !== draft.manifest.accountId ||
+                !sameJson(now.variableTables, draft.variableTables)
+              )
+                return null;
+              return yield* Effect.uninterruptible(
+                Effect.map(issue(file), ({ release, ...asset }) => {
+                  const picture: CadSizeEstimate = {
+                    source,
+                    draftRevision: draft.revision,
+                    baseModelId,
+                    byteLength: file.byteLength,
+                    ...asset,
+                    ...drawingCoverage(draft, undefined, undefined, undefined, {
+                      change,
+                      edits: edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ?? [],
+                    }),
+                  };
+                  if (
+                    disabled.has(key) ||
+                    checking.has(key) ||
+                    (prior &&
+                      prior.base === baseModelId &&
+                      losesEdits(prior.picture.coverage, picture.coverage) &&
+                      keepsEdits(prior.edits, draft)) ||
+                    finished >= draft.revision ||
+                    deliveryFor(input.threadId, draft)
+                  ) {
+                    release();
+                    return null;
+                  }
+                  pending.set(input.threadId, {
+                    source,
+                    revision: draft.revision,
+                    key,
+                    boxes,
+                    coverage: picture.coverage,
+                  });
+                  shown = { picture, release };
+                  return picture;
+                }),
+              );
+            }
+            return null;
           },
           Effect.orElseSucceed(() => null),
         );

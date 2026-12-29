@@ -77,6 +77,7 @@ type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
 /** What is on screen, and whether that is what was chosen last, or still loads. Null for nothing. */
 type Seen = {
+  readonly repainted: boolean;
   readonly source: CadModelSource;
   readonly isCurrent: boolean;
   readonly localResult: CadLocalResult | null;
@@ -225,7 +226,7 @@ export function CadShapeRow(props: {
       gt`Some of your changes are not shown`
     ) : null;
   const news: LocalNews | null =
-    !copy.operationCount || copy.workingFilesProblem
+    !copy.operationCount || copy.workingFilesProblem || (pending && props.seen?.repainted)
       ? null
       : issue
         ? { title: issue, text: null, isProblem: !!cause }
@@ -849,7 +850,13 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
 
 function changedRows(draft: CadDraft, before: CadDraft | null) {
   const edits = draft.operations.filter(
-    (op) => !before?.operations.some((old) => Equal.equals(old, op)),
+    // Inserting a feature changes its successor's predecessor, not the successor itself.
+    (op) =>
+      !before?.operations.some((old) =>
+        old._tag === "add-feature" && op._tag === "add-feature"
+          ? Equal.equals(old.feature, op.feature)
+          : Equal.equals(old, op),
+      ),
   );
   const sizes = draft.variableChanges.filter(
     (size) => !before?.variableChanges.some((old) => Equal.equals(old, size)),

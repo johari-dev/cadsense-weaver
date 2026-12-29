@@ -50,6 +50,9 @@ import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as CadLocalRebuilds from "./CadLocalRebuilds.ts";
 import { context as estimateContext, model as estimateModel } from "./estimateFixture.ts";
+import { diffFeatures } from "../mirror/featureList.ts";
+import { drawingCoverage } from "./drawingCoverage.ts";
+import { bodyEdits } from "./previewBodies.ts";
 import { fullEstimate, compareEstimate } from "./estimateFile.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
@@ -3205,8 +3208,10 @@ it.live("literal sizes go to the estimator while expressions still rebuild", () 
 
 // The real rebuild can arrive after the estimate has already been replaced
 // by an exact preview. Even then a missed body must disable further estimates.
-it.live.each(["local", "exact", "handoff", "late"] as const)(
-  "only the panel sees an estimate, and a missed body disables the next one (%s)",
+// A worker drawing an extra size is expected to differ. That mismatch must
+// leave the next estimate enabled, even if it changes the same body.
+it.live.each(["local", "exact", "handoff", "late", "extra size"] as const)(
+  "only the panel sees an estimate, and only comparable drawings can disable the next one (%s)",
   (order) =>
     run(
       Effect.gen(function* () {
@@ -3330,7 +3335,10 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
             return fs.writeFile(target, Buffer.from(bytes, "base64")).pipe(Effect.orDie);
           }),
         );
-        yield* setValues(world, { thk: "22 mm" });
+        yield* setValues(
+          world,
+          order === "extra size" ? { thk: "22 mm", width: "80 mm + 10 mm" } : { thk: "22 mm" },
+        );
         const { revision } = yield* world.mirror.readDraft(input);
         if (order === "late") {
           yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"));
@@ -3393,7 +3401,15 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
             1,
           );
         }
-        assert.deepEqual(sizes, [[0.012, 0.022]]);
+        if (order === "extra size") {
+          assert.isFalse(preview.estimate?.coverage?.sizes.find((s) => s.name === "width")?.drawn);
+          assert.isTrue(verdict.coverage?.sizes.find((s) => s.name === "width")?.drawn);
+          assert.isTrue(records.some((s) => s.estimate?.draftRevision === next.draftRevision));
+          assert.deepEqual(sizes, [
+            [0.012, 0.022],
+            [0.012, 0.023],
+          ]);
+        } else assert.deepEqual(sizes, [[0.012, 0.022]]);
       }),
     ),
 );
@@ -4522,5 +4538,101 @@ it("applies a mirror to the new estimate, preserving the fixed import and compar
   assert.closeTo(header.bounds.max[2], 1.35, 1e-6);
   assert.closeTo(header.bounds.min[0], -0.1, 1e-6);
   assert.isTrue(compareEstimate(result.boxes, result.file, header.parts.slice(1)).matches);
-  assert.isNull(fullEstimate(base(true), 1, 1.25, input));
+  const fallback = fullEstimate(base(true), 1, 1.25, input)!;
+  assert.deepEqual(fallback.omitted, ["copy", "remove"]);
+  assert.closeTo(readShapeFile(fallback.file).header.bounds.max[2], 1.35, 1e-6);
 });
+
+// An engine-only insertion must not swallow later body operations. The estimate
+// can omit the insertion, but it must report exactly what the file contains.
+it.live("shows the height and mirror across subsets and orders of mixed edits", () =>
+  run(
+    Effect.gen(function* () {
+      const sample = estimateContext(1.25);
+      const base = [
+        ...sample.features,
+        decodeFeature({ featureId: "fixed", featureType: "importDerived", name: "Imported" }),
+      ];
+      const world = yield* startWorld([[mine, base]]);
+      const original = yield* world.mirror.readDraft({ threadId: mine });
+      const file = withPartDetails(estimateModel(), (p) => ({ ...p, isSolid: true }), {
+        solids: ["fixed", "bar", "post", "cap"],
+        createdBy: { fixed: ["fixed"] },
+      });
+      const change = { elementId: SIZES, name: "height", expression: "1250 mm" };
+      const formula = { elementId: SIZES, name: "count", expression: "floor(#height / (100 mm))" };
+      const pattern = (id: string, type: string) =>
+        decodeFeature({
+          featureId: id,
+          featureType: "linearPattern",
+          name: id,
+          btType: "BTMFeature-134",
+          parameters: [
+            {
+              parameterId: "patternType",
+              btType: "BTMParameterEnum-145",
+              value: type,
+              enumName: "PatternType",
+            },
+          ],
+        });
+      const cut = [
+        decodeFeature({ featureId: "outline", name: "Outline", featureType: "newSketch" }),
+        decodeFeature({
+          featureId: "cut",
+          name: "Cut",
+          featureType: "extrude",
+          parameters: [{ parameterId: "operationType", value: "REMOVE" }],
+        }),
+        pattern("holes", "FEATURE"),
+      ];
+      const rows = [pattern("rowA", "PART"), pattern("rowB", "PART")];
+      const groups = [cut, rows, reverseSolids];
+      function* orders(left: OnshapeFeature[][]): Generator<OnshapeFeature[]> {
+        yield [];
+        for (const group of left)
+          for (const tail of orders(left.filter((g) => g !== group))) yield [...group, ...tail];
+      }
+      for (const added of orders(groups))
+        for (const edited of [false, true])
+          for (const extra of [false, true]) {
+            const workingFeatures = [...base, ...added];
+            if (edited) workingFeatures[0] = { ...base[0]!, name: "Edited plane" };
+            const draft = {
+              ...original,
+              manifest: { ...original.manifest!, isRolledToEnd: true as const },
+              workingFeatures,
+              operations: diffFeatures(base, workingFeatures),
+              variableChanges: extra ? [formula, change] : [change],
+            };
+            const split = added.findLastIndex((f) => f.featureId === "holes") + 1;
+            assert.deepEqual(bodyEdits(draft) ?? [], added.slice(split));
+            const edits = bodyEdits(draft, "estimate") ?? [];
+            const result = fullEstimate(file, 1, 1.25, {
+              ...sample,
+              features: base,
+              ...(edits.length && { edits }),
+            })!;
+            const { header } = readShapeFile(result.file);
+            const mirrored = added.includes(reverseSolids[0]!);
+            assert.closeTo(header.bounds.max[2], 1.35, 1e-6);
+            assert.closeTo(header.bounds.min[0], mirrored ? -0.1 : 0, 1e-6);
+            const coverage = drawingCoverage(draft, undefined, undefined, undefined, {
+              change,
+              edits: edits.filter((f) => !result.omitted?.includes(f.featureId)),
+            }).coverage!;
+            assert.deepEqual(
+              coverage.features.filter((f) => !f.drawn).map((f) => f.name),
+              [
+                ...(edited ? ["Edited plane"] : []),
+                ...added.filter((f) => !reverseSolids.includes(f)).map((f) => f.name),
+              ],
+            );
+            assert.deepEqual(
+              coverage.sizes.map((s) => s.drawn),
+              extra ? [false, true] : [true],
+            );
+          }
+    }),
+  ),
+);

@@ -940,6 +940,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onScreen && {
               source: onScreen.facts.source,
               isCurrent: onScreen.isCurrent,
+              repainted: onScreen.repainted,
               localResult: onScreen.facts.localResult,
             }
           }
@@ -1419,6 +1420,7 @@ function ImportForm(props: {
 const DismissedBatch = Schema.NullOr(Schema.String);
 
 interface SeenShape {
+  readonly repainted: boolean;
   readonly estimating: boolean;
   readonly estimate: CadSizeEstimate | undefined;
   readonly paintedEstimate: CadSizeEstimate | undefined;
@@ -1542,10 +1544,12 @@ function OpenedPartStudio(props: {
     onScreen?.restored?.draftRevision,
     onScreen?.sizes,
   ]);
-  const see = useEffectEvent(() =>
+  const lastCanvas = useRef<{ viewer: CadViewer; home: Element | null } | null>(null);
+  const see = useEffectEvent((repainted = false) =>
     props.onSee(
       onScreen && {
         facts: onScreen,
+        repainted,
         isCurrent,
         estimating,
         estimate: props.estimate,
@@ -1556,8 +1560,20 @@ function OpenedPartStudio(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the model knows what is on screen, and the row of shapes beside it has to say the same
   useLayoutEffect(() => {
     see();
+    // The worker can paint before show resolves. Only the notice may end
+    // early. Keep tools locked and leave the file handoff to the store.
+    const last = lastCanvas.current;
+    if (phase !== "switching" || !last || last.viewer.canvas.parentElement !== last.home) return;
+    const before = last.viewer.model();
+    const stop = last.viewer.onViewChange(() => {
+      const next = last.viewer.model();
+      if (!next || next === before || last.viewer.canvas.parentElement !== last.home) return;
+      stop();
+      see(true);
+    });
+    return stop;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the facts are a new object in every render, and only their content says that something else is on screen
-  }, [isCurrent, shownVersion, onScreen?.localResult, onScreen?.milestone]);
+  }, [phase, shownVersion, onScreen?.localResult, onScreen?.milestone]);
   const forget = useEffectEvent(() => props.onSee(null));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- nothing of it is on screen when the thread opens again
   useLayoutEffect(() => () => forget(), []);
@@ -1672,7 +1688,6 @@ function OpenedPartStudio(props: {
   const cutting = cutPart === openPart && !estimating;
   // The same canvas can display a superseded drawing without reporting
   // live, or move to a popout. Only its current panel owns the pick mode.
-  const lastCanvas = useRef<{ viewer: CadViewer; home: Element | null } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- switch the shared viewer's pick mode before it can receive input
   useLayoutEffect(() => {
     if (viewer) lastCanvas.current = { viewer, home: viewer.canvas.parentElement };

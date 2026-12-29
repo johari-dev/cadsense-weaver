@@ -1023,6 +1023,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       inParts && !drawing ? !blocked && (yield* savePartial(inParts.modelId)) : null;
     const partly = published !== false ? candidate : undefined;
     let delivery: "publish" | "withdraw" = ahead ? "withdraw" : "publish";
+    let aheadCoverage: CadLocalResult["coverage"];
     if (ahead && partly && draft.manifest) {
       const assessed = checks.assess(draft, base.request, yield* engineId, {
         draftRevision: draft.revision,
@@ -1032,6 +1033,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         leftOut: [],
         partly,
       });
+      const covered = drawingCoverage(draft, assessed, reasons, inParts ?? undefined);
+      aheadCoverage = covered.coverage;
       if (assessed.partly?.level && assessed.partly.made.length && !isIncompleteDrawing(assessed)) {
         allowRepeat(assessed.partly);
         const partPicture = {
@@ -1040,7 +1043,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           draftRevision: draft.revision,
           modelId: partly.modelId,
           partly: assessed.partly,
-          result: { ...assessed, ...drawingCoverage(draft, assessed) },
+          result: { ...assessed, ...covered },
         };
         delivery = yield* SubscriptionRef.modify(ahead.state, (state) =>
           state.rebuilding === draft.revision && !isWithdrawn(partPicture)
@@ -1051,7 +1054,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     }
     if (estimates && published === false) yield* estimates.settle(threadId, draft, "withdraw");
     if (estimates && ahead && published && partly)
-      yield* estimates.settle(threadId, draft, delivery, partly);
+      yield* estimates.settle(threadId, draft, delivery, partly, aheadCoverage);
 
     const built = checked ?? (yield* check);
     let isThere = isWhole || inParts !== null;
@@ -1492,7 +1495,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         picture: original.visible,
       });
       if (estimates && saved && assessedParts)
-        yield* estimates.settle(threadId, draft, "publish", assessedParts);
+        yield* estimates.settle(threadId, draft, "publish", assessedParts, picture.result.coverage);
       return saved ? picture : null;
     }
     const header = yield* readModelHeader(modelPath).pipe(
