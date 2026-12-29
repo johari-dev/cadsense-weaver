@@ -67,7 +67,12 @@ const describeRebuild = (
     ...(known ? coverageLines(known) : []),
     ...(partly && !known
       ? [
-          `${partly.made.length} part${partly.made.length === 1 ? "" : "s"} built locally, ${partly.doubtful.length} may retain the synced shape.${partly.missesParts ? " Some parts are missing." : ""}`,
+          `${partly.made.length} part${partly.made.length === 1 ? "" : "s"} built locally.`,
+          ...(partly.doubtful.length || partly.missesParts
+            ? [
+                "Parts shown may still have their old size, and “Not drawn” refers only to the picture.",
+              ]
+            : []),
         ]
       : []),
     ...troubled.map(

@@ -12,7 +12,7 @@ import type * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import type * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import type { McpThreadCaller } from "../../McpInvocationContext.ts";
 import { sameJson } from "../../../cad/mirror/featureList.ts";
-import { identify, partChanges } from "./partChanges.ts";
+import { partChanges } from "./partChanges.ts";
 import { inTime } from "./inTime.ts";
 import { matchesDraft } from "./rebuilt.ts";
 
@@ -112,7 +112,7 @@ export const sketchNotice = (
 type Drawing = {
   model: string | CadModelBase | null;
   made: NonNullable<CadLocalResult["partly"]>["made"];
-  doubtful: string[];
+  doubtful: NonNullable<CadLocalResult["partly"]>["doubtful"];
   missing: string[];
   incomplete: boolean;
 };
@@ -128,8 +128,8 @@ const drawingOf = (
   return {
     model: partly?.modelId ?? result.modelId,
     made: partly?.made ?? [],
-    doubtful: partly?.doubtful.map((p) => p.partId) ?? [],
-    missing: coverage?.sizes.flatMap((size) => size.missingParts ?? []) ?? [],
+    doubtful: partly?.doubtful ?? [],
+    missing: coverage?.sizes.flatMap((size) => (size.drawn ? [] : (size.missingParts ?? []))) ?? [],
     incomplete: !!(
       partly?.missesParts ||
       partly?.leftOut.length ||
@@ -180,12 +180,8 @@ export const changedParts = Effect.fnUntraced(function* (
   if (!edit || edit.revision !== draft.revision || budget <= 0) return [];
   const after = drawingOf(draft, result, local);
   if (!after) return [];
-  const read = ({ model, made }: Drawing) =>
-    model === null
-      ? Effect.succeed([])
-      : local
-          .partsOfDrawing(caller.threadId, model)
-          .pipe(Effect.map((parts) => parts && identify(parts, made)));
+  const read = ({ model }: Drawing) =>
+    model === null ? Effect.succeed([]) : local.partsOfDrawing(caller.threadId, model);
   const pair = yield* inTime(
     Effect.all([read(edit.before), read(after)], { concurrency: 2 }),
     budget,
@@ -196,13 +192,7 @@ export const changedParts = Effect.fnUntraced(function* (
   if (!beforeParts || !afterParts) return [];
   return [
     (late ? `Draft revision ${edit.revision}: ` : "") +
-      partChanges(
-        beforeParts,
-        afterParts,
-        [...edit.before.doubtful, ...after.doubtful],
-        [...edit.before.missing, ...after.missing],
-        edit.before.incomplete || after.incomplete,
-      ),
+      partChanges({ ...edit.before, parts: beforeParts }, { ...after, parts: afterParts }),
   ];
 });
 

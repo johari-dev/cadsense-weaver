@@ -60,6 +60,7 @@ import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { lengthOf, parseExpression } from "./expression.ts";
+import { partChanges } from "./partChanges.ts";
 import { inputsOf } from "./feature.ts";
 import { noAssembly, importParts } from "./localCopies.testkit.ts";
 import * as CadLoaded from "./loaded.ts";
@@ -1200,6 +1201,89 @@ const naming = (featureId: string, name: string, more: object = {}) => ({
   ...more,
 });
 
+// A mirror gives every copy a new id. Count replacements once, keep additions
+// and removals separate, and consume repeated names only as often as they occur.
+it("counts mirrored replacements against the current drawing", () => {
+  const rotor = Array.from({ length: 87 }, (_, i) => ({
+    partId: String(i),
+    name: `Plate ${i}`,
+    shape: `left ${i}`,
+  }));
+  const copies = rotor.map(({ name }, i) => ({ partId: `copy${i}`, name, shape: `right ${i}` }));
+  const chassis = Array.from({ length: 10 }, (_, i) => ({
+    partId: `base${i}`,
+    name: "Belt",
+    shape: `base ${i}`,
+  }));
+  const before = [...rotor, ...chassis];
+  const list = "Plate 0, Plate 1, Plate 2, Plate 3, Plate 4, Plate 5 and 81 more";
+  expect
+    .soft(partChanges({ parts: before }, { parts: [...copies, ...chassis] }))
+    .toBe(`Changed: ${list} (87 of 97 parts). The other 10 look as before.`);
+  expect
+    .soft(partChanges({ parts: before }, { parts: [...before, ...copies] }))
+    .toBe(`Added: ${list} (87 of 184 parts). The other 97 look as before.`);
+  const fewer = before.slice(0, -1);
+  expect
+    .soft(partChanges({ parts: before }, { parts: fewer }))
+    .toBe("Removed: Belt (96 parts now). All 96 look as before.");
+  expect
+    .soft(
+      partChanges(
+        { parts: before },
+        { parts: [{ ...rotor[0]!, shape: "longer" }, ...fewer.slice(1)] },
+      ),
+    )
+    .toBe("Changed: Plate 0 (1 of 96 parts). Removed: Belt. The other 95 look as before.");
+  const replacements = copies.slice(0, 2).map((part) => ({ ...part, name: "Belt" }));
+  expect
+    .soft(partChanges({ parts: chassis.slice(0, 3) }, { parts: replacements }))
+    .toBe("Changed: Belt, Belt (2 of 2 parts). Removed: Belt.");
+  expect
+    .soft(partChanges({ parts: replacements }, { parts: chassis.slice(0, 3) }))
+    .toBe("Changed: Belt, Belt (2 of 3 parts). Added: Belt.");
+});
+
+// A doubtful id may be absent, retained, or rebuilt without a cut. Coverage
+// can be the only record of an omitted body after a trailing operation.
+it("keeps withheld plates separate from removals in both directions", () => {
+  const lid = { partId: "lid", name: "Lid", shape: "flat" };
+  const rail = { partId: "rail", name: "Rail", shape: "long" };
+  const full = { parts: [lid, rail] };
+  const twin = { ...lid, partId: "twin" };
+  expect(
+    partChanges({ parts: [lid, twin] }, { parts: [lid], doubtful: [twin], missing: ["Lid"] }),
+  ).toBe("Not drawn: Lid.");
+  for (const partial of [
+    { parts: [rail], doubtful: [lid], incomplete: true },
+    { parts: [rail], missing: ["Lid"], incomplete: true },
+  ]) {
+    expect(partChanges(full, partial)).toBe("Not drawn: Lid.");
+    expect(partChanges(partial, full)).toBe("Not drawn previously: Lid.");
+  }
+  expect(
+    partChanges(full, {
+      parts: [lid],
+      doubtful: [lid],
+      missing: ["Lid"],
+      incomplete: true,
+    }),
+  ).toBe(
+    "Removed: Rail (1 part now). One part looks as before. It couldn’t be recalculated here. Some changes are not drawn.",
+  );
+  expect(
+    partChanges(full, {
+      parts: [{ ...lid, partId: "local", shape: "wide" }, rail],
+      made: [{ partId: "local", name: "Lid", syncedPartId: "lid" }],
+      doubtful: [{ partId: "local", name: "Lid" }],
+      missing: ["Lid (missing Bore)"],
+      incomplete: true,
+    }),
+  ).toBe(
+    "Changed: Lid (1 of 2 parts). The other part looks as before. Not drawn: Lid (missing Bore).",
+  );
+});
+
 live("cad_edit names new and gone parts, and never counts doubtful parts as unchanged", () =>
   Effect.gen(function* () {
     const agent = yield* emptyPart();
@@ -1211,9 +1295,7 @@ live("cad_edit names new and gone parts, and never counts doubtful parts as unch
       revision: first.revision,
       edits: adding(...blocks("lid", "Lid", [0.2])),
     });
-    expect(second.rebuilt).toContain(
-      "Changed: Lid (1 of 2 parts). The other part looks as before.",
-    );
+    expect(second.rebuilt).toContain("Added: Lid (1 of 2 parts). The other part looks as before.");
     const rail = agent.drawnParts().find(({ name }) => name === "Rail")!;
     agent.picture((result) =>
       result.draftRevision === second.revision
@@ -1236,9 +1318,10 @@ live("cad_edit names new and gone parts, and never counts doubtful parts as unch
       edits: [{ action: "delete", featureId: "lid" }],
     });
     expect(third.rebuilt).toContain(
-      "Changed: Lid (1 of 2 parts). The other part looks as before. It couldn’t be recalculated here.",
+      "Removed: Lid (1 part now). One part looks as before. It couldn’t be recalculated here.",
     );
     expect(third.rebuilt.join(" ")).not.toMatch(/the same|Nothing changed/);
+    expect(third.rebuilt.join(" ")).toContain("Parts shown may still have their old size");
   }),
 );
 

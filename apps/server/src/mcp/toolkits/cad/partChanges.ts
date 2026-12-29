@@ -7,49 +7,88 @@ const names = (parts: readonly string[], limit: number) =>
     .map((name) => name.replace(/\s+/g, " ").trim().slice(0, 48))
     .join(", ") + (parts.length > limit ? ` and ${parts.length - limit} more` : "");
 
-export function partChanges(
-  before: readonly DrawingPart[],
-  after: readonly DrawingPart[],
-  doubtful: readonly string[],
-  missing: readonly string[],
-  incomplete: boolean,
-) {
-  const uncertain = new Set(doubtful);
-  const absent = new Set(missing);
-  const known = (part: DrawingPart) => !absent.has(part.name || part.partId);
-  before = before.filter(known);
-  after = after.filter(known);
-  // Match occurrences, not names. Several parts can have the same label or mesh.
-  const remaining = new Map<string, DrawingPart[]>();
-  for (const part of before) {
-    const group = remaining.get(part.shape) ?? [];
-    group.push(part);
-    remaining.set(part.shape, group);
-  }
+type Drawing = {
+  parts: readonly DrawingPart[];
+  made?: NonNullable<CadLocalResult["partly"]>["made"];
+  doubtful?: NonNullable<CadLocalResult["partly"]>["doubtful"];
+  missing?: readonly string[];
+  incomplete?: boolean;
+};
+
+const label = (part: DrawingPart) => part.name || part.partId;
+
+function drawing({ parts, made = [], doubtful = [], missing = [] }: Drawing) {
+  const ids = new Map(made.map(({ partId, syncedPartId }) => [partId, syncedPartId]));
+  const uncertain = new Set(doubtful.map((part) => part.partId));
+  const visible = new Set(parts.map((part) => part.partId));
+  const shown = new Set(parts.map(label));
+  // A doubtful body can be retained or left out. Some previews only report
+  // the size's missing names, including retained bodies and missing cuts.
+  const omitted = doubtful.filter((part) => !visible.has(part.partId));
+  const omittedIds = new Set(omitted.map((part) => part.partId));
+  const absent = new Set(omitted.map((part) => part.name || part.partId));
+  const byNameOnly = new Set(missing.filter((name) => !absent.has(name) && !shown.has(name)));
+  for (const name of byNameOnly) absent.add(name);
+  return {
+    parts: parts.map((part) => ({
+      ...part,
+      partId: ids.get(part.partId) ?? part.partId,
+      uncertain: uncertain.has(part.partId),
+    })),
+    absent,
+    includes: (part: DrawingPart) => !omittedIds.has(part.partId) && !byNameOnly.has(label(part)),
+  };
+}
+
+export function partChanges(before: Drawing, after: Drawing) {
+  const prior = drawing(before);
+  const current = drawing(after);
+  const remaining = new Set(prior.parts.filter(current.includes));
+  const shapes = Map.groupBy(remaining, (part) => part.shape);
+  let same = 0;
   let unsure = 0;
-  const changed = after.filter((part) => {
-    const prior = remaining.get(part.shape)?.pop();
-    if (!prior) return true;
-    if (uncertain.has(part.partId) || uncertain.has(prior.partId)) unsure++;
+  const different = current.parts.filter(prior.includes).filter((part) => {
+    const match = shapes.get(part.shape)?.pop();
+    if (!match) return true;
+    remaining.delete(match);
+    same++;
+    if (part.uncertain || match.uncertain) unsure++;
     return false;
   });
-  const same = after.length - changed.length;
-  const added = new Set(changed.map((part) => part.partId));
-  const gone = [...remaining.values()].flat().filter((part) => !added.delete(part.partId));
-  const affected = [...changed, ...gone].map((part) => part.name || part.partId);
-  const total = affected.length + same;
+
+  // Reserve stable ids first. A mirror gives replacements fresh ids, so
+  // pair the rest by name, consuming each old occurrence at most once.
+  const unmatched = new Set(different);
+  for (const key of ["partId", "name"] as const) {
+    const groups = Map.groupBy(remaining, (part) => part[key]);
+    for (const part of unmatched) {
+      const match = part[key] && groups.get(part[key])?.pop();
+      if (!match) continue;
+      remaining.delete(match);
+      unmatched.delete(part);
+    }
+  }
+  const changed = different.filter((part) => !unmatched.has(part)).map(label);
+  const added = [...unmatched].map(label);
+  const removed = [...remaining].map(label);
+  const total = `${after.parts.length} ${after.parts.length === 1 ? "part" : "parts"}`;
   const lines = [];
-  if (affected.length)
+  if (changed.length) lines.push(`Changed: ${names(changed, 6)} (${changed.length} of ${total}).`);
+  if (added.length)
     lines.push(
-      `Changed: ${names(affected, 6)} (${affected.length} of ${total} ${total === 1 ? "part" : "parts"}).`,
+      `Added: ${names(added, 6)}${changed.length ? "" : ` (${added.length} of ${total})`}.`,
     );
-  else if (!absent.size && !incomplete) lines.push("Nothing changed in the drawing.");
-  if (same && (affected.length || unsure)) {
-    const other = affected.length ? "The other" : "All";
+  if (removed.length)
+    lines.push(`Removed: ${names(removed, 6)}${lines.length ? "" : ` (${total} now)`}.`);
+  const previously = [...prior.absent].filter((name) => !current.absent.has(name));
+  const incomplete = before.incomplete || after.incomplete;
+  if (!lines.length && !current.absent.size && !previously.length && !incomplete)
+    lines.push("Nothing changed in the drawing.");
+  if (same && (different.length || removed.length || unsure)) {
     lines.push(
       same === 1
-        ? `${affected.length ? "The other" : "One"} part looks as before.`
-        : `${other} ${same} look as before.`,
+        ? `${different.length ? "The other" : "One"} part looks as before.`
+        : `${different.length ? "The other" : "All"} ${same} look as before.`,
     );
     if (unsure)
       lines.push(
@@ -58,15 +97,9 @@ export function partChanges(
           : `${unsure} of those couldn’t be recalculated here.`,
       );
   }
-  if (absent.size) lines.push(`Not drawn: ${names([...absent], 6)}.`);
-  else if (incomplete) lines.push("Some changes are not drawn.");
+  if (current.absent.size) lines.push(`Not drawn: ${names([...current.absent], 6)}.`);
+  if (previously.length) lines.push(`Not drawn previously: ${names(previously, 6)}.`);
+  if (!current.absent.size && !previously.length && incomplete)
+    lines.push("Some changes are not drawn.");
   return lines.join(" ");
-}
-
-export function identify(
-  parts: readonly DrawingPart[],
-  made: NonNullable<CadLocalResult["partly"]>["made"],
-) {
-  const ids = new Map(made.map(({ partId, syncedPartId }) => [partId, syncedPartId]));
-  return parts.map((part) => ({ ...part, partId: ids.get(part.partId) ?? part.partId }));
 }
