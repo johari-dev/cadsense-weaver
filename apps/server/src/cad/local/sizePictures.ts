@@ -258,10 +258,15 @@ export const sizePictures = Effect.fnUntraced(function* (
               draft.partLooks?.length ||
               draft.workingFilesProblem ||
               draft.otherParts?.length ||
-              !draft.variableChanges.length
+              draft.documentHistory ||
+              draft.variableChanges.length !== 1
             )
               return null;
+            // The synced file cannot reproduce an earlier size or feature edit.
+            // Only a trailing set of body operations can be applied in full.
             const edits = bodyEdits(draft, "estimate");
+            if (!sameJson(draft.workingFeatures, [...draft.baseFeatures, ...(edits ?? [])]))
+              return null;
             if (yield* assemblies.readFrom(input)) return null;
             const { source } = draft.manifest;
             const base = yield* models.shapesOf(input.threadId, source);
@@ -335,7 +340,8 @@ export const sizePictures = Effect.fnUntraced(function* (
                   variableChanges: held ? draft.variableChanges : [change],
                 }),
               });
-              if (!drawn || disabled.has(key) || checking.has(key)) continue;
+              if (!drawn || drawn.omitted?.length || disabled.has(key) || checking.has(key))
+                continue;
               const { file, boxes } = drawn;
               const now = yield* mirror.readDraft(input);
               if (
@@ -364,7 +370,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                       ? { coverage: held }
                       : drawingCoverage(draft, undefined, undefined, undefined, {
                           change,
-                          edits: edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ?? [],
+                          edits: edits ?? [],
                         })),
                   };
                   if (
@@ -471,6 +477,7 @@ export const sizePictures = Effect.fnUntraced(function* (
           if (
             !picture &&
             previous &&
+            !previous.estimate &&
             previous.picture.draftRevision < revision &&
             previous.base === base.shapeModelId &&
             !(previous.partly && blocked(previous.partly))
@@ -533,34 +540,8 @@ export const sizePictures = Effect.fnUntraced(function* (
             )
               return Stream.make({ ...state, estimate: visible });
             const delivery = draft && deliveryFor(input.threadId, draft);
-            // Keep the existing panel lease and its own omissions if the local
-            // result lost an edit, including when Enter leads the next rebuild.
-            if (
-              visible &&
-              draft &&
-              draft.revision >= visible.draftRevision &&
-              finished === visible.draftRevision &&
-              replaced < visible.draftRevision &&
-              !(last?.revision === visible.draftRevision && last.delivery === "withdraw") &&
-              delivery !== "withdraw" &&
-              state.rebuilding === null &&
-              state.result?.draftRevision === visible.draftRevision &&
-              sameJson(visible.source, draft.manifest?.source) &&
-              losesEdits(visible.coverage, state.result.coverage)
-            )
-              return Stream.fromEffect(
-                models.shapesOf(input.threadId, visible.source).pipe(
-                  Effect.map(
-                    (base) => base.synced === "same" && base.shapeModelId === visible.baseModelId,
-                  ),
-                  Effect.orElseSucceed(() => false),
-                  Effect.map((matches) => {
-                    if (matches) return { ...state, estimate: visible };
-                    clear();
-                    return state;
-                  }),
-                ),
-              );
+            // A finished worker drawing supersedes the estimate even when
+            // its coverage cannot attribute every visible change to a size.
             if (
               !draft ||
               draft.revision <= finished ||

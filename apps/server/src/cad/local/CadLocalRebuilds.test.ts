@@ -1433,8 +1433,8 @@ it.live("keeps a resized plate when a mirror lacks a nested body answer", () =>
         [true, true],
       );
       const terminal = yield* Deferred.await(delivered).pipe(Effect.timeout("10 seconds"));
-      assert.strictEqual(terminal.estimate, first.estimate);
-      assert.isFalse(yield* Deferred.isDone(released));
+      assert.isUndefined(terminal.estimate);
+      assert.isTrue(yield* Deferred.isDone(released));
       assert.isUndefined((yield* world.rebuilds.current(input)).estimate);
       const changed = terminal.result!;
       assert.isTrue(
@@ -3720,9 +3720,7 @@ it.live("literal sizes go to the estimator while expressions still rebuild", () 
 
 // The real rebuild can arrive after the estimate has already been replaced
 // by an exact preview. Even then a missed body must disable further estimates.
-// A worker drawing an extra size is expected to differ. That mismatch must
-// leave the next estimate enabled, even if it changes the same body.
-it.live.each(["local", "exact", "handoff", "late", "extra size"] as const)(
+it.live.each(["local", "exact", "handoff", "late"] as const)(
   "only the panel sees an estimate, and only comparable drawings can disable the next one (%s)",
   (order) =>
     run(
@@ -3847,10 +3845,7 @@ it.live.each(["local", "exact", "handoff", "late", "extra size"] as const)(
             return fs.writeFile(target, Buffer.from(bytes, "base64")).pipe(Effect.orDie);
           }),
         );
-        yield* setValues(
-          world,
-          order === "extra size" ? { thk: "22 mm", width: "80 mm + 10 mm" } : { thk: "22 mm" },
-        );
+        yield* setValues(world, { thk: "22 mm" });
         const { revision } = yield* world.mirror.readDraft(input);
         if (order === "late") {
           yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"));
@@ -3913,15 +3908,7 @@ it.live.each(["local", "exact", "handoff", "late", "extra size"] as const)(
             1,
           );
         }
-        if (order === "extra size") {
-          assert.isFalse(preview.estimate?.coverage?.sizes.find((s) => s.name === "width")?.drawn);
-          assert.isTrue(verdict.coverage?.sizes.find((s) => s.name === "width")?.drawn);
-          assert.isTrue(records.some((s) => s.estimate?.draftRevision === next.draftRevision));
-          assert.deepEqual(sizes, [
-            [0.012, 0.022],
-            [0.012, 0.023],
-          ]);
-        } else assert.deepEqual(sizes, [[0.012, 0.022]]);
+        assert.deepEqual(sizes, [[0.012, 0.022]]);
       }),
     ),
 );
@@ -4296,7 +4283,7 @@ it.live.each(["building", "finished", "withdrawn", "superseded"])(
           return;
         }
         const previous: CadLocalRebuild =
-          phase === "building"
+          phase !== "finished"
             ? { rebuilding: first, result: null }
             : {
                 rebuilding: null,
@@ -4320,7 +4307,8 @@ it.live.each(["building", "finished", "withdrawn", "superseded"])(
             Stream.runHead,
             Effect.timeout("3 seconds"),
           );
-          assert.strictEqual(records.at(-1)?.estimate?.draftRevision, first);
+          assert.isUndefined(records.at(-1)?.estimate);
+          assert.deepEqual(released, ["estimate-1"]);
         }
         records.length = 0;
         yield* setValues(world, { thk: "60 in" });
@@ -4333,8 +4321,13 @@ it.live.each(["building", "finished", "withdrawn", "superseded"])(
           Stream.runHead,
           Effect.timeout("3 seconds"),
         );
-        assert.deepEqual(released, []);
-        assert.strictEqual(records.at(-1)?.estimate?.draftRevision, first);
+        if (previous.result) {
+          assert.isUndefined(records.at(-1)?.estimate);
+          assert.strictEqual(records.at(-1)?.result?.modelId, "incomplete");
+        } else {
+          assert.deepEqual(released, []);
+          assert.strictEqual(records.at(-1)?.estimate?.draftRevision, first);
+        }
         if (phase === "withdrawn") {
           yield* SubscriptionRef.set(status, {
             ...previous,
@@ -4355,10 +4348,87 @@ it.live.each(["building", "finished", "withdrawn", "superseded"])(
         assert.deepEqual(released, ["estimate-1"]);
         for (const state of records) {
           if (state.rebuilding !== first + 1)
-            assert.strictEqual(state.estimate?.draftRevision, first);
+            assert.strictEqual(state.estimate?.draftRevision, previous.result ? undefined : first);
         }
       }),
     ),
+);
+
+// An earlier size can move a body even when the worker cannot prove which
+// size moved it. A synced-file estimate for the next size would move it back.
+it.live("never estimates over another size or a changed base feature", () =>
+  run(
+    Effect.gen(function* () {
+      const changes = { width: "90 mm", thk: "22 mm", gap: "8 mm" };
+      const attempts: number[] = [];
+      const world = yield* startWorld([[mine, withoutSizes.slice(0, 2)]], {
+        puppet: true,
+        robot: true,
+        variableTables: [
+          studioTable(width, ["thk", "12 mm", "0.012 meter"], ["gap", "4 mm", "0.004 meter"]),
+          ownTable(),
+        ],
+        estimate: ({ target }) => {
+          attempts.push(target);
+          return Effect.succeed({ file: new Uint8Array([1]), boxes: new Map() });
+        },
+      });
+      const fs = yield* FileSystem.FileSystem;
+      world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+      yield* world.onshapeHasText("");
+      const input = { threadId: mine };
+      const draft = world.mirror.readDraft(input);
+      const initial = yield* draft;
+      world.showStudio(initial.manifest!.source);
+      const seen = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
+      const issued: number[] = [];
+      yield* world.rebuilds
+        .withEstimates(input, world.rebuilds.watch(input), () =>
+          Effect.succeed({ modelId: "estimate", relativeUrl: "/temp", release: () => {} }),
+        )
+        .pipe(
+          Stream.runForEach((state) => {
+            if (state.estimate) issued.push(state.estimate.draftRevision);
+            return SubscriptionRef.set(seen, state);
+          }),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      const settled = (revision: number) =>
+        SubscriptionRef.changes(seen).pipe(
+          Stream.filter((s) => s?.rebuilding === null && s.result?.draftRevision === revision),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("5 seconds"),
+        );
+      yield* settled(initial.revision);
+      const save = Effect.fnUntraced(function* (values: Record<string, string>) {
+        const modelId = Object.keys(values).join("-");
+        yield* fs.writeFileString(
+          world.worker + ".partial",
+          JSON.stringify({ modelId, drawnVariables: [] }),
+        );
+        yield* setValues(world, values);
+        const state = yield* settled((yield* draft).revision);
+        assert.strictEqual(state?.result?.partly?.modelId, modelId);
+      });
+      for (const [a, first] of Object.entries(changes)) {
+        yield* save({ [a]: first });
+        attempts.length = 0;
+        issued.length = 0;
+        for (const [b, second] of Object.entries(changes)) {
+          if (a === b) continue;
+          yield* save({ [b]: second, [a]: first });
+          assert.deepEqual(attempts, [], a + " then " + b);
+          assert.deepEqual(issued, []);
+        }
+      }
+      yield* world.edit(mine, [{ _tag: "delete-feature", featureId: withoutSizes[1]!.featureId }]);
+      yield* setValues(world, { thk: "25 mm" });
+      yield* settled((yield* draft).revision);
+      assert.deepEqual(attempts, []);
+      assert.deepEqual(issued, []);
+    }),
+  ),
 );
 
 // An incomplete first pass must not expose the previous size between the
@@ -4411,7 +4481,7 @@ it.live("keeps the final partial drawing after the early pass could not publish 
       assert.strictEqual(previous?.result?.partly?.modelId, "previous");
       yield* partial("partial", ["thk_" + SIZES]);
       world.beforeSave(Deferred.await(issued));
-      yield* setValues(world, { thk: "22 mm", width: "90 mm" });
+      yield* setValues(world, { thk: "22 mm" });
       const first = yield* settled((yield* draft).revision);
       assert.strictEqual(first?.result?.partly?.modelId, "partial");
       assert.isUndefined(first?.estimate);
