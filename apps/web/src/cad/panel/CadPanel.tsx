@@ -661,6 +661,18 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       milestone: false,
     };
     const isInUse = held?.threadKey === threadKey;
+    // Forget the rejected file for good, but keep the editing hold so
+    // a waiting milestone cannot close the field under the user's cursor.
+    if (
+      isInUse &&
+      held.source._tag === "local" &&
+      !held.source.preview &&
+      held.result?.partly?.modelId === held.source.modelId &&
+      rebuild?.result?.draftRevision === held.source.draftRevision &&
+      !rebuild.result.partly &&
+      !rebuild.result.modelId
+    )
+      setHeld({ ...held, result: null });
     const isHeld =
       isInUse &&
       canCarry(held.estimate) &&

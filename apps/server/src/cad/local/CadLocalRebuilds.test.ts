@@ -5053,3 +5053,65 @@ it.live("shows the height and mirror across subsets and orders of mixed edits", 
     }),
   ),
 );
+
+// Once a mismatch is known, closing the comparing panel must not leave
+// another subscriber offering a drawing the service has already blocked.
+it.live("clears the same drawing in both chats when the panel closes during rejection", () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const writing = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const world = yield* startWorld([[mine, bodySources]], { atEnd: true }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          rename: (from, to) =>
+            to.endsWith("preview-checks.json")
+              ? Deferred.succeed(writing, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.andThen(fs.rename(from, to)),
+                )
+              : fs.rename(from, to),
+        }),
+      );
+      yield* world.importInto(other, 0);
+      const path = yield* world.onshapeHasText("");
+      yield* fs.writeFile(path, exampleBodies({ tool: ["one", "wire"], spent: [] }));
+      const edit = addLast(reflect, OnshapeFeatureId.make("spent"));
+      for (const threadId of [mine, other]) {
+        yield* world.edit(threadId, [edit]);
+        yield* world.rebuild(threadId);
+      }
+      const current = (threadId: ThreadId) => world.rebuilds.current({ threadId });
+      const result = (yield* current(mine)).result!;
+      const { modelId, made } = result.partly!;
+      const sibling = (yield* current(other)).result!.partly!;
+      assert.strictEqual(sibling.modelId, modelId);
+      const exact = exampleBodies();
+      const exactId = NodeCrypto.createHash("sha256").update(exact).digest("hex");
+      const folder = (yield* Path.Path).join(world.stateDir, "userdata", "cad-models");
+      yield* fs.writeFile(folder + "/" + exactId + ".cadm", exact);
+      const comparing = yield* world.rebuilds
+        .comparePreview({
+          threadId: mine,
+          draftRevision: result.draftRevision,
+          localModelId: modelId,
+          onshapeModelId: exactId,
+          made,
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(writing).pipe(
+        Effect.timeout("5 seconds"),
+        Effect.tap(() => Effect.sync(() => comparing.interruptUnsafe())),
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+      );
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(comparing)));
+      assert.isTrue(world.rebuilds.isBlocked(sibling));
+      for (const threadId of [other, mine]) {
+        const state = yield* current(threadId);
+        assert.isUndefined(state.result?.partly);
+        assert.isUndefined(state.result?.coverage);
+      }
+    }),
+  ),
+);
