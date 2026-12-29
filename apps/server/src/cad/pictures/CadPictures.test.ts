@@ -195,7 +195,7 @@ const isJpeg = (base64: string) =>
 
 // Check before the server layer or the separate Electron process shuts down.
 const expectClosed = (pid: number, modelFile: (id: string) => string) => {
-  if (process.platform !== "linux") return;
+  if (!NodeFS.existsSync("/proc/self/fd")) return;
   const directory = `/proc/${pid}/fd`;
   const files = NodeFS.readdirSync(directory).flatMap((fd) => {
     try {
