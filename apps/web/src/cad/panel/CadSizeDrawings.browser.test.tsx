@@ -1139,10 +1139,26 @@ it("leaves picking to the popped-out panel when the original pauses and closes",
 
 // Send clears the copy before readDraft returns. The receipt can then
 // disappear before the refreshed Main file has finished downloading.
-it.each(["same", "different"])(
+it.each(["same", "probable", "different", "omitted", "missing"])(
   "checks the displayed size during Send refresh (%s)",
   async (value) => {
     const sent = sizeDraft(3, "60 mm");
+    const matches = value === "same" || value === "probable";
+    // The recorded local size has mapped parts and some doubts, but no
+    // omitted edits. A real omission still needs the warning and refresh.
+    const partial = partialSize(3);
+    const result =
+      value === "same" || value === "different"
+        ? rebuiltHere(3)
+        : {
+            ...partial,
+            partly: {
+              ...partial.partly!,
+              ...(value !== "omitted" && { level: "probable" as const }),
+              leftOut: value === "omitted" ? rebuiltHere(3, "outline").leftOut : [],
+              ...(value === "missing" && { missesParts: true as const }),
+            },
+          };
     const fields = {
       plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges },
       agreed: {},
@@ -1150,9 +1166,9 @@ it.each(["same", "different"])(
     };
     await using app = await openPanel(
       {
-        draft: value === "same" ? sent : sizeDraft(3, "48 mm"),
+        draft: value === "different" ? sizeDraft(3, "48 mm") : sent,
         batch: batchOf({ _tag: "checking" }, fields),
-        ...rebuilt(rebuiltHere(3)),
+        ...rebuilt(result),
       },
       { on: threadWithHistory("size-send-refresh-" + value, 1) },
     );
@@ -1181,7 +1197,7 @@ it.each(["same", "different"])(
     expect(button("In Onshape").element()).toBeVisible();
     expect
       .soft(page.getByText("The model does not show your changes yet.").elements())
-      .toHaveLength(value === "same" ? 0 : 1);
+      .toHaveLength(matches ? 0 : 1);
     await act(() => rows.resolve());
     await act(() => app.cad.set({ batch: receipt }));
     await act(() => vi.advanceTimersByTime(4100));
@@ -1191,7 +1207,7 @@ it.each(["same", "different"])(
     await act(() => vi.advanceTimersByTime(600));
     expect(app.model()).toBe("local");
     expect(page.getByText("Loading the model", { exact: true }).elements()).toHaveLength(
-      value === "same" ? 0 : 1,
+      matches ? 0 : 1,
     );
     file.resolve();
     await expect.poll(app.model, SLOW).toBe("synced");
