@@ -626,19 +626,23 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       !!draft &&
       ((rowsRevision !== null && rowsRevision > draft.revision) ||
         (liveSource?._tag === "local" && liveSource.draftRevision > draft.revision));
-    // Only a newer edit can keep an estimate already on this canvas.
-    // On the same revision a missing estimate is a withdrawal.
+    // The copy and rebuild subscriptions can arrive in either order. A
+    // newer size may keep the picture already displayed, but a withdrawal
+    // for that same size must return to the real file.
     const priorEstimate = onScreen?.estimate;
-    const candidate = rebuild?.estimate ?? priorEstimate;
-    const keepEstimate =
-      priorEstimate &&
-      candidate?.modelId === priorEstimate.modelId &&
-      candidate.draftRevision === priorEstimate.draftRevision &&
-      candidate.draftRevision < copy.draftRevision &&
-      rebuild?.rebuilding != null &&
-      (rebuild.rebuilding === copy.draftRevision ||
-        rebuild.rebuilding === candidate.draftRevision) &&
-      rebuild.result?.draftRevision !== copy.draftRevision;
+    const building = rebuild?.rebuilding;
+    const published = rebuild?.estimate;
+    const candidate =
+      building === copy.draftRevision && published?.draftRevision === building
+        ? published
+        : priorEstimate &&
+            building != null &&
+            priorEstimate.draftRevision <= copy.draftRevision &&
+            (building > priorEstimate.draftRevision ||
+              (copy.draftRevision > priorEstimate.draftRevision &&
+                published?.modelId === priorEstimate.modelId))
+          ? priorEstimate
+          : undefined;
     const estimatingSize =
       hasChanges &&
       partSource &&
@@ -655,10 +659,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const estimate =
       estimatingSize &&
       candidate &&
-      (keepEstimate ||
-        (rebuild?.estimate &&
-          rebuild.rebuilding === copy.draftRevision &&
-          candidate.draftRevision === copy.draftRevision)) &&
       candidate.baseModelId === copy.shapeModelId &&
       isSamePart(candidate.source, partSource) &&
       candidate.source.microversionId === partSource.microversionId &&
@@ -929,7 +929,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
             estimating={estimating}
-            estimate={estimating ? offered : undefined}
+            estimate={estimating ? (offered ?? (replacement && priorEstimate)) : undefined}
             savedSizePending={savedSizePending}
             provisional={provisional}
             onSee={(next) => setSeen(next && { ...next, threadKey })}

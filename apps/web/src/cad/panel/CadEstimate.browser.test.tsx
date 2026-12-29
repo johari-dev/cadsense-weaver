@@ -195,118 +195,125 @@ it("follows Enter from 60 to 48 and back to 60 with the rows held", async () => 
 });
 
 // A new keystroke holds the visible picture. It must not request Main behind the editor.
-it.each(["real", "second Enter", "local", "idle", "typing again", "before copy", "during download", "withdrawn", "section"])(
-  "keeps the visible estimate while typing the next size (%s)",
-  async (order) => {
-    const { Model } = cadPanelSlots;
-    using _slot = { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }) };
-    const offered: Array<string | undefined> = [];
-    Object.assign(cadPanelSlots, {
-      Model: (props: CadModelSlotProps) => {
-        offered.push(props.estimate?.modelId);
-        return <Model {...props} />;
-      },
-    });
-    const prior = order === "local" ? rebuiltHere(2) : null;
-    await using app = await openPanel({ ...world, ...rebuilt(prior, 3) });
-    await expect.element(measure, SLOW).toBeEnabled();
-    await button(/^\d+ features$/).click();
-    await button("Variables").click();
-    const field = page.getByLabelText("#width Value");
-    if (order === "section") {
-      await section.click();
-      await button("Cut across Y").click();
-    }
-    const building = { ...withEstimate(app), result: prior };
-    await act(() => app.cad.set({ rebuild: building }));
-    await expect.poll(app.model, SLOW).toBe("batch");
-    await expect.element(now).toHaveAttribute("aria-pressed", "true");
-    offered.length = 0;
-    if (order === "section") {
-      expect(section.element()).toBeDisabled();
-      expect(page.getByRole("group", { name: "Section" }).elements()).toHaveLength(0);
-      await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
-      await expect.element(section).toBeEnabled();
-      await expect.element(button("Cut across Y")).toHaveAttribute("aria-pressed", "true");
-      return;
-    }
-    if (order === "withdrawn") {
-      // An explicit withdrawal on the current revision rejects the estimate.
-      await act(() =>
-        app.cad.set({
-          rebuild: {
-            rebuilding: 3,
-            result: withoutPreview(2),
-            preview: { _tag: "building", draftRevision: 3 },
-          },
-        }),
-      );
-      await expect.poll(app.model, SLOW).toBe("synced");
-      await expect.element(main).toHaveAttribute("aria-pressed", "true");
-      await expect.element(measure).toBeEnabled();
-      await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
-      await expect.poll(app.model, SLOW).toBe("local");
-      await expect.element(measure).toBeEnabled();
-      return;
-    }
-    await userEvent.fill(field, "48 mm");
+it.each([
+  "real",
+  "second Enter",
+  "local",
+  "idle",
+  "typing again",
+  "before copy",
+  "during download",
+  "withdrawn",
+  "section",
+])("keeps the visible estimate while typing the next size (%s)", async (order) => {
+  const { Model } = cadPanelSlots;
+  using _slot = { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }) };
+  const offered: Array<string | undefined> = [];
+  Object.assign(cadPanelSlots, {
+    Model: (props: CadModelSlotProps) => {
+      offered.push(props.estimate?.modelId);
+      return <Model {...props} />;
+    },
+  });
+  const prior = order === "local" ? rebuiltHere(2) : null;
+  await using app = await openPanel({ ...world, ...rebuilt(prior, 3) });
+  await expect.element(measure, SLOW).toBeEnabled();
+  await button(/^\d+ features$/).click();
+  await button("Variables").click();
+  const field = page.getByLabelText("#width Value");
+  if (order === "section") {
+    await section.click();
+    await button("Cut across Y").click();
+  }
+  const building = { ...withEstimate(app), result: prior };
+  await act(() => app.cad.set({ rebuild: building }));
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  offered.length = 0;
+  if (order === "section") {
+    expect(section.element()).toBeDisabled();
+    expect(page.getByRole("group", { name: "Section" }).elements()).toHaveLength(0);
+    await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
+    await expect.element(section).toBeEnabled();
+    await expect.element(button("Cut across Y")).toHaveAttribute("aria-pressed", "true");
+    return;
+  }
+  if (order === "withdrawn") {
+    // An explicit withdrawal on the current revision rejects the estimate.
     await act(() =>
       app.cad.set({
-        rebuild: { ...building, preview: { _tag: "building", draftRevision: 3 } },
+        rebuild: {
+          rebuilding: 3,
+          result: withoutPreview(2),
+          preview: { _tag: "building", draftRevision: 3 },
+        },
       }),
     );
-    expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
-    expect(field.element()).toHaveValue("48 mm");
-    expect(measure.element()).toBeDisabled();
-    if (order === "real") {
-      await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
-      await expect.poll(app.model, { timeout: 4000 }).toBe("local");
-      expect(field.element()).toHaveValue("48 mm");
-      expect(now.element()).toHaveAttribute("aria-pressed", "true");
-      return;
-    }
-    const file = Promise.withResolvers<void>();
-    using _release = { [Symbol.dispose]: () => file.resolve() };
-    if (order === "during download") {
-      app.waiting.of = ["local"];
-      app.waiting.for = file.promise;
-      await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
-      await expect.poll(() => app.asked.at(-1)?._tag).toBe("local");
-      expect(app.model()).toBe("batch");
-    }
-    if (order === "before copy") {
-      // The rebuild can lead the debounced local copy subscription.
-      await act(() => app.cad.set(rebuilt(null, 4)));
-      expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
-      await act(() => app.cad.set({ rebuild: withEstimate(app, 4) }));
-      expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
-    }
-    await userEvent.keyboard("{Enter}");
-    await expect.poll(() => app.cad.draft()?.revision).toBe(4);
-    if (order === "before copy") {
-      await expect.poll(() => offered.at(-1)).toBe("ephemeral-4");
-      return;
-    }
-    if (order === "during download") offered.length = 0;
-    await act(() => app.cad.set(rebuilt(prior, 4)));
-    file.resolve();
-    expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
-    expect(now.element()).toHaveAttribute("aria-pressed", "true");
-    if (order === "idle") {
-      await act(() => app.cad.set(rebuilt(null)));
-      await expect.poll(app.model, SLOW).toBe("synced");
-      await expect.element(measure).toBeEnabled();
-      return;
-    }
-    if (order === "typing again") await userEvent.fill(field, "40 mm");
-    await act(() => app.cad.set({ rebuild: { ...withEstimate(app, 4), result: prior } }));
-    await expect.poll(() => offered.at(-1)).toBe("ephemeral-4");
-    await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(main).toHaveAttribute("aria-pressed", "true");
+    await expect.element(measure).toBeEnabled();
+    await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
     await expect.poll(app.model, SLOW).toBe("local");
     await expect.element(measure).toBeEnabled();
-    expect(field.element()).toHaveValue(order === "typing again" ? "40 mm" : "48 mm");
-  },
-);
+    return;
+  }
+  await userEvent.fill(field, "48 mm");
+  await act(() =>
+    app.cad.set({
+      rebuild: { ...building, preview: { _tag: "building", draftRevision: 3 } },
+    }),
+  );
+  expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
+  expect(field.element()).toHaveValue("48 mm");
+  expect(measure.element()).toBeDisabled();
+  if (order === "real") {
+    await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
+    await expect.poll(app.model, { timeout: 4000 }).toBe("local");
+    expect(field.element()).toHaveValue("48 mm");
+    expect(now.element()).toHaveAttribute("aria-pressed", "true");
+    return;
+  }
+  const file = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => file.resolve() };
+  if (order === "during download") {
+    app.waiting.of = ["local"];
+    app.waiting.for = file.promise;
+    await act(() => app.cad.set(rebuilt(rebuiltHere(3))));
+    await expect.poll(() => app.asked.at(-1)?._tag).toBe("local");
+    expect(app.model()).toBe("batch");
+  }
+  if (order === "before copy") {
+    // The rebuild can lead the debounced local copy subscription.
+    await act(() => app.cad.set(rebuilt(null, 4)));
+    expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
+    await act(() => app.cad.set({ rebuild: withEstimate(app, 4) }));
+    expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
+  }
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => app.cad.draft()?.revision).toBe(4);
+  if (order === "before copy") {
+    await expect.poll(() => offered.at(-1)).toBe("ephemeral-4");
+    return;
+  }
+  if (order === "during download") offered.length = 0;
+  await act(() => app.cad.set(rebuilt(prior, 4)));
+  file.resolve();
+  expect(new Set(offered)).toEqual(new Set([building.estimate.modelId]));
+  expect(now.element()).toHaveAttribute("aria-pressed", "true");
+  if (order === "idle") {
+    await act(() => app.cad.set(rebuilt(null)));
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(measure).toBeEnabled();
+    return;
+  }
+  if (order === "typing again") await userEvent.fill(field, "40 mm");
+  await act(() => app.cad.set({ rebuild: { ...withEstimate(app, 4), result: prior } }));
+  await expect.poll(() => offered.at(-1)).toBe("ephemeral-4");
+  await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(measure).toBeEnabled();
+  expect(field.element()).toHaveValue(order === "typing again" ? "40 mm" : "48 mm");
+});
 
 it("keeps Main available after an estimate download returns 404, then shows the real drawing", async () => {
   await using app = await openPanel(world);
