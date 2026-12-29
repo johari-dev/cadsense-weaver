@@ -398,6 +398,14 @@ export const partByPart = ({
   }
 
   const keepsOutlines = sameOutlines(original, features);
+  // A new sketch can supply a cut without replacing any source curves.
+  // Across an insertion, require the actual profile on both sides of the match.
+  const keepsOriginals =
+    keepsOutlines ||
+    sameOutlines(
+      original,
+      features.filter((one) => before.has(one.featureId)),
+    );
   const replaced = new Set<string>();
   const withheld = new Set<string>();
   // What someone's feature did is not known here. Once it is gone or another, a part can be back that it took.
@@ -444,15 +452,15 @@ export const partByPart = ({
       // profile in both complete sets, and only transfer an occurrence that is going away.
       const matching = (siblings: ReadonlyArray<Part>) =>
         siblings.filter((one) =>
-          siblings.length === 1 && (!body.profile || !one.profile)
-            ? true
-            : body.profile !== undefined && one.profile === body.profile,
+          body.profile && one.profile
+            ? one.profile === body.profile
+            : keepsOutlines && siblings.length === 1,
         );
       const candidates = matching(before);
       const candidate =
         candidates.length === 1 && matching(after).length === 1 ? candidates[0] : undefined;
       const prior =
-        keepsOutlines && before.length === after.length && candidate && gone.includes(candidate)
+        keepsOriginals && before.length === after.length && candidate && gone.includes(candidate)
           ? known.get(candidate.id)
           : undefined;
       const syncedPartId =

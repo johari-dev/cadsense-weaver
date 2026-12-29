@@ -823,6 +823,25 @@ it("identifies the one replaced solid for the assembly", () => {
   expect(partly?.made).toMatchObject([{ syncedPartId: "JA" }]);
 });
 
+// A new cut adds a sketch without replacing the solid's source curves.
+// A different source sketch using the same curve names must still lose the pairing.
+it("keeps the source solid's identity across an inserted cut sketch", () => {
+  const before = disc("Plate", 0, "10 mm");
+  const base = { ...given(before), onshape: asOnshape(before) };
+  const bore = disc("Bore", 0, "25 mm", { cuts: "Plate", radius: 2 });
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const after = [...disc("Plate", 0, "12 mm"), ...bore];
+  const result = worker.buildPartly(given(after), base, prepared);
+  expect(result?.made).toMatchObject([{ syncedPartId: "JPlate" }]);
+
+  const [sketch, extrude] = disc("Other", 30, "12 mm");
+  const changed = [before[0]!, sketch!, { ...extrude, featureId: "Plate" }];
+  const different = worker.buildPartly(given(changed), base, prepared);
+  expect(different?.made).toHaveLength(1);
+  expect(different!.made[0]).not.toHaveProperty("syncedPartId");
+});
+
 it("does not pair two solids from one extrude by their order", () => {
   const pair = (depth: string, reverse: boolean) => {
     const [sketch, extrude] = disc("Pair", 0, depth);
