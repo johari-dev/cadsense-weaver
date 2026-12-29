@@ -1390,13 +1390,16 @@ function OpenedPartStudio(props: {
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
   const cutting = cutPart === openPart;
-  // The worker highlights hits even without a listener in the editor.
+  // The previous canvas still receives clicks during a download, even
+  // though the editor has no viewer until the next drawing is live.
+  const [canvasViewer, setCanvasViewer] = useState(viewer);
+  if (viewer && canvasViewer !== viewer) setCanvasViewer(viewer);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- switch the shared viewer's pick mode before it can receive input
   useLayoutEffect(() => {
-    if (!viewer || !savedSizePending) return;
-    viewer.setPickMode("none");
-    return () => viewer.setPickMode("geometry");
-  }, [viewer, savedSizePending]);
+    if (!canvasViewer || !savedSizePending) return;
+    canvasViewer.setPickMode("none");
+    return () => canvasViewer.setPickMode("geometry");
+  }, [canvasViewer, savedSizePending]);
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
   // A milestone is not the draft, so there is nothing on it to edit. What is only there while a button is
   // held is not for editing either.
