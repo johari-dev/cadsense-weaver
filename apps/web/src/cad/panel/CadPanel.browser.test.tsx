@@ -84,6 +84,8 @@ const renders: Array<string> = [];
 /** What the panel has asked the model on screen to mark. */
 let focus: CadFocus | null = null;
 const viewer = {
+  canvas: document.createElement("canvas"),
+  setPickMode: () => {},
   boundsOf: () => Promise.resolve(null),
   setFocus: (next) => (focus = next),
 } as Partial<CadViewer> as CadViewer;

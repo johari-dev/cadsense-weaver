@@ -1393,17 +1393,20 @@ function OpenedPartStudio(props: {
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
   const cutting = cutPart === openPart;
-  // A superseded drawing can reach the canvas without ever reporting live.
-  // Keep picking off until the live drawing and its rows are both available.
-  const [canvasViewer, setCanvasViewer] = useState(viewer);
-  if (viewer && canvasViewer !== viewer) setCanvasViewer(viewer);
-  const canPick = viewer !== null && !savedSizePending;
+  // The same canvas can display a superseded drawing without reporting
+  // live, or move to a popout. Only its current panel owns the pick mode.
+  const lastCanvas = useRef<{ viewer: CadViewer; home: Element | null } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- switch the shared viewer's pick mode before it can receive input
   useLayoutEffect(() => {
-    if (!canvasViewer || canPick) return;
-    canvasViewer.setPickMode("none");
-    return () => canvasViewer.setPickMode("geometry");
-  }, [canvasViewer, canPick]);
+    if (viewer) lastCanvas.current = { viewer, home: viewer.canvas.parentElement };
+    const last = lastCanvas.current;
+    if (!last || last.viewer.canvas.parentElement !== last.home) return;
+    if (last.viewer.canvas.style.visibility === "hidden") {
+      lastCanvas.current = null;
+      return;
+    }
+    last.viewer.setPickMode(viewer && !savedSizePending ? "geometry" : "none");
+  }, [viewer, savedSizePending]);
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
   // A milestone is not the draft, so there is nothing on it to edit. What is only there while a button is
   // held is not for editing either.
