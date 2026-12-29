@@ -4354,6 +4354,117 @@ it.live.each(["building", "finished", "withdrawn", "superseded"])(
     ),
 );
 
+// A first save can include a formula and new features the estimate cannot
+// draw. Undo must make the same save eligible again, even after a full result.
+it.live("estimates the first height with a mirror and names the missing edits after redo", () =>
+  run(
+    Effect.gen(function* () {
+      const base = [
+        ...estimateContext(1.25).features,
+        decodeFeature({ featureId: "fixed", featureType: "importDerived", name: "Imported" }),
+      ];
+      const file = withPartDetails(estimateModel(), (p) => ({ ...p, isSolid: true }), {
+        solids: ["fixed", "bar", "post", "cap"],
+        createdBy: { fixed: ["fixed"] },
+      });
+      const world = yield* startWorld([[mine, base]], {
+        robot: true,
+        atEnd: true,
+        variableTables: [
+          studioTable(["height", "1000 mm", "1 meter"], ["seat", "960 mm", "0.96 meter"]),
+          ownTable(),
+        ],
+        estimate: (input) => Effect.sync(() => fullEstimate(file, input.value, input.target, input)),
+      });
+      world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+      yield* world.onshapeHasText("");
+      const input = { threadId: mine };
+      const initial = yield* world.mirror.readDraft(input);
+      world.showStudio(initial.manifest!.source);
+      const status = yield* SubscriptionRef.make<CadLocalRebuild>({ rebuilding: null, result: null });
+      const seen = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
+      const pictures: Uint8Array[] = [];
+      yield* world.rebuilds
+        .withEstimates(input, SubscriptionRef.changes(status), (bytes) => {
+          pictures.push(bytes);
+          return Effect.succeed({ modelId: "estimate", relativeUrl: "/temp", release: () => {} });
+        })
+        .pipe(
+          Stream.runForEach((state) => SubscriptionRef.set(seen, state)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      const until = (matches: (state: CadLocalRebuild) => boolean) =>
+        SubscriptionRef.changes(seen).pipe(
+          Stream.filter((s) => !!s && matches(s)),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("3 seconds"),
+        );
+      yield* until(() => true);
+      const pattern = decodeFeature({
+        featureId: "rows",
+        name: "Rows",
+        featureType: "linearPattern",
+        parameters: [{ parameterId: "patternType", value: "PART" }],
+      });
+      yield* world.edit(mine, [
+        addLast(mirrorOf(otherSolids), base.at(-1)!.featureId),
+        addLast(reverseSolids[1]!, reflect.featureId),
+      ]);
+      const before = yield* world.mirror.readDraft(input);
+      const values = { height: "1250 mm", seat: "#height - 20 mm" };
+      for (const redo of [false, true]) {
+        const draft = yield* world.mirror.readDraft(input);
+        const { revision } = yield* world.mirror.updateDraft(
+          {
+            ...input,
+            revision: draft.revision,
+            operations: [
+              addLast(custom("insert"), base[0]!.featureId),
+              addLast(pattern, base.at(-1)!.featureId),
+            ],
+            variableChanges: Object.entries(values).map(([name, expression]) => ({
+              elementId: SIZES,
+              name,
+              expression,
+            })),
+          },
+          "user",
+        );
+        yield* SubscriptionRef.set(status, { rebuilding: revision, result: null });
+        const quick = (yield* until((s) => s.estimate?.draftRevision === revision))!.estimate!;
+        const { header } = readShapeFile(pictures.at(-1)!);
+        assert.closeTo(header.bounds.max[2], 1.35, 1e-6);
+        assert.closeTo(header.bounds.min[0], -0.1, 1e-6);
+        assert.deepEqual(
+          quick.coverage?.features.map((f) => [f.name, f.drawn]),
+          [["Someone's feature", false], ["Rows", false], ["Mirror", true], ["Delete", true]],
+        );
+        assert.deepEqual(
+          quick.coverage?.sizes.map((s) => [s.name, s.drawn]),
+          [["height", true], ["seat", false]],
+        );
+        yield* SubscriptionRef.set(status, {
+          rebuilding: null,
+          result: { draftRevision: revision, features: [], leftOut: [], stop: null, modelId: "exact" },
+        });
+        assert.isUndefined((yield* until((s) => s.result?.modelId === "exact"))?.estimate);
+        if (redo) break;
+        const changed = yield* world.mirror.readDraft(input);
+        yield* world.mirror.updateDraft(
+          {
+            ...input,
+            revision,
+            operations: diffFeatures(changed.workingFeatures, before.workingFeatures),
+            variableChanges: before.variableChanges,
+          },
+          "user",
+        );
+      }
+    }),
+  ),
+);
+
 // An earlier size can move a body even when the worker cannot prove which
 // size moved it. A synced-file estimate for the next size would move it back.
 it.live("never estimates over another size or a changed base feature", () =>
