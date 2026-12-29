@@ -576,10 +576,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     };
   });
 
-  const cacheFor = Effect.fnUntraced(function* (source: CadPartStudioRef | null) {
-    // Keep the last version per Part Studio outside the temporary model folder.
+  const cacheFor = Effect.fnUntraced(function* (source: CadPartStudioRef | null, restored = false) {
+    // An assembly can finish comparing the synced model after the panel
+    // has prepared the restored one. Keep the last of each per Part Studio.
     const part = NodeCrypto.createHash("sha256")
       .update(encodeParts([source?.documentId, source?.workspaceId, source?.elementId]))
+      .update(restored ? "restored" : "")
       .digest("hex");
     return { path: path.join(stateDir, "cad", "originals", part), engineId: yield* engineId };
   });
@@ -1138,30 +1140,32 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             draft.manifest?.source ?? null,
           )
         : null;
-    // Preparation and the first edit must compare the same feature prefix
+    // Preparation and size edits must compare the same feature prefix
     // and mesh. Keep the temporary source alive until its worker returns.
-    const originalFor = Effect.fnUntraced(function* (
+    const withSource = Effect.fnUntraced(function* (
       request: PartialRequest,
       restored: Inverse | null,
     ) {
-      if (!restored) return request.original;
+      if (!restored) return request;
       const onshapePath = yield* fs.makeTempFileScoped({ directory: folder });
       yield* fs.writeFile(onshapePath, restored.file);
-      return { ...request.original, onshapePath, features: restored.draft.baseFeatures };
+      return {
+        ...request,
+        cache: yield* cacheFor(draft.manifest?.source ?? null, true),
+        original: { ...request.original, onshapePath, features: restored.draft.baseFeatures },
+      };
     });
     if (partial && prepareFor && !prepareFor.selection?.justSynced)
       prepareFor.warming = yield* Effect.gen(function* () {
-        const original = yield* originalFor(partial, yield* readInverse());
-        yield* builder.prepare({ ...partial, original });
+        yield* builder.prepare(yield* withSource(partial, yield* readInverse()));
       }).pipe(Effect.scoped, Effect.ignore(), Effect.forkIn(scope));
     const builtParts =
       partial && !prepareFor && !((removal || inverse) && drawing)
         ? yield* Effect.gen(function* () {
-            const original = yield* originalFor(partial, inverse);
+            const request = yield* withSource(partial, inverse);
             const result = yield* buildInParts(
               {
-                ...partial,
-                original,
+                ...request,
                 ...(previouslySynced && !inverse && { previouslySynced }),
                 ...(!inverse &&
                   (draft.operations.length || draft.variableChanges.length) && {

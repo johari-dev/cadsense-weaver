@@ -26,6 +26,7 @@ import { sameJson } from "../mirror/featureList.ts";
 import { insertedVariables } from "../mirror/variableChanges.ts";
 import type { CadModels } from "../models/CadModels.ts";
 import { compareEstimate, type Boxes } from "./estimateFile.ts";
+import { inversePlan, type MirrorPair } from "./inverseBodies.ts";
 import { drawingCoverage } from "./drawingCoverage.ts";
 import { bodyEdits, literalLength } from "./previewBodies.ts";
 import type { BuildRequest } from "./workerMessages.ts";
@@ -43,6 +44,8 @@ export interface EstimateInput {
   readonly variables: BuildRequest["variables"];
   readonly features: BuildRequest["features"];
   readonly edits?: BuildRequest["features"];
+  readonly restore?: MirrorPair;
+  readonly omitted?: readonly string[];
 }
 export interface EstimateResult {
   readonly file: Uint8Array;
@@ -411,12 +414,20 @@ export const sizePictures = Effect.fnUntraced(function* (
               return null;
             const synced = new Set(draft.baseFeatures.map((f) => f.featureId));
             const kept = draft.workingFeatures.filter((f) => synced.has(f.featureId));
-            if (!sameJson(kept, draft.baseFeatures)) return null;
-            const edits = bodyEdits(draft, "estimate");
+            const changed = !sameJson(kept, draft.baseFeatures);
+            const plan = changed ? inversePlan(draft) : null;
+            // A quick picture can undo the complete pair, but cannot replay
+            // an altered prefix or just one of the two saved operations.
+            if (changed && (!plan || plan.keptTail.length || !sameJson(plan.kept, plan.prefix)))
+              return null;
+            const preview = plan
+              ? { ...draft, baseFeatures: plan.prefix, workingFeatures: plan.preview }
+              : draft;
+            const edits = bodyEdits(preview, "estimate");
             // A checked preview can replace our previous local picture. Only
             // newly added features may be pending, and never a change of hand.
             const earlierIds = new Set(before.workingFeatures.map((f) => f.featureId));
-            const required = draft.workingFeatures.filter(
+            const required = preview.workingFeatures.filter(
               (f) =>
                 !synced.has(f.featureId) &&
                 (earlierIds.has(f.featureId) ||
@@ -425,6 +436,10 @@ export const sizePictures = Effect.fnUntraced(function* (
                   f.featureType === "deleteBodies"),
             );
             if (required.some((f) => !edits?.includes(f))) return null;
+            // A ranked pick must account for bodies that an omitted addition could create.
+            const omitted = preview.workingFeatures
+              .filter((f) => !synced.has(f.featureId) && !edits?.includes(f) && !f.suppressed)
+              .map((f) => f.featureId);
             if (yield* assemblies.readFrom(input)) return null;
             const { source } = draft.manifest;
             const base = yield* models.shapesOf(input.threadId, source);
@@ -443,6 +458,7 @@ export const sizePictures = Effect.fnUntraced(function* (
             const earlier = last?.edits.variableChanges ?? [];
             const extra = draft.variableChanges.filter((c) => !earlier.some((v) => sameJson(c, v)));
             const previous =
+              !plan &&
               last?.partly?.bodyPreview &&
               !last.estimate &&
               last.base === baseModelId &&
@@ -490,8 +506,9 @@ export const sizePictures = Effect.fnUntraced(function* (
                         (g) => g.featureId === f.featureId && sameJson(f, g),
                       ),
                     )
-                  : draft.baseFeatures,
-                ...(held && previous ? { previous } : edits ? { edits } : {}),
+                  : preview.baseFeatures,
+                ...(plan && { restore: plan.tail }),
+                ...(held && previous ? { previous } : edits ? { edits, omitted } : {}),
                 original: insertedVariables({ ...draft, variableChanges: held ? earlier : [] }),
                 variables: insertedVariables({
                   ...draft,
@@ -528,7 +545,10 @@ export const sizePictures = Effect.fnUntraced(function* (
                       ? { coverage: held }
                       : drawingCoverage(draft, undefined, undefined, undefined, {
                           change,
-                          edits: edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ?? [],
+                          edits: [
+                            ...(plan?.tail ?? []),
+                            ...(edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ?? []),
+                          ],
                         })),
                   };
                   if (

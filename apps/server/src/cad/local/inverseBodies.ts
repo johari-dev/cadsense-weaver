@@ -1,4 +1,4 @@
-import type { CadDraft, OnshapeFeatureId } from "@t3tools/contracts";
+import type { CadDraft, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
 import { evaluateBodyQuery } from "@t3tools/featurescript";
 import { diffFeatures, sameJson } from "../mirror/featureList.ts";
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
@@ -9,7 +9,7 @@ import { mirrored, placed, syncedOperation } from "./previewBodies.ts";
 // Reconstruct just the input to the drawing pass. The synced file has the
 // copies, not the sources. Neither creator order nor mesh order identifies
 // which source became which copy.
-export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
+export function inversePlan(draft: CadDraft) {
   const { baseFeatures, workingFeatures, manifest } = draft;
   const mirror = baseFeatures.at(-2),
     deletion = baseFeatures.at(-1);
@@ -19,7 +19,7 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
     deletion?.featureType !== "deleteBodies"
   )
     return null;
-  const tail = [mirror, deletion];
+  const tail = [mirror, deletion] as const;
   const removed = new Set<OnshapeFeatureId>(tail.map((f) => f.featureId));
   if (
     tail.some(
@@ -64,6 +64,23 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
   )
     return null;
 
+  if (keptTail.length) {
+    const start = preview.indexOf(keptTail[0]!);
+    if (
+      start < preview.findLastIndex((f) => ids.has(f.featureId)) ||
+      (keptTail.length === 2 && preview[start + 1] !== keptTail[1])
+    )
+      return null;
+  }
+  return { tail, prefix, preview, keptTail, removed, skipped, kept };
+}
+
+export type MirrorPair = readonly [OnshapeFeature, OnshapeFeature];
+
+// The estimate worker needs only the two saved rows. Prove their
+// selections against the same mesh as the full preview before reflecting.
+export function restoredBodies(bytes: Uint8Array, [mirror, deletion]: MirrorPair, keep = 0) {
+  if (bytes.byteLength > 64 * 1024 ** 2) return null;
   const from = readShapeFile(bytes);
   const { parts, bodyQueries } = from.header;
   if (!bodyQueries) return null;
@@ -142,15 +159,7 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
   // direct exclusion proves none of its results was in the mirror.
   for (const id of makers.keys()) if (!first.excluded.has(id)) makers.delete(id);
 
-  const replay = [first.replay, last.replay].slice(0, keptTail.length);
-  const working = preview.map((f) => replay.find((r) => r.featureId === f.featureId) ?? f);
-  if (keptTail.length) {
-    if (
-      working.indexOf(replay[0]!) < working.findLastIndex((f) => ids.has(f.featureId)) ||
-      (replay.length === 2 && working.indexOf(replay[0]!) + 1 !== working.indexOf(replay[1]!))
-    )
-      return null;
-  }
+  const replay = [first.replay, last.replay].slice(0, keep);
   if (replay.length) {
     if (!proves(first, false)) return null;
     makers.set(mirror.featureId, copyIds);
@@ -177,14 +186,27 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
   const file = joinParts(chosen);
   if (!file) return null;
   return {
-    removed,
-    skipped,
     replay,
     made,
     file: withPartDetails(file, (p) => p, {
       solids: [...fixed, ...made.map((p) => p.partId)],
       createdBy: Object.fromEntries(makers),
     }),
+  };
+}
+
+export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
+  const plan = inversePlan(draft);
+  if (!plan) return null;
+  const { tail, prefix, preview, keptTail, removed, skipped } = plan;
+  const restored = restoredBodies(bytes, tail, keptTail.length);
+  if (!restored) return null;
+  const { replay } = restored;
+  const working = preview.map((f) => replay.find((r) => r.featureId === f.featureId) ?? f);
+  return {
+    ...restored,
+    removed,
+    skipped,
     draft: {
       ...draft,
       baseFeatures: prefix,

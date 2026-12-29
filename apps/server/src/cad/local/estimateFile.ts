@@ -1,5 +1,6 @@
 import { boundsOf, joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
 import { previewBodies } from "./previewBodies.ts";
+import { restoredBodies, type MirrorPair } from "./inverseBodies.ts";
 import { estimateBodies } from "./estimateBodies.ts";
 
 const box = (from: ShapeFile, id: string) => {
@@ -14,13 +15,17 @@ const box = (from: ShapeFile, id: string) => {
 
 export type Boxes = ReadonlyMap<string, readonly number[]>;
 export function fullEstimate(
-  file: Uint8Array,
+  synced: Uint8Array,
   value: number,
   target: number,
   context: Parameters<typeof estimateBodies>[2] & {
     readonly edits?: Parameters<typeof previewBodies>[1];
+    readonly omitted?: readonly string[];
+    readonly restore?: MirrorPair;
   },
 ) {
+  const file = context.restore ? restoredBodies(synced, context.restore)?.file : synced;
+  if (!file) return null;
   const changed = estimateBodies({ file, value }, target, context);
   if (!changed) return null;
   const base = readShapeFile(file);
@@ -46,6 +51,7 @@ export function fullEstimate(
     {
       file: joined,
       made: changed.made,
+      ...(context.omitted && { omitted: context.omitted }),
     },
     (feature) => omitted.push(feature.featureId),
   );

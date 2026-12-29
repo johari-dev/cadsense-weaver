@@ -9,6 +9,7 @@ import { withPartDetails } from "../models/partLooks.ts";
 import { needsPlacement, previewBodies } from "./previewBodies.ts";
 import { withoutBodies } from "./removedBodies.ts";
 import { shapeDifference } from "./shapeDifference.ts";
+import { knownParts } from "./partByPart.ts";
 import { makeBuilder } from "./buildDraft.ts";
 
 // Failures these guard against: a part that the change reaches, or may reach through a feature that was left
@@ -1608,6 +1609,38 @@ it("does not place a new sketch outline in the old solid's occurrence", () => {
   expect(partly?.made).toHaveLength(1);
   expect(partly!.made[0]).not.toHaveProperty("syncedPartId");
 });
+
+it("skips incompatible meshes before measuring and keeps coincident matches ambiguous", async () => {
+  const local = asOnshape(original);
+  const synced = readShapeFile(onshape);
+  const measure = vi.spyOn(await import("./shapeDifference.ts"), "measureModel");
+  try {
+    expect([...knownParts(local, onshape)]).toEqual([
+      ["JA", "JA"],
+      ["JB", "JB"],
+    ]);
+    const measured = measure.mock.calls.flatMap(([file, ours]) =>
+      ours ? [] : readShapeFile(file).header.parts.map((p) => p.partId),
+    );
+    expect(measured).toEqual(["JA", "JB"]);
+    const first = synced.header.parts[0]!;
+    const duplicate = joinParts(
+      [...synced.header.parts, { ...first, partId: "duplicate" }].map((part) => ({
+        from: synced,
+        part,
+      })),
+    )!;
+    expect([...knownParts(local, duplicate)]).toEqual([["JB", "JB"]]);
+    expect([...knownParts(duplicate, local)]).toEqual([["JB", "JB"]]);
+    const cut = joinParts([{ from: synced, part: synced.header.parts[2]! }])!;
+    measure.mockClear();
+    expect(knownParts(local, cut).size).toBe(0);
+    expect(measure).not.toHaveBeenCalled();
+  } finally {
+    measure.mockRestore();
+  }
+});
+
 // A partial drawing must not mesh untouched solids again. A later edit is compared with the
 // original, even if it changes a different solid or restores the entire original.
 it("meshes only replacements and keeps the other synced parts", () => {
@@ -3654,3 +3687,73 @@ it.each([
   expect(missing).toEqual(["Remove1", "Remove2"]);
   expect(readShapeFile(result!.file).header.parts.map((p) => p.partId)).toEqual(["JB", "JC"]);
 });
+
+it.each([
+  ["qIntersectsLine(A,line(vector(0,0,5)*millimeter,vector(1,0,0)))", true],
+  ["qIntersectsLine(A,line(vector(0,0,5)*millimeter,vector(0,0,1)))", false],
+  ["qContainsPoint(A,vector(0,0,5)*millimeter)", false],
+  ["qWithinRadius(B,vector(695,0,5)*millimeter,6*millimeter)", false],
+  ["qWithinRadius(B,vector(695,0,5)*millimeter,12*millimeter)", true],
+] as const)("guards hollow and large bodies for %s", (pick, hit) => {
+  const file = withPartDetails(
+    asOnshape([
+      ...disc("A", 0, "10 mm"),
+      ...disc("Hole", 0, "10 mm", { cuts: "A", radius: 3 }),
+      ...disc("B", 1000, "10 mm", { radius: 300 }),
+    ]),
+    (p) => ({ ...p, isSolid: true }),
+    {
+      solids: ["JA", "JB"],
+      createdBy: { A: ["JA"], B: ["JB"] },
+    },
+  );
+  const edit = decodeFeatures([
+    {
+      btType: "BTMFeature-134",
+      featureId: "Remove",
+      name: "Remove",
+      featureType: "deleteBodies",
+      parameters: [
+        query(
+          "entities",
+          pick.replace("(A,", "(" + bodyOf("A") + ",").replace("(B,", "(" + bodyOf("B") + ","),
+        ),
+      ],
+    },
+  ]);
+  expect(!!previewBodies(file, edit)).toBe(hit);
+});
+
+it.each([true, false])(
+  "ranks only with no missing changes to synced bodies (unsuppress %s)",
+  (unsuppress) => {
+    const late = custom(disc("D", 90, "20 mm")[1]!);
+    const off = { ...late, suppressed: true };
+    const before = [...original, off];
+    const edit = [...changed("A", "12 mm", original), unsuppress ? late : off];
+    const input = {
+      ...given(edit),
+      bodyEdits: decodeFeatures([
+        {
+          btType: "BTMFeature-134",
+          featureId: "Remove",
+          name: "Remove",
+          featureType: "deleteBodies",
+          parameters: [query("entities", "qFarthestAlong(qAllSolidBodies(),vector(1,0,0))")],
+        },
+      ]),
+    };
+    const base = {
+      ...given(before),
+      onshape: withPartDetails(asOnshape(original), (p) => ({ ...p, isSolid: true }), {
+        solids: ["JA", "JB", "JC"],
+        createdBy: { A: ["JA"], B: ["JB"], C: ["JC"], D: [] },
+      }),
+    };
+    const result = builder().buildPartly(input, base)!;
+    expect(result.features.find((f) => f.featureId === "Remove")?.status).toBe(
+      unsuppress ? "NOT_BUILT" : "OK",
+    );
+    expect(readShapeFile(result.file!).header.parts.length).toBe(unsuppress ? 3 : 2);
+  },
+);

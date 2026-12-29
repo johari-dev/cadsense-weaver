@@ -49,14 +49,33 @@ export interface PartByPart {
  * ours. `ours` has the engine's ids of the bodies. What Onshape has more, or otherwise, is not in it.
  */
 export const knownParts = (ours: Uint8Array, onshape: Uint8Array): ReadonlyMap<string, string> => {
-  const [here, there] = [measureModel(ours, true), measureModel(onshape, false)];
-  const idOf = (file: Uint8Array, measured: typeof here) => {
-    const { parts } = readShapeFile(file).header;
-    return new Map(measured.map((part, index) => [part, parts[index]!.partId]));
+  // The full comparison requires the same number of mesh faces. Avoid
+  // measuring every triangle of imports with no possible counterpart.
+  const candidates = (file: Uint8Array) => {
+    const from = readShapeFile(file);
+    const { parts, meshes } = from.header;
+    const count = (part: CadPart) => meshes[part.mesh]!.faces.count;
+    const counts = new Set(parts.map(count));
+    const measure = (other: ReadonlySet<number>, isOurs: boolean) => {
+      const possible = parts.filter((p) => other.has(count(p)));
+      const selected =
+        possible.length === parts.length
+          ? file
+          : joinParts(possible.map((part) => ({ from, part })));
+      const measured = selected ? measureModel(selected, isOurs) : [];
+      return { measured, ids: new Map(measured.map((p, i) => [p, possible[i]!.partId])) };
+    };
+    return { counts, measure };
   };
-  const [ourIds, theirIds] = [idOf(ours, here), idOf(onshape, there)];
+  const local = candidates(ours),
+    synced = candidates(onshape);
+  const here = local.measure(synced.counts, true),
+    there = synced.measure(local.counts, false);
   return new Map(
-    [...twinsOf(here, there)].map(([one, other]) => [ourIds.get(one)!, theirIds.get(other)!]),
+    [...twinsOf(here.measured, there.measured)].map(([one, other]) => [
+      here.ids.get(one)!,
+      there.ids.get(other)!,
+    ]),
   );
 };
 

@@ -1068,7 +1068,7 @@ it.live.each([
       const bytes = previewBodies(input, reverseSolids)!.file;
       const fs = yield* FileSystem.FileSystem;
       yield* fs.writeFile(
-        yield* world.onshapeHasText(""),
+        yield* world.onshapeHasText("", "assembly"),
         withPartDetails(bytes, (p) => p, {
           solids: ["two", ...copies],
           createdBy: { fixed: ["two"], copy: copies, remove: [] },
@@ -1095,6 +1095,20 @@ it.live.each([
         const event = yield* Fiber.join(changed).pipe(Effect.timeout("30 seconds"));
         const file = path.join(folder, path.basename(event.path));
         prepared = { file, bytes: yield* fs.readFile(file) };
+        // The assembly can finish its own comparison after the panel.
+        const draft = yield* world.mirror.readDraft({ threadId: mine });
+        yield* world.rebuilds.preparePart({
+          accountId: draft.manifest!.accountId,
+          threadId: mine,
+          source: draft.manifest!.source,
+          features: draft.baseFeatures,
+          featureStatuses: draft.manifest!.featureStatuses,
+          variableTables: draft.variableTables,
+          text: null,
+          prime: false,
+          shape: Effect.succeed("assembly"),
+        });
+        assert.lengthOf(yield* fs.readDirectory(folder), 2);
         assert.isFalse(world.saved.has(mine));
       }
       if (mode.endsWith("suppress"))
@@ -2137,6 +2151,35 @@ it.live("keeps the synced custom bodies without loading cached or missing studio
       assert.strictEqual(result?.partly?.made.length, 1);
       const saved = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
       assert.strictEqual(saved.header.parts.length, 3);
+    }),
+  ),
+);
+
+it.live("a suppressed addition leaves live bodies available to later picks", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, [...bodySources]]], { atEnd: true });
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(""),
+        exampleBodies({ tool: ["one"], spent: [] }),
+      );
+      const removal = { ...removeBodies(solids), suppressed: true };
+      yield* world.edit(mine, [
+        addLast(reflect, OnshapeFeatureId.make("spent")),
+        addLast(removal, reflect.featureId),
+        addLast(
+          decodeFeature({ ...mirrorOf(madeBy("copy")), featureId: "again" }),
+          removal.featureId,
+        ),
+      ]);
+      const result = yield* world.rebuild();
+      assert.isTrue(result.coverage?.features.every((f) => f.drawn));
+      assert.deepEqual(result.partly?.leftOut, []);
+      assert.lengthOf(
+        readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64")).header.parts,
+        4,
+      );
     }),
   ),
 );
@@ -5324,6 +5367,107 @@ it.live.each(["building", "finished", "withdrawn", "superseded", "missed"])(
     ),
 );
 
+// The first height can arrive before the opening comparison finishes.
+// The estimate must prove both removals and use the restored side.
+it.live.each(["delete", "suppress and trim"])(
+  "estimates height on the restored side (%s)",
+  (mode) =>
+    run(
+      Effect.gen(function* () {
+        const fixed = decodeFeature({
+          featureId: "fixed",
+          featureType: "importDerived",
+          name: "Imported",
+        });
+        const pair = reverseSolids.map((f) => resolved(f, "post", "bar", "cap"));
+        const base = [...estimateContext(1.25).features, fixed, ...pair];
+        const file = withPartDetails(estimateModel(), (p) => ({ ...p, isSolid: true }), {
+          solids: ["fixed", "bar", "post", "cap"],
+          createdBy: { fixed: ["fixed"] },
+        });
+        const copies = ["local:copy:0", "local:copy:1", "local:copy:2"];
+        const mirrored = withPartDetails(previewBodies(file, reverseSolids)!.file, (p) => p, {
+          solids: ["fixed", ...copies],
+          createdBy: { fixed: ["fixed"], copy: copies, remove: [] },
+        });
+        const world = yield* startWorld([[mine, base]], {
+          robot: true,
+          atEnd: true,
+          variableTables: [
+            studioTable(["height", "1000 mm", "1 meter"], ["seat", "960 mm", "0.96 meter"]),
+            ownTable(),
+          ],
+        });
+        world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFile(yield* world.onshapeHasText(""), mirrored);
+        const input = { threadId: mine };
+        const before = yield* world.mirror.readDraft(input);
+        world.showStudio(before.manifest!.source);
+        const seen = yield* Deferred.make<CadLocalRebuild>();
+        const ready = yield* Deferred.make<void>();
+        const status = yield* SubscriptionRef.make<CadLocalRebuild>({
+          rebuilding: null,
+          result: null,
+        });
+        const pictures: Uint8Array[] = [];
+        yield* world.rebuilds
+          .withEstimates(input, SubscriptionRef.changes(status), (bytes) => {
+            pictures.push(bytes);
+            return Effect.succeed({
+              modelId: "estimate",
+              relativeUrl: "/temp",
+              release: () => {},
+            });
+          })
+          .pipe(
+            Stream.runForEach((s) =>
+              s.estimate ? Deferred.succeed(seen, s) : Deferred.succeed(ready, undefined),
+            ),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        yield* Deferred.await(ready).pipe(Effect.timeout("5 seconds"));
+        const operations = pair.map((feature): CadOperation =>
+          mode === "delete"
+            ? { _tag: "delete-feature", featureId: feature.featureId }
+            : { _tag: "update-feature", feature: { ...feature, suppressed: true } },
+        );
+        if (mode !== "delete")
+          operations.push(
+            addLast(
+              decodeFeature({ ...removeBodies(madeBy("fixed")), featureId: "trim" }),
+              pair[1]!.featureId,
+            ),
+          );
+        const { revision } = yield* world.mirror.updateDraft(
+          {
+            ...input,
+            revision: before.revision,
+            operations,
+            variableChanges: [{ elementId: SIZES, name: "height", expression: "1250 mm" }],
+          },
+          "user",
+        );
+        yield* SubscriptionRef.set(status, { rebuilding: revision, result: null });
+        const state = yield* Deferred.await(seen).pipe(Effect.timeout("10 seconds"));
+        assert.strictEqual(state.estimate?.draftRevision, revision);
+        assert.deepEqual(
+          state.estimate?.coverage?.features.map((f) => f.drawn),
+          operations.map(() => true),
+        );
+        assert.isTrue(state.estimate?.coverage?.sizes[0]?.drawn);
+        const { header } = readShapeFile(pictures.at(-1)!);
+        assert.closeTo(header.bounds.max[2], 1.35, 1e-6);
+        assert.closeTo(header.bounds.min[0], 0, 1e-6);
+        assert.deepEqual(
+          header.parts.map((p) => p.partId),
+          [...(mode === "delete" ? ["fixed"] : []), ...copies.map((id) => "restored:" + id)],
+        );
+        assert.strictEqual(world.onshapeCalls(), 0);
+      }),
+    ),
+);
+
 // A first save can include a formula and new features the estimate cannot
 // draw. Undo must make the same save eligible again, even after a full result.
 it.live("estimates the first height with a mirror and names the missing edits after redo", () =>
@@ -5456,7 +5600,7 @@ it.live("estimates the first height with a mirror and names the missing edits af
 // A checked preview clears the subscription's previous local drawing.
 // An earlier cut still counts. A new mirror outside the trailing body
 // operations must also prevent an estimate on the wrong side.
-it.live.each(["checked cut", "inserted mirror", "earlier pattern"])(
+it.live.each(["checked cut", "inserted mirror", "earlier pattern", "new extrude before ranking"])(
   "never estimates away an edit (%s)",
   (scenario) =>
     run(
@@ -5468,8 +5612,15 @@ it.live.each(["checked cut", "inserted mirror", "earlier pattern"])(
           robot: true,
           atEnd: true,
           variableTables: [studioTable(width), ownTable()],
-          estimate: ({ target, edits }) => {
+          estimate: (input) => {
+            const { target, edits } = input;
             attempts.push(target);
+            if (scenario === "new extrude before ranking") {
+              const file = withPartDetails(estimateModel(), (p) => ({ ...p, isSolid: true }));
+              return Effect.succeed(
+                fullEstimate(file, 1, 1.25, { ...input, ...estimateContext(1.25) }),
+              );
+            }
             return Effect.succeed({
               file: new Uint8Array([1]),
               boxes: new Map(),
@@ -5480,7 +5631,7 @@ it.live.each(["checked cut", "inserted mirror", "earlier pattern"])(
         const input = { threadId: mine };
         world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
         yield* world.onshapeHasText("");
-        if (scenario !== "inserted mirror") {
+        if (scenario === "checked cut" || scenario === "earlier pattern") {
           const earlier =
             scenario === "checked cut"
               ? decodeFeature({ featureId: "cut", name: "Cut", featureType: "extrude" })
@@ -5528,13 +5679,32 @@ it.live.each(["checked cut", "inserted mirror", "earlier pattern"])(
             ...input,
             revision: before.revision,
             operations:
-              scenario === "inserted mirror" ? [addLast(reflect, base[0]!.featureId)] : [],
+              scenario === "inserted mirror"
+                ? [addLast(reflect, base[0]!.featureId)]
+                : scenario === "new extrude before ranking"
+                  ? [
+                      addLast(
+                        decodeFeature({
+                          featureId: "added",
+                          featureType: "extrude",
+                          name: "New extrude",
+                        }),
+                        base[1]!.featureId,
+                      ),
+                      addLast(
+                        removeBodies("qFarthestAlong(qAllSolidBodies(),vector(0,0,1))"),
+                        OnshapeFeatureId.make("added"),
+                      ),
+                    ]
+                  : [],
             variableChanges: [{ elementId: SIZES, name: "width", expression: "90 mm" }],
           },
           "user",
         );
         yield* Deferred.await(done).pipe(Effect.timeout("5 seconds"));
-        if (scenario !== "earlier pattern") assert.deepEqual(attempts, []);
+        if (scenario === "checked cut" || scenario === "inserted mirror")
+          assert.deepEqual(attempts, []);
+        if (scenario === "new extrude before ranking") assert.isNotEmpty(attempts);
         assert.deepEqual(issued, []);
       }),
     ),

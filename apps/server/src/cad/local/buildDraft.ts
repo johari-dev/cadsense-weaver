@@ -965,7 +965,7 @@ export const makeBuilder = (
       const built = new Set<string>(
         states.filter((s) => s.status === "OK").map((s) => s.featureId),
       );
-      const synced = new Set(original.features.map((f) => f.featureId));
+      const synced = new Map(original.features.map((f) => [f.featureId, f]));
       const issues = new Map<OnshapeFeatureId, string>();
       const placed = new Map<string, string>();
       for (const [before, after] of changes.sameShape) {
@@ -986,7 +986,11 @@ export const makeBuilder = (
           doubtful: shown.doubtful,
           ...(shown.omittedPartIds && { omittedPartIds: shown.omittedPartIds }),
           omitted: states
-            .filter((f) => !built.has(f.featureId) && !synced.has(f.featureId))
+            // Only an unchanged skipped feature can rely on its synced body answers.
+            .filter(
+              ({ featureId }) =>
+                !built.has(featureId) && isEdited(synced.get(featureId), byId.get(featureId)),
+            )
             .map((f) => f.featureId),
         },
         (f, reason) => issues.set(f.featureId, reason),
