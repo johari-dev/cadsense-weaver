@@ -532,81 +532,37 @@ it("keeps the real file live while fetching an estimate that expired", async () 
   expect(app.seen()).toBe("red");
 });
 
-it("starts a new thread's estimate from its own camera even with another model resident", async () => {
+it("does not start or restore an estimate on reopen or when a popout takes the viewer", async () => {
   await using app = await setUp();
-  app.models.set("a", "red");
-  app.open("a");
-  await app.until("live");
-  app.fake.orbit(3);
-  app.open("b");
-  app.estimate(estimateOf("green"));
-  await vi.waitFor(() => expect(app.seen()).toBe("green"));
-  expect(app.fake.viewer.camera()).toEqual(view(0));
-});
-
-it("keeps the prepared still and its view until the estimate is drawn", async () => {
-  await using app = await setUp({ limit: MODEL_BYTES });
   app.models.set("a", "red").set("b", "blue");
+  const estimate = estimateOf("green");
   app.open("a");
-  await app.until("live");
-  app.fake.orbit(2);
-  await app.saved();
-  app.open("b");
-  await app.until("live");
-  await app.prepare("a");
-  app.open("a");
+  app.estimate(estimate);
+  await vi.waitFor(() => expect(app.states.at(-1)).toBe("live"));
   expect(app.seen()).toBe("red");
-  app.estimate(estimateOf("green"));
-  expect(app.seen()).toBe("red");
+  expect(app.downloads).toEqual(["red"]);
+  app.estimate(estimate);
   await app.fake.drew("green");
-  expect(app.fake.viewer.camera()).toEqual(view(2));
+  const other = app.openBeside("b");
+  await other.until("live");
+  expect(app.fake.loaded.has("green")).toBe(false);
+  other.close();
+  await vi.waitFor(() => expect(app.states.at(-1)).toBe("live"));
+  expect(app.seen()).toBe("red");
+  expect(app.downloads).toEqual(["red", "green", "blue"]);
 });
 
-it("carries a whole automatic view to an estimate that evicts the original file", async () => {
+it("drops the estimate when its upload evicts the live model", async () => {
   await using app = await setUp({ limit: MODEL_BYTES });
   app.models.set("a", "red");
   app.open("a");
   await app.until("live");
-  await app.saved();
   app.estimate(estimateOf("green"));
-  await app.fake.drew("green");
-  expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: view(0), wasInView: true });
-  app.models.set("a", "blue");
-  app.replace(estimateOf("green"));
+  await vi.waitFor(() => expect(app.downloads).toContain("green"));
+  await vi.waitFor(() => expect(app.downloads.at(-1)).toBe("red"));
   await app.until("live");
-  expect(app.fake.shows.at(-1)?.camera).toBe("rebuilt");
-});
-
-it("keeps the prepared picture when the real file overtakes the estimate", async () => {
-  await using app = await setUp();
-  app.models.set("a", "red");
-  app.open("a");
-  await app.until("live");
-  await app.saved();
-  app.open("a");
-  const release = app.fake.holdUpload("green");
-  const estimate = estimateOf("green");
-  app.estimate(estimate);
-  await app.uploading("green");
-  expect(app.seen()).toBe("red");
-  app.models.set("a", "blue");
-  app.replace(estimate);
-  release();
-  expect(await app.until("live")).toEqual(["red", "blue"]);
-});
-
-it("reopens an estimate at the saved view even before its still was prepared", async () => {
-  await using app = await setUp();
-  app.models.set("a", "red");
-  app.open("a");
-  await app.until("live");
-  app.fake.orbit(2);
-  await app.saved();
-  app.restart();
-  app.open("a");
-  app.estimate(estimateOf("green"));
-  await vi.waitFor(() => expect(app.seen()).toBe("green"));
-  expect(app.fake.viewer.camera()).toEqual(view(2));
+  expect(app.fake.shows.map(({ modelId }) => modelId)).toEqual(["red", "red"]);
+  expect([...app.fake.loaded.keys()]).toEqual(["red"]);
 });
 
 it("restores live tools when an expired estimate cancels a pending switch", async () => {
@@ -1346,10 +1302,6 @@ it("gives the viewer to the panel opened last and back when that closes", async 
   expect(app.seen()).toBe("green");
   // G14: it may have grown.
   expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: view(0), wasInView: true });
-  app.models.set("a", "blue");
-  app.replace(estimateOf("green"));
-  await app.until("live");
-  expect(app.fake.shows.at(-1)?.camera).toBe("rebuilt");
 });
 
 it.each(["reopening", "another panel"] as const)(

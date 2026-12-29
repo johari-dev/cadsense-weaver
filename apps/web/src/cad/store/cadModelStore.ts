@@ -355,7 +355,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       versions.clear();
       forgetDrawn();
       if (live === null) return;
-      view = live.viewer.camera() ?? view;
+      if (!live.request.estimate) view = live.viewer.camera() ?? view;
       live.viewer.canvas.style.visibility = "hidden";
       // The viewer is shared. Release the robot's highlights only when its last
       // frame leaves the panel, not while a replacement file is downloading.
@@ -411,11 +411,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         previous?.version === versionOfPart(request) &&
         previous.file.modelId === known.get(key)?.modelId;
       const [file, last] = estimate
-        ? ([
-            estimate,
-            still ??
-              (live ? stills.peek(stillKey(thread, live.request.source)) : await lastStill(key)),
-          ] as const)
+        ? ([estimate, null] as const)
         : reuse
           ? ([previous.file, null] as const)
           : await Promise.all([ask(thread, source, revision, signal), lastStill(key)]);
@@ -430,7 +426,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // What is on screen stays there until then, and so does what was said of it.
       if (isAheadOf(request, file)) return runLater(signal);
       const hasStill = last?.modelId === file.modelId;
-      if (live === null && !estimate && !(still && replacesEstimate)) {
+      if (live === null) {
         const current = still?.modelId === file.modelId ? still : hasStill ? last : null;
         if (current !== still) setStill(current);
         if (current === null) waitForNext();
@@ -448,9 +444,13 @@ export function createCadModelStore(input: CadModelStoreInput) {
         if (estimate && live?.modelId !== file.modelId) models.drop(file.modelId, signal);
       };
       if (signal.aborted) return discard();
+      if (estimate && !live?.resident) {
+        discard();
+        return run();
+      }
       if (live && part && !estimate) waitForNext(true);
       // It may have been turned meanwhile, and dropped only now that the new one's real size is known.
-      if (live) view = viewer.camera() ?? view;
+      if (live && !live.request.estimate) view = viewer.camera() ?? view;
       // Laid out but hidden, because it still holds the previous thread's picture.
       if (viewer.canvas.parentElement !== host) host.prepend(viewer.canvas);
       viewer.resume();
@@ -475,7 +475,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
             ? "assembly-draft"
             : "in-view";
       const lookedFrom = canHandOver ? null : (still?.camera ?? view ?? last?.camera ?? null);
-      const from = canHandOver || correction ? handOver : lookedFrom;
+      const from = canHandOver ? handOver : lookedFrom;
       forgetDrawn();
       // A cut belongs to the panel or thread that was here before, and the same model would keep it.
       // Not when that left, or the model would show whole until the page has painted without it.
@@ -483,10 +483,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
       const hasChanged = !hasStill && !assembling;
       const wasInView =
         hasChanged &&
+        last !== null &&
+        last.isWhole &&
         lookedFrom !== null &&
-        (last && looksSame(lookedFrom, last.camera)
-          ? last.isWhole
-          : !!estimate && !lookedFrom.manual);
+        looksSame(lookedFrom, last.camera);
       const keepSelection = source._tag === "assembly" && live?.request.source._tag === "assembly";
       swapping = request;
       if (estimate) {
@@ -551,9 +551,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
 
     /** Shows what the server has already said about this version, and nothing else. */
     const showKnown = () => {
-      // The real answer can overtake a temporary file before either has drawn.
-      if (live !== null || asked === null || (still && asked.replacesEstimate))
-        return waitForNext();
+      if (live !== null || asked === null) return waitForNext();
       const key = stillKey(thread, asked.source);
       const answer = known.get(key);
       const isAnswered = answer?.version === versionOf(asked.source, asked.revision);
@@ -595,6 +593,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
     const run = () => {
       attempt.abort();
       const { signal } = (attempt = new AbortController());
+      // Temporary pictures are only for edits in an already live panel. A reopen,
+      // popout or GPU eviction starts with the real file and its ordinary camera.
+      if (asked?.estimate && !live?.resident) asked = { ...asked, estimate: undefined };
       const keepsLive =
         asked?.estimate &&
         live &&
@@ -655,7 +656,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
           if (entry.file.modelId === modelId) versions.delete(part);
         }
         if (live?.viewer !== viewer || !live.resident || live.modelId !== modelId) return;
-        view = viewer.camera() ?? view;
+        if (!live.request.estimate) view = viewer.camera() ?? view;
         forgetDrawn();
         live = { ...live, resident: false };
       },

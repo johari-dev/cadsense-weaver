@@ -2778,23 +2778,6 @@ it("fits a growing estimate once, keeps its camera for the correction and picks 
   expect(isInPicture(viewer, pair(0.2))).toBe(true);
 });
 
-it("keeps the estimate fit after eviction and still fits substantial growth", async () => {
-  using opened = await openPair();
-  const { viewer } = opened;
-  const tight = { ...FRONT_CAMERA, distance: FRONT_CAMERA.distance * (110.5 / ((50 * 4) / 3)) };
-  await viewer.load("near", cubes(pair(0.0508)));
-  await viewer.show("large", tight, false, false, true);
-  viewer.release("large", "keep-picture");
-  await viewer.show("near", "rebuilt");
-  expect(viewer.camera()).toEqual(tight);
-  await viewer.load("again", cubes(pair(0.05)));
-  await viewer.show("again", tight, false, false, true);
-  viewer.release("again", "keep-picture");
-  await viewer.show("huge", "rebuilt");
-  expect(viewer.camera()!.distance).toBeGreaterThan(tight.distance);
-  expect(isInPicture(viewer, pair(0.2))).toBe(true);
-});
-
 it("cannot outline an estimate while its replacement has yet to draw", async () => {
   using opened = await openPair();
   const { viewer } = opened;
