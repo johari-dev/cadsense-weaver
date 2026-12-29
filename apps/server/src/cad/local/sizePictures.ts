@@ -20,7 +20,8 @@ import { sameJson } from "../mirror/featureList.ts";
 import { insertedVariables } from "../mirror/variableChanges.ts";
 import type { CadModels } from "../models/CadModels.ts";
 import { compareEstimate, type Boxes } from "./estimateFile.ts";
-import { literalLength } from "./previewBodies.ts";
+import { drawingCoverage } from "./drawingCoverage.ts";
+import { bodyEdits, literalLength } from "./previewBodies.ts";
 import type { BuildRequest } from "./workerMessages.ts";
 
 export interface EstimateInput {
@@ -30,6 +31,7 @@ export interface EstimateInput {
   readonly original: BuildRequest["variables"];
   readonly variables: BuildRequest["variables"];
   readonly features: BuildRequest["features"];
+  readonly edits?: BuildRequest["features"];
 }
 export interface EstimateResult {
   readonly file: Uint8Array;
@@ -77,7 +79,7 @@ export const sizePictures = Effect.fnUntraced(function* (
     delivery: Delivery,
     actual?: NonNullable<CadLocalResult["partly"]>,
   ) {
-    if (!draft.manifest || draft.variableChanges.length !== 1) return;
+    if (!draft.manifest || !draft.variableChanges.length) return;
     const { source } = draft.manifest;
     const { revision } = draft;
     yield* SubscriptionRef.update(settled, (map) =>
@@ -127,17 +129,23 @@ export const sizePictures = Effect.fnUntraced(function* (
         yield* Effect.addFinalizer(() => Effect.sync(clear));
         const draw = Effect.fn("CadLocalRebuilds.estimate")(
           function* (draft: CadDraft) {
-            const [change] = draft.variableChanges;
+            const edits = bodyEdits(draft);
+            // Estimate just one literal height. Other edits stay visible as
+            // missing until the worker runs their formulas and features.
+            const [change, ...more] = draft.variableChanges.filter(
+              (c) => literalLength(c.expression) !== null,
+            );
             if (
               !draft.manifest ||
               !change ||
-              draft.variableChanges.length !== 1 ||
-              draft.operations.length ||
+              more.length ||
+              (!edits && draft.variableChanges.length !== 1) ||
+              (!edits && draft.operations.length) ||
               draft.partLooks?.length ||
               draft.workingFilesProblem ||
               draft.otherParts?.length ||
               draft.documentHistory ||
-              !sameJson(draft.baseFeatures, draft.workingFeatures)
+              (!edits && !sameJson(draft.baseFeatures, draft.workingFeatures))
             )
               return null;
             const row = draft.variableStudios
@@ -165,9 +173,10 @@ export const sizePictures = Effect.fnUntraced(function* (
               path: base.onshapePath,
               value,
               target,
-              features: draft.workingFeatures,
+              features: draft.baseFeatures,
+              ...(edits && { edits }),
               original: insertedVariables({ ...draft, variableChanges: [] }),
-              variables: insertedVariables(draft),
+              variables: insertedVariables({ ...draft, variableChanges: [change] }),
             });
             if (!drawn || disabled.has(key) || checking.has(key)) return null;
             const { file, boxes } = drawn;
@@ -187,6 +196,10 @@ export const sizePictures = Effect.fnUntraced(function* (
                   baseModelId,
                   byteLength: file.byteLength,
                   ...asset,
+                  ...drawingCoverage(draft, undefined, undefined, undefined, {
+                    change,
+                    edits: edits ?? [],
+                  }),
                 };
                 if (
                   disabled.has(key) ||

@@ -28,7 +28,7 @@ const digest = (input: unknown) =>
 function keysFor(draft: CadDraft, original: Original, engine: string, partly: PartialModel) {
   const source = draft.manifest?.source;
   if (!source) return null;
-  if (partly.bodyPreview) {
+  if (partly.bodyPreview && !draft.variableChanges.length) {
     const exact = digest([engine, source, draft.workingFeatures, partly.modelId]);
     return { exact, risks: [exact] };
   }
@@ -43,7 +43,7 @@ function keysFor(draft: CadDraft, original: Original, engine: string, partly: Pa
         )
       : [],
   );
-  if (!risks.length) return null;
+  if (!risks.length && !partly.bodyPreview) return null;
   const exact = digest([
     engine,
     source,
@@ -55,7 +55,7 @@ function keysFor(draft: CadDraft, original: Original, engine: string, partly: Pa
     partly.modelId,
     partly.made,
   ]);
-  return { risks, exact };
+  return { risks: partly.bodyPreview ? [...risks, exact] : risks, exact };
 }
 
 export const previewChecks = Effect.fnUntraced(function* (filePath: string) {

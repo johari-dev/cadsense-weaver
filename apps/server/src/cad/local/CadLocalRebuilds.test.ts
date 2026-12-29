@@ -48,6 +48,8 @@ import { writeModelFile } from "../models/writeModelFile.ts";
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as CadLocalRebuilds from "./CadLocalRebuilds.ts";
+import { context as estimateContext, model as estimateModel } from "./estimateFixture.ts";
+import { fullEstimate, compareEstimate } from "./estimateFile.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import { makeOnshapeShape } from "./onshapeShape.testkit.ts";
@@ -689,6 +691,219 @@ const exampleBodies = (createdBy?: Readonly<Record<string, readonly string[]>>) 
     },
   );
 
+const otherSolids = `qSubtraction(qBodyType(qEverything(EntityType.BODY), BodyType.SOLID), ${madeBy("fixed")})`;
+const reverseSolids = [
+  mirrorOf(otherSolids),
+  removeBodies(`qSubtraction(${otherSolids}, ${madeBy("copy")})`),
+];
+
+it.live.each(["first", "last", "with inserts"])("keeps the mirror on a plate resized %s", (order) =>
+  run(
+    Effect.gen(function* () {
+      const fixed = decodeFeature({ ...custom("fixed"), featureType: "external", parameters: [] });
+      const panel = withoutSizes.slice(0, 2);
+      const world = yield* startWorld(
+        [
+          [mine, [fixed, ...panel]],
+          [other, panel],
+        ],
+        {
+          atEnd: true,
+          variableTables: [
+            studioTable(width, ["thk", "12 mm", "0.012 meter"], ["unused", "4 mm", "0.004 meter"]),
+            ownTable(),
+          ],
+        },
+      );
+      yield* world.rebuild(other);
+      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const part = from.header.parts[0]!;
+      const extra = readShapeFile(exampleBodies());
+      const synced = joinParts([
+        { from, part },
+        { from: extra, part: extra.header.parts[1]! },
+      ])!;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(""),
+        withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+          solids: [part.partId, "two"],
+          createdBy: { fixed: ["two"] },
+        }),
+      );
+      // An earlier insertion with no geometry and a second unused size must
+      // neither cancel the mirror nor be counted as shown.
+      if (order === "with inserts") {
+        yield* world.edit(mine, [
+          addLast({ ...fixed, featureId: OnshapeFeatureId.make("missing") }, fixed.featureId),
+        ]);
+        yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
+      }
+      if (order === "first") yield* setValues(world, { thk: "20 mm" });
+      yield* world.edit(mine, [
+        addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
+        addLast(reverseSolids[1]!, reflect.featureId),
+      ]);
+      if (order === "last") {
+        const mirror = yield* world.rebuild();
+        assert.isTrue(mirror.partly?.bodyPreview);
+        yield* setValues(world, { thk: "20 mm" });
+      }
+      const result = yield* world.rebuild();
+      assert.isTrue(result.partly?.bodyPreview);
+      assert.isNull(result.modelId);
+      assert.deepEqual(
+        result.partly?.leftOut.map((f) => f.featureId),
+        order === "with inserts" ? ["missing"] : [],
+      );
+      assert.deepEqual(
+        result.coverage?.features.map((f) => f.drawn),
+        order === "with inserts" ? [false, true, true] : [true, true],
+      );
+      assert.deepEqual(
+        result.coverage?.sizes.map((s) => s.drawn),
+        order === "with inserts" ? [true, false] : [true],
+      );
+      const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+      assert.lengthOf(header.parts, 2);
+      assert.strictEqual(header.parts[0]!.partId, "two");
+      const moved = header.parts[1]!;
+      assert.match(moved.partId, /^local:copy:/);
+      const { min, max } = header.meshes[moved.mesh]!.bounds;
+      assert.closeTo(max[2] - min[2], 0.02, 1e-6);
+      assert.strictEqual(world.onshapeCalls(), 0);
+    }),
+  ),
+);
+
+// A deleted custom feature has no status row. Its retained solid is still
+// present even if a different edit has a usable replacement.
+it.live("does not claim a deleted feature when its solid remains doubtful", () =>
+  run(
+    Effect.gen(function* () {
+      const fixed = decodeFeature({ ...custom("tool"), featureType: "external", parameters: [] });
+      const panel = withoutSizes.slice(0, 2);
+      const world = yield* startWorld(
+        [
+          [mine, [fixed, ...panel]],
+          [other, panel],
+        ],
+        {
+          atEnd: true,
+          variableTables: [
+            studioTable(width, ["thk", "12 mm", "0.012 meter"], ["unused", "4 mm", "0.004 meter"]),
+            ownTable(),
+          ],
+        },
+      );
+      yield* world.rebuild(other);
+      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const part = from.header.parts[0]!;
+      const extra = readShapeFile(exampleBodies());
+      const synced = joinParts([
+        { from, part },
+        { from: extra, part: extra.header.parts[1]! },
+      ])!;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(""),
+        withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+          solids: [part.partId, "two"],
+          createdBy: { tool: ["two"] },
+        }),
+      );
+      yield* world.edit(mine, [{ _tag: "delete-feature", featureId: fixed.featureId }]);
+      yield* setValues(world, { thk: "20 mm" });
+      const result = yield* world.rebuild();
+      assert.isTrue(result.partly?.doubtful.some((p) => p.partId === "two"));
+      assert.lengthOf(result.partly!.made, 1);
+      assert.isFalse(result.coverage?.features[0]?.drawn);
+    }),
+  ),
+);
+
+// A missing exclusion inside a union must not mirror the excluded solid.
+// When the size still works, report just that size as drawn.
+it.live("keeps a resized plate when a mirror lacks a nested body answer", () =>
+  run(
+    Effect.gen(function* () {
+      const fixed = decodeFeature({ ...custom("fixed"), featureType: "external", parameters: [] });
+      const panel = withoutSizes.slice(0, 2);
+      const world = yield* startWorld(
+        [
+          [mine, [fixed, ...panel]],
+          [other, panel],
+        ],
+        {
+          atEnd: true,
+          variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+        },
+      );
+      yield* world.rebuild(other);
+      const bytes = Buffer.from(world.saved.get(other)!.bytes, "base64");
+      const id = readShapeFile(bytes).header.parts[0]!.partId;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(""),
+        withPartDetails(bytes, (p) => ({ ...p, isSolid: true }), {
+          solids: [id],
+          createdBy: { empty: [] },
+        }),
+      );
+      const all = "qBodyType(qEverything(EntityType.BODY), BodyType.SOLID)";
+      const except = madeBy("empty") + ", " + madeBy("fixed");
+      yield* world.edit(mine, [
+        addLast(mirrorOf(`qSubtraction(${all}, qUnion([${except}]))`), panel.at(-1)!.featureId),
+        addLast(
+          removeBodies(`qSubtraction(${all}, qUnion([${except}, ${madeBy("copy")}]))`),
+          reflect.featureId,
+        ),
+      ]);
+      const missing = yield* world.rebuild();
+      assert.isUndefined(missing.partly);
+      assert.deepEqual(
+        missing.coverage?.features.map((f) => f.drawn),
+        [false, false],
+      );
+      assert.match(missing.coverage!.features[0]!.reason!, /synced list/);
+      yield* setValues(world, { thk: "20 mm" });
+      const changed = yield* world.rebuild();
+      assert.deepEqual(
+        changed.coverage?.features.map((f) => f.drawn),
+        [false, false],
+      );
+      assert.match(changed.coverage!.features[0]!.reason!, /synced list/);
+      assert.isTrue(changed.coverage?.sizes[0]?.drawn);
+      const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+      assert.lengthOf(header.parts, 1);
+      const { min, max } = header.meshes[0]!.bounds;
+      assert.closeTo(max[2] - min[2], 0.02, 1e-6);
+    }),
+  ),
+);
+
+it.live("never publishes an unchanged synced plate for a missing body answer", () =>
+  run(
+    Effect.gen(function* () {
+      const tool = custom("fixed");
+      const world = yield* startWorld(
+        [
+          [mine, [...plate, tool]],
+          [other, plate],
+        ],
+        { atEnd: true },
+      );
+      yield* world.rebuild(other);
+      yield* world.onshapeHas(other);
+      yield* world.edit(mine, [addLast(mirrorOf(madeBy("fixed")), tool.featureId)]);
+      const result = yield* world.rebuild();
+      assert.isUndefined(result.partly);
+      assert.isFalse(world.saved.has(mine));
+      assert.isFalse(result.coverage?.features[0]?.drawn);
+    }),
+  ),
+);
+
 it.live("mirrors and deletes whole bodies while the real rebuild stops on a custom feature", () =>
   run(
     Effect.gen(function* () {
@@ -811,7 +1026,8 @@ it.live("keeps the mirrored body readable when the worker can only rebuild the p
           saves.push(world.saved.get(mine)!.modelId);
         }),
       );
-      yield* world.edit(mine, [addLast(mirrorOf(madeBy("tool")), tool.featureId)]);
+      const bodies = 'qEntityFilter(qCreatedBy(makeId("tool")), EntityType.BODY)';
+      yield* world.edit(mine, [addLast(mirrorOf(bodies), tool.featureId)]);
       const interim = yield* world
         .until(mine, (s) => s.rebuilding !== null && !!s.result?.partly?.bodyPreview)
         .pipe(Effect.forkScoped({ startImmediately: true }));
@@ -843,6 +1059,14 @@ it.live("replays the whole draft without exact body picks or with an unsupported
       const remove = removeBodies(madeBy("tool"));
       for (const [makers, later, atEnd = true] of [
         [known, undefined, false],
+        // A cut can make faces without making a solid. Its empty body
+        // answer cannot identify which plate owns the faces to exclude.
+        [
+          known,
+          removeBodies(
+            'qSubtraction(qCreatedBy(makeId("tool"), EntityType.BODY), qOwnerBody(qCreatedBy(makeId("spent"))))',
+          ),
+        ],
         [known, decodeFeature({ ...remove, suppressionConfigured: true })],
         [
           known,
@@ -3783,3 +4007,40 @@ const PART = {
   edgeIds: [],
   faceFeatureIds: [],
 };
+
+// A complete import may stand in for missing body answers while details arrive.
+// A mixed or unlabelled face would make the subtraction unsafe.
+it("applies a mirror to the new estimate, preserving the fixed import and comparing the resulting bodies", () => {
+  const sample = estimateContext(1.25);
+  const input = {
+    ...sample,
+    features: [
+      ...sample.features,
+      decodeFeature({ featureId: "fixed", featureType: "importDerived", name: "Imported" }),
+    ],
+    edits: reverseSolids,
+  };
+  const imported = OnshapeFeatureId.make("fixed");
+  const base = (mixed: boolean) =>
+    withPartDetails(estimateModel(), (p) => ({
+      ...p,
+      isSolid: true,
+      faceFeatureIds: p.faceIds.map(() =>
+        p.partId === "fixed"
+          ? mixed
+            ? [imported, reflect.featureId]
+            : [imported]
+          : [OnshapeFeatureId.make("cap")],
+      ),
+    }));
+  const result = fullEstimate(base(false), 1, 1.25, input)!;
+  const { header } = readShapeFile(result.file);
+  assert.deepEqual(
+    header.parts.map((p) => p.partId),
+    ["fixed", "local:copy:0", "local:copy:1", "local:copy:2"],
+  );
+  assert.closeTo(header.bounds.max[2], 1.35, 1e-6);
+  assert.closeTo(header.bounds.min[0], -0.1, 1e-6);
+  assert.isTrue(compareEstimate(result.boxes, result.file, header.parts.slice(1)).matches);
+  assert.isNull(fullEstimate(base(true), 1, 1.25, input));
+});

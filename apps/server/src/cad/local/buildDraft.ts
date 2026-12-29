@@ -7,6 +7,7 @@ import type {
   OnshapeFeature,
   OnshapeFeatureId,
 } from "@t3tools/contracts";
+import { VARIABLE_REFERENCE } from "@t3tools/shared/cadVariables";
 import { shownName } from "@t3tools/shared/cadNames";
 import {
   changesBetween,
@@ -29,6 +30,7 @@ import { resolveCenters } from "../mates/resolveCenters.ts";
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
+import { previewBodies } from "./previewBodies.ts";
 import { knownParts, originalParts, partByPart, type PartByPart } from "./partByPart.ts";
 
 export type TableVariable = { readonly name: string } & (
@@ -52,6 +54,10 @@ export type TableVariable = { readonly name: string } & (
 );
 
 export interface DraftToBuild {
+  /** A partial drawing of an edit must differ from the synced file. */
+  readonly changesOnly?: boolean;
+  /** Apply to the result of the size pass, never to the original mesh. */
+  readonly bodyEdits?: readonly OnshapeFeature[];
   /** Names the draft. Another draft than the last one is built from its first feature. */
   readonly draft: string;
   readonly features: ReadonlyArray<OnshapeFeature>;
@@ -80,6 +86,8 @@ export interface Original extends Pick<
 
 /** A draft of such a part, shown part by part. See `partByPart`. */
 export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
+  readonly bodyPreview?: true;
+  readonly drawnVariables?: readonly string[];
   readonly centers?: ReadonlyArray<CadMateCenter>;
   readonly baseCenters?: ReadonlyArray<CadMateCenter>;
   /**
@@ -552,6 +560,7 @@ export const makeBuilder = (
           (v) => inputOf(v) !== null && !("mayChange" in v && v.mayChange),
         ),
       changes,
+      ...(input.changesOnly && { changesOnly: true }),
     });
     const leftOut = new Set(draft.rebuild.leftOut);
     const ran = new Map(draft.rebuild.features.map((one) => [one.featureId, one]));
@@ -560,6 +569,52 @@ export const makeBuilder = (
         return { featureId, status: "NOT_BUILT", message: null, parameterId: null };
       return stateOf(featureId, ran.get(featureId));
     });
+    if (input.bodyEdits && shown.file && shown.made.length) {
+      // Trace only expressions of successful features that changed geometry.
+      // Follow the same qualified table rows used to execute the draft.
+      const used = new Set<string>();
+      const read = (text: string) => {
+        for (const [, name] of text.matchAll(VARIABLE_REFERENCE)) used.add(name!);
+      };
+      const rows = draft.rebuild.features.length - input.features.length;
+      input.features.forEach((f, i) => {
+        if (states[i]?.status !== "OK" || f.suppressed || !changes.features.has(f.featureId))
+          return;
+        const at = rows + i;
+        if (draft.rebuild.models[at]?.geometry === draft.rebuild.models[at + 1]?.geometry) return;
+        if (f.parameters) read(JSON.stringify(f.parameters));
+      });
+      for (const v of input.variables.toReversed())
+        if (used.has(v.name) && "formula" in v) read(v.formula);
+      const drawnVariables = [...used];
+      const issues = new Map<OnshapeFeatureId, string>();
+      const combined = previewBodies(
+        original.onshape,
+        input.bodyEdits,
+        original.features,
+        { file: shown.file, made: shown.made, doubtful: shown.doubtful },
+        (f, reason) => issues.set(f.featureId, reason),
+      );
+      const features = [
+        ...states,
+        ...input.bodyEdits.map(({ featureId }): CadLocalFeature => ({
+          featureId,
+          status: combined ? "OK" : "NOT_BUILT",
+          message: issues.get(featureId) ?? null,
+          parameterId: null,
+        })),
+      ];
+      if (combined)
+        return {
+          ...combined,
+          drawnVariables,
+          features,
+          bodyPreview: true,
+          ...(shown.level && { level: shown.level }),
+          missesParts: shown.missesParts,
+        };
+      return { ...shown, drawnVariables, features };
+    }
     // Resolve while the kernel still has the draft. Never place an assembly on a
     // withheld body or on one whose original occurrence is ambiguous.
     const mapped = new Set(

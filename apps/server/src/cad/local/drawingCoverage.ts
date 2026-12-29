@@ -1,0 +1,77 @@
+import type {
+  CadDraft,
+  CadLocalResult,
+  OnshapeFeatureId,
+  CadVariableChange,
+  OnshapeFeature,
+} from "@t3tools/contracts";
+
+/** A claim about the file this revision actually delivered. The strict
+ * rebuild can stop before features that a body drawing still represents. */
+export function drawingCoverage(
+  draft: CadDraft,
+  result?: CadLocalResult,
+  reasons?: ReadonlyMap<OnshapeFeatureId, string>,
+  drawnVariables?: readonly string[],
+  estimate?: { change: CadVariableChange; edits: readonly OnshapeFeature[] },
+) {
+  if (!draft.manifest || (!draft.operations.length && !draft.variableChanges.length)) return {};
+  const part = result?.partly;
+  // Estimates name only the size and trailing operations used for the picture.
+  const picture = !result || !!part || !!result.modelId;
+  const absent = new Set((part?.leftOut ?? result?.leftOut)?.map((f) => f.featureId));
+  const estimated = estimate && new Set(estimate.edits.map((f) => f.featureId));
+  const features = draft.operations.map((op) => {
+    const featureId = op._tag === "delete-feature" ? op.featureId : op.feature.featureId;
+    const name = (
+      op._tag === "delete-feature"
+        ? draft.baseFeatures.find((f) => f.featureId === featureId)
+        : op.feature
+    )?.name;
+    const status = (part ?? result)?.features.find((f) => f.featureId === featureId);
+    // Deletions have no status row. An omission can hide a missing solid
+    // (missesParts is only sent when leftOut is empty).
+    const uncertainDeletion =
+      op._tag === "delete-feature" &&
+      part &&
+      (part.doubtful.length > 0 || part.missesParts || part.leftOut.length > 0);
+    const drawn =
+      picture &&
+      !uncertainDeletion &&
+      !absent.has(featureId) &&
+      (!estimated || estimated.has(featureId)) &&
+      status?.status !== "ERROR" &&
+      status?.status !== "NOT_BUILT";
+    const reason =
+      (uncertainDeletion
+        ? "The partial drawing cannot confirm the effect of this deletion."
+        : undefined) ??
+      reasons?.get(featureId) ??
+      status?.message ??
+      (estimated ? "This feature needs the local rebuild." : undefined) ??
+      result?.stop?.message ??
+      "The local drawing does not include this feature.";
+    return { featureId, ...(name && { name }), drawn, ...(!drawn && reason && { reason }) };
+  });
+  const sizes = draft.variableChanges.map((change) => {
+    const { elementId, name } = change;
+    const drawn =
+      picture &&
+      (estimate
+        ? change === estimate.change
+        : part
+          ? (drawnVariables?.includes(name + "_" + elementId) ?? !!part.level)
+          : !result?.stop);
+    return {
+      elementId,
+      name,
+      drawn,
+      ...(!drawn && {
+        reason: estimate
+          ? "This size needs the local rebuild."
+          : "The local rebuild could not establish which bodies this size changed.",
+      }),
+    };
+  });
+  return { coverage: { source: draft.manifest.source, features, sizes } };
+}

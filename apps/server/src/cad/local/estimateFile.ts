@@ -1,4 +1,5 @@
 import { boundsOf, joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
+import { previewBodies } from "./previewBodies.ts";
 import { estimateBodies } from "./estimateBodies.ts";
 
 const box = (from: ShapeFile, id: string) => {
@@ -16,7 +17,9 @@ export function fullEstimate(
   file: Uint8Array,
   value: number,
   target: number,
-  context: Parameters<typeof estimateBodies>[2],
+  context: Parameters<typeof estimateBodies>[2] & {
+    readonly edits?: Parameters<typeof previewBodies>[1];
+  },
 ) {
   const changed = estimateBodies({ file, value }, target, context);
   if (!changed) return null;
@@ -33,7 +36,18 @@ export function fullEstimate(
   });
   if (boxes.size !== parts.size) return null;
   const joined = joinParts(chosen);
-  return joined && { file: joined, boxes };
+  if (!joined) return null;
+  if (!context.edits) return { file: joined, boxes };
+  const combined = previewBodies(file, context.edits, context.features, {
+    file: joined,
+    made: changed.made,
+  });
+  if (!combined) return null;
+  const picture = readShapeFile(combined.file);
+  boxes.clear();
+  for (const { partId, syncedPartId } of combined.made)
+    boxes.set(syncedPartId ?? partId, box(picture, partId));
+  return { file: combined.file, boxes };
 }
 
 export function compareEstimate(
@@ -44,7 +58,7 @@ export function compareEstimate(
   const real = readShapeFile(file);
   let maxMm = 0;
   const matched = new Set<string>();
-  for (const { partId, syncedPartId } of made) {
+  for (const { partId, syncedPartId = partId } of made) {
     if (!syncedPartId || matched.has(syncedPartId)) continue;
     const expected = boxes.get(syncedPartId);
     if (!expected) continue;

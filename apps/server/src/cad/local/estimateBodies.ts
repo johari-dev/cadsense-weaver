@@ -111,12 +111,17 @@ function levels(value: number, target: number, input: Inputs) {
     }
   }
   if (!planes.some((z) => near(z, value)) || ends.length !== 1) return null;
-  return { planes, end: ends[0]! };
+  const rows = new Set<number>();
+  for (const [name, z] of before) {
+    const next = after.get(name);
+    if (next !== undefined && near(next - z, target - value)) rows.add(z);
+  }
+  return { planes, end: ends[0]!, rows };
 }
 
 type Body = { part: CadPart; from: ShapeFile };
 
-// The longest interval free of vertices must survive the edit. Reject a taper or a slanted
+// The interval free of vertices must survive the edit. Reject a taper or a slanted
 // brace even if it happens to finish on the same plane. Holes on either side move intact.
 function straightSpan(
   from: ShapeFile,
@@ -125,6 +130,7 @@ function straightSpan(
   points: Float32Array,
   z: Float64Array,
   delta: number,
+  rows: ReadonlySet<number>,
 ) {
   const sorted = z.toSorted();
   let low = sorted[0]!,
@@ -135,11 +141,41 @@ function straightSpan(
       high = sorted[i]!;
     }
   }
-  if (high - low + delta <= tolerance || high - low < (sorted.at(-1)! - sorted[0]!) / 4)
-    return null;
   const indices = new Uint32Array(new Uint8Array(from.bytesOf("indices", mesh)).buffer);
+  if (high - low < (sorted.at(-1)! - sorted[0]!) / 4) {
+    // A short plate can have larger gaps between fixed holes. Locate the
+    // bottom of a row whose centre follows the edited size, and only stretch
+    // the clear span immediately below it. Never cut through the row itself.
+    const ends = new Uint32Array(new Uint8Array(from.bytesOf("faceEnds", mesh)).buffer);
+    let start = 0;
+    high = Infinity;
+    for (const end of ends) {
+      let a = Infinity,
+        b = -Infinity;
+      for (; start < end; start++) {
+        const at = z[indices[start]!]!;
+        a = Math.min(a, at);
+        b = Math.max(b, at);
+      }
+      if (a <= sorted[0]! + tolerance || b >= sorted.at(-1)! - tolerance || b - a <= tolerance)
+        continue;
+      for (const row of rows) if (near((a + b) / 2, row)) high = Math.min(high, a);
+    }
+    if (!Number.isFinite(high)) return null;
+    low = sorted.findLast((at) => at < high - tolerance) ?? high;
+  }
+  if (high - low <= tolerance || high - low + delta <= tolerance) return null;
   const t = part.transform;
   let crossed = false;
+  let normals: Int16Array | undefined;
+  const verticalSurface = (index: number) => {
+    normals ??= new Int16Array(new Uint8Array(from.bytesOf("normals", mesh)).buffer);
+    const at = index * 4;
+    const x = normals[at]!,
+      y = normals[at + 1]!,
+      z = normals[at + 2]!;
+    return Math.hypot(x, y, z) > 32000 && Math.abs(x * t[2]! + y * t[6]! + z * t[10]!) <= 1;
+  };
   for (let i = 0; i < indices.length; i += 3) {
     const a = indices[i]!,
       b = indices[i + 1]!,
@@ -158,8 +194,14 @@ function straightSpan(
     const nx = y * dh - h * dy,
       ny = h * dx - x * dh,
       nz = x * dy - y * dx;
-    // Tessellated cylinders can differ slightly from the tangent plane.
-    if (Math.abs(nx * t[2]! + ny * t[6]! + nz * t[10]!) > 0.001 * Math.hypot(nx, ny, nz))
+    // A chord across a curved wall can tilt even when the surface is
+    // vertical. Check the three source normals within quantization error.
+    const tilt = Math.abs(nx * t[2]! + ny * t[6]! + nz * t[10]!);
+    const area = Math.hypot(nx, ny, nz);
+    if (
+      tilt > 0.001 * area &&
+      (tilt > 0.003 * area || !verticalSurface(a) || !verticalSurface(b) || !verticalSurface(c))
+    )
       return null;
   }
   return crossed ? { low, high } : null;
@@ -223,7 +265,7 @@ export function estimateBodies(
       continue;
     } else {
       if (!planes.some((p) => near(p, top))) return null;
-      const span = straightSpan(source, mesh, part, points, z, delta);
+      const span = straightSpan(source, mesh, part, points, z, delta, move.rows);
       if (!span) return null;
       offset = (h) => delta * Math.min(1, Math.max(0, (h - span.low) / (span.high - span.low)));
       stretched = true;
