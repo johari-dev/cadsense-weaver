@@ -109,6 +109,8 @@ export const sizePictures = Effect.fnUntraced(function* (
           actual: made.length,
         });
       }),
+      // The drawing's span can end before the saved file has been read.
+      Effect.withSpan("CadLocalRebuilds.compareEstimate"),
       Effect.ensuring(Effect.sync(() => checking.delete(key))),
       Effect.forkIn(scope),
     );
