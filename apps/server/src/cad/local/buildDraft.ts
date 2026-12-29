@@ -598,6 +598,7 @@ export const makeBuilder = (
     input: DraftToBuild,
     original: Original,
     judged = prepare(input.draft, original),
+    restored?: ReadonlySet<string>,
   ): BuiltPartly | null => {
     const sameSelections =
       JSON.stringify(input.features) === JSON.stringify(original.features) &&
@@ -643,7 +644,14 @@ export const makeBuilder = (
         const features = input.features.flatMap((f) =>
           omitted.has(f.featureId) ? (prior.get(f.featureId) ?? []) : f,
         );
-        const partial = buildPartly({ ...input, features }, original, judged);
+        // The old sketch can support a retained body but cannot prove a
+        // direction for new copies after the user edited its axis.
+        const partial = buildPartly(
+          { ...input, features },
+          original,
+          judged,
+          new Set([...(restored ?? []), ...omitted]),
+        );
         if (!partial) return null;
         const { level: _, ...picture } = partial;
         const byId = new Map(partial.features.map((f) => [f.featureId, f]));
@@ -720,6 +728,7 @@ export const makeBuilder = (
               sketch.featureType !== "newSketch" ||
               sketch.namespace ||
               sketch.suppressed ||
+              restored?.has(id) ||
               !built.has(id)
             )
               return null;

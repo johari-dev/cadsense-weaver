@@ -2204,6 +2204,7 @@ it("uses the rebuilt sketch line for a part pattern and declines ambiguous axes"
     }
   }
   for (const axis of [
+    { ...located(-3, "3 mm")[0]!, featureId: "Axis" },
     { ...sketch, suppressed: true },
     { ...sketch, entities: [line("a", 0, 1), line("b", 1, 0)] },
     { ...sketch, entities: disc("Arc", 0, "10 mm")[0]!.entities },
