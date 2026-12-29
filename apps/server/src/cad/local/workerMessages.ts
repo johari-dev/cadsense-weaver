@@ -1,4 +1,9 @@
-import type { CadLocalResult, CadNamedFace, OnshapeFeatureId } from "@t3tools/contracts";
+import type {
+  CadDraftCause,
+  CadLocalResult,
+  CadNamedFace,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
 
 import type { BuiltDraft, BuiltPartly, DraftToBuild } from "./buildDraft.ts";
 import type { Differs } from "./differingPlaces.ts";
@@ -50,6 +55,8 @@ export interface CompareRequest {
     readonly onshape: SavedModel;
     readonly made: NonNullable<CadLocalResult["partly"]>["made"];
     readonly bodyPreview?: true;
+    /** Advisory comparison of drawn bodies only. Never certifies a preview for Send. */
+    readonly drawn?: { readonly whole?: true; readonly partIds?: readonly string[] };
   };
 }
 
@@ -67,6 +74,7 @@ export type Comparison =
   | {
       readonly result: "differs";
       readonly how: string;
+      readonly causes?: readonly CadDraftCause[];
       /** Null when nobody asked. */
       readonly places: Differs | null;
     };

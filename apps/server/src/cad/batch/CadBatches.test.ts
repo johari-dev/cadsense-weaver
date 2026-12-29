@@ -17,6 +17,7 @@ import {
   CadBatchId,
   type CadBatchState,
   type CadDraft,
+  type CadDraftVerdict,
   type CadPartLook,
   type CadPlaceablePart,
   CadPlacedId,
@@ -119,6 +120,8 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  P7: "A new edit waits for obsolete geometry or feature reads, or interrupts a claimed Send.",
+  P8: "A provisional picture, missing mesh or repeated event supplies a false verdict or withdraws the local drawing.",
   P6: "A quiet edit is never checked or typing opens more than one branch. A stale or unrelated failure reaches the next tool.",
   S23: "A drawing finishes without saving a shape, clearing recovery, or a successful retry repeats forever.",
   S19: "Waiting for geometry hides Undo or changes which edits the next Send includes.",
@@ -398,8 +401,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     failedDrawing: null as Deferred.Deferred<void> | null,
     bodyReads: 0,
     pictures: [] as Array<
-      Parameters<CadLocalRebuilds.CadLocalRebuilds["Service"]["comparePreview"]>[0]
+      Parameters<CadLocalRebuilds.CadLocalRebuilds["Service"]["compareDraft"]>[0]
     >,
+    verdict: null as CadDraftVerdict | null,
     /** While the shapes are compared, which is late in the check. */
     meanwhile: Effect.void as Effect.Effect<void>,
     check: { _tag: "same" } as CadShapeCheck,
@@ -1026,9 +1030,10 @@ const startWorld = Effect.fn("startWorld")(function* (
         withEstimates: (_, states) => states,
         preparePart: () => Effect.die("unused"),
         isBlocked: (partly) => comparing.withdrawn.has(partly),
-        comparePreview: (input) => {
+        comparePreview: () => Effect.die("Assembly placement only"),
+        compareDraft: (input) => {
           comparing.pictures.push(input);
-          return Effect.succeed(null);
+          return Effect.as(comparing.meanwhile, comparing.verdict);
         },
         compareSent: (input) =>
           Effect.gen(function* () {
@@ -6348,7 +6353,7 @@ scenario(
   withSizes,
 );
 
-scenario("Preview: a complete rebuild and an unchanged draft make no calls", (world) =>
+scenario("Preview: a transient viewer makes no calls on a complete or unchanged draft", (world) =>
   Effect.gen(function* () {
     yield* world.built();
     const heard = yield* world.watch().pipe(Stream.take(1), Stream.runCollect);
@@ -6359,6 +6364,138 @@ scenario("Preview: a complete rebuild and an unchanged draft make no calls", (wo
     assert.isUndefined(complete[0]?.preview);
     assert.deepEqual(world.onshape.calls, []);
   }),
+);
+
+// A comparison belongs to the check, not its viewers. It must neither delay
+// the fallback drawing nor run again for the second panel.
+scenario("Preview: P8 two viewers share the agent's comparison without waiting for it", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    const draftRevision = world.draft().revision;
+    const models = { localModelId: "here", onshapeModelId: "what Onshape rebuilt" };
+    const verdict: CadDraftVerdict = {
+      _tag: "disagrees",
+      draftRevision,
+      models,
+      causes: [{ _tag: "different", name: "Boss", partId: "boss", off: 0.001 }],
+    };
+    world.comparing.verdict = verdict;
+    const release = yield* Deferred.make<void>();
+    world.comparing.meanwhile = Deferred.await(release);
+    yield* world.checkDraft();
+    yield* world.built(true);
+    const shown = yield* Queue.unbounded<void>();
+    const open = () =>
+      world.watch().pipe(
+        Stream.tap((state) => {
+          assert.notStrictEqual(state.preview?._tag, "building");
+          assert.strictEqual(state.result?.modelId, models.localModelId);
+          return state.preview?._tag === "ready" && !state.preview.checking && !state.verdict
+            ? Queue.offer(shown, undefined)
+            : Effect.void;
+        }),
+        Stream.filter((state) => !!state.verdict),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+        Effect.forkScoped,
+      );
+    const first = yield* open();
+    const second = yield* open();
+    yield* TestClock.adjust("10 seconds");
+    yield* Queue.take(shown);
+    yield* Queue.take(shown);
+    assert.isNull(yield* world.verdict());
+    yield* Deferred.succeed(release, undefined);
+    assert.deepEqual((yield* Fiber.join(first)).verdict, verdict);
+    assert.deepEqual((yield* Fiber.join(second)).verdict, verdict);
+    assert.deepEqual(yield* world.verdict(), verdict);
+    // The worker can withdraw this drawing without the user editing the draft.
+    yield* world.built(false);
+    assert.isNull(yield* world.verdict());
+    assert.lengthOf(world.comparing.pictures, 1);
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+);
+
+// A headless save can reach the branch before the worker finishes the local
+// shape. A newer revision must cancel the pending comparison.
+for (const newer of [false, true]) {
+  scenario(
+    `Preview: P8 the local drawing arrives last without a panel (newer: ${newer})`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change(setValue("Boss", "depth", "6 mm"));
+        const draftRevision = world.draft().revision;
+        const compared = yield* Deferred.make<void>();
+        const verdict: CadDraftVerdict = {
+          _tag: "agrees",
+          draftRevision,
+          models: { localModelId: "here", onshapeModelId: "what Onshape rebuilt" },
+        };
+        world.comparing.verdict = verdict;
+        world.comparing.meanwhile = Deferred.succeed(compared, undefined).pipe(Effect.asVoid);
+        yield* world.rebuilding();
+        yield* world.checkDraft();
+        yield* TestClock.adjust("10 seconds");
+        const checked = Option.getOrThrow(yield* world.preview());
+        assert.strictEqual(checked?._tag, "ready");
+        assert.isNull(yield* world.verdict());
+        if (newer) {
+          world.change(setValue("Boss", "depth", "7 mm"));
+          yield* world.checkDraft();
+        }
+        yield* world.built(true);
+        if (!newer) yield* Deferred.await(compared);
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(yield* world.verdict(), newer ? null : verdict);
+        assert.lengthOf(world.comparing.pictures, newer ? 0 : 1);
+        assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
+
+scenario("Preview: P8 local geometry stays available through one late disagreement", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built(true);
+    const draftRevision = world.draft().revision;
+    const models = { localModelId: "here", onshapeModelId: "what Onshape rebuilt" };
+    const verdict: CadDraftVerdict = {
+      _tag: "disagrees",
+      draftRevision,
+      models,
+      causes: [{ _tag: "different", name: "Boss", partId: "boss", off: 0.001 }],
+    };
+    world.comparing.verdict = verdict;
+    const release = yield* Deferred.make<void>();
+    world.comparing.meanwhile = Deferred.await(release);
+    const shown = yield* Deferred.make<void>();
+    const opened = yield* Deferred.make<void>();
+    const panel = yield* world.watch().pipe(
+      Stream.tap((state) => {
+        assert.strictEqual(state.result?.modelId, "here");
+        assert.notStrictEqual(state.preview?._tag, "building");
+        if (!state.verdict && state.preview?._tag === "ready" && !state.preview.checking)
+          return Deferred.succeed(shown, undefined);
+        return Deferred.succeed(opened, undefined);
+      }),
+      Stream.filter((s) => !!s.verdict),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(opened);
+    yield* TestClock.adjust("11 seconds");
+    yield* Deferred.await(shown);
+    assert.isNull(yield* world.verdict());
+    yield* world.built(true);
+    yield* Deferred.succeed(release, undefined);
+    assert.deepEqual(Option.getOrThrow(yield* Fiber.join(panel)).verdict, verdict);
+    assert.deepEqual(yield* world.verdict(), verdict);
+    assert.lengthOf(world.comparing.pictures, 1);
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    world.change(setValue("Boss", "depth", "7 mm"));
+    assert.isNull(yield* world.verdict());
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
 );
 
 scenario(
@@ -6376,15 +6513,9 @@ scenario(
       });
       const preview = yield* previewed(world);
       if (preview._tag !== "ready") return assert.fail(preview._tag);
-      assert.deepEqual(world.comparing.pictures, [
-        {
-          threadId,
-          draftRevision: preview.draftRevision,
-          localModelId: "interim",
-          onshapeModelId: preview.modelId,
-          made: [],
-        },
-      ]);
+      assert.lengthOf(world.comparing.pictures, 1);
+      assert.strictEqual(world.comparing.pictures[0]?.result.partly?.modelId, "interim");
+      assert.strictEqual(world.comparing.pictures[0]?.preview.modelId, preview.modelId);
       assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
       assert.isFalse(world.onshape.calls.some(isMerge));
     }),
@@ -6454,8 +6585,7 @@ scenario("Preview: only the changes missing from a partial drawing need Onshape"
   }),
 );
 
-// The base may be incomplete yet all edits fit the local drawing. An early
-// local answer and an Undo during typing must each leave Onshape untouched.
+// An early local answer returns before any branch request. Undo during typing leaves Onshape untouched.
 scenario("Preview: early rebuild ends locally before typing settles", (world) =>
   Effect.gen(function* () {
     world.change(setValue("Boss", "depth", "6 mm"));
@@ -18376,8 +18506,8 @@ for (const pause of [
 }
 
 // The picture may be visible while the feature list is still coming. An extra
-// size followed by Undo must not lose that check, even if Send comes later.
-// The desktop holds its queue until the reply, even if its caller has given up.
+// size undone within the typing delay keeps its check. Once replaced, even
+// a late reply must not restore the old check or change what Send writes.
 // A real change must stop before verifying the old table and merge both sizes.
 for (const when of [
   "immediately",
@@ -18417,9 +18547,8 @@ for (const when of [
       world.changeVariable("height", "30 mm");
       yield* world.built();
       assert.strictEqual(yield* Queue.take(edits), world.draft().revision);
-      yield* TestClock.adjust(
-        when === "after a slow Undo" || when === "after the reply" ? "5900 millis" : "1700 millis",
-      );
+      const quick = when === "immediately" || when === "later";
+      yield* TestClock.adjust(quick ? "400 millis" : "5900 millis");
       const undo = when !== "without Undo";
       if (undo) {
         world.undoVariable();
@@ -18435,23 +18564,68 @@ for (const when of [
       const sent = yield* world.sendAll.pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
       yield* world.refreshed;
       yield* Fiber.interrupt(watching);
-      if (!undo) {
+      if (!quick) {
         const stale = onshape.calls.slice(before).filter((call) => call.path.includes(branch.id));
         assert.isFalse(stale.some(isTableRead));
         assert.isTrue(stale.some(isDeleteBranch));
       }
-      assert.strictEqual(sent.batchId === first, undo);
+      assert.strictEqual(sent.batchId === first, quick);
       assert.deepEqual(sizesIn(world)?.slice(0, 2), [
         "width 50 mm",
         undo ? "height 20 mm" : "height 30 mm",
       ]);
-      assert.lengthOf(onshape.calls.filter(isCreateBranch), undo ? 1 : 2);
-      assert.lengthOf(onshape.calls.filter(isTableWrite), undo ? 1 : 2);
-      assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), undo ? 1 : 2);
+      if (quick || !undo) {
+        assert.lengthOf(onshape.calls.filter(isCreateBranch), quick ? 1 : 2);
+        assert.lengthOf(onshape.calls.filter(isTableWrite), quick ? 1 : 2);
+        assert.lengthOf(onshape.calls.filter(onBranch(world, isListRead)), quick ? 1 : 2);
+      } else {
+        // The middle revision may already have written before Undo.
+        assert.isAtLeast(onshape.calls.filter(isCreateBranch).length, 2);
+        assert.isAtMost(onshape.calls.filter(isTableWrite).length, 3);
+      }
       assert.lengthOf(onshape.calls.filter(isMerge), 1);
     }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("8 seconds")),
   );
 }
+
+bigScenario("Preview: P7 a new size can finish while the first feature read is stalled", (world) =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
+    world.onshape.interfere({
+      on: isListRead,
+      before: Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
+      ),
+    });
+    world.changeVariable();
+    yield* world.built();
+    const first = world.draft().revision;
+    const watching = yield* world.watch().pipe(
+      Stream.filter(
+        ({ preview }) =>
+          preview?._tag === "ready" && !preview.checking && preview.draftRevision > first,
+      ),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(started).pipe(Effect.timeout("4 seconds"));
+    world.changeVariable("height", "30 mm");
+    yield* world.built();
+    const state = Option.getOrThrow(
+      yield* Fiber.join(watching).pipe(
+        Effect.timeout("5 seconds"),
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+      ),
+    );
+    assert.isTrue(yield* Deferred.isDone(stopped));
+    assert.strictEqual(state.preview?.draftRevision, world.draft().revision);
+    assert.isFalse(world.onshape.calls.some(isMerge));
+    assert.lengthOf(world.onshape.branches(), 1);
+  }),
+);
 
 // Undo or a newer edit must free the document for the next drawing, but a
 // click that already claimed the draft still owns that exact check.

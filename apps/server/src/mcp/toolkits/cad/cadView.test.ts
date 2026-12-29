@@ -224,6 +224,7 @@ const connect = Effect.fn("connect")(function* (
             withEstimates: (_, states) => states,
             preparePart: () => Effect.die("unused"),
             isBlocked: () => false,
+            compareDraft: () => Effect.succeed(null),
             comparePreview: () => Effect.succeed(null),
             compareSent: () => Effect.die("Looking compares nothing."),
             headerForSend: () => Effect.die("unused"),
