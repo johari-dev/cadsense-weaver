@@ -491,12 +491,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           rebuild.retained.draftRevision === lastKept.picture.draftRevision));
     const currentOffer =
       rebuild?.result?.draftRevision === copy.draftRevision ? rebuild.retained : undefined;
+    // A new file ends retention, but the old drawing's coverage still
+    // describes the canvas until that file paints. Don't offer it again.
+    const downloading =
+      !currentOffer && check.model && lastKept && lastKept.revision < copy.draftRevision;
     const offer =
       currentOffer ??
-      (betweenSaves || (check.file && lastKept?.revision === copy.draftRevision)
+      (betweenSaves || downloading || (check.file && lastKept?.revision === copy.draftRevision)
         ? lastKept?.picture
         : undefined);
-    const kept =
+    const visibleOffer =
       offer &&
       painted &&
       hasChanges &&
@@ -509,10 +513,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       )
         ? offer
         : undefined;
+    const kept = downloading ? undefined : visibleOffer;
     const keptRevision = currentOffer ? copy.draftRevision : lastKept?.revision;
-    if (lastKept?.picture !== kept || (kept && lastKept?.revision !== keptRevision)) {
+    if (
+      lastKept?.picture !== visibleOffer ||
+      (visibleOffer && lastKept?.revision !== keptRevision)
+    ) {
       setLastKept(
-        kept && keptRevision !== undefined ? { revision: keptRevision, picture: kept } : undefined,
+        visibleOffer && keptRevision !== undefined
+          ? { revision: keptRevision, picture: visibleOffer }
+          : undefined,
       );
     }
     const keepLocal = !!kept && !check.file && !onScreen?.paintedEstimate;
@@ -971,7 +981,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               source: onScreen.facts.source,
               isCurrent: onScreen.isCurrent,
               repainted: onScreen.repainted,
-              localResult: onScreen.facts.localResult,
+              localResult: before ? onScreen.facts.localResult : null,
+              retained: visibleOffer,
             }
           }
           onShow={showShape}
