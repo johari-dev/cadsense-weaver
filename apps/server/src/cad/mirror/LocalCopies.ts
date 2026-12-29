@@ -837,13 +837,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     return yield* parsed;
   });
 
-  /** Takes the working file's direct edits into the copy, or says why it cannot. */
-  const reconcile = Effect.fn("LocalCopies.reconcile")(function* (
-    threadId: ThreadId,
-    paths: Paths,
-    copy: StoredCopy,
-  ): Effect.fn.Return<OpenCopy, PlatformError.PlatformError> {
-    yield* restoreBase(paths, copy);
+  const latestWorking = Effect.fnUntraced(function* (paths: Paths, copy: StoredCopy) {
     const savedTime = fs.stat(paths.workingFeatures).pipe(
       Effect.map(({ mtime }) => Option.getOrNull(mtime)?.getTime()),
       Effect.orElseSucceed(() => undefined),
@@ -856,6 +850,17 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       parsed = yield* readWorkingFile(paths, copy);
       now = yield* savedTime;
     }
+    return { parsed, savedAt };
+  });
+
+  /** Takes the working file's direct edits into the copy, or says why it cannot. */
+  const reconcile = Effect.fn("LocalCopies.reconcile")(function* (
+    threadId: ThreadId,
+    paths: Paths,
+    copy: StoredCopy,
+  ): Effect.fn.Return<OpenCopy, PlatformError.PlatformError> {
+    yield* restoreBase(paths, copy);
+    const { parsed, savedAt } = yield* latestWorking(paths, copy);
     if (parsed === null) return { ...copy, ...(yield* writeFiles(paths, copy)) };
     if (typeof parsed === "string")
       return { ...copy, ...inDraft(parsed, yield* rejectedFiles(paths)) };
@@ -1546,20 +1551,16 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
           saved.file !== paths.stored ||
           saved.copy.revision !== draft.revision ||
           saved.copy.manifest !== draft.manifest ||
+          saved.copy.baseFeatures !== draft.baseFeatures ||
           saved.copy.workingFeatures !== draft.workingFeatures ||
+          saved.copy.variableStudios !== draft.variableStudios ||
           saved.copy.variableChanges !== draft.variableChanges ||
           saved.copy.variableTables !== draft.variableTables
         )
           return false;
-        const [text, bytes] = yield* Effect.all(
-          [fs.readFileString(paths.stored), fs.readFile(paths.workingFeatures)],
-          { concurrency: 2 },
-        );
-        return (
-          lastRead === saved &&
-          text === saved.text &&
-          NodeBuffer.Buffer.compare(bytes, saved.working.bytes) === 0
-        );
+        if ((yield* fs.readFileString(paths.stored)) !== saved.text) return false;
+        const { parsed } = yield* latestWorking(paths, saved.copy);
+        return lastRead === saved && parsed === saved.working.absorbed;
       },
       Effect.orElseSucceed(() => false),
     ),

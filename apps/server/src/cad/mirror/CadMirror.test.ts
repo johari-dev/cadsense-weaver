@@ -430,6 +430,7 @@ const makeDisk = () => {
     steps: 0,
     fails: (_step: number): boolean => false,
     failsToRead: (_target: string): boolean => false,
+    afterRead: (_target: string): Effect.Effect<void, PlatformError.PlatformError> => Effect.void,
     /** How many more times starting a watch throws, as it does when the system has none left. */
     watchesToRefuse: 0,
     /** Done once a watch has really started. */
@@ -469,7 +470,7 @@ const makeDisk = () => {
         readFile: (target) =>
           disk.failsToRead(target)
             ? Effect.fail(ioError("readFile", target, "EIO"))
-            : fs.readFile(target),
+            : fs.readFile(target).pipe(Effect.tap(() => disk.afterRead(target))),
         makeDirectory: (target, options) =>
           Effect.andThen(step("makeDirectory", target), fs.makeDirectory(target, options)),
         makeTempDirectory: (options) =>
@@ -646,7 +647,15 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const versions = yield* world.history;
       expect(versions[0]?.contentId).toBe(versions[2]?.contentId);
       expect(versions[0]?.contentId).not.toBe(versions[1]?.contentId);
-      yield* world.editWorking((features) => [...features, added("Later")]);
+      // Simulate an editor finishing its write just as the saved bytes arrive.
+      world.disk.afterRead = (target) => {
+        if (target !== world.workingPath) return Effect.void;
+        world.disk.afterRead = () => Effect.void;
+        const changed = 1_700_000_000;
+        return world
+          .editWorking((features) => [...features, added("Later")])
+          .pipe(Effect.andThen(world.fs.utimes(target, changed, changed)));
+      };
       expect(yield* world.mirror.isCurrentSize(threadId, back)).toBe(false);
       const edited = yield* world.draft;
       const next = yield* savedSize(edited.revision, "65 mm");
