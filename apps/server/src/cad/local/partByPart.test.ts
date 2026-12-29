@@ -2317,8 +2317,17 @@ it("uses the rebuilt sketch line for a part pattern and declines ambiguous axes"
 
 // A plane changes no solid itself. The trailing operations still need its
 // solved position and orientation, even when every source mesh is reused.
-it.each(["default", "offset", "three points", "line angle", "part face", "sketch"] as const)(
-  "places a mirror and a part pattern on a %s plane from the draft",
+const planeCases = [
+  "default",
+  "offset",
+  "three points",
+  "saved",
+  "line angle",
+  "part face",
+  "sketch",
+] as const;
+it.each(planeCases)(
+  "places a mirror and a part pattern on a %s plane using the solved geometry of the draft",
   (kind) => {
     const seed = disc("Pin", 35, "9 mm");
     const guide = {
@@ -2369,8 +2378,19 @@ it.each(["default", "offset", "three points", "line angle", "part face", "sketch
         },
       ],
     };
+    const savedPoint = (end: "start" | "end") =>
+      `qCompressed(1.0,"%B5$QueryM5Sa$entityTypeBa$EntityTypeS6$VERTEXSb$historyTypeS8$CREATIONSb$operationIdB2$IdA1S5.6$GuidewireOpS9$queryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS4.${end.length}$line${end}",id)`;
+    const allPoints =
+      'qBodyType(qCreatedBy(makeId("OtherSketch"), EntityType.VERTEX), BodyType.POINT)';
     const cases = {
       default: { features: [], pick: TOP },
+      saved: {
+        features: [
+          guide,
+          other,
+          plane("THREE_POINT", [savedPoint("start"), savedPoint("end"), allPoints]),
+        ],
+      },
       offset: {
         features: [
           plane(
@@ -2452,6 +2472,28 @@ it.each(["default", "offset", "three points", "line angle", "part face", "sketch
       expect(result.features.at(-1)?.status).toBe("OK");
       expect(result.bodyPreview).toBe(true);
       expect(shapeDifference(result.file!, expected)).toBeNull();
+    }
+    if (kind === "saved") {
+      const ambiguous = {
+        ...other,
+        entities: [...other.entities, { ...other.entities[0], entityId: "fourth", x: 0.09 }],
+      };
+      const result = worker.buildPartly(
+        {
+          ...given([
+            ...seed,
+            guide,
+            ambiguous,
+            plane("THREE_POINT", [point("Guide", "line.start"), allPoints]),
+          ]),
+          changesOnly: true,
+          bodyEdits: decodeFeatures([mirror]),
+        },
+        base,
+        prepared,
+      );
+      expect(result?.features.at(-1)?.status).toBe("NOT_BUILT");
+      expect(result?.file).toBeNull();
     }
     const broken = {
       ...mirror,

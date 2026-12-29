@@ -144,7 +144,7 @@ const member = (expr: Expression | undefined, type: string, value: string) =>
   expr.object.name === type &&
   expr.property === value;
 
-function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE") {
+function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE" | "VERTEX") {
   const args = call(expr, "qCreatedBy", 2);
   const id = args && call(args[0], "makeId", 1)?.[0];
   return args && id?.kind === "String" && member(args[1], "EntityType", type) ? id.value : null;
@@ -153,18 +153,40 @@ function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE") {
 // A query ranked over the engine prefix can pick a different face once
 // copies exist. Only take direct picks by maker. Guides can also collect
 // several named points, provided every maker was checked.
-export function simplePlacement(text: string, parents?: ReadonlySet<string>) {
-  const { expression, diagnostics } = parseExpression(
-    sourceFile("placement", text.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "")),
-  );
+export function simplePlacement(
+  text: string,
+  parents?: ReadonlySet<string>,
+  oneSketchVertex?: (pick: string) => boolean,
+) {
+  const source = sourceFile("placement", text.replace(/^\s*query\s*=\s*|\s*;\s*$/g, ""));
+  const { expression, diagnostics } = parseExpression(source);
   const direct = (e: Expression): boolean => {
     if (parents) {
       const union = call(e, "qUnion", 1)?.[0];
       if (union?.kind === "Array") return union.elements.every(direct);
       const points = call(e, "qBodyType", 2);
-      if (points && member(points[1], "BodyType", "POINT")) return direct(points[0]!);
-      if (call(e, "qCompressed", 3))
-        return parents.size > 0 && [...parents].every((id) => BUILT_IN.has(id));
+      if (points && member(points[1], "BodyType", "POINT")) {
+        const id = creator(points[0]!, "VERTEX");
+        return (
+          !!id &&
+          parents.has(id) &&
+          !!oneSketchVertex?.(source.text.slice(e.span.start, e.span.end))
+        );
+      }
+      const saved = call(e, "qCompressed", 3);
+      if (saved) {
+        const [version, packed, root] = saved;
+        return (
+          version?.kind === "Number" &&
+          version.value === 1 &&
+          packed?.kind === "String" &&
+          root?.kind === "Identifier" &&
+          !root.namespace.length &&
+          root.name === "id" &&
+          ((parents.size > 0 && [...parents].every((id) => BUILT_IN.has(id))) ||
+            !!oneSketchVertex?.(source.text.slice(e.span.start, e.span.end)))
+        );
+      }
     }
     const sketch = call(e, "sketchEntityQuery", 3);
     const args =

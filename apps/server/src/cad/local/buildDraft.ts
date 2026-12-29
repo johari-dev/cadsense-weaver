@@ -495,6 +495,22 @@ function placementGeometry(
       ...entities.flatMap((e) => e.parameters ?? []),
       ...constraints.flatMap((c) => c.parameters ?? []),
     ];
+    // Resolve saved picks at the guide's input, where the engine understands
+    // wireOp and sketch entity ids. A sketch-wide point pick must be unique too.
+    const oneSketchVertex = (pick: string) => {
+      const index = rebuild.features.findIndex((f) => f.featureId === featureId);
+      if (index < 0) return false;
+      const found = rebuild.find(index, pick);
+      if (found?.length !== 1) return false;
+      const vertex = rebuild.models[index]!.geometry.entities.get(found[0]!);
+      const sketch = vertex?.sketch;
+      return (
+        vertex?.type === "VERTEX" &&
+        !!sketch?.entityId &&
+        sketch.sketchId.length === 1 &&
+        !!parents?.has(sketch.sketchId[0]!)
+      );
+    };
     const safe =
       available(featureId) &&
       parents &&
@@ -505,7 +521,7 @@ function placementGeometry(
           (!p.expression || !readsUnknown(p.expression)) &&
           (p.queries ?? []).every((q) =>
             q.queryString
-              ? simplePlacement(q.queryString, parents)
+              ? simplePlacement(q.queryString, parents, oneSketchVertex)
               : q.deterministicIds?.length &&
                 q.deterministicIds.every((id) => ["IB", "JCC", "JDC", "JEC"].includes(id)),
           ),
