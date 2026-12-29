@@ -661,9 +661,11 @@ export const makeBuilder = (
         };
         for (const id of new Set(ids)) {
           const f = byId.get(id);
-          if (!f || f.suppressed || (drawn && (!built.has(id) || !changes.features.has(id))))
+          if (!f || f.suppressed || !changes.features.has(id) || (drawn && !built.has(id)))
             continue;
           if (f.parameters) read(JSON.stringify(f.parameters));
+          // A pattern may pick a sketch line as an axis. Its length is unrelated to the copies.
+          if (!f.namespace && f.featureType !== "extrude") continue;
           for (const parent of changes.shapedBy.get(id) ?? []) {
             const sketch = byId.get(parent);
             if (
@@ -711,7 +713,7 @@ export const makeBuilder = (
         ...states,
         ...input.bodyEdits.map(({ featureId }): CadLocalFeature => ({
           featureId,
-          status: combined ? "OK" : "NOT_BUILT",
+          status: combined && !issues.has(featureId) ? "OK" : "NOT_BUILT",
           message: issues.get(featureId) ?? null,
           parameterId: null,
         })),

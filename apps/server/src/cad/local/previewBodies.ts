@@ -414,7 +414,9 @@ export function previewBodies(
     if (!syncedPartId || !live.has(syncedPartId)) return null;
     made.add(syncedPartId);
   }
-  for (const feature of edits) {
+  // A skipped creator has no answer, not an empty one. Explicit dependants
+  // therefore fail even inside a subtraction. Other edits see the live bodies.
+  const prepare = (feature: OnshapeFeature) => {
     // Configured suppression and a second, deterministic selection can change the result.
     const decoded = Option.getOrNull(standard(feature));
     const { featureId, featureType } = feature;
@@ -438,7 +440,7 @@ export function previewBodies(
         createdBy: byFeature,
         deleted,
         unsupported(reason) {
-          unavailable?.(feature, reason);
+          refusal = reason;
           throw new Error(reason);
         },
       });
@@ -446,7 +448,25 @@ export function previewBodies(
       return null;
     }
     if (!picked.size || [...picked].some((id) => !solids.has(id) || !live.has(id))) return null;
-    if (featureType === "deleteBodies" && params.size === 1) {
+    if (featureType === "deleteBodies" && params.size === 1) return { picked, operation: null };
+    const operation = placements(featureType, params);
+    return operation && { picked, operation };
+  };
+  let applied = false;
+  let refusal: string;
+  for (const feature of edits) {
+    const { featureId } = feature;
+    if (byFeature.has(featureId)) return null;
+    refusal = "The local drawing cannot apply this operation to the available bodies.";
+    const step = prepare(feature);
+    if (!step) {
+      if (!unavailable) return null;
+      unavailable(feature, refusal);
+      continue;
+    }
+    applied = true;
+    const { picked, operation } = step;
+    if (!operation) {
       for (const id of picked) {
         live.delete(id);
         deleted.add(id);
@@ -455,8 +475,6 @@ export function previewBodies(
       byFeature.set(featureId, []);
       continue;
     }
-    const operation = placements(featureType, params);
-    if (!operation) return null;
     const { copy, mirror, offsets } = operation;
     const copies: string[] = [];
     for (const offset of offsets)
@@ -479,7 +497,7 @@ export function previewBodies(
     if (copy) byFeature.set(featureId, copies);
   }
   const synced = new Set(parts.map((p) => p.partId));
-  if (!made.size && live.size === parts.length) return null;
+  if (!applied || (!made.size && live.size === parts.length)) return null;
   const joined = joinParts([...live.values()]);
   return (
     joined && {

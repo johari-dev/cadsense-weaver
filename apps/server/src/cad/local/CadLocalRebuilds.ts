@@ -782,9 +782,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           modelId,
           made: preview.made,
           doubtful: [],
-          leftOut: [],
+          leftOut: leftOutOf(
+            draft,
+            new Set(edits.filter((f) => !reasons.has(f.featureId)).map((f) => f.featureId)),
+            true,
+          ),
           features: features.map((f, i) =>
-            i < draft.baseFeatures.length ? f : { ...f, status: "OK" },
+            i < draft.baseFeatures.length || reasons.has(f.featureId) ? f : { ...f, status: "OK" },
           ),
         },
       });
@@ -806,7 +810,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         yield* models.dropLocal(threadId, source);
         return null;
       }
-      return { ...result, ...drawingCoverage(draft, result) };
+      return { ...result, ...drawingCoverage(draft, result, reasons) };
     },
     Effect.orElseSucceed(() => null),
   );
@@ -1103,7 +1107,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         (yield* isCurrent(threadId, draft)) &&
         !checks.blocked(drawing.partly)
       )
-        return { ...verdict, partly: drawing.partly, ...drawingCoverage(draft, drawing) };
+        return { ...verdict, partly: drawing.partly, ...drawingCoverage(draft, drawing, reasons) };
     }
     if (modelId === null) yield* inPlace(models.dropLocal(threadId, of));
     else if (inParts) isThere = published ?? (yield* savePartial(inParts.modelId));

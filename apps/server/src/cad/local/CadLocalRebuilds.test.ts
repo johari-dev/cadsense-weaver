@@ -698,7 +698,7 @@ const reverseSolids = [
   removeBodies(`qSubtraction(${otherSolids}, ${madeBy("copy")})`),
 ];
 
-it.live.each(["first", "last", "with inserts", "with inserts and an update", "shadowed"])(
+it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial"])(
   "keeps the mirror on a plate resized %s",
   (order) =>
     run(
@@ -745,24 +745,35 @@ it.live.each(["first", "last", "with inserts", "with inserts and an update", "sh
         );
         // An earlier insertion with no geometry and a second unused size must
         // neither cancel the mirror nor be counted as shown.
-        if (order.startsWith("with inserts")) {
+        if (order.startsWith("insert")) {
           yield* world.edit(mine, [
             addLast({ ...fixed, featureId: OnshapeFeatureId.make("missing") }, fixed.featureId),
           ]);
           yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
         }
-        if (order === "first") yield* setValues(world, { thk: "20 mm" });
+        if (order === "first" || order === "partial") yield* setValues(world, { thk: "20 mm" });
         if (order === "shadowed") yield* setValues(world, { width: "90 mm", thk: "20 mm" });
         yield* world.edit(mine, [
           addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
           addLast(reverseSolids[1]!, reflect.featureId),
         ]);
+        if (order === "partial") {
+          const unavailable = decodeFeature({
+            ...mirrorOf(madeBy("unknown")),
+            featureId: "missing",
+          });
+          const dependent = decodeFeature({ ...mirrorOf(madeBy("missing")), featureId: "depends" });
+          yield* world.edit(mine, [
+            addLast(unavailable, panel.at(-1)!.featureId),
+            addLast(dependent, unavailable.featureId),
+          ]);
+        }
         if (order === "last") {
           const mirror = yield* world.rebuild();
           assert.isTrue(mirror.partly?.bodyPreview);
           yield* setValues(world, { thk: "20 mm" });
         }
-        const updated = order === "with inserts and an update";
+        const updated = order === "insert + edit";
         if (updated) {
           yield* world.edit(mine, [
             {
@@ -778,21 +789,27 @@ it.live.each(["first", "last", "with inserts", "with inserts and an update", "sh
         assert.isNull(result.modelId);
         assert.deepEqual(
           result.partly?.leftOut.map((f) => f.featureId),
-          order.startsWith("with inserts") ? ["missing"] : [],
+          order === "partial"
+            ? ["missing", "depends"]
+            : order.startsWith("insert")
+              ? ["missing"]
+              : [],
         );
         assert.deepEqual(
           result.coverage?.features.map((f) => f.drawn),
-          updated
-            ? [false, true, true, true]
-            : order === "with inserts"
-              ? [false, true, true]
-              : [true, true],
+          order === "partial"
+            ? [false, false, true, true]
+            : updated
+              ? [false, true, true, true]
+              : order === "insert"
+                ? [false, true, true]
+                : [true, true],
         );
         assert.deepEqual(
           result.coverage?.sizes.map((s) => s.drawn),
           order === "shadowed"
             ? [false, true]
-            : order.startsWith("with inserts")
+            : order.startsWith("insert")
               ? [true, false]
               : [true],
         );
@@ -1210,9 +1227,25 @@ it.live("replays the whole draft without exact body picks or with an unsupported
           }),
         );
         const result = yield* world.rebuild();
-        assert.isFalse(saved);
         assert.isTrue(yield* fs.exists(path + ".asked"));
-        assert.isUndefined(result.partly?.bodyPreview);
+        if (makers === known && later) {
+          assert.isTrue(saved);
+          assert.deepEqual(
+            result.coverage?.features.map((f) => f.drawn),
+            [true, false],
+          );
+          assert.deepEqual(
+            result.partly?.leftOut.map((f) => f.featureId),
+            [later.featureId],
+          );
+          assert.lengthOf(
+            readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64")).header.parts,
+            3,
+          );
+        } else {
+          assert.isFalse(saved);
+          assert.isUndefined(result.partly?.bodyPreview);
+        }
       }
     }),
   ),
@@ -3335,7 +3368,7 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
 
 // On a later failed rebuild, keep the old picture only for unchanged
 // edits still in this draft. Undo and a different base both invalidate it.
-const endings = ["undo", "undo last edit", "new base"];
+const endings = ["undo", "undo last edit", "new base", "insertion"];
 it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
   run(
     Effect.gen(function* () {
@@ -3371,8 +3404,12 @@ it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
           Effect.timeout("3 seconds"),
         );
       yield* until();
-      const publish = Effect.fnUntraced(function* (drawn: boolean, building = false) {
-        const { revision, variableChanges } = yield* draft;
+      const publish = Effect.fnUntraced(function* (
+        drawn: boolean,
+        building = false,
+        partial = false,
+      ) {
+        const { revision, variableChanges, workingFeatures, baseFeatures } = yield* draft;
         yield* SubscriptionRef.set(status, {
           rebuilding: building ? revision : null,
           result: {
@@ -3380,22 +3417,51 @@ it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
             features: [],
             leftOut: [],
             stop: null,
-            modelId: drawn ? "plate" : null,
+            modelId: drawn ? "plate" : partial ? "partial" : null,
             coverage: {
               source,
-              features: [],
+              features: workingFeatures
+                .filter((f) => !baseFeatures.some((b) => b.featureId === f.featureId))
+                .map(({ featureId }) => ({ featureId, drawn })),
               sizes: variableChanges.map(({ elementId, name }) => ({ elementId, name, drawn })),
             },
           },
         });
         return (yield* until(revision))!;
       });
+      if (end === "insertion")
+        yield* world.edit(mine, [addLast(reflect, (yield* draft).baseFeatures.at(-1)!.featureId)]);
       yield* setValues(world, { thk: "22 mm" });
       const before = yield* publish(true, end === "undo");
+      if (end === "insertion")
+        yield* world.edit(mine, [
+          addLast(custom("insert"), (yield* draft).baseFeatures.at(-1)!.featureId),
+        ]);
       yield* setValues(world, { thk: "22 mm", gap: "8 mm" });
       const after = yield* publish(false);
       assert.strictEqual(after.retained?.draftRevision, before.result!.draftRevision);
       assert.strictEqual(after.retained?.modelId, "plate");
+      if (end === "insertion") {
+        assert.deepEqual(
+          after.retained?.coverage.features.map((f) => f.drawn),
+          [false, true],
+        );
+        const inserted = (yield* draft).workingFeatures.at(-2)!;
+        yield* world.edit(mine, [addLast(custom("next"), inserted.featureId)]);
+        assert.strictEqual((yield* publish(false)).retained?.modelId, "plate");
+        yield* world.edit(mine, [addLast(custom("last"), inserted.featureId)]);
+        assert.strictEqual((yield* publish(false, false, true)).retained?.modelId, "plate");
+        for (const id of ["last", "next"]) {
+          yield* world.edit(mine, [
+            { _tag: "delete-feature", featureId: OnshapeFeatureId.make(id) },
+          ]);
+          assert.strictEqual(
+            (yield* publish(false)).retained?.draftRevision,
+            before.result!.draftRevision,
+          );
+        }
+        return;
+      }
       assert.deepEqual(
         after.retained?.coverage.sizes.map((s) => s.drawn),
         [true, false],
@@ -3413,7 +3479,9 @@ it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
             ? { thk: "22 mm" }
             : { thk: "22 mm", gap: "10 mm" },
       );
-      assert.isUndefined((yield* publish(false)).retained);
+      const undone = yield* publish(false);
+      if (end === "undo last edit") assert.strictEqual(undone.retained?.modelId, "plate");
+      else assert.isUndefined(undone.retained);
     }),
   ),
 );

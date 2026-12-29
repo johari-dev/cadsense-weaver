@@ -37,6 +37,7 @@ export interface EstimateInput {
 export interface EstimateResult {
   readonly file: Uint8Array;
   readonly boxes: Boxes;
+  readonly omitted?: readonly string[];
 }
 export type Estimate = (input: EstimateInput) => Effect.Effect<EstimateResult | null>;
 
@@ -60,6 +61,32 @@ function losesEdits(before?: CadDrawingCoverage, after?: CadDrawingCoverage) {
         s.drawn &&
         after.sizes.some((t) => t.elementId === s.elementId && t.name === s.name && !t.drawn),
     )
+  );
+}
+
+// Inserting a feature changes the next addition's afterFeatureId. Check the
+// order of surviving features separately from the edits that created them.
+function keepsEdits(
+  previous: Pick<CadDraft, "operations" | "workingFeatures" | "variableChanges">,
+  draft: CadDraft,
+) {
+  const positions = new Map(draft.workingFeatures.map((f, i) => [f.featureId, i]));
+  let last = -1;
+  for (const f of previous.workingFeatures) {
+    const index = positions.get(f.featureId);
+    if (index === undefined) continue;
+    if (index <= last) return false;
+    last = index;
+  }
+  return (
+    previous.operations.every((op) =>
+      draft.operations.some((now) =>
+        op._tag === "add-feature" && now._tag === "add-feature"
+          ? sameJson(op.feature, now.feature)
+          : sameJson(op, now),
+      ),
+    ) &&
+    previous.variableChanges.every((s) => draft.variableChanges.some((now) => sameJson(s, now)))
   );
 }
 
@@ -225,12 +252,16 @@ export const sizePictures = Effect.fnUntraced(function* (
                   ...asset,
                   ...drawingCoverage(draft, undefined, undefined, undefined, {
                     change,
-                    edits: edits ?? [],
+                    edits: edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ?? [],
                   }),
                 };
                 if (
                   disabled.has(key) ||
                   checking.has(key) ||
+                  (prior &&
+                    prior.base === baseModelId &&
+                    losesEdits(prior.picture.coverage, picture.coverage) &&
+                    keepsEdits(prior.edits, draft)) ||
                   finished >= draft.revision ||
                   deliveryFor(input.threadId, draft)
                 ) {
@@ -258,8 +289,7 @@ export const sizePictures = Effect.fnUntraced(function* (
           | {
               picture: NonNullable<CadLocalRebuild["retained"]>;
               base: string;
-              operations: CadDraft["operations"];
-              sizes: CadDraft["variableChanges"];
+              edits: Pick<CadDraft, "operations" | "workingFeatures" | "variableChanges">;
             }
           | undefined;
         const replacedThrough = (state: CadLocalRebuild) =>
@@ -327,12 +357,10 @@ export const sizePictures = Effect.fnUntraced(function* (
             previous.picture.draftRevision < revision &&
             previous.base === base.shapeModelId &&
             losesEdits(previous.picture.coverage, coverage) &&
-            previous.operations.every((op) => draft.operations.some((now) => sameJson(op, now))) &&
-            previous.sizes.every((size) => draft.variableChanges.some((now) => sameJson(size, now)))
+            keepsEdits(previous.edits, draft)
           ) {
-            // Compare the next edit with this draft too, so undoing an omitted
-            // change ends retention even when the visible edits are unchanged.
-            prior = { ...previous, operations: draft.operations, sizes: draft.variableChanges };
+            // Undoing an omitted change does not invalidate what is still on screen.
+            prior = previous;
             const before = previous.picture.coverage;
             const retained = {
               ...previous.picture,
@@ -363,8 +391,11 @@ export const sizePictures = Effect.fnUntraced(function* (
             prior = {
               picture: { modelId, draftRevision: revision, coverage },
               base: base.shapeModelId,
-              operations: draft.operations,
-              sizes: draft.variableChanges,
+              edits: {
+                operations: draft.operations,
+                workingFeatures: draft.workingFeatures,
+                variableChanges: draft.variableChanges,
+              },
             };
           return state;
         });
