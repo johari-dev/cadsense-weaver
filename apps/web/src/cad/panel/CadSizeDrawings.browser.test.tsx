@@ -757,6 +757,14 @@ it("shows only the retained studio picture of the new size, then gives way to it
     featureIds: {},
   } as const;
   await act(() => app.cad.set({ rebuild: { ...state, partPicture, preview } }));
+  expect(app.model()).toBe("local");
+  expect(app.asked.at(-1)).toMatchObject({ modelId: "early", draftRevision: 5 });
+  const verdict = {
+    _tag: "agrees",
+    draftRevision: 5,
+    models: { localModelId: "early", onshapeModelId: preview.modelId },
+  } as const;
+  await act(() => app.cad.set({ rebuild: { ...state, partPicture, preview, verdict } }));
   await expect.poll(app.model, SLOW).toBe("batch");
   await expect.element(button("Measure")).toBeEnabled();
   await act(() => app.cad.set({ draft: draftOf([], 6, MOVED) }));
