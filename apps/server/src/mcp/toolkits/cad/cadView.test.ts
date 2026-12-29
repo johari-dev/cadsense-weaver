@@ -249,6 +249,7 @@ const connect = Effect.fn("connect")(function* (
             comparePreview: () => Effect.succeed(null),
             compareSent: () => Effect.die("Looking compares nothing."),
             headerForSend: () => Effect.die("unused"),
+            drawingFile: () => Effect.die("unused"),
             partsOfDrawing: (_, model) =>
               Effect.succeed(
                 world.fullParts.length

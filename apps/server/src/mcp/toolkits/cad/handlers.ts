@@ -42,6 +42,7 @@ import {
   sizeChangeLines,
   variableLines,
 } from "./describe.ts";
+import { resolveDeletions, studioOnly } from "./deleteParts.ts";
 import { fromBrief, inspectPart, readSizes, selectForEdit } from "./assemblyDraft.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { inTime } from "./inTime.ts";
@@ -167,7 +168,7 @@ const decodeFeature = (json: unknown) =>
  */
 const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
   draft: CadDraft,
-  edits: ReadonlyArray<StepEdit>,
+  edits: ReadonlyArray<Exclude<StepEdit, { action: "deletePart" }>>,
 ) {
   const current = new Map<string, OnshapeFeature>(
     draft.workingFeatures.map((feature) => [feature.featureId, feature]),
@@ -497,8 +498,9 @@ const handlersWith = (
           Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, byMs - (now - startedAt)));
         if ((steps === undefined) === (written === undefined))
           return yield* invalid("Send either steps or edits. Nothing was saved.");
+        const body = typeof asked === "number" && steps?.trim() === "delete" ? part : undefined;
         const { revision, tables, selected } =
-          typeof asked === "number" && part === undefined
+          typeof asked === "number" && (part === undefined || body !== undefined)
             ? { revision: asked, tables: undefined, selected: undefined }
             : yield* selectForEdit(thread, asked, part, written ?? []).pipe(
                 Effect.timeoutOrElse({
@@ -511,6 +513,7 @@ const handlersWith = (
               );
         // Saves nothing, so it can be left behind.
         const preparing = Effect.gen(function* () {
+          if (body !== undefined) yield* studioOnly(thread);
           // Shared sizes never wait for bodies. Use the draft just verified by selection,
           // check lag once before saving, and let updateDraft recheck the revision under lock.
           const lag = tables ? null : yield* partLag;
@@ -526,14 +529,17 @@ const handlersWith = (
           )
             return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
           const read =
-            steps === undefined
-              ? Result.succeed(written ?? [])
-              : readSteps(steps, draft.workingFeatures, (features) =>
-                  lengthsBefore(draft, features),
-                );
+            body !== undefined
+              ? Result.succeed([{ action: "deletePart", part: body }] as const)
+              : steps === undefined
+                ? Result.succeed(written ?? [])
+                : readSteps(steps, draft.workingFeatures, (features) =>
+                    lengthsBefore(draft, features),
+                  );
           if (Result.isFailure(read)) return yield* invalid(`${read.failure} Nothing was saved.`);
-          const { operations, held, sizes } = yield* operationsFor(draft, read.success);
-          const edits = read.success.flatMap((one) => (one.action === "replace" ? [] : [one]));
+          const resolved = yield* resolveDeletions(thread, draft, read.success);
+          const { operations, held, sizes } = yield* operationsFor(draft, resolved.edits);
+          const edits = resolved.edits.flatMap((one) => (one.action === "replace" ? [] : [one]));
           const { variableChanges, shared } = yield* valuesFor(
             draft.revision === revision ? draft : { ...draft, variableChanges: [] },
             tables
@@ -568,6 +574,8 @@ const handlersWith = (
           const sizeOnly = sizes.length + shared.length === read.success.length;
           return {
             draft,
+            deletionNotes: resolved.notes,
+            deletionWarning: resolved.warning,
             operations,
             held,
             sizeOnly,
@@ -664,7 +672,7 @@ const handlersWith = (
           if (after?.revision !== named.revision)
             return {
               revision: named.revision,
-              changes: [],
+              changes: bounded(ready.deletionNotes),
               problems: [],
               ...(notNamed.length > 0 && { notNamed }),
               warning: `Saved, but ${
@@ -726,7 +734,11 @@ const handlersWith = (
           const cameOut = made ?? (isOnlyNames ? [] : named.bodies);
           const seen = isOnlyNames ? named.bodies : cameOut;
           const { parts, lost } = partLines(after, cameOut, made !== null);
-          const changes = bounded([...lookLines(after, seen), ...changeLines(after)]);
+          const changes = bounded([
+            ...ready.deletionNotes,
+            ...lookLines(after, seen),
+            ...changeLines(after),
+          ]);
           told.set(yield* session, { revision: named.revision, changes });
           const sketches = [
             heldSketches(held, after.workingFeatures),
@@ -769,14 +781,20 @@ const handlersWith = (
             Effect.logWarning("Could not tell what an edit came to.", { defect }).pipe(
               Effect.as({
                 revision: savedRevision,
-                changes: [],
+                changes: bounded(ready.deletionNotes),
                 problems: [],
                 warning:
                   "Saved, but this computer could not look at what came of it, and names of parts may not be set.",
               }),
             ),
           ),
-          Effect.map((answer) => (notices.length ? { ...answer, preview: notices } : answer)),
+          Effect.map((answer) => ({
+            ...answer,
+            ...(notices.length && { preview: notices }),
+            ...(ready.deletionWarning && {
+              warning: [ready.deletionWarning, answer.warning].filter(Boolean).join(" "),
+            }),
+          })),
         );
       }).pipe(withUserWords),
     // From the first moment, because agents ask for the result in the same one.

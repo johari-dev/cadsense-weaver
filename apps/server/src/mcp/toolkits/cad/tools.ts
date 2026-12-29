@@ -68,7 +68,7 @@ const CadReadTool = Tool.make("cad_read", {
   ...shared,
   description:
     SEND +
-    " For mirror, move, copy or delete, find the named feature or body and act on it directly instead of guessing from a similar variable name. Read the draft or pass part to inspect any editable part in the assembly directly. Use variable to find shared sizes by name or description (empty string for all). Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. CAD work needs no project files: do not look for any, and write no requirements, specs, plans or notes unless the user asks for one.",
+    " For mirror, move, copy or delete, find the named feature or body and act on it directly instead of guessing from a similar variable name. To delete one part even from a multi-part import or derived feature, use `deletePart` with its cad_view id or exact unique name and Weaver makes the pick. Read the draft or pass part to inspect any editable part in the assembly directly. Use variable to find shared sizes by name or description (empty string for all). Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. CAD work needs no project files: do not look for any, and write no requirements, specs, plans or notes unless the user asks for one.",
   parameters: Schema.Struct({
     part: Part,
     variable: Schema.optional(Schema.String),
@@ -132,6 +132,7 @@ const CadEdit = Schema.Union([
     }),
   }),
   Schema.Struct({ action: Schema.Literal("delete"), featureId: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("deletePart"), part: Schema.NonEmptyString }),
   Schema.Struct({
     action: Schema.Literal("set_variable"),
     table: Schema.optional(
@@ -177,7 +178,8 @@ chamfer c1 1 plate.top
 name plate "Base plate"         and a color like #336699 only if the user wants one
 set plate depth 12              a size of a step by its parameterId, or of an outline: set s1 r.width 50 (width, height, diameter, x, y)
 change s1                       then, indented, each outline that is different now, whole, under its old name
-delete f1
+delete f1                       exact feature id or name first, otherwise a part
+delete part Side plate          part id or exact unique name in the current Part Studio
 raw {"featureId": "p1", ...}    any other feature, as in \`edits\`
 Each step has a name of its own, and later steps use it. "Text" at the end is what people read.`;
 
@@ -187,11 +189,16 @@ const ANSWER =
 const CadEditTool = Tool.make("cad_edit", {
   ...shared,
   description:
-    'Add, update or delete features in the draft, all or none. Make requested changes directly, with no plan or file. For a named part pass part and its cad_read revision. For a shared size in the message use set_variable directly with the assembly revision, name and new expression. It changes every part that uses it. For a local size, trace the named part to the feature and variable that drive it. If a revision is stale read again. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Draw only points in that sketch and pick them as `qBodyType(qCreatedBy(makeId(id), EntityType.VERTEX), BodyType.POINT)`: a sketch on a face holds the outline of that face too, so without qBodyType the hole is also drilled at every corner of the part. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Give each part you draw a telling name with set_part in the same call, by the feature that begins it, and a color if the user wants one. The shape is saved also when a name cannot be set, which `notNamed` says. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. You edit the draft. `rebuilt` and `parts` describe any local result available now. A box around the drawn shape can measure a round side slightly short or a turned copy longer. Ask one short question only if two equally likely meanings would change different things. ' +
+    'Add, update or delete features in the draft, all or none. Make requested changes directly, with no plan or file. For an assembly part pass part and its cad_read revision. For a shared size in the message use set_variable directly with the assembly revision, name and new expression. It changes every part that uses it. For a local size, trace the named part to the feature and variable that drive it. If a revision is stale read again. To delete one part even from a multi-part import or derived feature, use `deletePart` with its cad_view id or exact unique name and Weaver makes the pick. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Draw only points in that sketch and pick them as `qBodyType(qCreatedBy(makeId(id), EntityType.VERTEX), BodyType.POINT)`: a sketch on a face holds the outline of that face too, so without qBodyType the hole is also drilled at every corner of the part. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Give each part you draw a telling name with set_part in the same call, by the feature that begins it, and a color if the user wants one. The shape is saved also when a name cannot be set, which `notNamed` says. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. You edit the draft. `rebuilt` and `parts` describe any local result available now. A box around the drawn shape can measure a round side slightly short or a turned copy longer. Ask one short question only if two equally likely meanings would change different things. ' +
     ANSWER,
   parameters: Schema.Struct({
     revision: EditRevision,
-    part: Part,
+    part: Schema.optional(
+      Schema.NonEmptyString.annotate({
+        description:
+          'Assembly part name or id. In a Part Studio with steps "delete", use a cad_view part id or exact unique name.',
+      }),
+    ),
     steps: Schema.optional(Schema.String.annotate({ description: STEPS })),
     edits: Schema.optional(
       Schema.Array(CadEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),

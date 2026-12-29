@@ -1,4 +1,5 @@
 import type { OnshapeFeature } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
@@ -1357,10 +1358,31 @@ export const readSteps = (
                 ],
           ),
         );
-      } else if (kind === "delete" && rest.length === 0) {
-        noteLengths(existing(id));
-        features.delete(id);
-        edits.push({ action: "delete", featureId: id });
+      } else if (kind === "delete" && id) {
+        const target = step.slice(kind.length).trim();
+        const explicit = /^part\s+/.test(target);
+        const matches = explicit
+          ? []
+          : features.has(target)
+            ? [target]
+            : [...features].flatMap(([key, feature]) =>
+                typeof feature.name === "string" &&
+                shownName({ ...feature, name: feature.name }) === target
+                  ? [key]
+                  : [],
+              );
+        if (matches.length > 1)
+          throw new Error("several features have that name. Use a feature id");
+        const featureId = matches[0];
+        if (featureId) {
+          noteLengths(existing(featureId));
+          features.delete(featureId);
+          edits.push({ action: "delete", featureId });
+        } else {
+          if (!before.length && !features.size)
+            throw new Error(`there is no step ${target} or part to delete`);
+          edits.push({ action: "deletePart", part: target.replace(/^part\s+/, "") });
+        }
       } else if (kind === "set" && rest.length >= 2) {
         setSize(id, rest[0]!, rest.slice(1).join(" "));
       } else if (kind === "name") {

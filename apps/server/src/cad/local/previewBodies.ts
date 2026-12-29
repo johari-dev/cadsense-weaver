@@ -552,6 +552,44 @@ function imported(parts: readonly CadPart[], id: OnshapeFeatureId) {
   return found.length ? found : null;
 }
 
+export function bodyTable(header: ShapeFile["header"]) {
+  const { bodyQueries, parts } = header;
+  if (!parts.length || new Set(parts.map((p) => p.partId)).size !== parts.length) return null;
+  const solidIds = bodyQueries?.solids ?? parts.filter((p) => p.isSolid).map((p) => p.partId);
+  const solids = new Set(solidIds);
+  if (
+    solids.size !== solidIds.length ||
+    parts.some((p) => !p.partId || p.isSolid === undefined || p.isSolid !== solids.has(p.partId)) ||
+    parts.filter((p) => p.isSolid).length !== solids.size
+  )
+    return null;
+  const byFeature = new Map(Object.entries(bodyQueries?.createdBy ?? {}));
+  return { solids, byFeature };
+}
+
+function addImportFallback(
+  parts: readonly CadPart[],
+  features: readonly OnshapeFeature[],
+  byFeature: Map<string, readonly string[]>,
+) {
+  for (const feature of features) {
+    if (
+      feature.featureType !== "importDerived" ||
+      feature.namespace ||
+      feature.suppressed ||
+      byFeature.has(feature.featureId)
+    )
+      continue;
+    const ids = imported(parts, feature.featureId);
+    if (ids) byFeature.set(feature.featureId, ids);
+  }
+}
+
+export function bodyQuery(text: string) {
+  const { expression, diagnostics } = parseExpression(sourceFile("pick", text));
+  return !expression || diagnostics.length ? undefined : queryValue(expression);
+}
+
 type Replacement = { partId: string; syncedPartId?: string };
 /** Use stable synced identities for queries, even though rebuilding a
  * resized body changes its mesh and public id. */
@@ -570,28 +608,11 @@ export function previewBodies(
   solved?: Solved,
 ) {
   const base = readShapeFile(file);
-  const { bodyQueries, parts } = base.header;
-  if (!parts.length || !edits.length) return null;
-  const solidIds = bodyQueries?.solids ?? parts.filter((p) => p.isSolid).map((p) => p.partId);
-  const solids = new Set(solidIds);
-  if (
-    solids.size !== solidIds.length ||
-    parts.some((p) => !p.partId || p.isSolid === undefined || p.isSolid !== solids.has(p.partId)) ||
-    parts.filter((p) => p.isSolid).length !== solids.size
-  )
-    return null;
-  const byFeature = new Map(Object.entries(bodyQueries?.createdBy ?? {}));
-  for (const feature of features) {
-    if (
-      feature.featureType !== "importDerived" ||
-      feature.namespace ||
-      feature.suppressed ||
-      byFeature.has(feature.featureId)
-    )
-      continue;
-    const ids = imported(parts, feature.featureId);
-    if (ids) byFeature.set(feature.featureId, ids);
-  }
+  const { parts } = base.header;
+  const table = bodyTable(base.header);
+  if (!edits.length || !table) return null;
+  const { solids, byFeature } = table;
+  addImportFallback(parts, features, byFeature);
   const source = resized ? readShapeFile(resized.file) : base;
   const ids = new Map(resized?.made.map((p) => [p.syncedPartId, p.partId]));
   if (ids.has(undefined) || ids.size !== (resized?.made.length ?? 0)) return null;
