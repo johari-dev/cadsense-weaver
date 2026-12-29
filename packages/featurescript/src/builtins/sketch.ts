@@ -17,7 +17,7 @@ import {
   type SketchRef,
   type Vec2,
 } from "../geometry/Sketch.ts";
-import { checkConstraint, solveConstraints } from "../geometry/SketchSolver.ts";
+import { checkConstraint, solveConstraints, type SketchMove } from "../geometry/SketchSolver.ts";
 import type { Entity } from "../geometry/Model.ts";
 import { seamCuts } from "../geometry/Query.ts";
 import { curveKind, ShapeSet, subShapes, xyz, type Oc, type Shape } from "../geometry/occt.ts";
@@ -286,11 +286,12 @@ function recordOwnerPlane(
   model: ModelContext,
   before: ReadonlyMap<string, Entity>,
   plane: SketchPlane,
+  moves: readonly SketchMove[],
 ) {
   const drawn = new ShapeSet<true>(oc);
   for (const [id, entity] of model.geometry.entities)
     if (!before.has(id)) drawn.set(entity.shape, true);
-  model.addSketch(plane, drawn);
+  model.addSketch(plane, drawn, moves);
 }
 
 /** What a constraint on one thing leaves open. */
@@ -843,8 +844,9 @@ export const SKETCH_BUILTINS = {
     });
     const taken = entities.find(({ id }) => target.externals.some((seen) => isNameIn(id, seen.id)));
     if (taken) return call.unsupported(twoNamed(taken.id));
+    const moves: SketchMove[] = [];
     const solve = (constraints: readonly SketchConstraint[]) =>
-      solveConstraints([...entities, ...target.externals], constraints, call.unsupported);
+      solveConstraints([...entities, ...target.externals], constraints, call.unsupported, moves);
     const settled = solve(target.constraints);
     if (!settled) {
       // Such as lines held parallel, told to run the same way but drawn opposite ways, and nothing
@@ -902,7 +904,7 @@ export const SKETCH_BUILTINS = {
         : undefined;
     model.geometry = step?.kept ?? addSketch(oc, model.geometry, target, solved);
     step?.save?.(model.geometry);
-    recordOwnerPlane(oc, model, before, target.plane);
+    recordOwnerPlane(oc, model, before, target.plane, moves);
     // How Onshape runs a curve drawn clockwise isn't known.
     model.noteUnknownWays(
       [...model.geometry.entities.values()]

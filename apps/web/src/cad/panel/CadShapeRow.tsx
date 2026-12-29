@@ -1,5 +1,6 @@
 import type {
   CadBatch,
+  CadDraft,
   CadLocalCopyStatus,
   CadLocalRebuild,
   CadLocalResult,
@@ -8,7 +9,9 @@ import type {
   CadModelSource,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
@@ -36,6 +39,7 @@ import { createPortal } from "react-dom";
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { TooltipScrollDismissArea } from "../../components/ui/tooltip";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
@@ -44,11 +48,17 @@ import { isSendProgress, isSendResult } from "./CadBatchCard";
 import { CAD_NOTE_CLASS } from "./surface";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
+import { cadChanges } from "./cadChanges";
 import { CadPreviewNote } from "./CadPreviewNote";
 import { differs } from "./CadShapeCheck";
 import { stopText } from "./cadErrorText";
 import {
   type CadShape,
+  type studioCheck,
+  drawingCoverage,
+  hasCoverage,
+  undrawnEdits,
+  problemName,
   finishedLocalResult,
   isFromSameBase,
   missingFeatures,
@@ -66,7 +76,11 @@ import { cadPanelSlots, type CadPictureSlotProps } from "./slots";
 type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
 /** What is on screen, and whether that is what was chosen last, or still loads. Null for nothing. */
-type Seen = { readonly source: CadModelSource; readonly isCurrent: boolean } | null;
+type Seen = {
+  readonly source: CadModelSource;
+  readonly isCurrent: boolean;
+  readonly localResult: CadLocalResult | null;
+} | null;
 
 /** Whether the user has folded the row of shapes away, in every chat. */
 export const useShapesFolded = () =>
@@ -84,6 +98,11 @@ export function CadShapeRow(props: {
   readonly copy: LocalCopy;
   readonly batch: CadBatch | null;
   readonly rebuild: CadLocalRebuild;
+  readonly check: ReturnType<typeof studioCheck>;
+  readonly retained: CadLocalRebuild["retained"];
+  readonly shownEstimate: CadLocalRebuild["estimate"];
+  readonly draft: CadDraft | null;
+  readonly onShowComparison: (() => void) | null;
   readonly repeatedResult: CadLocalResult | null;
   readonly estimate: "shown" | "available" | null;
   readonly savedSizePending: boolean;
@@ -119,7 +138,100 @@ export function CadShapeRow(props: {
       : finishedLocalResult(rebuild, copy.draftRevision);
   const preview =
     rebuild.preview?.draftRevision === copy.draftRevision ? rebuild.preview : undefined;
-  const news = useLocalNews(copy, batch, result, preview, shapes, shown, props.seen);
+  const legacy = useLocalNews(copy, batch, result, preview, shapes, shown, props.seen);
+  const { model, file } = props.check;
+  const seen = props.seen?.source;
+  const onDraft = seen?._tag === "local" && seen.draftRevision === copy.draftRevision && !estimated;
+  const checkedOnScreen =
+    onDraft &&
+    seen.preview &&
+    seen.preview.batchId === file?.batchId &&
+    seen.modelId === file.modelId;
+  const localOnScreen = onDraft && !seen.preview && seen.modelId === model;
+  const cause =
+    localOnScreen || props.check.cause?._tag === "failed" ? props.check.cause : undefined;
+  const current = props.draft?.revision === copy.draftRevision ? props.draft : null;
+  const saved = useSavedEdits(copy.draftRevision, current);
+  const coverage =
+    props.retained?.coverage ??
+    (estimated ? drawingCoverage(copy, props.shownEstimate) : props.check.coverage);
+  const omissions = estimated || props.retained ? undrawnEdits(coverage) : props.check.missing;
+  // Coverage is in model order. Lead with the latest save still missing
+  // from this picture, but only ever name rows in its actual coverage.
+  const rank = (edit: Omissions[number]) => saved.changed.get(editKey(edit)) ?? -1;
+  const missing = omissions.toSorted((a, b) => rank(b) - rank(a));
+  const interim =
+    !result ||
+    !!result.referencePending ||
+    (!props.retained &&
+      (estimated
+        ? !props.shownEstimate ||
+          (props.shownEstimate.modelId !== rebuild.estimate?.modelId && !(file && coverage))
+        : !!model && !localOnScreen && !props.seen?.isCurrent));
+  const pending =
+    interim &&
+    !localOnScreen &&
+    !(estimated && coverage) &&
+    (!props.pickedVersion || shown === "local");
+  // An estimate can cover a different revision from the file underneath.
+  // Never say a reverted edit is still visible if that picture omitted it.
+  const undone = pending && saved.undoFrom !== undefined;
+  const painted = estimated ? props.shownEstimate : seen?._tag === "local" ? seen : undefined;
+  const hidden = undone
+    ? undrawnEdits(
+        estimated
+          ? props.shownEstimate?.coverage
+          : seen?._tag === "local" && !seen.preview
+            ? props.seen?.localResult?.coverage
+            : undefined,
+      )
+    : [];
+  const names = pending
+    ? saved.rows
+        .filter((row) => !hidden.some((edit) => editKey(edit) === row.key))
+        .map((row) => row.name)
+    : missing.map((edit) => omittedName(edit, current));
+  const parts = pending
+    ? []
+    : missing.map((edit) => ("missingParts" in edit ? edit.missingParts : undefined));
+  const deleted = pending
+    ? saved.rows.map((row) => row.deleted)
+    : missing.map(
+        (edit) =>
+          "featureId" in edit &&
+          !!current?.operations.some(
+            (op) => op._tag === "delete-feature" && op.featureId === edit.featureId,
+          ),
+      );
+  const omission =
+    !checkedOnScreen &&
+    !cause &&
+    names.length > 0 &&
+    (!undone || painted?.draftRevision === saved.undoFrom);
+  const issue =
+    cause?._tag === "failed" ? (
+      gt`Onshape couldn’t build “${{ name: problemName(cause.problem) }}”.`
+    ) : cause ? (
+      gt`Onshape built “${{ name: cause.name }}” differently.`
+    ) : omission ? (
+      <UndrawnEdits
+        undone={undone}
+        deleted={deleted}
+        names={names}
+        parts={parts}
+        deadline={interim ? saved.deadline : null}
+      />
+    ) : !estimated && props.check.missesParts && preview && !checkedOnScreen ? (
+      gt`Some of your changes are not shown`
+    ) : null;
+  const news: LocalNews | null =
+    !copy.operationCount || copy.workingFilesProblem
+      ? null
+      : issue
+        ? { title: issue, text: null, isProblem: !!cause }
+        : coverage || (model && preview)
+          ? null
+          : legacy;
   const milestoneName = useMilestoneName();
   const [folded, setFolded] = useShapesFolded();
   /** Milestones whose saved previews leave features out. */
@@ -208,12 +320,13 @@ export function CadShapeRow(props: {
   const fromOnshape = !!now?.preview;
   const partialPreview = now?.preview?._tag === "partial";
   const waitingForPreview =
+    !props.retained &&
     fromOnshape &&
     shown === "local" &&
     (props.seen?.source._tag !== "local" ||
       props.seen.source.preview?.batchId !== now.preview?.batchId);
   /** The newest finished rebuild is of an older draft. */
-  const isBehind = now !== undefined && now.draftRevision !== copy.draftRevision;
+  const isBehind = !props.retained && now !== undefined && now.draftRevision !== copy.draftRevision;
 
   // While a tool holds this computer's shape, the newest rebuild may have none, and Now is off.
   // The draft from before a message has no tile at all.
@@ -273,12 +386,16 @@ export function CadShapeRow(props: {
   const isReady = batch?.state._tag === "ready-to-merge";
   const isAnother = isReady && differs(batch.state.shape);
   const partly = result?.partly;
-  const isAllShown =
-    partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts;
+  const isAllShown = partly && partly.leftOut.length === 0 && !partly.missesParts;
   const isWithoutPreview = result?.originalStop !== undefined && partly === undefined;
   const isIncomplete =
     partialPreview ||
-    (!preview && result !== null && result.stop !== null && !isWithoutPreview && !isAllShown);
+    (!coverage &&
+      !preview &&
+      result !== null &&
+      result.stop !== null &&
+      !isWithoutPreview &&
+      !isAllShown);
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   // Send owns progress, but a partial picture still needs its warning until Main arrives.
@@ -293,13 +410,15 @@ export function CadShapeRow(props: {
       : null;
   const shownNews =
     !isDraftShown ||
-    estimated ||
-    (props.savedSizePending && !!partly && !preview) ||
+    (estimated && !issue) ||
+    (!issue && props.savedSizePending && !!partly && !preview) ||
     isOnshapesTurn ||
     (isOpen && !folded) ||
     (warningKey && warningKey === props.closedWarning)
       ? null
-      : waitingForPreview &&
+      : !coverage &&
+          !cause &&
+          waitingForPreview &&
           result &&
           !result.modelId &&
           !partly &&
@@ -392,7 +511,6 @@ export function CadShapeRow(props: {
                   fromOnshape ? gt`Now, from Onshape` : gt`Now, from this computer`,
                   isBehind ? gt`Without your latest changes` : null,
                   isIncomplete ? gt`Incomplete` : null,
-                  fromOnshape ? null : gt`Not checked by Onshape`,
                 ]
                   .filter((each) => each !== null)
                   .join(". "),
@@ -439,16 +557,23 @@ export function CadShapeRow(props: {
                   "relative flex flex-col gap-0.5 wrap-anywhere empty:sr-only",
                 )}
               >
-                {shownNews && (
-                  <p
-                    className={cn(
-                      "font-medium",
-                      warningKey && "px-4",
-                      shownNews.isProblem && "text-warning-foreground",
+                {omission
+                  ? shownNews?.title
+                  : shownNews && (
+                      <p
+                        className={cn(
+                          "font-medium",
+                          warningKey && "px-4",
+                          shownNews.isProblem && "text-warning-foreground",
+                        )}
+                      >
+                        {shownNews.title}
+                      </p>
                     )}
-                  >
-                    {shownNews.title}
-                  </p>
+                {shownNews && cause && props.onShowComparison && !checkedOnScreen && (
+                  <Button size="xs" variant="outline" onClick={props.onShowComparison}>
+                    <T>Show Onshape’s shape</T>
+                  </Button>
                 )}
                 {shownNews === news && warningKey && (
                   <div className="absolute top-1 right-1">
@@ -674,6 +799,133 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
   );
 }
 
+type Omissions = ReturnType<typeof studioCheck>["missing"];
+
+const editKey = (edit: { featureId: string } | { elementId: string; name: string }) =>
+  "featureId" in edit ? edit.featureId : JSON.stringify([edit.elementId, edit.name]);
+
+// Copy and draft can arrive in either order. Start the clock with the saved
+// revision and compare its rows only once, when the matching draft arrives.
+function useSavedEdits(revision: number, draft: CadDraft | null) {
+  const [saved, setSaved] = useState(() => ({
+    revision,
+    draft: null as CadDraft | null,
+    rows: [] as { name: string; key: string; deleted: boolean }[],
+    changed: new Map<string, number>(),
+    undoFrom: undefined as number | undefined,
+    deadline: deadlineAfter(1000),
+  }));
+  if (revision !== saved.revision) {
+    setSaved({ ...saved, revision, rows: [], undoFrom: undefined, deadline: deadlineAfter(1000) });
+  } else if (draft && saved.draft?.revision !== revision) {
+    const before = Equal.equals(saved.draft?.manifest?.source, draft.manifest?.source)
+      ? saved.draft
+      : null;
+    const { features, sizes } = changedRows(draft, before);
+    const changes = [...features, ...sizes];
+    // Undo can remove every changed row from the delta. Read it in reverse
+    // only for the pending notice, never for ranking current omissions.
+    const reverted =
+      !changes.length && before && before.historySince === draft.historySince
+        ? changedRows(before, draft)
+        : undefined;
+    const rows = reverted ? [...reverted.sizes, ...reverted.features] : changes;
+    const changed = new Map(before ? saved.changed : undefined);
+    for (const edit of changes) changed.set(editKey(edit), revision);
+    setSaved({
+      ...saved,
+      draft,
+      rows: rows.map((edit) => ({
+        name: edit.name,
+        key: editKey(edit),
+        deleted: !reverted && "kind" in edit && edit.kind === "deleted",
+      })),
+      undoFrom: reverted ? before?.revision : undefined,
+      changed,
+    });
+  }
+  return saved;
+}
+
+function changedRows(draft: CadDraft, before: CadDraft | null) {
+  const edits = draft.operations.filter(
+    (op) => !before?.operations.some((old) => Equal.equals(old, op)),
+  );
+  const sizes = draft.variableChanges.filter(
+    (size) => !before?.variableChanges.some((old) => Equal.equals(old, size)),
+  );
+  return { features: cadChanges(edits, draft.baseFeatures), sizes };
+}
+
+function UndrawnEdits({
+  undone,
+  deleted,
+  names,
+  parts,
+  deadline,
+}: {
+  readonly undone: boolean;
+  readonly deleted: readonly boolean[];
+  readonly names: readonly string[];
+  readonly parts: readonly (readonly string[] | undefined)[];
+  readonly deadline: number | null;
+}) {
+  const gt = useGT();
+  const elapsed = useDeadlinePassed(deadline);
+  if (deadline !== null && !elapsed) return null;
+  const name = names[0]!;
+  const first = parts[0];
+  const missing = first?.[0];
+  const count = (missing ? first.length : names.length) - 1;
+  const details =
+    missing && names.length === 1
+      ? first
+      : names.map((label, index) => {
+          const omitted = parts[index];
+          return omitted?.length ? `${label} (${omitted.join(", ")})` : label;
+        });
+  const mixedDeletion = deleted[0] && !deleted.every(Boolean);
+  const text = undone
+    ? count
+      ? gt`“${{ name }}” and ${{ count }} more are undone but still shown here.`
+      : gt`“${{ name }}” is undone but still shown here.`
+    : deleted[0]
+      ? count && !mixedDeletion
+        ? gt`“${{ name }}” and ${{ count }} more are deleted but still shown here.`
+        : gt`“${{ name }}” is deleted but still shown here.`
+      : missing
+        ? count
+          ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
+          : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
+        : deadline !== null
+          ? count
+            ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
+            : gt`“${{ name }}” isn’t drawn yet.`
+          : count
+            ? gt`“${{ name }}” and ${{ count }} more can’t be shown yet. They appear once Onshape has built them.`
+            : gt`“${{ name }}” can’t be shown yet. It appears once Onshape has built it.`;
+  return (
+    <p className="flex h-14 items-center justify-center font-medium">
+      <SharedTooltipTrigger
+        label={details.join(", ")}
+        render={<span tabIndex={0} className="line-clamp-3 leading-4" />}
+      >
+        {text}
+        {(missing || mixedDeletion) && names.length > 1 ? ` +${names.length - 1}` : null}
+      </SharedTooltipTrigger>
+    </p>
+  );
+}
+
+function omittedName(edit: Omissions[number], draft: CadDraft | null) {
+  if (edit.name?.trim()) return edit.name;
+  if (!("featureId" in edit)) return edit.elementId;
+  const feature =
+    draft?.workingFeatures.find((f) => f.featureId === edit.featureId) ??
+    draft?.baseFeatures.find((f) => f.featureId === edit.featureId);
+  return feature?.name.trim() || edit.featureId;
+}
+
 const showsLocalDraft = (seen: Seen, copy: LocalCopy) =>
   seen?.source._tag === "local" &&
   !seen.source.preview &&
@@ -699,8 +951,8 @@ function useLocalNews(
   const messages = useMessages();
   if (copy.operationCount === 0 || !result) return null;
   if (preview) {
-    // The local file can be ready before its first frame. Only an actual
-    // refusal or loss of the exact preview needs to interrupt that drawing.
+    // Keep the fallback for drafts without a local drawing. A local file
+    // gets its news only from confirmed comparisons and drawing coverage.
     if (
       preview._tag === "ready" ||
       (preview._tag === "building" &&
@@ -758,42 +1010,11 @@ function useLocalNews(
         ? gt`Your changes that are not shown: ${{ names: listed }} and ${{ count: more }} more.`
         : gt`Your changes that are not shown: ${{ names: listed }}.`;
   if (result.partly !== undefined) {
-    const { doubtful } = result.partly;
-    if (doubtful.length === 0 && missing === null && !result.partly.missesParts) return null;
-    const some = doubtful
-      .slice(0, NAMES_SHOWN)
-      .map(({ name }) => name)
-      .join(", ");
-    const others = doubtful.length - NAMES_SHOWN;
-    const which =
-      doubtful.length === 0
-        ? null
-        : others > 0
-          ? gt`Shown as before your changes: ${{ names: some }} and ${{ count: others }} more.`
-          : gt`Shown as before your changes: ${{ names: some }}.`;
-    const why =
-      originalStop?.unbuildable === undefined
-        ? null
-        : gt`Weaver cannot build “${{ name: originalStop.unbuildable }}” on this computer yet.`;
+    // A part that might depend on an edit is not evidence of an omission.
+    if (!missing && !result.partly.missesParts) return null;
     return {
-      title:
-        doubtful.length === 0
-          ? gt`Some of your changes are not shown`
-          : gt`${plural(
-              { count: doubtful.length },
-              {
-                one: part`${{ count: doubtful.length }} part may be out of date`,
-                other: part`${{ count: doubtful.length }} parts may be out of date`,
-              },
-            )}`,
-      text: [
-        which,
-        missing,
-        why,
-        batch === null ? gt`Sending your changes checks them in Onshape.` : null,
-      ]
-        .filter((each) => each !== null)
-        .join(" "),
+      title: gt`Some of your changes are not shown`,
+      text: missing,
       isProblem: false,
     };
   }
@@ -855,13 +1076,15 @@ export function CadShapeLabel(props: {
         : shown._tag === "batch" && !props.merged
           ? GitBranchIcon
           : CloudIcon;
-  const doubtful = isLocal ? (result?.partly?.doubtful.length ?? 0) : 0;
+  const doubtful = milestone ? (result?.partly?.doubtful.length ?? 0) : 0;
   const count =
-    isDraft && shown.preview?._tag === "partial"
-      ? shown.preview.omitted
-      : isLocal && result !== null
-        ? (result.partly?.leftOut ?? missingFeatures(result)).length
-        : 0;
+    isDraft && !isPreview && hasCoverage(result?.coverage)
+      ? 0
+      : isDraft && shown.preview?._tag === "partial"
+        ? shown.preview.omitted
+        : isLocal && result !== null
+          ? (result.partly?.leftOut ?? missingFeatures(result)).length
+          : 0;
   // A previous frame stays visible while Now changes. Its age and uncertain
   // bodies say nothing about the result still being built or sent.
   const updating = props.updating && !milestone;
@@ -905,7 +1128,7 @@ export function CadShapeLabel(props: {
             : gt`Onshape Main`;
   const detail = isOld
     ? gt`From before the last sync, to look at only`
-    : isLocal
+    : milestone
       ? gt`Not checked by Onshape`
       : shown._tag === "synced"
         ? gt`As last synced`

@@ -380,7 +380,7 @@ const watchPictures = async (page: Page) => {
       return cadSeen.times;
     });
 };
-const LOCAL_SHAPE = "Local only. Not checked by Onshape";
+const LOCAL_SHAPE = "Local only";
 const BRANCH_SHAPE = "Onshape · Temporary branch";
 /** The selected tile can change while the old canvas stays live. The label follows the drawing,
  * and Views is enabled once the viewer has the requested model. */
@@ -1406,11 +1406,11 @@ chapter("A restart during a send", async () => {
   const draftWidthOnScreen = async (page: Page) => {
     await panel()
       .getByRole("button", {
-        name: /^Now, from (this computer\. Not checked by Onshape|Onshape)$/,
+        name: /^Now, from (this computer|Onshape)$/,
         pressed: true,
       })
       .waitFor();
-    await waitForDrawing(/^(Local only\. Not checked by Onshape|Onshape preview)$/);
+    await waitForDrawing(/^(Local only|Onshape preview)$/);
     return widthOnScreen(page);
   };
   await step("Open the bracket, zoom out and change its width", async (page) => {
@@ -1627,7 +1627,7 @@ const NEW_FEATURES = 13;
 const seesLocalShape = async (page: Page) => {
   await panel()
     .getByRole("button", {
-      name: /^Now, from this computer\. Not checked by Onshape$/,
+      name: /^Now, from this computer$/,
       pressed: true,
     })
     .waitFor();
@@ -1688,7 +1688,7 @@ const agentSaid = (page: Page, text: string | RegExp) => page.getByText(text).fi
 /** Its shape is on screen, and the label says whose it is. */
 const seesMilestone = async (page: Page, name: string) => {
   await button(`${name}, a milestone`).and(page.locator("[aria-pressed=true]")).waitFor();
-  await waitForDrawing(`${name} · ${LOCAL_SHAPE}`);
+  await waitForDrawing(`${name} · ${LOCAL_SHAPE}. Not checked by Onshape`);
   return widthOnScreen(page);
 };
 const withoutUnits = (feature: OnshapeFeature | undefined) =>

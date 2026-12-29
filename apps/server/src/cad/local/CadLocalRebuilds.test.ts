@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type CadAssembly,
+  type CadDraft,
   type CadAssemblyStatus,
   type CadPartStudioRef,
   type CadLocalRebuild,
@@ -327,6 +328,14 @@ const startWorld = Effect.fn("startWorld")(function* (
     ...LocalBuilder.DEFAULT_OPTIONS,
     ...(puppet ? { worker, stepTimeout: "1 second" as const } : {}),
   };
+  const withManifest = (draft: CadDraft) => ({
+    ...draft,
+    manifest: draft.manifest && {
+      ...draft.manifest,
+      featureStatuses,
+      ...(atEnd && { isRolledToEnd: true as const }),
+    },
+  });
   const context = yield* Layer.build(
     CadLocalRebuilds.layerWith(options, estimate).pipe(
       Layer.provide(robotLayer),
@@ -344,17 +353,9 @@ const startWorld = Effect.fn("startWorld")(function* (
                   originals: [],
                 }
               : copies.mirror.sizesBeforeSend(threadId, revision),
-          readDraft: (input) =>
-            copies.mirror.readDraft(input).pipe(
-              Effect.map((draft) => ({
-                ...draft,
-                manifest: draft.manifest && {
-                  ...draft.manifest,
-                  featureStatuses,
-                  ...(atEnd && { isRolledToEnd: true as const }),
-                },
-              })),
-            ),
+          readDraft: (input) => copies.mirror.readDraft(input).pipe(Effect.map(withManifest)),
+          committedSizes: (input) =>
+            copies.mirror.committedSizes(input).pipe(Stream.map(withManifest)),
           sketchText: () => Effect.sync(() => text && text.path),
           whileRestorable: (input, save) =>
             Effect.suspend(() => beforeMilestone).pipe(
@@ -418,6 +419,14 @@ const startWorld = Effect.fn("startWorld")(function* (
           saveLocal: ({ threadId, source, modelPath, keep }) =>
             Effect.suspend(() => beforeSave).pipe(
               Effect.andThen(fs.readFile(modelPath)),
+              Effect.tap((bytes) =>
+                Effect.gen(function* () {
+                  if (source._tag !== "local" || !/^[0-9a-f]{64}$/.test(source.modelId)) return;
+                  const dir = path.join(stateDir, "userdata", "cad-models");
+                  yield* fs.makeDirectory(dir, { recursive: true });
+                  yield* fs.writeFile(path.join(dir, source.modelId + ".cadm"), bytes);
+                }),
+              ),
               Effect.orDie,
               Effect.map((bytes) => {
                 const content = Buffer.from(bytes).toString("base64");
@@ -697,83 +706,180 @@ const reverseSolids = [
   removeBodies(`qSubtraction(${otherSolids}, ${madeBy("copy")})`),
 ];
 
-it.live.each(["first", "last", "with inserts"])("keeps the mirror on a plate resized %s", (order) =>
-  run(
-    Effect.gen(function* () {
-      const fixed = decodeFeature({ ...custom("fixed"), featureType: "external", parameters: [] });
-      const panel = withoutSizes.slice(0, 2);
-      const world = yield* startWorld(
-        [
-          [mine, [fixed, ...panel]],
-          [other, panel],
-        ],
-        {
-          atEnd: true,
-          variableTables: [
-            studioTable(width, ["thk", "12 mm", "0.012 meter"], ["unused", "4 mm", "0.004 meter"]),
-            ownTable(),
+it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial", "pattern"])(
+  "keeps the mirror on a plate resized %s",
+  (order) =>
+    run(
+      Effect.gen(function* () {
+        const fixed = decodeFeature({
+          ...custom("fixed"),
+          featureType: "external",
+          parameters: [],
+        });
+        const panel = withoutSizes.slice(0, 2);
+        const world = yield* startWorld(
+          [
+            [mine, [fixed, ...panel]],
+            [other, panel],
           ],
-        },
-      );
-      yield* world.rebuild(other);
-      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
-      const part = from.header.parts[0]!;
-      const extra = readShapeFile(exampleBodies());
-      const synced = joinParts([
-        { from, part },
-        { from: extra, part: extra.header.parts[1]! },
-      ])!;
-      const fs = yield* FileSystem.FileSystem;
-      yield* fs.writeFile(
-        yield* world.onshapeHasText(""),
-        withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
-          solids: [part.partId, "two"],
-          createdBy: { fixed: ["two"] },
-        }),
-      );
-      // An earlier insertion with no geometry and a second unused size must
-      // neither cancel the mirror nor be counted as shown.
-      if (order === "with inserts") {
+          {
+            atEnd: true,
+            variableTables: [
+              studioTable(
+                width,
+                ["thk", "12 mm", "0.012 meter"],
+                ["unused", "4 mm", "0.004 meter"],
+              ),
+              ...(order === "shadowed" ? [tableOf({ referenceElementId: OUTER }, [width])] : []),
+              ownTable(),
+            ],
+          },
+        );
+        yield* world.rebuild(other);
+        const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+        const part = from.header.parts[0]!;
+        const extra = readShapeFile(exampleBodies());
+        const synced = joinParts([
+          { from, part },
+          { from: extra, part: extra.header.parts[1]! },
+        ])!;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFile(
+          yield* world.onshapeHasText(""),
+          withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+            solids: [part.partId, "two"],
+            createdBy: { fixed: ["two"] },
+          }),
+        );
+        // An earlier insertion with no geometry and a second unused size must
+        // neither cancel the mirror nor be counted as shown.
+        if (order.startsWith("insert")) {
+          yield* world.edit(mine, [
+            addLast({ ...fixed, featureId: OnshapeFeatureId.make("missing") }, fixed.featureId),
+          ]);
+          yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
+        }
+        if (order === "first" || order === "partial") yield* setValues(world, { thk: "20 mm" });
+        if (order === "shadowed") yield* setValues(world, { width: "90 mm", thk: "20 mm" });
+        if (order === "pattern") yield* setValues(world, { thk: "20 mm", unused: "20 mm" });
         yield* world.edit(mine, [
-          addLast({ ...fixed, featureId: OnshapeFeatureId.make("missing") }, fixed.featureId),
+          addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
+          addLast(reverseSolids[1]!, reflect.featureId),
         ]);
-        yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
-      }
-      if (order === "first") yield* setValues(world, { thk: "20 mm" });
-      yield* world.edit(mine, [
-        addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
-        addLast(reverseSolids[1]!, reflect.featureId),
-      ]);
-      if (order === "last") {
-        const mirror = yield* world.rebuild();
-        assert.isTrue(mirror.partly?.bodyPreview);
-        yield* setValues(world, { thk: "20 mm" });
-      }
-      const result = yield* world.rebuild();
-      assert.isTrue(result.partly?.bodyPreview);
-      assert.isNull(result.modelId);
-      assert.deepEqual(
-        result.partly?.leftOut.map((f) => f.featureId),
-        order === "with inserts" ? ["missing"] : [],
-      );
-      assert.deepEqual(
-        result.coverage?.features.map((f) => f.drawn),
-        order === "with inserts" ? [false, true, true] : [true, true],
-      );
-      assert.deepEqual(
-        result.coverage?.sizes.map((s) => s.drawn),
-        order === "with inserts" ? [true, false] : [true],
-      );
-      const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
-      assert.lengthOf(header.parts, 2);
-      assert.strictEqual(header.parts[0]!.partId, "two");
-      const moved = header.parts[1]!;
-      assert.match(moved.partId, /^local:copy:/);
-      const { min, max } = header.meshes[moved.mesh]!.bounds;
-      assert.closeTo(max[2] - min[2], 0.02, 1e-6);
-      assert.strictEqual(world.onshapeCalls(), 0);
-    }),
-  ),
+        if (order === "partial") {
+          const unavailable = decodeFeature({
+            ...mirrorOf(madeBy("unknown")),
+            featureId: "missing",
+          });
+          const dependent = decodeFeature({ ...mirrorOf(madeBy("missing")), featureId: "depends" });
+          yield* world.edit(mine, [
+            addLast(unavailable, panel.at(-1)!.featureId),
+            addLast(dependent, unavailable.featureId),
+          ]);
+        }
+        if (order === "pattern") {
+          const row = decodeFeature({
+            btType: "BTMFeature-134",
+            featureId: "row",
+            featureType: "linearPattern",
+            name: "Row",
+            parameters: [
+              {
+                btType: "BTMParameterEnum-145",
+                enumName: "PatternType",
+                value: "PART",
+                parameterId: "patternType",
+              },
+              {
+                btType: "BTMParameterEnum-145",
+                enumName: "NewBodyOperationType",
+                value: "NEW",
+                parameterId: "operationType",
+              },
+              bodyPick("entities", otherSolids),
+              bodyPick("directionOne", 'qCreatedBy(makeId("Top"), EntityType.FACE)'),
+              {
+                btType: "BTMParameterQuantity-147",
+                parameterId: "distance",
+                expression: "2 * #unused",
+              },
+              {
+                btType: "BTMParameterQuantity-147",
+                parameterId: "instanceCount",
+                isInteger: true,
+                expression: "floor((#width / #unused - 1) / 2) + 1",
+              },
+            ],
+          });
+          yield* world.edit(mine, [addLast(row, panel.at(-1)!.featureId)]);
+        }
+        if (order === "last") {
+          const mirror = yield* world.rebuild();
+          assert.isTrue(mirror.partly?.bodyPreview);
+          yield* setValues(world, { thk: "20 mm" });
+        }
+        const updated = order === "insert + edit";
+        if (updated) {
+          yield* world.edit(mine, [
+            {
+              _tag: "update-feature",
+              feature: decodeFeatureText(
+                JSON.stringify(panel.at(-1)).replace('"#thk"', '"#thk + 1 mm"'),
+              ),
+            },
+          ]);
+        }
+        const result = yield* world.rebuild();
+        assert.isTrue(result.partly?.bodyPreview);
+        assert.isNull(result.modelId);
+        if (order === "partial")
+          assert.match(result.coverage!.features[1]!.reason!, /earlier edit/);
+        assert.deepEqual(
+          result.partly?.leftOut.map((f) => f.featureId),
+          order === "partial"
+            ? ["missing", "depends"]
+            : order.startsWith("insert")
+              ? ["missing"]
+              : [],
+        );
+        assert.deepEqual(
+          result.coverage?.features.map((f) => f.drawn),
+          order === "partial"
+            ? [false, false, true, true]
+            : updated
+              ? [false, true, true, true]
+              : order === "pattern"
+                ? [true, true, true]
+                : order === "insert"
+                  ? [false, true, true]
+                  : [true, true],
+        );
+        assert.deepEqual(
+          result.coverage?.sizes.map((s) => s.drawn),
+          order === "pattern"
+            ? [true, true]
+            : order === "shadowed"
+              ? [false, true]
+              : order.startsWith("insert")
+                ? [true, false]
+                : [true],
+        );
+        const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+        assert.lengthOf(header.parts, order === "pattern" ? 3 : 2);
+        if (order === "pattern")
+          assert.closeTo(
+            header.parts[2]!.transform[14]! - header.parts[1]!.transform[14]!,
+            0.04,
+            1e-6,
+          );
+        assert.strictEqual(header.parts[0]!.partId, "two");
+        const moved = header.parts[1]!;
+        assert.match(moved.partId, /^local:copy:/);
+        const { min, max } = header.meshes[moved.mesh]!.bounds;
+        assert.closeTo(max[2] - min[2], updated ? 0.021 : 0.02, 1e-6);
+        assert.strictEqual(world.onshapeCalls(), 0);
+      }),
+    ),
 );
 
 // A deleted custom feature has no status row. Its retained solid is still
@@ -835,6 +941,8 @@ it.live("keeps a resized plate when a mirror lacks a nested body answer", () =>
           [other, panel],
         ],
         {
+          robot: true,
+          estimate: () => Effect.succeed({ file: new Uint8Array([1]), boxes: new Map() }),
           atEnd: true,
           variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
         },
@@ -866,8 +974,75 @@ it.live("keeps a resized plate when a mirror lacks a nested body answer", () =>
         [false, false],
       );
       assert.match(missing.coverage!.features[0]!.reason!, /synced list/);
+      // Hold the saved plate until the panel has received a picture with the mirror.
+      const input = { threadId: mine };
+      world.showStudio((yield* world.mirror.readDraft(input)).manifest!.source);
+      const checked = yield* SubscriptionRef.make<CadLocalRebuild["preview"]>(undefined);
+      const states = Stream.zipLatestAll(
+        world.rebuilds.watch(input),
+        SubscriptionRef.changes(checked),
+      ).pipe(Stream.map(([state, preview]) => (preview ? { ...state, preview } : state)));
+      const released = yield* Deferred.make<void>();
+      const issued = yield* Deferred.make<CadLocalRebuild>();
+      const delivered = yield* Deferred.make<CadLocalRebuild>();
+      const started = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const revision = missing.draftRevision + 1;
+      const spans: Tracer.NativeSpan[] = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      yield* world.rebuilds
+        .withEstimates(input, states, () =>
+          Effect.succeed({
+            modelId: "temporary",
+            relativeUrl: "/temp",
+            release: () => Deferred.doneUnsafe(released, Exit.void),
+          }),
+        )
+        .pipe(
+          Stream.runForEach((state) => {
+            if (state.result?.draftRevision === revision && state.rebuilding === null)
+              return Deferred.succeed(delivered, state);
+            if (state.estimate) return Deferred.succeed(issued, state);
+            return Deferred.succeed(started, undefined);
+          }),
+          Effect.withTracer(tracer),
+          Effect.forkScoped,
+        );
+      yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"));
+      world.beforeSave(Deferred.await(resume));
       yield* setValues(world, { thk: "20 mm" });
-      const changed = yield* world.rebuild();
+      const first = yield* Deferred.await(issued).pipe(
+        Effect.timeout("5 seconds"),
+        Effect.ensuring(Deferred.succeed(resume, undefined)),
+      );
+      assert.deepEqual(
+        first.estimate?.coverage?.features.map((f) => f.drawn),
+        [true, true],
+      );
+      const terminal = yield* Deferred.await(delivered).pipe(Effect.timeout("10 seconds"));
+      assert.strictEqual(terminal.estimate, first.estimate);
+      assert.isFalse(yield* Deferred.isDone(released));
+      assert.isUndefined((yield* world.rebuilds.current(input)).estimate);
+      const changed = terminal.result!;
+      assert.isTrue(
+        spans
+          .flatMap((span) => span.events)
+          .some(([name]) => name.includes("CAD size estimate comparison skipped")),
+      );
+      yield* SubscriptionRef.set(checked, {
+        _tag: "ready",
+        draftRevision: revision,
+        batchId: CadBatchId.make("checked"),
+        featureIds: {},
+        modelId: "exact",
+      });
+      yield* Deferred.await(released).pipe(Effect.timeout("5 seconds"));
       assert.deepEqual(
         changed.coverage?.features.map((f) => f.drawn),
         [false, false],
@@ -900,6 +1075,55 @@ it.live("never publishes an unchanged synced plate for a missing body answer", (
       assert.isUndefined(result.partly);
       assert.isFalse(world.saved.has(mine));
       assert.isFalse(result.coverage?.features[0]?.drawn);
+    }),
+  ),
+);
+
+it.live("reuses a finished drawing across Undo and Redo until body answers change", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, bodySources]], { atEnd: true });
+      const fs = yield* FileSystem.FileSystem;
+      const synced = Effect.fnUntraced(function* (id: string) {
+        const file = yield* world.onshapeHasText("", id);
+        yield* fs.writeFile(file, exampleBodies({ tool: [id], spent: [] }));
+      });
+      let builds = 0;
+      const tracer = Tracer.make({
+        span(options) {
+          if (options.name === "LocalBuilder.build") builds++;
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const step = Effect.fnUntraced(function* (op: CadOperation) {
+        yield* world.edit(mine, [op]);
+        const result = yield* world.rebuild().pipe(Effect.withTracer(tracer));
+        const saved = world.saved.get(mine)!;
+        assert.strictEqual(saved.revision, result.draftRevision);
+        assert.strictEqual(result.partly?.modelId, saved.modelId);
+        return { bytes: saved.bytes, coverage: result.coverage };
+      });
+      yield* synced("one");
+      const erase = addLast(removeBodies(madeBy("tool")), reflect.featureId);
+      const undo = { _tag: "delete-feature", featureId: OnshapeFeatureId.make("remove") } as const;
+      const original = yield* step(addLast(reflect, OnshapeFeatureId.make("spent")));
+      const deleted = yield* step(erase);
+      assert.notStrictEqual(original.bytes, deleted.bytes);
+      assert.isAbove(builds, 0);
+      builds = 0;
+      assert.deepEqual(yield* step(undo), original);
+      assert.deepEqual(yield* step(erase), deleted);
+      assert.deepEqual(yield* step(undo), original);
+      assert.strictEqual(builds, 0);
+      assert.isUndefined(world.saidOfDraft.get(mine));
+      const click = (yield* world.rebuilds.current({ threadId: mine })).result;
+      assert.strictEqual(click?.draftRevision, world.saved.get(mine)!.revision);
+      assert.isNull(click?.modelId);
+      assert.isUndefined(click?.partly);
+      assert.isUndefined(click?.coverage);
+      yield* synced("two");
+      assert.notStrictEqual((yield* step(erase)).bytes, deleted.bytes);
+      assert.isAbove(builds, 0);
     }),
   ),
 );
@@ -1040,12 +1264,17 @@ it.live("keeps the mirrored body readable when the worker can only rebuild the p
       assert.deepEqual(saves, [result.partly!.modelId]);
       assert.lengthOf(readIds(world.saved.get(mine)!.bytes), 3);
 
-      // Changing the plate itself needs a new drawing, even if it is incomplete.
+      // Changing the plate must keep the mirror and replace the resized solid.
       yield* world.edit(mine, [thickness("20 mm")]);
       const next = yield* world.rebuild();
       assert.isAbove(next.draftRevision, result.draftRevision);
-      assert.isUndefined(next.partly?.bodyPreview);
-      assert.isTrue(CadLocalRebuilds.isIncompleteDrawing(next));
+      assert.isTrue(next.partly?.bodyPreview);
+      assert.notStrictEqual(next.partly?.modelId, first.partly?.modelId);
+      assert.lengthOf(readIds(world.saved.get(mine)!.bytes), 3);
+      assert.deepEqual(
+        next.coverage?.features.map((f) => f.drawn),
+        [true, true],
+      );
       assert.deepEqual(saves, [first.partly!.modelId, next.partly!.modelId]);
     }),
   ),
@@ -1104,9 +1333,25 @@ it.live("replays the whole draft without exact body picks or with an unsupported
           }),
         );
         const result = yield* world.rebuild();
-        assert.isFalse(saved);
         assert.isTrue(yield* fs.exists(path + ".asked"));
-        assert.isUndefined(result.partly?.bodyPreview);
+        if (makers === known && later) {
+          assert.isTrue(saved);
+          assert.deepEqual(
+            result.coverage?.features.map((f) => f.drawn),
+            [true, false],
+          );
+          assert.deepEqual(
+            result.partly?.leftOut.map((f) => f.featureId),
+            [later.featureId],
+          );
+          assert.lengthOf(
+            readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64")).header.parts,
+            3,
+          );
+        } else {
+          assert.isFalse(saved);
+          assert.isUndefined(result.partly?.bodyPreview);
+        }
       }
     }),
   ),
@@ -3227,75 +3472,310 @@ it.live("a late estimate cannot displace an exact picture or a newer revision", 
   ),
 );
 
-// A second Enter can reach the estimate stream before the worker sees the edit.
-// Dropping the first estimate in that gap looks like a rejection to the viewer.
-it.live("keeps the visible estimate until rebuilding advances after a second Enter", () =>
+// On a later failed rebuild, keep the old picture only for unchanged
+// edits still in this draft. Undo and a different base both invalidate it.
+const endings = [
+  "undo",
+  "undo last edit",
+  "new base",
+  "insertion",
+  "undo omission",
+  "restore solid",
+];
+it.live.each(endings)("keeps a better previous drawing until %s", (end) =>
   run(
     Effect.gen(function* () {
       const world = yield* startWorld([[mine, withoutSizes.slice(0, 2)]], {
         robot: true,
-        variableTables: [studioTable(width, ["thk", "36 in", "0.9144 meter"]), ownTable()],
-        estimate: () => Effect.succeed({ file: new Uint8Array([1]), boxes: new Map() }),
+        variableTables: [
+          studioTable(width, ["thk", "12 mm", "0.012 meter"], ["gap", "4 mm", "0.004 meter"]),
+          ownTable(),
+        ],
       });
       world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
       yield* world.onshapeHas(other);
       const input = { threadId: mine };
-      const initial = yield* world.mirror.readDraft(input);
-      world.showStudio(initial.manifest!.source);
+      const draft = world.mirror.readDraft(input);
+      const source = (yield* draft).manifest!.source;
+      world.showStudio(source);
       const status = yield* SubscriptionRef.make<CadLocalRebuild>({
         rebuilding: null,
         result: null,
       });
-      const records: CadLocalRebuild[] = [];
-      const released: string[] = [];
       const seen = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
-      let issued = 0;
       yield* world.rebuilds
-        .withEstimates(input, SubscriptionRef.changes(status), () =>
-          Effect.sync(() => {
-            const modelId = "estimate-" + ++issued;
-            return { modelId, relativeUrl: "/temp", release: () => released.push(modelId) };
-          }),
-        )
+        .withEstimates(input, SubscriptionRef.changes(status), () => Effect.die("no estimate"))
         .pipe(
-          Stream.runForEach((state) => {
-            records.push(state);
-            return SubscriptionRef.set(seen, state);
-          }),
+          Stream.runForEach((s) => SubscriptionRef.set(seen, s)),
           Effect.forkScoped,
         );
-      const until = (revision: number | undefined) =>
+      const until = (revision?: number) =>
         SubscriptionRef.changes(seen).pipe(
-          Stream.filter((s) => !!s && s.estimate?.draftRevision === revision),
+          Stream.filter((s) => !!s && s.result?.draftRevision === revision),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.timeout("3 seconds"),
+        );
+      yield* until();
+      const publish = Effect.fnUntraced(function* (
+        drawn: boolean,
+        building = false,
+        partial = false,
+      ) {
+        const { revision, variableChanges, workingFeatures, baseFeatures } = yield* draft;
+        yield* SubscriptionRef.set(status, {
+          rebuilding: building ? revision : null,
+          result: {
+            draftRevision: revision,
+            features: [],
+            leftOut: [],
+            stop: null,
+            modelId: drawn ? "plate" : partial ? "partial" : null,
+            coverage: {
+              source,
+              features: workingFeatures
+                .filter((f) => !baseFeatures.some((b) => b.featureId === f.featureId))
+                .map(({ featureId }) => ({ featureId, drawn })),
+              sizes: variableChanges.map(({ elementId, name }) => ({
+                elementId,
+                name,
+                drawn: drawn && name !== "gap",
+              })),
+            },
+          },
+        });
+        return (yield* until(revision))!;
+      });
+      if (end === "insertion")
+        yield* world.edit(mine, [addLast(reflect, (yield* draft).baseFeatures.at(-1)!.featureId)]);
+      if (end === "restore solid")
+        yield* world.edit(mine, [
+          { _tag: "delete-feature", featureId: (yield* draft).baseFeatures.at(-1)!.featureId },
+        ]);
+      yield* setValues(
+        world,
+        end === "undo omission" ? { thk: "22 mm", gap: "8 mm" } : { thk: "22 mm" },
+      );
+      const before = yield* publish(true, end === "undo");
+      if (end === "restore solid") {
+        const { baseFeatures } = yield* draft;
+        yield* world.edit(mine, [addLast(baseFeatures[1]!, baseFeatures[0]!.featureId)]);
+        assert.isUndefined((yield* publish(false)).retained);
+        return;
+      }
+      if (end === "undo omission") {
+        yield* setValues(world, { thk: "22 mm" });
+        assert.strictEqual((yield* publish(false)).retained?.modelId, "plate");
+        return;
+      }
+      if (end === "insertion")
+        yield* world.edit(mine, [
+          addLast(custom("insert"), (yield* draft).baseFeatures.at(-1)!.featureId),
+        ]);
+      yield* setValues(world, { thk: "22 mm", gap: "8 mm" });
+      const after = yield* publish(false);
+      assert.strictEqual(after.retained?.draftRevision, before.result!.draftRevision);
+      assert.strictEqual(after.retained?.modelId, "plate");
+      if (end === "insertion") {
+        assert.deepEqual(
+          after.retained?.coverage.features.map((f) => f.drawn),
+          [false, true],
+        );
+        const inserted = (yield* draft).workingFeatures.at(-2)!;
+        yield* world.edit(mine, [addLast(custom("next"), inserted.featureId)]);
+        assert.strictEqual((yield* publish(false)).retained?.modelId, "plate");
+        yield* world.edit(mine, [addLast(custom("last"), inserted.featureId)]);
+        assert.strictEqual((yield* publish(false, false, true)).retained?.modelId, "plate");
+        for (const id of ["last", "next"]) {
+          yield* world.edit(mine, [
+            { _tag: "delete-feature", featureId: OnshapeFeatureId.make(id) },
+          ]);
+          assert.strictEqual(
+            (yield* publish(false)).retained?.draftRevision,
+            before.result!.draftRevision,
+          );
+        }
+        return;
+      }
+      assert.deepEqual(
+        after.retained?.coverage.sizes.map((s) => s.drawn),
+        [true, false],
+      );
+      assert.deepEqual(
+        after.result!.coverage?.sizes.map((s) => s.drawn),
+        [false, false],
+      );
+      if (end === "new base") world.saved.set(other, { modelId: "other", revision: 2, bytes: "" });
+      yield* setValues(
+        world,
+        end === "undo"
+          ? { gap: "10 mm" }
+          : end === "undo last edit"
+            ? { thk: "22 mm" }
+            : { thk: "22 mm", gap: "10 mm" },
+      );
+      const undone = yield* publish(false);
+      if (end === "undo last edit") assert.strictEqual(undone.retained?.modelId, "plate");
+      else assert.isUndefined(undone.retained);
+    }),
+  ),
+);
+
+// A second Enter can reach the estimate stream before the worker sees the edit.
+// Dropping the first estimate in that gap looks like a rejection to the viewer.
+it.live.each(["building", "finished", "withdrawn", "superseded"])(
+  "a second Enter while the estimate is %s",
+  (phase) =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* startWorld([[mine, withoutSizes.slice(0, 2)]], {
+          robot: true,
+          variableTables: [
+            studioTable(width, ["thk", "36 in", "0.9144 meter"], ["gap", "4 mm", "0.004 meter"]),
+            ownTable(),
+          ],
+          estimate: () => Effect.succeed({ file: new Uint8Array([1]), boxes: new Map() }),
+        });
+        world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+        yield* world.onshapeHas(other);
+        const input = { threadId: mine };
+        const initial = yield* world.mirror.readDraft(input);
+        world.showStudio(initial.manifest!.source);
+        const status = yield* SubscriptionRef.make<CadLocalRebuild>({
+          rebuilding: null,
+          result: null,
+        });
+        const records: CadLocalRebuild[] = [];
+        const released: string[] = [];
+        const seen = yield* SubscriptionRef.make<CadLocalRebuild | null>(null);
+        let issued = 0;
+        yield* world.rebuilds
+          .withEstimates(input, SubscriptionRef.changes(status), () =>
+            Effect.sync(() => {
+              const modelId = "estimate-" + ++issued;
+              return { modelId, relativeUrl: "/temp", release: () => released.push(modelId) };
+            }),
+          )
+          .pipe(
+            Stream.runForEach((state) => {
+              records.push(state);
+              return SubscriptionRef.set(seen, state);
+            }),
+            Effect.forkScoped,
+          );
+        const until = (revision: number | undefined) =>
+          SubscriptionRef.changes(seen).pipe(
+            Stream.filter((s) => !!s && s.estimate?.draftRevision === revision),
+            Stream.runHead,
+            Effect.timeout("3 seconds"),
+          );
+        yield* until(undefined);
+        yield* setValues(world, { thk: "54 in" });
+        const first = initial.revision + 1;
+        yield* SubscriptionRef.set(status, { rebuilding: first, result: null });
+        yield* until(first);
+        if (phase === "superseded") {
+          yield* SubscriptionRef.set(status, {
+            rebuilding: first,
+            result: null,
+            preview: {
+              _tag: "ready",
+              draftRevision: first,
+              modelId: "checked",
+              batchId: CadBatchId.make("exact"),
+              featureIds: {},
+            },
+          });
+          yield* until(undefined);
+          assert.deepEqual(released, ["estimate-1"]);
+          yield* setValues(world, { thk: "54 in", gap: "8 mm" });
+          yield* SubscriptionRef.set(status, {
+            rebuilding: null,
+            result: {
+              draftRevision: first + 1,
+              features: [],
+              leftOut: [],
+              stop: null,
+              modelId: null,
+              coverage: {
+                source: initial.manifest!.source,
+                features: [],
+                sizes: ["thk", "gap"].map((name) => ({ elementId: SIZES, name, drawn: false })),
+              },
+            },
+          });
+          yield* SubscriptionRef.changes(seen).pipe(
+            Stream.filter((s) => s?.result?.draftRevision === first + 1),
+            Stream.runHead,
+            Effect.timeout("3 seconds"),
+          );
+          assert.isUndefined(records.at(-1)?.retained);
+          return;
+        }
+        const previous: CadLocalRebuild =
+          phase === "building"
+            ? { rebuilding: first, result: null }
+            : {
+                rebuilding: null,
+                result: {
+                  draftRevision: first,
+                  features: [],
+                  leftOut: [],
+                  stop: null,
+                  modelId: "incomplete",
+                  coverage: {
+                    source: initial.manifest!.source,
+                    features: [],
+                    sizes: [{ elementId: SIZES, name: "thk", drawn: false }],
+                  },
+                },
+              };
+        if (previous.result) {
+          yield* SubscriptionRef.set(status, previous);
+          yield* SubscriptionRef.changes(seen).pipe(
+            Stream.filter((s) => s?.result?.draftRevision === first),
+            Stream.runHead,
+            Effect.timeout("3 seconds"),
+          );
+          assert.strictEqual(records.at(-1)?.estimate?.draftRevision, first);
+        }
+        records.length = 0;
+        yield* setValues(world, { thk: "60 in" });
+        yield* SubscriptionRef.set(status, {
+          ...previous,
+          preview: { _tag: "building", draftRevision: first },
+        });
+        yield* SubscriptionRef.changes(seen).pipe(
+          Stream.filter((s) => s?.preview?._tag === "building"),
           Stream.runHead,
           Effect.timeout("3 seconds"),
         );
-      yield* until(undefined);
-      yield* setValues(world, { thk: "54 in" });
-      const first = initial.revision + 1;
-      yield* SubscriptionRef.set(status, { rebuilding: first, result: null });
-      yield* until(first);
-      records.length = 0;
-      yield* setValues(world, { thk: "60 in" });
-      yield* SubscriptionRef.set(status, {
-        rebuilding: first,
-        result: null,
-        preview: { _tag: "building", draftRevision: first },
-      });
-      yield* SubscriptionRef.changes(seen).pipe(
-        Stream.filter((s) => s?.preview?._tag === "building"),
-        Stream.runHead,
-        Effect.timeout("3 seconds"),
-      );
-      assert.deepEqual(released, []);
-      yield* SubscriptionRef.set(status, { rebuilding: first + 1, result: null });
-      yield* until(first + 1);
-      assert.deepEqual(released, ["estimate-1"]);
-      for (const state of records) {
-        if (state.rebuilding === first) assert.strictEqual(state.estimate?.draftRevision, first);
-      }
-    }),
-  ),
+        assert.deepEqual(released, []);
+        assert.strictEqual(records.at(-1)?.estimate?.draftRevision, first);
+        if (phase === "withdrawn") {
+          yield* SubscriptionRef.set(status, {
+            ...previous,
+            preview: {
+              _tag: "ready",
+              draftRevision: first,
+              modelId: "checked",
+              batchId: CadBatchId.make("exact"),
+              featureIds: {},
+            },
+          });
+          yield* until(undefined);
+          assert.deepEqual(released, ["estimate-1"]);
+          return;
+        }
+        yield* SubscriptionRef.set(status, { rebuilding: first + 1, result: null });
+        yield* until(first + 1);
+        assert.deepEqual(released, ["estimate-1"]);
+        for (const state of records) {
+          if (state.rebuilding !== first + 1)
+            assert.strictEqual(state.estimate?.draftRevision, first);
+        }
+      }),
+    ),
 );
 
 // After Send the retained worker can finish without a publishable picture.

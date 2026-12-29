@@ -10,6 +10,7 @@ import { forked, PartStudio } from "./replay/PartStudio.ts";
 import {
   featureListModule,
   pickText,
+  quantity,
   type FeatureListJson,
   type SketchReferences,
 } from "./replay/FeatureList.ts";
@@ -470,6 +471,34 @@ export class FeatureScriptRuntime {
 
   // Studios share one module loader. Two picks with the same path would run the first query twice.
   private nextPick = 0;
+
+  /** Evaluate a dialog quantity against the variables left by a rebuild.
+   * Use the same restricted input grammar and unit checks as a feature. */
+  dialogQuantity(context: FsValue, expression: string, kind: "distance" | "count"): number | null {
+    if (!expression || expression.length > 512) return null;
+    try {
+      const module = this.load(
+        `studio/quantity${this.nextPick++}.fs`,
+        `${SCOPE}export const read = function(context is Context) { return ${quantity(expression)}; };\n`,
+      );
+      const read = this.interpreter.topLevelValue(module, "read");
+      const value = untag(this.interpreter.callFunction(read, [forked(context)]));
+      if (kind === "count")
+        return typeof value === "number" && Number.isInteger(value) ? value : null;
+      if (!(value instanceof FsMap)) return null;
+      const unit = untag(value.getField("unit"));
+      const meters = value.getField("value");
+      return unit instanceof FsMap &&
+        unit.size === 1 &&
+        unit.getField("meter") === 1 &&
+        typeof meters === "number" &&
+        Math.abs(meters) <= 500
+        ? meters
+        : null;
+    } catch {
+      return null;
+    }
+  }
 
   /** A Part Studio to rebuild again and again as its feature list changes (see `PartStudio`). */
   partStudio(): PartStudio {

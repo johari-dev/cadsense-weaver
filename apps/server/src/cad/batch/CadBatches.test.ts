@@ -18286,6 +18286,66 @@ const bigScenario = (
     withSizes(onshape);
     for (let at = 0; at < 9; at += 1) onshape.forceState(`Old ${at}`, "INFO");
   });
+// The mesh may precede a refusal. Only a missing part or an unmatched
+// assembly needs that picture. Tools must never mistake it for a result.
+for (const assembly of [false, true]) {
+  bigScenario(`Preview: P6 quiet picture before features (assembly: ${assembly})`, (world) =>
+    Effect.gen(function* () {
+      world.changeVariable();
+      world.onshape.interfere({
+        on: isTableWrite,
+        after: Effect.sync(() => world.onshape.forceState("Boss", "ERROR")),
+      });
+      yield* world.built(assembly);
+      const revision = world.draft().revision;
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      world.onshape.interfere({
+        on: isListRead,
+        after: Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      yield* world.checkDraft();
+      const shown = yield* Deferred.make<void>();
+      const panel = yield* world.watch().pipe(
+        Stream.tap(({ preview, verdict }) =>
+          Effect.gen(function* () {
+            assert.notStrictEqual(preview?._tag, "building");
+            if (preview?._tag !== "ready") return;
+            assert.isFalse(assembly, "the complete local part must remain on screen");
+            assert.isTrue(preview.checking);
+            assert.strictEqual(preview.draftRevision, revision);
+            assert.isUndefined(verdict);
+            yield* Deferred.succeed(shown, undefined);
+          }),
+        ),
+        Stream.filter((state) => !!state.verdict),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("10 seconds");
+      yield* Deferred.await(held);
+      if (assembly) {
+        // Placement can discover the gap after the mesh has arrived.
+        const picture = Option.getOrThrow(
+          yield* world.placementPreview().pipe(
+            Stream.filter((p) => !!p),
+            Stream.runHead,
+          ),
+        );
+        assert.include(picture, { _tag: "ready", checking: true, draftRevision: revision });
+      } else yield* Deferred.await(shown);
+      assert.isNull(yield* world.previewStatus());
+      assert.isNull(yield* world.verdict());
+      assert.isNull(yield* world.read);
+      yield* Deferred.succeed(release, undefined);
+      assert.strictEqual(Option.getOrThrow(yield* Fiber.join(panel)).verdict?._tag, "disagrees");
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.lengthOf(world.onshape.calls.filter(isFaces), 1);
+      assert.isFalse(world.onshape.calls.some(isMerge));
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
+
 // Undo before a write must leave only foreign workspaces after restart.
 // After a write, record its proof but skip obsolete reads that could delay Send.
 // A version still behind that proof must not strand our workspace as foreign.

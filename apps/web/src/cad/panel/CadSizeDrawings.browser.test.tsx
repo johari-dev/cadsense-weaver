@@ -227,7 +227,7 @@ const partialSize = (revision: number, doubtful = ["Belt", "Gear"]) =>
   });
 
 // The previous frame can still be visible before the copy status, during the next
-// rebuild and while the viewer reads its file. A real warning must return afterwards.
+// rebuild and while the viewer reads its file. Doubts alone are never a mismatch.
 it.each([false, true])("keeps the header quiet during a new size, sending %s", async (sending) => {
   const sent = sizeDraft(3, "60 mm");
   const previous = partialSize(3);
@@ -271,11 +271,10 @@ it.each([false, true])("keeps the header quiet during a new size, sending %s", a
     quiet();
     await act(() => app.cad.set({ batch: null }));
   }
-  await expect.element(label).toHaveTextContent("Local only2 parts may be out of date");
-  expect(isSeen(label)).toBe(true);
+  quiet();
 });
 
-it("keeps the warning on a settled size while switching to Main", async () => {
+it("keeps the local label quiet on a settled size while switching to Main", async () => {
   await using app = await openPanel({ draft: sizeDraft(3, "60 mm"), ...rebuilt(partialSize(3)) });
   await expect.poll(app.model, SLOW).toBe("local");
   const read = Promise.withResolvers<void>();
@@ -284,7 +283,7 @@ it("keeps the warning on a settled size while switching to Main", async () => {
   await main.click();
   await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("synced");
   expect(app.model()).toBe("local");
-  expect(label.element().textContent).toBe("Local only2 parts may be out of date");
+  expect(label.element().textContent).toBe("Local only");
   read.resolve();
   await expect.poll(app.model, SLOW).toBe("synced");
 });
@@ -328,11 +327,11 @@ it("keeps the header quiet from the receipt through a new size and its rebase", 
   quiet("same size on the new base before rebuilding");
   await act(() => app.cad.set(rebuilt(withoutPreview(5, { referencePending: true }))));
   quiet("same size while waiting for the new base file");
-  // The old file is still the only drawing. Its doubts remain, but it shows 42.
+  // The old file still shows 42. Neither drawing has a confirmed disagreement.
   await act(() => app.cad.set(rebuilt(withoutPreview(5))));
-  expect.soft(label.element().textContent).toBe("Local only2 parts may be out of date");
+  expect.soft(label.element().textContent).toBe("Local only");
   await act(() => app.cad.set(rebuilt(partialSize(5, ["Belt"]))));
-  await expect.element(label, SLOW).toHaveTextContent("Local only1 part may be out of date");
+  await expect.element(label, SLOW).toHaveTextContent("Local only");
 });
 
 it.each([
@@ -758,6 +757,14 @@ it("shows only the retained studio picture of the new size, then gives way to it
     featureIds: {},
   } as const;
   await act(() => app.cad.set({ rebuild: { ...state, partPicture, preview } }));
+  expect(app.model()).toBe("local");
+  expect(app.asked.at(-1)).toMatchObject({ modelId: "early", draftRevision: 5 });
+  const verdict = {
+    _tag: "agrees",
+    draftRevision: 5,
+    models: { localModelId: "early", onshapeModelId: preview.modelId },
+  } as const;
+  await act(() => app.cad.set({ rebuild: { ...state, partPicture, preview, verdict } }));
   await expect.poll(app.model, SLOW).toBe("batch");
   await expect.element(button("Measure")).toBeEnabled();
   await act(() => app.cad.set({ draft: draftOf([], 6, MOVED) }));
@@ -1085,7 +1092,7 @@ it.each([
     expect(button("Measure").element()).toBeDisabled();
   }
   read.resolve();
-  if (order === "repeat") await expect.element(warning.first()).toBeVisible();
+  if (order === "repeat") await expect.element(warning.first()).not.toBeInTheDocument();
   await expect
     .element(field)
     .toHaveValue(order === "ready" || order === "repeat" ? "60 mm" : "42 mm");
@@ -1139,11 +1146,11 @@ it("leaves picking to the popped-out panel when the original pauses and closes",
 
 // Send clears the copy before readDraft returns. The receipt can then
 // disappear before the refreshed Main file has finished downloading.
-it.each(["same", "probable", "different", "omitted", "missing"])(
+it.each(["same", "probable", "restored", "different", "omitted", "missing"])(
   "checks the displayed size during Send refresh (%s)",
   async (value) => {
     const sent = sizeDraft(3, "60 mm");
-    const matches = value === "same" || value === "probable";
+    const matches = value === "same" || value === "probable" || value === "restored";
     // The recorded local size has mapped parts and some doubts, but no
     // omitted edits. A real omission still needs the warning and refresh.
     const partial = partialSize(3);
@@ -1159,6 +1166,28 @@ it.each(["same", "probable", "different", "omitted", "missing"])(
               ...(value === "missing" && { missesParts: true as const }),
             },
           };
+    // Undo before the first merge leaves a queued Send with the original
+    // file. No bodies were rebuilt, and the branch preview has finished.
+    const drawing =
+      value === "restored"
+        ? {
+            rebuild: {
+              ...rebuilt(withoutPreview(3)).rebuild,
+              partPicture: {
+                source: sent.manifest!.source,
+                result: withoutPreview(3, {
+                  partly: {
+                    modelId: "original",
+                    features: [],
+                    made: [],
+                    leftOut: [],
+                    doubtful: partial.partly!.doubtful,
+                  },
+                }),
+              },
+            },
+          }
+        : rebuilt(result);
     const fields = {
       plan: { ...ready.plan, operations: [], variableChanges: sent.variableChanges },
       agreed: {},
@@ -1168,11 +1197,14 @@ it.each(["same", "probable", "different", "omitted", "missing"])(
       {
         draft: value === "different" ? sizeDraft(3, "48 mm") : sent,
         batch: batchOf({ _tag: "checking" }, fields),
-        ...rebuilt(result),
+        ...drawing,
       },
       { on: threadWithHistory("size-send-refresh-" + value, 1) },
     );
     await expect.poll(app.model, SLOW).toBe("local");
+    if (value === "restored") {
+      expect.soft(page.getByText(/parts may be out of date/).elements()).toHaveLength(0);
+    }
     const rows = Promise.withResolvers<void>();
     const file = Promise.withResolvers<void>();
     using _release = {
@@ -1195,6 +1227,11 @@ it.each(["same", "probable", "different", "omitted", "missing"])(
     );
     expect(app.model()).toBe("local");
     expect(button("In Onshape").element()).toBeVisible();
+    if (value === "restored") {
+      expect
+        .soft(page.getByText(/Without your latest changes|parts may be out of date/).elements())
+        .toHaveLength(0);
+    }
     expect
       .soft(page.getByText("The model does not show your changes yet.").elements())
       .toHaveLength(matches ? 0 : 1);

@@ -101,6 +101,8 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
     selectWhileLoading?: (ids: readonly string[]) => void,
     /** True while the displayed frame is estimated, including during replacement. */
     estimating?: boolean,
+    /** Unlike the tool lock above, this starts only after the viewer shows the estimate. */
+    paintedEstimate?: CadSizeEstimate,
   ) => ReactNode;
 }
 export type CadModelSlotProps = CadShownSlotProps<CadModelSource, CadShapeFacts>;

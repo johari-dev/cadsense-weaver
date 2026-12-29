@@ -1,0 +1,1013 @@
+import { OnshapeFeatureId } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { CHANGES, MOVED, problem, rebuiltHere } from "../../../test/fakeCad";
+import { threadWithHistory } from "../../../test/fakeEnvironment";
+import { act, fakeTimers } from "../../../test/render";
+import { applyOperations } from "../edit/cadFeatures";
+import {
+  button,
+  draft,
+  main,
+  now,
+  openPanel,
+  ready,
+  sizeDraft,
+  SLOW,
+  withoutPreview,
+} from "../../../test/cadShapeTest";
+
+// An old revision, a different pair of files, an unavailable check or the old
+// frame during download must never speak for this edit. An undrawn edit must
+// not appear done just because there was a local file.
+const source = draft.manifest!.source;
+const feature = { featureId: OnshapeFeatureId.make("hole-4"), name: "Hole 4", drawn: true };
+const coverage = { source, features: [feature], sizes: [] };
+const result = rebuiltHere(3, null, { coverage });
+const preview = {
+  _tag: "ready",
+  draftRevision: 3,
+  modelId: "exact",
+  batchId: ready.batchId,
+  featureIds: {},
+} as const;
+const models = { localModelId: result.modelId!, onshapeModelId: preview.modelId };
+const differs = {
+  _tag: "disagrees",
+  draftRevision: 3,
+  causes: [{ _tag: "different", name: "Plate", partId: "plate", off: 0.02 }],
+  models,
+} as const;
+const rebuild = { result, rebuilding: null };
+const show = button("Show Onshape’s shape");
+const uncertain =
+  /not checked|out of date|exact shape|Checking in Onshape|Some changes may not|Loading the model/i;
+
+it.each(["same", "different", "missing", "extra"] as const)(
+  "keeps the painted local result through a background check (%s)",
+  async (kind) => {
+    await using app = await openPanel(
+      { draft, rebuild },
+      { on: threadWithHistory("compared-" + kind, 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    for (const check of [
+      { preview: { _tag: "building", draftRevision: 3 } },
+      { preview: { _tag: "unavailable", draftRevision: 3, reason: "offline" } },
+      { preview },
+      { preview, verdict: { ...differs, draftRevision: 2 } },
+      { preview, verdict: { ...differs, models: { ...models, localModelId: "old" } } },
+      { preview, verdict: { ...differs, models: { ...models, onshapeModelId: "old" } } },
+    ] as const) {
+      await act(() => app.cad.set({ rebuild: { ...rebuild, ...check } }));
+      expect(app.panel.element().textContent).not.toMatch(uncertain);
+      expect(show.elements()).toHaveLength(0);
+      expect(app.asked.map((s) => s._tag)).toEqual(["local"]);
+    }
+    const file = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => file.resolve() };
+    app.waiting.of = ["batch"];
+    app.waiting.for = file.promise;
+    if (kind === "same") {
+      await act(() =>
+        app.cad.set({
+          rebuild: { ...rebuild, preview, verdict: { _tag: "agrees", draftRevision: 3, models } },
+        }),
+      );
+      await expect.poll(() => app.asked.at(-1)?._tag).toBe("batch");
+      expect(app.panel.element().textContent).not.toMatch(uncertain);
+      expect(show.elements()).toHaveLength(0);
+    } else {
+      const verdict = { ...differs, causes: [{ ...differs.causes[0], _tag: kind }] };
+      await act(() => app.cad.set({ rebuild: { ...rebuild, preview, verdict } }));
+      await expect.element(show).toBeEnabled();
+      expect(app.asked.map((s) => s._tag)).toEqual(["local"]);
+      expect(page.getByText("Onshape built “Plate” differently.").elements()).toHaveLength(1);
+      if (kind === "different")
+        await app.panel.screenshot({ path: "__screenshots__/cad-panel/studio-difference.png" });
+      await show.click();
+    }
+    expect(app.model()).toBe("local");
+    file.resolve();
+    await expect.poll(app.model, SLOW).toBe("batch");
+    expect(show.elements()).toHaveLength(0);
+    await act(() =>
+      app.cad.set({
+        draft: { ...draft, revision: 4 },
+        rebuild: { result: rebuiltHere(4), rebuilding: null, preview, verdict: differs },
+      }),
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    expect(show.elements()).toHaveLength(0);
+    expect(app.cad.calls).toEqual([]);
+  },
+);
+
+it("names a confirmed feature failure even when there is no Onshape file", async () => {
+  await using app = await openPanel({ draft, rebuild });
+  await expect.poll(app.model, SLOW).toBe("local");
+  const failure = problem({ name: "Fillet 3" });
+  const refusal = {
+    preview: { _tag: "failed", draftRevision: 3, problems: [failure] },
+    verdict: {
+      _tag: "disagrees",
+      draftRevision: 3,
+      causes: [{ _tag: "failed", problem: failure }],
+    },
+  } as const;
+  const message = page.getByText("Onshape couldn’t build “Fillet 3”.");
+  const empty = { source, features: [], sizes: [] };
+  for (const drawing of [
+    rebuiltHere(3, null, { coverage: { ...empty, source: { ...source, microversionId: MOVED } } }),
+    rebuiltHere(3, null, { coverage: empty }),
+    rebuiltHere(3),
+    result,
+  ]) {
+    await act(() => app.cad.set({ rebuild: { ...rebuild, result: drawing, ...refusal } }));
+    expect
+      .soft(message.elements())
+      .toHaveLength(drawing.coverage?.source.microversionId === MOVED ? 0 : 1);
+    expect(show.elements()).toHaveLength(0);
+    expect(app.model()).toBe("local");
+  }
+  const partial = { ...preview, _tag: "partial", omitted: 1 } as const;
+  await act(() =>
+    app.cad.set({ rebuild: { ...rebuild, ...refusal, preview: { ...refusal.preview, partial } } }),
+  );
+  await expect.element(show).toBeEnabled();
+  expect(app.model()).toBe("local");
+  await show.click();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await expect.element(message).toBeVisible();
+});
+
+it("retains a local size with no proven omissions until the comparison is known", async () => {
+  const drawing = withoutPreview(3, {
+    partly: {
+      modelId: "drawn",
+      made: [{ partId: "plate", name: "Plate" }],
+      doubtful: [{ partId: "bolt", name: "Bolt" }],
+      features: [],
+      leftOut: [],
+      level: "probable",
+    },
+  });
+  await using app = await openPanel(
+    { draft: sizeDraft(3, "48 mm"), rebuild: { result: drawing, rebuilding: null } },
+    { on: threadWithHistory("unknown-coverage", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  await act(() => app.cad.set({ rebuild: { result: drawing, rebuilding: null, preview } }));
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  expect(app.asked.map((s) => s._tag)).toEqual(["local"]);
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        result: drawing,
+        rebuilding: null,
+        preview,
+        verdict: { _tag: "agrees", draftRevision: 3, models: { ...models, localModelId: "drawn" } },
+      },
+    }),
+  );
+  await expect.poll(app.model, SLOW).toBe("batch");
+});
+
+it.each(["feature", "size"] as const)(
+  "names the undrawn %s immediately and keeps the notice up until it paints",
+  async (kind) => {
+    const size = sizeDraft(3, "48 mm").variableChanges[0]!;
+    const mixed = { ...draft, variableChanges: [size] };
+    const gap = {
+      source,
+      features: [{ ...feature, drawn: kind !== "feature" }],
+      sizes: [{ ...size, drawn: kind !== "size" }],
+    };
+    const drawing = withoutPreview(3, { coverage: gap });
+    const waiting = { rebuilding: null, result: drawing };
+    await using app = await openPanel(
+      {
+        draft: mixed,
+        rebuild: {
+          ...waiting,
+          result: {
+            ...drawing,
+            coverage: { ...gap, source: { ...source, microversionId: MOVED } },
+          },
+        },
+      },
+      { on: threadWithHistory("undrawn-" + kind, 1) },
+    );
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await expect.poll(app.model, SLOW).toBe("synced");
+    const title = page.getByText(
+      "“" +
+        (kind === "feature" ? "Hole 4" : "width") +
+        "” can’t be shown yet. It appears once Onshape has built it.",
+    );
+    expect(title.elements()).toHaveLength(0);
+    await act(() => app.cad.set({ rebuild: waiting }));
+    await expect.element(title).toBeVisible();
+    const file = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => file.resolve() };
+    app.waiting.of = ["batch"];
+    app.waiting.for = file.promise;
+    await act(() => app.cad.set({ rebuild: { ...waiting, preview } }));
+    await expect.poll(() => app.asked.at(-1)?._tag).toBe("batch");
+    expect(title.element()).toBeVisible();
+    file.resolve();
+    await expect.poll(app.model, SLOW).toBe("batch");
+    await expect.element(title).not.toBeInTheDocument();
+  },
+);
+
+it("shows a mixed estimate for a feature and a size only on the right base", async () => {
+  const mixed = { ...sizeDraft(3, "48 mm"), operations: CHANGES };
+  await using app = await openPanel(
+    {
+      draft: mixed,
+      shapeModelId: "synced",
+      rebuild: { rebuilding: 3, result: null },
+    },
+    { on: threadWithHistory("mixed-estimate", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  const estimate = {
+    source,
+    draftRevision: 3,
+    baseModelId: "synced",
+    modelId: "combined",
+    ...app.temporaryFile,
+  };
+  await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: null, estimate } }));
+  await expect.poll(app.model, SLOW).toBe("batch");
+  expect(button("Measure").element()).toBeDisabled();
+  await main.click();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await act(() =>
+    app.cad.set({
+      rebuild: { rebuilding: 3, result: null, estimate: { ...estimate, baseModelId: "previous" } },
+    }),
+  );
+  await expect.poll(app.model, SLOW).toBe("synced");
+});
+
+// A visible estimate may be of the last edit. Never name its missing feature
+// for the next edit, nor let the previous real file speak for the estimate.
+it("reports only the current estimate's missing feature until the next edit", async () => {
+  const mixed = { ...sizeDraft(3, "48 mm"), operations: CHANGES };
+  await using app = await openPanel(
+    {
+      draft: sizeDraft(2, "36 mm"),
+      shapeModelId: "synced",
+      rebuild: { rebuilding: 2, result: null },
+    },
+    { on: threadWithHistory("estimate-gap", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const estimate = {
+    source,
+    draftRevision: 3,
+    baseModelId: "synced",
+    modelId: "mixed-gap",
+    ...app.temporaryFile,
+    coverage: {
+      source,
+      features: [{ ...feature, drawn: false }],
+      sizes: [{ ...mixed.variableChanges[0]!, drawn: true }],
+    },
+  };
+  const gap = page.getByText("“Hole 4” isn’t drawn yet.");
+  {
+    using _timers = fakeTimers();
+    await act(() =>
+      app.cad.set({ draft: mixed, rebuild: { rebuilding: 3, result: null, estimate } }),
+    );
+    await act(() => vi.advanceTimersByTime(500));
+    expect.soft(gap.elements()).toHaveLength(0);
+    await expect.poll(app.model, SLOW).toBe("batch");
+    expect.soft(app.panel.element().textContent).not.toContain("once Onshape has built");
+    await act(() => vi.advanceTimersByTime(500));
+    await expect.element(gap, { timeout: 3000 }).toBeVisible();
+  }
+  await act(() =>
+    app.cad.set({ draft: { ...mixed, revision: 4 }, rebuild: { rebuilding: 4, result: null } }),
+  );
+  expect(app.model()).toBe("batch");
+  expect(gap.elements()).toHaveLength(0);
+  await act(() =>
+    app.cad.set({ rebuild: { rebuilding: null, result: rebuiltHere(4, null, { coverage }) } }),
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  expect(gap.elements()).toHaveLength(0);
+});
+
+it("ignores an earlier comparison while the local file replaces Main", async () => {
+  const waiting = { rebuilding: 3, result: null };
+  await using app = await openPanel(
+    { draft, rebuild: waiting },
+    { on: threadWithHistory("mismatch-paints", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const file = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => file.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = file.promise;
+  await act(() => app.cad.set({ rebuild: { ...rebuild, preview, verdict: differs } }));
+  await expect.poll(() => app.asked.at(-1)?._tag).toBe("local");
+  expect(app.model()).toBe("synced");
+  expect.soft(show.elements()).toHaveLength(0);
+  file.resolve();
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(show).toBeEnabled();
+  await main.click();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  expect.soft(show.elements()).toHaveLength(0);
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(show).toBeEnabled();
+});
+
+// Without an authored name, try the draft's name and finally the stable id.
+// A legacy partial file can report the same omission without coverage.
+it("keeps the omitted edit named through a background check and its download", async () => {
+  const partial = withoutPreview(3, {
+    partly: {
+      modelId: "incomplete",
+      features: [],
+      made: [{ partId: "plate", name: "Plate" }],
+      doubtful: [],
+      leftOut: rebuiltHere(3, "bolts").leftOut,
+    },
+  });
+  const building = { _tag: "building", draftRevision: 3 } as const;
+  const state = { result: partial, rebuilding: null, preview: building };
+  await using app = await openPanel(
+    {
+      draft: { ...draft, workingFeatures: applyOperations(draft.baseFeatures, draft.operations) },
+      rebuild: state,
+    },
+    { on: threadWithHistory("omission-check", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const warning = (name: string) =>
+    page.getByText("“" + name + "” can’t be shown yet.", { exact: false });
+  expect.soft(warning("Hole 4").elements()).toHaveLength(1);
+  for (const id of ["hole-4", "deleted-id"]) {
+    const gap = {
+      source,
+      features: [{ featureId: OnshapeFeatureId.make(id), name: "", drawn: false }],
+      sizes: [],
+    };
+    await act(() => app.cad.set({ rebuild: { ...state, result: { ...partial, coverage: gap } } }));
+    expect.soft(warning(id === "hole-4" ? "Hole 4" : id).elements()).toHaveLength(1);
+  }
+  const file = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => file.resolve() };
+  app.waiting.of = ["batch"];
+  app.waiting.for = file.promise;
+  await act(() => app.cad.set({ rebuild: { ...state, preview } }));
+  await expect.poll(() => app.asked.at(-1)?._tag).toBe("batch");
+  expect.soft(warning("Hole 4").elements()).toHaveLength(1);
+  file.resolve();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await expect.element(warning("Hole 4")).not.toBeInTheDocument();
+});
+
+it("retries the chosen Onshape drawing after a comparison download fails", async () => {
+  await using app = await openPanel(
+    { draft, rebuild: { ...rebuild, preview, verdict: differs } },
+    { on: threadWithHistory("retry-comparison", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  app.inaccessible.add(ready.batchId);
+  await show.click();
+  const retry = button("Try again");
+  await expect.element(retry, SLOW).toBeEnabled();
+  expect.soft(page.getByText("Onshape built “Plate” differently.").elements()).toHaveLength(1);
+  app.inaccessible.clear();
+  await retry.click();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  expect(show.elements()).toHaveLength(0);
+});
+
+it("keeps the partial picture and notice steady when local work ends with several edits missing", async () => {
+  const gap = {
+    source,
+    features: [
+      { ...feature, drawn: false },
+      { featureId: OnshapeFeatureId.make("bore"), name: "Bearing bore", drawn: false },
+    ],
+    sizes: [],
+  };
+  const drawing = rebuiltHere(3, null, { coverage: gap });
+  await using app = await openPanel(
+    { draft: sizeDraft(2, "36 mm"), rebuild: { result: null, rebuilding: 2 } },
+    { width: 380, on: threadWithHistory("several-omissions", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = read.promise;
+  const interim = page.getByText("“Hole 4” and 1 more aren’t drawn yet.");
+  const frame = () =>
+    app.panel.element().querySelector("[data-cad-frame]")!.getBoundingClientRect().toJSON();
+  const before = frame();
+  {
+    using _timers = fakeTimers();
+    await act(() => app.cad.set({ draft, rebuild: { result: drawing, rebuilding: 3 } }));
+    await expect.poll(() => app.asked.at(-1)?._tag).toBe("local");
+
+    expect.soft(app.panel.element().textContent).not.toMatch(/Hole 4.*(drawn|shown)/);
+    read.resolve();
+    await expect.poll(app.model, SLOW).toBe("local");
+    await act(() => vi.advanceTimersByTime(1000));
+    await expect.element(interim, { timeout: 3000 }).toBeVisible();
+  }
+  const box = () =>
+    app.panel
+      .element()
+      .querySelector("[data-cad-status] [role=status]")!
+      .getBoundingClientRect()
+      .toJSON();
+  const position = box();
+  await interim.hover();
+  await expect.element(page.getByText("Hole 4, Bearing bore"), { timeout: 4000 }).toBeVisible();
+  await act(() => app.cad.set({ rebuild: { result: drawing, rebuilding: null } }));
+  await expect
+    .element(page.getByText(/“Hole 4” and 1 more can’t be shown yet/).first())
+    .toBeVisible();
+  expect(box()).toEqual(position);
+  expect(frame()).toEqual(before);
+  expect(app.model()).toBe("local");
+});
+
+// A terminal estimate is an explicit server decision. Keep that picture only
+// while offered, never promote it to a real model or silently ignore withdrawal.
+it.each(["withdraw", "checked"])(
+  "honors a retained estimate over a less complete local result until %s",
+  async (end) => {
+    const mixed = { ...sizeDraft(3, "48 mm"), operations: CHANGES };
+    await using app = await openPanel(
+      { draft: mixed, shapeModelId: "synced", rebuild: { rebuilding: 3, result: null } },
+      { on: threadWithHistory("retained-" + end, 1) },
+    );
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    const estimate = {
+      source,
+      draftRevision: 3,
+      baseModelId: "synced",
+      modelId: "retained",
+      ...app.temporaryFile,
+      coverage: {
+        source,
+        features: [{ ...feature, drawn: false }],
+        sizes: [{ ...mixed.variableChanges[0]!, drawn: true }],
+      },
+    };
+    await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: null, estimate } }));
+    await expect.poll(app.model, SLOW).toBe("batch");
+    const fallback = rebuiltHere(3, null, {
+      coverage: { ...estimate.coverage, sizes: [{ ...mixed.variableChanges[0]!, drawn: false }] },
+    });
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: fallback, estimate } }));
+    await expect
+      .element(page.getByText(/“Hole 4” can’t be shown yet/), { timeout: 4000 })
+      .toBeVisible();
+    expect(app.model()).toBe("batch");
+    expect(button("Measure").element()).toBeDisabled();
+    expect(app.asked.map((s) => s._tag)).toEqual(["synced"]);
+    if (end === "withdraw") {
+      await act(() => app.cad.set({ rebuild: { rebuilding: null, result: fallback } }));
+      await expect.poll(app.model, SLOW).toBe("local");
+    } else {
+      const download = Promise.withResolvers<void>();
+      using _release = { [Symbol.dispose]: () => download.resolve() };
+      app.waiting.of = ["batch"];
+      app.waiting.for = download.promise;
+      await act(() => app.cad.set({ rebuild: { rebuilding: null, result: fallback, preview } }));
+      await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("batch");
+      expect.soft(page.getByText(/“Hole 4” can’t be shown yet/).elements()).toHaveLength(1);
+      download.resolve();
+      await expect.element(button("Measure"), SLOW).toBeEnabled();
+      await expect.element(page.getByText(/“Hole 4” can’t be shown yet/)).not.toBeInTheDocument();
+    }
+  },
+);
+
+// Save can lead the worker; the old local file stays resident until the
+// replacement frame, even if readModel returns eight seconds later.
+it.each([true, false])(
+  "names only the latest saved size while the old drawing waits eight seconds, drawn %s",
+  async (drawn) => {
+    const previous = sizeDraft(3, "48 mm");
+    const next = {
+      ...previous,
+      revision: 4,
+      variableChanges: [
+        ...previous.variableChanges,
+        { ...previous.variableChanges[0]!, name: "motorC", expression: "13.8 in" },
+      ],
+    };
+    await using app = await openPanel(
+      { draft: previous, rebuild: { rebuilding: null, result: rebuiltHere(3) } },
+      { on: threadWithHistory("slow-save-" + drawn, 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    const frame = () =>
+      app.panel.element().querySelector("[data-cad-frame]")!.getBoundingClientRect().toJSON();
+    const before = frame();
+    if (drawn) await now.click();
+    const file = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => file.resolve() };
+    app.waiting.of = ["local"];
+    app.waiting.for = file.promise;
+    const gap = page.getByText("“motorC” isn’t drawn yet.");
+    const final = page.getByText(/“motorC” can’t be shown yet/);
+    const position = () =>
+      app.panel
+        .element()
+        .querySelector("[data-cad-status] [role=status]")!
+        .getBoundingClientRect()
+        .toJSON();
+    const check = (count: number, done = false) => {
+      expect.soft(gap.elements()).toHaveLength(count);
+      expect.soft(final.elements()).toHaveLength(done && !drawn ? 1 : 0);
+      expect
+        .soft(app.panel.element().textContent)
+        .not.toMatch(/Without your latest changes|and 1 more|out of date/);
+      expect.soft(frame()).toEqual(before);
+    };
+    {
+      using _clock = fakeTimers();
+      await act(() => app.cad.set({ draft: next }));
+      await act(() => vi.advanceTimersByTime(999));
+      check(0);
+      await act(() => vi.advanceTimersByTime(1));
+      check(1);
+      const card = position();
+      await act(() => app.cad.set({ rebuild: { rebuilding: 4, result: rebuiltHere(3) } }));
+      await act(() => vi.advanceTimersByTime(7000));
+      check(1);
+      await act(() =>
+        app.cad.set({
+          rebuild: {
+            rebuilding: null,
+            result: rebuiltHere(4, null, {
+              coverage: {
+                source,
+                features: [],
+                sizes: next.variableChanges.map((size) => ({
+                  ...size,
+                  drawn: drawn || size.name !== "motorC",
+                })),
+              },
+            }),
+          },
+        }),
+      );
+      await expect
+        .poll(() => app.asked.some((s) => s._tag === "local" && s.draftRevision === 4))
+        .toBe(true);
+      check(1);
+      file.resolve();
+      await expect.element(button("Measure"), SLOW).toBeEnabled();
+      await expect.element(gap, { timeout: 4000 }).not.toBeInTheDocument();
+      check(0, true);
+      if (!drawn) expect(position()).toEqual(card);
+      await act(() => vi.advanceTimersByTime(2500));
+      check(0, true);
+    }
+  },
+);
+
+it.each([1, 2])("names the %i parts still missing a partially drawn size", async (count) => {
+  const { variableChanges } = sizeDraft(3, "13.8 in");
+  const motor = { ...variableChanges[0]!, name: "motorC" };
+  const missingParts = ["DR-01 Base Plate", "Main Belt"].slice(0, count);
+  const gap = { source, features: [], sizes: [{ ...motor, drawn: false, missingParts }] };
+  await using app = await openPanel(
+    {
+      draft: { ...sizeDraft(3, "13.8 in"), variableChanges: [motor] },
+      rebuild: { rebuilding: null, result: rebuiltHere(3, null, { coverage: gap }) },
+    },
+    { on: threadWithHistory("partial-motor-" + count, 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const text = page.getByText(
+    count === 1
+      ? "“DR-01 Base Plate” doesn’t show “motorC” yet."
+      : "“DR-01 Base Plate” and 1 more don’t show “motorC” yet.",
+  );
+  expect(app.panel.element().textContent).not.toMatch(/can’t be shown|not checked/);
+  await expect.element(text, { timeout: 3000 }).toBeVisible();
+  if (count > 1) {
+    await text.hover();
+    await expect
+      .element(page.getByText("DR-01 Base Plate, Main Belt"), { timeout: 4000 })
+      .toBeVisible();
+  }
+});
+
+// A later edit can fail before it produces any picture. Only a server-confirmed
+// match to the painted model may survive, never an Undo or a different base.
+it.each(["local", "estimate", "undo", "base"])(
+  "keeps the raised tower on Now through an undrawable edit and replaces it directly (%s)",
+  async (kind) => {
+    const tower = sizeDraft(3, "48 mm");
+    const raised = { source, sizes: [{ ...tower.variableChanges[0]!, drawn: true }], features: [] };
+    const local = rebuiltHere(3, null, { coverage: raised });
+    const quick = kind === "estimate";
+    const prior = quick ? { rebuilding: 3, result: null } : { rebuilding: null, result: local };
+    await using app = await openPanel(
+      { draft: tower, shapeModelId: "synced", rebuild: prior },
+      { on: threadWithHistory("raised-" + kind, 1) },
+    );
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    const estimate = {
+      ...app.temporaryFile,
+      source,
+      draftRevision: 3,
+      baseModelId: "synced",
+      modelId: "raised",
+      coverage: raised,
+    };
+    if (quick) await act(() => app.cad.set({ rebuild: { ...prior, estimate } }));
+    await expect.poll(app.model, SLOW).toBe(quick ? "batch" : "local");
+    const kept = {
+      draftRevision: 3,
+      modelId: quick ? estimate.modelId : local.modelId!,
+      coverage: { ...raised, features: [{ ...feature, drawn: false }] },
+    };
+    const next = { ...tower, operations: CHANGES, revision: 4 };
+    const unavailable = { rebuilding: null, result: withoutPreview(4), retained: kept };
+    const selected = page.getByRole("button", { name: /^Now,/ });
+    const location = () =>
+      [button("Measure"), selected].map((b) => b.element().getBoundingClientRect().toJSON());
+    const before = location();
+    app.asked.length = 0;
+    await act(() => app.cad.set({ draft: next }));
+    await act(() => app.cad.set({ rebuild: { ...prior, rebuilding: 4 } }));
+    await act(() => app.cad.set({ rebuild: unavailable }));
+    const warning = page.getByText(/“Hole 4” can’t be shown yet/);
+    await expect.element(warning, { timeout: 3000 }).toBeVisible();
+    expect(app.model()).toBe(quick ? "batch" : "local");
+    expect(app.asked).toEqual([]);
+    expect(location()).toEqual(before);
+    expect(selected.element()).toHaveAttribute("aria-pressed", "true");
+    expect(app.panel.element().textContent).not.toContain("Without your latest changes");
+    if (kind === "undo" || kind === "base") {
+      await act(() =>
+        app.cad.set(
+          kind === "undo"
+            ? {
+                draft: { ...tower, revision: 5, variableChanges: [] },
+                rebuild: { rebuilding: null, result: null },
+              }
+            : {
+                draft: { ...sizeDraft(4, "48 mm", MOVED), operations: CHANGES },
+                rebuild: unavailable,
+              },
+        ),
+      );
+      await expect.poll(app.model, SLOW).toBe("synced");
+      expect(warning.elements()).toHaveLength(0);
+      return;
+    }
+    const file = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => file.resolve() };
+    app.waiting.of = ["batch"];
+    app.waiting.for = file.promise;
+    await act(() =>
+      app.cad.set({
+        rebuild: {
+          rebuilding: null,
+          result: unavailable.result,
+          preview: { ...preview, draftRevision: 4 },
+        },
+      }),
+    );
+    await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("batch");
+    expect(warning.element()).toBeVisible();
+    expect(location()).toEqual(before);
+    expect(selected.element()).toHaveAttribute("aria-pressed", "true");
+    file.resolve();
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await expect.element(warning, SLOW).not.toBeInTheDocument();
+    await expect.poll(app.model, SLOW).toBe("batch");
+    expect(app.asked.map((s) => s._tag)).toEqual(["batch"]);
+    expect(location()).toEqual(before);
+    expect(selected.element()).toHaveAttribute("aria-pressed", "true");
+  },
+);
+
+// Coverage follows model order, not save order. An older missing feature
+// must not hide the newest failed edit, nor should Undo keep its name.
+it("leads with the newest undrawn edit and drops its name on Undo", async () => {
+  const floor = { featureId: OnshapeFeatureId.make("plate"), name: "Floor", drawn: false };
+  const screws = { ...feature, name: "Screw holes", drawn: false };
+  const previous = { ...draft, operations: CHANGES.slice(0, 2) };
+  const state = (revision: number, features: (typeof floor)[]) => ({
+    rebuilding: null,
+    result: rebuiltHere(revision, null, { coverage: { source, features, sizes: [] } }),
+  });
+  await using app = await openPanel(
+    { draft: previous, rebuild: state(3, [floor]) },
+    { on: threadWithHistory("newest-omission", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const older = page.getByText(/“Floor” can’t be shown yet/);
+  await expect.element(older).toBeVisible();
+  await act(() =>
+    app.cad.set({ draft: { ...draft, revision: 4 }, rebuild: state(4, [floor, screws]) }),
+  );
+  const latest = page.getByText(/“Screw holes” and 1 more can’t be shown yet/);
+  await expect.element(latest, { timeout: 4000 }).toBeVisible();
+  await latest.hover();
+  await expect.element(page.getByText("Screw holes, Floor"), { timeout: 4000 }).toBeVisible();
+  await act(() => app.cad.set({ draft: { ...previous, revision: 5 }, rebuild: state(5, [floor]) }));
+  await expect.element(older, SLOW).toBeVisible();
+  expect(app.panel.element().textContent).not.toContain("Screw holes");
+});
+
+it("lists an older missing feature with a newly partial size", async () => {
+  const floor = { ...feature, drawn: false };
+  const motor = { ...sizeDraft(4, "13.8 in").variableChanges[0]!, name: "motorC" };
+  const gap = {
+    source,
+    features: [floor],
+    sizes: [{ ...motor, drawn: false, missingParts: ["Base Plate"] }],
+  };
+  await using app = await openPanel(
+    { draft, rebuild },
+    { on: threadWithHistory("mixed-partial", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  await act(() =>
+    app.cad.set({
+      draft: { ...draft, revision: 4, variableChanges: [motor] },
+      rebuild: { rebuilding: null, result: rebuiltHere(4, null, { coverage: gap }) },
+    }),
+  );
+  const notice = page.getByText(/“Base Plate” doesn’t show “motorC” yet/);
+  await expect.element(notice, SLOW).toBeVisible();
+  expect.soft(notice.element().textContent).toContain("+1");
+  await notice.hover();
+  await expect
+    .element(page.getByText("motorC (Base Plate), Hole 4"), { timeout: 4000 })
+    .toBeVisible();
+});
+
+// A completed estimate can be the only picture that shows the raised tower.
+// Saving the next change must not expose the less complete file it replaced.
+it("keeps the completed estimate when the next save leads the rebuild", async () => {
+  const tower = sizeDraft(3, "48 mm");
+  const size = tower.variableChanges[0]!;
+  await using app = await openPanel(
+    { draft: tower, shapeModelId: "synced", rebuild: { rebuilding: 3, result: null } },
+    { on: threadWithHistory("terminal-next", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  const estimate = {
+    source,
+    draftRevision: 3,
+    baseModelId: "synced",
+    modelId: "tower",
+    ...app.temporaryFile,
+    coverage: { source, sizes: [{ ...size, drawn: true }], features: [] },
+  };
+  await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: null, estimate } }));
+  await expect.poll(app.model, SLOW).toBe("batch");
+  const worse = rebuiltHere(3, null, {
+    coverage: { source, sizes: [{ ...size, drawn: false }], features: [] },
+  });
+  await act(() => app.cad.set({ rebuild: { rebuilding: null, result: worse, estimate } }));
+  const next = { ...tower, revision: 4, operations: CHANGES };
+  app.asked.length = 0;
+  await act(() => app.cad.set({ draft: next }));
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  expect.soft(app.asked).toEqual([]);
+  await act(() => app.cad.set({ rebuild: { rebuilding: 4, result: worse } }));
+  expect.soft(app.asked).toEqual([]);
+  expect(button("Measure").element()).toBeDisabled();
+  await act(() => app.cad.set({ rebuild: { rebuilding: null, result: rebuiltHere(4) } }));
+  await expect.poll(app.model, SLOW).toBe("local");
+  expect(app.asked).toEqual([{ _tag: "local", draftRevision: 4, modelId: rebuiltHere(4).modelId }]);
+});
+
+// With two consecutive undrawable saves the worker's previous result has
+// no file. Neither delivery order may replace the only live picture with Main.
+it.each(["worker first", "copy first", "worker finishes"])(
+  "keeps the same picture across deletion, another edit and Undo until withdrawal (%s)",
+  async (order) => {
+    const raised = sizeDraft(6, "24 in");
+    const height = { ...raised.variableChanges[0]!, drawn: true };
+    const local = withoutPreview(6, {
+      partly: {
+        modelId: "raised",
+        made: [{ partId: "tower", name: "Tower" }],
+        features: [],
+        doubtful: [],
+        leftOut: [],
+        level: "probable",
+      },
+      coverage: { source, features: [], sizes: [height] },
+    });
+    const belt = { featureId: OnshapeFeatureId.make("bolts"), name: "Bolt holes", drawn: false };
+    const wall = { ...height, name: "wallHeight", expression: "7.5 in", drawn: false };
+    const floor = { ...wall, name: "zFloorTop", expression: "#zFloorBot + 0.25 in" };
+    const deleted = {
+      ...raised,
+      revision: 7,
+      operations: [{ _tag: "delete-feature", featureId: belt.featureId }],
+    } as const;
+    const extra = order === "copy first" ? [wall, floor] : [wall];
+    const taller = {
+      ...deleted,
+      revision: 8,
+      variableChanges: [...raised.variableChanges, ...extra],
+    };
+    const kept = (revision: number) => ({
+      rebuilding: null,
+      result: withoutPreview(revision),
+      retained: {
+        draftRevision: 6,
+        modelId: "raised",
+        coverage: {
+          source,
+          features: [belt],
+          sizes: revision === 8 ? [height, ...extra] : [height],
+        },
+      },
+    });
+    await using app = await openPanel(
+      { draft: raised, rebuild: { result: local, rebuilding: null } },
+      { on: threadWithHistory("retained-twice-" + order.replace(" ", "-"), 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    app.asked.length = 0;
+    const steady = () => {
+      expect.soft(app.model()).toBe("local");
+      expect.soft(app.asked).toEqual([]);
+      expect.soft(now.element()).toHaveAttribute("aria-pressed", "true");
+      expect.soft(app.panel.element().textContent).not.toContain("Without your latest changes");
+    };
+    const message = page.getByText("“Bolt holes” is deleted but still shown here.");
+    {
+      using _clock = fakeTimers();
+      await act(() => app.cad.set({ draft: deleted, rebuild: { rebuilding: 7, result: local } }));
+      await act(() => vi.advanceTimersByTime(1000));
+      expect.soft(message.elements()).toHaveLength(1);
+      await act(() => app.cad.set({ rebuild: kept(7) }));
+      steady();
+      expect.soft(message.elements()).toHaveLength(1);
+      const busy = { rebuilding: 8, result: kept(7).result };
+      if (order !== "copy first") await act(() => app.cad.set({ rebuild: busy }));
+      else await act(() => app.cad.set({ draft: taller }));
+      steady();
+      if (order === "worker finishes") {
+        await act(() => app.cad.set({ rebuild: kept(8) }));
+        steady();
+        expect.soft(app.panel.element().textContent).not.toContain("wallHeight");
+        await act(() => app.cad.set({ draft: taller }));
+      } else {
+        await act(() => app.cad.set({ draft: taller, rebuild: busy }));
+        await act(() => vi.advanceTimersByTime(1000));
+        steady();
+        const waiting =
+          extra.length === 2
+            ? "“wallHeight” and 1 more aren’t drawn yet."
+            : "“wallHeight” isn’t drawn yet.";
+        expect.soft(page.getByText(waiting).elements()).toHaveLength(1);
+        await act(() => app.cad.set({ rebuild: kept(8) }));
+      }
+      steady();
+      expect
+        .soft(
+          page
+            .getByText(
+              `“wallHeight” and ${extra.length} more can’t be shown yet. They appear once Onshape has built them.`,
+            )
+            .elements(),
+        )
+        .toHaveLength(1);
+      await act(() =>
+        app.cad.set({
+          draft: { ...deleted, revision: 9 },
+          rebuild: { rebuilding: 9, result: kept(8).result },
+        }),
+      );
+      steady();
+      await act(() => app.cad.set({ rebuild: kept(9) }));
+      steady();
+      expect.soft(message.elements()).toHaveLength(1);
+    }
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: kept(9).result } }));
+    await expect.poll(app.model, SLOW).toBe("synced");
+    expect(message.elements()).toHaveLength(0);
+  },
+);
+
+// An earlier undrawn size belongs in the count and tooltip, never in the
+// number of features the user deleted.
+it("names the deletion separately from a missing size", async () => {
+  const sized = sizeDraft(3, "24 in");
+  const sizes = [{ ...sized.variableChanges[0]!, drawn: false }];
+  const belt = { featureId: OnshapeFeatureId.make("bolts"), name: "Bolt holes", drawn: false };
+  const state = (revision: number, features: (typeof belt)[]) => ({
+    rebuilding: null,
+    result: rebuiltHere(revision, null, { coverage: { source, features, sizes } }),
+  });
+  await using app = await openPanel(
+    { draft: sized, rebuild: state(3, []) },
+    { on: threadWithHistory("mixed-deletion", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  await act(() =>
+    app.cad.set({
+      draft: {
+        ...sized,
+        revision: 4,
+        operations: [{ _tag: "delete-feature", featureId: belt.featureId }],
+      },
+      rebuild: state(4, [belt]),
+    }),
+  );
+  const notice = page.getByText("“Bolt holes” is deleted but still shown here. +1");
+  await expect.element(notice, SLOW).toBeVisible();
+  await notice.hover();
+  await expect.element(page.getByText("Bolt holes, width"), { timeout: 4000 }).toBeVisible();
+});
+
+// Undo can leave no new rows at all. Name only the reverted rows, after
+// one second, and keep them through download. A cache hit must stay quiet.
+it.each(["size", "size and feature", "cached", "partial", "estimate"])(
+  "waits for the painted Undo before clearing the notice (%s)",
+  async (kind) => {
+    const restored = sizeDraft(5, "24 in");
+    const band = { ...restored.variableChanges[0]!, name: "bandThk", expression: "0.125 in" };
+    const prior = {
+      ...restored,
+      revision: 4,
+      variableChanges: [...restored.variableChanges, band],
+      operations: kind === "size" ? [] : CHANGES.slice(0, 1),
+    };
+    const coverage = {
+      source,
+      features: [{ featureId: OnshapeFeatureId.make("plate"), drawn: false, name: "Plate" }],
+      sizes: [{ ...band, drawn: true }],
+    };
+    const quick = kind === "estimate";
+    const result = quick ? null : rebuiltHere(4, null, kind === "partial" ? { coverage } : {});
+    await using app = await openPanel(
+      { draft: prior, shapeModelId: "synced", rebuild: { rebuilding: quick ? 4 : null, result } },
+      { on: threadWithHistory("undo-notice-" + kind.replaceAll(" ", "-"), 1) },
+    );
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    if (quick) {
+      const estimate = {
+        source,
+        draftRevision: 4,
+        modelId: "band",
+        baseModelId: "synced",
+        ...app.temporaryFile,
+        coverage,
+      };
+      await act(() => app.cad.set({ rebuild: { rebuilding: 4, result, estimate } }));
+      await expect.poll(app.model, SLOW).toBe("batch");
+    }
+    const file = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => file.resolve() };
+    app.waiting.of = ["local"];
+    app.waiting.for = file.promise;
+    const notice = page.getByText(
+      kind === "size" || kind === "partial" || quick
+        ? "“bandThk” is undone but still shown here."
+        : "“bandThk” and 1 more are undone but still shown here.",
+    );
+    using _clock = fakeTimers();
+    await act(() => app.cad.set({ draft: restored, rebuild: { rebuilding: 5, result } }));
+    await act(() => vi.advanceTimersByTime(999));
+    expect(notice.elements()).toHaveLength(0);
+    if (kind !== "cached") {
+      await act(() => vi.advanceTimersByTime(1));
+      if (quick) expect(app.model()).toBe("batch");
+      expect.soft(notice.elements()).toHaveLength(1);
+    }
+    const replacement = rebuiltHere(5, null, { modelId: rebuiltHere(3).modelId });
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: replacement } }));
+    await expect
+      .poll(() => app.asked.some((s) => s._tag === "local" && s.draftRevision === 5))
+      .toBe(true);
+    expect.soft(notice.elements()).toHaveLength(kind === "cached" ? 0 : 1);
+    file.resolve();
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await act(() => vi.advanceTimersByTime(2000));
+    expect(app.panel.element().textContent).not.toContain("undone but still shown");
+  },
+);

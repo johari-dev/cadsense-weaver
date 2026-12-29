@@ -3335,6 +3335,19 @@ const make = Effect.gen(function* () {
   // The tool registers its save before waiting for a local drawing. The same
   // revision then has one timer, regardless of how many viewers come and go.
   const agentEdits = new Map<ThreadId, number>();
+  // Only a viewer missing a drawing listens here. The tool and a complete
+  // local part never receive an unchecked picture.
+  const quietPictures = new WeakMap<
+    Fiber.Fiber<unknown, unknown>,
+    Deferred.Deferred<BranchPreview>
+  >();
+  const pictureFor = (check: Fiber.Fiber<unknown, unknown>) => {
+    const known = quietPictures.get(check);
+    if (known) return known;
+    const picture = Deferred.makeUnsafe<BranchPreview>();
+    quietPictures.set(check, picture);
+    return picture;
+  };
   const lastRefusal = new Map<ThreadId, CadDraftVerdict>();
   // A viewer can retry only the unavailable answer it opened with. Replacing
   // the part or placing it again in the assembly does not open a new viewer.
@@ -3346,7 +3359,6 @@ const make = Effect.gen(function* () {
     model: NonNullable<Effect.Success<ReturnType<typeof saveShape>>>,
   ) {
     const { batchId, plan, featureIds } = job.saved.batch;
-    if (job.saved.previewThread && agentEdits.get(job.threadId) === plan.draftRevision) return;
     const sent = yield* SubscriptionRef.get(job.ref);
     if (
       sent?.batch.batchId !== batchId ||
@@ -3370,19 +3382,25 @@ const make = Effect.gen(function* () {
       current.revision !== plan.draftRevision
     )
       return;
+    const picture: BranchPreview = {
+      _tag: "ready",
+      ...(sent.previewThread && {
+        checking: true as const,
+        ...(model.identities && { partIds: model.partIds }),
+      }),
+      draftRevision: plan.draftRevision,
+      modelId: model.modelId,
+      batchId,
+      microversionId,
+      featureIds,
+    };
+    if (sent.previewThread && agentEdits.get(job.threadId) === plan.draftRevision) {
+      const check = yield* FiberMap.get(quietChecks, job.threadId);
+      if (Option.isSome(check)) yield* Deferred.succeed(pictureFor(check.value), picture);
+      return;
+    }
     for (const panel of panels.get(job.threadId)?.keys() ?? [])
-      yield* SubscriptionRef.set(panel, {
-        _tag: "ready",
-        ...(sent.previewThread && {
-          checking: true as const,
-          ...(model.identities && { partIds: model.partIds }),
-        }),
-        draftRevision: plan.draftRevision,
-        modelId: model.modelId,
-        batchId,
-        microversionId,
-        featureIds,
-      });
+      yield* SubscriptionRef.set(panel, picture);
   });
 
   /** Judges the whole branch once every step is sent. What Onshape answered to a write proves little. */
@@ -6323,8 +6341,8 @@ const make = Effect.gen(function* () {
     // already following a check must never start another on its completion.
     if (!FiberMap.hasUnsafe(quietChecks, threadId)) {
       const prior = yield* answer;
-      if (prior !== "missing") return prior;
-      if (agentEdits.get(threadId) !== draftRevision) return null;
+      if (prior !== "missing") return Stream.make(prior);
+      if (agentEdits.get(threadId) !== draftRevision) return Stream.make(null);
       yield* FiberMap.run(
         quietChecks,
         threadId,
@@ -6333,9 +6351,25 @@ const make = Effect.gen(function* () {
       );
     }
     const check = yield* FiberMap.get(quietChecks, threadId);
-    if (Option.isSome(check)) yield* Fiber.await(check.value);
-    const result = yield* answer;
-    return result === "missing" ? null : result;
+    const done = Option.isSome(check) ? Fiber.await(check.value) : Effect.void;
+    const final = Stream.fromEffect(
+      Effect.gen(function* () {
+        yield* done;
+        const result = yield* answer;
+        return result === "missing" ? null : result;
+      }),
+    );
+    if (Option.isNone(check) || agentEdits.get(threadId) !== draftRevision) return final;
+    // A late viewer can still catch the mesh while the feature list is in flight.
+    const early = yield* Effect.race(
+      Deferred.await(pictureFor(check.value)),
+      Effect.as(done, null),
+    );
+    return early &&
+      early.draftRevision === draftRevision &&
+      agentEdits.get(threadId) === draftRevision
+      ? final.pipe(Stream.prepend([early]))
+      : final;
   });
 
   const previewFor = (
@@ -6362,7 +6396,7 @@ const make = Effect.gen(function* () {
         return Stream.make(known);
       if (!quiet && agentEdits.get(threadId) === draftRevision)
         return Stream.make(null).pipe(
-          Stream.concat(Stream.fromEffect(quietFallback(threadId, draftRevision))),
+          Stream.concat(Stream.unwrap(quietFallback(threadId, draftRevision))),
         );
       const part = yield* documentSnapshot(threadId, { ...draft, manifest });
       if (part.batch.plan.operations.length === 0 && !part.batch.plan.variableChanges?.length)
@@ -6378,8 +6412,7 @@ const make = Effect.gen(function* () {
         if ((yield* rebuilds.current({ threadId })).immediateSize === draftRevision)
           yield* Effect.sleep(CadLocalRebuilds.SETTLE_TIME);
         // The save can be registered after the local worker starts its stream.
-        if (!quiet && agentEdits.get(threadId) === draftRevision)
-          return yield* quietFallback(threadId, draftRevision);
+        if (!quiet && agentEdits.get(threadId) === draftRevision) return "quiet" as const;
         // Wait for sign-in outside the workspace lock. Local pictures never wait for it.
         const session = Option.getOrNull(yield* Stream.runHead(bridge.session));
         if (session?._tag === "signed-out") {
@@ -6435,9 +6468,22 @@ const make = Effect.gen(function* () {
         _tag: "building",
         draftRevision,
         ...(estimateSeconds && { estimateSeconds }),
-      }).pipe(Stream.concat(Stream.fromEffect(work)));
+      }).pipe(
+        Stream.concat(
+          Stream.fromEffect(work).pipe(
+            Stream.flatMap((result) =>
+              result === "quiet"
+                ? Stream.unwrap(quietFallback(threadId, draftRevision))
+                : Stream.make(result),
+            ),
+          ),
+        ),
+      );
     });
-    return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable)))).pipe(
+    const previewStream: Effect.Effect<Stream.Stream<BranchPreview | null>> = start.pipe(
+      Effect.orElseSucceed(() => Stream.make(unavailable)),
+    );
+    return Stream.unwrap(previewStream).pipe(
       Stream.tap((answer) => {
         if (quiet) {
           if (answer?._tag === "ready" || answer?._tag === "unavailable")
@@ -6789,6 +6835,15 @@ const make = Effect.gen(function* () {
                 ? sent
                 : preview;
             if (!shown || shown.draftRevision !== revision) return local;
+            if (
+              shown._tag === "ready" &&
+              shown.checking &&
+              agentEdits.get(threadId) === revision &&
+              rebuilding === null &&
+              result &&
+              coversEdit(result)
+            )
+              return local;
             // A complete local drawing resolves an unavailable preview, never a feature failure.
             if (shown._tag === "unavailable" && rebuilding === null && result && coversEdit(result))
               return local;

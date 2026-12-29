@@ -4680,8 +4680,50 @@
   "b9051a0c8a181f6a": "A mesclagem leva a forma do Onshape para seu espaço de trabalho principal. Veja-a primeiro ou deixe o agente corrigir o rascunho.",
   "c6382c9f960ca85f": "O Onshape construiu a mesma forma que este computador.",
   "3a6493181d9b4b7d": "O Weaver não conseguiu comparar a forma do Onshape com uma deste computador. Veja o modelo antes de mesclar.",
+  "baf28328121ce132": ["O Onshape não conseguiu gerar “", ["name"], "”."],
+  "91e670fba94cdf42": ["O Onshape gerou “", ["name"], "” de outra forma."],
+  "3650bdd848ded3ac": [
+    "Ainda não é possível exibir “",
+    ["name"],
+    "”. O resultado aparecerá assim que o Onshape terminar de gerá-lo."
+  ],
   "5ce0a9e744bc0d05": "Formas",
   "561cb97be847181e": "Onshape",
+  "c065fcf4f2c4ea5a": [
+    "As alterações em “",
+    ["name"],
+    "” e mais ",
+    ["count"],
+    " foram desfeitas, mas ainda aparecem aqui."
+  ],
+  "a08720891050522a": ["A alteração em “", ["name"], "” foi desfeita, mas ainda aparece aqui."],
+  "7fd2ef0870b81c70": [
+    "“",
+    ["name"],
+    "” e mais ",
+    ["count"],
+    " foram excluídos, mas ainda aparecem aqui."
+  ],
+  "709718f277476dd8": ["“", ["name"], "” foi excluído, mas ainda aparece aqui."],
+  "30a2223e423dd390": [
+    "“",
+    ["missing"],
+    "” e mais ",
+    ["count"],
+    " ainda não mostram “",
+    ["name"],
+    "”."
+  ],
+  "6d19ddf0708e6f89": ["“", ["missing"], "” ainda não mostra “", ["name"], "”."],
+  "1e856ca50b30c1cc": ["“", ["name"], "” e mais ", ["count"], " ainda não foram desenhados."],
+  "5ff4daef15e9c082": ["“", ["name"], "” ainda não foi desenhado."],
+  "9d08a0bbb4ffd1db": [
+    "“",
+    ["name"],
+    "” e mais ",
+    ["count"],
+    " ainda não podem ser exibidos. Aparecerão assim que o Onshape os gerar."
+  ],
   "07666d7c51844529": "Principal",
   "2924c027ab8ca81d": "Principal, do Onshape",
   "b33170f529f000d0": "Este computador",
@@ -4737,6 +4779,7 @@
   "69ad56722096e4e5": "Principal do Onshape",
   "2e1718311bb9aea9": "Não verificado pelo Onshape",
   "0774304ed5b088ed": "Como na última sincronização",
+  "dbcb7f476fdf6f6e": "Mostrar a forma do Onshape",
   "e217dbc4deaaabfe": "Formas",
   "a994d4e4accede16": "Excluído",
   "4f2eea92d1368cf3": "Editado",
@@ -8202,7 +8245,6 @@
   "73d3bd417103914d": "Circular uma área para perguntar",
   "2c6d90db4a0cd599": "Aresta",
   "c2412deb990b9f1f": "A forma na tela pode ser anterior às suas alterações mais recentes.",
-  "0f566e6ac5f4978e": "Este computador não consegue mostrar esta alteração. O Onshape ainda não a verificou.",
   "61de1d716de36d86": "Este computador não consegue mostrar este recurso.",
   "4fe6c79e85ce94cb": "Este recurso não pôde ser gerado neste computador.",
   "fb467e9bb0361669": ["O novo recurso não foi salvo. ", ["reason"]],
@@ -8355,14 +8397,6 @@
   "5ce624b5f7b1f649": "Sem prévia das alterações desta peça",
   "c35722467ff7a304": "Por isso você vê a peça sem as suas alterações.",
   "5a1fe631be0350ce": "Suas alterações foram mantidas. Ao enviá-las, elas são verificadas no Onshape.",
-  "9bed2e42144cccc5": [
-    "Mostradas como antes das suas alterações: ",
-    ["names"],
-    " e mais ",
-    ["count"],
-    "."
-  ],
-  "7f82bf3ff3ec8601": ["Mostradas como antes das suas alterações: ", ["names"], "."],
   "3feb3116800873f0": "Algumas das suas alterações não são mostradas",
   "38a593840ccc8ebb": [
     [
@@ -8374,9 +8408,15 @@
       }
     ]
   ],
-  "c5e293804b6df582": "Ao enviar suas alterações, elas são verificadas no Onshape.",
   "0af7f2aa07a7e954": "Configure um agente para enviar uma mensagem",
-  "795a33e189ecbd90": ["O que deve mudar em ", { "i": 1, "v": "v" }, "?"],
+  "795a33e189ecbd90": [
+    "O que deve mudar em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
   "ebf64faa4e2faaed": "Abrir outro CAD",
   "156fb2cf39d219ca": "Abrir o link"
 }

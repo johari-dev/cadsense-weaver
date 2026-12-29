@@ -842,6 +842,23 @@ it("keeps the source solid's identity across an inserted cut sketch", () => {
   expect(different!.made[0]).not.toHaveProperty("syncedPartId");
 });
 
+// Replacing the outline of an early sketch must invalidate that plate only.
+// The new cut sketch still cannot supply missing proof for another body.
+it("keeps unrelated profiles when an earlier sketch was redrawn", () => {
+  const start = [...disc("Early", 0, "10 mm"), ...disc("Later", 30, "10 mm")];
+  const base = { ...given(start), onshape: asOnshape(start) };
+  const [first, extrude] = disc("Early", 0, "12 mm");
+  const changed = { ...first, entities: [{ ...first!.entities![0], entityId: "replacement" }] };
+  const bore = disc("Bore", 30, "20 mm", { cuts: "Later", radius: 1 });
+  const result = builder().buildPartly(
+    given([changed, extrude!, ...disc("Later", 30, "12 mm"), ...bore]),
+    base,
+  )!;
+  expect(result.made).toHaveLength(2);
+  expect(result.made.find((p) => p.name === "Part Early")).not.toHaveProperty("syncedPartId");
+  expect(result.made.find((p) => p.name === "Part Later")?.syncedPartId).toBe("JLater");
+});
+
 it("does not pair two solids from one extrude by their order", () => {
   const pair = (depth: string, reverse: boolean) => {
     const [sketch, extrude] = disc("Pair", 0, depth);
@@ -906,18 +923,72 @@ it("pairs siblings by their original sketch profiles when the discs trade places
     expect(part.name).toBe(was);
     expect(edit.made.find((one) => one.partId === part.partId)?.syncedPartId).toBe("J" + was);
   }
+  // When the final geometry is identical, shape comparison alone can't
+  // distinguish the two occurrences that traded places after an insertion.
+  const swapped = [pair(true)[0]!, before[1]!, disc("Inserted", 60, "5 mm")[0]!];
+  const unchanged = worker.buildPartly(given(swapped), base, prepared)!;
+  expect(unchanged.made).toHaveLength(0);
+  expect(unchanged.doubtful.map((p) => p.partId).sort()).toEqual(["Jleft", "Jright"]);
   const redrawn = worker.buildPartly(given(pair(true, "new")), base, prepared)!;
   expect(redrawn.made).toHaveLength(2);
   for (const part of redrawn.made) expect(part).not.toHaveProperty("syncedPartId");
 });
 
+// A divided circle still makes one cylinder, but the split curves cannot
+// prove which cylinder is which when the two sets of regions trade places.
+it("does not infer identity from equal shapes with split outlines", () => {
+  const pair = (swap: boolean) => {
+    const [sketch, extrude] = disc("Pair", 0, "10 mm");
+    const round = sketch!.entities![0]!;
+    const entities = (swap ? [0.03, 0] : [0, 0.03]).flatMap((xCenter, i) => [
+      { ...round, entityId: "round" + i, geometry: { ...round.geometry, xCenter } },
+      {
+        btType: "BTMSketchCurveSegment-155",
+        entityId: "line" + i,
+        startPointId: "line" + i + ".start",
+        endPointId: "line" + i + ".end",
+        startParam: 0,
+        endParam: 0.02,
+        geometry: {
+          btType: "BTCurveGeometryLine-117",
+          pntX: xCenter,
+          pntY: -0.01,
+          dirX: 0,
+          dirY: 1,
+        },
+      },
+    ]);
+    return [{ ...sketch, entities }, extrude!];
+  };
+  const before = pair(false);
+  const from = readShapeFile(asOnshape(before));
+  expect(from.header.parts).toHaveLength(2);
+  const onshape = joinParts(
+    from.header.parts.map((part, i) => ({ from, part: { ...part, partId: "J" + i } })),
+  )!;
+  const base = { ...given(before), onshape };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  for (const swap of [false, true]) {
+    const result = worker.buildPartly(
+      given([...pair(swap), disc("Extra", 80, "5 mm")[0]!]),
+      base,
+      prepared,
+    )!;
+    expect(result.made).toHaveLength(0);
+    expect(result.doubtful.map((p) => p.partId).sort()).toEqual(swap ? ["J0", "J1"] : []);
+  }
+});
+
 // Copies in one instance share a maker. Each must follow its own seed if the
 // seeds cross, even if the synced file is reversed. Redrawn seeds are unknown.
-it.each(["two regions", "a region and its copy"])(
+it.each(["two regions", "a region and its copy", "two independent sketches"])(
   "pairs pattern siblings by seed from %s",
   (kind) => {
+    const separate = kind === "two independent sketches";
     const row = (swap: boolean, second = "other") => {
       const [sketch, extrude] = disc("Pair", 0, swap ? "15 mm" : "10 mm");
+      const [other, seed] = disc("Copy", 0, swap ? "15 mm" : "10 mm");
       const circle = sketch!.entities![0]!;
       const at = (entityId: string, xCenter: number) => ({
         ...circle,
@@ -946,10 +1017,13 @@ it.each(["two regions", "a region and its copy"])(
           ...sketch,
           entities: copied
             ? [{ ...first, entityId: second }]
-            : [first, at(second, swap ? 0 : 0.03)],
+            : separate
+              ? [first]
+              : [first, at(second, swap ? 0 : 0.03)],
         },
         extrude!,
         ...(copied ? [copy] : []),
+        ...(separate ? [{ ...other, entities: [at(second, swap ? 0 : 0.03)] }, seed!] : []),
         {
           btType: "BTMFeature-134",
           featureId: "Row",
@@ -961,7 +1035,9 @@ it.each(["two regions", "a region and its copy"])(
             choice("operationType", "NewBodyOperationType", "NEW"),
             query(
               "entities",
-              copied ? `qUnion([${bodyOf("Pair")}, ${bodyOf("Copy")}])` : bodyOf("Pair"),
+              copied || separate
+                ? `qUnion([${bodyOf("Pair")}, ${bodyOf("Copy")}])`
+                : bodyOf("Pair"),
             ),
             query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
             { btType: "BTMParameterQuantity-147", parameterId: "distance", expression: "100 mm" },
@@ -998,7 +1074,21 @@ it.each(["two regions", "a region and its copy"])(
     }
     const redrawn = builder().buildPartly(given(row(true, "new")), base, prepared)!;
     expect(redrawn.made).toHaveLength(6);
-    for (const part of redrawn.made) expect(part).not.toHaveProperty("syncedPartId");
+    // Redrawing one seed must not erase another sketch's proven copies.
+    expect(redrawn.made.flatMap((p) => p.syncedPartId ?? []).sort()).toEqual(
+      separate ? ["J0", "J100", "J200"] : [],
+    );
+    if (separate) {
+      const resized = row(false, "new");
+      resized[1] = disc("Pair", 0, "15 mm")[1]!;
+      const partial = builder().buildPartly(given(resized), base, prepared)!;
+      expect(partial.made.flatMap((p) => p.syncedPartId ?? []).sort()).toEqual([
+        "J0",
+        "J100",
+        "J200",
+      ]);
+      expect(partial.doubtful.map((p) => p.partId).sort()).toEqual(["J130", "J230", "J30"]);
+    }
   },
 );
 
@@ -1871,4 +1961,174 @@ it("places whole-body moves, copies and centered rows like a full replay", () =>
     transform("Scale", "Pin", "SCALE_UNIFORMLY", []),
   ])
     expect(previewBodies(from, decodeFeatures([move, copy, unsupported]))).toBeNull();
+});
+
+// All of these std constructors select A with just the part list and maker
+// answers. A missing answer, unknown order or unavailable geometry must not
+// turn into an empty exclusion and accidentally select another body.
+it("evaluates standard body queries on the synced parts", () => {
+  const from = withPartDetails(onshape, (p) => p, {
+    solids: ["JA", "JB", "JC"],
+    createdBy: { A: ["JA"], B: ["JB"], C: ["JC"] },
+  });
+  const [a, b, c] = ["A", "B", "C"].map(bodyOf);
+  const except = (all: string) => `qSubtraction(${all}, qUnion([${b}, ${c}]))`;
+  const remove = (pick: string) =>
+    decodeFeatures([
+      {
+        btType: "BTMFeature-134",
+        featureId: "remove",
+        featureType: "deleteBodies",
+        name: "Delete",
+        parameters: [query("entities", pick)],
+      },
+    ]);
+  for (const pick of [
+    a!,
+    except("qEverything(EntityType.BODY)"),
+    except("qAllSolidBodies()"),
+    except("qAllModifiableSolidBodies()"),
+    except("qBodyType(qEverything(EntityType.BODY), BodyType.SOLID)"),
+    `qEntityFilter(qCreatedBy(makeId("A")), EntityType.BODY)`,
+    `qModifiableEntityFilter(${a})`,
+    `qSketchFilter(${a}, SketchObject.NO)`,
+    `qConstructionFilter(${a}, ConstructionObject.NO)`,
+    `qUnion(qNothing(), ${a})`,
+    `qIntersection(qAllSolidBodies(), ${a})`,
+    `qSymmetricDifference(qUnion(${a}, ${b}), ${b})`,
+    `qNthElement(qUnion(${b}, ${a}), -1)`,
+    `qOwnerBody(${a})`,
+    `qOwnedByBody(qAllSolidBodies(), ${a})`,
+    `qOwnedByBody(${a}, EntityType.BODY)`,
+  ]) {
+    const result = previewBodies(from, remove(pick));
+    expect(result, pick).not.toBeNull();
+    expect(
+      readShapeFile(result!.file).header.parts.map((p) => p.partId),
+      pick,
+    ).toEqual(["JB", "JC"]);
+  }
+  for (const pick of [
+    "qNthElement(qAllSolidBodies(), 0)",
+    "qAllNonMeshSolidBodies()",
+    "qAllModifiableSolidBodiesNoMesh()",
+    `qSubtraction(${a}, ${bodyOf("unknown")})`,
+    `qLargest(${a})`,
+  ]) {
+    const reasons: string[] = [];
+    expect(
+      previewBodies(from, remove(pick), [], undefined, (_, message) => reasons.push(message)),
+      pick,
+    ).toBeNull();
+    expect(reasons[0], pick).toMatch(/query|order|synced list/i);
+  }
+});
+// A positive ordered distance can contradict a drawn point. Letting its cut through,
+// losing an independent size, or carrying its warning over to a corrected sketch are
+// all wrong. A movement driven only by changing a synced variable is intentional.
+const located = (x: number, length: string, reverse = false) => {
+  const [sketch, cut] = disc("Bore", x, "20 mm", { cuts: "Plate", radius: 1 });
+  return [
+    {
+      ...sketch!,
+      constraints: [
+        {
+          btType: "BTMSketchConstraint-2",
+          constraintType: "DISTANCE",
+          entityId: "across",
+          parameters: [
+            query(
+              reverse ? "externalSecond" : "externalFirst",
+              'qCreatedBy(makeId("Origin"), EntityType.VERTEX)',
+            ),
+            {
+              btType: "BTMParameterString-149",
+              parameterId: reverse ? "localFirst" : "localSecond",
+              value: "round.center",
+            },
+            choice("direction", "DimensionDirection", "HORIZONTAL"),
+            choice("alignment", "DimensionAlignment", "ALIGNED"),
+            { btType: "BTMParameterQuantity-147", parameterId: "length", expression: length },
+          ],
+        },
+      ],
+    },
+    cut!,
+  ];
+};
+it("reports a flipped sketch and leaves its cut out while retaining the resized plate", () => {
+  const start = disc("Plate", 0, "10 mm");
+  const base = { ...given(start), onshape: asOnshape(start) };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const resized = disc("Plate", 0, "12 mm");
+  const without = worker.buildPartly(given(resized), base, prepared)!;
+  for (const reverse of [false, true, false]) {
+    const result = worker.buildPartly(
+      given([...resized, ...located(-3, "3 mm", reverse)]),
+      base,
+      prepared,
+    )!;
+    if (reverse) {
+      expect(result.sketchMoves).toBeUndefined();
+      expect(result.features.map((f) => f.status)).toEqual(["OK", "OK", "OK", "OK"]);
+      expect(result.file).not.toEqual(without.file);
+      continue;
+    }
+    expect(result.sketchMoves).toEqual([
+      {
+        featureId: "BoreSketch",
+        entityId: "round",
+        drawn: [-0.003, 0],
+        solved: [expect.closeTo(0.003, 8), 0],
+      },
+    ]);
+    expect(result.features.map((f) => f.status)).toEqual(["OK", "OK", "NOT_BUILT", "NOT_BUILT"]);
+    expect(result.file).toEqual(without.file);
+    expect(result.made).toMatchObject([{ syncedPartId: "JPlate" }]);
+  }
+});
+
+it("distinguishes a changed sketch from a renamed sketch moved by a variable", () => {
+  const part = disc("Plate", 0, "10 mm");
+  const start = [...part, ...located(-3, "#offset")];
+  const base = {
+    ...given(start),
+    variables: [{ name: "offset", value: "-0.003 meter" }],
+    onshape: asOnshape([...part, ...located(-3, "-3 mm")]),
+  };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const renamed = start.map((one) =>
+    one.featureId === "BoreSketch" ? { ...one, name: "renamed" } : one,
+  );
+  const moved = worker.buildPartly(
+    { ...given(renamed), variables: [{ name: "offset", value: "0.003 meter" }] },
+    base,
+    prepared,
+  )!;
+  expect(moved.sketchMoves).toBeUndefined();
+  expect(moved.made).toMatchObject([{ syncedPartId: "JPlate" }]);
+  const edited = worker.buildPartly(given([...part, ...located(-3, "3 mm")]), base, prepared)!;
+  expect(edited.sketchMoves).toMatchObject([{ featureId: "BoreSketch", entityId: "round" }]);
+  expect(edited.features.at(-1)?.status).toBe("NOT_BUILT");
+});
+
+// The old dependencies of a suppressed cut must not bring that cut back
+// when its edited sketch is withheld. Keep both suppression and resizing.
+it("keeps a dependent cut suppressed when a sketch edit is withheld", () => {
+  const start = [...disc("Plate", 0, "10 mm"), ...located(-3, "3 mm", true)];
+  const base = { ...given(start), onshape: asOnshape(start) };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const resized = disc("Plate", 0, "12 mm");
+  const [sketch, cut] = located(-3, "3 mm");
+  const result = worker.buildPartly(
+    given([...resized, sketch!, { ...cut, suppressed: true }]),
+    base,
+    prepared,
+  )!;
+  expect(result.sketchMoves).toHaveLength(1);
+  expect(result.features.at(-1)?.status).toBe("OK");
+  expect(result.file).toEqual(worker.buildPartly(given(resized), base, prepared)?.file);
 });

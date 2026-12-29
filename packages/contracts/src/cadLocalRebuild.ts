@@ -369,6 +369,15 @@ export const CadLocalRebuild = Schema.Struct({
    */
   result: Schema.NullOr(CadLocalResult),
   estimate: Schema.optionalKey(CadSizeEstimate),
+  /** Keep this already displayed picture. Its id and revision are the old
+   * picture's. Coverage describes the current draft against that picture. */
+  retained: Schema.optionalKey(
+    Schema.Struct({
+      draftRevision: NonNegativeInt,
+      modelId: TrimmedNonEmptyString,
+      coverage: CadDrawingCoverage,
+    }),
+  ),
   preview: Schema.optionalKey(CadDraftPreview),
   /** Absent until the check has evidence of agreement or a specific problem. */
   verdict: Schema.optionalKey(CadDraftVerdict),

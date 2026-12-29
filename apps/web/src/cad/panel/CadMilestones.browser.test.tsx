@@ -109,10 +109,10 @@ it.each([
 it("S1 to S4 names the shape above the model only where the row does not, and warns in any case", async () => {
   await using app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
   await expect.poll(app.model, SLOW).toBe("local");
-  const source = page.getByRole("img", { name: "Local only. Not checked by Onshape" });
+  const source = page.getByRole("img", { name: "Local only", exact: true });
   await expect.element(source).toBeInTheDocument();
   expect(isSeen(source)).toBe(false);
-  await expect.element(now).toHaveAccessibleName(/Not checked by Onshape$/);
+  await expect.element(now).toHaveAccessibleName("Now, from this computer");
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/said-once.png" });
   await button("Hide shapes").click();
   await vi.waitFor(() => expect(isSeen(source)).toBe(true));
@@ -138,7 +138,7 @@ it("S11 keeps the model where it is when the shape's name has a line of its own"
     { width: 380 },
   );
   await expect.poll(app.model, SLOW).toBe("local");
-  const source = page.getByRole("img", { name: "Local only. Not checked by Onshape" });
+  const source = page.getByRole("img", { name: "Local only", exact: true });
   await vi.waitFor(() => expect(isSeen(source)).toBe(true));
   const top = () =>
     app.panel.element().querySelector("[data-cad-frame]")!.getBoundingClientRect().top;

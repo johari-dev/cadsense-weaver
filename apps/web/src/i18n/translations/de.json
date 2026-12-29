@@ -4691,8 +4691,54 @@
   "b9051a0c8a181f6a": "Das Zusammenführen bringt Onshapes Form in deinen Hauptarbeitsbereich. Sieh sie dir zuerst an oder lass den Agenten den Entwurf korrigieren.",
   "c6382c9f960ca85f": "Onshape hat dieselbe Form gebaut wie dieser Computer.",
   "3a6493181d9b4b7d": "Weaver konnte Onshapes Form nicht mit einer von diesem Computer vergleichen. Sieh dir das Modell an, bevor du zusammenführst.",
+  "baf28328121ce132": ["Onshape konnte „", ["name"], "“ nicht erstellen."],
+  "91e670fba94cdf42": ["Onshape hat „", ["name"], "“ anders erstellt."],
+  "3650bdd848ded3ac": [
+    "„",
+    ["name"],
+    "“ kann noch nicht angezeigt werden. Die Darstellung erscheint, sobald Onshape die Berechnung abgeschlossen hat."
+  ],
   "5ce0a9e744bc0d05": "Formen",
   "561cb97be847181e": "Onshape",
+  "c065fcf4f2c4ea5a": [
+    "Die Änderungen an „",
+    ["name"],
+    "“ und ",
+    ["count"],
+    " weiteren Elementen wurden rückgängig gemacht, sind hier aber noch zu sehen."
+  ],
+  "a08720891050522a": [
+    "Die Änderung an „",
+    ["name"],
+    "“ wurde rückgängig gemacht, ist hier aber noch zu sehen."
+  ],
+  "7fd2ef0870b81c70": [
+    "„",
+    ["name"],
+    "“ und ",
+    ["count"],
+    " weitere wurden gelöscht, sind hier aber noch zu sehen."
+  ],
+  "709718f277476dd8": ["„", ["name"], "“ wurde gelöscht, ist hier aber noch zu sehen."],
+  "30a2223e423dd390": [
+    "„",
+    ["missing"],
+    "“ und ",
+    ["count"],
+    " weitere zeigen „",
+    ["name"],
+    "“ noch nicht."
+  ],
+  "6d19ddf0708e6f89": ["„", ["missing"], "“ zeigt „", ["name"], "“ noch nicht."],
+  "1e856ca50b30c1cc": ["„", ["name"], "“ und ", ["count"], " weitere sind noch nicht gezeichnet."],
+  "5ff4daef15e9c082": ["„", ["name"], "“ ist noch nicht gezeichnet."],
+  "9d08a0bbb4ffd1db": [
+    "„",
+    ["name"],
+    "“ und ",
+    ["count"],
+    " weitere sind noch nicht sichtbar. Sie erscheinen, sobald Onshape sie erstellt hat."
+  ],
   "07666d7c51844529": "Haupt",
   "2924c027ab8ca81d": "Haupt, von Onshape",
   "b33170f529f000d0": "Dieser Computer",
@@ -4754,6 +4800,7 @@
   "69ad56722096e4e5": "Onshape Main",
   "2e1718311bb9aea9": "Nicht von Onshape geprüft",
   "0774304ed5b088ed": "Stand der letzten Synchronisierung",
+  "dbcb7f476fdf6f6e": "Form aus Onshape anzeigen",
   "e217dbc4deaaabfe": "Formen",
   "a994d4e4accede16": "Gelöscht",
   "4f2eea92d1368cf3": "Bearbeitet",
@@ -8211,7 +8258,6 @@
   "73d3bd417103914d": "Bereich umranden und dazu fragen",
   "2c6d90db4a0cd599": "Kante",
   "c2412deb990b9f1f": "Die angezeigte Form ist vielleicht älter als deine neuesten Änderungen.",
-  "0f566e6ac5f4978e": "Dieser Computer kann diese Änderung nicht anzeigen. Onshape hat sie noch nicht geprüft.",
   "61de1d716de36d86": "Dieser Computer kann dieses Feature nicht anzeigen.",
   "4fe6c79e85ce94cb": "Dieses Feature konnte auf diesem Computer nicht aufgebaut werden.",
   "fb467e9bb0361669": ["Das neue Feature wurde nicht gespeichert. ", ["reason"]],
@@ -8358,14 +8404,6 @@
   "5ce624b5f7b1f649": "Keine Vorschau der Änderungen für dieses Teil",
   "c35722467ff7a304": "Du siehst das Teil deshalb ohne deine Änderungen.",
   "5a1fe631be0350ce": "Deine Änderungen bleiben erhalten. Beim Senden werden sie in Onshape geprüft.",
-  "9bed2e42144cccc5": [
-    "So wie vor deinen Änderungen gezeigt: ",
-    ["names"],
-    " und ",
-    ["count"],
-    " weitere."
-  ],
-  "7f82bf3ff3ec8601": ["So wie vor deinen Änderungen gezeigt: ", ["names"], "."],
   "3feb3116800873f0": "Einige deiner Änderungen werden nicht angezeigt",
   "38a593840ccc8ebb": [
     [
@@ -8377,9 +8415,15 @@
       }
     ]
   ],
-  "c5e293804b6df582": "Beim Senden werden deine Änderungen in Onshape geprüft.",
   "0af7f2aa07a7e954": "Richte einen Agenten ein, um eine Nachricht zu senden",
-  "795a33e189ecbd90": ["Was soll sich an ", { "i": 1, "v": "v" }, " ändern?"],
+  "795a33e189ecbd90": [
+    "Was soll sich an ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ändern?"
+  ],
   "ebf64faa4e2faaed": "Ein anderes CAD öffnen",
   "156fb2cf39d219ca": "Link öffnen"
 }

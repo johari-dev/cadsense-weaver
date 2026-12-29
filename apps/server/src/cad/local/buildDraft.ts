@@ -27,6 +27,8 @@ import {
 } from "@t3tools/featurescript";
 
 import { resolveCenters } from "../mates/resolveCenters.ts";
+import { isEdited, isJsonObject } from "../batch/sameFeatureJson.ts";
+import { readShapeFile } from "../models/joinParts.ts";
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
@@ -86,8 +88,16 @@ export interface Original extends Pick<
 
 /** A draft of such a part, shown part by part. See `partByPart`. */
 export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
+  /** A sketch edit placed a point on the other side of its dimension. Sketch coordinates in metres. */
+  readonly sketchMoves?: ReadonlyArray<{
+    readonly featureId: OnshapeFeatureId;
+    readonly entityId: string;
+    readonly drawn: readonly [number, number];
+    readonly solved: readonly [number, number];
+  }>;
   readonly bodyPreview?: true;
   readonly drawnVariables?: readonly string[];
+  readonly missingParts?: Readonly<Record<string, readonly string[]>>;
   readonly centers?: ReadonlyArray<CadMateCenter>;
   readonly baseCenters?: ReadonlyArray<CadMateCenter>;
   /**
@@ -348,6 +358,42 @@ export interface JudgedOriginal {
   readonly baseCenters: ReadonlyArray<CadMateCenter>;
 }
 
+// Table changes can legitimately move a synced point through the origin. Check
+// only its own geometry and dimension, including a new sketch’s initial drawing.
+function reversedDimensions(
+  { features, models }: Rebuild,
+  current: readonly OnshapeFeature[],
+  prior: ReadonlyMap<OnshapeFeatureId, OnshapeFeature>,
+) {
+  const named = (
+    items: OnshapeFeature["entities"] | undefined,
+    id: string,
+  ): OnshapeFeature["entities"] | undefined =>
+    Array.isArray(items)
+      ? items.find((item: OnshapeFeature["entities"]) => isJsonObject(item) && item.entityId === id)
+      : undefined;
+  const moves: Array<NonNullable<BuiltPartly["sketchMoves"]>[number]> = [];
+  for (const [i, run] of features.entries()) {
+    if (run.featureType !== "newSketch") continue;
+    const sketch = current.find((f) => f.featureId === run.featureId);
+    if (!sketch || sketch.namespace) continue;
+    const { featureId } = sketch;
+    const old = prior.get(featureId);
+    for (const step of models[i + 1]!.sketches.slice(models[i]!.sketches.length)) {
+      for (const { constraintId, entityId, drawn, solved } of step.moves) {
+        if (
+          old &&
+          !isEdited(named(old.entities, entityId), named(sketch.entities, entityId)) &&
+          !isEdited(named(old.constraints, constraintId), named(sketch.constraints, constraintId))
+        )
+          continue;
+        moves.push({ featureId, entityId, drawn, solved });
+      }
+    }
+  }
+  return moves;
+}
+
 /** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
 export const makeBuilder = (
   runtime: FeatureScriptRuntime,
@@ -524,21 +570,53 @@ export const makeBuilder = (
     }
     const { base, comparison, known, baseCenters, arcNames, moves } = judged;
     if (known.size === 0) return null;
+    const inputs = inputsOf(input);
     const draft = rebuiltPast(
       input.draft,
       original,
-      inputsOf(input),
+      inputs,
       sameSelections ? arcNames : new Map([...arcNames.keys()].map((name) => [name, null])),
       false,
       moves,
     );
-    on.onDrawing();
     const changes =
       changesSince(comparison, draft) ??
       changesBetween(
         rebuiltPast(input.draft, original, inputsOf(original), "sync", false, moves),
         draft,
       );
+    if (!sameSelections) {
+      const prior = new Map(original.features.map((f) => [f.featureId, f]));
+      const sketchMoves = reversedDimensions(draft.rebuild, input.features, prior);
+      if (sketchMoves.length) {
+        const omitted = new Set<string>(sketchMoves.map((m) => m.featureId));
+        // Rebuild without the suspect edits. Keeping an entire synced plate
+        // instead would also discard an independent change to its height.
+        for (const { featureId, suppressed } of input.features)
+          if (
+            !suppressed &&
+            [...(changes.shapedBy.get(featureId) ?? [])].some((id) => omitted.has(id))
+          )
+            omitted.add(featureId);
+        const features = input.features.flatMap((f) =>
+          omitted.has(f.featureId) ? (prior.get(f.featureId) ?? []) : f,
+        );
+        const partial = buildPartly({ ...input, features }, original, judged);
+        if (!partial) return null;
+        const { level: _, ...picture } = partial;
+        const byId = new Map(partial.features.map((f) => [f.featureId, f]));
+        return {
+          ...picture,
+          sketchMoves: [...sketchMoves, ...(partial.sketchMoves ?? [])],
+          features: [...input.features, ...(input.bodyEdits ?? [])].map(({ featureId }) =>
+            omitted.has(featureId) || !byId.has(featureId)
+              ? { featureId, status: "NOT_BUILT", message: null, parameterId: null }
+              : byId.get(featureId)!,
+          ),
+        };
+      }
+    }
+    on.onDrawing();
     // partByPart takes every unchanged mesh straight from the synced file.
     const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made);
     if (drawn === "undrawable") return null;
@@ -570,36 +648,99 @@ export const makeBuilder = (
       return stateOf(featureId, ran.get(featureId));
     });
     if (input.bodyEdits && shown.file && shown.made.length) {
-      // Trace only expressions of successful features that changed geometry.
-      // Follow the same qualified table rows used to execute the draft.
-      const used = new Set<string>();
-      const read = (text: string) => {
-        for (const [, name] of text.matchAll(VARIABLE_REFERENCE)) used.add(name!);
-      };
-      const rows = draft.rebuild.features.length - input.features.length;
-      input.features.forEach((f, i) => {
-        if (states[i]?.status !== "OK" || f.suppressed || !changes.features.has(f.featureId))
-          return;
-        const at = rows + i;
-        if (draft.rebuild.models[at]?.geometry === draft.rebuild.models[at + 1]?.geometry) return;
-        if (f.parameters) read(JSON.stringify(f.parameters));
-      });
-      for (const v of input.variables.toReversed())
-        if (used.has(v.name) && "formula" in v) read(v.formula);
-      const drawnVariables = [...used];
+      // Only the maker and its input sketches describe this body's dimensions.
+      // Following every upstream pick also counts unrelated sizes on other bodies.
+      const byId = new Map<string, OnshapeFeature>(input.features.map((f) => [f.featureId, f]));
+      const built = new Set<string>(
+        states.filter((s) => s.status === "OK").map((s) => s.featureId),
+      );
+      const synced = new Set(original.features.map((f) => f.featureId));
       const issues = new Map<OnshapeFeatureId, string>();
       const combined = previewBodies(
         original.onshape,
         input.bodyEdits,
         original.features,
-        { file: shown.file, made: shown.made, doubtful: shown.doubtful },
+        {
+          file: shown.file,
+          made: shown.made,
+          doubtful: shown.doubtful,
+          omitted: states
+            .filter((f) => !built.has(f.featureId) && !synced.has(f.featureId))
+            .map((f) => f.featureId),
+        },
         (f, reason) => issues.set(f.featureId, reason),
+        (text, kind) => runtime.dialogQuantity(draft.rebuild.context, text, kind),
       );
+      const namesIn = (ids: Iterable<string>, drawn: boolean) => {
+        const used = new Set<string>();
+        const read = (text: string) => {
+          for (const [, name] of text.matchAll(VARIABLE_REFERENCE)) used.add(name!);
+        };
+        for (const id of new Set(ids)) {
+          const f = byId.get(id);
+          if (!f || f.suppressed || !changes.features.has(id) || (drawn && !built.has(id)))
+            continue;
+          if (f.parameters) read(JSON.stringify(f.parameters));
+          // A pattern may pick a sketch line as an axis. Its length is unrelated to the copies.
+          if (!f.namespace && f.featureType !== "extrude" && f.featureType !== "revolve") continue;
+          for (const parent of changes.shapedBy.get(id) ?? []) {
+            const sketch = byId.get(parent);
+            if (
+              sketch?.featureType === "newSketch" &&
+              !sketch.suppressed &&
+              (!drawn || built.has(parent))
+            )
+              read(JSON.stringify([sketch.parameters, sketch.constraints]));
+          }
+        }
+        // A size can affect only the spacing or count of newly drawn copies.
+        if (drawn && combined) {
+          for (const f of input.bodyEdits ?? []) {
+            if (
+              f.featureType !== "linearPattern" ||
+              issues.has(f.featureId) ||
+              !Array.isArray(f.parameters)
+            )
+              continue;
+            for (const p of f.parameters)
+              if (
+                isJsonObject(p) &&
+                p.btType === "BTMParameterQuantity-147" &&
+                typeof p.expression === "string"
+              )
+                read(p.expression);
+          }
+        }
+        for (const v of inputs.table.toReversed())
+          if (used.has(v.name) && "formula" in v) read(v.formula);
+        return used;
+      };
+      const parts = readShapeFile(shown.file).header.parts;
+      const made = new Set(shown.made.map((p) => p.partId));
+      const used = namesIn(
+        parts.filter((p) => made.has(p.partId)).flatMap((p) => p.faceFeatureIds.flat()),
+        true,
+      );
+      const missing = new Map<string, Set<string>>();
+      const doubtful = new Set(shown.doubtful.map((p) => p.partId));
+      for (const p of parts) {
+        if (!doubtful.has(p.partId) || !p.name.trim()) continue;
+        for (const name of namesIn(p.faceFeatureIds.flat(), false)) {
+          if (!used.has(name)) continue;
+          const names = missing.get(name) ?? new Set<string>();
+          names.add(p.name);
+          missing.set(name, names);
+        }
+      }
+      const missingParts = Object.fromEntries(
+        [...missing].map(([name, parts]) => [name, [...parts]]),
+      );
+      const drawnVariables = [...used];
       const features = [
         ...states,
         ...input.bodyEdits.map(({ featureId }): CadLocalFeature => ({
           featureId,
-          status: combined ? "OK" : "NOT_BUILT",
+          status: combined && !issues.has(featureId) ? "OK" : "NOT_BUILT",
           message: issues.get(featureId) ?? null,
           parameterId: null,
         })),
@@ -608,12 +749,13 @@ export const makeBuilder = (
         return {
           ...combined,
           drawnVariables,
+          missingParts,
           features,
           bodyPreview: true,
           ...(shown.level && { level: shown.level }),
           missesParts: shown.missesParts,
         };
-      return { ...shown, drawnVariables, features };
+      return { ...shown, drawnVariables, missingParts, features };
     }
     // Resolve while the kernel still has the draft. Never place an assembly on a
     // withheld body or on one whose original occurrence is ambiguous.
