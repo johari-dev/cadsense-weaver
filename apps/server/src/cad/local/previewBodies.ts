@@ -144,7 +144,7 @@ const member = (expr: Expression | undefined, type: string, value: string) =>
   expr.object.name === type &&
   expr.property === value;
 
-function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE" | "VERTEX") {
+function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE") {
   const args = call(expr, "qCreatedBy", 2);
   const id = args && call(args[0], "makeId", 1)?.[0];
   return args && id?.kind === "String" && member(args[1], "EntityType", type) ? id.value : null;
@@ -166,11 +166,8 @@ export function simplePlacement(
       if (union?.kind === "Array") return union.elements.every(direct);
       const points = call(e, "qBodyType", 2);
       if (points && member(points[1], "BodyType", "POINT")) {
-        const id = creator(points[0]!, "VERTEX");
         return (
-          !!id &&
-          parents.has(id) &&
-          !!oneSketchVertex?.(source.text.slice(e.span.start, e.span.end))
+          direct(points[0]!) && !!oneSketchVertex?.(source.text.slice(e.span.start, e.span.end))
         );
       }
       const saved = call(e, "qCompressed", 3);

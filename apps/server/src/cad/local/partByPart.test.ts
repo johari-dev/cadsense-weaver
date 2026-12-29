@@ -2322,6 +2322,7 @@ const planeCases = [
   "offset",
   "three points",
   "saved",
+  "filtered point",
   "line angle",
   "part face",
   "sketch",
@@ -2384,6 +2385,17 @@ it.each(planeCases)(
       'qBodyType(qCreatedBy(makeId("OtherSketch"), EntityType.VERTEX), BodyType.POINT)';
     const cases = {
       default: { features: [], pick: TOP },
+      "filtered point": {
+        features: [
+          guide,
+          other,
+          plane("THREE_POINT", [
+            point("Guide", "line.start"),
+            point("Guide", "line.end"),
+            `qBodyType(${point("OtherSketch", "third")}, BodyType.POINT)`,
+          ]),
+        ],
+      },
       saved: {
         features: [
           guide,
