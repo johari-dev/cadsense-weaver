@@ -904,13 +904,14 @@ it.each(["ready", "repeat", "newer edit", "measuring", "two saves", "later typin
       await act(() =>
         app.cad.set({
           draft: { ...draft, revision: 4, variableChanges: [] },
-          ...rebuilt(null),
+          ...rebuilt(null, 4),
         }),
       );
       await expect.poll(app.model, SLOW).toBe("synced");
       await expect.element(button("Clay view"), SLOW).toBeEnabled();
       expect(button("Measure").element()).toBeDisabled();
-      await act(() => userEvent.fill(field, "55 mm"));
+      await userEvent.fill(field, "55 mm");
+      await act(() => app.cad.set(rebuilt(null)));
       expect(button("Measure").element()).toBeDisabled();
       expect(button("Section").element()).toBeDisabled();
       expect(page.getByText(/does not show your changes yet/).elements()).toHaveLength(0);
