@@ -6090,6 +6090,15 @@ const make = Effect.gen(function* () {
   const previewSeconds = new Map<string, number>();
   const partKey = ({ documentId, workspaceId, elementId }: CadPartStudioRef) =>
     [documentId, workspaceId, elementId].join("/");
+  const readable = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    result: Extract<BranchPreview, { _tag: "ready" }>,
+  ) {
+    const file = yield* models
+      .read({ threadId, source: { _tag: "batch", batchId: result.batchId } })
+      .pipe(Effect.orElseSucceed(() => null));
+    return file?.modelId === result.modelId;
+  });
   const keptPreview = Effect.fnUntraced(function* (
     threadId: ThreadId,
     part: SavedBatch,
@@ -6105,11 +6114,7 @@ const make = Effect.gen(function* () {
     )
       return null;
     const result = previewResult(old);
-    if (result._tag !== "ready") return null;
-    const file = yield* models
-      .read({ threadId, source: { _tag: "batch", batchId: result.batchId } })
-      .pipe(Effect.orElseSucceed(() => null));
-    if (file?.modelId !== result.modelId) return null;
+    if (result._tag !== "ready" || !(yield* readable(threadId, result))) return null;
     return { ...result, draftRevision: part.batch.plan.draftRevision };
   });
 
@@ -6298,14 +6303,31 @@ const make = Effect.gen(function* () {
   // A part or assembly that needs a fallback keeps its local output while
   // following the existing check. Closing the view cannot cancel it.
   const quietFallback = Effect.fnUntraced(function* (threadId: ThreadId, draftRevision: number) {
+    const answer = Effect.gen(function* () {
+      const ref = observed.get(threadId);
+      const value = ref && (yield* SubscriptionRef.get(ref));
+      if (value?.draftRevision !== draftRevision) return null;
+      if (value._tag === "ready" && !(yield* readable(threadId, value))) return "missing" as const;
+      if (value._tag === "unavailable") return "missing" as const;
+      return value._tag === "ready" || value._tag === "failed" ? value : null;
+    });
+    // Only a later viewer can retry after sign-in or Back to draft. A listener
+    // already following a check must never start another on its completion.
+    if (!FiberMap.hasUnsafe(quietChecks, threadId)) {
+      const prior = yield* answer;
+      if (prior !== "missing") return prior;
+      if (agentEdits.get(threadId) !== draftRevision) return null;
+      yield* FiberMap.run(
+        quietChecks,
+        threadId,
+        previewFor(threadId, draftRevision, true, true).pipe(Stream.runDrain),
+        { onlyIfMissing: true },
+      );
+    }
     const check = yield* FiberMap.get(quietChecks, threadId);
     if (Option.isSome(check)) yield* Fiber.await(check.value);
-    const ref = observed.get(threadId);
-    const answer = ref && (yield* SubscriptionRef.get(ref));
-    return answer?.draftRevision === draftRevision &&
-      (answer._tag === "ready" || answer._tag === "failed")
-      ? answer
-      : null;
+    const result = yield* answer;
+    return result === "missing" ? null : result;
   });
 
   const previewFor = (
@@ -6410,10 +6432,20 @@ const make = Effect.gen(function* () {
     return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable)))).pipe(
       Stream.tap((answer) => {
         if (quiet) {
-          if (answer?._tag === "ready") return remember(threadId, answer);
+          if (answer?._tag === "ready" || answer?._tag === "unavailable")
+            return remember(threadId, answer);
           if (answer?._tag !== "failed") return Effect.void;
           const problems = answer.problems.filter(confirmed);
-          if (!problems.length) return Effect.void;
+          if (!problems.length) {
+            // The check reached Onshape. An inconclusive feature state ends
+            // recovery too, without turning it into a refusal.
+            const ref = observed.get(threadId);
+            return ref
+              ? SubscriptionRef.update(ref, (old) =>
+                  old?.draftRevision === draftRevision ? null : old,
+                )
+              : Effect.void;
+          }
           const failed = { ...answer, problems };
           return Effect.gen(function* () {
             yield* remember(threadId, failed);
@@ -6522,6 +6554,8 @@ const make = Effect.gen(function* () {
     if (!ref) return Stream.make(null);
     return SubscriptionRef.changes(ref).pipe(
       Stream.mapEffect((answer) => {
+        if (answer?._tag === "unavailable" && agentEdits.get(threadId) === answer.draftRevision)
+          return Effect.succeed(null);
         // The same local result wakes both the agent and the panel. The panel may still be
         // gathering the document's edits before it announces the preview.
         const expecting =

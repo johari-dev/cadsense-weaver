@@ -5838,6 +5838,76 @@ scenario("Preview: P6 incomplete part and assembly share the quiet drawing", (wo
   }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
 );
 
+// An unavailable check must not keep a later viewer from filling a gap.
+// Back to draft can remove the checked model without changing the revision.
+scenario("Preview: P6 signing in restores a missing quiet drawing", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    world.onRestart(Stream.make({ _tag: "signed-out" }));
+    const reads = world.sessionReads();
+    yield* world.checkDraft();
+    yield* TestClock.adjust("11 seconds");
+    yield* world.preview();
+    assert.isAbove(world.sessionReads(), reads);
+    assert.deepEqual(world.onshape.calls, []);
+    assert.isNull(yield* world.previewStatus());
+    world.onRestart(Stream.make(owner));
+    const reopened = yield* previewed(world).pipe(Effect.forkScoped);
+    yield* TestClock.adjust("1 second");
+    assert.strictEqual((yield* Fiber.join(reopened))._tag, "ready");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("5 seconds")),
+);
+
+// A sign-in retry may itself finish with an inconclusive feature state.
+// Opening another viewer is not permission to keep repeating that edit.
+scenario("Preview: P6 sign-in recovery stops on an unknown feature state", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    world.onshape.interfere({
+      on: isUpdate,
+      after: Effect.sync(() => world.onshape.hideState("Boss")),
+    });
+    yield* world.built();
+    world.onRestart(Stream.make({ _tag: "signed-out" }));
+    yield* world.checkDraft();
+    yield* TestClock.adjust("11 seconds");
+    assert.deepEqual(world.onshape.calls, []);
+    yield* world.preview();
+    world.onRestart(Stream.make(owner));
+    assert.isNull(Option.getOrThrow(yield* world.preview()));
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    const calls = world.onshape.calls.length;
+    assert.isNull(Option.getOrThrow(yield* world.preview()));
+    assert.isNull(yield* world.verdict());
+    assert.strictEqual(world.onshape.calls.length, calls);
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("5 seconds")),
+);
+
+scenario("Preview: P6 Back to draft cannot replay a dropped quiet drawing", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    yield* world.checkDraft();
+    yield* TestClock.adjust("10 seconds");
+    const first = Option.getOrThrow(yield* world.placementPreview().pipe(Stream.runLast));
+    if (first?._tag !== "ready") return assert.fail("missing quiet drawing");
+    const sent = yield* applyAndSettle(world);
+    assert.strictEqual(sent.batchId, first.batchId);
+    assert.strictEqual(sent.state._tag, "ready-to-merge");
+    yield* world.discard;
+    assert.isNull(world.shape());
+    const reopened = yield* previewed(world).pipe(Effect.forkScoped);
+    yield* TestClock.adjust("1 second");
+    const next = yield* Fiber.join(reopened);
+    if (next._tag !== "ready") return assert.fail(next._tag);
+    assert.strictEqual(world.shape()?.batchId, next.batchId);
+    assert.strictEqual(world.displayedModel(), next.modelId);
+    assert.notStrictEqual(next.batchId, first.batchId);
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("5 seconds")),
+);
+
 // Closing a listener cannot swallow a quiet refusal. A listener that stays
 // must use the same check even if it asked before the refusal was known.
 for (const close of [false, true]) {
