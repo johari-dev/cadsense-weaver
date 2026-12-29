@@ -18,6 +18,7 @@ import {
   movesWithoutDeletedFaces,
   prepareComparison,
   entitiesByBody,
+  type BodyMesh,
   type Entity,
   type FeatureListJson,
   type FeatureScriptRuntime,
@@ -136,23 +137,47 @@ const makersOf = ({ createdBy, alsoCreatedBy = [] }: Entity) => {
   return [...new Set(features)] as Array<OnshapeFeatureId>;
 };
 
+type Drawing = Map<
+  Entity["shape"],
+  { readonly mesh: BodyMesh; readonly owned: ReturnType<ReturnType<typeof entitiesByBody>> }
+>;
+
 /** The shape so far as a model file. Its face and edge ids are the engine's own. */
 const modelOf = (
   { geometry, oc }: Rebuild,
   nameOf: (featureId: string) => string,
   bodyIds?: ReadonlySet<string>,
+  previous?: Drawing,
 ) => {
   if (geometry === null || oc === null) return null;
-  const meshes = tessellate(oc, geometry, bodyIds && { bodyIds });
+  const entitiesOf = entitiesByBody(geometry);
+  // The mesh indexes faces, edges and vertices by position. IDs can shift, so check
+  // the exact oriented shapes in order and always write today's IDs and makers below.
+  const meshed = (body: Entity) => {
+    const prior = previous?.get(body.shape);
+    if (!prior) return;
+    const owned = entitiesOf(body.id);
+    for (const kind of ["FACE", "EDGE", "VERTEX"] as const) {
+      const was = prior.owned[kind];
+      if (
+        owned[kind].length !== was.length ||
+        owned[kind].some((e, i) => e.shape !== was[i]!.shape)
+      )
+        return;
+    }
+    return { ...prior.mesh, bodyId: body.id, name: `${body.createdBy.join(".")} (${body.id})` };
+  };
+  const meshes = tessellate(oc, geometry, bodyIds && { bodyIds, meshed });
+  previous?.clear();
   if (meshes.length === 0) return null;
   // Leaving one out would pass for a part that is not there.
   if (meshes.some(({ groups }) => groups.length === 0)) return "undrawable";
-  const entitiesOf = entitiesByBody(geometry);
   const edges = new Map<string, TessellatedEdges>();
   const faceFeatureIds: Record<string, ReadonlyArray<OnshapeFeatureId>> = {};
   const solidParts: Record<string, boolean> = {};
 
-  const bodies = meshes.map(({ bodyId, groups, outline }): TessellatedBody => {
+  const bodies = meshes.map((mesh): TessellatedBody => {
+    const { bodyId, groups, outline } = mesh;
     const owned = entitiesOf(bodyId);
     for (const face of owned.FACE) faceFeatureIds[face.id] = makersOf(face);
     // Nothing is highlighted, so there is one group, with the faces one after another.
@@ -168,6 +193,7 @@ const modelOf = (
     }
     edges.set(bodyId, linesOf(owned.EDGE, outline));
     const body = geometry.entities.get(bodyId);
+    if (body) previous?.set(body.shape, { mesh, owned });
     solidParts[bodyId] = body?.bodyType === "SOLID";
     const maker = body?.createdBy[0] ?? "";
     return {
@@ -599,6 +625,8 @@ export const makeBuilder = (
   // long as the worker keeps the checked original, even across size edits.
   const strictOriginals = new WeakMap<JudgedOriginal, JudgedOriginal>();
 
+  // Only the previous partial mesh is reusable. Coverage is still relative to the synced model.
+  const previousDrawing: Drawing = new Map();
   /** Null when nothing of the change can be shown for certain: then there is only the original. */
   const buildPartly = (
     input: DraftToBuild,
@@ -674,7 +702,7 @@ export const makeBuilder = (
     }
     on.onDrawing();
     // partByPart takes every unchanged mesh straight from the synced file.
-    const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made);
+    const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made, previousDrawing);
     if (drawn === "undrawable") return null;
     const { withheld, ...shown } = partByPart({
       onshape: original.onshape,

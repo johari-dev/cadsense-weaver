@@ -1160,6 +1160,42 @@ it("meshes only replacements and keeps the other synced parts", () => {
   }
 });
 
+// A second edit must still include the first replacement. Reusing by ID can show an old
+// depth, while indexing solely by ID loses an unchanged mesh when earlier features vanish.
+it("keeps the previous drawing's unchanged triangles but rebuilds its current picks", () => {
+  const worker = builder();
+  const base = { ...given(here), onshape };
+  const prepared = worker.prepare("test", base);
+  const mesh = vi.spyOn(engine, "tessellate");
+  try {
+    const draw = (features: ReadonlyArray<object>) => {
+      const input = given(features);
+      const cold = builder().buildPartly(input, base, prepared);
+      mesh.mockClear();
+      const warm = worker.buildPartly(input, base, prepared);
+      expect(warm?.file).toBeDefined();
+      expect(warm).toEqual(cold);
+      const result = mesh.mock.results.at(-1);
+      if (result?.type !== "return") throw new Error("No drawing");
+      return result.value;
+    };
+    const b = changed("B", "14 mm");
+    const [first] = draw(b);
+    const both = changed("A", "12 mm", b);
+    const [a, second] = draw(both);
+    expect(second!.groups === first!.groups).toBe(true);
+    const [edited, third] = draw(changed("A", "13 mm", both));
+    expect(edited!.bodyId).toBe(a!.bodyId);
+    expect(edited!.groups === a!.groups).toBe(false);
+    expect(third!.groups === first!.groups).toBe(true);
+    const [shifted] = draw(b.slice(2));
+    expect(shifted!.bodyId).not.toBe(first!.bodyId);
+    expect(shifted!.groups === first!.groups).toBe(true);
+  } finally {
+    mesh.mockRestore();
+  }
+});
+
 // The worker can confuse an implicit custom-feature read with an explicit size
 // dependency, a missing standard input, or an unverified body in a cut's scope.
 // Exercise both a warm build and a worker restarted from the saved comparison.
