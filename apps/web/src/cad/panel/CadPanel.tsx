@@ -408,8 +408,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const expired =
       (previewDrawing?._tag === "ready" || previewDrawing?._tag === "partial") &&
       previewDrawing.batchId === missingPreview?.id;
-    const rebuild: CadLocalRebuild | null = answer && {
+    const checked = answer && {
       ...answer,
+      result: drawing ?? (isOfDraft(answer.result) ? answer.result : null),
+    };
+    // A failed download makes the file unavailable, not the comparison.
+    const rebuild: CadLocalRebuild | null = checked && {
+      ...checked,
       ...((expired || (needsLocal && answer.result?.stop)) && {
         preview:
           verdict?._tag === "failed"
@@ -420,7 +425,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                 draftRevision: answer.result?.draftRevision ?? copy.draftRevision,
               },
       }),
-      result: drawing ?? (isOfDraft(answer.result) ? answer.result : null),
     };
     const hasChanges = copy.operationCount > 0;
     // Null also means no batch, so only a first answer says which model to open on.
@@ -428,7 +432,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isRebuildKnown = !hasChanges || rebuild !== null || rebuildQuery.error !== null;
     if (!isBatchKnown || !isRebuildKnown) return <Centered title={gt`Loading`} />;
     const before = onScreen?.facts.base === base ? onScreen.facts.source : undefined;
-    const check = studioCheck(copy, rebuild);
+    const check = studioCheck(copy, checked);
     const comparison =
       check.cause && check.file && check.hold
         ? JSON.stringify([
@@ -779,7 +783,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           shownEstimate={onScreen?.estimating ? onScreen.estimate : undefined}
           draft={draft}
           onShowComparison={
-            comparison && !choseComparison ? () => showShape("local", comparison) : null
+            comparison && !choseComparison && !expired ? () => showShape("local", comparison) : null
           }
           restoredRevision={original?.revision ?? (restored ? revision : null)}
           closedWarning={closedWarning}
@@ -862,7 +866,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             expired && missingPreview?.retry
               ? () => {
                   setMissingPreview(null);
-                  showShape("local");
+                  showShape("local", comparison);
                 }
               : null
           }

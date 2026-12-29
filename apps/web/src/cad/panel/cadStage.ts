@@ -342,13 +342,15 @@ export function studioCheck(copy: LocalCopy, rebuild: CadLocalRebuild | null) {
   const cause = verdict?._tag === "disagrees" ? verdict.causes[0] : undefined;
   // A stopped local rebuild can still represent the whole edit. Only
   // a known omission lets an unchecked preview take its place.
-  const omitted = hasCoverage(coverage)
-    ? !!undrawnEdit(coverage)
-    : !!((result?.partly ?? result)?.leftOut.length || result?.partly?.missesParts);
+  const known = hasCoverage(coverage);
+  const missing = known ? undrawnEdit(coverage) : (result?.partly ?? result)?.leftOut[0];
+  const omitted = missing || (!known && result?.partly?.missesParts);
   return {
     cause,
     file,
-    coverage: hasCoverage(coverage) ? coverage : undefined,
+    coverage: known ? coverage : undefined,
+    // Without coverage or a background check the original stop explains the omission.
+    missing: known || (model && preview && (!result?.coverage || coverage)) ? missing : undefined,
     model,
     hold: !!model && !!file && (cause !== undefined || (!omitted && verdict?._tag !== "agrees")),
   };

@@ -142,14 +142,10 @@ export function CadShapeRow(props: {
   const cause =
     localOnScreen || props.check.cause?._tag === "failed" ? props.check.cause : undefined;
   const coverage = estimated ? drawingCoverage(copy, props.shownEstimate) : props.check.coverage;
-  const missing = undrawnEdit(coverage);
+  const missing = estimated ? undrawnEdit(coverage) : props.check.missing;
   const named =
-    missing?.name ??
-    (missing && "featureId" in missing && props.draft?.revision === copy.draftRevision
-      ? [...props.draft.workingFeatures, ...props.draft.baseFeatures].find(
-          (f) => f.featureId === missing.featureId,
-        )?.name
-      : undefined);
+    missing &&
+    omittedName(missing, props.draft?.revision === copy.draftRevision ? props.draft : null);
   const issue =
     cause?._tag === "failed"
       ? gt`Onshape couldn’t build “${{ name: problemName(cause.problem) }}”.`
@@ -728,6 +724,18 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
       }
     />
   );
+}
+
+function omittedName(
+  edit: NonNullable<ReturnType<typeof studioCheck>["missing"]>,
+  draft: CadDraft | null,
+) {
+  if (edit.name?.trim()) return edit.name;
+  if (!("featureId" in edit)) return edit.elementId;
+  const feature =
+    draft?.workingFeatures.find((f) => f.featureId === edit.featureId) ??
+    draft?.baseFeatures.find((f) => f.featureId === edit.featureId);
+  return feature?.name.trim() || edit.featureId;
 }
 
 const showsLocalDraft = (seen: Seen, copy: LocalCopy) =>

@@ -4,6 +4,7 @@ import { page } from "vite-plus/test/browser";
 import { CHANGES, MOVED, problem, rebuiltHere } from "../../../test/fakeCad";
 import { threadWithHistory } from "../../../test/fakeEnvironment";
 import { act } from "../../../test/render";
+import { applyOperations } from "../edit/cadFeatures";
 import {
   button,
   draft,
@@ -315,4 +316,67 @@ it("ignores an earlier comparison while the local file replaces Main", async () 
   await now.click();
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(show).toBeEnabled();
+});
+
+// Without an authored name, try the draft's name and finally the stable id.
+// A legacy partial file can report the same omission without coverage.
+it("keeps the omitted edit named through a background check and its download", async () => {
+  const partial = withoutPreview(3, {
+    partly: {
+      modelId: "incomplete",
+      features: [],
+      made: [{ partId: "plate", name: "Plate" }],
+      doubtful: [],
+      leftOut: rebuiltHere(3, "bolts").leftOut,
+    },
+  });
+  const building = { _tag: "building", draftRevision: 3 } as const;
+  const state = { result: partial, rebuilding: null, preview: building };
+  await using app = await openPanel(
+    {
+      draft: { ...draft, workingFeatures: applyOperations(draft.baseFeatures, draft.operations) },
+      rebuild: state,
+    },
+    { on: threadWithHistory("omission-check", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const warning = (name: string) =>
+    page.getByText("“" + name + "” can’t be shown yet.", { exact: false });
+  expect.soft(warning("Hole 4").elements()).toHaveLength(1);
+  for (const id of ["hole-4", "deleted-id"]) {
+    const gap = {
+      source,
+      features: [{ featureId: OnshapeFeatureId.make(id), name: "", drawn: false }],
+      sizes: [],
+    };
+    await act(() => app.cad.set({ rebuild: { ...state, result: { ...partial, coverage: gap } } }));
+    expect.soft(warning(id === "hole-4" ? "Hole 4" : id).elements()).toHaveLength(1);
+  }
+  const file = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => file.resolve() };
+  app.waiting.of = ["batch"];
+  app.waiting.for = file.promise;
+  await act(() => app.cad.set({ rebuild: { ...state, preview } }));
+  await expect.poll(() => app.asked.at(-1)?._tag).toBe("batch");
+  expect.soft(warning("Hole 4").elements()).toHaveLength(1);
+  file.resolve();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await expect.element(warning("Hole 4")).not.toBeInTheDocument();
+});
+
+it("retries the chosen Onshape drawing after a comparison download fails", async () => {
+  await using app = await openPanel(
+    { draft, rebuild: { ...rebuild, preview, verdict: differs } },
+    { on: threadWithHistory("retry-comparison", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  app.inaccessible.add(ready.batchId);
+  await show.click();
+  const retry = button("Try again");
+  await expect.element(retry, SLOW).toBeEnabled();
+  expect.soft(page.getByText("Onshape built “Plate” differently.").elements()).toHaveLength(1);
+  app.inaccessible.clear();
+  await retry.click();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  expect(show.elements()).toHaveLength(0);
 });
