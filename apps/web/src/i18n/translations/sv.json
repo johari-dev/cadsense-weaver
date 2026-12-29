@@ -4661,11 +4661,15 @@
   "3a6493181d9b4b7d": "Weaver kunde inte jämföra Onshapes form med en från den här datorn. Titta på modellen innan du slår samman.",
   "baf28328121ce132": ["Onshape kunde inte bygga ”", ["name"], "”."],
   "91e670fba94cdf42": ["Onshape byggde ”", ["name"], "” annorlunda."],
-  "3650bdd848ded3ac": [
-    "Det går inte att visa ”",
+  "18847854886b5c07": [
+    "Snabbvy: Det gick inte att kontrollera ”",
     ["name"],
-    "” än. Resultatet visas när Onshape har byggt klart."
+    "” på den här datorn."
   ],
+  "d218fbd8833ef6b9": ["Ändringen kanske inte syns på följande delar: ", ["parts"], "."],
+  "182bd9d9b58904d8": ["På vissa delar kanske ”", ["name"], "” inte syns ännu."],
+  "ec25b017f9ec1859": ["Det går inte att rita ”", ["name"], "” och ", ["count"], " till här än."],
+  "b6d2f2ef937c6e54": ["Det går inte att rita ”", ["name"], "” här än."],
   "5ce0a9e744bc0d05": "Former",
   "561cb97be847181e": "Onshape",
   "c065fcf4f2c4ea5a": [
@@ -4696,13 +4700,6 @@
   "6d19ddf0708e6f89": ["”", ["missing"], "” visar inte ”", ["name"], "” än."],
   "1e856ca50b30c1cc": ["”", ["name"], "” och ", ["count"], " till har inte ritats än."],
   "5ff4daef15e9c082": ["”", ["name"], "” har inte ritats än."],
-  "9d08a0bbb4ffd1db": [
-    "”",
-    ["name"],
-    "” och ",
-    ["count"],
-    " till kan inte visas än. De visas när Onshape har byggt klart dem."
-  ],
   "07666d7c51844529": "Huvud",
   "2924c027ab8ca81d": "Huvud, från Onshape",
   "b33170f529f000d0": "Den här datorn",

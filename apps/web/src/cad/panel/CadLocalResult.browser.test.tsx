@@ -2,7 +2,7 @@ import { cadPanelSlots, type CadModelSlotProps } from "./slots";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { OnshapeFeatureId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { CHANGES, MOVED, problem, rebuiltHere } from "../../../test/fakeCad";
 import { threadWithHistory } from "../../../test/fakeEnvironment";
 import { act, fakeTimers } from "../../../test/render";
@@ -206,9 +206,7 @@ it.each(["feature", "size"] as const)(
     await expect.element(button("Measure"), SLOW).toBeEnabled();
     await expect.poll(app.model, SLOW).toBe("synced");
     const title = page.getByText(
-      "“" +
-        (kind === "feature" ? "Hole 4" : "width") +
-        "” can’t be shown yet. It appears once Onshape has built it.",
+      "“" + (kind === "feature" ? "Hole 4" : "width") + "” can’t be drawn here yet.",
     );
     expect(title.elements()).toHaveLength(0);
     await act(() => app.cad.set({ rebuild: waiting }));
@@ -361,7 +359,7 @@ it.each(["download", "save"])(
     );
     await expect.poll(app.model, SLOW).toBe("local");
     const warning = (name: string) =>
-      page.getByText("“" + name + "” can’t be shown yet.", { exact: false });
+      page.getByText("“" + name + "” can’t be drawn here yet.", { exact: false });
     await expect.element(warning("Hole 4"), SLOW).toBeVisible();
     if (end === "save") {
       using _clock = fakeTimers();
@@ -470,12 +468,69 @@ it("keeps the partial picture and notice steady when local work ends with severa
   await expect.element(page.getByText("Hole 4, Bearing bore"), { timeout: 4000 }).toBeVisible();
   await act(() => app.cad.set({ rebuild: { result: drawing, rebuilding: null } }));
   await expect
-    .element(page.getByText(/“Hole 4” and 1 more can’t be shown yet/).first())
+    .element(page.getByText(/“Hole 4” and 1 more can’t be drawn here yet/).first())
     .toBeVisible();
   expect(box()).toEqual(position);
   expect(frame()).toEqual(before);
   expect(app.model()).toBe("local");
 });
+
+// A quick height is neither a checked drawing nor the worker's old height.
+// Don't label it before the verdict, on Main, or after the real file arrives.
+it.each([true, false])(
+  "labels a quick picture only when kept after a missed size (%s)",
+  async (quick) => {
+    const tower = sizeDraft(3, "48 mm");
+    const size = tower.variableChanges[0]!;
+    await using app = await openPanel(
+      { draft: tower, shapeModelId: "synced", rebuild: { rebuilding: 3, result: null } },
+      { width: 380, on: threadWithHistory("unconfirmed-size-" + quick, 1) },
+    );
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    const frame = () =>
+      app.panel.element().querySelector("[data-cad-frame]")!.getBoundingClientRect().toJSON();
+    const before = frame();
+    const estimate = quick
+      ? {
+          source,
+          draftRevision: 3,
+          baseModelId: "synced",
+          modelId: "raised",
+          ...app.temporaryFile,
+          coverage: { source, sizes: [{ ...size, drawn: true }], features: [] },
+        }
+      : undefined;
+    const message = page.getByText("Quick picture: “width” couldn’t be checked on this computer.");
+    await act(() =>
+      app.cad.set({ rebuild: { rebuilding: 3, result: null, ...(estimate && { estimate }) } }),
+    );
+    await expect.poll(app.model, SLOW).toBe(quick ? "batch" : "synced");
+    expect(message.elements()).toHaveLength(0);
+    const missed = withoutPreview(3, {
+      coverage: { source, sizes: [{ ...size, drawn: false }], features: [] },
+    });
+    await act(() =>
+      app.cad.set({ rebuild: { rebuilding: null, result: missed, ...(estimate && { estimate }) } }),
+    );
+    if (quick) {
+      await expect.element(message, SLOW).toBeVisible();
+      expect(app.panel.element().textContent).not.toContain("once Onshape");
+      expect(button("Measure").element()).toBeDisabled();
+      await main.click();
+      await expect.poll(app.model, SLOW).toBe("synced");
+      await expect.element(message, SLOW).not.toBeInTheDocument();
+      await now.click();
+      await expect.element(message, SLOW).toBeVisible();
+    } else {
+      await expect.element(page.getByText(/“width” can’t be drawn here yet/), SLOW).toBeVisible();
+      expect(message.elements()).toHaveLength(0);
+    }
+    expect(frame()).toEqual(before);
+    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: rebuiltHere(3) } }));
+    await expect.poll(app.model, SLOW).toBe("local");
+    await expect.element(message, SLOW).not.toBeInTheDocument();
+  },
+);
 
 // A terminal estimate is an explicit server decision. Keep that picture only
 // while offered, never promote it to a real model or silently ignore withdrawal.
@@ -507,8 +562,12 @@ it.each(["withdraw", "checked"])(
       coverage: { ...estimate.coverage, sizes: [{ ...mixed.variableChanges[0]!, drawn: false }] },
     });
     await act(() => app.cad.set({ rebuild: { rebuilding: null, result: fallback, estimate } }));
+    expect(app.panel.element().textContent).toContain(
+      "Quick picture: “width” couldn’t be checked on this computer.",
+    );
+    expect(app.panel.element().textContent).not.toContain("once Onshape");
     await expect
-      .element(page.getByText(/“Hole 4” can’t be shown yet/), { timeout: 4000 })
+      .element(page.getByText(/“Hole 4” can’t be drawn here yet/), { timeout: 4000 })
       .toBeVisible();
     expect(app.model()).toBe("batch");
     expect(button("Measure").element()).toBeDisabled();
@@ -523,15 +582,17 @@ it.each(["withdraw", "checked"])(
       app.waiting.for = download.promise;
       await act(() => app.cad.set({ rebuild: { rebuilding: null, result: fallback, preview } }));
       await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("batch");
-      expect.soft(page.getByText(/“Hole 4” can’t be shown yet/).elements()).toHaveLength(1);
+      expect.soft(page.getByText(/“Hole 4” can’t be drawn here yet/).elements()).toHaveLength(1);
       using paint = holdReply(await live.viewer);
       download.resolve();
       await paint.drawn;
       await act(() => {});
-      expect.soft(app.panel.element().textContent).not.toContain("can’t be shown yet");
+      expect.soft(app.panel.element().textContent).not.toContain("can’t be drawn here yet");
       paint.release();
       await expect.element(button("Measure"), SLOW).toBeEnabled();
-      await expect.element(page.getByText(/“Hole 4” can’t be shown yet/)).not.toBeInTheDocument();
+      await expect
+        .element(page.getByText(/“Hole 4” can’t be drawn here yet/))
+        .not.toBeInTheDocument();
     }
   },
 );
@@ -547,7 +608,7 @@ it.each([true, false])(
       revision: 4,
       variableChanges: [
         ...previous.variableChanges,
-        { ...previous.variableChanges[0]!, name: "motorC", expression: "13.8 in" },
+        { ...previous.variableChanges[0]!, name: "pinGap", expression: "6.5 in" },
       ],
     };
     await using app = await openPanel(
@@ -564,8 +625,8 @@ it.each([true, false])(
     using _release = { [Symbol.dispose]: () => file.resolve() };
     app.waiting.of = ["local"];
     app.waiting.for = file.promise;
-    const gap = page.getByText("“motorC” isn’t drawn yet.");
-    const final = page.getByText(/“motorC” can’t be shown yet/);
+    const gap = page.getByText("“pinGap” isn’t drawn yet.");
+    const final = page.getByText(/“pinGap” can’t be drawn here yet/);
     const position = () =>
       app.panel
         .element()
@@ -601,7 +662,7 @@ it.each([true, false])(
                 features: [],
                 sizes: next.variableChanges.map((size) => ({
                   ...size,
-                  drawn: drawn || size.name !== "motorC",
+                  drawn: drawn || size.name !== "pinGap",
                 })),
               },
             }),
@@ -623,14 +684,58 @@ it.each([true, false])(
   },
 );
 
+// Uncertain origin does not prove that the size was missed. Keep known
+// misses first without counting uncertain parts as definite misses.
+it.each([false, true])(
+  "distinguishes uncertain motor parts from confirmed misses (%s)",
+  async (known) => {
+    const sized = sizeDraft(3, "6.5 in");
+    const motor = { ...sized.variableChanges[0]!, name: "pinGap" };
+    const size = {
+      ...motor,
+      drawn: false,
+      uncertainParts: ["Motor", "Side plate"],
+      ...(known && { missingParts: ["Drive cam"] }),
+    };
+    await using app = await openPanel(
+      {
+        draft: { ...sized, variableChanges: [motor] },
+        rebuild: {
+          rebuilding: null,
+          result: rebuiltHere(3, null, { coverage: { source, features: [], sizes: [size] } }),
+        },
+      },
+      { on: threadWithHistory("uncertain-motor-" + known, 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    const text = button(
+      known ? "“Drive cam” doesn’t show “pinGap” yet." : "Some parts may not show “pinGap” yet.",
+    );
+    await expect.element(text, { timeout: 3000 }).toBeVisible();
+    const parts = page.getByText(/Motor, Side plate may not show this change/);
+    await text.click();
+    await now.hover();
+    await expect.element(parts, { timeout: 4000 }).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(parts).not.toBeInTheDocument();
+    await expect.element(text).toHaveFocus();
+    await userEvent.keyboard(known ? "{Enter}" : " ");
+    await expect.element(parts).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(parts).not.toBeInTheDocument();
+    await text.hover();
+    await expect.element(parts, { timeout: 4000 }).toBeVisible();
+  },
+);
+
 it.each([1, 2])("names the %i parts still missing a partially drawn size", async (count) => {
-  const { variableChanges } = sizeDraft(3, "13.8 in");
-  const motor = { ...variableChanges[0]!, name: "motorC" };
-  const missingParts = ["DR-01 Base Plate", "Main Belt"].slice(0, count);
+  const { variableChanges } = sizeDraft(3, "6.5 in");
+  const motor = { ...variableChanges[0]!, name: "pinGap" };
+  const missingParts = ["Mounting bracket", "Drive cam"].slice(0, count);
   const gap = { source, features: [], sizes: [{ ...motor, drawn: false, missingParts }] };
   await using app = await openPanel(
     {
-      draft: { ...sizeDraft(3, "13.8 in"), variableChanges: [motor] },
+      draft: { ...sizeDraft(3, "6.5 in"), variableChanges: [motor] },
       rebuild: { rebuilding: null, result: rebuiltHere(3, null, { coverage: gap }) },
     },
     { on: threadWithHistory("partial-motor-" + count, 1) },
@@ -638,15 +743,15 @@ it.each([1, 2])("names the %i parts still missing a partially drawn size", async
   await expect.poll(app.model, SLOW).toBe("local");
   const text = page.getByText(
     count === 1
-      ? "“DR-01 Base Plate” doesn’t show “motorC” yet."
-      : "“DR-01 Base Plate” and 1 more don’t show “motorC” yet.",
+      ? "“Mounting bracket” doesn’t show “pinGap” yet."
+      : "“Mounting bracket” and 1 more don’t show “pinGap” yet.",
   );
-  expect(app.panel.element().textContent).not.toMatch(/can’t be shown|not checked/);
+  expect(app.panel.element().textContent).not.toMatch(/can’t be drawn here|not checked/);
   await expect.element(text, { timeout: 3000 }).toBeVisible();
   if (count > 1) {
     await text.hover();
     await expect
-      .element(page.getByText("DR-01 Base Plate, Main Belt"), { timeout: 4000 })
+      .element(page.getByText("Mounting bracket, Drive cam"), { timeout: 4000 })
       .toBeVisible();
   }
 });
@@ -692,7 +797,7 @@ it.each(["local", "estimate", "undo", "base"])(
     await act(() => app.cad.set({ draft: next }));
     await act(() => app.cad.set({ rebuild: { ...prior, rebuilding: 4 } }));
     await act(() => app.cad.set({ rebuild: unavailable }));
-    const warning = page.getByText(/“Hole 4” can’t be shown yet/);
+    const warning = page.getByText(/“Hole 4” can’t be drawn here yet/);
     await expect.element(warning, { timeout: 3000 }).toBeVisible();
     expect(app.model()).toBe(quick ? "batch" : "local");
     expect(app.asked).toEqual([]);
@@ -759,12 +864,12 @@ it("leads with the newest undrawn edit and drops its name on Undo", async () => 
     { on: threadWithHistory("newest-omission", 1) },
   );
   await expect.poll(app.model, SLOW).toBe("local");
-  const older = page.getByText(/“Floor” can’t be shown yet/);
+  const older = page.getByText(/“Floor” can’t be drawn here yet/);
   await expect.element(older).toBeVisible();
   await act(() =>
     app.cad.set({ draft: { ...draft, revision: 4 }, rebuild: state(4, [floor, screws]) }),
   );
-  const latest = page.getByText(/“Screw holes” and 1 more can’t be shown yet/);
+  const latest = page.getByText(/“Screw holes” and 1 more can’t be drawn here yet/);
   await expect.element(latest, { timeout: 4000 }).toBeVisible();
   await latest.hover();
   await expect.element(page.getByText("Screw holes, Floor"), { timeout: 4000 }).toBeVisible();
@@ -775,7 +880,7 @@ it("leads with the newest undrawn edit and drops its name on Undo", async () => 
 
 it("lists an older missing feature with a newly partial size", async () => {
   const floor = { ...feature, drawn: false };
-  const motor = { ...sizeDraft(4, "13.8 in").variableChanges[0]!, name: "motorC" };
+  const motor = { ...sizeDraft(4, "6.5 in").variableChanges[0]!, name: "pinGap" };
   const gap = {
     source,
     features: [floor],
@@ -792,12 +897,12 @@ it("lists an older missing feature with a newly partial size", async () => {
       rebuild: { rebuilding: null, result: rebuiltHere(4, null, { coverage: gap }) },
     }),
   );
-  const notice = page.getByText(/“Base Plate” doesn’t show “motorC” yet/);
+  const notice = page.getByText(/“Base Plate” doesn’t show “pinGap” yet/);
   await expect.element(notice, SLOW).toBeVisible();
   expect.soft(notice.element().textContent).toContain("+1");
   await notice.hover();
   await expect
-    .element(page.getByText("motorC (Base Plate), Hole 4"), { timeout: 4000 })
+    .element(page.getByText("pinGap (Base Plate), Hole 4"), { timeout: 4000 })
     .toBeVisible();
 });
 
@@ -828,7 +933,7 @@ it.each([false, true])(
       coverage: { source, sizes: [{ ...size, drawn: false }], features },
     });
     await act(() => app.cad.set({ rebuild: { rebuilding: null, result: worse, estimate } }));
-    const warning = page.getByText(/“Hole 4” can’t be shown yet/);
+    const warning = page.getByText(/“Hole 4” can’t be drawn here yet/);
     if (omitted) await expect.element(warning, SLOW).toBeVisible();
     const next = { ...tower, revision: 4, operations: CHANGES };
     app.asked.length = 0;
@@ -870,8 +975,8 @@ it.each(["worker first", "copy first", "worker finishes", "new file"])(
       coverage: { source, features: [], sizes: [height] },
     });
     const belt = { featureId: OnshapeFeatureId.make("bolts"), name: "Bolt holes", drawn: false };
-    const wall = { ...height, name: "wallHeight", expression: "7.5 in", drawn: false };
-    const floor = { ...wall, name: "zFloorTop", expression: "#zFloorBot + 0.25 in" };
+    const wall = { ...height, name: "ribHeight", expression: "8.5 in", drawn: false };
+    const floor = { ...wall, name: "ribTop", expression: "#ribBase + 0.25 in" };
     const deleted = {
       ...raised,
       revision: 7,
@@ -943,13 +1048,13 @@ it.each(["worker first", "copy first", "worker finishes", "new file"])(
       if (order === "worker finishes") {
         await act(() => app.cad.set({ rebuild: kept(8) }));
         steady();
-        expect.soft(app.panel.element().textContent).not.toContain("wallHeight");
+        expect.soft(app.panel.element().textContent).not.toContain("ribHeight");
         const rows = Promise.withResolvers<void>();
         using _release = { [Symbol.dispose]: () => rows.resolve() };
         app.cad.holdDrafts(rows.promise);
         await act(() => app.cad.set({ draft: taller }));
         expect.soft(message.elements()).toHaveLength(1);
-        expect.soft(app.panel.element().textContent).not.toContain("wallHeight");
+        expect.soft(app.panel.element().textContent).not.toContain("ribHeight");
         await act(() => rows.resolve());
       } else {
         await act(() => app.cad.set({ draft: taller, rebuild: busy }));
@@ -958,8 +1063,8 @@ it.each(["worker first", "copy first", "worker finishes", "new file"])(
         steady();
         const waiting =
           extra.length === 2
-            ? "“wallHeight” and 1 more aren’t drawn yet."
-            : "“wallHeight” isn’t drawn yet.";
+            ? "“ribHeight” and 1 more aren’t drawn yet."
+            : "“ribHeight” isn’t drawn yet.";
         expect.soft(page.getByText(waiting).elements()).toHaveLength(1);
         await act(() => app.cad.set({ rebuild: kept(8) }));
       }
@@ -967,9 +1072,7 @@ it.each(["worker first", "copy first", "worker finishes", "new file"])(
       expect
         .soft(
           page
-            .getByText(
-              `“wallHeight” and ${extra.length} more can’t be shown yet. They appear once Onshape has built them.`,
-            )
+            .getByText(`“ribHeight” and ${extra.length} more can’t be drawn here yet.`)
             .elements(),
         )
         .toHaveLength(1);
@@ -1018,7 +1121,7 @@ it.each([false, true])(
       { on: threadWithHistory("mixed-deletion-" + edited, 1) },
     );
     await expect.poll(app.model, SLOW).toBe("local");
-    const width = page.getByText(/“width” can’t be shown yet/);
+    const width = page.getByText(/“width” can’t be drawn here yet/);
     await expect.element(width, SLOW).toBeVisible();
     const notice = page.getByText("“Bolt holes” is deleted but still shown here. +1");
     {
@@ -1102,7 +1205,9 @@ it.each(["size", "addition", "update"])(
     expect.soft(app.panel.element().textContent).not.toContain("still shown here");
     expect
       .soft(app.panel.element().textContent)
-      .toContain(kind === "size" ? "“Hole 4” can’t be shown yet" : "“width” can’t be shown yet");
+      .toContain(
+        kind === "size" ? "“Hole 4” can’t be drawn here yet" : "“width” can’t be drawn here yet",
+      );
     await act(() => read.resolve());
     await act(() => vi.advanceTimersByTime(1));
     const latest = addition
@@ -1122,7 +1227,7 @@ it.each(["size", "size and feature", "cached", "partial", "estimate"])(
   "waits for the painted Undo before clearing the notice (%s)",
   async (kind) => {
     const restored = sizeDraft(5, "24 in");
-    const band = { ...restored.variableChanges[0]!, name: "bandThk", expression: "0.125 in" };
+    const band = { ...restored.variableChanges[0]!, name: "rimSize", expression: "0.125 in" };
     const prior = {
       ...restored,
       revision: 4,
@@ -1159,8 +1264,8 @@ it.each(["size", "size and feature", "cached", "partial", "estimate"])(
     app.waiting.for = file.promise;
     const notice = page.getByText(
       kind === "size" || kind === "partial" || quick
-        ? "“bandThk” is undone but still shown here."
-        : "“bandThk” and 1 more are undone but still shown here.",
+        ? "“rimSize” is undone but still shown here."
+        : "“rimSize” and 1 more are undone but still shown here.",
     );
     using _clock = fakeTimers();
     await act(() => app.cad.set({ draft: restored, rebuild: { rebuilding: 5, result } }));
@@ -1192,7 +1297,7 @@ it("keeps a fileless omission when Undo removes a different edit", async () => {
     { on: threadWithHistory("fileless-undo", 1) },
   );
   await expect.poll(app.model, SLOW).toBe("synced");
-  const warning = page.getByText(/“Bearing bore” can’t be shown yet/);
+  const warning = page.getByText(/“Bearing bore” can’t be drawn here yet/);
   await expect.element(warning, SLOW).toBeVisible();
   using _clock = fakeTimers();
   await act(() =>
@@ -1264,7 +1369,7 @@ it.each(["missing", "drawn", "first file", "still rebuilding"])(
       { on: threadWithHistory("continuous-omission-" + end, 1) },
     );
     await expect.element(button("Measure"), SLOW).toBeEnabled();
-    const warning = page.getByText(/“Bearing bore” can’t be shown yet/);
+    const warning = page.getByText(/“Bearing bore” can’t be drawn here yet/);
     await expect.element(warning, SLOW).toBeVisible();
     const frame = () =>
       app.panel.element().querySelector("[data-cad-frame]")!.getBoundingClientRect().toJSON();
@@ -1323,7 +1428,9 @@ it.each(["missing", "drawn", "first file", "still rebuilding"])(
       await expect.element(warning).not.toBeInTheDocument();
       await act(() => app.cad.set({ rebuild: { rebuilding: null, result: rebuiltHere(5) } }));
       await expect.element(button("Measure"), SLOW).toBeEnabled();
-      expect(app.panel.element().textContent).not.toMatch(/still shown here|can’t be shown yet/);
+      expect(app.panel.element().textContent).not.toMatch(
+        /still shown here|can’t be drawn here yet/,
+      );
     }
   },
 );
@@ -1351,7 +1458,7 @@ it("clears the estimate omission when the local replacement paints before its re
   await act(() => app.cad.set({ rebuild }));
   await paint.drawn;
   await act(() => {});
-  expect(app.panel.element().textContent).not.toMatch(/isn’t drawn yet|can’t be shown yet/);
+  expect(app.panel.element().textContent).not.toMatch(/isn’t drawn yet|can’t be drawn here yet/);
 });
 
 // A worker frame can reach the canvas before show resolves. The one-second
@@ -1362,7 +1469,7 @@ it.each(["Undo", "estimate"])("keeps the notice off a painted replacement (%s)",
   const width = next.variableChanges[0]!;
   const undo = kind === "Undo";
   const prior = undo
-    ? { ...next, revision: 4, variableChanges: [width, { ...width, name: "bandThk" }] }
+    ? { ...next, revision: 4, variableChanges: [width, { ...width, name: "rimSize" }] }
     : sizeDraft(4, "12 in");
   const result = rebuiltHere(4);
   await using app = await openPanel(
@@ -1428,7 +1535,7 @@ it("keeps a fileless omission when the worker starts before the copy", async () 
     { draft, rebuild: { rebuilding: null, result: local } },
     { on: threadWithHistory("fileless-before-copy", 1) },
   );
-  const warning = page.getByText(/“Hole 4” can’t be shown yet/);
+  const warning = page.getByText(/“Hole 4” can’t be drawn here yet/);
   await expect.element(warning, SLOW).toBeVisible();
   using _clock = fakeTimers();
   await act(() => vi.advanceTimersByTime(2000));
@@ -1464,7 +1571,7 @@ it.each(["replacement", "edit then replace", "replacement then resize", "Undo th
       { on: threadWithHistory("worker-before-copy", 1) },
     );
     await expect.poll(app.model, SLOW).toBe("local");
-    const warning = page.getByText(/“Hole 4” can’t be shown yet/);
+    const warning = page.getByText(/“Hole 4” can’t be drawn here yet/);
     await expect.element(warning, SLOW).toBeVisible();
     const read = Promise.withResolvers<void>();
     using _release = { [Symbol.dispose]: () => read.resolve() };

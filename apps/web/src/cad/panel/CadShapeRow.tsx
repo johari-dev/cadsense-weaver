@@ -37,6 +37,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { Button } from "../../components/ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { TooltipScrollDismissArea } from "../../components/ui/tooltip";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
@@ -245,21 +246,40 @@ export function CadShapeRow(props: {
   const names = showRows
     ? visibleRows.map((row) => row.name)
     : missing.map((edit) => omittedName(edit, noticeDraft));
-  const parts = showRows
-    ? []
-    : missing.map((edit) => ("missingParts" in edit ? edit.missingParts : undefined));
+  const quick =
+    estimateVisible &&
+    rebuild.rebuilding === null &&
+    result &&
+    props.shownEstimate?.modelId === rebuild.estimate?.modelId
+      ? coverage?.sizes.find(
+          (size) =>
+            size.drawn &&
+            props.check.coverage?.sizes.some(
+              (s) => !s.drawn && s.elementId === size.elementId && s.name === size.name,
+            ),
+        )?.name
+      : undefined;
   const actions = showRows
     ? visibleRows.map((row) => (row.deleted ? "deleted" : undone ? "undone" : null))
     : missing.map((edit) => omissionAction(edit, noticeDraft));
   const omission =
-    !checkedOnScreen && !cause && !(props.pickedVersion && shown === "synced") && names.length > 0;
+    !checkedOnScreen &&
+    !cause &&
+    !(props.pickedVersion && shown === "synced") &&
+    (names.length > 0 || !!quick);
   const issue =
     cause?._tag === "failed" ? (
       gt`Onshape couldn’t build “${{ name: problemName(cause.problem) }}”.`
     ) : cause ? (
       gt`Onshape built “${{ name: cause.name }}” differently.`
     ) : omission ? (
-      <UndrawnEdits actions={actions} names={names} parts={parts} pending={!!delayed && !waiting} />
+      <UndrawnEdits
+        actions={actions}
+        names={names}
+        edits={showRows ? [] : missing}
+        quick={quick}
+        pending={!!delayed && !waiting}
+      />
     ) : !estimated && props.check.missesParts && preview && !checkedOnScreen ? (
       gt`Some of your changes are not shown`
     ) : null;
@@ -971,29 +991,40 @@ function omissionAction(edit: Omissions[number], draft: CadDraft | null) {
 function UndrawnEdits({
   actions,
   names,
-  parts,
+  edits,
+  quick,
   pending,
 }: {
   readonly actions: readonly ("deleted" | "undone" | null)[];
   readonly names: readonly string[];
-  readonly parts: readonly (readonly string[] | undefined)[];
+  readonly edits: readonly Omissions[number][];
+  readonly quick: string | undefined;
   readonly pending: boolean;
 }) {
   const gt = useGT();
-  const name = names[0]!;
-  const first = parts[0];
-  const missing = first?.[0];
-  const count = (missing ? first.length : names.length) - 1;
-  const details =
-    missing && names.length === 1
-      ? first
-      : names.map((label, index) => {
-          const omitted = parts[index];
-          return omitted?.length ? `${label} (${omitted.join(", ")})` : label;
-        });
+  const name = names[0];
+  const warning = quick
+    ? gt`Quick picture: “${{ name: quick }}” couldn’t be checked on this computer.`
+    : null;
+  const first = edits[0];
+  const known = first && "missingParts" in first ? first.missingParts : undefined;
+  const uncertain = first && "uncertainParts" in first && first.uncertainParts?.length;
+  const missing = known?.[0];
+  const count = (missing ? known.length : names.length) - 1;
+  const details = names.map((label, index) => {
+    const edit = edits[index];
+    if (!edit || !("elementId" in edit)) return label;
+    const absent = edit.missingParts?.join(", ");
+    const maybe = edit.uncertainParts?.join(", ");
+    const list = [absent, maybe && gt`${{ parts: maybe }} may not show this change.`]
+      .filter(Boolean)
+      .join(". ");
+    return !list ? label : names.length === 1 ? list : `${label} (${list})`;
+  });
   const mixed = actions[0] && actions.some((action) => action !== actions[0]);
-  const text =
-    actions[0] === "undone"
+  const text = !name
+    ? null
+    : actions[0] === "undone"
       ? count && !mixed
         ? gt`“${{ name }}” and ${{ count }} more are undone but still shown here.`
         : gt`“${{ name }}” is undone but still shown here.`
@@ -1005,22 +1036,37 @@ function UndrawnEdits({
           ? count
             ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
             : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
-          : pending
-            ? count
-              ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
-              : gt`“${{ name }}” isn’t drawn yet.`
-            : count
-              ? gt`“${{ name }}” and ${{ count }} more can’t be shown yet. They appear once Onshape has built them.`
-              : gt`“${{ name }}” can’t be shown yet. It appears once Onshape has built it.`;
+          : uncertain
+            ? gt`Some parts may not show “${{ name }}” yet.`
+            : pending && !quick
+              ? count
+                ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
+                : gt`“${{ name }}” isn’t drawn yet.`
+              : count
+                ? gt`“${{ name }}” and ${{ count }} more can’t be drawn here yet.`
+                : gt`“${{ name }}” can’t be drawn here yet.`;
   return (
     <p className="flex h-14 items-center justify-center font-medium">
-      <SharedTooltipTrigger
-        label={details.join(", ")}
-        render={<span tabIndex={0} className="line-clamp-3 leading-4" />}
-      >
-        {text}
-        {(missing || mixed) && names.length > 1 ? ` +${names.length - 1}` : null}
-      </SharedTooltipTrigger>
+      <Popover>
+        <PopoverTrigger openOnHover className="cursor-pointer">
+          <span className="line-clamp-3 text-center leading-4">
+            {warning}
+            {warning && text ? " " : null}
+            {text}
+            {(missing || uncertain || mixed) && names.length > 1 ? ` +${names.length - 1}` : null}
+          </span>
+        </PopoverTrigger>
+        <PopoverPopup
+          side="top"
+          tooltipStyle
+          aria-label={gt`Notice details`}
+          className="max-w-80 wrap-anywhere"
+        >
+          <div className="max-h-[calc(var(--available-height)-0.5rem)] overflow-y-auto leading-snug">
+            {details.join(", ") || warning}
+          </div>
+        </PopoverPopup>
+      </Popover>
     </p>
   );
 }
