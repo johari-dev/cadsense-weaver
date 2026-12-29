@@ -131,7 +131,7 @@ const registerDesktopSchemePrivileges = Effect.sync(registerDesktopSchemePrivile
 
 export const layerSchemePrivileges = Layer.effectDiscard(registerDesktopSchemePrivileges);
 
-const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
+export const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   request: Request,
   assetDirectory: string,
 ) {
@@ -189,7 +189,7 @@ const netFetch = (url: string, init: RequestInit) =>
   });
 
 /** Development only: serves the app origin from the Vite dev server. */
-const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
+export const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
   request: Request,
   targetOrigin: URL,
 ) {

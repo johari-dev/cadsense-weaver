@@ -499,7 +499,7 @@ export default defineConfig(({ command, mode }) => {
       manifest: true,
       sourcemap: buildSourcemap,
       rolldownOptions: {
-        // The second page is only for the server's headless browser, which draws CAD pictures with it.
+        // The desktop renderer and standalone server use the same CAD picture page.
         input: ["index.html", "cad-picture.html"],
         output: {
           // PDF.js resolves decoder modules and ICC data relative to wasmUrl.

@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import { sameJson } from "../mirror/featureList.ts";
 import * as CadModels from "../models/CadModels.ts";
 import { type LatestShape, refusedEdits } from "./latestShape.ts";
 
@@ -54,7 +55,9 @@ export const reasonOf = (draft: CadDraft, stop: CadLocalStop | null) => {
 };
 
 /** What the local shape lacks, which can be more than the draft's changes. */
-const gapsOf = (draft: CadDraft, { features, stop }: CadLocalResult): ReadonlyArray<string> => {
+const gapsOf = (draft: CadDraft, result: CadLocalResult): ReadonlyArray<string> => {
+  const { features } = result.partly ?? result;
+  const stop = result.partly ? null : result.stop;
   const nameOf = namesOf(draft);
   const list = (ids: ReadonlyArray<OnshapeFeatureId>, what: string) => {
     if (ids.length === 0) return [];
@@ -83,53 +86,92 @@ export const shapeFrom = (
 ): LatestShape => {
   const reason = reasonOf(draft, result.stop);
   const absent = new Set(result.leftOut.map(({ featureId }) => featureId));
-  const isShown = (operation: CadOperation) =>
-    !absent.has(
-      operation._tag === "delete-feature" ? operation.featureId : operation.feature.featureId,
-    );
+  const coverage = result.coverage;
+  const isShown = (operation: CadOperation) => {
+    const id =
+      operation._tag === "delete-feature" ? operation.featureId : operation.feature.featureId;
+    return coverage
+      ? coverage.features.some((one) => one.featureId === id && one.drawn)
+      : !absent.has(id);
+  };
   return {
     modelId,
     source: "local",
     missing: draft.operations.filter((one) => !isShown(one)),
     included: draft.operations.filter(isShown),
     outdated: [],
-    // The rebuild starts from them.
-    missingValues: [],
+    missingValues: coverage
+      ? draft.variableChanges.filter(
+          ({ elementId, name }) =>
+            !coverage.sizes.some(
+              (size) => size.elementId === elementId && size.name === name && size.drawn,
+            ),
+        )
+      : [],
     outdatedValues: [],
     doubts: [
       ...refusedEdits(draft),
       ...(reason === null ? [] : [reason]),
       ...gapsOf(draft, result),
+      ...(coverage
+        ? [...coverage.features, ...coverage.sizes].flatMap((one) =>
+            !one.drawn && one.reason ? [one.reason] : [],
+          )
+        : []),
+      ...(result.partly?.doubtful.map(
+        (part) => `"${part.name}" may still have its synced shape.`,
+      ) ?? []),
+      ...(result.partly?.missesParts ? ["Some new parts are missing."] : []),
     ],
     idInShape: (featureId) => featureId,
   };
 };
 
-/**
- * The draft as it is now, rebuilt on this computer. Never fails, because there is always the last
- * shape that Onshape built to show instead.
- */
+/** Only a saved result can be drawn. The panel can also hold estimates and older display files. */
+const matches = (draft: CadDraft, result: CadLocalResult) =>
+  result.draftRevision === draft.revision &&
+  result.coverage !== undefined &&
+  sameJson(result.coverage.source, draft.manifest?.source);
+
 export const localShape = Effect.fn("cad.localShape")(
-  function* (threadId: ThreadId) {
+  function* (threadId: ThreadId, initial?: CadDraft) {
     const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
     const mirror = yield* CadMirror.CadMirror;
     const models = yield* CadModels.CadModels;
-    // On its own, because parts of it cannot be interrupted, and a wait for it must be.
-    const rebuilding = yield* Effect.forkDetach(rebuilds.rebuild({ threadId }));
-    const result = yield* Fiber.join(rebuilding);
-    const draft = yield* mirror.readDraft({ threadId });
-    const { draftRevision, modelId } = result;
+    const before = initial ?? (yield* mirror.readDraft({ threadId }));
+    const saved = yield* rebuilds.current({ threadId });
+    const ready = [saved.result, saved.partPicture?.result].find(
+      (one): one is CadLocalResult =>
+        !!one && matches(before, one) && !!(one.modelId ?? one.partly?.modelId),
+    );
+    // A rebuild can outlive the caller's wait. It never asks Onshape.
+    const result =
+      ready ?? (yield* Fiber.join(yield* Effect.forkDetach(rebuilds.rebuild({ threadId }))));
+    const draft = ready ? before : yield* mirror.readDraft({ threadId });
+    const { draftRevision } = result;
     if (draftRevision !== draft.revision)
       return none(
         "The draft was edited while this computer rebuilt it. Look again to see it.",
         draft,
       );
     const reason = reasonOf(draft, result.stop);
-    if (modelId === null)
+    const modelId = result.modelId ?? result.partly?.modelId;
+    if (!modelId)
       return none(reason ?? "Rebuilt on this computer, the draft makes no solid part yet.", draft);
 
+    // A new, unlinked part has no source to compare. Only its fresh rebuild can be used.
+    if (draft.manifest ? !matches(draft, result) : result.coverage || result.partly)
+      return none("There is no drawing evidence for this revision of this part.", draft);
+    const shape = shapeFrom(draft, result, modelId);
+    if (!shape.included.length && shape.missingValues.length === draft.variableChanges.length)
+      return none(shape.doubts.join(" ") || "No current edit is in the drawing.", draft);
     yield* models.read({ threadId, source: { _tag: "local", draftRevision, modelId } });
-    return { reason, draft, shape: shapeFrom(draft, result, modelId) } satisfies LocalShape;
+    const { partly } = result;
+    return {
+      reason,
+      draft,
+      shape: partly ? { ...shape, isWithdrawn: () => rebuilds.isBlocked(partly) } : shape,
+    } satisfies LocalShape;
   },
   Effect.timeoutOption(WAIT),
   Effect.map(

@@ -3,12 +3,15 @@
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import {
+  type CadPictureOptions,
+  type CadPictureResult,
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserCommand as DesktopBrowserCommandType,
   type PreviewAutomationLoadError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -40,6 +43,10 @@ export class DesktopBrowserChannel extends Context.Service<
   DesktopBrowserChannel,
   {
     readonly available: boolean;
+    readonly drawCadPicture: (
+      modelId: string,
+      options: CadPictureOptions,
+    ) => Effect.Effect<CadPictureResult>;
     /** Subscribe before checking so concurrent attaches cannot be missed. */
     readonly awaitAttached: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
     readonly detached: Stream.Stream<DesktopTabKey>;
@@ -78,15 +85,41 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   const inbound = new Map<string, Queue.Queue<string>>();
   const writeLock = yield* Semaphore.make(1);
 
-  const command = (message: DesktopBrowserCommandType) =>
+  const pictures = new Map<string, Deferred.Deferred<CadPictureResult>>();
+  const offline: CadPictureResult = {
+    _tag: "failed",
+    reason: "desktop",
+    detail: "The desktop renderer is unavailable.",
+  };
+  let closed = false;
+  const send = (message: DesktopBrowserCommandType) =>
     writeLock.withPermits(1)(
-      encodeCommand(message).pipe(
-        Effect.flatMap((line) => writeLine(`${line}\n`)),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("desktop browser command failed", { cause }),
+      encodeCommand(message).pipe(Effect.flatMap((line) => writeLine(`${line}\n`))),
+    );
+
+  const command = (message: DesktopBrowserCommandType) =>
+    send(message).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("desktop browser command failed", { cause })),
+    );
+
+  const drawCadPicture = Effect.fn("DesktopBrowserChannel.drawCadPicture")(function* (
+    modelId: string,
+    options: CadPictureOptions,
+  ) {
+    if (closed) return offline;
+    const id = NodeCrypto.randomUUID();
+    const answer = yield* Deferred.make<CadPictureResult>();
+    pictures.set(id, answer);
+    return yield* send({ type: "cadPicture", id, modelId, options }).pipe(
+      Effect.andThen(Deferred.await(answer)),
+      Effect.orElseSucceed(() => offline),
+      Effect.ensuring(
+        Effect.suspend(() =>
+          pictures.delete(id) && !closed ? command({ type: "cancelCadPicture", id }) : Effect.void,
         ),
       ),
     );
+  });
 
   yield* input.pipe(
     Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
@@ -94,6 +127,11 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
     Stream.runForEach((decoded) => {
       if (Option.isNone(decoded)) return Effect.void;
       const event = decoded.value;
+      if (event.type === "cadPicture") {
+        const answer = pictures.get(event.id);
+        pictures.delete(event.id);
+        return answer ? Deferred.succeed(answer, event.result).pipe(Effect.asVoid) : Effect.void;
+      }
       const key = { threadId: event.threadId, tabId: event.tabId };
       const id = keyOf(key);
       switch (event.type) {
@@ -128,6 +166,10 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
     Effect.catchCause((cause) => Effect.logWarning("desktop browser channel stopped", { cause })),
     Effect.ensuring(
       Effect.sync(() => {
+        closed = true;
+        for (const answer of pictures.values())
+          Deferred.doneUnsafe(answer, Effect.succeed(offline));
+        pictures.clear();
         shownTabs.clear();
         loadFailures.clear();
       }),
@@ -201,6 +243,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
 
   return DesktopBrowserChannel.of({
     available: true,
+    drawCadPicture,
     awaitAttached: Effect.fn("DesktopBrowserChannel.awaitAttached")(function (key, timeout) {
       return Effect.scoped(
         Effect.gen(function* () {
@@ -279,6 +322,9 @@ const make = Effect.gen(function* () {
   if (inputFd === undefined || controlFd === undefined) {
     return DesktopBrowserChannel.of({
       available: false,
+      drawCadPicture: Effect.fn("DesktopBrowserChannel.drawCadPicture")(() =>
+        Effect.die("No desktop app is attached to this server."),
+      ),
       awaitAttached: Effect.fn("DesktopBrowserChannel.awaitAttached")(function () {
         return Effect.succeed(false);
       }),

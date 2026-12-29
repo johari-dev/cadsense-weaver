@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Names download files on the shared disk.
 /** The manager owns the single debugger attachment; the relay shares it. */
 import {
+  type CadPictureOptions,
+  type CadPictureResult,
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
@@ -246,7 +248,9 @@ export class DesktopBrowserHost extends Context.Service<
   }
 >()("@t3tools/desktop/preview/DesktopBrowserHost") {}
 
-export const make = Effect.gen(function* () {
+export const makeWithPictures = Effect.fnUntraced(function* (
+  draw: (modelId: string, options: CadPictureOptions) => Effect.Effect<CadPictureResult>,
+) {
   const outbox = yield* PubSub.unbounded<DesktopBrowserEventType>();
   const pointers = yield* PubSub.sliding<{
     readonly key: DesktopBrowserTabKey;
@@ -1018,10 +1022,38 @@ export const make = Effect.gen(function* () {
     if (tabs.has(keyOf(key))) emit({ type: "loadFailed", ...key, ...failure });
   };
 
+  // The backend serializes pictures. Let tab commands continue while the worker draws.
+  let picture: { id: string; fiber: Fiber.Fiber<void> } | undefined;
+  const cancelPicture = () => {
+    if (picture) runFork(Fiber.interrupt(picture.fiber));
+    picture = undefined;
+  };
+
   const handleCommandLine = (line: string) =>
     Effect.sync(() => {
       const command = decodeCommand(line);
       if (Option.isNone(command)) return;
+      if (command.value.type === "cancelCadPicture") {
+        if (picture?.id === command.value.id) cancelPicture();
+        return;
+      }
+      if (command.value.type === "cadPicture") {
+        const { id, modelId, options } = command.value;
+        cancelPicture();
+        const fiber = runFork(
+          draw(modelId, options).pipe(
+            Effect.flatMap((result) => PubSub.publish(outbox, { type: "cadPicture", id, result })),
+            Effect.asVoid,
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (picture?.id === id) picture = undefined;
+              }),
+            ),
+          ),
+        );
+        picture = { id, fiber };
+        return;
+      }
       if (command.value.type === "turn") {
         if (command.value.active) agentTurns.add(command.value.threadId);
         else endAgentTurn(command.value.threadId);
@@ -1094,6 +1126,7 @@ export const make = Effect.gen(function* () {
       // The backend that asked for these sizes has gone.
       Stream.ensuring(
         Effect.sync(() => {
+          cancelPicture();
           for (const tab of tabs.values()) setViewerSize(tab, null);
         }),
       ),
@@ -1111,4 +1144,5 @@ export const make = Effect.gen(function* () {
   });
 });
 
+export const make = makeWithPictures(() => Effect.die("No picture renderer in this host."));
 export const layer = Layer.effect(DesktopBrowserHost, make);

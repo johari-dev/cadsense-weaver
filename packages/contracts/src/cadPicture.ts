@@ -31,27 +31,33 @@ export type CadPictureView = typeof CadPictureView.Type;
 export const CAD_PICTURE_MAX_VIEWS = 4;
 
 /** What the server asks the picture page (apps/web/src/cad/pictures) to draw. */
-export interface CadPictureRequest {
-  readonly byteLength: number;
-  readonly views: ReadonlyArray<CadPictureView>;
+export const CadPictureOptions = Schema.Struct({
+  views: Schema.Array(CadPictureView).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(CAD_PICTURE_MAX_VIEWS),
+  ),
   /** Part ids, part names or feature ids. Empty fits everything drawn. */
-  readonly fit: ReadonlyArray<string>;
+  fit: Schema.Array(Schema.String),
   /** Part ids or names. Empty draws every part. */
-  readonly only: ReadonlyArray<string>;
-  readonly hide: ReadonlyArray<string>;
+  only: Schema.Array(Schema.String),
+  hide: Schema.Array(Schema.String),
   /** By part id, the whole `CadPart.transform` of parts that are somewhere else by now than in the file. */
-  readonly places?: Readonly<Record<string, ReadonlyArray<number>>>;
+  places: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.Finite))),
   /** Part ids, part names or feature ids, drawn in blue. The picture lists the `name` of any it cannot find. */
-  readonly highlight: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  highlight: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /** Says what blue stands for. Printed only when something is. */
-  readonly highlightCaption: string;
-  readonly names: boolean;
+  highlightCaption: Schema.String,
+  names: Schema.Boolean,
   /** A point in mm to draw a ring around, over whatever is in front of it. */
-  readonly mark?: typeof CadMillimeters.Type;
+  mark: Schema.optionalKey(CadMillimeters),
   /** Printed above the views, so the picture says what it is wherever it ends up. */
-  readonly caption: ReadonlyArray<{ readonly text: string; readonly warning: boolean }>;
+  caption: Schema.Array(Schema.Struct({ text: Schema.String, warning: Schema.Boolean })),
   /** No view after the first starts unless it should be done by then, so a huge model still gets an answer. */
-  readonly timeForViewsMs: number;
+  timeForViewsMs: Schema.Finite,
+});
+export type CadPictureOptions = typeof CadPictureOptions.Type;
+export interface CadPictureRequest extends CadPictureOptions {
+  readonly byteLength: number;
 }
 
 export const CadPictureResult = Schema.Union([

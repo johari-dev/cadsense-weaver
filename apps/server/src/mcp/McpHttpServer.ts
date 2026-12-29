@@ -28,6 +28,7 @@ import * as CadAssemblies from "../cad/assembly/CadAssemblies.ts";
 import * as CadBoughtParts from "../cad/assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../cad/assembly/CadPlacedParts.ts";
+import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
 import * as CadPictures from "../cad/pictures/CadPictures.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
@@ -1224,7 +1225,7 @@ export const layerTools = Layer.mergeAll(
         layerCadDriveToolkit,
         // One of them draws at a time, so both must share the service.
         Layer.merge(layerCadViewToolkit, layerCadRobotToolkit).pipe(
-          Layer.provide(CadPictures.layer),
+          Layer.provide(CadPictures.layer.pipe(Layer.provide(DesktopBrowserChannel.layer))),
         ),
         CAD_PLACING_ENABLED ? layerCadPlaceToolkit : Layer.empty,
       )

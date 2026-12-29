@@ -21,6 +21,8 @@ export interface LatestShape {
   readonly modelId: string;
   /** Onshape built the first two. A `local` one is this computer's own rebuild of the draft. */
   readonly source: "synced" | "branch" | "local";
+  /** A background check can reject a partial drawing without changing the draft. */
+  readonly isWithdrawn?: () => boolean;
   /** Draft changes it does not have, as the draft has them now. */
   readonly missing: ReadonlyArray<CadOperation>;
   /** Changes it does have. Empty for a synced shape, which is what the draft is compared with. */
@@ -85,12 +87,17 @@ export const refusedEdits = ({ workingFilesProblem }: CadDraft) =>
 export const latestShape = Effect.fn("cad.latestShape")(function* (
   threadId: ThreadId,
   draft: CadDraft,
+  onlyOnshape = false,
 ) {
   const { manifest } = draft;
   if (manifest === null) return null;
   const models = yield* CadModels.CadModels;
   const batches = yield* CadBatches.CadBatches;
-  const batch = Option.getOrNull(yield* batches.latest({ threadId }).pipe(Stream.runHead));
+  // After Undo the thread can still own a checked branch with changes that are all gone.
+  const batch =
+    onlyOnshape || draft.operations.length || draft.variableChanges.length
+      ? Option.getOrNull(yield* batches.latest({ threadId }).pipe(Stream.runHead))
+      : null;
   const { source } = manifest;
   // An import can bring another Part Studio while the last one's branch is still open.
   const isOfDraft =
