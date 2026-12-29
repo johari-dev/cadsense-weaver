@@ -839,7 +839,7 @@ const reverseSolids = [
   removeBodies(`qSubtraction(${otherSolids}, ${madeBy("copy")})`),
 ];
 
-it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial", "pattern"])(
+it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial", "pattern", "after"])(
   "keeps the mirror on a plate resized %s",
   (order) =>
     run(
@@ -892,13 +892,20 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial",
           ]);
           yield* setValues(world, { thk: "20 mm", unused: "#thk / 2" });
         }
-        if (order === "first" || order === "partial") yield* setValues(world, { thk: "20 mm" });
+        if (order === "first" || order === "partial" || order === "after") yield* setValues(world, { thk: "20 mm" });
         if (order === "shadowed") yield* setValues(world, { width: "90 mm", thk: "20 mm" });
         if (order === "pattern") yield* setValues(world, { thk: "20 mm", unused: "20 mm" });
         yield* world.edit(mine, [
           addLast(reverseSolids[0]!, panel.at(-1)!.featureId),
           addLast(reverseSolids[1]!, reflect.featureId),
         ]);
+        if (order === "after") {
+          const next = custom("cut");
+          yield* world.edit(mine, [
+            addLast(next, reverseSolids[1]!.featureId),
+            addLast(decodeFeature({ ...reflect, featureId: "late" }), next.featureId),
+          ]);
+        }
         if (order === "partial") {
           const unavailable = decodeFeature({
             ...mirrorOf(madeBy("unknown")),
@@ -971,6 +978,7 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial",
           result.partly?.leftOut.map((f) => f.featureId),
           order === "partial"
             ? ["missing", "depends"]
+            : order === "after" ? ["cut", "late"]
             : order.startsWith("insert")
               ? ["missing"]
               : [],
@@ -979,6 +987,7 @@ it.live.each(["first", "last", "insert", "insert + edit", "shadowed", "partial",
           result.coverage?.features.map((f) => f.drawn),
           order === "partial"
             ? [false, false, true, true]
+            : order === "after" ? [true, true, false, false]
             : updated
               ? [false, true, true, true]
               : order === "pattern"
@@ -1080,6 +1089,9 @@ it.live.each(
         exampleBodies({ tool: ["two"], later: ["one"] }),
         [bodyPick("entities", "qAllModifiableSolidBodies()")],
       ],
+      ["sketch pick", exampleBodies({ tool: ["two"], later: ["one"] }), [
+        bodyPick("entities", 'sketchEntityQuery(makeId("tool"), EntityType.VERTEX, "point")'),
+      ]],
       ["no body answer", exampleBodies(), []],
       ["shared body", exampleBodies({ tool: ["two"], later: ["two"] }), []],
       ["other maker", exampleBodies({ tool: ["one"], later: ["two"] }), []],
@@ -1119,7 +1131,7 @@ it.live.each(
   ),
 );
 
-it.live.each(["tool", "plate", "largest", "indexed", "unsupported", "spacing"])(
+it.live.each(["tool", "plate", "largest", "indexed", "unsupported", "spacing", "plane", "sizes"])(
   "keeps a resized drawing with a removed creator and %s selection",
   (mode) =>
     run(
@@ -1156,6 +1168,47 @@ it.live.each(["tool", "plate", "largest", "indexed", "unsupported", "spacing"])(
           }),
         );
         const all = "qBodyType(qEverything(EntityType.BODY), BodyType.SOLID)";
+        if (mode === "plane" || mode === "sizes") {
+          yield* setValues(world, { thk: "20 mm" });
+          if (mode === "plane") {
+            const plane = decodeFeature({
+              btType: "BTMFeature-134", featureId: "plane", featureType: "cPlane", name: "Plane",
+              parameters: [bodyPick("entities", 'sketchEntityQuery(makeId("guide"), EntityType.VERTEX, "point")')],
+            });
+            const copy = decodeFeature({
+              ...reflect,
+              parameters: [
+                ...reflect.parameters!.slice(0, 2),
+                bodyPick("entities", all),
+                bodyPick("mirrorPlane", 'qCreatedBy(makeId("plane"), EntityType.FACE)'),
+              ],
+            });
+            yield* world.edit(mine, [
+              addLast(plane, tool.featureId),
+              addLast(copy, plane.featureId),
+              addLast(removeBodies(`qSubtraction(${all}, ${madeBy("copy")})`), copy.featureId),
+            ]);
+          }
+          const prior = yield* world.rebuild();
+          assert.isDefined(prior.partly);
+          const first = yield* world.until(mine, (s) => !!s.result && s.result.draftRevision > prior.draftRevision).pipe(Effect.forkScoped);
+          yield* world.edit(mine, [{ _tag: "delete-feature", featureId: tool.featureId }]);
+          const result = yield* world.rebuild();
+          const early = yield* Fiber.join(first);
+          assert.strictEqual(early.rebuilding, result.draftRevision);
+          assert.strictEqual(early.result?.partly?.modelId, result.partly?.modelId);
+          for (const height of [0.02, 0.024]) {
+            if (height === 0.024) yield* setValues(world, { thk: "24 mm" });
+            const answer = height === 0.02 ? result : yield* world.rebuild();
+            assert.isTrue(answer.coverage?.features.find((f) => f.featureId === tool.featureId)?.drawn);
+            assert.isFalse(answer.coverage?.features.some((f) => f.featureId !== tool.featureId && f.drawn));
+            const saved = Buffer.from(world.saved.get(mine)!.bytes, "base64");
+            const header = readShapeFile(saved).header;
+            assert.lengthOf(header.parts, 1);
+            assert.closeTo(header.bounds.max[2] - header.bounds.min[2], height, 1e-6);
+          }
+          return;
+        }
         if (mode === "spacing") {
           const pattern = decodeFeature({
             btType: "BTMFeature-134",
@@ -5419,8 +5472,8 @@ it.live("shows the height and mirror across subsets and orders of mixed edits", 
               operations: diffFeatures(base, workingFeatures),
               variableChanges: extra ? [formula, change] : [change],
             };
-            const split = added.findLastIndex((f) => f.featureId === "holes") + 1;
-            assert.deepEqual(bodyEdits(draft) ?? [], added.slice(split));
+            const split = added.findIndex((f) => !cut.includes(f));
+            assert.deepEqual(bodyEdits(draft) ?? [], split < 0 ? [] : added.slice(split));
             const edits = bodyEdits(draft, "estimate") ?? [];
             const result = fullEstimate(file, 1, 1.25, {
               ...sample,

@@ -2465,3 +2465,21 @@ it.each(["default", "offset", "three points", "line angle", "part face", "sketch
     expect(result?.file).toBeNull();
   },
 );
+
+it("mirrors the visible solids when an unrelated change is withheld", () => {
+  const base = {
+    ...given(here),
+    onshape: withPartDetails(onshape, (p) => p, {
+      solids: ["JA", "JB", "JC"],
+      createdBy: { A: ["JA"], B: ["JB"], C: ["JC"] },
+    }),
+  };
+  const result = builder().buildPartly({
+    ...given(changed("C", "35 mm")),
+    changesOnly: true,
+    bodyEdits: decodeFeatures([repeatPair(bodyOf("A"))]),
+  }, base)!;
+  expect(result.bodyPreview).toBe(true);
+  expect(result.doubtful.map((p) => p.partId)).toContain("JC");
+  expect(readShapeFile(result.file!).header.parts).toHaveLength(4);
+});
