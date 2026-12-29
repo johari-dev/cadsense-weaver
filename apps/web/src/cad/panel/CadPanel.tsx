@@ -663,7 +663,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       isSamePart(candidate.source, partSource) &&
       candidate.source.microversionId === partSource.microversionId &&
       (source._tag === "synced" ||
-        (source._tag === "local" && source.draftRevision < copy.draftRevision))
+        (source._tag === "local" && source.draftRevision < candidate.draftRevision))
         ? candidate
         : undefined;
     const offered = isWanted && picked.shape === "synced" ? undefined : estimate;
@@ -929,7 +929,14 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
             estimating={estimating}
-            estimate={estimating ? (offered ?? (replacement && priorEstimate)) : undefined}
+            estimate={
+              estimating
+                ? (offered ??
+                  (source._tag === "local" && source.draftRevision === priorEstimate?.draftRevision
+                    ? priorEstimate
+                    : undefined))
+                : undefined
+            }
             savedSizePending={savedSizePending}
             provisional={provisional}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
@@ -1441,12 +1448,10 @@ function OpenedPartStudio(props: {
   // While a size swap is painting, neither Main nor the previous size's
   // warnings describe the incoming drawing. An explicit Main click is different.
   const swappingSize =
-    (phase === "loading" || phase === "switching") &&
     !props.pickedVersion &&
-    ((source._tag === "synced" &&
-      copy?.operationCount === 0 &&
+    ((copy?.operationCount === 0 &&
       onScreen?.source._tag === "local" &&
-      onScreen.sizes &&
+      !onScreen.source.preview &&
       onScreen.source.draftRevision < copy.draftRevision) ||
       (source._tag === "local" &&
         onScreen?.source._tag === "synced" &&

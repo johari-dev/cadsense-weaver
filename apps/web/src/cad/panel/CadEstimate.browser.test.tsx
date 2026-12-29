@@ -1,7 +1,7 @@
 import { OnshapeElementId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { MOVED, rebuiltHere } from "../../../test/fakeCad";
+import { milestoneOf, MOVED, rebuiltHere } from "../../../test/fakeCad";
 import type { DownloadReply, DownloadRequest } from "../store/downloadModel";
 import { act } from "../../../test/render";
 import { threadWithHistory } from "../../../test/fakeEnvironment";
@@ -373,6 +373,8 @@ it.each(["first edit", "restore"])(
     await using app = await openPanel(
       {
         ...world,
+        // The row already identifies Main before the edit. It disappears on restore.
+        milestones: restore ? [] : [milestoneOf("Gears", 2)],
         draft: restore ? draft : { ...draft, variableChanges: [] },
         rebuild: {
           result: restore ? partial : null,
