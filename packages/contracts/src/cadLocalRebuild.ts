@@ -129,6 +129,17 @@ export const CadLocalResult = Schema.Struct({
    */
   partly: Schema.optionalKey(
     Schema.Struct({
+      /** Dimensioned sketch points that reversed sides, in sketch metres. */
+      sketchMoves: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            featureId: OnshapeFeatureId,
+            entityId: Schema.String,
+            drawn: Schema.Tuple([Schema.Finite, Schema.Finite]),
+            solved: Schema.Tuple([Schema.Finite, Schema.Finite]),
+          }),
+        ),
+      ),
       /** A drawing of whole bodies on the synced mesh. Still request the exact preview. */
       bodyPreview: Schema.optionalKey(Schema.Literal(true)),
       /** Size preview only. A probable result still needs a check for implicit custom feature reads. */

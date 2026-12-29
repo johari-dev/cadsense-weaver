@@ -938,6 +938,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     );
     if (declined) yield* Effect.logInfo("CAD body selection unavailable", { reason: declined });
     const partlyOf = ({
+      sketchMoves,
       level,
       bodyPreview,
       baseCenters,
@@ -957,6 +958,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const isUntold = missesParts && leftOut.length === 0;
       return {
         modelId,
+        ...(sketchMoves?.length && { sketchMoves }),
         ...(bodyPreview && { bodyPreview }),
         ...(!bodyPreview && level && !leftOut.length && { level }),
         ...(centers && { centers, baseCenters }),
