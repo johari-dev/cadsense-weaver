@@ -45,6 +45,7 @@ import {
   ready,
   untrusted,
   merge,
+  sizeDraft,
   withoutPreview,
 } from "./cadShapeTest";
 
