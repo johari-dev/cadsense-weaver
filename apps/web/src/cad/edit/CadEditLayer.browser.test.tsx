@@ -3583,6 +3583,7 @@ it("retries a refused reversal of a shared size queued behind a successful save"
     .mockResolvedValueOnce(
       AsyncResult.failure(Cause.fail(new CadRequestError({ reason: "draft-changed" }))),
     );
+  await act(() => server.deliver("draft"));
   await userEvent.fill(field, "48 mm");
   await userEvent.keyboard("{Enter}");
   await userEvent.fill(field, "80 mm");
