@@ -2,6 +2,7 @@ import type { GeometryReuse } from "../geometry/Reuse.ts";
 import { emptyGeometry, type Entity, type Frame, type GeometryState } from "../geometry/Model.ts";
 import type { Oc, Shape, ShapeSet } from "../geometry/occt.ts";
 import type { SketchPlane } from "../geometry/Sketch.ts";
+import type { SketchMove } from "../geometry/SketchSolver.ts";
 import type { NamedOperations } from "../geometry/Query.ts";
 import { FsMap, FsTagged, keyOf, untag, type FsValue } from "./Value.ts";
 
@@ -55,7 +56,11 @@ export interface ContextState {
   /** The ids of everything that was moved after it was made. */
   readonly moved: ReadonlySet<string>;
   /** Each solved sketch's plane, and the shapes of what it drew. */
-  readonly sketches: readonly { readonly plane: SketchPlane; readonly drawn: ShapeSet<true> }[];
+  readonly sketches: readonly {
+    readonly plane: SketchPlane;
+    readonly drawn: ShapeSet<true>;
+    readonly moves: readonly SketchMove[];
+  }[];
 }
 
 /** One instance of a feature pattern, while the pattern runs its features again under `id`. */
@@ -530,8 +535,8 @@ export class ModelContext {
       this.state = { ...this.state, patternInstances: this.patternInstances.slice(0, at) };
   }
   /** Records what a just-solved sketch drew, and on which plane. */
-  addSketch(plane: SketchPlane, drawn: ShapeSet<true>) {
-    this.state = { ...this.state, sketches: [...this.state.sketches, { plane, drawn }] };
+  addSketch(plane: SketchPlane, drawn: ShapeSet<true>, moves: readonly SketchMove[]) {
+    this.state = { ...this.state, sketches: [...this.state.sketches, { plane, drawn, moves }] };
   }
   /** The plane of the sketch that drew exactly `shape`; not of a copy, or once it has moved. */
   sketchPlane(shape: Shape): SketchPlane | undefined {

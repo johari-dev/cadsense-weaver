@@ -27,6 +27,7 @@ import {
 } from "@t3tools/featurescript";
 
 import { resolveCenters } from "../mates/resolveCenters.ts";
+import { isEdited, isJsonObject } from "../batch/sameFeatureJson.ts";
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
@@ -86,6 +87,13 @@ export interface Original extends Pick<
 
 /** A draft of such a part, shown part by part. See `partByPart`. */
 export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
+  /** A sketch edit placed a point on the other side of its dimension. Sketch coordinates in metres. */
+  readonly sketchMoves?: ReadonlyArray<{
+    readonly featureId: OnshapeFeatureId;
+    readonly entityId: string;
+    readonly drawn: readonly [number, number];
+    readonly solved: readonly [number, number];
+  }>;
   readonly bodyPreview?: true;
   readonly drawnVariables?: readonly string[];
   readonly centers?: ReadonlyArray<CadMateCenter>;
@@ -348,6 +356,42 @@ export interface JudgedOriginal {
   readonly baseCenters: ReadonlyArray<CadMateCenter>;
 }
 
+// Table changes can legitimately move a synced point through the origin. Check
+// only its own geometry and dimension, including a new sketch’s initial drawing.
+function reversedDimensions(
+  { features, models }: Rebuild,
+  current: readonly OnshapeFeature[],
+  prior: ReadonlyMap<OnshapeFeatureId, OnshapeFeature>,
+) {
+  const named = (
+    items: OnshapeFeature["entities"] | undefined,
+    id: string,
+  ): OnshapeFeature["entities"] | undefined =>
+    Array.isArray(items)
+      ? items.find((item: OnshapeFeature["entities"]) => isJsonObject(item) && item.entityId === id)
+      : undefined;
+  const moves: Array<NonNullable<BuiltPartly["sketchMoves"]>[number]> = [];
+  for (const [i, run] of features.entries()) {
+    if (run.featureType !== "newSketch") continue;
+    const sketch = current.find((f) => f.featureId === run.featureId);
+    if (!sketch || sketch.namespace) continue;
+    const { featureId } = sketch;
+    const old = prior.get(featureId);
+    for (const step of models[i + 1]!.sketches.slice(models[i]!.sketches.length)) {
+      for (const { constraintId, entityId, drawn, solved } of step.moves) {
+        if (
+          old &&
+          !isEdited(named(old.entities, entityId), named(sketch.entities, entityId)) &&
+          !isEdited(named(old.constraints, constraintId), named(sketch.constraints, constraintId))
+        )
+          continue;
+        moves.push({ featureId, entityId, drawn, solved });
+      }
+    }
+  }
+  return moves;
+}
+
 /** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
 export const makeBuilder = (
   runtime: FeatureScriptRuntime,
@@ -532,13 +576,41 @@ export const makeBuilder = (
       false,
       moves,
     );
-    on.onDrawing();
     const changes =
       changesSince(comparison, draft) ??
       changesBetween(
         rebuiltPast(input.draft, original, inputsOf(original), "sync", false, moves),
         draft,
       );
+    if (!sameSelections) {
+      const prior = new Map(original.features.map((f) => [f.featureId, f]));
+      const sketchMoves = reversedDimensions(draft.rebuild, input.features, prior);
+      if (sketchMoves.length) {
+        const omitted = new Set<string>(sketchMoves.map((m) => m.featureId));
+        // Rebuild without the suspect edits. Keeping an entire synced plate
+        // instead would also discard an independent change to its height.
+        for (const { featureId } of input.features)
+          if ([...(changes.shapedBy.get(featureId) ?? [])].some((id) => omitted.has(id)))
+            omitted.add(featureId);
+        const features = input.features.flatMap((f) =>
+          omitted.has(f.featureId) ? (prior.get(f.featureId) ?? []) : f,
+        );
+        const partial = buildPartly({ ...input, features }, original, judged);
+        if (!partial) return null;
+        const { level: _, ...picture } = partial;
+        const byId = new Map(partial.features.map((f) => [f.featureId, f]));
+        return {
+          ...picture,
+          sketchMoves: [...sketchMoves, ...(partial.sketchMoves ?? [])],
+          features: [...input.features, ...(input.bodyEdits ?? [])].map(({ featureId }) =>
+            omitted.has(featureId) || !byId.has(featureId)
+              ? { featureId, status: "NOT_BUILT", message: null, parameterId: null }
+              : byId.get(featureId)!,
+          ),
+        };
+      }
+    }
+    on.onDrawing();
     // partByPart takes every unchanged mesh straight from the synced file.
     const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made);
     if (drawn === "undrawable") return null;

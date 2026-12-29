@@ -1933,3 +1933,93 @@ it("evaluates standard body queries on the synced parts", () => {
     expect(reasons[0], pick).toMatch(/query|order|synced list/i);
   }
 });
+// A positive ordered distance can contradict a drawn point. Letting its cut through,
+// losing an independent size, or carrying its warning over to a corrected sketch are
+// all wrong. A movement driven only by changing a synced variable is intentional.
+const located = (x: number, length: string, reverse = false) => {
+  const [sketch, cut] = disc("Bore", x, "20 mm", { cuts: "Plate", radius: 1 });
+  return [
+    {
+      ...sketch!,
+      constraints: [
+        {
+          btType: "BTMSketchConstraint-2",
+          constraintType: "DISTANCE",
+          entityId: "across",
+          parameters: [
+            query(
+              reverse ? "externalSecond" : "externalFirst",
+              'qCreatedBy(makeId("Origin"), EntityType.VERTEX)',
+            ),
+            {
+              btType: "BTMParameterString-149",
+              parameterId: reverse ? "localFirst" : "localSecond",
+              value: "round.center",
+            },
+            choice("direction", "DimensionDirection", "HORIZONTAL"),
+            choice("alignment", "DimensionAlignment", "ALIGNED"),
+            { btType: "BTMParameterQuantity-147", parameterId: "length", expression: length },
+          ],
+        },
+      ],
+    },
+    cut!,
+  ];
+};
+it("reports a flipped sketch and leaves its cut out while retaining the resized plate", () => {
+  const start = disc("Plate", 0, "10 mm");
+  const base = { ...given(start), onshape: asOnshape(start) };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const resized = disc("Plate", 0, "12 mm");
+  const without = worker.buildPartly(given(resized), base, prepared)!;
+  for (const reverse of [false, true, false]) {
+    const result = worker.buildPartly(
+      given([...resized, ...located(-3, "3 mm", reverse)]),
+      base,
+      prepared,
+    )!;
+    if (reverse) {
+      expect(result.sketchMoves).toBeUndefined();
+      expect(result.features.map((f) => f.status)).toEqual(["OK", "OK", "OK", "OK"]);
+      expect(result.file).not.toEqual(without.file);
+      continue;
+    }
+    expect(result.sketchMoves).toEqual([
+      {
+        featureId: "BoreSketch",
+        entityId: "round",
+        drawn: [-0.003, 0],
+        solved: [expect.closeTo(0.003, 8), 0],
+      },
+    ]);
+    expect(result.features.map((f) => f.status)).toEqual(["OK", "OK", "NOT_BUILT", "NOT_BUILT"]);
+    expect(result.file).toEqual(without.file);
+    expect(result.made).toMatchObject([{ syncedPartId: "JPlate" }]);
+  }
+});
+
+it("distinguishes a changed sketch from a renamed sketch moved by a variable", () => {
+  const part = disc("Plate", 0, "10 mm");
+  const start = [...part, ...located(-3, "#offset")];
+  const base = {
+    ...given(start),
+    variables: [{ name: "offset", value: "-0.003 meter" }],
+    onshape: asOnshape([...part, ...located(-3, "-3 mm")]),
+  };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const renamed = start.map((one) =>
+    one.featureId === "BoreSketch" ? { ...one, name: "renamed" } : one,
+  );
+  const moved = worker.buildPartly(
+    { ...given(renamed), variables: [{ name: "offset", value: "0.003 meter" }] },
+    base,
+    prepared,
+  )!;
+  expect(moved.sketchMoves).toBeUndefined();
+  expect(moved.made).toMatchObject([{ syncedPartId: "JPlate" }]);
+  const edited = worker.buildPartly(given([...part, ...located(-3, "3 mm")]), base, prepared)!;
+  expect(edited.sketchMoves).toMatchObject([{ featureId: "BoreSketch", entityId: "round" }]);
+  expect(edited.features.at(-1)?.status).toBe("NOT_BUILT");
+});
