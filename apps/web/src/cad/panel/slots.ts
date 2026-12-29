@@ -12,6 +12,7 @@ import type {
   CadMilestoneId,
   CadModelSource,
   CadPartStudioRef,
+  CadSizeEstimate,
   CadUpdateDraftInput,
   CadUpdateDraftResult,
   ScopedThreadRef,
@@ -71,6 +72,12 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   readonly revision: string;
   /** When already known, the content id of the file at this revision. */
   readonly modelId?: string | undefined;
+  /** Display only. Never a source for readModel, tools or saved pictures. */
+  readonly estimate?: CadSizeEstimate | undefined;
+  /** A real file for this edit may keep the estimate visible until its first frame. */
+  readonly replacesEstimate?:
+    | Pick<CadSizeEstimate, "source" | "draftRevision" | "baseModelId">
+    | undefined;
   /** A local assembly already on screen with the same shape and positions. */
   readonly matches?: string | undefined;
   /** Keep only this already live preview while the surface check runs. */
@@ -92,6 +99,8 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
     onScreen: Facts | null,
     failure: CadModelFailure | null,
     selectWhileLoading?: (ids: readonly string[]) => void,
+    /** True while the displayed frame is estimated, including during replacement. */
+    estimating?: boolean,
   ) => ReactNode;
 }
 export type CadModelSlotProps = CadShownSlotProps<CadModelSource, CadShapeFacts>;
