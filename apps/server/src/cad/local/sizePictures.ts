@@ -413,6 +413,9 @@ export const sizePictures = Effect.fnUntraced(function* (
         // Only the current subscriber can still have these pixels. Never
         // reissue the old file or attach the older drawing to the new result.
         let prior: Previous | undefined;
+        // Another panel may have kept an older drawing instead of the
+        // result this one already received. Each keeps its own choice.
+        let accepted: CadLocalResult | null = null;
         const replacedThrough = (state: CadLocalRebuild) =>
           Math.max(
             state.verdict?.models ? state.verdict.draftRevision : -1,
@@ -443,7 +446,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                 sameJson(last.source, visible.coverage.source)))
           )
             prior = undefined;
-          const repeat = !picture && result && rejected.has(result);
+          const repeat = !picture && result && result !== accepted && rejected.has(result);
           // A synced-body drawing is already visible while the strict pass runs.
           if (state.rebuilding !== null && state.rebuilding !== revision && !picture && !repeat)
             return state;
@@ -537,6 +540,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                 variableTables: draft.variableTables,
               },
             };
+          if (!picture) accepted = result;
           return state;
         });
 
