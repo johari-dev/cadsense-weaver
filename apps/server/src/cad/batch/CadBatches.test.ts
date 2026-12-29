@@ -119,6 +119,7 @@ import {
 
 /** L loses work, M damages main, R misreports, U traps the user. Scenario titles name the ones they guard against. */
 const FAILURES = {
+  P6: "A quiet edit is never checked or typing opens more than one branch. A stale or unrelated failure reaches the next tool.",
   S23: "A drawing finishes without saving a shape, clearing recovery, or a successful retry repeats forever.",
   S19: "Waiting for geometry hides Undo or changes which edits the next Send includes.",
   S20: "Refresh reads the selected list twice, waits for siblings, or consumes another receipt's list.",
@@ -1174,6 +1175,11 @@ const startWorld = Effect.fn("startWorld")(function* (
       immediateSize = draft.revision;
     },
     watch: () => batches().watchDraft({ threadId }),
+    checkDraft: (draftRevision = draft.revision) =>
+      batches().checkDraft({ threadId, draftRevision }),
+    previous: (draftRevision: number) => batches().currentVerdict({ threadId, draftRevision }),
+    verdict: () => batches().currentVerdict({ threadId }),
+    observed: () => batches().previewStatus({ threadId }),
     previewStatus: (result?: CadLocalResult) =>
       batches()
         .previewStatus({ threadId }, result)
@@ -5737,6 +5743,353 @@ const previewed = (world: World) =>
     Effect.timeout("6 seconds"),
   );
 
+// An open viewer must neither suppress a complete edit's check nor start a
+// duplicate for an incomplete one. A delayed save callback must not win.
+for (const complete of [true, false]) {
+  scenario(`Preview: P6 only the last agent edit with a panel (complete: ${complete})`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Boss", "depth", "6 mm"));
+      const first = world.draft().revision;
+      yield* world.checkDraft();
+      yield* world.built(complete);
+      const opened = yield* Deferred.make<void>();
+      const panel = yield* world.watch().pipe(
+        Stream.tap(() => Deferred.succeed(opened, undefined)),
+        Stream.filter((s) => !!s.verdict),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(opened);
+      yield* TestClock.adjust("9 seconds");
+      world.change(setValue("Fillet", "radius", "#missing"));
+      const last = world.draft().revision;
+      yield* world.checkDraft();
+      yield* world.built(complete);
+      yield* world.checkDraft(first);
+      yield* TestClock.adjust("9 seconds");
+      assert.deepEqual(world.onshape.calls, []);
+      assert.isNull(yield* world.previewStatus());
+      yield* TestClock.adjust("1 second");
+      const verdict = Option.getOrThrow(yield* Fiber.join(panel)).verdict;
+      assert.strictEqual(verdict?._tag, "disagrees");
+      assert.strictEqual(verdict?.draftRevision, last);
+      assert.deepEqual(yield* world.verdict(), verdict);
+      world.change(setValue("Fillet", "radius", "3 mm"));
+      yield* world.checkDraft();
+      yield* world.built(complete);
+      assert.isNull(yield* world.verdict());
+      assert.deepEqual(yield* world.previous(last), verdict);
+      assert.isNull(yield* world.previous(first));
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      assert.isFalse(world.onshape.calls.some(isMerge));
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
+
+// A late subscriber must receive the same failure without opening another branch,
+// even when a complete local drawing would never request a preview.
+for (const complete of [true, false]) {
+  scenario(`Preview: P6 opening after a quiet refusal (complete: ${complete})`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "#missing"));
+      yield* world.built(complete);
+      yield* world.checkDraft();
+      yield* TestClock.adjust("10 seconds");
+      yield* world.observed().pipe(
+        Stream.filter((p) => p?._tag === "failed"),
+        Stream.runHead,
+      );
+      const calls = world.onshape.calls.length;
+      const state = Option.getOrThrow(yield* world.watch().pipe(Stream.runHead));
+      assert.strictEqual(state.preview?._tag, "failed");
+      assert.deepEqual(state.verdict, yield* world.verdict());
+      assert.strictEqual(world.onshape.calls.length, calls);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
+
+// A successful check can fill in missing part or assembly geometry. Neither
+// consumer should request another check or see the timer as progress.
+scenario("Preview: P6 incomplete part and assembly share the quiet drawing", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    yield* world.checkDraft();
+    const part = yield* world.watch().pipe(
+      Stream.map((s) => s.preview),
+      Stream.filter((p) => !!p),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+    const placed = yield* world.placementPreview().pipe(
+      Stream.filter((p) => !!p),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+    yield* TestClock.adjust("9 seconds");
+    assert.deepEqual(world.onshape.calls, []);
+    yield* TestClock.adjust("1 second");
+    const assembly = Option.getOrThrow(yield* Fiber.join(placed));
+    assert.strictEqual(assembly?._tag, "ready");
+    assert.deepEqual(Option.getOrThrow(yield* Fiber.join(part)), assembly);
+    assert.isNull(yield* world.verdict());
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+);
+
+// An unavailable check must not keep a later viewer from filling a gap.
+// Back to draft can remove the checked model without changing the revision.
+scenario("Preview: P6 signing in restores a missing quiet drawing", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    world.onRestart(Stream.make({ _tag: "signed-out" }));
+    const reads = world.sessionReads();
+    yield* world.checkDraft();
+    yield* TestClock.adjust("11 seconds");
+    yield* world.preview();
+    assert.isAbove(world.sessionReads(), reads);
+    assert.deepEqual(world.onshape.calls, []);
+    assert.isNull(yield* world.previewStatus());
+    world.onRestart(Stream.make(owner));
+    const reopened = yield* previewed(world).pipe(Effect.forkScoped);
+    yield* TestClock.adjust("1 second");
+    assert.strictEqual((yield* Fiber.join(reopened))._tag, "ready");
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("5 seconds")),
+);
+
+// A sign-in retry may itself finish with an inconclusive feature state.
+// Opening another viewer is not permission to keep repeating that edit.
+scenario("Preview: P6 sign-in recovery stops on an unknown feature state", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    world.onshape.interfere({
+      on: isUpdate,
+      after: Effect.sync(() => world.onshape.hideState("Boss")),
+    });
+    yield* world.built();
+    world.onRestart(Stream.make({ _tag: "signed-out" }));
+    yield* world.checkDraft();
+    yield* TestClock.adjust("11 seconds");
+    assert.deepEqual(world.onshape.calls, []);
+    yield* world.preview();
+    world.onRestart(Stream.make(owner));
+    assert.isNull(Option.getOrThrow(yield* world.preview()));
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    const calls = world.onshape.calls.length;
+    assert.isNull(Option.getOrThrow(yield* world.preview()));
+    assert.isNull(yield* world.verdict());
+    assert.strictEqual(world.onshape.calls.length, calls);
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("5 seconds")),
+);
+
+scenario("Preview: P6 Back to draft cannot replay a dropped quiet drawing", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    yield* world.checkDraft();
+    yield* TestClock.adjust("10 seconds");
+    const first = Option.getOrThrow(yield* world.placementPreview().pipe(Stream.runLast));
+    if (first?._tag !== "ready") return assert.fail("missing quiet drawing");
+    const sent = yield* applyAndSettle(world);
+    assert.strictEqual(sent.batchId, first.batchId);
+    assert.strictEqual(sent.state._tag, "ready-to-merge");
+    yield* world.discard;
+    assert.isNull(world.shape());
+    const reopened = yield* previewed(world).pipe(Effect.forkScoped);
+    yield* TestClock.adjust("1 second");
+    const next = yield* Fiber.join(reopened);
+    if (next._tag !== "ready") return assert.fail(next._tag);
+    assert.strictEqual(world.shape()?.batchId, next.batchId);
+    assert.strictEqual(world.displayedModel(), next.modelId);
+    assert.notStrictEqual(next.batchId, first.batchId);
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("5 seconds")),
+);
+
+// The part finishing without a picture restarts assembly placement. This and
+// another local result in the same viewer must not retry a refused request.
+scenario(
+  "Preview: P6 only a new assembly viewer can retry an unavailable check",
+  (world) =>
+    Effect.gen(function* () {
+      world.changeVariable();
+      const local = () =>
+        world.built(false, {
+          bodyPreview: true,
+          modelId: "local",
+          doubtful: [],
+          features: [],
+          leftOut: [],
+          made: [{ partId: "Boss", name: "Boss", syncedPartId: "Boss" }],
+        });
+      yield* local();
+      const requests = yield* Queue.unbounded<void>();
+      const finished = yield* Queue.unbounded<void>();
+      // As in CadPlacedDrawing.withDraft, each unmatched local picture asks
+      // for placement again, even though the part viewer remains open.
+      const open = () =>
+        world.watch().pipe(
+          Stream.switchMap(({ preview }) =>
+            preview
+              ? Stream.empty
+              : world
+                  .placementPreview()
+                  .pipe(
+                    Stream.onStart(Queue.offer(requests, undefined)),
+                    Stream.onEnd(Queue.offer(finished, undefined)),
+                  ),
+          ),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      for (let i = 0; i < 4; i++)
+        world.onshape.interfere({ on: isCreateBranch, answer: { status: 403, body: {} } });
+      yield* world.checkDraft();
+      const viewer = yield* open();
+      yield* Queue.take(requests);
+      yield* TestClock.adjust("10 seconds");
+      yield* Queue.take(finished);
+      yield* TestClock.adjust("1 second");
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      yield* Queue.clear(finished);
+      yield* local();
+      yield* Queue.take(finished);
+      yield* Fiber.interrupt(viewer);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+      yield* Queue.clear(finished);
+      const reopened = yield* open();
+      yield* Queue.take(finished);
+      yield* Fiber.interrupt(reopened);
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 2);
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  plate,
+  withSizes,
+);
+
+// Closing a listener cannot swallow a quiet refusal. A listener that stays
+// must use the same check even if it asked before the refusal was known.
+for (const close of [false, true]) {
+  scenario(`Preview: P6 opening a panel mid-check keeps one refusal (close: ${close})`, (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "#missing"));
+      yield* world.built();
+      const checking = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      world.onshape.interfere({
+        on: isListRead,
+        before: Deferred.succeed(checking, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      yield* world.checkDraft();
+      yield* TestClock.adjust("10 seconds");
+      yield* Deferred.await(checking);
+      const opened = yield* Deferred.make<void>();
+      const panel = yield* world.watch().pipe(
+        Stream.tap(() => Deferred.succeed(opened, undefined)),
+        Stream.filter((s) => !!s.verdict),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(opened);
+      if (close) yield* Fiber.interrupt(panel);
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(release, undefined);
+      if (!close)
+        assert.strictEqual(Option.getOrThrow(yield* Fiber.join(panel)).verdict?._tag, "disagrees");
+      yield* world.observed().pipe(
+        Stream.filter((p) => p?._tag === "failed"),
+        Stream.runHead,
+      );
+      assert.strictEqual((yield* world.verdict())?._tag, "disagrees");
+      assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
+  );
+}
+
+scenario("Preview: P6 only the last quiet agent edit is checked without a panel", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built(true);
+    yield* world.checkDraft();
+    yield* TestClock.adjust("9 seconds");
+    world.change(setValue("Fillet", "radius", "#missing"));
+    yield* world.built(true);
+    const started = yield* Deferred.make<void>();
+    world.onshape.interfere({ on: isCreateBranch, before: Deferred.succeed(started, undefined) });
+    yield* world.checkDraft();
+    yield* TestClock.adjust("9 seconds");
+    assert.deepEqual(world.onshape.calls, []);
+    assert.isNull(yield* world.verdict());
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.await(started);
+    yield* world.observed().pipe(
+      Stream.filter((p) => p?._tag === "failed"),
+      Stream.runHead,
+    );
+    const verdict = yield* world.verdict();
+    if (verdict?._tag !== "disagrees") return assert.fail("Missing refusal");
+    assert.strictEqual(verdict.draftRevision, world.draft().revision);
+    assert.deepEqual(
+      verdict.causes.map((c) => c._tag === "failed" && c.problem.name),
+      ["Fillet 1"],
+    );
+    assert.deepEqual(yield* world.verdict(), verdict);
+    assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+    world.change(setValue("Fillet", "radius", "1 mm"));
+    assert.isNull(yield* world.verdict());
+  }).pipe(Effect.provide(TestClock.layer())),
+);
+
+// A quiet check is not a panel. Its progress and access failures must not
+// make a tool wait or blame a feature whose state was simply unavailable.
+scenario("Preview: P6 quiet progress and access errors stay silent", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    world.onshape.interfere({
+      on: isCreateBranch,
+      before: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      answer: { status: 403, body: {} },
+    });
+    yield* world.checkDraft();
+    yield* TestClock.adjust("10 seconds");
+    yield* Deferred.await(started);
+    const seen = yield* world
+      .previewStatus()
+      .pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+    assert.isNull(seen);
+    yield* TestClock.adjust("1 second");
+    assert.isNull(yield* world.previewStatus());
+    assert.isNull(yield* world.verdict());
+  }).pipe(Effect.provide(TestClock.layer())),
+);
+
+scenario("Preview: P6 no state is not a confirmed refusal", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    world.onshape.interfere({
+      on: isUpdate,
+      after: Effect.sync(() => world.onshape.hideState("Boss")),
+    });
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "failed");
+    assert.isNull(yield* world.verdict());
+  }),
+);
+
+scenario("Preview: P6 a quiet unchanged draft stays local", (world) =>
+  Effect.gen(function* () {
+    yield* world.built(true);
+    yield* world.checkDraft();
+    yield* TestClock.adjust("12 seconds");
+    assert.deepEqual(world.onshape.calls, []);
+    assert.isNull(yield* world.verdict());
+  }).pipe(Effect.provide(TestClock.layer())),
+);
+
 scenario("Preview: an agent follows the panel even when its local answer arrives first", (world) =>
   Effect.gen(function* () {
     world.change(setValue("Fillet", "radius", "#missing"));
@@ -5807,6 +6160,7 @@ scenario("Preview: an agent sees a branch refusal hidden by a complete local dra
     );
     yield* Deferred.await(complete).pipe(Effect.timeout("5 seconds"));
     assert.strictEqual((yield* world.previewStatus())?._tag, "unavailable");
+    assert.isNull(yield* world.verdict());
   }),
 );
 

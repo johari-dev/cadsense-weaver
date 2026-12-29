@@ -43,6 +43,7 @@ import {
   OnshapeWorkspaceId,
   ThreadId,
   CadDraftPreview,
+  type CadDraftVerdict,
   type CadLocalRebuild,
   type CadLocalResult,
   OnshapeDocumentId,
@@ -63,6 +64,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -198,6 +200,14 @@ export class CadBatches extends Context.Service<
     readonly discard: (input: CadDiscardInput) => Effect.Effect<CadBatch, CadError>;
     /** Follows the local rebuild and fills gaps on a private temporary branch. */
     readonly watchDraft: (input: CadThreadInput) => Stream.Stream<DraftStatus>;
+    /** Schedule the last agent edit even when no panel is watching. */
+    readonly checkDraft: (
+      input: CadThreadInput & { readonly draftRevision: number },
+    ) => Effect.Effect<void>;
+    /** A local read. Never opens a workspace or waits for the checker. */
+    readonly currentVerdict: (
+      input: CadThreadInput & { readonly draftRevision?: number },
+    ) => Effect.Effect<CadDraftVerdict | null>;
     /** Observe the panel's answer without requesting a rebuild or opening a branch. */
     readonly previewStatus: (
       input: CadThreadInput,
@@ -3322,13 +3332,21 @@ const make = Effect.gen(function* () {
   // An open draft can still be rebuilding locally when Send starts. Its drawing
   // is independent of whether the merge needs a shape for comparison.
   type Panel = SubscriptionRef.SubscriptionRef<BranchPreview | null>;
-  const panels = new Map<ThreadId, Set<Panel>>();
+  // The tool registers its save before waiting for a local drawing. The same
+  // revision then has one timer, regardless of how many viewers come and go.
+  const agentEdits = new Map<ThreadId, number>();
+  const lastRefusal = new Map<ThreadId, CadDraftVerdict>();
+  // A viewer can retry only the unavailable answer it opened with. Replacing
+  // the part or placing it again in the assembly does not open a new viewer.
+  type OpenPanels = Map<Panel, Extract<CadDraftPreview, { _tag: "unavailable" }> | null>;
+  const panels = new Map<ThreadId, OpenPanels>();
   const showDrawing = Effect.fn("CadBatches.showDrawing")(function* (
     job: Job,
     microversionId: OnshapeMicroversionId,
     model: NonNullable<Effect.Success<ReturnType<typeof saveShape>>>,
   ) {
     const { batchId, plan, featureIds } = job.saved.batch;
+    if (job.saved.previewThread && agentEdits.get(job.threadId) === plan.draftRevision) return;
     const sent = yield* SubscriptionRef.get(job.ref);
     if (
       sent?.batch.batchId !== batchId ||
@@ -3352,7 +3370,7 @@ const make = Effect.gen(function* () {
       current.revision !== plan.draftRevision
     )
       return;
-    for (const panel of panels.get(job.threadId) ?? [])
+    for (const panel of panels.get(job.threadId)?.keys() ?? [])
       yield* SubscriptionRef.set(panel, {
         _tag: "ready",
         ...(sent.previewThread && {
@@ -6075,6 +6093,15 @@ const make = Effect.gen(function* () {
   const previewSeconds = new Map<string, number>();
   const partKey = ({ documentId, workspaceId, elementId }: CadPartStudioRef) =>
     [documentId, workspaceId, elementId].join("/");
+  const readable = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    result: Extract<BranchPreview, { _tag: "ready" }>,
+  ) {
+    const file = yield* models
+      .read({ threadId, source: { _tag: "batch", batchId: result.batchId } })
+      .pipe(Effect.orElseSucceed(() => null));
+    return file?.modelId === result.modelId;
+  });
   const keptPreview = Effect.fnUntraced(function* (
     threadId: ThreadId,
     part: SavedBatch,
@@ -6090,11 +6117,7 @@ const make = Effect.gen(function* () {
     )
       return null;
     const result = previewResult(old);
-    if (result._tag !== "ready") return null;
-    const file = yield* models
-      .read({ threadId, source: { _tag: "batch", batchId: result.batchId } })
-      .pipe(Effect.orElseSucceed(() => null));
-    if (file?.modelId !== result.modelId) return null;
+    if (result._tag !== "ready" || !(yield* readable(threadId, result))) return null;
     return { ...result, draftRevision: part.batch.plan.draftRevision };
   });
 
@@ -6189,8 +6212,11 @@ const make = Effect.gen(function* () {
       if (result._tag === "failed" && drawing.partial && !drawing.release) {
         // The refusal is final even while the picture downloads. A click or a new
         // revision can leave the download behind without waiting for it.
-        yield* remember(threadId, result);
-        for (const panel of panels.get(threadId) ?? []) yield* SubscriptionRef.set(panel, result);
+        if (agentEdits.get(threadId) !== result.draftRevision) {
+          if (panels.has(threadId)) yield* remember(threadId, result);
+          for (const panel of panels.get(threadId)?.keys() ?? [])
+            yield* SubscriptionRef.set(panel, result);
+        }
         const read = yield* Effect.race(
           Fiber.await(drawing.partial.faces),
           Deferred.await(drawing.joining).pipe(Effect.as(null)),
@@ -6268,6 +6294,9 @@ const make = Effect.gen(function* () {
   // A mesh displayed by Send isn't a verdict, and the panel may hide an unavailable result.
   const observed = new Map<ThreadId, SubscriptionRef.SubscriptionRef<CadDraftPreview | null>>();
   const remember = (threadId: ThreadId, answer: CadDraftPreview) => {
+    const refusal = refusalOf(answer);
+    if (refusal && (lastRefusal.get(threadId)?.draftRevision ?? -1) < refusal.draftRevision)
+      lastRefusal.set(threadId, refusal);
     const ref = observed.get(threadId);
     if (!ref) return Effect.void;
     return SubscriptionRef.update(ref, (old) =>
@@ -6275,10 +6304,45 @@ const make = Effect.gen(function* () {
     );
   };
 
+  // A part or assembly that needs a fallback keeps its local output while
+  // following the existing check. Closing the view cannot cancel it.
+  const quietFallback = Effect.fnUntraced(function* (threadId: ThreadId, draftRevision: number) {
+    const answer = Effect.gen(function* () {
+      const ref = observed.get(threadId);
+      const value = ref && (yield* SubscriptionRef.get(ref));
+      if (value?.draftRevision !== draftRevision) return null;
+      if (value._tag === "ready" && !(yield* readable(threadId, value))) return "missing" as const;
+      if (value._tag === "unavailable") {
+        const watching = panels.get(threadId);
+        if (watching && ![...watching.values()].includes(value)) return null;
+        return "missing" as const;
+      }
+      return value._tag === "ready" || value._tag === "failed" ? value : null;
+    });
+    // Only a later viewer can retry after sign-in or Back to draft. A listener
+    // already following a check must never start another on its completion.
+    if (!FiberMap.hasUnsafe(quietChecks, threadId)) {
+      const prior = yield* answer;
+      if (prior !== "missing") return prior;
+      if (agentEdits.get(threadId) !== draftRevision) return null;
+      yield* FiberMap.run(
+        quietChecks,
+        threadId,
+        previewFor(threadId, draftRevision, true, true).pipe(Stream.runDrain),
+        { onlyIfMissing: true },
+      );
+    }
+    const check = yield* FiberMap.get(quietChecks, threadId);
+    if (Option.isSome(check)) yield* Fiber.await(check.value);
+    const result = yield* answer;
+    return result === "missing" ? null : result;
+  });
+
   const previewFor = (
     threadId: ThreadId,
     draftRevision: number,
     early = false,
+    quiet = false,
   ): Stream.Stream<BranchPreview | null> => {
     const unavailable: CadDraftPreview = { _tag: "unavailable", draftRevision, reason: "unknown" };
     const start = Effect.gen(function* () {
@@ -6292,6 +6356,14 @@ const make = Effect.gen(function* () {
       const { manifest } = draft;
       if (!manifest)
         return Stream.make({ _tag: "unavailable", draftRevision, reason: "no-target" });
+      const prior = observed.get(threadId);
+      const known = prior && (yield* SubscriptionRef.get(prior));
+      if (known?._tag === "failed" && known.draftRevision === draftRevision && refusalOf(known))
+        return Stream.make(known);
+      if (!quiet && agentEdits.get(threadId) === draftRevision)
+        return Stream.make(null).pipe(
+          Stream.concat(Stream.fromEffect(quietFallback(threadId, draftRevision))),
+        );
       const part = yield* documentSnapshot(threadId, { ...draft, manifest });
       if (part.batch.plan.operations.length === 0 && !part.batch.plan.variableChanges?.length)
         return Stream.make(null);
@@ -6305,6 +6377,9 @@ const make = Effect.gen(function* () {
         // time for Undo on both worker and assembly requests to Onshape.
         if ((yield* rebuilds.current({ threadId })).immediateSize === draftRevision)
           yield* Effect.sleep(CadLocalRebuilds.SETTLE_TIME);
+        // The save can be registered after the local worker starts its stream.
+        if (!quiet && agentEdits.get(threadId) === draftRevision)
+          return yield* quietFallback(threadId, draftRevision);
         // Wait for sign-in outside the workspace lock. Local pictures never wait for it.
         const session = Option.getOrNull(yield* Stream.runHead(bridge.session));
         if (session?._tag === "signed-out") {
@@ -6364,6 +6439,29 @@ const make = Effect.gen(function* () {
     });
     return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable)))).pipe(
       Stream.tap((answer) => {
+        if (quiet) {
+          if (answer?._tag === "ready" || answer?._tag === "unavailable")
+            return remember(threadId, answer);
+          if (answer?._tag !== "failed") return Effect.void;
+          const problems = answer.problems.filter(confirmed);
+          if (!problems.length) {
+            // The check reached Onshape. An inconclusive feature state ends
+            // recovery too, without turning it into a refusal.
+            const ref = observed.get(threadId);
+            return ref
+              ? SubscriptionRef.update(ref, (old) =>
+                  old?.draftRevision === draftRevision ? null : old,
+                )
+              : Effect.void;
+          }
+          const failed = { ...answer, problems };
+          return Effect.gen(function* () {
+            yield* remember(threadId, failed);
+            for (const panel of panels.get(threadId)?.keys() ?? [])
+              yield* SubscriptionRef.set(panel, failed);
+          });
+        }
+        if (agentEdits.get(threadId) === draftRevision) return Effect.void;
         if (answer) return remember(threadId, answer);
         const ref = observed.get(threadId);
         if (!ref) return Effect.void;
@@ -6412,7 +6510,12 @@ const make = Effect.gen(function* () {
     if (notifiedRevision !== undefined && current.revision !== notifiedRevision) return;
     // The desktop holds its queue until the feature reply even if we cancel.
     // Compare shared sizes then, before any further checks. Undo may restore them.
-    if (drawing.reads?.awaitingFeatures && current.variableChanges.length) return;
+    if (
+      drawing.reads?.awaitingFeatures &&
+      current.variableChanges.length &&
+      agentEdits.get(job.threadId) !== current.revision
+    )
+      return;
     if (current.manifest && !current.workingFilesProblem && current.variableChanges.length) {
       const part = yield* documentSnapshot(job.threadId, {
         ...current,
@@ -6459,9 +6562,15 @@ const make = Effect.gen(function* () {
     if (!ref) return Stream.make(null);
     return SubscriptionRef.changes(ref).pipe(
       Stream.mapEffect((answer) => {
+        if (answer?._tag === "unavailable" && agentEdits.get(threadId) === answer.draftRevision)
+          return Effect.succeed(null);
         // The same local result wakes both the agent and the panel. The panel may still be
         // gathering the document's edits before it announces the preview.
-        const expecting = local && !coversEdit(local) && panels.has(threadId);
+        const expecting =
+          local &&
+          agentEdits.get(threadId) !== local.draftRevision &&
+          !coversEdit(local) &&
+          panels.has(threadId);
         if (!answer && !expecting) return Effect.succeed(null);
         return mirror.readDraft({ threadId }).pipe(
           Effect.map((draft) => {
@@ -6484,20 +6593,54 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const confirmed = (problem: CadFeatureProblem) =>
+    !problem.brokenBefore && problem.status === "ERROR";
+  const refusalOf = (preview?: CadDraftPreview | null): CadDraftVerdict | null => {
+    if (preview?._tag !== "failed") return null;
+    const causes = preview.problems
+      .filter(confirmed)
+      .map((problem) => ({ _tag: "failed" as const, problem }));
+    return causes.length
+      ? { _tag: "disagrees", draftRevision: preview.draftRevision, causes }
+      : null;
+  };
+
+  const currentVerdict: CadBatches["Service"]["currentVerdict"] = Effect.fnUntraced(function* ({
+    threadId,
+    draftRevision,
+  }) {
+    const verdict = lastRefusal.get(threadId);
+    if (!verdict) return null;
+    // A new save can win the race between a tool's before and after reads.
+    // Only an explicit request for the previous revision may see its failure.
+    if (draftRevision !== undefined)
+      return verdict.draftRevision === draftRevision ? verdict : null;
+    const draft = yield* mirror.readDraft({ threadId }).pipe(Effect.orElseSucceed(() => null));
+    return draft?.revision === verdict.draftRevision && !draft.workingFilesProblem ? verdict : null;
+  });
+
   const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const scope = yield* Effect.scope;
         let comparing: { key: string; retry: boolean; pending: boolean } | undefined;
         const kept = yield* reopenPreview(threadId).pipe(Effect.orElseSucceed(() => null));
-        const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
         const status =
           observed.get(threadId) ?? (yield* SubscriptionRef.make<CadDraftPreview | null>(null));
         observed.set(threadId, status);
-        const watching = panels.get(threadId) ?? new Set<Panel>();
+        const panel = yield* SubscriptionRef.make<BranchPreview | null>(kept);
+        const watching: OpenPanels = panels.get(threadId) ?? new Map();
         panels.set(threadId, watching);
-        watching.add(panel);
-        if (kept) yield* remember(threadId, kept);
+        watching.set(panel, null);
+        const prior = yield* SubscriptionRef.get(status);
+        if (prior?._tag === "unavailable") watching.set(panel, prior);
+        if (
+          prior?._tag === "failed" &&
+          refusalOf(prior) &&
+          (!kept || kept.draftRevision <= prior.draftRevision)
+        )
+          yield* SubscriptionRef.set(panel, prior);
+        else if (kept) yield* remember(threadId, kept);
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
             watching.delete(panel);
@@ -6507,7 +6650,11 @@ const make = Effect.gen(function* () {
             yield* SubscriptionRef.update(status, (answer) =>
               answer?._tag === "building" ? null : answer,
             );
-            if (!(yield* SubscriptionRef.get(status)) && !panels.has(threadId))
+            if (
+              !(yield* SubscriptionRef.get(status)) &&
+              !panels.has(threadId) &&
+              !FiberMap.hasUnsafe(quietChecks, threadId)
+            )
               observed.delete(threadId);
           }),
         );
@@ -6647,6 +6794,10 @@ const make = Effect.gen(function* () {
               return local;
             return { ...local, preview: shown };
           }),
+          Stream.map((state: DraftStatus): DraftStatus => {
+            const verdict = refusalOf(state.preview);
+            return verdict ? { ...state, verdict } : state;
+          }),
           Stream.tap(({ result, preview }) => {
             const partly = result?.partly;
             if (
@@ -6683,6 +6834,39 @@ const make = Effect.gen(function* () {
         );
       }),
     );
+
+  const quietChecks = yield* FiberMap.make<ThreadId>();
+  const checkDraft: CadBatches["Service"]["checkDraft"] = Effect.fnUntraced(function* ({
+    threadId,
+    draftRevision,
+  }) {
+    if ((agentEdits.get(threadId) ?? -1) >= draftRevision) return;
+    agentEdits.set(threadId, draftRevision);
+    yield* FiberMap.run(
+      quietChecks,
+      threadId,
+      Effect.gen(function* () {
+        for (const drawing of drawingNow.values()) {
+          if (drawing.job.threadId === threadId && !drawing.release)
+            yield* supersede(drawing).pipe(Effect.ignore());
+        }
+        yield* Effect.sleep("10 seconds");
+        const draft = yield* mirror.readDraft({ threadId });
+        if (draft.revision !== draftRevision) return;
+        if (
+          !draft.manifest ||
+          draft.workingFilesProblem ||
+          (!draft.variableChanges.length && sameJson(draft.baseFeatures, draft.workingFeatures))
+        )
+          return;
+        // Never impersonate a panel. In particular the next tool must not see
+        // progress and wait on it, or treat a signed-out check as a refusal.
+        if (!observed.has(threadId))
+          observed.set(threadId, yield* SubscriptionRef.make<CadDraftPreview | null>(null));
+        yield* previewFor(threadId, draft.revision, true, true).pipe(Stream.runDrain);
+      }).pipe(Effect.ignore()),
+    );
+  });
 
   /** Called only after the click passed the ordinary Send guards. Ownership changes under the
    * same document lock as cleanup. Merge still checks both versions again just before writing. */
@@ -7862,6 +8046,8 @@ const make = Effect.gen(function* () {
   return CadBatches.of({
     sync,
     watchDraft,
+    checkDraft,
+    currentVerdict,
     previewStatus,
     previewFor,
     setTarget,

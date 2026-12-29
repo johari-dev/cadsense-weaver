@@ -258,6 +258,8 @@ const connect = Effect.fn("connect")(function* (
         Layer.succeed(CadBatches.CadBatches)({
           sync: () => Effect.die("unused"),
           watchDraft: () => Stream.die("A tool must never open the panel."),
+          checkDraft: () => Effect.void,
+          currentVerdict: () => Effect.succeed(null),
           previewStatus: ({ threadId }) => {
             expect(threadId).toBe(mine);
             return SubscriptionRef.changes(preview).pipe(
