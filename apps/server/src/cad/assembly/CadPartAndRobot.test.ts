@@ -1909,20 +1909,22 @@ scenario("a cached face-only model gains its body answers once after opening", (
     yield* world.open(PLATE);
     const { source } = (yield* world.draft).manifest!;
     const first = yield* models.shapesOf(threadId, source);
-    const header = (path: string) => readModelHeader(path).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+    const header = (path: string) =>
+      readModelHeader(path).pipe(Effect.provideService(FileSystem.FileSystem, fs));
     const before = yield* header(first.onshapePath!);
     assert.isUndefined(before.bodyQueries);
     assert.include(JSON.stringify(before.parts), "FEATURE");
-    assert.isTrue((yield* world.status)?.faceMakersKnown);
+    assert.isTrue((yield* world.status.pipe(passTime))?.faceMakersKnown);
     onshape.calls.length = 0;
     const asked = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     onshape.makers = { ":solids": ["PART"], ":body:FEATURE": ["PART"] };
-    onshape.before = (path) => path.endsWith("/featurescript")
-      ? Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(release)))
-      : Effect.void;
+    onshape.before = (path) =>
+      path.endsWith("/featurescript")
+        ? Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(release)))
+        : Effect.void;
     const mirror = yield* world.restartMirror;
-    const open = (id: ThreadId) => mirror.importPartStudio({threadId: id, url: linkTo(PLATE)});
+    const open = (id: ThreadId) => mirror.importPartStudio({ threadId: id, url: linkTo(PLATE) });
     const left = ThreadId.make("left");
     const right = ThreadId.make("right");
     yield* open(left);
@@ -1931,21 +1933,27 @@ scenario("a cached face-only model gains its body answers once after opening", (
     for (const id of [left, right])
       assert.strictEqual((yield* models.shapesOf(id, source)).shapeModelId, first.shapeModelId);
     yield* Deferred.succeed(release, undefined);
-    const repaired = (service: typeof mirror, id: ThreadId) => service.status({threadId: id}).pipe(
-      Stream.filter(({copy}) => !!copy?.shapeModelId && copy.shapeModelId !== first.shapeModelId),
-      Stream.runHead,
-      passTime,
-    );
+    const repaired = (service: typeof mirror, id: ThreadId) =>
+      service.status({ threadId: id }).pipe(
+        Stream.filter(
+          ({ copy }) => !!copy?.shapeModelId && copy.shapeModelId !== first.shapeModelId,
+        ),
+        Stream.runHead,
+        passTime,
+      );
     for (const id of [left, right]) {
       yield* repaired(mirror, id);
       const after = yield* header((yield* models.shapesOf(id, source)).onshapePath!);
-      assert.deepEqual(after, {...before, bodyQueries: { solids: ["PART"], createdBy: {FEATURE: ["PART"]} }});
+      assert.deepEqual(after, {
+        ...before,
+        bodyQueries: { solids: ["PART"], createdBy: { FEATURE: ["PART"] } },
+      });
     }
     const again = yield* world.restartMirror;
     const last = ThreadId.make("last");
-    yield* again.importPartStudio({threadId: last, url: linkTo(PLATE)});
+    yield* again.importPartStudio({ threadId: last, url: linkTo(PLATE) });
     yield* repaired(again, last);
-    const requests = onshape.calls.filter(({path}) => path.endsWith("/featurescript"));
+    const requests = onshape.calls.filter(({ path }) => path.endsWith("/featurescript"));
     assert.lengthOf(requests, 1);
     assert.include(requests[0]!.path, "/m/" + source.microversionId + "/");
     assert.include(JSON.stringify(requests), "EntityType.BODY");
@@ -1957,12 +1965,16 @@ scenario("a cached face-only model gains its body answers once after opening", (
 scenario("a large feature list asks for bodies only after the mesh is saved", (world) =>
   Effect.gen(function* () {
     const { onshape, models } = world;
-    onshape.extra = Array.from({length: 256}, (_, n) => extrude(20, {featureId: "E" + n}));
+    onshape.extra = Array.from({ length: 256 }, (_, n) => extrude(20, { featureId: "E" + n }));
     onshape.makers = { FEATURE: ["PARTF1"] };
     const asked = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     onshape.before = (path) => {
-      if (!path.endsWith("/featurescript") || !JSON.stringify(onshape.calls.at(-1)).includes("EntityType.BODY")) return Effect.void;
+      if (
+        !path.endsWith("/featurescript") ||
+        !JSON.stringify(onshape.calls.at(-1)).includes("EntityType.BODY")
+      )
+        return Effect.void;
       onshape.makers = { ":solids": ["PART"], ":body:E255": ["PART"] };
       return Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(release)));
     };
@@ -1972,15 +1984,17 @@ scenario("a large feature list asks for bodies only after the mesh is saved", (w
     assert.isString(first.shapeModelId);
     yield* Deferred.await(asked);
     yield* Deferred.succeed(release, undefined);
-    yield* world.mirror.status({threadId}).pipe(
-      Stream.filter(({copy}) => !!copy?.shapeModelId && copy.shapeModelId !== first.shapeModelId),
+    yield* world.mirror.status({ threadId }).pipe(
+      Stream.filter(({ copy }) => !!copy?.shapeModelId && copy.shapeModelId !== first.shapeModelId),
       Stream.runHead,
       passTime,
     );
     const file = (yield* models.shapesOf(threadId, source)).onshapePath!;
-    const after = yield* readModelHeader(file).pipe(Effect.provideService(FileSystem.FileSystem, world.fs));
-    assert.deepEqual(after.bodyQueries, {solids:["PART"],createdBy:{ E255:["PART"] }});
-    const calls = onshape.calls.filter(({path}) => path.endsWith("/featurescript"));
+    const after = yield* readModelHeader(file).pipe(
+      Effect.provideService(FileSystem.FileSystem, world.fs),
+    );
+    assert.deepEqual(after.bodyQueries, { solids: ["PART"], createdBy: { E255: ["PART"] } });
+    const calls = onshape.calls.filter(({ path }) => path.endsWith("/featurescript"));
     assert.lengthOf(calls, 2);
     assert.notInclude(JSON.stringify(calls[0]), "EntityType.BODY");
     assert.notInclude(JSON.stringify(calls[1]), "EntityType.FACE");

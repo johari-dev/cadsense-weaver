@@ -364,7 +364,7 @@ const makeModels = Effect.gen(function* () {
       noteFaceMakers: ({ base, faceFeatureIds }) =>
         Effect.sync(() => {
           if (stored.base?.microversionId !== base.microversionId) return false;
-          stored.makers = faceFeatureIds;
+          if (faceFeatureIds) stored.makers = faceFeatureIds;
           return true;
         }),
       syncedCopies: () => Effect.succeed(hooks.saved),

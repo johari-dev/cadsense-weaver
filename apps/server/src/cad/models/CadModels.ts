@@ -105,7 +105,8 @@ export class CadModels extends Context.Service<
     readonly noteFaceMakers: (
       input: CadThreadInput & {
         readonly base: CadModelBase;
-        readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
+        /** Null preserves the face owners of an older mesh while adding body answers. */
+        readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>> | null;
         readonly bodyQueries?: ModelDetails["bodyQueries"];
       },
     ) => Effect.Effect<boolean>;
@@ -909,10 +910,13 @@ const make = Effect.gen(function* () {
       const original = yield* fs.readFile(modelPath(record.synced.modelId));
       const file = withPartDetails(
         original,
-        (part) => ({
-          ...part,
-          faceFeatureIds: part.faceIds.map((id) => faceFeatureIds.get(id) ?? []),
-        }),
+        (part) =>
+          faceFeatureIds
+            ? {
+                ...part,
+                faceFeatureIds: part.faceIds.map((id) => faceFeatureIds.get(id) ?? []),
+              }
+            : part,
         bodyQueries,
       );
       const modelId = yield* publishDetails(yield* makeBuildFolder, file);

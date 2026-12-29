@@ -138,12 +138,30 @@ const SCRIPT_SAFE_ID = /^[\w+/=.-]+$/;
 // A timeout loses the entire response. On the next ordinary sync of this tab
 // ask only for faces, even if the microversion changed in the meantime.
 const facesOnly = new WeakMap<OnshapeBridge.OnshapeBridge["Service"], Set<string>>();
-const faceMakersScript = (featureIds: ReadonlyArray<string>, bodies: boolean) =>
+const makerIds = (features: ReadonlyArray<OnshapeFeature>) =>
+  features
+    .filter((feature) => feature.featureType !== "newSketch")
+    .map((feature) => feature.featureId)
+    .filter((featureId) => SCRIPT_SAFE_ID.test(featureId));
+
+const combinedLimit = 256;
+export const separateBodies = (features: ReadonlyArray<OnshapeFeature>) =>
+  features.length > combinedLimit && makerIds(features).length > combinedLimit;
+
+const faceMakersScript = (
+  featureIds: ReadonlyArray<string>,
+  bodies: boolean,
+  bodiesOnly: boolean,
+) =>
   `function(context is Context, queries) {
     var out = {};
-    const ids = ${JSON.stringify(featureIds)};
+    const ids = ${JSON.stringify(featureIds)};${
+      bodiesOnly
+        ? ""
+        : `
     for (var id in ids) {
       out[id] = transientQueriesToStrings(evaluateQuery(context, qCreatedBy(makeId(id), EntityType.FACE)));
+    }`
     }${
       bodies
         ? `
@@ -351,17 +369,19 @@ export const make = (
    * of these calls and refills them slowly, so make it once per import or changed sync.
    */
   const faceMakers = Effect.fn("PartStudioReads.faceMakers")(
-    function* (microversionId: OnshapeMicroversionId, features: ReadonlyArray<OnshapeFeature>) {
+    function* (
+      microversionId: OnshapeMicroversionId,
+      features: ReadonlyArray<OnshapeFeature>,
+      bodiesOnly = false,
+    ) {
       const makers = new Map<string, OnshapeFeatureId[]>();
-      const featureIds = features
-        .filter((feature) => feature.featureType !== "newSketch")
-        .map((feature) => feature.featureId)
-        .filter((featureId) => SCRIPT_SAFE_ID.test(featureId));
+      const featureIds = makerIds(features);
       if (featureIds.length === 0) return { faceFeatureIds: makers };
       const tab = [accountId, studio.documentId, studio.elementId].join("/");
       const limited = facesOnly.get(bridge) ?? new Set<string>();
       facesOnly.set(bridge, limited);
-      const bodies = featureIds.length <= 256 && !limited.has(tab);
+      if (bodiesOnly && (limited.has(tab) || bridge.canReadAhead?.() === false)) return null;
+      const bodies = bodiesOnly || (featureIds.length <= combinedLimit && !limited.has(tab));
       const { result } = yield* answered({
         route: "read",
         method: "POST",
@@ -369,7 +389,7 @@ export const make = (
         accountId,
         body: {
           btType: "BTFeatureScriptEvalCall-2377",
-          script: faceMakersScript(featureIds, bodies),
+          script: faceMakersScript(featureIds, bodies, bodiesOnly),
         },
       }).pipe(
         Effect.flatMap(({ body }) => decodeFaceMakers(body)),
@@ -442,6 +462,7 @@ export const make = (
     );
 
   return {
+    accountId,
     microversion,
     ownTable,
     readTables,
