@@ -147,6 +147,8 @@ export interface CadEditLayerProps {
   readonly canBuild: boolean;
   /** The newest draft there is, which can be known a moment before `draft` is here. */
   readonly newestRevision: number;
+  /** This panel saved the shared size. Its text is still catching up with the model. */
+  readonly savedSizePending?: boolean;
   /** Puts this computer's shape of the draft on screen. Null if it is there already, or there is none. */
   readonly onShowNow: (() => void) | null;
 }
@@ -304,7 +306,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     (open !== null && open.viewer !== null) ||
     circling !== null ||
     (props.measuring && viewer !== null) ||
-    typing.length > 0 ||
+    typing.some((field) => !field.shared || !props.savedSizePending) ||
     deleting !== null;
   /** Main and the branch are of one version, and a new check gives the branch another shape. */
   const onScreen = shows === "batch" ? `branch ${props.batch?.checkedBranch}` : "";

@@ -374,6 +374,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     if (copy === null) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
     }
+    // Keep the field and the writer alive while the saved drawing overtakes its rows.
+    // Tools need the rows that identify the faces of the model actually on screen.
+    const savedSizePending =
+      openEdits.savedSize !== undefined &&
+      !!draft &&
+      draft.revision < openEdits.savedSize &&
+      copy.draftRevision >= openEdits.savedSize;
     // The copy can move before the draft history and rebuild subscriptions.
     // A result from before this receipt still belongs to the previous Main.
     const landed =
@@ -671,6 +678,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           statusLine={statusLine}
           restoredRevision={original?.revision ?? (restored ? revision : null)}
           closedWarning={closedWarning}
+          savedSizePending={savedSizePending}
           repeatedResult={repeat}
           onCloseWarning={setClosedWarning}
           threadRef={threadRef}
@@ -855,6 +863,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             }
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
+            savedSizePending={savedSizePending}
             provisional={provisional}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? showShape : null}
@@ -1212,6 +1221,7 @@ function OpenedPartStudio(props: {
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
   readonly provisional: boolean;
+  readonly savedSizePending: boolean;
   readonly updating: boolean;
   readonly previewing: boolean;
   /** The draft’s last one, whatever is on screen. */
@@ -1311,7 +1321,8 @@ function OpenedPartStudio(props: {
   const partial =
     source._tag === "local" && !source.preview ? props.localResult?.partly : undefined;
   const bodyPreview = partial?.bodyPreview === true;
-  const provisional = props.provisional || bodyPreview;
+  const { savedSizePending } = props;
+  const provisional = props.provisional || bodyPreview || savedSizePending;
   const [wantsToMeasure, setMeasuring] = useState(false);
   const measuring = wantsToMeasure && !provisional;
   /** The part that is cut open, so that another one opens whole. */
@@ -1480,6 +1491,7 @@ function OpenedPartStudio(props: {
         </p>
       ) : props.onCompare === null &&
         !props.hasRow &&
+        !savedSizePending &&
         draft !== null &&
         changeCount(draft) > 0 &&
         phase === "live" ? (
@@ -1620,7 +1632,8 @@ function OpenedPartStudio(props: {
       {draft === null || shows === null ? null : (
         <EditLayer
           threadRef={threadRef}
-          viewer={bodyPreview || isOlderSync ? null : viewer}
+          viewer={bodyPreview || isOlderSync || savedSizePending ? null : viewer}
+          savedSizePending={savedSizePending}
           writer={writer ?? undefined}
           draft={draft}
           batch={isOther ? null : latest}
@@ -1666,7 +1679,7 @@ function OpenedPartStudio(props: {
                   copy.draftRevision > showsMerge.plan.draftRevision
             }
             isPreviewing={props.previewing}
-            updating={props.updating}
+            updating={props.updating || savedSizePending}
             result={labelled.localResult}
             milestone={labelled.milestone}
             isSaidBelow={

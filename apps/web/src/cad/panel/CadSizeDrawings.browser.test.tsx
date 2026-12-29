@@ -1,6 +1,6 @@
 import { CadBatchId, OnshapeElementId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { batchOf, CHANGES, draftOf, MOVED, rebuiltHere, SYNCED } from "../../../test/fakeCad";
 import { threadWithHistory } from "../../../test/fakeEnvironment";
@@ -857,5 +857,80 @@ it.each([false, true])(
     expect(app.asked.slice(count).some(({ _tag }) => _tag === "synced")).toBe(false);
     await act(() => app.cad.set({ draft: draftOf([], 6, MOVED), shapeModelId: "synced" }));
     await expect.poll(app.model, SLOW).toBe("synced");
+  },
+);
+
+// A saved size holds its text while the server rereads the draft. That wait must not
+// hold back its picture, enable picks on a different revision, or discard later typing.
+it.each(["ready", "repeat", "newer edit"])(
+  "shows a committed size before readDraft returns (%s)",
+  async (order) => {
+    const initial = sizeDraft(3, "48 mm");
+    const sizes = {
+      elementId: initial.variableChanges[0]!.elementId,
+      name: "Sizes",
+      variables: [{ name: "width", type: "LENGTH", expression: "36 mm", value: "0.036 meter" }],
+    };
+    const draft = {
+      ...initial,
+      variableStudios: [sizes],
+      variableTables: [
+        { variableStudioReference: { referenceElementId: sizes.elementId }, ...sizes },
+      ],
+    };
+    await using app = await openPanel(
+      { draft, ...rebuilt(rebuiltHere(3)) },
+      {
+        on: threadWithHistory("committed-size-" + order, 1),
+      },
+    );
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await button(/^\d+ features$/).click();
+    await button("Variables").click();
+    const field = page.getByLabelText("#width Value");
+    await expect.element(field).toHaveValue("48 mm");
+    const read = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => read.resolve() };
+    app.cad.holdDrafts(read.promise);
+    await userEvent.fill(field, "60 mm");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => app.cad.draft()?.revision).toBe(4);
+    const result = order === "repeat" ? partialSize(4) : rebuiltHere(4);
+    await act(() => app.cad.set(rebuilt(result)));
+    // The writer gives up on the missing text after five seconds. The request must precede that.
+    await expect
+      .poll(() => app.asked.at(-1), { timeout: 2500 })
+      .toMatchObject({ _tag: "local", draftRevision: 4 });
+    await expect.element(button("Clay view"), SLOW).toBeEnabled();
+    expect(field.element()).toHaveValue("60 mm");
+    expect(field.element()).not.toHaveAttribute("data-saved");
+    expect(button("Measure").element()).toBeDisabled();
+    expect(button("Section").element()).toBeDisabled();
+    expect(button("Add fillet").element()).toHaveAttribute("aria-disabled", "true");
+    expect(now.element()).toHaveAttribute("aria-pressed", "true");
+    expect(
+      page.getByText(/Without your latest changes|does not show your changes yet/).elements(),
+    ).toHaveLength(0);
+    const warning = page.getByText(/parts may be out of date/);
+    expect(warning.elements()).toHaveLength(0);
+    if (order === "ready")
+      await app.panel.screenshot({ path: "__screenshots__/cad-panel/committed-size.png" });
+    if (order === "newer edit") {
+      await act(() =>
+        app.cad.set({
+          draft: { ...draft, revision: 5, variableChanges: sizeDraft(5, "42 mm").variableChanges },
+          ...rebuilt(rebuiltHere(5)),
+        }),
+      );
+      await expect.poll(() => app.asked.at(-1)).toMatchObject({ draftRevision: 5 });
+      await expect.element(button("Clay view"), SLOW).toBeEnabled();
+      expect(button("Measure").element()).toBeDisabled();
+    }
+    read.resolve();
+    if (order === "repeat") await expect.element(warning.first()).toBeVisible();
+    await expect.element(field).toHaveValue(order === "newer edit" ? "42 mm" : "60 mm");
+    await expect.element(field).toHaveAttribute("data-saved");
+    await expect.element(button("Measure")).toBeEnabled();
+    await expect.element(button("Section")).toBeEnabled();
   },
 );

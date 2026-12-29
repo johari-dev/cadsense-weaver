@@ -165,6 +165,8 @@ export interface CadEditSlotProps {
   readonly canBuild: boolean;
   /** The newest draft there is, which can be known a moment before `draft` is here. */
   readonly newestRevision: number;
+  /** This panel saved the shared size. Its text is still catching up with the model. */
+  readonly savedSizePending?: boolean;
   /** Puts this computer's shape of the draft on screen. Null if it is there already, or there is none. */
   readonly onShowNow: (() => void) | null;
   readonly updateDraft: (
