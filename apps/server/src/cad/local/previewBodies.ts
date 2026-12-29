@@ -91,6 +91,7 @@ const Parameter = Schema.Struct({
       Schema.Struct({
         btType: Schema.String,
         queryString: Schema.String,
+        deterministicIds: Schema.optionalKey(Schema.Array(Schema.String)),
       }),
     ),
   ),
@@ -113,7 +114,9 @@ function pickText(parameter: typeof Parameter.Type | undefined) {
     parameter?.btType !== "BTMParameterQueryList-148" ||
     !query ||
     others.length ||
-    query.btType !== "BTMIndividualQuery-138"
+    query.btType !== "BTMIndividualQuery-138" ||
+    (query.deterministicIds?.length &&
+      (query.deterministicIds.length !== 1 || parameter.parameterId === "entities"))
   )
     return null;
   if (query.queryString.length > 64_000) return null;
@@ -156,34 +159,37 @@ function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE") {
 export function simplePlacement(
   text: string,
   parents?: ReadonlySet<string>,
-  oneSketchVertex?: (pick: string) => boolean,
+  unique?: (pick: string, saved: boolean) => boolean,
 ) {
   const source = sourceFile("placement", text.replace(/^\s*query\s*=\s*|\s*;\s*$/g, ""));
   const { expression, diagnostics } = parseExpression(source);
   const direct = (e: Expression): boolean => {
-    if (parents) {
-      const union = call(e, "qUnion", 1)?.[0];
-      if (union?.kind === "Array") return union.elements.every(direct);
-      const points = call(e, "qBodyType", 2);
-      if (points && member(points[1], "BodyType", "POINT")) {
-        return (
-          direct(points[0]!) && !!oneSketchVertex?.(source.text.slice(e.span.start, e.span.end))
-        );
-      }
-      const saved = call(e, "qCompressed", 3);
-      if (saved) {
-        const [version, packed, root] = saved;
-        return (
-          version?.kind === "Number" &&
-          version.value === 1 &&
-          packed?.kind === "String" &&
-          root?.kind === "Identifier" &&
-          !root.namespace.length &&
-          root.name === "id" &&
-          ((parents.size > 0 && [...parents].every((id) => BUILT_IN.has(id))) ||
-            !!oneSketchVertex?.(source.text.slice(e.span.start, e.span.end)))
-        );
-      }
+    const union = call(e, "qUnion", 1)?.[0];
+    if (parents && union?.kind === "Array") return union.elements.every(direct);
+    // Filters only narrow a direct selection. Never use rank or proximity
+    // against a prefix missing the bodies the preview has already placed.
+    const filter =
+      call(e, "qBodyType", 2) ?? call(e, "qGeometry", 2) ?? call(e, "qEntityFilter", 2);
+    if (filter)
+      return (
+        filter[1]?.kind === "Member" &&
+        filter[1].object.kind === "Identifier" &&
+        direct(filter[0]!) &&
+        !!unique?.(source.text.slice(e.span.start, e.span.end), false)
+      );
+    const saved = call(e, "qCompressed", 3);
+    if (saved) {
+      const [version, packed, root] = saved;
+      return (
+        version?.kind === "Number" &&
+        version.value === 1 &&
+        packed?.kind === "String" &&
+        root?.kind === "Identifier" &&
+        !root.namespace.length &&
+        root.name === "id" &&
+        ((parents && parents.size > 0 && [...parents].every((id) => BUILT_IN.has(id))) ||
+          !!unique?.(source.text.slice(e.span.start, e.span.end), true))
+      );
     }
     const sketch = call(e, "sketchEntityQuery", 3);
     const args =
@@ -265,6 +271,10 @@ function planeOf(param: typeof Parameter.Type | undefined) {
 /** Even a body-only edit can need the worker's solved construction geometry. */
 export function needsPlacement(feature: OnshapeFeature) {
   if (isReference(feature)) return true;
+  if (feature.featureType === "transform")
+    return Option.getOrNull(standard(feature))?.parameters.some(
+      (p) => p.parameterId === "transformType" && p.value === "ROTATION",
+    );
   if (feature.featureType !== "mirror" && feature.featureType !== "linearPattern") return false;
   const decoded = Option.getOrNull(standard(feature));
   return decoded?.parameters.some(
@@ -296,10 +306,11 @@ export function literalLength(expression: string) {
   return Math.abs(value) <= 500 ? value : null;
 }
 
-type Quantity = (expression: string, kind: "distance" | "count") => number | null;
+type Quantity = (expression: string, kind: "distance" | "count" | "angle") => number | null;
 
 export type MirrorPlane = { normal: Offset; origin: Offset };
 type Reflection = number | MirrorPlane;
+type Rotation = readonly (readonly number[])[];
 
 export type Present = (syncedId: string) => boolean;
 
@@ -307,6 +318,7 @@ type Solved = {
   reference: (feature: OnshapeFeature, present: Present) => boolean;
   quantity: Quantity;
   direction: (query: string, present: Present) => Offset | null;
+  rotation: (query: string, present: Present, radians: number) => Rotation | null;
   plane: (query: string, present: Present) => MirrorPlane | null;
 };
 
@@ -354,14 +366,35 @@ function placements(type: string, params: ParametersById, present: Present, solv
     delta[axis] = reverse !== (axis === 1) ? -distance : distance;
     return delta;
   };
-  const done = (offsets: readonly Offset[], copy = true, mirror: Reflection | null = null) =>
-    used.size === params.size && offsets.length ? { offsets, copy, mirror } : null;
+  const done = (
+    offsets: readonly Offset[],
+    copy = true,
+    mirror: Reflection | null = null,
+    rotation: Rotation | null = null,
+  ) => (used.size === params.size && offsets.length ? { offsets, copy, mirror, rotation } : null);
 
   if (type === "transform") {
     const method = choice("transformType", "TransformType");
     if (method === "COPY") return done([zero]);
     const copy = flag("makeCopy", null);
     if (copy === null) return null;
+    if (method === "ROTATION" && solved) {
+      const query = pickText(read("transformAxis"));
+      const angle = read("angle");
+      const reverse = flag("oppositeDirection");
+      if (
+        !query ||
+        reverse === null ||
+        angle?.btType !== "BTMParameterQuantity-147" ||
+        angle.isInteger ||
+        !angle.expression
+      )
+        return null;
+      const radians = solved.quantity(angle.expression, "angle");
+      if (radians === null || Math.abs(Math.sin(radians / 2)) < 1e-9) return null;
+      const rotation = solved.rotation(query, present, reverse ? -radians : radians);
+      return rotation && done([zero], copy, null, rotation);
+    }
     if (method === "TRANSLATION_DISTANCE") {
       const delta = direction("transformDirection", "");
       return delta && done([delta], copy);
@@ -375,7 +408,9 @@ function placements(type: string, params: ParametersById, present: Present, solv
       : done([[x, y, z]], copy);
   }
 
-  if (choice("operationType", "NewBodyOperationType") !== "NEW") return null;
+  // Both std features default to NEW. An explicit boolean operation needs the engine.
+  if (params.has("operationType") && choice("operationType", "NewBodyOperationType") !== "NEW")
+    return null;
   if (type === "mirror") {
     const selection = read("mirrorPlane");
     const query = pickText(selection);
@@ -456,11 +491,19 @@ function placed(
   axis: Reflection | null,
   offset: Offset,
   copy: boolean,
+  rotation: Rotation | null,
 ): CadPart {
   return {
     ...part,
     partId: id,
     transform: part.transform.map((value, i) => {
+      if (rotation) {
+        // Left-multiply the existing world placement, including any reflection.
+        // The last entry of each column is 0 for a vector and 1 for a point.
+        const row = rotation[i % 4];
+        const start = i - (i % 4);
+        return row ? row.reduce((sum, n, j) => sum + n * part.transform[start + j]!, 0) : value;
+      }
       if (axis === null) return value + (offset[i - 12] ?? 0);
       const localX = i < 4;
       if (typeof axis === "number") return localX !== (i % 4 === axis) ? -value : value;
@@ -587,7 +630,7 @@ export function previewBodies(
   // A skipped creator has no answer, not an empty one. Explicit dependants
   // therefore fail even inside a subtraction. Other edits see the live bodies.
   const prepare = (feature: OnshapeFeature) => {
-    // Configured suppression and a second, deterministic selection can change the result.
+    // Configured suppression can change the result.
     const decoded = Option.getOrNull(standard(feature));
     const { featureId, featureType } = feature;
     if (
@@ -661,7 +704,7 @@ export function previewBodies(
       byFeature.set(featureId, []);
       continue;
     }
-    const { copy, mirror, offsets } = operation;
+    const { copy, mirror, offsets, rotation } = operation;
     const copies: string[] = [];
     for (const offset of offsets)
       for (const id of picked) {
@@ -678,11 +721,15 @@ export function previewBodies(
         live.set(key, {
           origin,
           signs:
-            !signs || offset[0] || offset[1] || (mirror !== null && typeof mirror !== "number")
+            !signs ||
+            rotation ||
+            offset[0] ||
+            offset[1] ||
+            (mirror !== null && typeof mirror !== "number")
               ? null
               : [mirror === 0 ? -signs[0] : signs[0], mirror === 1 ? -signs[1] : signs[1]],
           from: mirror === null ? from : from === source ? reflected : source,
-          part: placed(part, partId, featureId, mirror, offset, copy),
+          part: placed(part, partId, featureId, mirror, offset, copy, rotation),
         });
       }
     if (copy) byFeature.set(featureId, copies);

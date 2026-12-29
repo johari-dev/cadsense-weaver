@@ -6,7 +6,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { withPartDetails } from "../models/partLooks.ts";
-import { previewBodies } from "./previewBodies.ts";
+import { needsPlacement, previewBodies } from "./previewBodies.ts";
 import { withoutBodies } from "./removedBodies.ts";
 import { shapeDifference } from "./shapeDifference.ts";
 import { makeBuilder } from "./buildDraft.ts";
@@ -2382,6 +2382,32 @@ it("uses the rebuilt sketch line for a part pattern and declines ambiguous axes"
       prepared,
     )!;
   expect(previewBodies(onshape, decodeFeatures([row(false)]))).toBeNull();
+  // A saved line has both its original sketch pick and a transient id.
+  // The usual NEW operation is implicit in this form of the feature.
+  const saved = row(false);
+  const edge = query(
+    "directionOne",
+    'qCompressed(1.0,"%B5$QueryM5Sa$entityTypeBa$EntityTypeS4$EDGESb$historyTypeS8$CREATIONSb$operationIdB2$IdA1S4.6$AxiswireOpS9$queryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS5$guide",id)',
+  );
+  const savedRow = {
+    ...saved,
+    parameters: saved.parameters
+      .filter((p) => p.parameterId !== "operationType")
+      .map((p) =>
+        p.parameterId === "directionOne"
+          ? { ...edge, queries: [{ ...edge.queries[0], deterministicIds: ["edge"] }] }
+          : p.parameterId === "entities"
+            ? query("entities", `qBodyType(qUnion([${bodyOf("Pin")}]), BodyType.SOLID)`)
+            : p,
+      ),
+  };
+  const placed = worker.buildPartly(
+    { ...given(original), changesOnly: true, bodyEdits: decodeFeatures([savedRow]) },
+    base,
+    prepared,
+  )!;
+  expect(placed.features.at(-1)?.status).toBe("OK");
+  expect(shapeDifference(placed.file!, asOnshape([...original, row(false)]))).toBeNull();
   for (const axis of [sketch, { ...sketch, entities: [line("guide", 0.6, -0.8)] }]) {
     for (const reverse of [false, true]) {
       const expected = asOnshape([...resized, axis, row(reverse)]);
@@ -2414,6 +2440,12 @@ const planeCases = [
   "saved",
   "filtered point",
   "line angle",
+  "filtered line angle",
+  "point normal",
+  "plane point",
+  "curve point",
+  "mid plane",
+  "tangent",
   "part face",
   "sketch",
 ] as const;
@@ -2473,6 +2505,8 @@ it.each(planeCases)(
       `qCompressed(1.0,"%B5$QueryM5Sa$entityTypeBa$EntityTypeS6$VERTEXSb$historyTypeS8$CREATIONSb$operationIdB2$IdA1S5.6$GuidewireOpS9$queryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS4.${end.length}$line${end}",id)`;
     const allPoints =
       'qBodyType(qCreatedBy(makeId("OtherSketch"), EntityType.VERTEX), BodyType.POINT)';
+    const wire = 'qBodyType(qCreatedBy(makeId("Guide"), EntityType.EDGE), BodyType.WIRE)';
+    const right = 'qCreatedBy(makeId("Right"), EntityType.FACE)';
     const cases = {
       default: { features: [], pick: TOP },
       "filtered point": {
@@ -2524,6 +2558,40 @@ it.each(planeCases)(
             ],
             [{ btType: "BTMParameterQuantity-147", parameterId: "angle", expression: "30 deg" }],
           ),
+        ],
+      },
+      "filtered line angle": {
+        features: [
+          guide,
+          plane(
+            "LINE_ANGLE",
+            [`qUnion([${right}, ${wire}])`],
+            [
+              { btType: "BTMParameterQuantity-147", parameterId: "angle", expression: "14 deg" },
+              flag("oppositeDirection", true),
+              flag("flipNormal", true),
+            ],
+          ),
+        ],
+      },
+      "point normal": {
+        features: [guide, other, plane("LINE_POINT", [wire, allPoints])],
+      },
+      "plane point": {
+        features: [other, plane("PLANE_POINT", [right, allPoints])],
+      },
+      "curve point": {
+        features: [guide, other, plane("CURVE_POINT", [wire, allPoints])],
+      },
+      "mid plane": {
+        features: [plane("MID_PLANE", [TOP, right], [flag("flipAlignment", true)])],
+      },
+      tangent: {
+        features: [
+          plane("TANGENT_PLANE", [
+            'qGeometry(qCreatedBy(makeId("Pin"), EntityType.FACE), GeometryType.CYLINDER)',
+            right,
+          ]),
         ],
       },
       "part face": {
@@ -2721,6 +2789,92 @@ const flipPin = (id: string, face: string) => ({
     query("entities", bodyOf("Pin")),
     query("mirrorPlane", face),
   ],
+});
+
+it("rotates mirrored bodies about a directed sketch line in world space", () => {
+  const line = (entityId: string, dirY: number) => ({
+    btType: "BTMSketchCurveSegment-155",
+    entityId,
+    startPointId: entityId + ".start",
+    endPointId: entityId + ".end",
+    startParam: 0,
+    endParam: 0.02,
+    geometry: { btType: "BTCurveGeometryLine-117", pntX: 0.01, pntY: 0, dirX: 0.6, dirY },
+  });
+  const guide = {
+    ...disc("Guide", 0, "1 mm")[0]!,
+    parameters: [query("sketchPlane", 'qCreatedBy(makeId("Front"), EntityType.FACE)')],
+    entities: [line("axis", 0.8)],
+  };
+  const seed = disc("Pin", 35, "9 mm");
+  const base = {
+    ...given([...seed, guide]),
+    variables: [{ name: "turn", value: "-31 degree" }],
+    onshape: withPartDetails(asOnshape([...seed, guide]), (p) => p, {
+      solids: ["JPin"],
+      createdBy: { Pin: ["JPin"] },
+    }),
+  };
+  const worker = builder();
+  const prepared = worker.prepare("test", base);
+  const flip = flipPin("Flip", 'qCreatedBy(makeId("Right"), EntityType.FACE)');
+  const remove = {
+    btType: "BTMFeature-134",
+    featureId: "Delete",
+    featureType: "deleteBodies",
+    name: "Delete",
+    parameters: [query("entities", bodyOf("Pin"))],
+  };
+  const rotate = (expression: string, reverse = false, copy = false) => ({
+    btType: "BTMFeature-134",
+    featureId: "Turn",
+    featureType: "transform",
+    name: "Turn",
+    parameters: [
+      query("entities", bodyOf("Flip")),
+      choice("transformType", "TransformType", "ROTATION"),
+      query("transformAxis", 'qCreatedBy(makeId("GuideSketch"), EntityType.EDGE)'),
+      { btType: "BTMParameterQuantity-147", parameterId: "angle", expression },
+      flag("oppositeDirection", reverse),
+      flag("makeCopy", copy),
+    ],
+  });
+  const show = (axis: object, turn: object) =>
+    worker.buildPartly(
+      {
+        ...given([...seed, axis]),
+        variables: base.variables,
+        changesOnly: true,
+        bodyEdits: decodeFeatures([flip, remove, turn]),
+      },
+      base,
+      prepared,
+    )!;
+  for (const reverse of [true, false]) {
+    for (const copy of [false, true]) {
+      const axis = copy ? { ...guide, entities: [line("axis", -0.8)] } : guide;
+      const turn = rotate("2 * #turn + 90 deg", reverse, copy);
+      const expected = asOnshape([...seed, axis, flip, remove, rotate("28 deg", reverse, copy)]);
+      const result = show(axis, turn);
+      expect(result.features.at(-1)?.status).toBe("OK");
+      expect(shapeDifference(result.file!, expected)).toBeNull();
+      expect(result.targets?.Turn).toEqual(["JPin"]);
+      expect(result.made).toHaveLength(copy ? 2 : 1);
+      expect(result.sketchSigns?.["local:Turn:0"]).toBeUndefined();
+      expect(needsPlacement(decodeFeatures([turn])[0]!)).toBe(true);
+    }
+  }
+  for (const [axis, expression] of [
+    [guide, "5 mm"],
+    [guide, "360 deg"],
+    [guide, "#missing"],
+    [{ ...guide, entities: [line("a", 0.8), line("b", -0.8)] }, "35 deg"],
+    [{ ...guide, suppressed: true }, "35 deg"],
+  ] as const) {
+    const result = show(axis, rotate(expression));
+    expect(result.features.at(-1)?.status).toBe("NOT_BUILT");
+    expect(result.made).toMatchObject([{ partId: "local:Flip:0" }]);
+  }
 });
 
 it.each([0, 1, 2])("keeps a renamed mirror when a pattern precedes guide step %i", (at) => {

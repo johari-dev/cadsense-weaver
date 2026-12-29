@@ -480,10 +480,26 @@ function placementGeometry(
     }
   }
   const definitions = new Map(list.features.map((f) => [f.featureId, f]));
+  const positions = new Map(rebuild.features.map((f, index) => [f.featureId, index]));
   const pending = new Set(input.bodyEdits?.map((f) => f.featureId));
   const uncertain = new Set<string>();
   const readsUnknown = (text: string) =>
     [...text.matchAll(VARIABLE_REFERENCE)].some(([, name]) => uncertain.has(name!));
+  const unique =
+    (index: number, parents?: ReadonlySet<string>) => (pick: string, saved: boolean) => {
+      if (index < 0) return false;
+      const found = rebuild.find(index, pick);
+      if (found?.length !== 1) return false;
+      if (!saved) return true;
+      const entity = rebuild.models[index]!.geometry.entities.get(found[0]!);
+      const sketch = entity?.sketch;
+      return (
+        (entity?.type === "VERTEX" || entity?.type === "EDGE") &&
+        !!sketch?.entityId &&
+        sketch.sketchId.length === 1 &&
+        (!parents || parents.has(sketch.sketchId[0]!))
+      );
+    };
   const reference = (feature: OnshapeFeature, present: Present) => {
     const { featureId } = feature;
     const parents = uses.get(featureId);
@@ -495,22 +511,9 @@ function placementGeometry(
       ...entities.flatMap((e) => e.parameters ?? []),
       ...constraints.flatMap((c) => c.parameters ?? []),
     ];
-    // Resolve saved picks at the guide's input, where the engine understands
-    // wireOp and sketch entity ids. A sketch-wide point pick must be unique too.
-    const oneSketchVertex = (pick: string) => {
-      const index = rebuild.features.findIndex((f) => f.featureId === featureId);
-      if (index < 0) return false;
-      const found = rebuild.find(index, pick);
-      if (found?.length !== 1) return false;
-      const vertex = rebuild.models[index]!.geometry.entities.get(found[0]!);
-      const sketch = vertex?.sketch;
-      return (
-        vertex?.type === "VERTEX" &&
-        !!sketch?.entityId &&
-        sketch.sketchId.length === 1 &&
-        !!parents?.has(sketch.sketchId[0]!)
-      );
-    };
+    // Resolve filters and saved picks where the guide was defined, before
+    // a later operation can move or delete their support.
+    const one = unique(positions.get(featureId) ?? -1, parents ?? undefined);
     const safe =
       available(featureId) &&
       parents &&
@@ -521,7 +524,7 @@ function placementGeometry(
           (!p.expression || !readsUnknown(p.expression)) &&
           (p.queries ?? []).every((q) =>
             q.queryString
-              ? simplePlacement(q.queryString, parents, oneSketchVertex)
+              ? simplePlacement(q.queryString, parents, one)
               : q.deterministicIds?.length &&
                 q.deterministicIds.every((id) => ["IB", "JCC", "JDC", "JEC"].includes(id)),
           ),
@@ -558,7 +561,7 @@ function placementGeometry(
   for (const f of input.features)
     if (isReference(f) && !pending.has(f.featureId)) reference(f, (id) => !doubtful.has(id));
   const resolve = (query: string, present: Present) => {
-    if (!simplePlacement(query)) return null;
+    if (!simplePlacement(query, undefined, unique(rebuild.features.length))) return null;
     const found = rebuild.find(rebuild.features.length, query);
     const entity = found?.length === 1 ? rebuild.geometry?.entities.get(found[0]!) : undefined;
     if (!entity || !entity.createdBy[0] || !available(entity.createdBy[0])) return null;
@@ -591,10 +594,27 @@ function placementGeometry(
       return null;
     }
   };
+  const line = (selected: NonNullable<ReturnType<typeof resolve>>) => {
+    const { entity, pick } = selected;
+    const oc = rebuild.oc;
+    if (!oc || entity.type !== "EDGE" || !rebuild.models.at(-1)?.knowsWay(entity)) return null;
+    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape));
+    if (curveKind(curve) !== "Line") return null;
+    const axis = runtime.callStd("evaluate.fs", "evAxis", [
+      rebuild.context,
+      FsMap.empty.set("axis", pick),
+    ]);
+    if (!(axis instanceof FsTagged) || !(axis.value instanceof FsMap)) return null;
+    const origin = vector(axis.value.getField("origin"));
+    const direction = vector(axis.value.getField("direction"));
+    return origin && direction && Math.abs(Math.hypot(...direction) - 1) < 1e-8
+      ? { origin, direction }
+      : null;
+  };
   return {
     plane,
     reference,
-    quantity(text: string, kind: "distance" | "count") {
+    quantity(text: string, kind: "distance" | "count" | "angle") {
       // A later variable assignment must never change an earlier pattern.
       if (
         text.includes("#") &&
@@ -608,16 +628,25 @@ function placementGeometry(
     direction(query: string, present: Present) {
       try {
         const selected = resolve(query, present);
-        if (!selected || !rebuild.oc) return null;
-        const { entity, pick } = selected;
-        if (entity.type === "FACE") return plane(query, present)?.normal ?? null;
-        if (entity.type !== "EDGE") return null;
-        const curve = new rebuild.oc.BRepAdaptor_Curve(rebuild.oc.TopoDS.Edge(entity.shape));
-        if (curveKind(curve) !== "Line" || !rebuild.models.at(-1)?.knowsWay(entity)) return null;
-        const unit = vector(
-          runtime.callStd("topologyUtils.fs", "extractDirection", [rebuild.context, pick]),
+        if (!selected) return null;
+        if (selected.entity.type === "FACE") return plane(query, present)?.normal ?? null;
+        return line(selected)?.direction ?? null;
+      } catch {
+        return null;
+      }
+    },
+    rotation(query: string, present: Present, radians: number) {
+      try {
+        const selected = resolve(query, present);
+        const axis = selected && line(selected);
+        const oc = rebuild.oc;
+        if (!oc || !axis) return null;
+        const turn = new oc.gp_Trsf();
+        turn.SetRotation(
+          new oc.gp_Ax1(new oc.gp_Pnt(...axis.origin), new oc.gp_Dir(...axis.direction)),
+          radians,
         );
-        return unit && Math.abs(Math.hypot(...unit) - 1) < 1e-8 ? unit : null;
+        return [1, 2, 3].map((i) => [1, 2, 3, 4].map((j) => turn.Value(i, j)));
       } catch {
         return null;
       }
@@ -961,11 +990,11 @@ export const makeBuilder = (
               read(JSON.stringify([sketch.parameters, sketch.constraints]));
           }
         }
-        // A size can affect only the spacing or count of newly drawn copies.
+        // A variable can affect only the pattern or rotation of a body.
         if (drawn && combined) {
           for (const f of input.bodyEdits ?? []) {
             if (
-              f.featureType !== "linearPattern" ||
+              (f.featureType !== "linearPattern" && f.featureType !== "transform") ||
               issues.has(f.featureId) ||
               !combined.targets[f.featureId]?.includes(origin) ||
               !Array.isArray(f.parameters)
