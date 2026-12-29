@@ -30,6 +30,11 @@ export function actsOnBodies(f: OnshapeFeature) {
   );
 }
 
+// These definitions can be solved without running the intervening solid
+// operations. Their supports still have to be checked in source order.
+const references = new Set(["newSketch", "cPlane", "cAxis", "cPoint", "mateConnector", "assignVariable"]);
+export const isReference = (f: OnshapeFeature) => !f.namespace && references.has(f.featureType);
+
 // Only standard features added after the last synced feature can use the synced body's identity.
 export function bodyEdits(draft: CadDraft, mode: "worker" | "estimate" = "worker") {
   const { baseFeatures, workingFeatures } = draft;
@@ -59,8 +64,7 @@ export function bodyEdits(draft: CadDraft, mode: "worker" | "estimate" = "worker
   const last = workingFeatures.findLastIndex((f) => existing.has(f.featureId));
   if (last < 0) return null;
   const added = workingFeatures.slice(last + 1);
-  // Once a body operation uses synced solids, later engine operations
-  // cannot see its result. Keep the tail in order to report those omissions.
+  // Keep the suffix in order so each reference sees the right set of bodies.
   const first = added.findIndex(actsOnBodies);
   if (first < 0) return null;
   return mode === "estimate" ? added.filter(actsOnBodies) : added.slice(first);
@@ -187,6 +191,7 @@ function planeOf(param: typeof Parameter.Type | undefined) {
 
 /** Even a body-only edit can need the worker's solved construction geometry. */
 export function needsPlacement(feature: OnshapeFeature) {
+  if (isReference(feature)) return true;
   if (feature.featureType !== "mirror" && feature.featureType !== "linearPattern") return false;
   const decoded = Option.getOrNull(standard(feature));
   return decoded?.parameters.some(
@@ -226,6 +231,7 @@ type Reflection = number | MirrorPlane;
 export type Present = (syncedId: string) => boolean;
 
 type Solved = {
+  reference: (feature: OnshapeFeature, present: Present) => boolean;
   quantity: Quantity;
   direction: (query: string, present: Present) => Offset | null;
   plane: (query: string, present: Present) => MirrorPlane | null;
@@ -548,6 +554,13 @@ export function previewBodies(
     const { featureId } = feature;
     if (byFeature.has(featureId)) return null;
     refusal = "The local drawing cannot apply this operation to the available bodies.";
+    if (solved && isReference(feature)) {
+      if (solved.reference(feature, present)) continue;
+      if (!unavailable) return null;
+      omitted.add(featureId);
+      unavailable(feature, "The local drawing cannot verify the geometry for this reference.");
+      continue;
+    }
     if (!actsOnBodies(feature)) needsEngine = true;
     if (needsEngine) refusal = "The local engine cannot continue from the drawn bodies.";
     const step = needsEngine ? null : prepare(feature);
