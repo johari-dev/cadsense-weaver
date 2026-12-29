@@ -172,6 +172,7 @@ const cadModels = createCadModelStore({
   gpuLimitBytes: GPU_LIMIT_BYTES,
 });
 
+export const viewAtSend = cadModels.viewAtSend;
 export const prepareCadModel = cadModels.prepare;
 export const warmUpCadViewer = cadModels.warmUp;
 

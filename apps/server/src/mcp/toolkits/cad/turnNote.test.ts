@@ -82,6 +82,23 @@ it.effect("starts a message with the part as it is then, and only in its own thr
       expect(yield* notes.of(turn(other))).toEqual([]);
       expect(reads).toBe(1);
 
+      // Messages queued at different angles keep their own direction when delivered.
+      const top = { ...turn(mine, "top"), cadView: { azimuth: 90, elevation: 90 } };
+      const bottom = { ...turn(mine, "bottom"), cadView: { azimuth: -90, elevation: -90 } };
+      const tilted = { ...turn(mine, "iso"), cadView: { azimuth: -45, elevation: 35.26438968 } };
+      const note = (at: TurnNotes.StartingTurn) =>
+        Effect.map(notes.of(at), (all) => all.map((one) => one.text).join(" "));
+      expect(yield* note(bottom)).toContain("looking up (+Z), right = +X, up = -Y");
+      const rotated = yield* note(top);
+      expect(rotated).toContain("looking down (-Z), right = -X, up = -Y");
+      expect(rotated).toContain("standard view");
+      expect(rotated).toContain("top left of your view");
+      const iso = yield* note(tilted);
+      expect(iso).toContain("(-0.577, +0.577, -0.577)");
+      expect(iso).toContain("right");
+      expect(iso).toContain("up");
+      expect(yield* note(turn(mine, "closed"))).not.toContain("user's screen");
+
       yield* copies.editAsUser(mine, [
         { _tag: "delete-feature", featureId: OnshapeFeatureId.make("rail") },
       ]);

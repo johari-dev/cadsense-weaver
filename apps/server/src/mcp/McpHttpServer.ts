@@ -821,6 +821,7 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
 
 const registerCadView = Effect.fn("McpHttpServer.registerCadView")(function* () {
   const services = yield* Effect.context<
+    | ThreadManagementService.ThreadManagementService
     | CadMirror.CadMirror
     | CadModels.CadModels
     | CadBatches.CadBatches
@@ -849,6 +850,7 @@ const registerCadView = Effect.fn("McpHttpServer.registerCadView")(function* () 
 
 const registerCadViewRobot = Effect.fn("McpHttpServer.registerCadViewRobot")(function* () {
   const services = yield* Effect.context<
+    | ThreadManagementService.ThreadManagementService
     | CadAssemblies.CadAssemblies
     | CadPlacedDrawing.CadPlacedDrawing
     | CadPlacedParts.CadPlacedParts

@@ -1,3 +1,4 @@
+import { cameraAxes } from "@t3tools/shared/cadView";
 import type { CadCamera, CadStandardView, Vec3 } from "./cadViewerTypes";
 
 /** Vertical field of view. Part of what a saved camera means, so changing it moves saved views. */
@@ -32,15 +33,7 @@ export const STANDARD_VIEWS: Record<CadStandardView, Pick<CadCamera, "azimuth" |
 
 /** The eye and the unit axes of the picture. `back` points from the target to the eye. */
 export function cameraFrame({ target, azimuth, elevation, distance }: CadCamera) {
-  const [ca, sa, ce, se] = [
-    Math.cos(azimuth),
-    Math.sin(azimuth),
-    Math.cos(elevation),
-    Math.sin(elevation),
-  ];
-  const back: Vec3 = [ce * ca, ce * sa, se];
-  const right: Vec3 = [-sa, ca, 0];
-  const up: Vec3 = [-se * ca, -se * sa, ce];
+  const { back, right, up } = cameraAxes(azimuth, elevation);
   return { eye: add(target, back, distance), right, up, back };
 }
 

@@ -155,6 +155,7 @@ export function attachmentContextRecord(
 }
 
 export function buildMessageContext(input: {
+  cadView?: OrchestrationMessageContext["cadView"];
   threadContexts?: ReadonlyArray<DraftContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
@@ -164,6 +165,7 @@ export function buildMessageContext(input: {
     ...(input.replyTo ? [input.replyTo] : []),
     ...(input.attachments ?? []).map(attachmentContextRecord),
   ];
+  if (input.cadView) return { version: 1, records, cadView: input.cadView };
   return records.length === 0 ? undefined : { version: 1, records };
 }
 

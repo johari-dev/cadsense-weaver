@@ -1,4 +1,5 @@
 import type { CadDraft, ThreadId } from "@t3tools/contracts";
+import { cadViewNote } from "@t3tools/shared/cadView";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -142,6 +143,11 @@ export const layer = Layer.effectDiscard(
         },
         Effect.orElseSucceed(() => null),
       ),
+    );
+
+    // The camera came with this message. Reading the current draft may time out independently.
+    yield* notes.signUp(({ cadView }) =>
+      Effect.succeed(cadView ? { text: cadViewNote(cadView) } : null),
     );
 
     const reading = new Set<ThreadId>();

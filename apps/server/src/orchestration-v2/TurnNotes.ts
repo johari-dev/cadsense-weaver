@@ -1,4 +1,4 @@
-import type { RunId, ThreadId } from "@t3tools/contracts";
+import type { CadViewDirection, RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -13,6 +13,7 @@ import { withInlineContext } from "./ContextHandoffDelivery.ts";
 export interface StartingTurn {
   readonly threadId: ThreadId;
   readonly runId: RunId;
+  readonly cadView?: CadViewDirection | undefined;
 }
 
 export interface Note {

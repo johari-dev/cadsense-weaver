@@ -39,6 +39,28 @@ describe("Spec: Provider turn startup", () => {
     },
   );
 
+  it.effect(
+    "replays an unsent CAD camera by angle when the new run only has a resume notice",
+    () => {
+      const thread = Thread.ref("resume-camera");
+      return story(
+        Story.when(Thread.create(thread)),
+        Story.when(
+          Thread.send(thread, "Original request", {
+            context: { version: 1, records: [], cadView: { azimuth: 90, elevation: 90 } },
+          }),
+        ),
+        Story.turnStarts(thread, /Original request$/),
+        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+        Story.when(Thread.continue(thread)),
+        Story.turnStarts(
+          thread,
+          /Use views: \[\{"azimuth":90,"elevation":90\}\].*User message:\nOriginal request$/s,
+        ),
+      );
+    },
+  );
+
   it.effect("gives actionable guidance when native resume needs a new message", () => {
     const thread = Thread.ref("resume-unsupported");
     return Story.make({ name: "resume-unsupported" })(

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./cadView": "./src/cadView.ts",
     "./CadPictureModel": "./src/CadPictureModel.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./orchestrationV2ThreadError": {

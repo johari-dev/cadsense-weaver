@@ -12,8 +12,11 @@ import {
   type CadOperation,
   type CadPictureRequest,
   type CadPictureResult,
+  type CadViewDirection,
   CadRequestError,
   EnvironmentId,
+  MessageId,
+  NodeId,
   OnshapeDocumentId,
   OnshapeElementId,
   OnshapeFeature,
@@ -21,7 +24,9 @@ import {
   OnshapeMicroversionId,
   OnshapeWorkspaceId,
   ProviderInstanceId,
+  ProviderTurnId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -40,6 +45,7 @@ import { drawingCoverage } from "../../../cad/local/drawingCoverage.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
@@ -123,6 +129,12 @@ const connect = Effect.fn("connect")(function* (
     >,
     rebuilds: 0,
     current: { rebuilding: null, result: null } as CadLocalRebuilds.RebuildState,
+    runStatus: "running" as "starting" | "running",
+    messages: [] as Array<{
+      view?: CadViewDirection;
+      steering?: "completed" | "pending";
+      restart?: boolean;
+    }>,
     duringDraw: Effect.void as Effect.Effect<void>,
     withdrawn: false,
     /** The same for a milestone, given the draft it was. */
@@ -325,7 +337,75 @@ const connect = Effect.fn("connect")(function* (
           }),
         ),
       ),
-      Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+      Layer.provide(
+        Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.map(ThreadManagement.ThreadManagementService, (real) =>
+            ThreadManagement.ThreadManagementService.of({
+              ...real,
+              getThreadRecords: (id, _fields, filter) =>
+                Effect.sync(() => {
+                  expect(id).toBe(threadId);
+                  expect(filter?.runIds).toEqual(["run:mcp-test"]);
+                  expect(filter?.turnItemRunIds).toEqual(["run:mcp-test"]);
+                  expect(filter?.turnItemStatuses).toEqual(["completed", "pending"]);
+                  const shell = McpToolAccessTestkit.liveThreadShell(id);
+                  return {
+                    ...McpToolAccessTestkit.idleThreadProjection(shell),
+                    runs: [
+                      {
+                        id: shell.activeRunId!,
+                        threadId: id,
+                        ordinal: 1,
+                        providerInstanceId: shell.providerInstanceId,
+                        modelSelection: shell.modelSelection,
+                        providerThreadId: null,
+                        userMessageId: MessageId.make("message-" + (world.messages.length - 1)),
+                        rootNodeId: NodeId.make(
+                          world.messages.at(-1)?.restart ? "replacement" : "first",
+                        ),
+                        activeAttemptId: null,
+                        status: world.runStatus,
+                        requestedAt: shell.createdAt,
+                        startedAt: shell.createdAt,
+                        completedAt: null,
+                        checkpointId: null,
+                        contextHandoffId: null,
+                      },
+                    ],
+                    turnItems: world.messages.map(
+                      ({ view: cadView, steering, restart }, ordinal) => ({
+                        id: TurnItemId.make("item-" + ordinal),
+                        messageId: MessageId.make("message-" + ordinal),
+                        threadId: id,
+                        ordinal,
+                        type: "user_message" as const,
+                        createdBy: "user" as const,
+                        creationSource: "web" as const,
+                        status: steering ?? ("completed" as const),
+                        inputIntent:
+                          steering || restart ? ("steer" as const) : ("queued_turn" as const),
+                        runId: shell.activeRunId,
+                        nodeId: NodeId.make(restart ? "replacement" : "first"),
+                        parentItemId: null,
+                        nativeItemRef: null,
+                        providerThreadId: null,
+                        providerTurnId: steering ? ProviderTurnId.make("active") : null,
+                        title: null,
+                        startedAt: shell.createdAt,
+                        completedAt: shell.updatedAt,
+                        updatedAt: shell.updatedAt,
+                        text: "Remove the upper left lug",
+                        attachments: [],
+                        context: cadView && { version: 1 as const, records: [], cadView },
+                      }),
+                    ),
+                  };
+                }),
+            }),
+          ),
+        ).pipe(Layer.provide(McpToolAccessTestkit.liveThreadsLayer)),
+      ),
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(Layer.succeedContext(sessions)),
     ),
@@ -1172,6 +1252,43 @@ live("says which names meant nothing, and which views were left out", () =>
       expect.stringContaining("Drew 1 of 4 views"),
     ]);
   }),
+);
+
+live(
+  "uses the user's turned top for the active message and never falls back to an older view",
+  () =>
+    Effect.gen(function* () {
+      const { look, call, world, asked } = yield* connect();
+      const cadView = { azimuth: 90, elevation: 90 };
+      world.messages = [{ view: cadView }];
+      const view = yield* look({ views: ["user", "top"] });
+      expect(view.request.views).toEqual([cadView, "top"]);
+      expect(view.caption).toContain("right = -X, up = -Y");
+      expect(view.notes.join()).toContain("right = -X, up = -Y");
+      // The steer is initially stored as completed, then pending while the provider reads it.
+      // A tool call can belong to either message during both phases.
+      const other = { azimuth: 90, elevation: -90 };
+      for (const steering of ["completed", "pending"] as const) {
+        world.messages[1] = { steering, view: other };
+        const ambiguous = yield* call({ views: ["user"] });
+        expect(ambiguous.isError).toBe(true);
+        expect(ambiguous.content[0]?.text).toContain("exact angles");
+      }
+      expect((yield* look({ views: [other] })).request.views).toEqual([other]);
+      // The replacement message is committed before the old provider's interrupt finishes.
+      world.messages[1] = { restart: true, view: other };
+      world.runStatus = "starting";
+      const changing = yield* call({ views: ["user"] });
+      expect(changing.isError).toBe(true);
+      expect(changing.content[0]?.text).toContain("exact angles");
+      world.runStatus = "running";
+      expect((yield* look({ views: ["user"] })).request.views).toEqual([other]);
+      world.messages[1] = {};
+      const none = yield* call({ views: ["user"] });
+      expect(none.isError).toBe(true);
+      expect(none.content[0]?.text).toContain("no CAD view");
+      expect(asked).toHaveLength(3);
+    }),
 );
 
 live("says where the cameras were only to who passed one", () =>

@@ -11,7 +11,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { CadPartStudioRef, OnshapeElementId, OnshapeFeatureId } from "./cadDocument.ts";
-import { CadMillimeters } from "./cadPicture.ts";
+import { CadMillimeters, CadPictureCamera } from "./cadPicture.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -293,8 +293,16 @@ export type ComposerContextRecord = typeof ComposerContextRecord.Type;
 export const COMPOSER_CONTEXT_MAX_RECORDS = 200;
 const COMPOSER_CONTEXT_MAX_SERIALIZED_CHARS = 16_000_000;
 
+/** Orientation at send, in degrees. No location, zoom or model data. */
+export const CadViewDirection = Schema.Struct({
+  azimuth: CadPictureCamera.fields.azimuth,
+  elevation: CadPictureCamera.fields.elevation,
+});
+export type CadViewDirection = typeof CadViewDirection.Type;
+
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
+  cadView: Schema.optionalKey(CadViewDirection),
   version: Schema.Literal(1),
   records: Schema.Array(Schema.Unknown)
     .check(

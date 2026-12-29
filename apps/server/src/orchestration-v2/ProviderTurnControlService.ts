@@ -1,4 +1,3 @@
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   MessageId,
@@ -23,6 +22,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { steerPrompt } from "./restartSteerPrompt.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -416,8 +416,10 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
+          const { text, inlineContextLength } = steerPrompt(message);
           yield* loaded.session.value
             .steerTurn({
+              ...(inlineContextLength && { inlineContextLength }),
               threadId: input.threadId,
               runId: run.id,
               providerThread: loaded.providerThread,
@@ -428,10 +430,7 @@ export const layer: Layer.Layer<
               ...(appContext.length === 0 ? {} : { appContext }),
               message: {
                 messageId: message.id,
-                text: projectComposerContextForProvider({
-                  text: message.text,
-                  records: message.context?.records ?? [],
-                }),
+                text,
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,

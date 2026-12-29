@@ -6,7 +6,7 @@ import {
   type CadOperation,
   type CadVariableChange,
   CadPictureCamera,
-  CadPictureView,
+  type CadPictureView,
   NonNegativeInt,
   OrchestratorMcpFailure,
   type ThreadId,
@@ -27,8 +27,10 @@ import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import { type LatestShape, latestShape, refusedEdits } from "../../../cad/pictures/latestShape.ts";
 import { localShape } from "../../../cad/pictures/localShape.ts";
 import { milestoneName, milestoneShape } from "../../../cad/pictures/milestoneShape.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { RequestedView, resolveViews } from "./userView.ts";
 import { changeLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { settled } from "./settled.ts";
@@ -42,11 +44,11 @@ export const CadViewTool = Tool.make("cad_view", {
     "See the model with your draft edits, at any time, also in the middle of an edit. Edits that Onshape has not built are rebuilt on this computer for the picture. If only some edits are drawn, the picture names the rest. If none are drawn, ask for onshape: true to see the last shape Onshape built. The picture and the text always say which shape it is and what is missing from it. Look before placing something on a side or a face. Skip this after a clean size edit unless the user asks for a view. Parts and features go by id or part name. Drawn in perspective, so take exact positions from numbers. Drawn for you alone: the user's view does not change.",
   parameters: Schema.Struct({
     views: Schema.optional(
-      Schema.Array(CadPictureView)
+      Schema.Array(RequestedView)
         .check(Schema.isMinLength(1), Schema.isMaxLength(CAD_PICTURE_MAX_VIEWS))
         .annotate({
           description:
-            "Up to 4, in one picture. Default: isometric, the opposite corner from below, top, front. For your own angle pass a camera. `cameras` then says each one's target and distance.",
+            "Up to 4, in one picture. 'user' fits the model at the user's exact orientation when they sent the message. Default: isometric, the opposite corner from below, top, front. For your own angle pass a camera. `cameras` then says each one's target and distance.",
         }),
     ),
     fit: Schema.optional(Names.annotate({ description: "Zoom in on these parts or features." })),
@@ -97,6 +99,7 @@ export const CadViewTool = Tool.make("cad_view", {
   }),
   failure: OrchestratorMcpFailure,
   dependencies: [
+    ThreadManagement.ThreadManagementService,
     McpInvocationContext.McpInvocationContext,
     CadMirror.CadMirror,
     CadModels.CadModels,
@@ -260,7 +263,7 @@ const milestoneToShow = Effect.fn("CadView.milestoneToShow")(function* (
 export const layer = McpToolAccess.toLayer(CadViewToolkit, {
   cad_view: McpToolAccess.reads(
     ({
-      views = DEFAULT_VIEWS,
+      views: requested = DEFAULT_VIEWS,
       fit = [],
       only = [],
       hide = [],
@@ -274,6 +277,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         if (onshape && wanted !== undefined)
           return yield* invalid("Ask for `onshape` or for a `milestone`, not for both.");
         const { thread } = yield* McpInvocationContext.McpInvocationContext;
+        const { views, directions } = yield* resolveViews(requested);
         const pictures = yield* CadPictures.CadPictures;
         const deadline = (yield* Clock.currentTimeMillis) + CALL_TIMEOUT_MS;
         const { threadId } = thread;
@@ -408,6 +412,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
                 localDraft
                   ? { text: what, warning: false }
                   : { text: `${what}. Draft revision ${draft.revision}.`, warning: isLocal },
+                ...directions.map((text) => ({ text, warning: false })),
                 ...(partialSizes.length
                   ? [
                       {
@@ -510,6 +515,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           draftRevision: draft.revision,
           notShown: firstOf(notShown),
           notes: [
+            ...directions,
             ...(milestone?.since ?? []),
             ...sizeNotes(partialSizes, new Set(omitted)),
             ...warnings.slice(notShown.length === 0 ? 0 : 1),

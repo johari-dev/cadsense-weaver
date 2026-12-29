@@ -567,6 +567,44 @@ describe("Regressions: Steering & Stop Safety", () => {
     providers: { codex: { prefersMessageReferences: true } },
   });
 
+  it.effect(
+    "keeps each CAD camera immediately beside its message across a steering restart",
+    () => {
+      const t = Thread.ref("camera-restart");
+      const at = (elevation: number) => ({
+        context: { version: 1 as const, records: [], cadView: { azimuth: 90, elevation } },
+      });
+      return story(
+        Story.runningTurn(t, "first"),
+        Story.when(Thread.steer(t, "from above", at(90))),
+        Story.call(Provider.steerTurn, {
+          threadId: t,
+          text: /"azimuth":90,"elevation":90.*from above$/s,
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t, { status: "pending" })),
+        Story.when(Thread.restart(t, "from below", at(-90))),
+        Story.call(Provider.interruptTurn, { threadId: t }),
+        // The old provider could still request a picture. The new message already looks delivered.
+        Story.projection(t, ({ runs, turnItems }) => {
+          const run = runs.at(-1)!;
+          assert.equal(run.status, "starting");
+          const replacement = turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === run.userMessageId,
+          );
+          assert.equal(replacement?.status, "completed");
+          assert.equal(replacement?.nodeId, run.rootNodeId);
+        }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t)),
+        Story.turnStarts(
+          t,
+          /looking down .*User message:\nfrom above.*looking up .*User message:\nfrom below$/s,
+        ),
+      );
+    },
+  );
+
   it.effect("requeues an unread steer when the replacement drops its prompt", () => {
     const t = Thread.ref("dropped-restart");
     return story(
