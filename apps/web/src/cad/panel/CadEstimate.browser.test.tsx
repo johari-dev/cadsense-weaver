@@ -4,6 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { MOVED, rebuiltHere } from "../../../test/fakeCad";
 import type { DownloadReply, DownloadRequest } from "../store/downloadModel";
 import { act } from "../../../test/render";
+import { threadWithHistory } from "../../../test/fakeEnvironment";
 import { cadPanelSlots, type CadModelSlotProps } from "./slots";
 import {
   button,
@@ -340,19 +341,23 @@ it.each(["first edit", "restore"])(
         leftOut: [],
       },
     });
-    await using app = await openPanel({
-      ...world,
-      draft: restore ? draft : { ...draft, variableChanges: [] },
-      rebuild: {
-        result: restore ? partial : null,
-        rebuilding: null,
-        preview: { _tag: "building", draftRevision: 3 },
+    await using app = await openPanel(
+      {
+        ...world,
+        draft: restore ? draft : { ...draft, variableChanges: [] },
+        rebuild: {
+          result: restore ? partial : null,
+          rebuilding: null,
+          preview: { _tag: "building", draftRevision: 3 },
+        },
       },
-    });
+      { on: threadWithHistory("size-header-" + step, 1) },
+    );
     await expect.element(measure, SLOW).toBeEnabled();
     await button(/^\d+ features$/).click();
     await button("Variables").click();
     const field = page.getByLabelText("#width Value");
+    await expect.element(field).toHaveValue(restore ? "60 mm" : "36 mm");
     await userEvent.fill(field, restore ? "36 mm" : "60 mm");
     const file = Promise.withResolvers<void>();
     using _release = { [Symbol.dispose]: () => file.resolve() };
