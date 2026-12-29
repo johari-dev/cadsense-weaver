@@ -15,6 +15,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { positionPicks } from "./positionPicks.ts";
 import { isJsonObject } from "../batch/sameFeatureJson.ts";
 import { BUILT_IN } from "../mirror/featureList.ts";
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
@@ -230,6 +231,14 @@ function constructorOnly(expr: Expression): boolean {
     case "String":
     case "Number":
       return true;
+    case "Binary":
+      return (
+        expr.operator === "*" &&
+        constructorOnly(expr.left) &&
+        expr.right.kind === "Identifier" &&
+        !expr.right.namespace.length &&
+        ["meter", "millimeter", "centimeter", "inch", "foot"].includes(expr.right.name)
+      );
     case "Unary":
       return expr.operator === "-" && expr.operand.kind === "Number";
     case "Member":
@@ -238,7 +247,8 @@ function constructorOnly(expr: Expression): boolean {
       return (
         expr.callee.kind === "Identifier" &&
         !expr.callee.namespace.length &&
-        (expr.callee.name === "makeId" || /^q[A-Z]/.test(expr.callee.name)) &&
+        (["makeId", "plane", "vector", "line"].includes(expr.callee.name) ||
+          /^q[A-Z]/.test(expr.callee.name)) &&
         expr.args.every(constructorOnly)
       );
     default:
@@ -455,7 +465,7 @@ function placements(type: string, params: ParametersById, present: Present, solv
 // CADM stores only proper rotations. Reflect the local mesh on X, then reflect
 // the placement on both sides so its determinant stays +1. Two mirrors cancel
 // the local reflection even when their world planes differ.
-function mirrored(source: ShapeFile): ShapeFile {
+export function mirrored(source: ShapeFile): ShapeFile {
   const meshes = source.header.meshes.map((mesh): CadMesh => {
     const { min, max } = mesh.bounds;
     return { ...mesh, bounds: { min: [-max[0], min[1], min[2]], max: [-min[0], max[1], max[2]] } };
@@ -484,7 +494,7 @@ function mirrored(source: ShapeFile): ShapeFile {
   };
 }
 
-function placed(
+export function placed(
   part: CadPart,
   id: string,
   featureId: OnshapeFeatureId,
@@ -629,6 +639,7 @@ export function previewBodies(
   }
   // A skipped creator has no answer, not an empty one. Explicit dependants
   // therefore fail even inside a subtraction. Other edits see the live bodies.
+  const position = positionPicks(live, doubtful);
   const prepare = (feature: OnshapeFeature) => {
     // Configured suppression can change the result.
     const decoded = Option.getOrNull(standard(feature));
@@ -653,6 +664,7 @@ export function previewBodies(
         ids: [...live.keys(), ...absent],
         solids,
         createdBy: byFeature,
+        position,
         omitted,
         deleted,
         unsupported(reason) {
@@ -758,4 +770,37 @@ export function previewBodies(
       }),
     }
   );
+}
+
+// Synced features include server-generated node IDs and filters. Decode
+// only the semantic fields, but still require each parameter to be used.
+const synced = Schema.decodeUnknownOption(Standard);
+export function syncedOperation(feature: OnshapeFeature) {
+  const row = Option.getOrNull(synced(feature));
+  if (!row || row.btType !== "BTMFeature-134" || row.suppressed || feature.suppressionConfigured)
+    return null;
+  const params = new Map(row.parameters.map((p) => [p.parameterId, p]));
+  const entities = params.get("entities");
+  if (!entities || params.size !== row.parameters.length) return null;
+  const ids = entities.queries?.[0]?.deterministicIds;
+  const selection = {
+    ...entities,
+    queries: entities.queries?.map((q) => ({ ...q, deterministicIds: [] })) ?? [],
+  };
+  const expr = pick(selection);
+  if (!ids?.length || !expr) return null;
+  // Re-evaluate the checked query on the current drawing. Its saved IDs
+  // identify the deleted inputs only in the original studio.
+  const replay: OnshapeFeature = {
+    ...row,
+    featureId: feature.featureId,
+    parameters: row.parameters.map((p) => (p === entities ? selection : p)),
+  };
+  const except = call(expr, "qSubtraction", 2)?.[1];
+  const excluded = except && creator(except, "BODY");
+  const query = queryValue(expr);
+  if (row.featureType === "deleteBodies")
+    return params.size === 1 ? { query, ids, replay, excluded, operation: null } : null;
+  const operation = placements(row.featureType, params, () => false);
+  return operation && { query, ids, replay, excluded, operation };
 }

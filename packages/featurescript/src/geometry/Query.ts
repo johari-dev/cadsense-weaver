@@ -807,6 +807,12 @@ export function evaluateBodyQuery(
   query: FsValue,
   table: {
     readonly ids: Iterable<string>;
+    readonly position?: (
+      type: string,
+      query: FsMap,
+      ids: readonly string[],
+      unsupported: (reason: string) => never,
+    ) => readonly string[] | undefined;
     readonly solids: ReadonlySet<string>;
     readonly createdBy: ReadonlyMap<string, readonly string[]>;
     readonly omitted?: ReadonlySet<string>;
@@ -887,6 +893,18 @@ export function evaluateBodyQuery(
           unsupported("The order of bodies in this selection is unknown.");
       },
     );
+    if (!found && type && table.position && map.getField("subquery") !== undefined) {
+      const candidates = evaluate(map.getField("subquery"));
+      if (candidates.every((b) => b.bodyType === "SOLID")) {
+        const selected = table.position(
+          type,
+          map,
+          candidates.map((b) => b.id),
+          unsupported,
+        );
+        if (selected) return selected.map(body);
+      }
+    }
     if (!found)
       return unsupported(
         type === "ATTRIBUTE_FILTER" || type === "NAMED"
