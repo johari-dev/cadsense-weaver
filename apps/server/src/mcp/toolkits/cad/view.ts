@@ -153,7 +153,7 @@ const TITLES = {
   synced: ({ manifest }) =>
     `The Part Studio as Onshape built it, synced ${manifest?.syncedAt ?? "never"}`,
   branch: () => "Onshape's temporary branch, as Onshape rebuilt and checked it",
-  local: () => "LOCAL PREVIEW of the draft, rebuilt on this computer. ONSHAPE HAS NOT CHECKED IT",
+  local: ({ revision }) => `Drawn on this computer, draft revision ${revision}.`,
 } satisfies Record<LatestShape["source"], (draft: CadDraft) => string>;
 
 /** What to draw. `draft` is what it is a shape of, and for a milestone the draft it was. */
@@ -324,10 +324,9 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
 
         const notShown = linesFor(draft, shape.missing, shape.missingValues);
         const outdated = linesFor(draft, shape.outdated, shape.outdatedValues);
+        const localDraft = shape.source === "local" && milestone === null;
         const missing =
-          shape.source === "local" && milestone === null && notShown.length > 0
-            ? `Not in this picture: ${notShown.join("; ")}`
-            : null;
+          localDraft && notShown.length > 0 ? `Not in this picture: ${notShown.join("; ")}` : null;
         const what =
           milestone === null
             ? TITLES[shape.source](draft)
@@ -347,10 +346,15 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         ];
         // Against a milestone, what matters is what changed since, which the notes say.
         const included = milestone === null ? shape.included : [];
-        // A deleted feature has no faces to mark.
-        const changed = included.flatMap((operation) =>
-          operation._tag === "delete-feature" ? [] : [operation.feature],
-        );
+        // Removing a body leaves no faces to mark on the remaining parts.
+        const changed = included.flatMap((operation) => {
+          if (operation._tag === "delete-feature") return [];
+          const { feature } = operation;
+          return feature.suppressed ||
+            (!feature.namespace && feature.featureType === "deleteBodies")
+            ? []
+            : [feature];
+        });
         const named = new Map<string, string>(
           [...draft.baseFeatures, ...changed, ...draft.workingFeatures].map((one) => [
             one.featureId,
@@ -397,8 +401,10 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
               ...(mark && { mark }),
               caption: [
                 ...(missing ? [{ text: clip(missing, MAX_CAPTION), warning: true }] : []),
-                { text: `${what}. Draft revision ${draft.revision}.`, warning: isLocal },
-                ...(warnings.length === 0 && !isPartial
+                localDraft
+                  ? { text: what, warning: false }
+                  : { text: `${what}. Draft revision ${draft.revision}.`, warning: isLocal },
+                ...(warnings.length === 0 && !isPartial && !localDraft
                   ? [{ text: `Every change in the ${whole} is in this picture.`, warning: false }]
                   : warnings
                       .slice(missing ? 1 : 0)

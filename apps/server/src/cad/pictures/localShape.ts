@@ -54,10 +54,12 @@ export const reasonOf = (draft: CadDraft, stop: CadLocalStop | null) => {
   }
 };
 
-/** What the local shape lacks, which can be more than the draft's changes. */
+/** A strict rebuild contains only the features it built. A partial drawing also
+ * carries synced bodies, so its worker statuses cannot tell us what is missing. */
 const gapsOf = (draft: CadDraft, result: CadLocalResult): ReadonlyArray<string> => {
-  const { features } = result.partly ?? result;
-  const stop = result.partly ? null : result.stop;
+  if (result.partly) return [];
+  const { features, stop } = result;
+  const reason = reasonOf(draft, stop);
   const nameOf = namesOf(draft);
   const list = (ids: ReadonlyArray<OnshapeFeatureId>, what: string) => {
     if (ids.length === 0) return [];
@@ -71,6 +73,7 @@ const gapsOf = (draft: CadDraft, result: CadLocalResult): ReadonlyArray<string> 
     );
   const at = stop?.featureId ? [stop.featureId] : [];
   return [
+    ...(reason === null ? [] : [reason]),
     ...list([...at, ...idsWith("NOT_BUILT")], "NOT BUILT, so not in this shape"),
     // The rebuild goes on past what already failed in Onshape at the last sync.
     ...list(idsWith("ERROR"), "FAILED, as in Onshape before, so not in this shape"),
@@ -84,7 +87,6 @@ export const shapeFrom = (
   result: CadLocalResult,
   modelId: string,
 ): LatestShape => {
-  const reason = reasonOf(draft, result.stop);
   const absent = new Set(result.leftOut.map(({ featureId }) => featureId));
   const coverage = result.coverage;
   const isShown = (operation: CadOperation) => {
@@ -111,17 +113,13 @@ export const shapeFrom = (
     outdatedValues: [],
     doubts: [
       ...refusedEdits(draft),
-      ...(reason === null ? [] : [reason]),
       ...gapsOf(draft, result),
       ...(coverage
         ? [...coverage.features, ...coverage.sizes].flatMap((one) =>
-            !one.drawn && one.reason ? [one.reason] : [],
+            // Coverage can fall back to the full rebuild's stop, even for a later edit.
+            !one.drawn && one.reason && one.reason !== result.stop?.message ? [one.reason] : [],
           )
         : []),
-      ...(result.partly?.doubtful.map(
-        (part) => `"${part.name}" may still have its synced shape.`,
-      ) ?? []),
-      ...(result.partly?.missesParts ? ["Some new parts are missing."] : []),
     ],
     idInShape: (featureId) => featureId,
   };
