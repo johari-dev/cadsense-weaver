@@ -776,6 +776,52 @@ it.live.each(["first", "last", "with inserts"])("keeps the mirror on a plate res
   ),
 );
 
+// A deleted custom feature has no status row. Its retained solid is still
+// present even if a different edit has a usable replacement.
+it.live("does not claim a deleted feature when its solid remains doubtful", () =>
+  run(
+    Effect.gen(function* () {
+      const fixed = decodeFeature({ ...custom("tool"), featureType: "external", parameters: [] });
+      const panel = withoutSizes.slice(0, 2);
+      const world = yield* startWorld(
+        [
+          [mine, [fixed, ...panel]],
+          [other, panel],
+        ],
+        {
+          atEnd: true,
+          variableTables: [
+            studioTable(width, ["thk", "12 mm", "0.012 meter"], ["unused", "4 mm", "0.004 meter"]),
+            ownTable(),
+          ],
+        },
+      );
+      yield* world.rebuild(other);
+      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const part = from.header.parts[0]!;
+      const extra = readShapeFile(exampleBodies());
+      const synced = joinParts([
+        { from, part },
+        { from: extra, part: extra.header.parts[1]! },
+      ])!;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(""),
+        withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+          solids: [part.partId, "two"],
+          createdBy: { tool: ["two"] },
+        }),
+      );
+      yield* world.edit(mine, [{ _tag: "delete-feature", featureId: fixed.featureId }]);
+      yield* setValues(world, { thk: "20 mm" });
+      const result = yield* world.rebuild();
+      assert.isTrue(result.partly?.doubtful.some((p) => p.partId === "two"));
+      assert.lengthOf(result.partly!.made, 1);
+      assert.isFalse(result.coverage?.features[0]?.drawn);
+    }),
+  ),
+);
+
 // A missing exclusion inside a union must not mirror the excluded solid.
 // When the size still works, report just that size as drawn.
 it.live("keeps a resized plate when a mirror lacks a nested body answer", () =>
