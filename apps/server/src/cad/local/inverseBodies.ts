@@ -21,10 +21,8 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
     return null;
   const tail = [mirror, deletion];
   const removed = new Set<OnshapeFeatureId>(tail.map((f) => f.featureId));
-  const keptTail = workingFeatures.filter((f) => removed.has(f.featureId));
   if (
-    (keptTail.length && !sameJson(keptTail, tail)) ||
-    [mirror, deletion].some(
+    tail.some(
       (f) =>
         f.suppressed ||
         f.suppressionConfigured ||
@@ -33,14 +31,30 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
   )
     return null;
   const prefix = baseFeatures.slice(0, -2);
+  // A disabled row does not act on the drawing. Keep the real list for
+  // the strict rebuild and restore those status rows on the preview.
+  const skipped = new Set<OnshapeFeatureId>();
+  for (const op of draft.operations) {
+    if (op._tag === "delete-feature" || !op.feature.suppressed || op.feature.suppressionConfigured)
+      continue;
+    if (op._tag === "add-feature" || removed.has(op.feature.featureId))
+      skipped.add(op.feature.featureId);
+  }
+  const active = workingFeatures.filter((f) => !skipped.has(f.featureId));
+  const keptTail = active.filter((f) => removed.has(f.featureId));
+  // A remaining deletion may select different bodies without its mirror.
+  if (!sameJson(keptTail, tail.slice(0, keptTail.length))) return null;
+  for (const f of keptTail) removed.delete(f.featureId);
   const ids = new Set(prefix.map((f) => f.featureId));
   // If other removals cannot be attributed, still undo the proven pair.
   // Only replay the unchanged prefix and leave those removals undrawn.
   const onlyUndo =
     !keptTail.length &&
     !draft.variableChanges.length &&
-    draft.operations.every((op) => op._tag === "delete-feature");
-  const preview = onlyUndo ? prefix : workingFeatures;
+    draft.operations.every(
+      (op) => op._tag === "delete-feature" || skipped.has(op.feature.featureId),
+    );
+  const preview = onlyUndo ? prefix : active;
   const kept = preview.filter((f) => ids.has(f.featureId));
   if (
     kept.length !== prefix.length ||
@@ -128,15 +142,14 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
   // direct exclusion proves none of its results was in the mirror.
   for (const id of makers.keys()) if (!first.excluded.has(id)) makers.delete(id);
 
-  const replay = keptTail.length ? [first.replay, last.replay] : [];
+  const replay = [first.replay, last.replay].slice(0, keptTail.length);
   const working = preview.map((f) => replay.find((r) => r.featureId === f.featureId) ?? f);
   if (keptTail.length) {
     if (
       working.indexOf(replay[0]!) < working.findLastIndex((f) => ids.has(f.featureId)) ||
-      working.indexOf(replay[0]!) + 1 !== working.indexOf(replay[1]!)
+      (replay.length === 2 && working.indexOf(replay[0]!) + 1 !== working.indexOf(replay[1]!))
     )
       return null;
-    removed.clear();
   }
   if (replay.length) {
     if (!proves(first, false)) return null;
@@ -165,6 +178,7 @@ export function inverseBodies(draft: CadDraft, bytes: Uint8Array) {
   if (!file) return null;
   return {
     removed,
+    skipped,
     replay,
     made,
     file: withPartDetails(file, (p) => p, {
