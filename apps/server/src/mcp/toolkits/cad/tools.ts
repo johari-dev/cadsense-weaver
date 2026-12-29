@@ -182,7 +182,7 @@ raw {"featureId": "p1", ...}    any other feature, as in \`edits\`
 Each step has a name of its own, and later steps use it. "Text" at the end is what people read.`;
 
 const ANSWER =
-  "After a successful save, answer immediately in one or two sentences. Say what changed, including old and new values when known. Omit variable names for shared sizes. A saved, locally drawn edit is complete. Do not wait, poll, discuss checks or previews, advise delaying Send, or ask the user to check again. A missing picture or local limitation is not a failed edit. If a real problem is reported, fix it if possible or name the affected feature and explain the problem. Only the user can send the draft to main.";
+  "After a successful save, answer immediately unless cad_edit asks for one cad_check. Answer in one or two sentences. Say what changed, including old and new values when known. Omit variable names for shared sizes. A saved, locally drawn edit is complete. Do not wait, poll, discuss checks or previews, advise delaying Send, or ask the user to check again. A missing picture or local limitation is not a failed edit. If a real problem is reported, fix it if possible or name the affected feature and explain the problem. Only the user can send the draft to main.";
 
 const CadEditTool = Tool.make("cad_edit", {
   ...shared,
@@ -223,7 +223,7 @@ const CadCheckTool = Tool.make("cad_check", {
   ...shared,
   description:
     SEND +
-    " Read the local draft changes, input problems and available rebuild results. This is a snapshot. An empty parts list can mean the drawing is unavailable. The edit already reports its result. Do not call this to wait for a drawing or confirm a successful edit. " +
+    " Read the local draft changes, input problems and available rebuild results. This is a snapshot. An empty parts list can mean the drawing is unavailable. When cad_edit requests this snapshot, call once. Do not poll for a drawing or confirm an already drawn edit. " +
     ANSWER,
   success: Schema.Struct({
     revision: NonNegativeInt,

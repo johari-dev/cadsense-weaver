@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 
+import { undrawnReferences } from "../../mcp/toolkits/cad/check.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { sameJson } from "../mirror/featureList.ts";
@@ -102,20 +103,28 @@ export const shapeFrom = (
     missing: draft.operations.filter((one) => !isShown(one)),
     included: draft.operations.filter(isShown),
     outdated: [],
+    partialSizes: coverage?.sizes.filter((size) => !size.drawn && size.missingParts?.length) ?? [],
     missingValues: coverage
       ? draft.variableChanges.filter(
           ({ elementId, name }) =>
             !coverage.sizes.some(
-              (size) => size.elementId === elementId && size.name === name && size.drawn,
+              (size) =>
+                size.elementId === elementId &&
+                size.name === name &&
+                (size.drawn || size.missingParts?.length),
             ),
         )
       : [],
     outdatedValues: [],
     doubts: [
       ...refusedEdits(draft),
+      ...(coverage ? undrawnReferences(draft, coverage) : []),
       ...gapsOf(draft, result),
       ...(coverage
-        ? [...coverage.features, ...coverage.sizes].flatMap((one) =>
+        ? [
+            ...coverage.features,
+            ...coverage.sizes.filter((size) => !size.missingParts?.length),
+          ].flatMap((one) =>
             // Coverage can fall back to the full rebuild's stop, even for a later edit.
             !one.drawn && one.reason && one.reason !== result.stop?.message ? [one.reason] : [],
           )
@@ -156,8 +165,13 @@ export const localShape = Effect.fn("cad.localShape")(
       );
     const reason = reasonOf(draft, result.stop);
     const modelId = result.modelId ?? result.partly?.modelId;
-    if (!modelId)
+    if (!modelId) {
+      const references =
+        result.coverage && matches(draft, result) ? undrawnReferences(draft, result.coverage) : [];
+      if (references.length && result.stop?.reason === "not-supported")
+        return none(references.join(" "), draft);
       return none(reason ?? "Rebuilt on this computer, the draft makes no solid part yet.", draft);
+    }
 
     // A new, unlinked part has no source to compare. Only its fresh rebuild can be used.
     if (draft.manifest ? !matches(draft, result) : result.coverage || result.partly)

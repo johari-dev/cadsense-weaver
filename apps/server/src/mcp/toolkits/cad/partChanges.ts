@@ -1,5 +1,6 @@
-import type { CadLocalResult } from "@t3tools/contracts";
+import type { CadDrawingCoverage, CadLocalResult } from "@t3tools/contracts";
 import type { DrawingPart } from "../../../cad/local/drawingParts.ts";
+import { omittedNames, sizeNotes } from "./sizeNotes.ts";
 
 const names = (parts: readonly string[], limit: number) =>
   parts
@@ -11,13 +12,13 @@ type Drawing = {
   parts: readonly DrawingPart[];
   made?: NonNullable<CadLocalResult["partly"]>["made"];
   doubtful?: NonNullable<CadLocalResult["partly"]>["doubtful"];
-  missing?: readonly string[];
+  sizes?: CadDrawingCoverage["sizes"];
   incomplete?: boolean;
 };
 
 const label = (part: DrawingPart) => part.name || part.partId;
 
-function drawing({ parts, made = [], doubtful = [], missing = [] }: Drawing) {
+function drawing({ parts, made = [], doubtful = [], sizes = [] }: Drawing) {
   const ids = new Map(made.map(({ partId, syncedPartId }) => [partId, syncedPartId]));
   const uncertain = new Set(doubtful.map((part) => part.partId));
   const visible = new Set(parts.map((part) => part.partId));
@@ -27,8 +28,9 @@ function drawing({ parts, made = [], doubtful = [], missing = [] }: Drawing) {
   const omitted = doubtful.filter((part) => !visible.has(part.partId));
   const omittedIds = new Set(omitted.map((part) => part.partId));
   const absent = new Set(omitted.map((part) => part.name || part.partId));
+  const missing = sizes.flatMap((size) => (size.drawn ? [] : (size.missingParts ?? [])));
   const byNameOnly = new Set(missing.filter((name) => !absent.has(name)));
-  for (const name of byNameOnly) if (!shown.has(name)) absent.add(name);
+  for (const name of omittedNames([...byNameOnly], shown)) absent.add(name);
   return {
     parts: parts.map((part) => ({
       ...part,
@@ -51,7 +53,7 @@ function drawing({ parts, made = [], doubtful = [], missing = [] }: Drawing) {
   };
 }
 
-export function partChanges(before: Drawing, after: Drawing) {
+export function partChangeLines(before: Drawing, after: Drawing) {
   const prior = drawing(before);
   const current = drawing(after);
   const remaining = new Set(prior.parts.filter(current.includes));
@@ -109,9 +111,12 @@ export function partChanges(before: Drawing, after: Drawing) {
           : `${unsure} of those couldn’t be recalculated here.`,
       );
   }
-  if (current.absent.size) lines.push(`Not drawn: ${names([...current.absent], 6)}.`);
+  const sizes = after.sizes ?? [];
+  const missing = sizes.filter((size) => !size.drawn && !size.missingParts?.length);
+  const notes = sizeNotes(sizes, current.absent);
+  if (missing.length)
+    notes.push(`Not in this picture: ${missing.map((size) => "#" + size.name).join(", ")}.`);
   if (previously.length) lines.push(`Not drawn previously: ${names(previously, 6)}.`);
-  if (!current.absent.size && !previously.length && incomplete)
-    lines.push("Some changes are not drawn.");
-  return lines.join(" ");
+  if (!notes.length && !previously.length && incomplete) lines.push("Some changes are not drawn.");
+  return { summary: lines.join(" "), notes };
 }

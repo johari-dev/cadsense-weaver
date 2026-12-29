@@ -47,7 +47,7 @@ import { invalid, toFailure } from "./failures.ts";
 import { inTime } from "./inTime.ts";
 import { hasNotShown, inputsOf, isObject, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { withObviousConstraints, withoutOutdated } from "./obviousConstraints.ts";
-import { incompleteInputs, newProblems, unknownName } from "./requiredInputs.ts";
+import { custom, incompleteInputs, newProblems, unknownName } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
 import {
   changedParts,
@@ -349,6 +349,23 @@ const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
   return { variableChanges: wanted.length === 0 ? undefined : [...values.values()], shared };
 });
 
+// Only this call's edits are pending. A single check samples the latest
+// drawing without waiting for it or starting another rebuild.
+const pendingDrawing = (draft: CadDraft, operations: readonly CadOperation[]) => {
+  const touched = new Set(
+    operations.flatMap((op) => (op._tag === "delete-feature" ? [] : [op.feature.featureId])),
+  );
+  const names = draft.workingFeatures
+    .filter((f) => touched.has(f.featureId) && !f.suppressed && custom(f))
+    .map((f) => `"${shownName(f)}"`);
+  return [
+    ...(names.length
+      ? [`Custom features not yet verified in the picture: ${firstFew(names, 3)}.`]
+      : []),
+    "Call cad_check once before answering. If the drawing is still pending, describe only the saved edits.",
+  ];
+};
+
 /** What cad_edit just listed as changed, by the agent's session, so that its next check need not repeat it. */
 interface Told {
   readonly revision: number;
@@ -548,14 +565,15 @@ const handlersWith = (
           // Looking for the bodies can take long, and the robot can have been synced meanwhile.
           const late = (yield* partLag) ?? lag;
           const looks = isOnlyNames ? looksWith(draft, meant, bodies).looks : null;
+          const sizeOnly = sizes.length + shared.length === read.success.length;
           return {
             draft,
             operations,
             held,
+            sizeOnly,
+            shared,
             sizes:
-              part === undefined &&
-              typeof asked === "number" &&
-              sizes.length + shared.length === read.success.length
+              part === undefined && typeof asked === "number" && sizeOnly
                 ? [...sizes, ...shared]
                 : [],
             variableChanges,
@@ -666,11 +684,15 @@ const handlersWith = (
             )),
           );
           trackEdit(caller, local, finished, ready.draft, after);
+          const checkSaved = (files?: string | null) => {
+            const checked = checkDraft(after, ready.shared);
+            const warning = [late?.words, ...checked.warnings, files].filter(Boolean).join(" ");
+            return { problems: boundedProblems(checked.problems), warning };
+          };
           // An assembly revision without a named part can only set shared sizes. The panel
           // follows the saved revision and builds its preview independently.
           if (tables && selected) {
-            const warning = [late?.words, after.workingFilesProblem].filter(Boolean).join(" ");
-            const problems = boundedProblems(checkDraft(after).problems);
+            const { problems, warning } = checkSaved(after.workingFilesProblem);
             return {
               revision: after.revision,
               changes: bounded(sizeChangeLines(after, selected.variableChanges)),
@@ -712,10 +734,11 @@ const handlersWith = (
           ].flatMap((line) => (line === null ? [] : [clip(line)]));
           const stillNotNamed = allRefused.filter((one) => !isSetAlready(after, seen, one));
           notices.push(...sketchNotice(caller, result, after));
+          const { problems, warning } = checkSaved();
           return {
             revision: named.revision,
             changes,
-            problems: boundedProblems(checkDraft(after).problems),
+            problems,
             rebuilt: bounded([
               // There is a shape, so nobody may take an empty list for a draft without parts.
               ...(result !== null && result.modelId !== null && !made?.length
@@ -724,6 +747,7 @@ const handlersWith = (
               ...rebuilt.slice(0, 1),
               ...changed,
               ...(timedOut && ready.sizes.length ? sizeUsers(after, ready.sizes) : []),
+              ...(timedOut && !ready.sizeOnly ? pendingDrawing(after, operations) : []),
               ...rebuilt.slice(1),
             ]),
             parts: bounded([
@@ -736,7 +760,7 @@ const handlersWith = (
             ]),
             ...(stillNotNamed.length > 0 && { notNamed: bounded(notNamedLines(stillNotNamed)) }),
             ...(sketches.length > 0 && { sketches: sketches.join(" ") }),
-            ...(late !== null && { warning: late.words }),
+            ...(warning && { warning }),
           };
         }).pipe(
           Effect.catchDefect((defect) =>

@@ -1,6 +1,7 @@
 import type {
   CadBatch,
   CadDraft,
+  CadDrawingCoverage,
   CadManifest,
   CadModelFile,
   CadModelSource,
@@ -32,6 +33,8 @@ export interface LatestShape {
   readonly outdated: ReadonlyArray<CadOperation>;
   /** The same two for values in Variable Studios. */
   readonly missingValues: ReadonlyArray<CadVariableChange>;
+  /** Some bodies show these values. Others are stale or absent from the local model. */
+  readonly partialSizes?: CadDrawingCoverage["sizes"];
   readonly outdatedValues: ReadonlyArray<CadVariableChange>;
   /** Anything else that makes it differ from what the draft says. */
   readonly doubts: ReadonlyArray<string>;

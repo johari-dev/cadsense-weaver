@@ -46,8 +46,9 @@ import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as CadLoaded from "./loaded.ts";
+import { trackEdit } from "./preview.ts";
 import { noAssembly, importParts, type TestTable } from "./localCopies.testkit.ts";
-import { plate, plateIds } from "./plate.testkit.ts";
+import { guide, plate, plateIds, pulley } from "./plate.testkit.ts";
 
 // Every call goes through the MCP server's HTTP route with an issued credential, and the drafts are the
 // real ones. Only the drawing is stood in for: what these guard is what a picture claims to show.
@@ -134,6 +135,10 @@ const connect = Effect.fn("connect")(function* (
     /** Why saved working files were refused. */
     problem: null as string | null,
     result: {} as Partial<Extract<CadPictureResult, { _tag: "drawn" }>>,
+    fullParts: [] as Array<{ partId: string; name: string; shape: string }>,
+    track: (_before: CadDraft, _after: CadDraft): void => {
+      throw new Error("No rebuild service");
+    },
   };
   const asked: Array<{
     modelId: string;
@@ -232,7 +237,14 @@ const connect = Effect.fn("connect")(function* (
             comparePreview: () => Effect.succeed(null),
             compareSent: () => Effect.die("Looking compares nothing."),
             headerForSend: () => Effect.die("unused"),
-            partsOfDrawing: () => Effect.succeed(null),
+            partsOfDrawing: (_, model) =>
+              Effect.succeed(
+                world.fullParts.length
+                  ? typeof model === "string"
+                    ? world.fullParts
+                    : world.fullParts.map((part) => ({ ...part, shape: "old" }))
+                  : null,
+              ),
             whyNotCompared: () => Effect.die("Looking compares nothing."),
             rebuildMilestone: (input) =>
               Effect.andThen(
@@ -248,7 +260,19 @@ const connect = Effect.fn("connect")(function* (
                   Effect.sync(() => (world.savedModelId = modelId ?? partly?.modelId ?? null)),
                 );
               }),
-          }),
+          }).pipe(
+            Layer.tap((services) =>
+              Effect.gen(function* () {
+                const local = Context.get(services, CadLocalRebuilds.CadLocalRebuilds);
+                const scope = yield* Context.get(
+                  sessions,
+                  McpSessionRegistry.McpSessionRegistry,
+                ).resolve(config.authorizationHeader.slice(7));
+                world.track = (before, after) =>
+                  trackEdit(scope!.thread, local, null, before, after);
+              }),
+            ),
+          ),
           Layer.succeed(CadBatches.CadBatches)({
             sync: () => Effect.die("unused"),
             watchDraft: () => Stream.never,
@@ -893,6 +917,33 @@ live("says where the rebuild ended and everything that is not in its shape", () 
   }),
 );
 
+live("explains the guide point when a custom support leaves no picture", () =>
+  Effect.gen(function* () {
+    const { call, edit, draft, world } = yield* connect(mine, [], pulley);
+    yield* edit({
+      _tag: "add-feature",
+      feature: decodeFeature(guide),
+      afterFeatureId: OnshapeFeatureId.make("pitch"),
+    });
+    const now = yield* draft;
+    world.rebuild = Effect.succeed(
+      rebuilt(now, "FABCDEFGHIJKLMN_0", {
+        modelId: null,
+        stop: {
+          reason: "not-supported",
+          featureId: OnshapeFeatureId.make("FABCDEFGHIJKLMN_0"),
+          message: "A custom feature from another document cannot be built here.",
+        },
+      }),
+    );
+    const answer = yield* call();
+    expect(answer.isError).toBe(true);
+    expect(answer.content[0]?.text).toMatch(
+      /shaft.start.*Pitch sketch.*custom feature.*Pulley grooves/,
+    );
+  }),
+);
+
 live("offers Onshape's shape without drawing it, when the rebuild has nothing more to show", () =>
   Effect.gen(function* () {
     const { call, edit, draft, world, asked } = yield* connect();
@@ -1518,6 +1569,117 @@ live("rebuilds a part that only a value in a Variable Studio makes solid", () =>
     yield* setValues({ span: "80 mm" });
     world.rebuild = Effect.succeed(rebuilt(yield* draft));
     expect((yield* look()).modelId).toMatch(/^thread-mine local/);
+  }),
+);
+
+// A partially drawn size alone can justify showing the model. A withheld
+// part is different from a visible part still missing a cut or a size.
+live("separates partially drawn sizes from omitted bodies and wholly undrawn sizes", () =>
+  Effect.gen(function* () {
+    const { look, draft, world, setValues } = yield* connect(mine, [
+      sizes({ wall: "40 mm", plate: "3 mm", width: "50 mm" }),
+    ]);
+    yield* setValues({ wall: "45 mm", plate: "6 mm", width: "52 mm" });
+    const result = rebuilt(yield* draft);
+    const rails = ["Rail 1", "Rail 2"];
+    const posts = Array.from({ length: 8 }, (_, i) => "Post " + (i + 1));
+    world.savedModelId = result.modelId;
+    world.result = {
+      partsInShape: 3,
+      parts: [
+        { partId: "wall", name: "Wall" },
+        { partId: "floor", name: "Floor (grip tape)" },
+        { partId: "lid", name: "Lid" },
+      ],
+    };
+    world.rebuild = Effect.succeed({
+      ...result,
+      modelId: null,
+      partly: { modelId: result.modelId!, features: [], made: [], doubtful: [], leftOut: [] },
+      coverage: {
+        ...result.coverage!,
+        sizes: [
+          {
+            elementId: SIZES,
+            name: "wall",
+            drawn: false,
+            missingParts: rails,
+            reason: "These parts do not show the size change: Rail 1, Rail 2",
+          },
+          {
+            elementId: SIZES,
+            name: "plate",
+            drawn: false,
+            missingParts: [...rails, ...posts, "Floor (grip tape)", "Lid (missing Bore)"],
+          },
+          {
+            elementId: SIZES,
+            name: "width",
+            drawn: false,
+            missingParts: [],
+            reason: "No width result",
+          },
+        ],
+      },
+    });
+    const view = yield* look();
+    expect(view.notShown).toEqual([expect.stringContaining("#width")]);
+    expect(view.shape).not.toMatch(/#wall|#plate/);
+    expect(view.notes).toContain("#plate isn't shown on: Floor (grip tape), Lid (missing Bore).");
+    expect(view.notes).toContain("Left out of this picture, not deleted: Rail 1–2, Post 1–8.");
+    expect(view.notes.join(" ")).not.toMatch(/These parts do not show|Rail 1.*Rail 1/);
+    expect(view.notes).toContain("No width result");
+    world.result = { partsInShape: 3, parts: [{ partId: "wall", name: "Wall" }] };
+    world.fullParts = ["Wall", "Lid", "Floor (grip tape)"].map((name) => ({
+      name,
+      partId: name,
+      shape: name,
+    }));
+    const filtered = yield* look({ only: ["wall"] });
+    expect(filtered.notes).toContain("Left out of this picture, not deleted: Rail 1–2, Post 1–8.");
+    expect(filtered.notes.join(" ")).not.toMatch(/Left out.*Floor/);
+  }),
+);
+
+// A completed drawing reaches the next call as a comparison, even if
+// that very call is already describing the same partial picture.
+live("cad_view receives the late comparison without repeating its own omissions", () =>
+  Effect.gen(function* () {
+    const { call, draft, world, setValues } = yield* connect(mine, [sizes({ span: "80 mm" })]);
+    const before = yield* draft;
+    yield* setValues({ span: "90 mm" });
+    const after = yield* draft;
+    world.track(before, after);
+    const result = rebuilt(after);
+    world.savedModelId = result.modelId;
+    world.result = { parts: [{ partId: "floor", name: "Floor" }] };
+    world.current = {
+      rebuilding: null,
+      result: {
+        ...result,
+        modelId: null,
+        partly: { modelId: result.modelId!, made: [], doubtful: [], leftOut: [], features: [] },
+        coverage: {
+          ...result.coverage!,
+          sizes: [
+            { elementId: SIZES, name: "span", drawn: false, missingParts: ["Floor", "Rail"] },
+          ],
+        },
+      },
+    };
+    world.fullParts = [{ partId: "floor", name: "Floor", shape: "new" }];
+    const reply = yield* call();
+    const text = reply.content[0]!.text;
+    expect(text).toContain("Changed: Floor");
+    expect.soft(text.match(/Left out of this picture/g)).toHaveLength(1);
+    expect.soft(text.match(/#span isn't shown on/g)).toHaveLength(1);
+    world.track(before, after);
+    world.fullParts.push({ partId: "wall", name: "Wall", shape: "old" });
+    world.result = { ...world.result, partsInShape: 2 };
+    const filtered = (yield* call({ only: ["Floor"] })).content[0]!.text;
+    expect(filtered).toContain("Changed: Floor");
+    expect(filtered.match(/#span isn't shown on/g)).toHaveLength(1);
+    expect(filtered.match(/Rail/g)).toHaveLength(1);
   }),
 );
 
