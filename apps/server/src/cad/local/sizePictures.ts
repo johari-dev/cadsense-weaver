@@ -540,7 +540,6 @@ export const sizePictures = Effect.fnUntraced(function* (
                 variableTables: draft.variableTables,
               },
             };
-          if (!picture) accepted = result;
           return state;
         });
 
@@ -598,9 +597,17 @@ export const sizePictures = Effect.fnUntraced(function* (
         );
         return Stream.zipLatestAll(states, SubscriptionRef.changes(rejections)).pipe(
           Stream.mapEffect(([state]) => keepPrevious(state)),
-          // Recheck after the async draft and model reads. A different
-          // subscriber may have rejected the source while we waited.
           Stream.map((state) => {
+            // Record the actual choice, including when a check ends retention.
+            if (
+              state.result &&
+              !state.retained &&
+              !state.estimate &&
+              (state.rebuilding === null || state.rebuilding === state.result.draftRevision)
+            )
+              accepted = state.result;
+            // Recheck after the async draft and model reads. A different
+            // subscriber may have rejected the source while we waited.
             const source = state.estimate && derived.get(state.estimate);
             if (!source || !blocked(source)) return state;
             if (shown?.picture === state.estimate) clear();
