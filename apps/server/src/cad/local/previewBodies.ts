@@ -97,7 +97,7 @@ const Standard = Schema.Struct({
 });
 const standard = Schema.decodeUnknownOption(Standard, { onExcessProperty: "error" });
 
-function pick(parameter: typeof Parameter.Type | undefined) {
+function pickText(parameter: typeof Parameter.Type | undefined) {
   const [query, ...others] = parameter?.queries ?? [];
   if (
     parameter?.btType !== "BTMParameterQueryList-148" ||
@@ -107,7 +107,12 @@ function pick(parameter: typeof Parameter.Type | undefined) {
   )
     return null;
   if (query.queryString.length > 64_000) return null;
-  const text = query.queryString.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "");
+  return query.queryString.replace(/^\s*query\s*=\s*|\s*;\s*$/g, "");
+}
+
+function pick(parameter: typeof Parameter.Type | undefined) {
+  const text = pickText(parameter);
+  if (!text) return null;
   const { expression, diagnostics } = parseExpression(sourceFile("pick", text));
   return diagnostics.length ? null : expression;
 }
@@ -182,6 +187,19 @@ function planeOf(param: typeof Parameter.Type | undefined) {
   return id === "Right" ? 0 : id === "Front" ? 1 : id === "Top" ? 2 : null;
 }
 
+/** Even a body-only edit can need the worker's solved construction geometry. */
+export function needsPlacement(feature: OnshapeFeature) {
+  if (feature.featureType !== "mirror" && feature.featureType !== "linearPattern") return false;
+  const decoded = Option.getOrNull(standard(feature));
+  return decoded?.parameters.some(
+    (p) =>
+      (p.parameterId === "mirrorPlane" ||
+        p.parameterId === "directionOne" ||
+        p.parameterId === "directionTwo") &&
+      planeOf(p) === null,
+  );
+}
+
 // No expression evaluation here. In particular, a resolved value alongside
 // a variable expression may belong to an older version of the studio.
 const meters = new Map([
@@ -204,9 +222,13 @@ export function literalLength(expression: string) {
 
 type Quantity = (expression: string, kind: "distance" | "count") => number | null;
 
+export type MirrorPlane = { normal: Offset; origin: Offset };
+type Reflection = number | MirrorPlane;
+
 type Solved = {
   quantity: Quantity;
-  line: (id: string, query: Expression) => Offset | null;
+  direction: (query: string) => Offset | null;
+  plane: (query: string) => MirrorPlane | null;
 };
 
 function placements(type: string, params: ParametersById, solved?: Solved) {
@@ -242,10 +264,9 @@ function placements(type: string, params: ParametersById, solved?: Solved) {
     if (distance === null || distance < 1e-5 || reverse === null) return null;
     if (axis === null) {
       if (type !== "linearPattern" || !solved) return null;
-      const query = pick(selection);
-      const id = query && creator(query, "EDGE");
-      if (!query || !id) return null;
-      const unit = solved.line(id, query);
+      const query = pickText(selection);
+      if (!query) return null;
+      const unit = solved.direction(query);
       const scale = reverse ? -distance : distance;
       return unit && [unit[0] * scale, unit[1] * scale, unit[2] * scale];
     }
@@ -254,7 +275,7 @@ function placements(type: string, params: ParametersById, solved?: Solved) {
     delta[axis] = reverse !== (axis === 1) ? -distance : distance;
     return delta;
   };
-  const done = (offsets: readonly Offset[], copy = true, mirror: number | null = null) =>
+  const done = (offsets: readonly Offset[], copy = true, mirror: Reflection | null = null) =>
     used.size === params.size && offsets.length ? { offsets, copy, mirror } : null;
 
   if (type === "transform") {
@@ -277,10 +298,11 @@ function placements(type: string, params: ParametersById, solved?: Solved) {
 
   if (choice("operationType", "NewBodyOperationType") !== "NEW") return null;
   if (type === "mirror") {
-    const axis = planeOf(read("mirrorPlane"));
-    return axis !== null && choice("patternType", "MirrorType") === "PART"
-      ? done([zero], true, axis)
-      : null;
+    const selection = read("mirrorPlane");
+    const query = pickText(selection);
+    if (!query || choice("patternType", "MirrorType") !== "PART") return null;
+    const plane = planeOf(selection) ?? solved?.plane(query);
+    return plane == null ? null : done([zero], true, plane);
   }
   if (
     type !== "linearPattern" ||
@@ -352,7 +374,7 @@ function placed(
   part: CadPart,
   id: string,
   featureId: OnshapeFeatureId,
-  axis: number | null,
+  axis: Reflection | null,
   offset: Offset,
   copy: boolean,
 ): CadPart {
@@ -362,8 +384,19 @@ function placed(
     transform: part.transform.map((value, i) => {
       if (axis === null) return value + (offset[i - 12] ?? 0);
       const localX = i < 4;
-      const worldNormal = i % 4 === axis;
-      return localX !== worldNormal ? -value : value;
+      if (typeof axis === "number") return localX !== (i % 4 === axis) ? -value : value;
+      // Reflect the three basis vectors and the translation in world space.
+      // Only the translation is a point, measured from the plane origin.
+      const k = i % 4;
+      if (k === 3) return value;
+      const start = i - k;
+      const origin = start === 12 ? axis.origin : zero;
+      const dot = axis.normal.reduce(
+        (sum, n, j) => sum + n * (part.transform[start + j]! - origin[j]!),
+        0,
+      );
+      const reflected = value - 2 * axis.normal[k]! * dot;
+      return localX ? -reflected : reflected;
     }),
     faceIds: part.faceIds.map((_, i) => id + "/f" + i),
     edgeIds: part.edgeIds.map((edge, i) => edge && id + "/e" + i),
@@ -546,7 +579,7 @@ export function previewBodies(
         live.set(key, {
           origin,
           signs:
-            !signs || offset[0] || offset[1]
+            !signs || offset[0] || offset[1] || (mirror !== null && typeof mirror !== "number")
               ? null
               : [mirror === 0 ? -signs[0] : signs[0], mirror === 1 ? -signs[1] : signs[1]],
           from: mirror === null ? from : from === source ? reflected : source,

@@ -13,7 +13,8 @@ import {
   type CustomFeatureSource,
   changesBetween,
   curveKind,
-  type Expression,
+  FsMap,
+  type FsValue,
   FsTagged,
   changesSince,
   movesWithoutDeletedFaces,
@@ -37,7 +38,7 @@ import { readShapeFile } from "../models/joinParts.ts";
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
-import { previewBodies } from "./previewBodies.ts";
+import { type MirrorPlane, previewBodies } from "./previewBodies.ts";
 import { knownParts, originalParts, partByPart, type PartByPart } from "./partByPart.ts";
 
 export type TableVariable = { readonly name: string } & (
@@ -431,43 +432,71 @@ function reversedDimensions(
   return moves;
 }
 
-function sketchDirection(
+function vector(value: FsValue): MirrorPlane["normal"] | null {
+  if (!(value instanceof FsTagged) || !Array.isArray(value.value) || value.value.length !== 3)
+    return null;
+  const [x, y, z] = value.value.map((v: FsValue) =>
+    v instanceof FsTagged && v.value instanceof FsMap ? v.value.getField("value") : v,
+  );
+  return typeof x === "number" &&
+    typeof y === "number" &&
+    typeof z === "number" &&
+    Number.isFinite(Math.hypot(x, y, z))
+    ? [x, y, z]
+    : null;
+}
+
+/** Resolve once against the worker's final prefix. Only pass the unique
+ * entity to std, which otherwise may use the first of several matches. */
+function placementGeometry(
   runtime: FeatureScriptRuntime,
   rebuild: Rebuild,
-  id: string,
-  query: Expression,
-): readonly [number, number, number] | null {
-  const { geometry, oc } = rebuild;
-  if (!geometry || !oc || !/^[\w+/]+$/.test(id)) return null;
-  try {
-    // Use the same signed direction as the standard pattern, and
-    // only when exactly one solved straight sketch edge supplies it.
-    const ids = rebuild.find(
-      rebuild.features.length,
-      `qCreatedBy(makeId(${JSON.stringify(id)}), EntityType.EDGE)`,
-    );
-    const edge = ids?.length === 1 ? geometry.entities.get(ids[0]!) : undefined;
-    if (
-      edge?.type !== "EDGE" ||
-      edge.sketch?.sketchId[0] !== id ||
-      !rebuild.models.at(-1)?.knowsWay(edge)
-    )
-      return null;
-    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge.shape));
-    if (curveKind(curve) !== "Line") return null;
-    const pick = runtime.interpreter.evaluate(query, runtime.load("onshape/std/query.fs"));
-    const v = runtime.callStd("topologyUtils.fs", "extractDirection", [rebuild.context, pick]);
-    if (!(v instanceof FsTagged) || !Array.isArray(v.value) || v.value.length !== 3) return null;
-    const [x, y, z] = v.value;
-    return typeof x === "number" &&
-      typeof y === "number" &&
-      typeof z === "number" &&
-      Math.abs(Math.hypot(x, y, z) - 1) < 1e-8
-      ? [x, y, z]
-      : null;
-  } catch {
-    return null;
-  }
+  available: (id: string) => boolean,
+) {
+  const resolve = (query: string) => {
+    const found = rebuild.find(rebuild.features.length, query);
+    const entity = found?.length === 1 ? rebuild.geometry?.entities.get(found[0]!) : undefined;
+    if (!entity || !entity.createdBy[0] || !available(entity.createdBy[0])) return null;
+    const pick = runtime.callStd("query.fs", "qTransient", [entity.id]);
+    return { entity, pick };
+  };
+  return {
+    plane(query: string): MirrorPlane | null {
+      try {
+        const selected = resolve(query);
+        if (!selected) return null;
+        const plane = runtime.callStd("evaluate.fs", "evPlane", [
+          rebuild.context,
+          FsMap.empty.set("face", selected.pick),
+        ]);
+        if (!(plane instanceof FsTagged) || !(plane.value instanceof FsMap)) return null;
+        const normal = vector(plane.value.getField("normal"));
+        const origin = vector(plane.value.getField("origin"));
+        return normal && origin && Math.abs(Math.hypot(...normal) - 1) < 1e-8
+          ? { normal, origin }
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    direction(query: string) {
+      try {
+        const selected = resolve(query);
+        if (!selected || !rebuild.oc) return null;
+        const { entity, pick } = selected;
+        if (entity.type === "EDGE") {
+          const curve = new rebuild.oc.BRepAdaptor_Curve(rebuild.oc.TopoDS.Edge(entity.shape));
+          if (curveKind(curve) === "Line" && !rebuild.models.at(-1)?.knowsWay(entity)) return null;
+        }
+        const unit = vector(
+          runtime.callStd("topologyUtils.fs", "extractDirection", [rebuild.context, pick]),
+        );
+        return unit && Math.abs(Math.hypot(...unit) - 1) < 1e-8 ? unit : null;
+      } catch {
+        return null;
+      }
+    },
+  };
 }
 
 /** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
@@ -738,7 +767,12 @@ export const makeBuilder = (
         return { featureId, status: "NOT_BUILT", message: null, parameterId: null };
       return stateOf(featureId, ran.get(featureId));
     });
-    if (input.bodyEdits && shown.file && shown.made.length) {
+    // A solved sketch or construction plane can change placement without
+    // changing a single source mesh. Never resurrect a removed solid.
+    const source =
+      shown.file ??
+      (input.changesOnly && !changes.gone.size && !shown.made.length ? original.onshape : null);
+    if (input.bodyEdits && source) {
       // Only the maker and its input sketches describe this body's dimensions.
       // Following every upstream pick also counts unrelated sizes on other bodies.
       const byId = new Map<string, OnshapeFeature>(input.features.map((f) => [f.featureId, f]));
@@ -752,7 +786,7 @@ export const makeBuilder = (
         input.bodyEdits,
         original.features,
         {
-          file: shown.file,
+          file: source,
           made: shown.made,
           doubtful: shown.doubtful,
           omitted: states
@@ -762,19 +796,11 @@ export const makeBuilder = (
         (f, reason) => issues.set(f.featureId, reason),
         {
           quantity: (text, kind) => runtime.dialogQuantity(draft.rebuild.context, text, kind),
-          line(id, query) {
-            const sketch = byId.get(id);
-            if (
-              !sketch ||
-              sketch.featureType !== "newSketch" ||
-              sketch.namespace ||
-              sketch.suppressed ||
-              restored?.has(id) ||
-              !built.has(id)
-            )
-              return null;
-            return sketchDirection(runtime, draft.rebuild, id, query);
-          },
+          ...placementGeometry(
+            runtime,
+            draft.rebuild,
+            (id) => built.has(id) && !byId.get(id)?.suppressed && !restored?.has(id),
+          ),
         },
       );
       const namesIn = (ids: Iterable<string>, origin?: string) => {
@@ -823,7 +849,7 @@ export const makeBuilder = (
           if (used.has(v.name) && "formula" in v) read(v.formula);
         return used;
       };
-      const parts = readShapeFile(shown.file).header.parts;
+      const parts = readShapeFile(source).header.parts;
       const made = new Map(shown.made.map((p) => [p.partId, p.syncedPartId]));
       const variablesByBody = Object.fromEntries(
         parts.map((p) => {

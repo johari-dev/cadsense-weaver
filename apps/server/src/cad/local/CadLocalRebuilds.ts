@@ -72,7 +72,7 @@ import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuiltPartly } from "./buildDraft.ts";
 import { drawingCoverage } from "./drawingCoverage.ts";
-import { bodyEdits, previewBodies } from "./previewBodies.ts";
+import { bodyEdits, needsPlacement, previewBodies } from "./previewBodies.ts";
 import { independentRemovals, withoutBodies, type Removal } from "./removedBodies.ts";
 import { previewChecks } from "./previewChecks.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
@@ -950,6 +950,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const mixed =
       edits &&
       (draft.variableChanges.length ||
+        edits.some(needsPlacement) ||
         !sameJson(draft.baseFeatures, previewDraft.workingFeatures.slice(0, -edits.length)))
         ? edits
         : null;
