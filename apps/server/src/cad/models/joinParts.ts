@@ -95,7 +95,7 @@ export function joinParts(
 }
 
 /** Around the points themselves. A box around a turned part's own box would be too large to frame. */
-function boundsOf(
+export function boundsOf(
   parts: ReadonlyArray<CadPart>,
   meshes: ReadonlyArray<{ readonly from: ShapeFile; readonly mesh: CadMesh }>,
 ): CadModelHeader["bounds"] {

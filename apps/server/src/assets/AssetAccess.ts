@@ -32,6 +32,7 @@ import {
 import { isNetworkPath } from "@t3tools/shared/path";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -194,6 +195,12 @@ const AssetClaimsSchema = Schema.Union([
     modelId: Schema.String,
     expiresAt: Schema.Number,
   }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("cad-estimate"),
+    id: Schema.String,
+    expiresAt: Schema.Number,
+  }),
 ]);
 type AssetClaims = typeof AssetClaimsSchema.Type;
 
@@ -202,6 +209,7 @@ const decodeAssetClaims = Schema.decodeUnknownOption(AssetClaimsJson);
 const encodeAssetClaims = Schema.encodeSync(AssetClaimsJson);
 
 export type ResolvedAsset =
+  | { readonly kind: "cad-estimate"; readonly bytes: Uint8Array }
   | {
       readonly kind: "file";
       readonly path: string;
@@ -968,6 +976,22 @@ export const issueCadModelUrl = Effect.fn("AssetAccess.issueCadModelUrl")(functi
   return `${ASSET_ROUTE_PREFIX}/${payload}.${yield* signer.sign(payload)}/model.cadm`;
 });
 
+// No model record, pathname or content id. The panel owns the only lease on these bytes.
+const estimates = new Map<string, Uint8Array>();
+export const issueCadEstimate = Effect.fn("AssetAccess.issueCadEstimate")(function* (
+  bytes: Uint8Array,
+) {
+  const id = yield* (yield* SecureRandom.SecureRandom).uuidV4().pipe(Effect.orDie);
+  const expiresAt = (yield* Clock.currentTimeMillis) + 60_000;
+  const payload = base64UrlEncode(
+    encodeAssetClaims({ version: 1, kind: "cad-estimate", id, expiresAt }),
+  );
+  const signer = yield* AssetSigner.AssetSigner;
+  const relativeUrl = `${ASSET_ROUTE_PREFIX}/${payload}.${yield* signer.sign(payload)}/estimate.cadm`;
+  estimates.set(id, bytes);
+  return { relativeUrl, modelId: `estimate-${id}`, release: () => estimates.delete(id) };
+});
+
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,
@@ -984,6 +1008,11 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
 
   const claims = decodeClaims(encodedPayload);
   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
+
+  if (claims.kind === "cad-estimate") {
+    const bytes = relativePath === "estimate.cadm" && estimates.get(claims.id);
+    return bytes ? ({ kind: "cad-estimate", bytes } satisfies ResolvedAsset) : null;
+  }
 
   if (claims.kind === "cad-model") {
     const { stateDir } = yield* ServerConfig.ServerConfig;

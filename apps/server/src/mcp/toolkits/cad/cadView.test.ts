@@ -221,6 +221,7 @@ const connect = Effect.fn("connect")(function* (
             current: () => Effect.die("unused"),
             watch: () => Stream.never,
             releaseAssembly: Effect.void,
+            withEstimates: (_, states) => states,
             preparePart: () => Effect.die("unused"),
             isBlocked: () => false,
             comparePreview: () => Effect.succeed(null),

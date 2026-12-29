@@ -1,0 +1,60 @@
+import { boundsOf, joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
+import { estimateBodies } from "./estimateBodies.ts";
+
+const box = (from: ShapeFile, id: string) => {
+  const part = from.header.parts.find((p) => p.partId === id);
+  if (!part) return [];
+  const { min, max } = boundsOf(
+    [{ ...part, mesh: 0 }],
+    [{ from, mesh: from.header.meshes[part.mesh]! }],
+  );
+  return [...min, ...max];
+};
+
+export type Boxes = ReadonlyMap<string, readonly number[]>;
+export function fullEstimate(
+  file: Uint8Array,
+  value: number,
+  target: number,
+  context: Parameters<typeof estimateBodies>[2],
+) {
+  const changed = estimateBodies({ file, value }, target, context);
+  if (!changed) return null;
+  const base = readShapeFile(file);
+  const from = readShapeFile(changed.file);
+  const parts = new Map(from.header.parts.map((part) => [part.partId, part]));
+  if (parts.size !== from.header.parts.length) return null;
+  const boxes = new Map<string, number[]>();
+  const chosen = base.header.parts.map((part) => {
+    const replacement = parts.get(part.partId);
+    if (!replacement) return { from: base, part };
+    boxes.set(part.partId, box(from, part.partId));
+    return { from, part: replacement };
+  });
+  if (boxes.size !== parts.size) return null;
+  const joined = joinParts(chosen);
+  return joined && { file: joined, boxes };
+}
+
+export function compareEstimate(
+  boxes: Boxes,
+  file: Uint8Array,
+  made: readonly { partId: string; syncedPartId?: string }[],
+) {
+  const real = readShapeFile(file);
+  let maxMm = 0;
+  const matched = new Set<string>();
+  for (const { partId, syncedPartId } of made) {
+    if (!syncedPartId || matched.has(syncedPartId)) continue;
+    const expected = boxes.get(syncedPartId);
+    if (!expected) continue;
+    const actual = box(real, partId);
+    if (!actual.length) continue;
+    for (const [i, coordinate] of actual.entries())
+      maxMm = Math.max(maxMm, Math.abs(coordinate - expected[i]!) * 1000);
+    matched.add(syncedPartId);
+  }
+  const missing = made.length - matched.size;
+  const extra = boxes.size - matched.size;
+  return { matches: !missing && !extra && maxMm <= 1, missing, extra, maxMm };
+}

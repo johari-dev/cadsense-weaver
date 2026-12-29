@@ -9,10 +9,13 @@ import {
   CadNotAvailableError,
   CadSessionRpcGroup,
 } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import { issueCadEstimate } from "../assets/AssetAccess.ts";
+import { AssetSigner } from "../assets/AssetSigner.ts";
 import * as CadAssemblies from "./assembly/CadAssemblies.ts";
 import * as CadBoughtParts from "./assembly/CadBoughtParts.ts";
 import * as CadPartAndRobot from "./assembly/CadPartAndRobot.ts";
@@ -96,6 +99,8 @@ export const layer = Layer.mergeAll(
   CadLocalRpcGroup.toLayer(
     Effect.gen(function* () {
       const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
+      const signer = yield* AssetSigner;
+      const random = yield* SecureRandom.SecureRandom;
       const batches = yield* CadBatches.CadBatches;
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
       const bridge = yield* OnshapeBridge.OnshapeBridge;
@@ -109,7 +114,15 @@ export const layer = Layer.mergeAll(
                 Stream.prepend([null]),
                 Stream.changes,
                 Stream.switchMap(() =>
-                  drawing.withDraft(input, batches.watchDraft(input), batches.previewFor),
+                  rebuilds.withEstimates(
+                    input,
+                    drawing.withDraft(input, batches.watchDraft(input), batches.previewFor),
+                    (bytes) =>
+                      issueCadEstimate(bytes).pipe(
+                        Effect.provideService(AssetSigner, signer),
+                        Effect.provideService(SecureRandom.SecureRandom, random),
+                      ),
+                  ),
                 ),
               )
             : rebuilds.watch(input),

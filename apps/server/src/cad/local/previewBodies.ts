@@ -154,9 +154,10 @@ const meters = new Map([
 ]);
 function lengthOf(param: typeof Parameter.Type | undefined) {
   if (param?.btType !== "BTMParameterQuantity-147" || param.isInteger) return null;
-  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(mm|cm|m|in|ft)$/.exec(
-    param.expression?.trim() ?? "",
-  );
+  return literalLength(param.expression ?? "");
+}
+export function literalLength(expression: string) {
+  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(mm|cm|m|in|ft)$/.exec(expression.trim());
   if (!match) return null;
   const value = Number(match[1]) * meters.get(match[2]!)!;
   return Math.abs(value) <= 500 ? value : null;

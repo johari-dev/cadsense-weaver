@@ -11,6 +11,7 @@ import {
   type CadManifest,
   type CadMilestone,
   type CadMilestoneId,
+  CadBatchId,
   CadLocalResult,
   type CadOperation,
   type CadPartLook,
@@ -33,6 +34,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 
 import * as ServerConfig from "../../config.ts";
@@ -104,6 +106,12 @@ const send = (answer) => fs.writeSync(1, JSON.stringify(answer) + "\\n");
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { id, features, modelPath, onshape, original, prepareOnly } = JSON.parse(line);
   const file = process.argv[1];
+  if (modelPath.endsWith(".picture") && fs.existsSync(file + ".incomplete")) {
+    while (!fs.existsSync(file + ".answer")) await new Promise(resolve => setTimeout(resolve, 5));
+    send({ type: "built", id, features: [], stop: null, modelId: "incomplete", memoryBytes: 1,
+      partly: { made: [{ partId: "part" }], features: [], doubtful: [], missesParts: true } });
+    continue;
+  }
   if (onshape?.path?.endsWith("/retire.cadm") && fs.existsSync(file + ".pause")) {
     fs.writeFileSync(file + ".strict", "");
     while (!fs.existsSync(file + ".resume")) await new Promise(resolve => setTimeout(resolve, 5));
@@ -168,12 +176,14 @@ const startWorld = Effect.fn("startWorld")(function* (
     brokenState = false,
     variableTables = [],
     robot = false,
+    estimate,
   }: {
     readonly puppet?: boolean;
     readonly atEnd?: boolean;
     readonly brokenState?: boolean;
     readonly variableTables?: ReadonlyArray<TestTable>;
     readonly robot?: boolean;
+    readonly estimate?: CadLocalRebuilds.Estimate;
   } = {},
 ) {
   const copies = yield* importParts(new Map(parts), variableTables);
@@ -316,7 +326,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     ...(puppet ? { worker, stepTimeout: "1 second" as const } : {}),
   };
   const context = yield* Layer.build(
-    CadLocalRebuilds.layerWith(options).pipe(
+    CadLocalRebuilds.layerWith(options, estimate).pipe(
       Layer.provide(robotLayer),
       Layer.provide(
         Layer.succeed(CadMirror.CadMirror)({
@@ -2666,6 +2676,353 @@ it.live.each(["agent", "user"] as const)(
         assert.strictEqual(builds, 1);
       }),
     ),
+);
+
+// The editor sends a bare number with its previous unit. Arithmetic is a
+// valid draft, but the estimate must leave it to the normal rebuild.
+it.live("literal sizes go to the estimator while expressions still rebuild", () =>
+  run(
+    Effect.gen(function* () {
+      const targets: number[] = [];
+      const world = yield* startWorld(
+        [
+          [mine, withoutSizes.slice(0, 2)],
+          [other, withoutSizes.slice(0, 2)],
+        ],
+        {
+          robot: true,
+          variableTables: [studioTable(width, ["thk", "36 in", "0.9144 meter"]), ownTable()],
+          estimate: ({ target }) =>
+            Effect.sync(() => {
+              targets.push(target);
+              return null;
+            }),
+        },
+      );
+      yield* world.rebuild(other);
+      yield* world.onshapeHas(other);
+      const input = { threadId: mine };
+      const initial = yield* world.mirror.readDraft(input);
+      world.showStudio(initial.manifest!.source);
+      const done = yield* Deferred.make<void>();
+      let expected = -1;
+      const panel = world.rebuilds.withEstimates(input, world.rebuilds.watch(input), () =>
+        Effect.die("no estimate"),
+      );
+      yield* panel.pipe(
+        Stream.runForEach((state) =>
+          state.result?.draftRevision === initial.revision + 3
+            ? Deferred.succeed(done, undefined)
+            : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      yield* world.until(mine, (s) => s.result?.draftRevision === initial.revision);
+      for (const expression of ["60 in", "36 in + 2 in", "5 ft"]) {
+        expected = (yield* world.mirror.readDraft(input)).revision + 1;
+        yield* setValues(world, { thk: expression });
+        const result = yield* world.rebuild();
+        assert.strictEqual(result.draftRevision, expected);
+        assert.isNull(result.stop);
+      }
+      yield* Deferred.await(done).pipe(Effect.timeout("5 seconds"));
+      assert.deepEqual(
+        targets.map((n) => Math.round(n * 1000)),
+        [1524, 1524],
+      );
+    }),
+  ),
+);
+
+// The real rebuild can arrive after the estimate has already been replaced
+// by an exact preview. Even then a missed body must disable further estimates.
+it.live.each(["local", "exact", "handoff", "late"] as const)(
+  "only the panel sees an estimate, and a missed body disables the next one (%s)",
+  (order) =>
+    run(
+      Effect.gen(function* () {
+        const file = new Uint8Array([1, 2, 3]);
+        const sizes: number[][] = [];
+        const started = yield* Deferred.make<void>();
+        const cancelled = yield* Deferred.make<void>();
+        const unknown = decodeFeature({
+          ...custom("opaque"),
+          featureType: "external",
+          parameters: [],
+        });
+        const world = yield* startWorld(
+          [
+            [mine, [unknown, ...withoutSizes.slice(0, 2)]],
+            [other, withoutSizes.slice(0, 2)],
+          ],
+          {
+            robot: true,
+            variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+            estimate: (input) => {
+              sizes.push([input.value, input.target]);
+              if (order === "late")
+                return Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+                );
+              return Effect.succeed({ file, boxes: new Map() });
+            },
+          },
+        );
+        yield* world.rebuild(other);
+        yield* world.onshapeHas(other);
+        const input = { threadId: mine };
+        const initial = yield* world.mirror.readDraft(input);
+        world.showStudio(initial.manifest!.source);
+        const seen = yield* Deferred.make<CadLocalRebuild>();
+        const released = yield* Deferred.make<void>();
+        const records: CadLocalRebuild[] = [];
+        const exact = yield* SubscriptionRef.make<CadLocalRebuild["preview"]>(undefined);
+        const saved = yield* Deferred.make<void>();
+        const deliver = yield* Deferred.make<void>();
+        const interim = yield* Deferred.make<void>();
+        const received = yield* Deferred.make<void>();
+        // The viewer can receive a building update after save, before
+        // the public stream delivers the replacement picture.
+        const states = Stream.zipLatestAll(
+          world.rebuilds
+            .watch(input)
+            .pipe(
+              Stream.tap((state) =>
+                order === "handoff" &&
+                (state.partPicture || (state.result?.draftRevision ?? -1) > initial.revision)
+                  ? Effect.andThen(Deferred.succeed(saved, undefined), Deferred.await(deliver))
+                  : Effect.void,
+              ),
+            ),
+          SubscriptionRef.changes(exact),
+        ).pipe(
+          Stream.map(([state, preview]) =>
+            preview && state.rebuilding === preview.draftRevision ? { ...state, preview } : state,
+          ),
+        );
+        const panel = world.rebuilds.withEstimates(input, states, (bytes) =>
+          Effect.sync(() => {
+            assert.strictEqual(bytes, file);
+            return {
+              modelId: "estimate-1",
+              relativeUrl: "/assets/temp/estimate.cadm",
+              release: () => Deferred.doneUnsafe(released, Exit.void),
+            };
+          }),
+        );
+        yield* panel.pipe(
+          Stream.runForEach((state) => {
+            records.push(state);
+            if (state.preview?._tag === "building") Deferred.doneUnsafe(interim, Exit.void);
+            if (state.partPicture || (state.result?.draftRevision ?? -1) > initial.revision)
+              Deferred.doneUnsafe(received, Exit.void);
+            return state.estimate ? Deferred.succeed(seen, state) : Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        yield* world.until(mine, (state) => state.result?.draftRevision === initial.revision);
+        const previous = world.saved.get(mine);
+        const resume = yield* Deferred.make<void>();
+        world.beforeSave(Deferred.await(resume));
+        const fs = yield* FileSystem.FileSystem;
+        const folder = (yield* Path.Path).join(world.stateDir, "userdata", "cad-models");
+        yield* fs.makeDirectory(folder, { recursive: true });
+        world.afterSave(
+          Effect.suspend(() => {
+            const { modelId, bytes } = world.saved.get(mine)!;
+            return fs
+              .writeFile(folder + "/" + modelId + ".cadm", Buffer.from(bytes, "base64"))
+              .pipe(Effect.orDie);
+          }),
+        );
+        yield* setValues(world, { thk: "22 mm" });
+        const { revision } = yield* world.mirror.readDraft(input);
+        if (order === "late") {
+          yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"));
+          yield* Deferred.succeed(resume, undefined);
+          yield* Deferred.await(cancelled).pipe(Effect.timeout("5 seconds"));
+          assert.isTrue(records.every((s) => !s.estimate));
+          return;
+        }
+        const preview = yield* Deferred.await(seen).pipe(Effect.timeout("5 seconds"));
+        assert.strictEqual(preview.rebuilding, revision);
+        assert.strictEqual(preview.estimate?.baseModelId, world.saved.get(other)!.modelId);
+        assert.strictEqual(preview.estimate?.draftRevision, revision);
+        assert.isDefined(preview.estimate?.modelId);
+        assert.deepEqual(sizes, [[0.012, 0.022]]);
+        assert.strictEqual(preview.result?.draftRevision, initial.revision);
+        assert.isUndefined((yield* world.rebuilds.current(input)).estimate);
+        assert.isUndefined((yield* world.until(mine, (s) => s.rebuilding === revision)).estimate);
+        assert.strictEqual(world.saved.get(mine), previous);
+        if (order === "exact") {
+          yield* SubscriptionRef.set(exact, {
+            _tag: "ready",
+            batchId: CadBatchId.make("checked"),
+            featureIds: {},
+            draftRevision: revision,
+            modelId: "exact",
+          });
+          yield* Deferred.await(released).pipe(Effect.timeout("5 seconds"));
+        }
+        yield* Deferred.succeed(resume, undefined);
+        if (order === "handoff") {
+          yield* Deferred.await(saved).pipe(Effect.timeout("5 seconds"));
+          yield* SubscriptionRef.set(exact, { _tag: "building", draftRevision: revision });
+          yield* Deferred.await(interim).pipe(Effect.timeout("5 seconds"));
+          assert.isFalse(yield* Deferred.isDone(released));
+          yield* Deferred.succeed(deliver, undefined);
+          yield* Deferred.await(received).pipe(Effect.timeout("5 seconds"));
+          for (const state of records.slice(records.indexOf(preview))) {
+            assert.isTrue(
+              state.estimate?.draftRevision === revision ||
+                state.partPicture?.result.draftRevision === revision ||
+                state.result?.draftRevision === revision,
+            );
+          }
+        }
+        yield* Deferred.await(released).pipe(Effect.timeout("5 seconds"));
+        const verdict = yield* world.rebuild();
+        assert.strictEqual(verdict.draftRevision, revision);
+        assert.isDefined(verdict.partly?.modelId);
+        assert.isTrue(records.every((s) => !s.partPicture || !s.estimate));
+        assert.isUndefined(records.at(-1)?.estimate);
+        assert.isAbove(verdict.partly!.made.length, 0);
+        yield* setValues(world, { thk: "23 mm" });
+        const next = yield* world.rebuild();
+        assert.isAbove(next.draftRevision, revision);
+        assert.deepEqual(sizes, [[0.012, 0.022]]);
+      }),
+    ),
+);
+
+it.live("a late estimate cannot displace an exact picture or a newer revision", () =>
+  run(
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<number>();
+      const cancelled = yield* Deferred.make<void>();
+      const world = yield* startWorld(
+        [
+          [mine, withoutSizes.slice(0, 2)],
+          [other, withoutSizes.slice(0, 2)],
+        ],
+        {
+          robot: true,
+          variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+          estimate: ({ target }) =>
+            Deferred.succeed(started, target).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+            ),
+        },
+      );
+      yield* world.rebuild(other);
+      yield* world.onshapeHas(other);
+      const input = { threadId: mine };
+      const initial = yield* world.mirror.readDraft(input);
+      world.showStudio(initial.manifest!.source);
+      const status = yield* SubscriptionRef.make<CadLocalRebuild>({
+        rebuilding: null,
+        result: null,
+      });
+      const seen = yield* Deferred.make<void>();
+      const newer = yield* Deferred.make<void>();
+      let expected = -1;
+      const states: CadLocalRebuild[] = [];
+      const panel = world.rebuilds.withEstimates(input, SubscriptionRef.changes(status), () =>
+        Effect.die("must not issue an estimate after replacement"),
+      );
+      yield* panel.pipe(
+        Stream.runForEach((state) => {
+          states.push(state);
+          if (state.rebuilding === expected) return Deferred.succeed(newer, undefined);
+          return Deferred.succeed(seen, undefined);
+        }),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(seen).pipe(Effect.timeout("3 seconds"));
+      yield* setValues(world, { thk: "5 ft" });
+      const { revision } = yield* world.mirror.readDraft(input);
+      const pending = { rebuilding: revision, result: null };
+      yield* SubscriptionRef.set(status, pending);
+      assert.closeTo(
+        yield* Deferred.await(started).pipe(Effect.timeout("3 seconds")),
+        1.524,
+        1e-10,
+      );
+      yield* SubscriptionRef.set(status, {
+        ...pending,
+        preview: {
+          _tag: "ready",
+          batchId: CadBatchId.make("checked"),
+          featureIds: {},
+          draftRevision: revision,
+          modelId: "exact",
+        },
+      });
+      yield* Deferred.await(cancelled).pipe(Effect.timeout("3 seconds"));
+      yield* SubscriptionRef.set(status, pending);
+      expected = revision + 1;
+      yield* SubscriptionRef.set(status, { rebuilding: expected, result: null });
+      yield* Deferred.await(newer).pipe(Effect.timeout("3 seconds"));
+      assert.isTrue(states.every((state) => !state.estimate));
+    }),
+  ),
+);
+
+// After Send the retained worker can finish without a publishable picture.
+// Do not wait for the slower rebuild against the new reference to withdraw it.
+it.live("an incomplete retained drawing withdraws the estimate before the strict pass", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, withoutSizes.slice(0, 2)]], {
+        puppet: true,
+        robot: true,
+        variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+        estimate: () => Effect.succeed({ file: new Uint8Array([1]), boxes: new Map() }),
+      });
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(world.worker + ".incomplete", "");
+      world.saved.set(other, { modelId: "synced", revision: 1, bytes: "" });
+      yield* world.onshapeHas(other);
+      const input = { threadId: mine };
+      const draft = world.mirror.readDraft(input);
+      world.showStudio((yield* draft).manifest!.source);
+      yield* setValues(world, { thk: "20 mm" });
+      const first = yield* draft;
+      const issued = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      yield* world.rebuilds
+        .withEstimates(input, world.rebuilds.watch(input), () =>
+          Effect.sync(() => {
+            Deferred.doneUnsafe(issued, Exit.void);
+            return {
+              modelId: "temporary",
+              relativeUrl: "/temp",
+              release: () => Deferred.doneUnsafe(released, Exit.void),
+            };
+          }),
+        )
+        .pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
+      yield* world.until(mine, (s) => s.result?.draftRevision === first.revision);
+      yield* world.syncTables(mine, thicker, first.revision);
+      world.checked((yield* draft).manifest!.source, null, false);
+      yield* setValues(world, { thk: "22 mm" });
+      const next = yield* draft;
+      yield* Deferred.await(issued).pipe(Effect.timeout("5 seconds"));
+      const reading = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      world.afterShapesRead(
+        Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(resume)),
+      );
+      yield* fs.writeFileString(world.worker + ".answer", "");
+      yield* Effect.gen(function* () {
+        yield* Deferred.await(reading).pipe(Effect.timeout("5 seconds"));
+        assert.strictEqual((yield* world.rebuilds.current(input)).rebuilding, next.revision);
+        yield* Deferred.await(released).pipe(Effect.timeout("2 seconds"));
+      }).pipe(Effect.ensuring(Deferred.succeed(resume, undefined)));
+    }),
+  ),
 );
 
 // A link opens the studio alone. Its first edit after Send must still draw

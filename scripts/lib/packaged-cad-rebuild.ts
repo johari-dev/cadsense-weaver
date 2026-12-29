@@ -8,6 +8,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { context, model } from "../../apps/server/src/cad/local/estimateFixture.ts";
+import type { EstimateInput } from "../../apps/server/src/cad/local/sizePictures.ts";
 import type { BuildRequest } from "../../apps/server/src/cad/local/workerMessages.ts";
 import recorded from "../../apps/server/src/mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 
@@ -33,6 +35,26 @@ const Answer = Schema.fromJsonString(
 );
 const decodeAnswer = Schema.decodeUnknownEffect(Answer);
 const encodeRequest = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+// Run in the app's Node mode. Launch the thread by its file URL, exactly as the server does.
+// A failed estimate also replies, so require a real model with the edited post height.
+const ESTIMATE_PROBE = `
+import { once } from "node:events";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
+const input = JSON.parse(process.argv[2]);
+const worker = new Worker(pathToFileURL(process.argv[1]), { execArgv: [] });
+try {
+  const reply = once(worker, "message");
+  worker.postMessage({ id: 1, input });
+  const [{ id, result }] = await reply;
+  if (id !== 1 || !result?.file?.byteLength || result.boxes.get("post")?.[5] !== input.target)
+    throw new Error("The estimate worker did not return the resized model.");
+  console.log("estimated");
+} finally {
+  await worker.terminate();
+}
+`;
 
 /** What a built script loads: other scripts beside it, and workers by their address. */
 const LOADED = /(?:\/assets\/|(?:from|import)\s*\(?\s*["'`]\.\/)([\w.-]+\.js)/g;
@@ -83,28 +105,30 @@ export const verifyCadRebuild = Effect.fn("verifyCadRebuild")(
       modelPath: path.join(folder, "model.cadm"),
     };
     const { ELECTRON_NO_ASAR: _asar, NODE_OPTIONS: _options, ...env } = process.env;
-    const child = yield* spawner.spawn(
-      ChildProcess.make(
-        input.executable,
-        [
-          "--no-global-search-paths",
-          // As in LocalBuilder.ts.
-          "--max-old-space-size=2048",
-          path.join(input.dist, "cad-local-worker.mjs"),
-          path.join(input.dist, "featurescript-std"),
-        ],
-        {
+    const run = Effect.fnUntraced(function* (args: string[], stdin?: string) {
+      const child = yield* spawner.spawn(
+        ChildProcess.make(input.executable, ["--no-global-search-paths", ...args], {
           cwd: folder,
-          stdin: Stream.make(`${encodeRequest(request)}\n`).pipe(Stream.encodeText),
+          stdin: stdin === undefined ? "ignore" : Stream.make(stdin).pipe(Stream.encodeText),
           env: { ...env, ELECTRON_RUN_AS_NODE: "1", NODE_PATH: "" },
-        },
-      ),
-    );
-    const text = (stream: typeof child.stdout) => Stream.mkString(Stream.decodeText(stream));
-    // Until it is gone, Windows does not let its folder be removed.
-    const [output, errors] = yield* Effect.all(
-      [text(child.stdout), text(child.stderr), Effect.ignore(child.exitCode)],
-      { concurrency: "unbounded" },
+        }),
+      );
+      const text = (stream: typeof child.stdout) => Stream.mkString(Stream.decodeText(stream));
+      // Until it is gone, Windows does not let its folder be removed.
+      const [output, errors, code] = yield* Effect.all(
+        [text(child.stdout), text(child.stderr), child.exitCode],
+        { concurrency: "unbounded" },
+      );
+      return { output, errors, code };
+    });
+    const { output, errors } = yield* run(
+      [
+        // As in LocalBuilder.ts.
+        "--max-old-space-size=2048",
+        path.join(input.dist, "cad-local-worker.mjs"),
+        path.join(input.dist, "featurescript-std"),
+      ],
+      `${encodeRequest(request)}\n`,
     );
     const last = output.trim().split("\n").at(-1) ?? "";
     const answer = yield* decodeAnswer(last).pipe(Effect.orElseSucceed(() => null));
@@ -115,6 +139,25 @@ export const verifyCadRebuild = Effect.fn("verifyCadRebuild")(
     yield* Effect.log(
       `[desktop-artifact] Rebuilt a part of ${features.length} features from ${input.dist}.`,
     );
+
+    const target = 1.25;
+    const edit: EstimateInput = {
+      path: path.join(folder, "estimate.cadm"),
+      value: 1,
+      target,
+      ...context(target),
+    };
+    yield* fs.writeFile(edit.path, model());
+    const estimate = yield* run([
+      "--input-type=module",
+      "--eval",
+      ESTIMATE_PROBE,
+      path.join(input.dist, "cad-estimate-worker.mjs"),
+      encodeRequest(edit),
+    ]);
+    if (estimate.code !== 0 || estimate.output.trim() !== "estimated")
+      return yield* fail(`its estimate worker failed. ${estimate.errors.slice(-2_000)}`);
+    yield* Effect.log(`[desktop-artifact] Estimated a height edit from ${input.dist}.`);
   },
   (effect, { dist }) =>
     effect.pipe(
