@@ -71,6 +71,7 @@ export type { Estimate } from "./sizePictures.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuiltPartly } from "./buildDraft.ts";
+import { drawingParts, type DrawingPart } from "./drawingParts.ts";
 import { drawingCoverage } from "./drawingCoverage.ts";
 import { bodyEdits, needsPlacement, previewBodies } from "./previewBodies.ts";
 import { independentRemovals, withoutBodies, type Removal } from "./removedBodies.ts";
@@ -121,6 +122,11 @@ export class CadLocalRebuilds extends Context.Service<
     readonly current: (
       input: CadThreadInput,
     ) => Effect.Effect<RebuildState & { readonly immediateSize?: number }>;
+    /** Read an immutable drawing, or the synced file for a still unedited draft. Never starts a build. */
+    readonly partsOfDrawing: (
+      threadId: ThreadId,
+      model: string | CadModelBase,
+    ) => Effect.Effect<readonly DrawingPart[] | null>;
     /** The result for the draft as it is now, or a newer one if it is edited meanwhile. */
     readonly rebuild: (input: CadThreadInput) => Effect.Effect<CadLocalResult, CadLocalError>;
     /** Bodies to name or color, built from the click even if the live draft has advanced. */
@@ -2697,6 +2703,23 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       ([id, entry]) => starting.withLock(id, closePreview(entry)),
       { discard: true },
     ).pipe(Effect.andThen(builder.releaseAssembly)),
+    partsOfDrawing: Effect.fn("CadLocalRebuilds.partsOfDrawing")(
+      function* (threadId: ThreadId, model: string | CadModelBase) {
+        let file;
+        if (typeof model === "string") {
+          if (!/^[0-9a-f]{64}$/.test(model)) return null;
+          file = cadModelPath(path, stateDir, model);
+        } else {
+          const shapes = yield* models.shapesOf(threadId, model);
+          if (shapes.synced !== "same" || shapes.partsWithoutShape || !shapes.onshapePath)
+            return null;
+          file = shapes.onshapePath;
+        }
+        if (Number((yield* fs.stat(file)).size) > sizeBudget) return null;
+        return drawingParts(yield* fs.readFile(file));
+      },
+      Effect.catchCause(() => Effect.succeed(null)),
+    ),
     current: Effect.fn("CadLocalRebuilds.current")(function* ({ threadId }: CadThreadInput) {
       const entry = threads.get(threadId);
       if (!entry) return EMPTY;
