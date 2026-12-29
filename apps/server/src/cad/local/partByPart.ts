@@ -339,7 +339,12 @@ export const partByPart = ({
       lower(doubtful, part.partId, -1);
   }
   for (const { family, gone, made, isKnown } of sorted) {
-    const reaching = changed.filter((one) => isUnseen(one) && mayWorkOn(one, family));
+    // A failed creator can lose its own outputs even when it never works on existing parts.
+    const reaching = changed.filter(
+      (one) =>
+        (leftOut.has(one.featureId) && family.has(one.featureId)) ||
+        (isUnseen(one) && mayWorkOn(one, family)),
+    );
     if (reaching.length > 0) lower(unsure, family, firstOf(reaching));
     // One that is deleted may have worked on it, though it is the same here without: what was done to it
     // later can have taken the trace of that. What was made with it in between has no such luck.

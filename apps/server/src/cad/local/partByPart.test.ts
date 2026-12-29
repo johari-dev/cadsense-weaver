@@ -291,6 +291,19 @@ it("shows what was added and drops what was deleted, unless it is on something d
   expect(onC.missing).toContain("D");
 });
 
+// A NEW operation cannot work on an existing body, but failing to run it
+// must not delete its own outputs or hide an independent, successful edit.
+it("keeps the synced solid when its creator loses its sketch", () => {
+  const before = [...disc("A", 0, "10 mm"), ...disc("B", 30, "20 mm")];
+  const of = asOnshape(before);
+  const broken = disc("A", 0, "10 mm", { on: 'qCreatedBy(makeId("Missing"), EntityType.FACE)' });
+  const edit = shown([...broken, ...disc("B", 30, "22 mm")], { before, of });
+  expect(edit?.missing).toContain("A");
+  expect(edit?.parts).toEqual({ "Part A": 10, "new Part B": 22 });
+  expect(edit?.doubtful).toEqual(["Part A"]);
+  expect(shown(before.slice(2), { before, of })?.parts).toEqual({ "Part B": 20 });
+});
+
 it("counts a cut through everything for every part", () => {
   const through = shown([...here, ...disc("Slot", 30, "50 mm", { cuts: "all", radius: 50 })])!;
   expect(through.parts).toEqual({ "Part C": 30 });
