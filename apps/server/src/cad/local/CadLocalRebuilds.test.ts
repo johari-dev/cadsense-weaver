@@ -1363,6 +1363,114 @@ it.live.each(["tool", "plate", "largest", "indexed", "unsupported", "spacing", "
     ),
 );
 
+// A new failing size can retain an unchanged neighbour, even after a deletion.
+// A part already resized in the preceding draft must not snap back to sync.
+it.live.each(["unchanged", "resized", "deletion only", "blocked Undo"])(
+  "checks the last plate before keeping it after a deletion (%s)",
+  (mode) =>
+    run(
+      Effect.gen(function* () {
+        const resized = mode === "resized";
+        const deletionOnly = mode === "deletion only";
+        const tool = decodeFeature({ ...custom("tool"), featureType: "external", parameters: [] });
+        const panel = withoutSizes.slice(0, 2);
+        const otherPlate = decodeFeatureText(
+          JSON.stringify(panel[1])
+            .replaceAll("#thk", "#height")
+            .replaceAll(panel[1]!.featureId, "tall")
+            .replace('"Base"', '"Tall"'),
+        );
+        const both = [...panel, otherPlate];
+        const fs = yield* FileSystem.FileSystem;
+        let saved: string | undefined;
+        const world = yield* startWorld(
+          [
+            [mine, [...both, tool]],
+            [other, both],
+          ],
+          {
+            atEnd: true,
+            variableTables: [
+              studioTable(
+                width,
+                ["thk", "12 mm", "0.012 meter"],
+                ["height", "32 mm", "0.032 meter"],
+              ),
+              ownTable(),
+            ],
+          },
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readFile: (path) =>
+              saved && path.endsWith(saved + ".cadm") ? Effect.never : fs.readFile(path),
+          }),
+        );
+        yield* world.rebuild(other);
+        const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+        const extra = readShapeFile(exampleBodies());
+        const plates = from.header.parts.map((part) => ({
+          ...part,
+          partId: "synced-" + part.name,
+        }));
+        const synced = joinParts([
+          ...plates.map((part) => ({ from, part })),
+          { from: extra, part: extra.header.parts[1]! },
+        ])!;
+        const [small, large] = plates;
+        yield* fs.writeFile(
+          yield* world.onshapeHasText(""),
+          withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+            solids: [small!.partId, large!.partId, "two"],
+            createdBy: {
+              [panel[1]!.featureId]: [small!.partId],
+              tall: [large!.partId],
+              tool: ["two"],
+            },
+          }),
+        );
+        if (!deletionOnly) {
+          yield* setValues(world, { height: "40 mm", ...(resized && { thk: "16 mm" }) });
+          yield* world.rebuild();
+        }
+        yield* world.edit(mine, [{ _tag: "delete-feature", featureId: tool.featureId }]);
+        // The next edit can interrupt the Undo read after the drawing is published.
+        if (mode === "blocked Undo")
+          world.afterSave(
+            Effect.sync(() => {
+              saved ??= world.saved.get(mine)?.modelId;
+            }),
+          );
+        const before = yield* world.rebuild();
+        assert.isDefined(before.partly);
+        if (mode === "blocked Undo") assert.strictEqual(saved, before.partly.modelId);
+        yield* setValues(world, { ...(!deletionOnly && { height: "40 mm" }), thk: "0 mm" });
+        const result = yield* world.rebuild();
+        assert.isDefined(result.partly);
+        const bytes = Buffer.from(world.saved.get(mine)!.bytes, "base64");
+        const { header } = readShapeFile(bytes);
+        assert.notInclude(
+          header.parts.map((p) => p.partId),
+          "two",
+        );
+        assert.isTrue(
+          result.coverage?.features.some((f) => f.featureId === tool.featureId && f.drawn),
+        );
+        assert.include(
+          result.coverage?.sizes.find((s) => s.name === "thk")?.missingParts ?? [],
+          small!.name,
+        );
+        assert.lengthOf(header.parts, resized ? 1 : 2);
+        assert.strictEqual(
+          header.parts.some((p) => p.partId === small!.partId),
+          !resized,
+        );
+        const expectedHeight = deletionOnly ? 0.032 : 0.04;
+        assert.closeTo(header.bounds.max[2] - header.bounds.min[2], expectedHeight, 1e-6);
+      }),
+    ),
+);
+
 // A deleted custom feature has no status row. Its retained solid is still
 // present even if a different edit has a usable replacement.
 it.live.each(["delete", "suppress"])("does not claim a %s with a doubtful solid", (mode) =>
@@ -1560,6 +1668,51 @@ it.live("never publishes an unchanged synced plate for a missing body answer", (
       assert.isUndefined(result.partly);
       assert.isFalse(world.saved.has(mine));
       assert.isFalse(result.coverage?.features[0]?.drawn);
+    }),
+  ),
+);
+
+it.live("publishes the drawing and accepts a new edit while its Undo read is blocked", () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const reading = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      let saved: string | undefined;
+      const world = yield* startWorld([[mine, bodySources]], { atEnd: true }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readFile: (path) =>
+            fs.readFile(path).pipe(
+              Effect.tap(() =>
+                saved && path.endsWith(saved + ".cadm")
+                  ? Deferred.succeed(reading, undefined).pipe(
+                      Effect.andThen(Effect.never),
+                      Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+                    )
+                  : Effect.void,
+              ),
+            ),
+        }),
+      );
+      const source = yield* world.onshapeHasText("", "one");
+      yield* fs.writeFile(source, exampleBodies({ tool: ["one"], spent: [] }));
+      world.afterSave(
+        Effect.sync(() => {
+          saved ??= world.saved.get(mine)?.modelId;
+        }),
+      );
+      yield* world.edit(mine, [addLast(reflect, OnshapeFeatureId.make("spent"))]);
+      const first = yield* world.rebuild().pipe(Effect.forkScoped);
+      yield* Deferred.await(reading).pipe(Effect.timeout("5 seconds"));
+      const published = yield* Fiber.join(first).pipe(Effect.timeout("2 seconds"));
+      assert.strictEqual(published.partly?.modelId, saved);
+      yield* world.edit(mine, [addLast(removeBodies(madeBy("tool")), reflect.featureId)]);
+      const next = yield* world.rebuild().pipe(Effect.timeout("5 seconds"));
+      assert.isAbove(next.draftRevision, published.draftRevision);
+      assert.isDefined(next.partly);
+      assert.notStrictEqual(next.partly?.modelId, saved);
+      assert.isTrue(yield* Deferred.isDone(interrupted));
     }),
   ),
 );
@@ -3844,7 +3997,7 @@ it.live.each(["local", "exact", "handoff", "late"] as const)(
         ).pipe(
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
-            // The Undo cache reads the same file before rebuild can finish.
+            // The Undo cache can read the same file independently.
             // Only delay the comparison until after publication.
             readFile: (path) =>
               fs.readFile(path).pipe(

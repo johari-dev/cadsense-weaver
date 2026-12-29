@@ -54,6 +54,7 @@ import { hasSameTables, insertedVariables } from "../mirror/variableChanges.ts";
 import * as CadModels from "../models/CadModels.ts";
 import { cadModelPath } from "../models/modelPath.ts";
 import { looksIn, ownPartsIn } from "../models/partLooks.ts";
+import { readShapeFile } from "../models/joinParts.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import {
   latestPicture,
@@ -701,7 +702,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         answer: LocalBuilder.Built;
         shown?: NonNullable<CadLocalResult["partly"]>;
       }
-    | { owner: Base; result: CadLocalResult }
+    | { owner: Base; result: CadLocalResult; sizes: CadDraft["variableChanges"] }
   );
   const recent: Recent[] = [];
   type Parts = NonNullable<CadLocalResult["partly"]>;
@@ -714,6 +715,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const sources = new WeakMap<Parts["made"], Evidence>();
   type RemovalInput = {
     plan: Removal;
+    trimmed?: { modelId: string; file: Uint8Array };
     previous?: {
       file: Uint8Array;
       partly: Parts;
@@ -854,6 +856,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       if (removal && !trimmed) return null;
       const bytes = trimmed?.file ?? preview.file;
       const modelId = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+      if (removal && trimmed) removal.trimmed = { modelId, file: bytes };
       const features = draft.workingFeatures.map((f) => notBuilt(f.featureId));
       const applied = new Set(
         edits.filter((f) => !reasons.has(f.featureId)).map((f) => f.featureId),
@@ -945,6 +948,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     previewClosed?: Deferred.Deferred<void>,
     live?: Rebuilding,
     removal?: RemovalInput,
+    previouslySynced?: readonly string[],
   ) {
     const { onshape, features: baseFeatures } = base.request;
     const previewDraft = removal?.plan.restored ?? draft;
@@ -1058,6 +1062,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ? yield* buildInParts(
             {
               ...partial,
+              ...(previouslySynced && { previouslySynced }),
               ...((draft.operations.length || draft.variableChanges.length) && {
                 changesOnly: true,
               }),
@@ -1082,6 +1087,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             if (!trimmed) return null;
             const { file, ...parts } = trimmed;
             yield* fs.writeFile(modelPath, file);
+            const modelId = NodeCrypto.createHash("sha256").update(file).digest("hex");
+            removal.trimmed = { modelId, file };
             const byId = new Map(builtParts.features.map((f) => [f.featureId, f]));
             for (const id of byId.keys()) if (trimmed.emptied.has(id)) byId.delete(id);
             const {
@@ -1094,7 +1101,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
               ...picture,
               bodyPreview: true as const,
               ...parts,
-              modelId: NodeCrypto.createHash("sha256").update(file).digest("hex"),
+              modelId,
               features: draft.workingFeatures.map(({ featureId }): CadLocalFeature =>
                 plan.removed.has(featureId)
                   ? { ...notBuilt(featureId), status: "OK" }
@@ -1747,7 +1754,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     entry: Rebuilding,
     draft: CadDraft,
     base: Base,
-    buildDraft: (removal?: RemovalInput) => ReturnType<typeof rebuildAs>,
+    buildDraft: (
+      removal?: RemovalInput,
+      previouslySynced?: readonly string[],
+    ) => ReturnType<typeof rebuildAs>,
   ) {
     const { manifest, revision } = draft;
     const comparedWith = base.request.onshape?.path;
@@ -1761,7 +1771,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       draft.otherParts?.length ||
       draft.partLooks?.length
     )
-      return yield* buildDraft();
+      return { result: yield* buildDraft() };
     // The base object's identity pins the content-addressed synced file
     // (including any newly filled body answers), feature list and sketch text.
     const picks = yield* connectors(threadId, manifest.source);
@@ -1810,7 +1820,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         if ((yield* isCurrent(threadId, draft)) && !checks.blocked(partly)) {
           const result = { ...hit.result, draftRevision: revision };
           restored.add(result);
-          return result;
+          return { result };
         }
         yield* models.dropLocal(threadId, source);
       }
@@ -1845,9 +1855,31 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         }
       }
     }
-    const result = yield* buildDraft(removal);
+    // Only additions to the sizes of this exact drawing can use its unchanged
+    // solids. A previous replacement, doubtful body or missing mesh proves nothing.
+    const prior = recent.find(
+      (row) => row.owner === base && "result" in row && row.result.draftRevision === revision - 1,
+    );
+    let previouslySynced: string[] | undefined;
+    if (
+      prior &&
+      "result" in prior &&
+      prior.result.partly &&
+      !(removal?.plan.restored ?? draft).operations.length &&
+      prior.sizes.length < draft.variableChanges.length &&
+      prior.sizes.every((size) => draft.variableChanges.some((now) => sameJson(size, now))) &&
+      prior.key === keyFor({ ...draft, variableChanges: prior.sizes }) &&
+      !checks.blocked(prior.result.partly)
+    ) {
+      const { made, doubtful } = prior.result.partly;
+      const excluded = new Set([...made, ...doubtful].map((part) => part.partId));
+      previouslySynced = readShapeFile(prior.file).header.parts.flatMap(({ partId }) =>
+        excluded.has(partId) ? [] : [partId],
+      );
+    }
+    const result = yield* buildDraft(removal, previouslySynced);
     const { partly, stop } = result;
-    if (partly && checks.blocked(partly)) return withoutDrawing(result);
+    if (partly && checks.blocked(partly)) return { result: withoutDrawing(result) };
     if (
       settledPartial(base) &&
       partly &&
@@ -1857,16 +1889,27 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       !(stop.reason in ENDED) &&
       !base.endedInParts
     ) {
-      const file = yield* Effect.gen(function* () {
+      // A size edit can interrupt the Undo read immediately after publication.
+      // The deletion already produced the exact file and its hash here.
+      if (removal?.trimmed?.modelId === partly.modelId) {
+        const { file } = removal.trimmed;
+        if (file.byteLength <= sizeBudget)
+          remember({ owner: base, key, file, result, sizes: draft.variableChanges });
+        return { result };
+      }
+      const cache = Effect.gen(function* () {
         const target = cadModelPath(path, stateDir, partly.modelId);
-        if (Number((yield* fs.stat(target)).size) > sizeBudget) return null;
-        return yield* fs.readFile(target);
-      }).pipe(Effect.orElseSucceed(() => null));
-      if (checks.blocked(partly)) return withoutDrawing(result);
-      if (file && NodeCrypto.createHash("sha256").update(file).digest("hex") === partly.modelId)
-        remember({ owner: base, key, file, result });
+        if (Number((yield* fs.stat(target)).size) > sizeBudget) return;
+        const file = yield* fs.readFile(target);
+        if (
+          !checks.blocked(partly) &&
+          NodeCrypto.createHash("sha256").update(file).digest("hex") === partly.modelId
+        )
+          remember({ owner: base, key, file, result, sizes: draft.variableChanges });
+      }).pipe(Effect.ignoreCause);
+      return { result, cache };
     }
-    return result;
+    return { result };
   });
 
   /** Takes `draft` in hand instead of an older one. Does nothing if that is done or under way. */
@@ -1969,7 +2012,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }),
     });
     const source = { _tag: "local", draftRevision: revision } as const;
-    const rebuildDraft = (removal?: RemovalInput) =>
+    const rebuildDraft = (removal?: RemovalInput, previouslySynced?: readonly string[]) =>
       rebuildAs(
         threadId,
         source,
@@ -1982,13 +2025,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         entry.previewClosed,
         entry,
         removal,
+        previouslySynced,
       );
     const work = (
       picture || shapes.synced !== "same" || shapes.partsWithoutShape
-        ? rebuildDraft()
+        ? rebuildDraft().pipe(Effect.map((result) => ({ result })))
         : drawDraft(threadId, entry, draft, base, rebuildDraft)
     ).pipe(
-      Effect.tap((built) => {
+      Effect.tap(({ result: built }) => {
         if (built.modelId && draft.manifest && base.comparison?.result === "same") {
           const key = proofOf(threadId, draft, base.request);
           trusted.delete(key);
@@ -2005,6 +2049,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             ofPicture(picture)),
         });
       }),
+      // Undo is opportunistic. Publish first, then let a newer edit interrupt
+      // the read in this same fiber without launching a second background job.
+      Effect.flatMap((built) =>
+        "cache" in built && built.cache
+          ? Effect.as(built.cache, built.result)
+          : Effect.succeed(built.result),
+      ),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>
