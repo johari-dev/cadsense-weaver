@@ -1370,6 +1370,7 @@ function OpenedPartStudio(props: {
   const mergedAt = latest && exactMerge(latest);
   // The copy clears before the rows catch up, and Main can arrive after
   // the receipt closes. The visible local drawing already shows these sizes.
+  const drawn = onScreen?.localResult;
   const showsSentSizes =
     copy?.operationCount === 0 &&
     !copy.workingFilesProblem &&
@@ -1382,6 +1383,13 @@ function OpenedPartStudio(props: {
     onScreen?.source._tag === "local" &&
     !onScreen.source.preview &&
     onScreen.source.draftRevision === latest.plan.draftRevision &&
+    drawn &&
+    (drawn.partly
+      ? drawn.partly.level &&
+        drawn.partly.made.length &&
+        !drawn.partly.missesParts &&
+        !drawn.partly.leftOut.length
+      : !drawn.stop && !drawn.leftOut.length) &&
     onScreen.part &&
     isFromSameBase(latest, onScreen.part) &&
     onScreen.sizes &&
