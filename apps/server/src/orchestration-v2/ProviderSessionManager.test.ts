@@ -1157,7 +1157,7 @@ it.effect("ProviderSessionManagerV2 closes every live session for a provider ins
   }),
 );
 
-it.effect.each(["removal", "status write"])(
+it.effect.each(["removal", "status write", "shutdown", "status write before reopen"] as const)(
   "session release finishes when the caller is interrupted during %s",
   (phase) =>
     Effect.gen(function* () {
@@ -1179,7 +1179,8 @@ it.effect.each(["removal", "status write"])(
             yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
           ],
         });
-        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const original = yield* manager.open(input);
 
         const release =
           phase === "removal"
@@ -1194,32 +1195,45 @@ it.effect.each(["removal", "status write"])(
                   Effect.as(false),
                 ),
               })
-            : manager.release({ providerSessionId, reason: "manual_shutdown" });
+            : phase === "shutdown"
+              ? manager.shutdown
+              : manager.release({ providerSessionId, reason: "manual_shutdown" });
         const releasing = yield* Effect.forkChild(release, { startImmediately: true });
         yield* Deferred.await(paused);
         const interrupting = yield* Fiber.interrupt(releasing).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
+        // Removal owns the entry until it commits. A stalled write must let the caller leave.
+        yield* TestClock.adjust(0);
+        const cancelledWhilePaused = interrupting.pollUnsafe() !== undefined;
         yield* Deferred.succeed(resume, undefined);
         yield* Fiber.join(interrupting);
+        assert.equal(cancelledWhilePaused, phase !== "removal");
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(releasing)));
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+
+        const reopen = phase === "status write before reopen";
+        if (reopen) assert.notStrictEqual(yield* manager.open(input), original);
+        // The manager retries interrupted writes after one second, even if the ID has been reused.
+        yield* TestClock.adjust("1 second");
 
         const { providerSessions } = yield* projectionStore.getThreadRecords(threadId, [
           "providerSessions",
         ]);
         assert.deepEqual(
           {
-            interrupted: Exit.hasInterrupts(yield* Fiber.await(releasing)),
             live: yield* manager.isLive(providerSessionId),
             closeCount: (yield* Ref.get(state)).closeCount,
             statuses: providerSessions.map((session) => session.status),
           },
-          { interrupted: true, live: false, closeCount: 1, statuses: ["stopped"] },
+          { live: reopen, closeCount: 1, statuses: [reopen ? "ready" : "stopped"] },
         );
       }).pipe(
         Effect.provide(
           layerTest({
             state,
-            ...(phase === "status write" ? { pauseReleaseStatusWrite: { paused, resume } } : {}),
+            ...(phase === "removal" ? {} : { pauseReleaseStatusWrite: { paused, resume } }),
           }),
         ),
       );

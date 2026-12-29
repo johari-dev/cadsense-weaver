@@ -1247,6 +1247,7 @@ export const layerWithOptions = (
           readonly entry: LiveSessionEntry;
           readonly reason: ProviderSessionReleaseReason;
           readonly detachedThreadId?: ThreadId;
+          readonly restore: typeof Effect.interruptible;
         }) {
           if (
             input.reason === "server_shutdown" ||
@@ -1296,7 +1297,8 @@ export const layerWithOptions = (
           return released;
         },
         (effect, input) =>
-          effect.pipe(
+          // A stalled roster read must not prevent closing the runtime on cancellation.
+          input.restore(effect).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.provider-session-release-roster-read-failed", {
                 providerSessionId: input.entry.runtime.providerSessionId,
@@ -1775,7 +1777,7 @@ export const layerWithOptions = (
         return closeExit;
       });
 
-      const releaseEntry = (input: {
+      interface ReleaseEntryInput {
         readonly providerSessionId: ProviderSessionId;
         readonly reason: ProviderSessionReleaseReason;
         readonly detail?: string;
@@ -1786,7 +1788,13 @@ export const layerWithOptions = (
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
-      }) =>
+      }
+
+      // After removal, only this caller can close the runtime and arrange to persist its release.
+      const releaseEntry = (input: ReleaseEntryInput) =>
+        Effect.uninterruptibleMask((restore) => releaseWithCleanup(input, restore));
+
+      const releaseWithCleanup = (input: ReleaseEntryInput, restore: typeof Effect.interruptible) =>
         Effect.acquireUseRelease(
           removeLiveEntry(input),
           ([entry, releasedAt]) =>
@@ -1801,6 +1809,7 @@ export const layerWithOptions = (
                   const releasedProviderThreads = yield* readReleasedProviderThreads({
                     entry,
                     reason: input.reason,
+                    restore,
                     ...detachedThread,
                   });
                   if (input.cancelIdleFiber !== false) {
@@ -1839,7 +1848,8 @@ export const layerWithOptions = (
                     releasedAt,
                     ...detachedThread,
                   };
-                  const recorded = yield* Effect.exit(writeReleaseRecords(records));
+                  // Let callers cancel a stalled write, but register its retry before leaving the mask.
+                  const recorded = yield* Effect.exit(restore(writeReleaseRecords(records)));
                   if (Exit.isFailure(recorded)) {
                     yield* retryReleaseRecords(records);
                     return yield* recorded;
@@ -1896,8 +1906,6 @@ export const layerWithOptions = (
               }),
             ),
           ),
-          // Once removed from the live map, only this release can close the runtime and record its status.
-          Effect.uninterruptible,
         );
 
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
