@@ -129,7 +129,7 @@ const member = (expr: Expression | undefined, type: string, value: string) =>
   expr.object.name === type &&
   expr.property === value;
 
-function creator(expr: Expression, type: "BODY" | "FACE") {
+function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE") {
   const args = call(expr, "qCreatedBy", 2);
   const id = args && call(args[0], "makeId", 1)?.[0];
   return args && id?.kind === "String" && member(args[1], "EntityType", type) ? id.value : null;
@@ -204,7 +204,12 @@ export function literalLength(expression: string) {
 
 type Quantity = (expression: string, kind: "distance" | "count") => number | null;
 
-function placements(type: string, params: ParametersById, quantity?: Quantity) {
+type Solved = {
+  quantity: Quantity;
+  line: (id: string, query: Expression) => Offset | null;
+};
+
+function placements(type: string, params: ParametersById, solved?: Solved) {
   // A new parameter can change the meaning of the operation. Only accept
   // the options read on this branch, even if the others look harmless.
   const used = new Set(["entities"]);
@@ -222,7 +227,8 @@ function placements(type: string, params: ParametersById, quantity?: Quantity) {
     return p.btType === "BTMParameterBoolean-144" && typeof p.value === "boolean" ? p.value : null;
   };
   const direction = (key: string, suffix: string): Offset | null => {
-    const axis = planeOf(read(key));
+    const selection = read(key);
+    const axis = planeOf(selection);
     const param = read("distance" + suffix);
     const distance =
       lengthOf(param) ??
@@ -230,10 +236,19 @@ function placements(type: string, params: ParametersById, quantity?: Quantity) {
       param?.btType === "BTMParameterQuantity-147" &&
       !param.isInteger &&
       param.expression
-        ? (quantity?.(param.expression, "distance") ?? null)
+        ? (solved?.quantity(param.expression, "distance") ?? null)
         : null);
     const reverse = flag("oppositeDirection" + suffix);
-    if (axis === null || distance === null || distance < 1e-5 || reverse === null) return null;
+    if (distance === null || distance < 1e-5 || reverse === null) return null;
+    if (axis === null) {
+      if (type !== "linearPattern" || !solved) return null;
+      const query = pick(selection);
+      const id = query && creator(query, "EDGE");
+      if (!query || !id) return null;
+      const unit = solved.line(id, query);
+      const scale = reverse ? -distance : distance;
+      return unit && [unit[0] * scale, unit[1] * scale, unit[2] * scale];
+    }
     // The Front plane's normal is -Y.
     const delta: [number, number, number] = [0, 0, 0];
     delta[axis] = reverse !== (axis === 1) ? -distance : distance;
@@ -280,7 +295,7 @@ function placements(type: string, params: ParametersById, quantity?: Quantity) {
       n?.btType === "BTMParameterQuantity-147" && /^\d+$/.test(n.expression?.trim() ?? "")
         ? Number(n.expression)
         : n?.btType === "BTMParameterQuantity-147" && n.isInteger && n.expression
-          ? (quantity?.(n.expression, "count") ?? 0)
+          ? (solved?.quantity(n.expression, "count") ?? 0)
           : 0;
     const centered = flag("isCentered" + suffix);
     if (!offset || count < 1 || count > 2500 || centered === null) return null;
@@ -386,7 +401,7 @@ export function previewBodies(
     omitted?: readonly string[];
   },
   unavailable?: (feature: OnshapeFeature, reason: string) => void,
-  quantity?: Quantity,
+  solved?: Solved,
 ) {
   const base = readShapeFile(file);
   const { bodyQueries, parts } = base.header;
@@ -479,7 +494,7 @@ export function previewBodies(
     }
     if (!picked.size || [...picked].some((id) => !solids.has(id) || !live.has(id))) return null;
     if (featureType === "deleteBodies" && params.size === 1) return { picked, operation: null };
-    const operation = placements(featureType, params, quantity);
+    const operation = placements(featureType, params, solved);
     return operation && { picked, operation };
   };
   let applied = false;

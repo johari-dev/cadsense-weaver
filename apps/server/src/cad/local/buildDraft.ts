@@ -11,6 +11,9 @@ import { VARIABLE_REFERENCE } from "@t3tools/shared/cadVariables";
 import { shownName } from "@t3tools/shared/cadNames";
 import {
   changesBetween,
+  curveKind,
+  type Expression,
+  FsTagged,
   changesSince,
   movesWithoutDeletedFaces,
   prepareComparison,
@@ -394,6 +397,45 @@ function reversedDimensions(
   return moves;
 }
 
+function sketchDirection(
+  runtime: FeatureScriptRuntime,
+  rebuild: Rebuild,
+  id: string,
+  query: Expression,
+): readonly [number, number, number] | null {
+  const { geometry, oc } = rebuild;
+  if (!geometry || !oc || !/^[\w+/]+$/.test(id)) return null;
+  try {
+    // Use the same signed direction as the standard pattern, and
+    // only when exactly one solved straight sketch edge supplies it.
+    const ids = rebuild.find(
+      rebuild.features.length,
+      `qCreatedBy(makeId(${JSON.stringify(id)}), EntityType.EDGE)`,
+    );
+    const edge = ids?.length === 1 ? geometry.entities.get(ids[0]!) : undefined;
+    if (
+      edge?.type !== "EDGE" ||
+      edge.sketch?.sketchId[0] !== id ||
+      !rebuild.models.at(-1)?.knowsWay(edge)
+    )
+      return null;
+    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge.shape));
+    if (curveKind(curve) !== "Line") return null;
+    const pick = runtime.interpreter.evaluate(query, runtime.load("onshape/std/query.fs"));
+    const v = runtime.callStd("topologyUtils.fs", "extractDirection", [rebuild.context, pick]);
+    if (!(v instanceof FsTagged) || !Array.isArray(v.value) || v.value.length !== 3) return null;
+    const [x, y, z] = v.value;
+    return typeof x === "number" &&
+      typeof y === "number" &&
+      typeof z === "number" &&
+      Math.abs(Math.hypot(x, y, z) - 1) < 1e-8
+      ? [x, y, z]
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
 export const makeBuilder = (
   runtime: FeatureScriptRuntime,
@@ -669,7 +711,21 @@ export const makeBuilder = (
             .map((f) => f.featureId),
         },
         (f, reason) => issues.set(f.featureId, reason),
-        (text, kind) => runtime.dialogQuantity(draft.rebuild.context, text, kind),
+        {
+          quantity: (text, kind) => runtime.dialogQuantity(draft.rebuild.context, text, kind),
+          line(id, query) {
+            const sketch = byId.get(id);
+            if (
+              !sketch ||
+              sketch.featureType !== "newSketch" ||
+              sketch.namespace ||
+              sketch.suppressed ||
+              !built.has(id)
+            )
+              return null;
+            return sketchDirection(runtime, draft.rebuild, id, query);
+          },
+        },
       );
       const namesIn = (ids: Iterable<string>, drawn: boolean) => {
         const used = new Set<string>();
