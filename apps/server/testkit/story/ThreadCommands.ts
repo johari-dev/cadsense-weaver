@@ -4,6 +4,7 @@ import {
   IsoDateTime,
   type MessageId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type OrchestrationV2Command,
   type OrchestrationV2Notification,
   type OrchestrationV2StoredEvent,
@@ -89,6 +90,7 @@ const orFail = <A>(value: A | undefined, message: string): Effect.Effect<A, Step
   value === undefined ? Effect.fail(new StepFailed({ message })) : Effect.succeed(value);
 
 interface SendOptions {
+  readonly context?: OrchestrationMessageContext;
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly createdBy?: "user" | "agent";
@@ -118,6 +120,7 @@ const dispatchMessage = (
   messageId: ctx.nextMessageId(prefix),
   text,
   attachments: [...(options.attachments ?? [])],
+  ...(options.context && { context: options.context }),
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
   ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
   ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),

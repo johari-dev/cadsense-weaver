@@ -613,6 +613,8 @@ export function resumeTurnInput(input: ProviderAdapterResumeTurnInput): Provider
 }
 
 export interface ProviderAdapterSteerInput {
+  /** Same prefix convention as a turn, so an unread notice can quote just the message. */
+  readonly inlineContextLength?: number;
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly providerThread: OrchestrationV2ProviderThread;

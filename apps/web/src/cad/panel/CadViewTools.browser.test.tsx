@@ -24,6 +24,7 @@ import { getRouter } from "~/router";
 import { batchOf, CHANGES, draftOf, installFakeCad, MOVED, SYNCED } from "../../../test/fakeCad";
 import {
   answerRpc,
+  dispatchedCommands,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
@@ -88,7 +89,7 @@ async function openBlock(
   isSolid: boolean | null = true,
 ) {
   const stack = new AsyncDisposableStack();
-  stack.use(installFakeEnvironment([thread, OTHER]));
+  stack.use(installFakeEnvironment([thread, OTHER], { acceptCommands: true }));
   const cad = stack.use(installFakeCad({ draft: draftOf([], revision) }));
   const block = await blockMadeByPlate(isSolid);
   const relativeUrl = URL.createObjectURL(block);
@@ -185,6 +186,47 @@ async function openBlock(
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
+
+it.each(["open", "closed"])(
+  "sends only the visible orientation with the panel %s",
+  async (state) => {
+    await using app = await openBlock(760);
+    await app.lookFromTop();
+    const viewer = app.shown.viewer!;
+    viewer.lookAcross([0, 1, 0]);
+    await vi.waitFor(async () => {
+      expect(viewer.camera()?.azimuth).toBeCloseTo(Math.PI / 2, 4);
+      expect(await viewer.capture()).not.toBeNull();
+    }, SLOW);
+    // On this turned Top, the positive X, negative Y corner really is upper left.
+    const corner = viewer.project([0.03, -0.02, 0.015])!;
+    const middle = viewer.project([0, 0, 0.015])!;
+    expect(corner.x).toBeLessThan(middle.x);
+    expect(corner.y).toBeLessThan(middle.y);
+    if (state === "closed") await app.close();
+    await userEvent.click(page.getByTestId("composer-editor"));
+    await userEvent.keyboard("Remove the upper left lug{Enter}");
+    const sent = await vi.waitFor(() => {
+      const message = dispatchedCommands().find((command) => command.type === "message.dispatch");
+      expect(
+        message,
+        dispatchedCommands()
+          .map((cmd) => cmd.type)
+          .join(", "),
+      ).toBeDefined();
+      return message!;
+    }, SLOW);
+    expect(sent.context).toEqual(
+      state === "closed"
+        ? undefined
+        : {
+            version: 1,
+            records: [],
+            cadView: { azimuth: expect.closeTo(90), elevation: 90 },
+          },
+    );
+  },
+);
 
 it.each([
   ["narrow", 380],

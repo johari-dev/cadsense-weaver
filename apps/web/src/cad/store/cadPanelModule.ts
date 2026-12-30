@@ -5,10 +5,21 @@ import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStor
 type CadPanel = typeof import("../panel/CadPanel").default;
 
 let loaded: CadPanel | null = null;
+let models: typeof import("./CadModelView") | undefined;
+
+// A panel sliding closed keeps its canvas mounted until the transition finishes.
+export function cadViewAtSend(thread: ScopedThreadRef) {
+  if (selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, thread) !== "cad") return;
+  return models?.viewAtSend(thread);
+}
 
 /** Also reads the newest stills into memory. */
 export async function loadCadPanel() {
-  const module = await import("../panel/CadPanel");
+  const [module, store] = await Promise.all([
+    import("../panel/CadPanel"),
+    import("./CadModelView"),
+  ]);
+  models = store;
   loaded = module.default;
   return module;
 }
@@ -40,8 +51,8 @@ export function prefetchOpenCadPanel(threadRef: ScopedThreadRef): () => void {
 }
 
 async function preload() {
-  const [{ warmUpCadViewer }] = await Promise.all([import("./CadModelView"), loadCadPanel()]);
-  await warmUpCadViewer();
+  await loadCadPanel();
+  await models?.warmUpCadViewer();
 }
 
 /** Readies the panel after startup for people who use it, so its first opening is instant too. */

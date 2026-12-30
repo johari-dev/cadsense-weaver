@@ -16422,7 +16422,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             currentTurn.steerUuids.add(steerUuid);
             currentTurn.pendingSteers.set(steerUuid, {
               messageId,
-              text: turnInput.message.text,
+              text: turnInput.message.text.slice(turnInput.inlineContextLength),
               liveQuery: existing,
               pdfReservation,
               appContextOffered,

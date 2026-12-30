@@ -4,6 +4,7 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { cadViewNote } from "@t3tools/shared/cadView";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
@@ -1552,7 +1553,17 @@ export const layer: Layer.Layer<
         manualResume,
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
-      const userText = promptText;
+      // A manual replay's message belongs to the previous run. The picture tool sees only
+      // the resume notification in this one, so give the provider the original angles directly.
+      const replayView = unsentResumeMessage?.context?.cadView;
+      const userText =
+        replayView && !slashCommand
+          ? withInlineContext(cadViewNote(replayView, true), promptText)
+          : promptText;
+      const cadView =
+        carriedSteerMessageIds.length > 0 || slashCommand || manualResume
+          ? undefined
+          : providerMessage.context?.cadView;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -2825,7 +2836,13 @@ export const layer: Layer.Layer<
             ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, turnContext]
+          // This path delivers its own context instead of the usual turn notes.
+          const context = [
+            delivery.context,
+            sideChatContext,
+            turnContext,
+            cadView && !compact ? cadViewNote(cadView) : "",
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3069,7 +3086,7 @@ export const layer: Layer.Layer<
         : hasNotes && Option.isSome(turnNotes)
           ? TurnNotes.sessionWith(
               session,
-              turnNotes.value.of({ threadId: run.threadId, runId: run.id }),
+              turnNotes.value.of({ threadId: run.threadId, runId: run.id, cadView }),
             )
           : session;
       return runExecution.startRootRun({

@@ -113,6 +113,9 @@ function createFakeViewer(
     sizesKept: 0,
     /** Where it moves the camera to then. */
     refitsTo: null as number | null,
+    duringOrbit: (next: CadCamera) => {
+      camera = next;
+    },
     orbit: (azimuth: number) => {
       camera = view(azimuth);
       for (const listener of settled) listener();
@@ -430,6 +433,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
         });
       }),
     close: () => opened!.close(),
+    atSend: (id: string) => store.viewAtSend(thread(id)),
     /** The server's answers no longer take a frame, so nothing has to wait for the page to paint. */
     answerAtOnce: () => void (answersAtOnce = true),
     holdReads: () => {
@@ -468,6 +472,26 @@ const estimateOf = (modelId: Color, draftRevision = 2): CadSizeEstimate => ({
   modelId,
   relativeUrl: "/temporary",
   byteLength: MODEL_BYTES,
+});
+
+it("captures only the displayed directions at send, even during an orbit, until the panel closes", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  app.fake.duringOrbit({
+    azimuth: Math.PI / 2,
+    elevation: Math.PI / 2,
+    target: [4, 5, 6],
+    distance: 7,
+  });
+  const queued = app.atSend("a");
+  app.fake.duringOrbit({ ...view(-Math.PI / 2), elevation: -Math.PI / 2 });
+  expect(queued).toEqual({ azimuth: 90, elevation: 90 });
+  expect(app.atSend("a")).toEqual({ azimuth: -90, elevation: -90 });
+  expect(app.atSend("b")).toBeUndefined();
+  app.close();
+  expect(app.atSend("a")).toBeUndefined();
 });
 
 it("shows an estimate through the real draw, without a blank, a second fit or a saved estimate", async () => {

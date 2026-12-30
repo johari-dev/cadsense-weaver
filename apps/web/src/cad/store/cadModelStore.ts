@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { CadViewDirection, ScopedThreadRef } from "@t3tools/contracts";
 
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
@@ -168,6 +168,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
    * one opened has the live model, and gives it back when it closes. The others show their stills.
    */
   const panels: Array<{
+    readonly thread: ScopedThreadRef;
+    readonly camera: () => CadCamera | null;
     readonly resume: () => void;
     readonly pause: () => void;
     readonly dropping: (viewer: CadViewer, modelId: string) => void;
@@ -653,6 +655,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
     });
 
     const panel = {
+      thread,
+      // Read the visible frame even mid-orbit, before onCameraSettled takes a still.
+      camera: () => (live ? (live.viewer.camera() ?? view) : (still?.camera ?? null)),
       pause,
       fail,
       // Even a superseded upload can make the viewer forget this panel's camera.
@@ -773,5 +778,16 @@ export function createCadModelStore(input: CadModelStoreInput) {
   /** Creates the viewer before it is needed, because its first picture has to wait for its setup. */
   const warmUp = async () => void (await getViewer());
 
-  return { warmUp, prepare, watchTile, open };
+  const viewAtSend = (thread: ScopedThreadRef): CadViewDirection | undefined => {
+    const camera = panels
+      .findLast((panel) => scopedThreadKey(panel.thread) === scopedThreadKey(thread))
+      ?.camera();
+    if (!camera) return undefined;
+    return {
+      azimuth: (camera.azimuth * 180) / Math.PI,
+      elevation: (camera.elevation * 180) / Math.PI,
+    };
+  };
+
+  return { warmUp, prepare, watchTile, open, viewAtSend };
 }

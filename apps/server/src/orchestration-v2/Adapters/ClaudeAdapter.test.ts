@@ -357,12 +357,14 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     text: string,
     opts: {
       readonly messageId?: MessageId;
+      readonly inlineContextLength?: number;
       readonly attachments?: ProviderAdapter.ProviderAdapterTurnMessage["attachments"];
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
     } = {},
   ) =>
     harness.session.steerTurn({
+      ...(opts.inlineContextLength && { inlineContextLength: opts.inlineContextLength }),
       threadId: turn.threadId,
       runId: turn.runId,
       providerThread: turn.providerThread,
@@ -3874,7 +3876,10 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         ),
       );
       yield* TestClock.adjust("2 seconds");
-      yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.");
+      const note = "[Camera directions]\n\nUser message:\n";
+      yield* h.steerTurn(turn, note + "Codeword: PELICAN. Remember it, I will ask for it later.", {
+        inlineContextLength: note.length,
+      });
       const steerUuid = h.claude.promptUuid(1);
       assert.equal(h.claude.offers()[1]?.priority, "next");
       yield* TestClock.adjust(999);
@@ -3931,6 +3936,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       assert.isDefined(undelivered);
       assert.match(undelivered ?? "", /resend|send it again|re-send/i);
       assert.include(undelivered, "PELICAN");
+      assert.notInclude(undelivered, "Camera directions");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

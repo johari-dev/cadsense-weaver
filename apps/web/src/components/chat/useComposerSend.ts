@@ -6,6 +6,7 @@ import {
   isForkComposerCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
+import { cadViewAtSend } from "../../cad/store/cadPanelModule";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
   shouldDockDraftHeroForSubmission,
@@ -390,6 +391,7 @@ export function useComposerSend(input: ComposerSendInput) {
     ) {
       return;
     }
+    const cadView = cadViewAtSend({ environmentId, threadId: activeThread.id });
     if (isSendBusy || sendInFlightRef.current) {
       if (
         promptAtSend.trim().length > 0 ||
@@ -518,6 +520,7 @@ export function useComposerSend(input: ComposerSendInput) {
             text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
             context: buildMessageContext({
               ...snapshot,
+              cadView,
               attachments: snapshot.attachments.map((attachment, index) => ({
                 attachment,
                 attachmentId: attachmentIds[index]!,
@@ -677,6 +680,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // rebinds them to the persisted id.
     const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
       buildMessageContext({
+        cadView,
         threadContexts: composerThreadContextsSnapshot,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
@@ -857,7 +861,7 @@ export function useComposerSend(input: ComposerSendInput) {
         respondingRequestIdsRef.current.includes(approval.requestId),
       );
       if (approvalFeedbackTarget !== undefined) {
-        if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
+        if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext?.records.length) {
           setThreadError(
             threadIdForSend,
             m(msg("Send approval feedback without attachments or added context.")),
