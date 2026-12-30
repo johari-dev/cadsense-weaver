@@ -3595,3 +3595,62 @@ it("uses a synced circle for a vertical mirror only when its frame and support a
   expect(copy.transform[12]).toBeCloseTo(0.007, 7);
   expect(copy.transform[13]).toBeCloseTo(-0.024, 7);
 });
+it.each([
+  ["qContainsPoint(ALL,vector(0,0,5)*millimeter)", "A"],
+  ["qIntersectsLine(ALL,line(vector(30,0,0)*millimeter,vector(0,0,1)))", "B"],
+  ["qIntersectsLine(ALL,line(vector(34,4,0)*millimeter,vector(0,0,1)))", null],
+  ["qWithinRadius(ALL,vector(52,0,0)*millimeter,5*millimeter)", "C"],
+  ["qWithinRadius(ALL,vector(50,0,5)*millimeter,5*millimeter)", null],
+  ["qWithinRadius(ALL,vector(30,0,9)*millimeter,1*millimeter)", "B"],
+  ["qClosestTo(ALL,vector(23,0,3)*millimeter)", "B"],
+  ["qClosestTo(ALL,vector(15,0,3)*millimeter)", null],
+  ["qFarthestAlong(ALL,vector(-1,0,0))", "A"],
+  ["qInFrontOfPlane(ALL,plane(vector(50,0,0)*millimeter,vector(1,0,0)))", "C"],
+  ["qIntersectsPlane(ALL,plane(vector(0,0,21)*millimeter,vector(0,0,1)))", "C"],
+  ["qIntersectsPlane(ALL,plane(vector(0,0,20)*millimeter,vector(0,0,1)))", null],
+  ["qIntersectsPlane(ALL,plane(vector(0,0,20.08)*millimeter,vector(0,0,1)))", null],
+  ["qContainsPoint(ALL,vector(0,0,5))", null],
+] as const)("selects only unambiguous world geometry for %s", (pick, expected) => {
+  const file = withPartDetails(asOnshape(original), (p) => ({ ...p, isSolid: true }), {
+    solids: ["JA", "JB", "JC"],
+    createdBy: { A: ["JA"], B: ["JB"], C: ["JC"] },
+  });
+  const result = previewBodies(
+    file,
+    decodeFeatures([
+      {
+        btType: "BTMFeature-134",
+        featureId: "Remove",
+        name: "Remove",
+        featureType: "deleteBodies",
+        parameters: [query("entities", pick.replace("ALL", "qAllSolidBodies()"))],
+      },
+    ]),
+  );
+  if (!expected) expect(result).toBeNull();
+  else expect(result?.targets["Remove"]).toEqual(["J" + expected]);
+});
+
+it.each([
+  "qFarthestAlong(qAllSolidBodies(),vector(1,0,0))",
+  "qClosestTo(qAllSolidBodies(),vector(60,0,5)*millimeter)",
+  `qNthElement(qUnion([${bodyOf("C")},${bodyOf("B")}]),0)`,
+])("refuses a nested ranking after an omitted body edit (%s)", (pick) => {
+  const file = withPartDetails(asOnshape(original), (p) => ({ ...p, isSolid: true }), {
+    solids: ["JA", "JB", "JC"],
+    createdBy: { A: ["JA"], B: ["JB"], C: ["JC"] },
+  });
+  const edits = decodeFeatures(
+    [bodyOf("A"), bodyOf("unknown"), `qUnion([${pick}])`].map((text, i) => ({
+      btType: "BTMFeature-134",
+      featureId: "Remove" + i,
+      name: "Remove",
+      featureType: "deleteBodies",
+      parameters: [query("entities", text)],
+    })),
+  );
+  const missing: string[] = [];
+  const result = previewBodies(file, edits, [], undefined, (f) => missing.push(f.featureId));
+  expect(missing).toEqual(["Remove1", "Remove2"]);
+  expect(readShapeFile(result!.file).header.parts.map((p) => p.partId)).toEqual(["JB", "JC"]);
+});

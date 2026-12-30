@@ -834,6 +834,17 @@ export function evaluateBodyQuery(
     const map = untag(q);
     if (!(map instanceof FsMap)) return unsupported("Expected a body query.");
     const type = text(map.getField("queryType"));
+    // A skipped edit may have added, moved or removed the winning body.
+    // Check here so a nested ranking cannot select a stale runner-up.
+    if (
+      table.omitted?.size &&
+      (type === "NTH_ELEMENT" ||
+        type === "CLOSEST_TO" ||
+        type === "FARTHEST_ALONG" ||
+        type === "LARGEST" ||
+        type === "SMALLEST")
+    )
+      return unsupported("This selection needs an earlier edit that could not be drawn.");
     const entityType = text(map.getField("entityType"));
     // A direct BODY filter is equivalent to the typed creator overload.
     if (type === "ENTITY_FILTER" && entityType === "BODY") {
