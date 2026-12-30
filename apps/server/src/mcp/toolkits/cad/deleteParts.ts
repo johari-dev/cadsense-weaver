@@ -172,6 +172,6 @@ export const resolveDeletions = Effect.fn("CadToolkit.resolveDeletions")(functio
       (picture.afterSize
         ? "Picked by position on the synced model. The size change already in this draft, or a later one, can change which part is deleted."
         : "Picked by position. A later size change can change which part is deleted.") +
-      " A new part at that position can be deleted too.",
+      " A new or restored part at that position can be deleted too.",
   };
 });

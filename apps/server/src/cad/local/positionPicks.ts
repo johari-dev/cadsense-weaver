@@ -204,12 +204,13 @@ export function positionPicks(
         const { distance, boundary, depth } = distanceToSolid(points, indices, point, guard);
         const margin = boundary ? 2 * guard : guard;
         if (type === "CLOSEST_TO") {
-          // A saved deletion must also win if a point inside a solid is
-          // measured to its surface. Keep the solid ranking to catch overlaps.
+          // A coarse mesh can understate the depth on a curved face and
+          // overstate the gap to a neighbor. Require twice the depth plus
+          // both margins for saved picks, still ranking solids to catch overlaps.
           ranks.push({
             id,
             score: -distance,
-            margin: options?.verifySurface ? margin + depth : margin,
+            margin: options?.verifySurface ? margin + 2 * depth : margin,
           });
           return false;
         }

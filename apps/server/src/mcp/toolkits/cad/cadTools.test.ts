@@ -49,6 +49,7 @@ import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import { draftBodies } from "../../../cad/assembly/draftBodies.ts";
 import { cadModelPath } from "../../../cad/models/modelPath.ts";
 import { withPartDetails } from "../../../cad/models/partLooks.ts";
+import { writeModelFile } from "../../../cad/models/writeModelFile.ts";
 import { readModelHeader } from "../../../cad/models/readModelHeader.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
@@ -1498,7 +1499,11 @@ const importedParts = Effect.fn("importedParts")(function* (
   return { ...agent, shape };
 });
 
-const patterned = Effect.fn("patterned")(function* (gap: boolean, spacing = 100, stacked = false) {
+const patterned = Effect.fn("patterned")(function* (
+  gap: boolean,
+  spacing = 100,
+  stacked: 0 | 2 | 3 = 0,
+) {
   const tables = [
     { ...sizes, variables: [{ ...size("count", "2"), type: "NUMBER", value: "2.0" }] },
   ];
@@ -1517,7 +1522,7 @@ const patterned = Effect.fn("patterned")(function* (gap: boolean, spacing = 100,
       ),
       quantity("distance", Math.abs(spacing) + " mm"),
       { btType: "BTMParameterBoolean-144", parameterId: "oppositeDirection", value: spacing < 0 },
-      { ...quantity("instanceCount", stacked ? "3" : "#count"), isInteger: true },
+      { ...quantity("instanceCount", stacked ? String(stacked + 1) : "#count"), isInteger: true },
     ],
   };
   const features = [
@@ -1534,7 +1539,7 @@ const patterned = Effect.fn("patterned")(function* (gap: boolean, spacing = 100,
   ];
   const seed = yield* importParts(new Map([[mine, features]]), tables);
   const file = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
-  const copies = stacked ? ["copy", "end"] : ["copy"];
+  const copies = stacked === 3 ? ["copy", "middle", "end"] : stacked ? ["copy", "end"] : ["copy"];
   const ids = ["original", ...copies, "extra"];
   const shape = withPartDetails(
     yield* (yield* FileSystem.FileSystem).readFile(file!),
@@ -1553,10 +1558,10 @@ const patterned = Effect.fn("patterned")(function* (gap: boolean, spacing = 100,
 
 // At the center of a 6 mm slab the two nearest surfaces can tie even
 // though only one solid contains the point. Keep both saved picks independent.
-for (const spacing of [6, 6.5, 10])
+for (const spacing of [6, 6.5, 12])
   live(`direct deletion of stacked slabs at ${spacing} mm spacing`, () =>
     Effect.gen(function* () {
-      const agent = yield* patterned(false, spacing, true);
+      const agent = yield* patterned(false, spacing, 2);
       yield* agent.call("cad_edit", {
         revision: 1,
         edits: ["copy", "end"].map((part) => ({ action: "deletePart", part })),
@@ -1571,10 +1576,79 @@ for (const spacing of [6, 6.5, 10])
       // A 0.5 mm gap is still inside the two mesh margins. With a
       // clear gap both centers should remain available.
       expect(picks.map((p) => p?.[2])).toEqual(
-        spacing === 10 ? [13, 23] : [spacing, spacing * 2 + 6],
+        spacing === 12 ? [15, 27] : [spacing, spacing * 2 + 6],
       );
     }),
   );
+
+live("direct deletion can clear a stack in order but refuses its middle alone", () =>
+  Effect.gen(function* () {
+    const agent = yield* patterned(false, 6, 3);
+    const remove = (part: string) => ({ action: "deletePart", part });
+    expect(yield* agent.refusal("cad_edit", { revision: 1, edits: [remove("middle")] })).toMatch(
+      /distinguish/,
+    );
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: ["copy", "middle", "end"].map(remove),
+    });
+    yield* agent.build;
+    expect(agent.drawnParts().map((p) => p.name)).toEqual(["Seed", "Rail"]);
+    expect(saved.warning).toMatch(/restored part.*deleted too/i);
+  }),
+);
+
+// Two tangent cylinders of radius 100 mm. Their inscribed meshes put the
+// shared tangent between vertices, leaving an apparent gap of 1.71 mm.
+live("direct deletion avoids a false gap between coarse cylinders", () =>
+  Effect.gen(function* () {
+    const ids = ["left", "right"];
+    const shape = writeModelFile(
+      ids.map((id, side) => {
+        const positions: number[] = [];
+        const indices: number[] = [];
+        for (let i = 0; i < 24; i++) {
+          const angle = ((i + 0.5) * Math.PI) / 12;
+          for (const z of [0, 0.205])
+            positions.push(side * 0.2 + 0.1 * Math.cos(angle), 0.1 * Math.sin(angle), z);
+          const a = 2 * i,
+            b = (a + 2) % 48;
+          indices.push(a, b, a + 1, a + 1, b, b + 1);
+          if (i > 0 && b !== 0) indices.push(0, b, a, 1, a + 1, b + 1);
+        }
+        return {
+          id,
+          name: id,
+          positions,
+          indices,
+          normals: positions.map((_, i) => (i % 3 === 2 ? 1 : 0)),
+          faces: [{ id, color: [1, 2, 3, 255] as const }],
+          faceEnds: [indices.length],
+          faceVertexEnds: [positions.length / 3],
+        };
+      }),
+      new Map(),
+      {
+        partColors: {},
+        faceFeatureIds: {},
+        solidParts: { left: true, right: true },
+        bodyQueries: { solids: ids, createdBy: { pair: ids } },
+      },
+    );
+    const agent = yield* connect(
+      [{ featureId: "pair", featureType: "importDerived", name: "Pair", parameters: [] }],
+      [],
+      undefined,
+      shape,
+    );
+    yield* agent.call("cad_edit", { revision: 1, edits: [{ action: "deletePart", part: "left" }] });
+    yield* agent.build;
+    expect(agent.drawnParts().map((p) => p.partId)).toEqual(["right"]);
+    const pick = JSON.stringify(agent.drafts.get(mine)!.workingFeatures.at(-1)!.parameters);
+    const [x, y] = /vector\(([^)]+)\)/.exec(pick)![1]!.split(",").map(Number);
+    expect(Math.hypot(x!, y!)).toBeCloseTo(100);
+  }),
+);
 
 // A vertex on the shared face would also delete the new copy in one direction.
 for (const spacing of [100, 60, -60])
@@ -1678,8 +1752,8 @@ live("direct deletion after resizing matches resetting the size, deleting and re
       const { operations, workingFeatures, variableChanges, partLooks } = agent.drafts.get(mine)!;
       expect(deleted.warning).toBe(
         reset
-          ? "Picked by position. A later size change can change which part is deleted. A new part at that position can be deleted too."
-          : "Picked by position on the synced model. The size change already in this draft, or a later one, can change which part is deleted. A new part at that position can be deleted too.",
+          ? "Picked by position. A later size change can change which part is deleted. A new or restored part at that position can be deleted too."
+          : "Picked by position on the synced model. The size change already in this draft, or a later one, can change which part is deleted. A new or restored part at that position can be deleted too.",
       );
       expect(variableChanges).toMatchObject([{ expression: "120 mm" }]);
       expect(JSON.stringify(operations)).toMatch(/qClosestTo.*qCreatedBy.*lugs/);

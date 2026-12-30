@@ -30,8 +30,8 @@ function* pickPoints(file: ShapeFile, part: CadPart) {
   }
 }
 
-/** Check every saved pick against the original drawing. Removing an earlier
- * deletion must not bring back a sibling that ties with a later pick. */
+/** Prefer picks that stay unique if earlier deletions are removed. In a
+ * tightly packed stack a pick may only be possible after an earlier deletion. */
 export function deletionPicks(
   bytes: Uint8Array,
   features: readonly OnshapeFeature[],
@@ -149,12 +149,12 @@ export function deletionPicks(
       ? `qCreatedBy(makeId("${maker.featureId}"), EntityType.BODY)`
       : "qEverything(EntityType.BODY)";
     let refusal: string | undefined;
-    const verifies = (query: string, ids: Iterable<string> = live.keys()) => {
+    const verifies = (query: string, ids: Iterable<string>, deleted: ReadonlySet<string>) => {
       const picked = evaluateBodyQuery(bodyQuery(query), {
         ids,
         solids,
         createdBy: byFeature,
-        deleted: new Set(),
+        deleted,
         position,
         unsupported(reason) {
           refusal = reason;
@@ -164,23 +164,24 @@ export function deletionPicks(
       return picked.size === 1 && picked.has(id);
     };
     // Even a sole output can gain siblings when a later size edit changes a pattern.
-    let query = "";
-    for (const { point, checkInside } of pickPoints(file, part)) {
-      const pick = `qClosestTo(qBodyType(${base}, BodyType.SOLID), ${point})`;
-      try {
-        if (
-          checkInside &&
-          !verifies(`qContainsPoint(qEverything(EntityType.BODY), ${point})`, [id])
-        )
-          continue;
-        if (verifies(pick)) {
-          query = pick;
-          break;
+    const findPick = (deleted: ReadonlySet<string>) => {
+      const ids = [...live.keys()].filter((key) => !deleted.has(key));
+      for (const { point, checkInside } of pickPoints(file, part)) {
+        const pick = `qClosestTo(qBodyType(${base}, BodyType.SOLID), ${point})`;
+        try {
+          if (
+            checkInside &&
+            !verifies(`qContainsPoint(qEverything(EntityType.BODY), ${point})`, [id], deleted)
+          )
+            continue;
+          if (verifies(pick, ids, deleted)) return pick;
+        } catch {
+          // A shared face can tie. Try another point on this same solid.
         }
-      } catch {
-        // A shared face can tie. Try another point on this same solid.
       }
-    }
+      return null;
+    };
+    const query = findPick(new Set()) ?? (selected.size ? findPick(selected) : null);
     if (!query)
       throw new Error(refusal ?? `Cannot safely distinguish part ${id} from the other solids.`);
     selected.add(id);
