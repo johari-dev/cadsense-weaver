@@ -528,6 +528,7 @@ const make = Effect.gen(function* () {
       baseModelId: string,
       status: DraftStatus,
       onMiss?: Effect.Effect<unknown>,
+      local?: CadDraftDrawing,
     ) {
       const { preview, rebuilding, picture } = status;
       const early = pendingSize(status);
@@ -545,11 +546,11 @@ const make = Effect.gen(function* () {
         return null;
       const input = { threadId, baseModelId, tab, draftRevision };
       // The panel can finish an exact drawing while a local lookup is rebuilding the same edit.
-      const current = yield* assemblies.readDraftDrawing({
+      const saved = yield* assemblies.readDraftDrawing({
         ...input,
         ...(ready?.microversionId && { preview: ready.microversionId }),
       });
-      if (!ready && current?.exact) return yield* stillCurrent(threadId, current);
+      if (!ready && saved?.exact) return yield* stillCurrent(threadId, saved);
       // Recheck the evidence even when the local file is already cached.
       const incomplete = result && CadLocalRebuilds.isIncompleteDrawing(result);
       if (!ready && incomplete) return null;
@@ -589,19 +590,23 @@ const make = Effect.gen(function* () {
       // A dependent operation can fail without identifying a doubtful solid.
       // Only request a preview for a tab actually shown on this robot.
       if (!ready && result?.stop && !partly?.level && sizeOnly(draft)) return "unmatched" as const;
-      if (
-        current &&
-        current.partModelId === modelId &&
-        current.exact === !!ready &&
-        current.preview === ready?.microversionId
-      ) {
-        if (!ready && current.moved?.length && !partly?.level) return "unmatched" as const;
-        return yield* stillCurrent(threadId, current);
+      const cached =
+        saved &&
+        saved.partModelId === modelId &&
+        saved.exact === !!ready &&
+        saved.preview === ready?.microversionId
+          ? saved
+          : undefined;
+      // The verdict can interrupt placement after it saves the exact drawing
+      // but before this viewer sees it. Only the viewer still has the local poses.
+      if (cached && (!ready || !local)) {
+        if (!ready && cached.moved?.length && !partly?.level) return "unmatched" as const;
+        return yield* stillCurrent(threadId, cached);
       }
       if (!modelId) return "unmatched" as const;
       // The saved part has no matching assembly file. The panel can open
       // Main now while we ask Onshape for the new placements.
-      if (ready && onMiss) yield* onMiss;
+      if (ready && !cached && onMiss) yield* onMiss;
       const header = (id: string) =>
         readModelHeader(cadModelPath(path, stateDir, id)).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
@@ -612,7 +617,9 @@ const make = Effect.gen(function* () {
       const changed = new Set<string>();
       const nextModel = yield* header(modelId);
       let moved: NonNullable<CadDraftDrawing["moved"]> = [];
-      if (ready) {
+      if (cached) {
+        for (const { partId } of nextModel.parts) partIds.set(partId, partId);
+      } else if (ready) {
         const original = yield* assemblies.shapeOf({ threadId, source: assembly.sources[index]! });
         const before = original && (yield* header(original).pipe(Effect.orElseSucceed(() => null)));
         const boxes = new Map(
@@ -702,15 +709,17 @@ const make = Effect.gen(function* () {
       if (!ready && visible.some((id) => !partIds.has(id) && !unchanged.has(id)))
         return "unmatched" as const;
       if (!partIds.size) return null;
-      const drawn = yield* assemblies.drawDraft({
-        ...input,
-        modelId,
-        partIds,
-        changed,
-        exact: ready !== null,
-        ...(!ready && { local: { assembly, moved } }),
-        ...(ready?.microversionId && { preview: ready.microversionId }),
-      });
+      const drawn =
+        cached ??
+        (yield* assemblies.drawDraft({
+          ...input,
+          modelId,
+          partIds,
+          changed,
+          exact: ready !== null,
+          ...(!ready && { local: { assembly, moved } }),
+          ...(ready?.microversionId && { preview: ready.microversionId }),
+        }));
       if (!drawn) return null;
       // A size picture is local to this subscription. Its poses are
       // absolute, since its original can predate the assembly being shown.
@@ -722,6 +731,7 @@ const make = Effect.gen(function* () {
         picture.positions
           ? picture
           : undefined;
+      const current = cached ? local : saved;
       const previous = held ?? current;
       if (
         drawn.exact &&
@@ -844,7 +854,13 @@ const make = Effect.gen(function* () {
         const first = last ? { ...local, drawing: last.drawing } : local;
         // A large assembly can take another moment to put together. Emit the part immediately.
         const draw = (state: DraftStatus, onMiss?: Effect.Effect<unknown>) =>
-          drawDraft(threadId, baseModelId, state, onMiss).pipe(
+          drawDraft(
+            threadId,
+            baseModelId,
+            state,
+            onMiss,
+            last?.drawing.exact ? undefined : last?.drawing,
+          ).pipe(
             Effect.catch((cause) =>
               Effect.logDebug("Could not draw a draft in its assembly.", { cause }).pipe(
                 Effect.as(null),

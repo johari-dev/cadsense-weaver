@@ -207,6 +207,10 @@ async function openChat(kind: "empty" | "started", name: string, isOffered = tru
   // As the app starts it: takes the keyboard into a panel that the user opens.
   stack.defer(startWorkspaceFocus());
   stack.use(await render(<AppRoot router={router} />, { router: false }));
+  // The socket spans tests. Answer any held launch before a later disconnect
+  // can replay this chat's first message into another test.
+  const answerLaunch = () => act(() => hasThread.resolve());
+  stack.defer(answerLaunch);
   // It is on screen a moment before it takes text.
   await userEvent.click(box);
   await expect.element(box).toHaveFocus();
@@ -217,7 +221,7 @@ async function openChat(kind: "empty" | "started", name: string, isOffered = tru
     router,
     threadRef,
     /** The server answers the first message. */
-    hasThread: () => act(() => hasThread.resolve()),
+    hasThread: answerLaunch,
     path: () => router.state.location.pathname,
     text: () => useComposerDraftStore.getState().getComposerDraft(target)?.prompt.trim() ?? "",
     write: (text: string) => act(() => useComposerDraftStore.getState().setPrompt(target, text)),
