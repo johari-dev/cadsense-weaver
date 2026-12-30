@@ -53,7 +53,7 @@ function distanceToSolid(
       v = relative[b]!,
       w = relative[c]!;
     nearest = Math.min(nearest, squaredDistance([...u, ...v, ...w], 0, 0, 0, 0));
-    if (nearest <= guard ** 2) return { distance: 0, boundary: true };
+    if (nearest <= guard ** 2) return { distance: 0, boundary: true, depth: 0 };
     const x = lengths[a]!,
       y = lengths[b]!,
       z = lengths[c]!;
@@ -64,7 +64,10 @@ function distanceToSolid(
   const wraps = Math.abs(angle) / (4 * Math.PI);
   if (!Number.isFinite(nearest) || !(wraps < 0.01 || Math.abs(wraps - 1) < 0.01))
     throw new Error("The mesh does not establish which side the point is on.");
-  return { distance: wraps > 0.5 ? 0 : Math.sqrt(nearest), boundary: false };
+  const surface = Math.sqrt(nearest);
+  return wraps > 0.5
+    ? { distance: 0, boundary: false, depth: surface }
+    : { distance: surface, boundary: false, depth: 0 };
 }
 
 // Project the mesh perpendicular to the line. A near miss is uncertain.
@@ -128,7 +131,11 @@ function crosses(
   throw new Error("The line may only graze the mesh.");
 }
 
-export function positionPicks(live: ReadonlyMap<string, Body>, doubtful: ReadonlySet<string>) {
+export function positionPicks(
+  live: ReadonlyMap<string, Body>,
+  doubtful: ReadonlySet<string>,
+  options?: { verifySurface: boolean },
+) {
   let remaining = 12_000_000;
   return (
     type: string,
@@ -194,10 +201,16 @@ export function positionPicks(live: ReadonlyMap<string, Body>, doubtful: Readonl
         }
         const indices = new Uint32Array(new Uint8Array(from.bytesOf("indices", mesh)).buffer);
         if (direction) return crosses(points, indices, point, direction, guard);
-        const { distance, boundary } = distanceToSolid(points, indices, point, guard);
+        const { distance, boundary, depth } = distanceToSolid(points, indices, point, guard);
         const margin = boundary ? 2 * guard : guard;
         if (type === "CLOSEST_TO") {
-          ranks.push({ id, score: -distance, margin });
+          // A saved deletion must also win if a point inside a solid is
+          // measured to its surface. Keep the solid ranking to catch overlaps.
+          ranks.push({
+            id,
+            score: -distance,
+            margin: options?.verifySurface ? margin + depth : margin,
+          });
           return false;
         }
         if (type === "CONTAINS_POINT" && !boundary) return distance === 0;

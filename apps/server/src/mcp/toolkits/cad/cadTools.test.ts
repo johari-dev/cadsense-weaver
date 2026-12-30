@@ -1498,7 +1498,7 @@ const importedParts = Effect.fn("importedParts")(function* (
   return { ...agent, shape };
 });
 
-const patterned = Effect.fn("patterned")(function* (gap: boolean, spacing = 100) {
+const patterned = Effect.fn("patterned")(function* (gap: boolean, spacing = 100, stacked = false) {
   const tables = [
     { ...sizes, variables: [{ ...size("count", "2"), type: "NUMBER", value: "2.0" }] },
   ];
@@ -1511,10 +1511,13 @@ const patterned = Effect.fn("patterned")(function* (gap: boolean, spacing = 100)
       { ...choice("patternType", "PART"), enumName: "PatternType" },
       { ...choice("operationType", "NEW"), enumName: "NewBodyOperationType" },
       query("entities", 'query=qCreatedBy(makeId("seed"), EntityType.BODY);'),
-      query("directionOne", 'query=qCreatedBy(makeId("Right"), EntityType.FACE);'),
+      query(
+        "directionOne",
+        `query=qCreatedBy(makeId("${stacked ? "Top" : "Right"}"), EntityType.FACE);`,
+      ),
       quantity("distance", Math.abs(spacing) + " mm"),
       { btType: "BTMParameterBoolean-144", parameterId: "oppositeDirection", value: spacing < 0 },
-      { ...quantity("instanceCount", "#count"), isInteger: true },
+      { ...quantity("instanceCount", stacked ? "3" : "#count"), isInteger: true },
     ],
   };
   const features = [
@@ -1531,13 +1534,14 @@ const patterned = Effect.fn("patterned")(function* (gap: boolean, spacing = 100)
   ];
   const seed = yield* importParts(new Map([[mine, features]]), tables);
   const file = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
-  const ids = ["original", "copy", "extra"];
+  const copies = stacked ? ["copy", "end"] : ["copy"];
+  const ids = ["original", ...copies, "extra"];
   const shape = withPartDetails(
     yield* (yield* FileSystem.FileSystem).readFile(file!),
     (part, header) => {
       return { ...part, partId: ids[header.parts.indexOf(part)]! };
     },
-    { solids: ids, createdBy: { seed: ["original"], row: ["copy"], rail: ["extra"] } },
+    { solids: ids, createdBy: { seed: ["original"], row: copies, rail: ["extra"] } },
   );
   return yield* connect(
     gap ? [...features, unbuilt("opaque")] : features,
@@ -1546,6 +1550,31 @@ const patterned = Effect.fn("patterned")(function* (gap: boolean, spacing = 100)
     shape,
   );
 });
+
+// At the center of a 6 mm slab the two nearest surfaces can tie even
+// though only one solid contains the point. Keep both saved picks independent.
+for (const spacing of [6, 6.5, 10])
+  live(`direct deletion of stacked slabs at ${spacing} mm spacing`, () =>
+    Effect.gen(function* () {
+      const agent = yield* patterned(false, spacing, true);
+      yield* agent.call("cad_edit", {
+        revision: 1,
+        edits: ["copy", "end"].map((part) => ({ action: "deletePart", part })),
+      });
+      yield* agent.build;
+      const draft = agent.drafts.get(mine)!;
+      const picks = draft.workingFeatures.slice(-2).map(({ parameters }) => {
+        const point = /vector\(([^)]+)\)/.exec(JSON.stringify(parameters));
+        return point?.[1]?.split(",").map(Number);
+      });
+      expect(agent.drawnParts().map((p) => p.name)).toEqual(["Seed", "Rail"]);
+      // A 0.5 mm gap is still inside the two mesh margins. With a
+      // clear gap both centers should remain available.
+      expect(picks.map((p) => p?.[2])).toEqual(
+        spacing === 10 ? [13, 23] : [spacing, spacing * 2 + 6],
+      );
+    }),
+  );
 
 // A vertex on the shared face would also delete the new copy in one direction.
 for (const spacing of [100, 60, -60])

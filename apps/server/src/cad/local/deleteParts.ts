@@ -30,8 +30,8 @@ function* pickPoints(file: ShapeFile, part: CadPart) {
   }
 }
 
-/** Resolve all names against the original drawing, then check each saved pick
- * in order. A transient part id must never be written as a feature id. */
+/** Check every saved pick against the original drawing. Removing an earlier
+ * deletion must not bring back a sibling that ties with a later pick. */
 export function deletionPicks(
   bytes: Uint8Array,
   features: readonly OnshapeFeature[],
@@ -90,8 +90,8 @@ export function deletionPicks(
     }
   }
   const live = new Map(parts.map((part) => [part.partId, { part, from: file }]));
-  const deleted = new Set<string>();
-  const position = positionPicks(live, new Set());
+  const selected = new Set<string>();
+  const position = positionPicks(live, new Set(), { verifySurface: true });
   return names.map((name) => {
     const matches = parts.filter((p) => p.name === name);
     const byId = parts.find((p) => p.partId === name);
@@ -124,7 +124,7 @@ export function deletionPicks(
         "That name also labels a different part in the drawing. Use a part id from cad_view.",
       );
     const id = part.partId;
-    if (!solids.has(id) || deleted.has(id))
+    if (!solids.has(id) || selected.has(id))
       throw new Error("Choose a different solid part for each deletion.");
     const maker = features.find(
       (f) =>
@@ -154,7 +154,7 @@ export function deletionPicks(
         ids,
         solids,
         createdBy: byFeature,
-        deleted,
+        deleted: new Set(),
         position,
         unsupported(reason) {
           refusal = reason;
@@ -183,8 +183,7 @@ export function deletionPicks(
     }
     if (!query)
       throw new Error(refusal ?? `Cannot safely distinguish part ${id} from the other solids.`);
-    live.delete(id);
-    deleted.add(id);
+    selected.add(id);
     return {
       part,
       query,
