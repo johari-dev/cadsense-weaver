@@ -234,6 +234,9 @@ const startWorld = Effect.fn("startWorld")(function* (
   yield* fs.writeFileString(worker, PUPPET);
 
   /** What each thread's local model is, as its bytes. */
+  let beforeSend: Effect.Success<
+    ReturnType<CadModels.CadModels["Service"]["shapesOf"]>
+  >["beforeSend"];
   const saved = new Map<
     ThreadId,
     { readonly revision: number; readonly modelId: string; readonly bytes: string }
@@ -439,6 +442,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             ).pipe(
               Effect.map((onshapePath) => ({
                 onshapePath,
+                ...(threadId === mine && beforeSend && { beforeSend }),
                 ...(robot &&
                   onshapePath &&
                   saved.has(other) && { shapeModelId: saved.get(other)!.modelId }),
@@ -513,6 +517,9 @@ const startWorld = Effect.fn("startWorld")(function* (
   const edit = copies.editAsUser;
   return {
     ...copies,
+    beforeSend: (input: NonNullable<typeof beforeSend>) => {
+      beforeSend = input;
+    },
     showStudio: (source: CadPartStudioRef) => {
       base = source;
     },
@@ -1162,6 +1169,186 @@ it.live.each([
   ),
 );
 
+it.live.each([
+  "move",
+  "stale pick",
+  "wrong shift",
+  "after transform",
+  "creator pair",
+  "delete only",
+  "duplicate",
+  "wrong owner",
+  "rounded",
+  "missing makers",
+])("replays the checked pre-Send shape for a size after a transform (%s)", (mode) =>
+  run(
+    Effect.gen(function* () {
+      const panel = withoutSizes.slice(0, 2);
+      const fixed = decodeFeature({
+        ...custom("fixed"),
+        featureType: "external",
+        parameters: [],
+      });
+      const shift = (featureId: string, pick: string) =>
+        decodeFeature({
+          btType: "BTMFeature-134",
+          featureId,
+          name: "Shift",
+          featureType: "transform",
+          parameters: [
+            bodyPick("entities", pick),
+            {
+              btType: "BTMParameterEnum-145",
+              parameterId: "transformType",
+              enumName: "TransformType",
+              value: "TRANSLATION_3D",
+            },
+            ...["dx", "dy", "dz"].map((parameterId) => ({
+              btType: "BTMParameterQuantity-147",
+              parameterId,
+              expression: parameterId === "dx" ? "100 mm" : "0 mm",
+            })),
+            { btType: "BTMParameterBoolean-144", parameterId: "makeCopy", value: false },
+          ],
+        });
+
+      const move = shift("move", otherSolids);
+      const sent = resolved(move, mode === "stale pick" ? "other" : "original");
+      const prior = [
+        fixed,
+        ...panel,
+        ...(mode === "after transform" ? [resolved(shift("already", madeBy("fixed")), "two")] : []),
+      ];
+      const creator = panel[1]!.featureId;
+      const tail =
+        mode === "delete only"
+          ? [resolved(removeBodies(madeBy(creator)), "original")]
+          : mode === "creator pair"
+            ? [mirrorOf(madeBy(creator)), removeBodies(madeBy(creator))].map((f) =>
+                resolved(f, "original"),
+              )
+            : [sent];
+      const world = yield* startWorld(
+        [
+          [mine, [...prior, ...tail]],
+          [other, panel],
+        ],
+        {
+          atEnd: true,
+
+          variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+        },
+      );
+      yield* world.rebuild(other);
+      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const extra = readShapeFile(exampleBodies());
+      const old = withPartDetails(
+        joinParts([
+          { from, part: { ...from.header.parts[0]!, partId: "original" } },
+          { from: extra, part: extra.header.parts[1]! },
+        ])!,
+        (p) => ({
+          ...p,
+          ...(mode === "duplicate" && { name: "Plate" }),
+          isSolid: true,
+          ...(p.partId === "two" && { faceFeatureIds: [[fixed.featureId]] }),
+        }),
+        {
+          solids: ["original", "two"],
+          createdBy: {
+            fixed: ["two"],
+            [creator]: ["original"],
+            ...(mode === "after transform" && { already: [] }),
+          },
+        },
+      );
+      const moved = previewBodies(
+        old,
+        mode === "delete only"
+          ? [removeBodies(madeBy(creator))]
+          : mode === "creator pair"
+            ? [mirrorOf(madeBy(creator)), removeBodies(madeBy(creator))]
+            : [move],
+      )!.file;
+      const file = yield* world.onshapeHasText("");
+      const fs = yield* FileSystem.FileSystem;
+      const { manifest } = yield* world.mirror.readDraft({ threadId: mine });
+      world.beforeSend({
+        before: {
+          elementId: manifest!.source.elementId,
+          microversionId: manifest!.source.microversionId,
+        },
+        path: file + ".old",
+        prefixLength: prior.length,
+        source: manifest!.source,
+        accountId:
+          mode === "wrong owner" ? OnshapeUserId.make("a".repeat(24)) : manifest!.accountId,
+      });
+      yield* fs.writeFile(
+        file + ".old",
+        mode === "missing makers"
+          ? withPartDetails(old, (p) =>
+              p.partId === "original" ? { ...p, faceFeatureIds: p.faceIds.map(() => []) } : p,
+            )
+          : old,
+      );
+      yield* fs.writeFile(
+        file,
+        withPartDetails(
+          moved,
+          (p) =>
+            p.partId === "two"
+              ? p
+              : {
+                  ...p,
+                  partId: mode === "creator pair" ? "mirrored" : "original",
+                  transform: p.transform.map((v, i) =>
+                    i === 12 && mode === "rounded"
+                      ? Math.fround(v)
+                      : mode === "wrong shift" && i === 12
+                        ? v + 1
+                        : v,
+                  ),
+                  faceFeatureIds: p.faceIds.map(() => [tail[0]!.featureId]),
+                },
+          mode === "delete only"
+            ? { solids: ["two"], createdBy: { fixed: ["two"], [creator]: [], remove: [] } }
+            : mode === "creator pair"
+              ? {
+                  solids: ["mirrored", "two"],
+                  createdBy: { fixed: ["two"], [creator]: [], copy: ["mirrored"], remove: [] },
+                }
+              : { solids: ["original", "two"], createdBy: { fixed: ["two"], move: [] } },
+        ),
+      );
+      yield* setValues(world, { thk: "20 mm" });
+      const result = yield* world.rebuild();
+      assert.isNull(result.modelId);
+      assert.strictEqual(world.onshapeCalls(), 0);
+      const good = ["after transform", "creator pair", "move"].includes(mode);
+      if (mode === "delete only") assert.isFalse(!!result.coverage?.sizes[0]?.drawn);
+      assert.strictEqual(!!result.partly?.bodyPreview, good);
+      if (good) {
+        assert.isTrue(result.coverage?.sizes[0]?.drawn);
+        assert.strictEqual(world.saved.get(mine)!.revision, result.draftRevision);
+        const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+        const plate = header.parts.find((p) => p.partId !== "two")!;
+        const { min, max } = header.meshes[plate.mesh]!.bounds;
+        assert.closeTo(max[2] - min[2], 0.02, 1e-6);
+        if (mode === "creator pair") assert.strictEqual(plate.partId, "local:copy:0");
+        else assert.closeTo(plate.transform[12]!, from.header.parts[0]!.transform[12]! + 0.1, 1e-6);
+        yield* setValues(world, { thk: "22 mm" });
+        const again = yield* world.rebuild();
+        const saved = world.saved.get(mine)!;
+        assert.isTrue(again.coverage?.sizes[0]?.drawn);
+        assert.strictEqual(saved.revision, again.draftRevision);
+        const next = readShapeFile(Buffer.from(saved.bytes, "base64")).header;
+        const bounds = next.meshes[next.parts.find((p) => p.partId !== "two")!.mesh]!.bounds;
+        assert.closeTo(bounds.max[2] - bounds.min[2], 0.022, 1e-6);
+      }
+    }),
+  ),
+);
 const resizeOrders = [
   "first",
   "last",

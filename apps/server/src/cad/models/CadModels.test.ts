@@ -11,6 +11,10 @@ import {
   type CadModelBase,
   type CadModelSource,
   OnshapeFeatureId,
+  CadPartStudioRef,
+  OnshapeDocumentId,
+  OnshapeWorkspaceId,
+  OnshapeUserId,
   OnshapeElementId,
   OnshapeMicroversionId,
   ThreadId,
@@ -729,6 +733,50 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "keeps the pre-Send drawing through a delayed save without changing exact-version lookup",
+    () =>
+      Effect.gen(function* () {
+        const models = yield* CadModels.CadModels;
+        const threadId = thread("prior");
+        const first = yield* saveRecorded("prior");
+        const next = { ...base, microversionId: OnshapeMicroversionId.make("e".repeat(24)) };
+        const retain = {
+          before: base,
+          accountId: OnshapeUserId.make("c".repeat(24)),
+          source: CadPartStudioRef.make({
+            ...next,
+            documentId: OnshapeDocumentId.make("d".repeat(24)),
+            workspaceId: OnshapeWorkspaceId.make("a".repeat(24)),
+          }),
+          prefixLength: 2,
+        };
+        expect((yield* models.shapesOf(threadId, next)).beforeSend).toBeUndefined();
+        yield* models.dropSynced({
+          threadId,
+          base: next,
+          isSamePart: true,
+          partsWithoutShape: null,
+          retain,
+        });
+        const source = batch("sent");
+        const sent = yield* saveRecorded("prior", { source });
+        expect(
+          yield* models.adoptSynced({
+            threadId,
+            base: next,
+            from: { batchId: source.batchId, modelId: sent.modelId },
+          }),
+        ).toBe(true);
+        const before = (yield* models.shapesOf(threadId, next)).beforeSend;
+        expect(before).toMatchObject({ ...retain, path: expect.stringContaining(first.modelId) });
+        expect(
+          (yield* models.syncedCopies(next)).filter((r) => r.syncedThreadId === threadId),
+        ).toEqual([{ syncedThreadId: threadId, modelId: sent.modelId }]);
+        yield* models.dropSynced({ threadId, base, isSamePart: true, partsWithoutShape: null });
+        expect((yield* models.shapesOf(threadId, next)).beforeSend).toBeUndefined();
+      }),
+  );
   it.effect("adds face makers to the adopted file only at its current base", () =>
     Effect.gen(function* () {
       const models = yield* CadModels.CadModels;

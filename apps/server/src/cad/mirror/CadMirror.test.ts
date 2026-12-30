@@ -333,6 +333,7 @@ const makeModels = Effect.gen(function* () {
     /** Runs once the synced model is gone, before its caller goes on. */
     afterDrop: Effect.void as Effect.Effect<void>,
     saved: [] as { syncedThreadId: ThreadId; modelId: string }[],
+    retain: undefined as Parameters<CadModels.CadModels["Service"]["adoptSynced"]>[0]["retain"],
     afterAdopt: Effect.void as Effect.Effect<void>,
     noteDraftShape: ((_input) => Effect.void) as CadModels.CadModels["Service"]["noteDraftShape"],
   };
@@ -368,7 +369,7 @@ const makeModels = Effect.gen(function* () {
           return true;
         }),
       syncedCopies: () => Effect.succeed(hooks.saved),
-      adoptSynced: ({ base, from }) =>
+      adoptSynced: ({ base, from, retain }) =>
         Effect.sync(() => {
           if ("syncedThreadId" in from) {
             if (
@@ -381,6 +382,7 @@ const makeModels = Effect.gen(function* () {
             )
               return false;
           } else if ("modelId" in from && from.modelId !== "checked") return false;
+          hooks.retain = retain;
           stored.base = base;
           return true;
         }).pipe(Effect.tap(() => hooks.afterAdopt)),
@@ -2174,6 +2176,62 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       });
     };
 
+    it.effect.each(["append", "edit prefix", "after transform"] as const)(
+      "preserves only the drawing before a checked body suffix (%s)",
+      (mode) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          if (mode === "after transform")
+            world.onshape.edit([
+              ...base.slice(0, -1),
+              { ...added("earlier"), featureType: "transform" },
+            ]);
+          const revision = yield* world.import();
+          const previous = yield* world.draft;
+          const last = previous.baseFeatures.at(-1)!;
+          const feature = { ...added("shift"), featureType: "transform" };
+          yield* world.mirror.updateDraft(
+            {
+              threadId,
+              revision,
+              operations: [
+                ...(mode === "edit prefix"
+                  ? [{ _tag: "update-feature" as const, feature: { ...last, name: "New name" } }]
+                  : []),
+                { _tag: "add-feature", feature, afterFeatureId: last.featureId },
+              ],
+            },
+            "agent",
+          );
+          const click = yield* world.draft;
+          world.onshape.edit(click.workingFeatures);
+          const { source, syncedAt, featureStatuses } = click.manifest!;
+          yield* refresh(world, click, {}, [], {
+            batchId: CadBatchId.make("sent"),
+            mainAt: syncedAt,
+            microversionId: world.onshape.microversion,
+            modelId: "checked",
+            variableStudios: [],
+            tabs: [
+              {
+                elementId: source.elementId,
+                features: click.workingFeatures,
+                featureStatuses,
+                serializationVersion: "1.2.27",
+                libraryVersion: 3200,
+              },
+            ],
+          });
+          const next = yield* world.draft;
+          if (mode === "edit prefix") expect(world.models.hooks.retain).toBeUndefined();
+          else
+            expect(world.models.hooks.retain).toMatchObject({
+              prefixLength: previous.baseFeatures.length,
+              source: next.manifest!.source,
+              accountId: previous.manifest!.accountId,
+            });
+        }),
+    );
     it.effect("rebases Undo on the pinned size list before the drawing arrives", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
