@@ -35,6 +35,18 @@ const send = (answer) => process.stdout.write(JSON.stringify(answer) + "\\n");
 send({ type: "ready" });
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { id, draft, prepareOnly, modelPath } = JSON.parse(line);
+  if (draft === "resume") {
+    const steps = modelPath + ".steps";
+    fs.appendFileSync(steps, (prepareOnly ? "warm " : "edit ") + process.pid + "\\n");
+    if (prepareOnly) {
+      if (fs.readFileSync(steps,"utf8").split("\\n").length === 2) {
+        send({ type: "feature", id, featureId: "warming" });
+        while (fs.existsSync(prepareOnly.whileExists)) await new Promise(resolve => setTimeout(resolve, 5));
+      } else if (!fs.existsSync(prepareOnly.whileExists)) process.exit(3);
+      send({ type: "built", id, yielded: true, memoryBytes: 1 });
+      continue;
+    }
+  }
   if (draft === "yield" && prepareOnly) {
     fs.writeFileSync(modelPath + ".pid", String(process.pid));
     send({ type: "feature", id, featureId: "warming" });
@@ -207,6 +219,45 @@ it.live("checks saved replacements and untouched parts at their own positions", 
       assert.strictEqual(yield* compare(exact), "not-compared");
       yield* fs.remove(local.path);
       assert.strictEqual(yield* compare(yield* save(".exact", [kept, replaced])), "not-compared");
+    }),
+  ),
+);
+
+// A worker starting a cold comparison can already have an edit queued. No
+// interrupted comparison may satisfy the next request, even in the same worker.
+it.live("yields a cold comparison without caching an incomplete result", () =>
+  run(
+    Effect.gen(function* () {
+      const { builder, build, modelPath, fs } = yield* setUp();
+      const first = yield* build("base", bracket.features);
+      if (first.type !== "built") return assert.fail(first.reason);
+      const inputs = { features: bracket.features, variables: [], mayFail: [], sketchText: null };
+      const cache = { path: modelPath + ".comparison", engineId: "one" };
+      const request = {
+        ...inputs,
+        draft: "part",
+        looks: [],
+        onshape: null,
+        original: { ...inputs, onshapePath: modelPath },
+        cache,
+        modelPath: modelPath + ".draft",
+        features: bracket.features.slice(0, -1),
+      };
+      const stopped = yield* builder.build({
+        ...request,
+        prepareOnly: { whileExists: modelPath + ".gone" },
+      });
+      if (stopped.type !== "built") return assert.fail(stopped.reason);
+      assert.isNull(stopped.modelId);
+      assert.isFalse(yield* fs.exists(cache.path));
+      const edited = yield* builder.build(request);
+      if (edited.type !== "built") return assert.fail(edited.reason);
+      assert.isFalse(edited.usedOriginal);
+      assert.isNotNull(edited.modelId);
+      const again = yield* builder.build(request);
+      if (again.type !== "built") return assert.fail(again.reason);
+      assert.isTrue(again.usedOriginal);
+      assert.strictEqual(again.modelId, edited.modelId);
     }),
   ),
 );
@@ -406,6 +457,35 @@ it.live("an edit can use the same worker while preparing a link or a saved compa
         if (next.type !== "built") return assert.fail(next.reason);
         assert.strictEqual(next.reused, Number(yield* fs.readFileString(modelPath + ".pid")));
         yield* Fiber.join(warming);
+      }
+    }),
+  ),
+);
+
+// Resume once after a strict check in the same worker. If a partial
+// edit took over the studio, another warm-up would evict that edit.
+it.live("resumes a paused comparison only behind a strict edit", () =>
+  run(
+    Effect.gen(function* () {
+      for (const partial of [false, true]) {
+        const { builder, build, until, modelPath, fs } = yield* setUp({ puppet: true });
+        const inputs = { features: [], variables: [], mayFail: [], sketchText: null };
+        const request = {
+          ...inputs,
+          draft: "resume",
+          modelPath,
+          looks: [],
+          onshape: null,
+          original: { ...inputs, onshapePath: modelPath },
+        };
+        const warming = yield* Effect.forkChild(builder.prepare(request));
+        yield* until((state) => state?.buildingId === "warming");
+        const next = yield* partial ? builder.build(request) : build("resume");
+        if (next.type !== "built") return assert.fail(next.reason);
+        yield* Fiber.join(warming);
+        const pid = next.reused;
+        const steps = yield* fs.readFileString(modelPath + ".steps");
+        assert.strictEqual(steps, `warm ${pid}\nedit ${pid}\n` + (partial ? "" : `warm ${pid}\n`));
       }
     }),
   ),

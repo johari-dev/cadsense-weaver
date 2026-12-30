@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeV8 from "node:v8";
 
 import { readShapeFile } from "../models/joinParts.ts";
-import type { JudgedOriginal, Original } from "./buildDraft.ts";
+import { yieldToEdit, type JudgedOriginal, type Original, type makeBuilder } from "./buildDraft.ts";
 import type { BuildRequest } from "./workerMessages.ts";
 
 // The digest binds the file to the exact version of the engine, the resolved inputs and the
@@ -37,11 +37,15 @@ const write = (path: string, key: string, judged: JudgedOriginal) => {
   }
 };
 
-export const keepOriginal = (
-  prepare: (draft: string, original: Original, assembly: boolean) => JudgedOriginal,
-) => {
+export const keepOriginal = (prepare: ReturnType<typeof makeBuilder>["prepare"]) => {
   let last: { key: string; judged: JudgedOriginal } | undefined;
-  return (draft: string, original: Original, cache: BuildRequest["cache"], assembly: boolean) => {
+  return (
+    draft: string,
+    original: Original,
+    cache: BuildRequest["cache"],
+    assembly: boolean,
+    keepGoing?: () => boolean,
+  ) => {
     // The assembly has the same geometry without face makers. knownParts only pairs
     // geometry and part ids. partByPart always uses the newly synced makers for trust.
     const { features, variables, mayFail, references, onshape } = original;
@@ -67,7 +71,15 @@ export const keepOriginal = (
       .update(data)
       .digest("hex");
     const saved = last?.key === key ? last.judged : cache && read(cache.path, key);
-    const judged = saved ?? prepare(draft, original, assembly);
+    // The studio retains its finished prefix. Only a complete comparison
+    // can be used as evidence for another edit or saved for another worker.
+    let judged: JudgedOriginal;
+    try {
+      judged = saved ?? prepare(draft, original, assembly, keepGoing);
+    } catch (error) {
+      if (error !== yieldToEdit) throw error;
+      return { judged: null, usedOriginal: false };
+    }
     if (!saved && cache) write(cache.path, key, judged);
     last = { key, judged };
     return { judged, usedOriginal: !!saved };

@@ -11,6 +11,7 @@ import { withoutBodies } from "./removedBodies.ts";
 import { shapeDifference } from "./shapeDifference.ts";
 import { knownParts } from "./partByPart.ts";
 import { makeBuilder } from "./buildDraft.ts";
+import { keepOriginal } from "./keepOriginal.ts";
 
 // Failures these guard against: a part that the change reaches, or may reach through a feature that was left
 // out, stays as it was without a word; what is here otherwise than in Onshape, or stands on that, is shown as
@@ -190,6 +191,25 @@ it("yields a replacement to an edit after A and keeps exactly the finished prefi
   expect(ran[0]).toBe("BSketch");
   expect(warm?.made).toHaveLength(1);
   expect(warm?.file).toEqual(builder().buildPartly(edit, base, saved)?.file);
+});
+
+// A new edit may arrive before the first comparison has reached the mesh.
+// A strict check runs in another studio, leaving the partial prefix usable.
+it("resumes an interrupted cold comparison at the next feature", () => {
+  const base = { ...given(here), onshape };
+  const ran: string[] = [];
+  const worker = makeBuilder(runtime, { onFeature: (id) => ran.push(id), onDrawing: () => {} });
+  const judge = keepOriginal(worker.prepare);
+  const stopped = judge("test", base, undefined, false, () => !ran.includes("A"));
+  expect(stopped.judged).toBeNull();
+  expect(ran).toEqual(["ASketch", "A"]);
+  worker.build(given(here));
+  ran.length = 0;
+  const next = judge("test", base, undefined, false);
+  expect(next.usedOriginal).toBe(false);
+  expect(ran[0]).toBe("BSketch");
+  expect(next.judged?.known).toEqual(builder().prepare("test", base).known);
+  expect(judge("test", base, undefined, false).usedOriginal).toBe(true);
 });
 
 // Preparing a different tab in the same thread must not evict the edited studio.

@@ -105,6 +105,8 @@ export type BuildAnswer =
       readonly modelId: string | null;
       readonly comparison: Comparison;
       readonly usedOriginal?: boolean;
+      /** A queued edit interrupted a cold comparison. Its finished prefix is still in this worker. */
+      readonly yielded?: true;
       /** Only for a request with an `original`, and null when none of its parts is known here. */
       readonly partly?: Omit<BuiltPartly, "file"> | null;
       /** What the engine holds. It never gives any back, so the server replaces the worker. */

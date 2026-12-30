@@ -144,23 +144,27 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       references: referencesFor(original),
       onshape: NodeFS.readFileSync(onshapePath),
     };
+    const marker = request.prepareOnly;
+    const keepGoing =
+      typeof marker === "object" ? () => NodeFS.existsSync(marker.whileExists) : undefined;
     const { judged, usedOriginal } = judge(
       request.draft,
       base,
       request.cache,
-      request.prepareOnly === "assembly",
+      marker === "assembly",
+      keepGoing,
     );
     // A comparison from disk has no incremental studio. Rebuild precisely
     // its checked list, including any accepted corrections to face moves.
-    const marker = request.prepareOnly;
-    if (typeof marker === "object" && usedOriginal) {
-      prime(base, judged, () => NodeFS.existsSync(marker.whileExists));
-    } else if (marker === "assembly" && base.okMoves?.length) {
+    if (keepGoing && usedOriginal && judged) {
+      prime(base, judged, keepGoing);
+    } else if (marker === "assembly" && base.okMoves?.length && judged) {
       prime(base, judged);
     }
-    const partly = request.prepareOnly
-      ? null
-      : buildPartly({ ...request, references: referencesFor(request) }, base, judged);
+    const partly =
+      request.prepareOnly || !judged
+        ? null
+        : buildPartly({ ...request, references: referencesFor(request) }, base, judged);
     const { file = null, ...rest } = partly ?? {};
     send({
       type: "built",
@@ -172,6 +176,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       modelId: save(file),
       comparison: { result: "not-compared" },
       usedOriginal,
+      ...(!judged && { yielded: true as const }),
       partly: partly && (rest as Omit<typeof partly, "file">),
       memoryBytes: runtime.memoryBytes(),
     });
