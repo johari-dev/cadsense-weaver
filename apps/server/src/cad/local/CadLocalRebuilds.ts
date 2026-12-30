@@ -146,8 +146,11 @@ export class CadLocalRebuilds extends Context.Service<
       threadId: ThreadId,
       model: string | CadModelBase,
     ) => Effect.Effect<readonly DrawingPart[] | null>;
-    /** The result for the draft as it is now, or a newer one if it is edited meanwhile. */
-    readonly rebuild: (input: CadThreadInput) => Effect.Effect<CadLocalResult, CadLocalError>;
+    /** A pick needs a worker result even when Undo already restored a display file. */
+    readonly rebuild: (
+      input: CadThreadInput,
+      purpose?: "pick",
+    ) => Effect.Effect<CadLocalResult, CadLocalError>;
     /** Bodies to name or color, built from the click even if the live draft has advanced. */
     readonly headerForSend: (
       input: CadThreadInput & { readonly draft: CadDraft },
@@ -1942,6 +1945,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       removal?: RemovalInput,
       previouslySynced?: readonly string[],
     ) => ReturnType<typeof rebuildAs>,
+    allowRestore: boolean,
   ) {
     const { manifest, revision } = draft;
     const comparedWith = base.request.onshape?.path;
@@ -1978,6 +1982,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const key = keyFor(draft);
     const hit = recent.find((row) => row.owner === base && row.key === key);
     if (
+      allowRestore &&
       draft.operations.length &&
       settledPartial(base) &&
       hit &&
@@ -2103,6 +2108,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     draft: CadDraft,
     watching: boolean,
     picture?: Picture,
+    replace?: CadLocalResult,
   ) {
     const { revision } = draft;
     const shapes = yield* models.shapesOf(threadId, draft.manifest?.source ?? null);
@@ -2178,8 +2184,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // Its shape goes when Onshape's is replaced or dropped, and then the rest is of another part.
     const hasFile = Boolean(last?.modelId ?? last?.partly);
     const isKept = !hasFile || localRevision === last?.draftRevision;
+    // A pick can recheck the same revision without blanking its Undo drawing.
     const result = isSameBase && isKept ? last : null;
-    if (result?.draftRevision === revision) return;
+    if (result?.draftRevision === revision && result !== replace) return;
 
     if (!isSameBase || picture || clean) delete entry.display;
     entry.base = base;
@@ -2215,7 +2222,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const work = (
       picture || shapes.synced !== "same" || shapes.partsWithoutShape
         ? rebuildDraft().pipe(Effect.map((result) => ({ result })))
-        : drawDraft(threadId, entry, draft, base, rebuildDraft)
+        : drawDraft(threadId, entry, draft, base, rebuildDraft, !replace)
     ).pipe(
       Effect.tap(({ result: built }) => {
         if (built.modelId && draft.manifest && base.comparison?.result === "same") {
@@ -2513,7 +2520,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     );
 
   const rebuild: CadLocalRebuilds["Service"]["rebuild"] = Effect.fn("CadLocalRebuilds.rebuild")(
-    function* ({ threadId }) {
+    function* ({ threadId }, purpose) {
       const entry = yield* entryOf(threadId);
       entry.checks++;
       yield* Effect.addFinalizer(() =>
@@ -2530,17 +2537,40 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const changes = entry.original
         ? yield* follow(threadId, entry)
         : SubscriptionRef.changes(entry.state);
-      const done = yield* changes.pipe(
+      const done = changes.pipe(
         Stream.filter(
           ({ rebuilding, result }) =>
             rebuilding === null ||
-            (result !== null && !result.partly?.bodyPreview && result.draftRevision >= revision),
+            (result !== null &&
+              !restored.has(result) &&
+              !result.partly?.bodyPreview &&
+              result.draftRevision >= revision),
         ),
         Stream.runHead,
+        Effect.map((state) => Option.getOrUndefined(state)?.result),
       );
-      const result = Option.getOrUndefined(done)?.result;
+      const first = yield* done;
+      let result = first;
+      if (purpose === "pick" && first?.draftRevision === revision && restored.has(first)) {
+        // A concurrent pick can already be rebuilding. Join it, and never
+        // restart a different revision or pass the display file to a picker.
+        yield* starting.withLock(
+          threadId,
+          Effect.gen(function* () {
+            if (SubscriptionRef.getUnsafe(entry.state).result !== first) return;
+            const draft = yield* mirror.readDraft({ threadId });
+            if (draft.revision === revision)
+              yield* take(threadId, entry, draft, false, undefined, first);
+          }),
+        );
+        result = yield* done;
+      }
       // It failed for a reason that is in the log, such as a full disk.
-      if (!result || result.draftRevision < revision)
+      if (
+        !result ||
+        result.draftRevision < revision ||
+        (purpose === "pick" && restored.has(result))
+      )
         return yield* new CadRequestError({ reason: "storage-failed" });
       return result;
     },
