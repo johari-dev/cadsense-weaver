@@ -4399,6 +4399,66 @@ live("G5 says what is wrong with a shared size", () =>
   }),
 );
 
+live("cad_read puts the page's shared dimensions first and quotes their descriptions", () =>
+  Effect.gen(function* () {
+    const features = [
+      { ...unbuilt("a"), name: "See #later", parameters: [quantity("depth", "#span / 2")] },
+      ...Array.from({ length: 59 }, (_, i) => unbuilt("f" + i)),
+      { ...unbuilt("b"), parameters: [quantity("depth", "#later")] },
+    ];
+    const variables = [
+      ...Array.from({ length: 60 }, (_, i) => size("gap" + i, "1 mm")),
+      size("later", "5 mm"),
+      { ...size("span", "80 mm"), description: 'Clear\nopening "A"' },
+      { ...size("opening", "8 mm"), description: "Long ".repeat(100) },
+    ];
+    const agent = yield* connect(features, [{ ...sizes, variables }]);
+    const page = yield* agent.call("cad_read");
+    const line = '#span: 80 mm (in "Sizes") "Clear opening \\"A\\""';
+    expect(page.variables?.slice(1, 3)).toEqual([line, '#gap0: 1 mm (in "Sizes")']);
+    expect(page.variables).toHaveLength(60);
+    expect(page.variables?.join()).not.toContain("#later");
+    expect((yield* agent.call("cad_read", { cursor: 60 })).variables).toBeUndefined();
+    const found = (yield* agent.call("cad_read", { search: "opening" })).variables;
+    expect(found?.[1]).toMatch(/^#opening: 8 mm .*"Long .*…"$/);
+    expect(found?.[1]!.length).toBeLessThan(150);
+    expect(found?.[2]).toBe(line);
+  }),
+);
+
+live("cad_read ranks only visible references before a local assignment", () =>
+  Effect.gen(function* () {
+    const depth = (id: string, expression: string) => ({
+      ...unbuilt(id),
+      parameters: [quantity("depth", expression)],
+    });
+    const agent = yield* connect(
+      [
+        depth("long", "1 + ".repeat(125) + "#hidden"),
+        depth("first", "#width"),
+        ...bracket.features.slice(0, 2), // Local #width and #thk.
+        depth("last", "#thk"),
+      ],
+      [
+        {
+          ...sizes,
+          variables: [
+            ...Array.from({ length: 30 }, (_, i) => size("gap" + i, "1 mm")),
+            size("hidden", "5 mm"),
+            size("thk", "1 mm"),
+            size("width", "25 mm"),
+          ],
+        },
+      ],
+    );
+    const page = yield* agent.call("cad_read");
+    expect(page.features?.[0]).not.toContain("#hidden");
+    const shared = page.variables?.filter((line) => line.includes('(in "Sizes"'));
+    expect.soft(shared?.[0]).toContain("#width: 25 mm");
+    expect.soft(shared?.join()).not.toMatch(/#hidden:|#thk:/);
+  }),
+);
+
 live("G7 G10 finds one of many shared sizes, with its table", () =>
   Effect.gen(function* () {
     const many = Array.from({ length: 1_200 }, (_, index) => size(`hole_${index}`, "4 mm"));

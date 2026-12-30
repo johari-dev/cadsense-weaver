@@ -1,6 +1,11 @@
 import type { CadDraft, CadVariableStudio, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
+import {
+  changeableStudioOf,
+  expressionOf,
+  uncertainNames,
+  VARIABLE_REFERENCE,
+} from "@t3tools/shared/cadVariables";
 import type * as Schema from "effect/Schema";
 
 import { allInputs, inputsOf, inputText, isObject, NOT_SHOWN, withoutNoise } from "./feature.ts";
@@ -44,11 +49,13 @@ export const featureLine = (
 ) => {
   const sizes = firstFew(sizesOf(feature), MAX_SIZES);
   const marks = [...(feature.suppressed === true ? ["suppressed"] : []), ...notes];
-  return [
-    `${index + 1}. ${feature.featureId} ${feature.featureType} "${shownName(feature)}"`,
+  const heading = `${index + 1}. ${feature.featureId} ${feature.featureType} "${shownName(feature)}"`;
+  const text = [
+    heading,
     ...(sizes === "" ? [] : [sizes]),
     ...(marks.length === 0 ? [] : [`[${marks.join(", ")}]`]),
   ].join(" ");
+  return { text, feature, sizes, sizeStart: heading.length + 1 };
 };
 
 const textsOf = (feature: OnshapeFeature) =>
@@ -153,20 +160,25 @@ const listedRows = (draft: CadDraft, table: CadDraft["variableTables"][number], 
   });
 };
 
+/** Keep a document's own words on one line and separate from the value and editability notes. */
+const sizeDescription = (value: Json | undefined) => {
+  const text = typeof value === "string" ? value.trim().replaceAll(/\s+/g, " ") : "";
+  return text ? " " + JSON.stringify(text.length > 80 ? text.slice(0, 80) + "…" : text) : "";
+};
+
+const assignedName = (feature: OnshapeFeature) => {
+  if (feature.featureType !== "assignVariable") return undefined;
+  const name = inputsOf(feature.parameters).get("name")?.value;
+  return typeof name === "string" ? name : undefined;
+};
+
 /** Every variable there is, from the draft and not from the last sync, by where it comes from. */
-const variableRows = (draft: CadDraft): ReadonlyArray<VariableRows> => {
+const variableRows = (draft: CadDraft, used: ReadonlySet<string>): ReadonlyArray<VariableRows> => {
   const own = draft.workingFeatures.flatMap((feature) => {
-    if (feature.featureType !== "assignVariable") return [];
-    const name = inputsOf(feature.parameters).get("name")?.value;
-    return typeof name === "string" ? [{ name, feature }] : [];
+    const name = assignedName(feature);
+    return name === undefined ? [] : [{ name, feature }];
   });
-  const fromFeatures = new Set(
-    [...draft.baseFeatures, ...draft.workingFeatures].flatMap((feature) => {
-      const name =
-        feature.featureType === "assignVariable" && inputsOf(feature.parameters).get("name")?.value;
-      return typeof name === "string" ? [name] : [];
-    }),
-  );
+  const fromFeatures = new Set([...draft.baseFeatures, ...draft.workingFeatures].map(assignedName));
   const isOwn = (name: string) =>
     own.some((one) => one.name === name && one.feature.suppressed !== true);
   const shared = draft.variableStudios.map((studio): VariableRows => {
@@ -178,21 +190,27 @@ const variableRows = (draft: CadDraft): ReadonlyArray<VariableRows> => {
     return {
       header: `Variable Studio "${studio.name}" (${studio.elementId}), ${usersOf(studio)}. Its sizes, for set_variable:`,
       place: `"${studio.name}"`,
-      rows: studio.variables.map(({ name, expression: before }) => {
-        const change = draft.variableChanges.find(
-          (one) => one.elementId === studio.elementId && one.name === name,
-        );
-        const notes = [
-          `in "${studio.name}"`,
-          ...(change === undefined ? [] : [`${before} in Onshape`]),
-          ...(isOwn(name)
-            ? ["but this part sets its own"]
-            : inPart.has(name)
-              ? []
-              : ["not in this part, so its features cannot use it"]),
-        ];
-        return { name, text: `#${name}: ${change?.expression ?? before} (${notes.join(", ")})` };
-      }),
+      rows: studio.variables
+        .map(({ name, expression: before, description }) => {
+          const change = draft.variableChanges.find(
+            (one) => one.elementId === studio.elementId && one.name === name,
+          );
+          const notes = [
+            `in "${studio.name}"`,
+            ...(change === undefined ? [] : [`${before} in Onshape`]),
+            ...(isOwn(name)
+              ? ["but this part sets its own"]
+              : inPart.has(name)
+                ? []
+                : ["not in this part, so its features cannot use it"]),
+          ];
+          return {
+            name,
+            preferred: used.has(name) && inPart.has(name),
+            text: `#${name}: ${change?.expression ?? before} (${notes.join(", ")})${sizeDescription(description)}`,
+          };
+        })
+        .sort((a, b) => Number(b.preferred) - Number(a.preferred)),
     };
   });
   const fixed = draft.variableTables.filter((table) => {
@@ -234,10 +252,25 @@ export const variableLines = (
   draft: CadDraft,
   wanted: string,
   max: number,
+  page: ReadonlyArray<ReturnType<typeof featureLine>>,
+  maxText: number,
 ): ReadonlyArray<string> => {
+  const used = new Set<string>();
+  const local = new Set<string>();
+  for (const { feature, sizes, sizeStart } of wanted ? [] : page) {
+    if (feature.suppressed) continue;
+    for (const match of sizes.matchAll(VARIABLE_REFERENCE)) {
+      // A clipped name is neither a visible reference nor a reference to its prefix.
+      if (sizeStart + match.index + match[0].length > maxText) break;
+      if (!local.has(match[1]!)) used.add(match[1]!);
+    }
+    // A local assignment can itself read the shared size it shadows.
+    const name = assignedName(feature);
+    if (name !== undefined) local.add(name);
+  }
   const isExact = ({ name }: { readonly name: string }) =>
     name.toLowerCase() === wanted.replace(/^#/, "");
-  const found = variableRows(draft).flatMap((group) => {
+  const found = variableRows(draft, used).flatMap((group) => {
     const isAll = group.header?.toLowerCase().includes(wanted) ?? false;
     const rows = group.rows.filter(({ text }) => isAll || text.toLowerCase().includes(wanted));
     return rows.length === 0

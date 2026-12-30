@@ -464,8 +464,10 @@ const handlersWith = (
           ? [featureLine(feature, index, change === undefined ? [] : [change])]
           : [];
       });
-      const variables = draft ? variableLines(draft, wanted, MAX_LINES) : [];
       const end = cursor + FEATURES_PER_PAGE;
+      const page = lines.slice(cursor, end);
+      const variables =
+        draft && cursor === 0 ? variableLines(draft, wanted, MAX_LINES, page, MAX_TEXT) : [];
       const failed = workingFeatures.filter(
         (feature) => (remote ?? manifest)?.featureStatuses[feature.featureId] === "ERROR",
       );
@@ -479,7 +481,7 @@ const handlersWith = (
           : !manifest
             ? `New part, ${workingFeatures.length} features, only on this computer and not in Onshape yet`
             : `${manifest.name}, ${workingFeatures.length} features, synced ${manifest.syncedAt}, element ${manifest.source.elementId}, microversion ${manifest.source.microversionId}`,
-        features: lines.slice(cursor, end).map(clip),
+        features: page.map(({ text }) => clip(text)),
         ...(draft && cursor === 0 && (wanted === "" || variables.length > 0)
           ? { variables: bounded(variables) }
           : {}),
