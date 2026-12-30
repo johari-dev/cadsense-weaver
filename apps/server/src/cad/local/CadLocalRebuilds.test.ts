@@ -5625,22 +5625,23 @@ it.live("estimates the first height with a mirror and names the missing edits af
 // A checked preview clears the subscription's previous local drawing.
 // An earlier cut still counts. A new mirror outside the trailing body
 // operations must also prevent an estimate on the wrong side.
-it.live.each(["checked cut", "inserted mirror", "earlier pattern", "new extrude before ranking"])(
+it.live.each(["checked cut", "inserted mirror", "earlier pattern", "rank + add", "rank + size"])(
   "never estimates away an edit (%s)",
   (scenario) =>
     run(
       Effect.gen(function* () {
         const base = withoutSizes.slice(0, 2);
+        const ranked = scenario.startsWith("rank +");
         const attempts: number[] = [];
         const world = yield* startWorld([[mine, base]], {
           puppet: true,
           robot: true,
           atEnd: true,
-          variableTables: [studioTable(width), ownTable()],
+          variableTables: [studioTable(width, ["height", "1000 mm", "1 meter"]), ownTable()],
           estimate: (input) => {
             const { target, edits } = input;
             attempts.push(target);
-            if (scenario === "new extrude before ranking") {
+            if (ranked) {
               const file = withPartDetails(estimateModel(), (p) => ({ ...p, isSolid: true }));
               return Effect.succeed(
                 fullEstimate(file, 1, 1.25, { ...input, ...estimateContext(1.25) }),
@@ -5699,37 +5700,41 @@ it.live.each(["checked cut", "inserted mirror", "earlier pattern", "new extrude 
             Effect.forkScoped({ startImmediately: true }),
           );
         yield* Deferred.await(started).pipe(Effect.timeout("5 seconds"));
+        const operations: CadOperation[] = [];
+        if (scenario === "inserted mirror") operations.push(addLast(reflect, base[0]!.featureId));
+        if (ranked) {
+          const added = decodeFeature({
+            featureId: "added",
+            featureType: "extrude",
+            name: "New extrude",
+          });
+          const after = base[1]!.featureId;
+          if (scenario === "rank + add") operations.push(addLast(added, after));
+          operations.push(
+            addLast(
+              removeBodies("qFarthestAlong(qAllSolidBodies(),vector(0,0,1))"),
+              scenario === "rank + add" ? added.featureId : after,
+            ),
+          );
+        }
         yield* world.mirror.updateDraft(
           {
             ...input,
             revision: before.revision,
-            operations:
-              scenario === "inserted mirror"
-                ? [addLast(reflect, base[0]!.featureId)]
-                : scenario === "new extrude before ranking"
-                  ? [
-                      addLast(
-                        decodeFeature({
-                          featureId: "added",
-                          featureType: "extrude",
-                          name: "New extrude",
-                        }),
-                        base[1]!.featureId,
-                      ),
-                      addLast(
-                        removeBodies("qFarthestAlong(qAllSolidBodies(),vector(0,0,1))"),
-                        OnshapeFeatureId.make("added"),
-                      ),
-                    ]
-                  : [],
-            variableChanges: [{ elementId: SIZES, name: "width", expression: "90 mm" }],
+            operations,
+            variableChanges: [
+              { elementId: SIZES, name: "width", expression: "90 mm" },
+              ...(scenario === "rank + size"
+                ? [{ elementId: SIZES, name: "height", expression: "1250 mm" }]
+                : []),
+            ],
           },
           "user",
         );
         yield* Deferred.await(done).pipe(Effect.timeout("5 seconds"));
         if (scenario === "checked cut" || scenario === "inserted mirror")
           assert.deepEqual(attempts, []);
-        if (scenario === "new extrude before ranking") assert.isNotEmpty(attempts);
+        if (ranked) assert.isNotEmpty(attempts);
         assert.deepEqual(issued, []);
       }),
     ),
