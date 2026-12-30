@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { uncertainSources } from "./inverseBodies.ts";
 
-const plate = { partId: "restored:1", name: "Plate" };
+const plate = { partId: "restored:1", name: "Plate", copyId: "copy:1" };
 const fixed = { partId: "fixed", name: "Chassis" };
 const rebuilt = { ...plate, partId: "rebuilt", syncedPartId: plate.partId };
 
@@ -13,9 +13,9 @@ it("names a restored plate rebuilt without its cut even when no edits produced o
 
 it("names a withheld source even when the remaining bodies were copied or deleted", () => {
   const copy = { partId: "copy", name: "Bracket" };
-  const bracket = { partId: "restored:2", name: "Bracket" };
+  const bracket = { partId: "restored:2", name: "Bracket", copyId: "copy:2" };
   expect(
-    uncertainSources([plate, bracket, { partId: "deleted", name: "Lug" }], {
+    uncertainSources([plate, bracket, { partId: "deleted", name: "Lug", copyId: "copy:3" }], {
       made: [copy],
       doubtful: [fixed, copy],
       origins: { copy: bracket.partId },

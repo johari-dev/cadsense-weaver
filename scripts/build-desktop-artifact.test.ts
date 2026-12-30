@@ -42,7 +42,7 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* (input: {
   readonly copyUnpackedNatives: boolean;
   readonly serverEntrySource?: string;
-  readonly omitEstimateWorker?: boolean;
+  readonly omitWorker?: "estimate" | "body";
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -55,9 +55,10 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   yield* fs.makeDirectory(path.dirname(serverEntryPath), { recursive: true });
   yield* fs.makeDirectory(path.dirname(nativePath), { recursive: true });
   yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
-  if (!input.omitEstimateWorker) {
+  for (const worker of ["estimate", "body"]) {
+    if (worker === input.omitWorker) continue;
     yield* fs.writeFileString(
-      path.join(sourceDir, "apps/server/dist/cad-estimate-worker.mjs"),
+      path.join(sourceDir, `apps/server/dist/cad-${worker}-worker.mjs`),
       "export {};",
     );
   }
@@ -511,24 +512,26 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   );
 
   // Cross-builds cannot start the Windows worker, but must still catch a missing entry.
-  it.effect("rejects a Windows sidecar without the CAD estimate worker even on Linux", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          omitEstimateWorker: true,
-        });
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-        }).pipe(Effect.flip);
+  it.effect.each(["estimate", "body"] as const)(
+    "rejects a Windows sidecar without the CAD %s worker even on Linux",
+    (worker) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = yield* makeWindowsPayloadFixture({
+            copyUnpackedNatives: true,
+            omitWorker: worker,
+          });
+          const error = yield* validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+          }).pipe(Effect.flip);
 
-        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "sidecar-invalid");
-        assert.include(String(error.cause), "cad-estimate-worker.mjs");
-      }),
-    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+          assert.instanceOf(error, WindowsPackagedPayloadValidationError);
+          assert.equal(error.reason, "sidecar-invalid");
+          assert.include(String(error.cause), `cad-${worker}-worker.mjs`);
+        }),
+      ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect("rejects a packaged sidecar whose ASAR-unpacked native is missing", () =>

@@ -177,7 +177,7 @@ export function restoredBodies(bytes: Uint8Array, [mirror, deletion]: MirrorPair
     const partId = "restored:" + part.partId;
     if (current.has(partId)) return null;
     const restored = placed(part, partId, mirror.featureId, plane, [0, 0, 0], false, null);
-    made.push({ partId, name: part.name });
+    made.push({ partId, name: part.name, copyId: part.partId });
     chosen.push({
       from: reflected,
       part: { ...restored, faceFeatureIds: part.faceIds.map(() => []) },

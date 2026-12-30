@@ -78,6 +78,7 @@ export type { Estimate } from "./sizePictures.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuiltPartly } from "./buildDraft.ts";
+import { compareDrawing } from "./drawingWarnings.ts";
 import { drawingParts, type DrawingPart } from "./drawingParts.ts";
 import { drawingCoverage } from "./drawingCoverage.ts";
 import { bodyEdits, needsPlacement, previewBodies } from "./previewBodies.ts";
@@ -230,6 +231,7 @@ type OnshapeShape = Pick<
 /** What a draft was made from. What was found for one request says nothing about any other. */
 interface Base {
   readonly beforeSend?: OnshapeShape["beforeSend"];
+  extrusions?: Readonly<Record<string, number>>;
   readonly shapeModelId?: string;
   readonly request: BaseRequest;
   readonly referencePending: boolean;
@@ -249,6 +251,8 @@ interface Base {
 }
 
 interface Rebuilding {
+  interference?: Fiber.Fiber<void>;
+  lastCompared?: CadLocalResult;
   listeners: number;
   checks: number;
   previewClosed?: Deferred.Deferred<void>;
@@ -511,6 +515,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       first.type === "ended" && first.reason === "crashed" ? yield* builder.build(request) : first;
     if (last.type === "built") {
       base.comparison = last.comparison;
+      if (last.comparison.result === "same" && last.extrusions) base.extrusions = last.extrusions;
       base.stop = last.stop;
       return last;
     }
@@ -745,6 +750,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   type Evidence = Pick<
     BuiltPartly,
     | "origins"
+    | "copies"
     | "sketchSigns"
     | "targets"
     | "variablesByBody"
@@ -754,6 +760,21 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     | "omittedPartIds"
   >;
   const sources = new WeakMap<Parts["made"], Evidence>();
+  const comparisonInputs = new WeakMap<
+    Parts["made"] | CadLocalResult,
+    Pick<BuiltPartly, "origins" | "copies" | "splits">
+  >();
+  const comparisonOrigins = (
+    origins: Readonly<Record<string, string>>,
+    inverse?: Inverse | null,
+  ) => {
+    if (!inverse) return origins;
+    const copies = new Map(inverse.made.map((p) => [p.partId, p.copyId]));
+    return Object.fromEntries([
+      ...copies,
+      ...Object.entries(origins).map(([id, key]) => [id, copies.get(key) ?? key]),
+    ]);
+  };
   type RemovalInput = {
     plan: Removal;
     trimmed?: { modelId: string; file: Uint8Array };
@@ -918,9 +939,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       );
       const kept = new Map(previous?.partly.features.map((f) => [f.featureId, f]));
       const { made, doubtful } = trimmed ?? preview;
+      comparisonInputs.set(made, {
+        origins: comparisonOrigins("origins" in preview ? (preview.origins ?? {}) : {}, inverse),
+        ...("copies" in preview && preview.copies && { copies: preview.copies }),
+      });
       if ("origins" in preview && preview.origins && !removal && !inverse)
         sources.set(made, {
           origins: preview.origins,
+          ...(preview.copies && { copies: preview.copies }),
           ...(preview.sketchSigns && { sketchSigns: preview.sketchSigns }),
           ...(preview.targets && { targets: preview.targets }),
         });
@@ -1274,10 +1300,23 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             };
           }).pipe(Effect.orElseSucceed(() => null))
         : builtParts;
+    if (prepared) {
+      const origins =
+        prepared.origins ??
+        Object.fromEntries(
+          prepared.made.flatMap((p) => (p.syncedPartId ? [[p.partId, p.syncedPartId]] : [])),
+        );
+      comparisonInputs.set(prepared.made, {
+        origins: comparisonOrigins(origins, inverse),
+        ...(prepared.copies && { copies: prepared.copies }),
+        ...(prepared.splits && { splits: prepared.splits }),
+      });
+    }
     if (prepared && !removal) {
       const { origins, targets, variablesByBody, missingParts, estimatedParts } = prepared;
       sources.set(prepared.made, {
         ...(origins && { origins }),
+        ...(prepared.copies && { copies: prepared.copies }),
         ...(prepared.omittedPartIds && { omittedPartIds: prepared.omittedPartIds }),
         ...(prepared.sketchSigns && { sketchSigns: prepared.sketchSigns }),
         ...(targets && { targets }),
@@ -1548,6 +1587,20 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         partly,
         savedCoverage,
       );
+    if (result.modelId && base.extrusions && "extrusions" in built && built.extrusions) {
+      const before = base.extrusions;
+      const after = built.extrusions;
+      const edited = changedIds(draft);
+      const splits = draft.workingFeatures.flatMap(({ featureId, name }) =>
+        !edited.has(featureId) &&
+        before[featureId] === 1 &&
+        (after[featureId] ?? 0) > 1 &&
+        name.trim()
+          ? [name]
+          : [],
+      );
+      if (splits.length) comparisonInputs.set(result, { splits });
+    }
     return result;
   });
 
@@ -2213,8 +2266,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // A pick can recheck the same revision without blanking its Undo drawing.
     const result = isSameBase && isKept ? last : null;
     if (result?.draftRevision === revision && result !== replace) return;
+    if (entry.interference) {
+      yield* Effect.forkIn(Fiber.interrupt(entry.interference), scope);
+      delete entry.interference;
+    }
 
-    if (!isSameBase || picture || clean) delete entry.display;
+    if (!isSameBase || picture || clean) {
+      delete entry.display;
+      delete entry.lastCompared;
+    }
     entry.base = base;
     if (picture && isWithdrawn(picture)) picture = undefined;
     const mayNeedPreview =
@@ -2265,7 +2325,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             built,
             checks.blocked,
           );
-        return SubscriptionRef.set(entry.state, {
+        const publish = SubscriptionRef.set(entry.state, {
           rebuilding: null,
           result: built,
           ...(picture &&
@@ -2273,6 +2333,56 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             entry.original?.visible.modelId === picture.modelId &&
             !isWithdrawn(picture) &&
             ofPicture(picture)),
+        });
+        return Effect.gen(function* () {
+          const modelId = built.partly?.modelId ?? built.modelId;
+          if (
+            clean ||
+            picture ||
+            !modelId ||
+            !shapes.shapeModelId ||
+            !shapes.onshapePath ||
+            shapes.synced !== "same" ||
+            shapes.partsWithoutShape
+          )
+            return yield* publish;
+          const inputs = built.partly
+            ? (comparisonInputs.get(built.partly.made) ?? sources.get(built.partly.made))
+            : comparisonInputs.get(built);
+          const evidence = built.partly && sources.get(built.partly.made);
+          const uncertain = [
+            ...(built.partly?.doubtful.map((p) => p.name) ?? []),
+            ...Object.values(evidence?.estimatedParts ?? {}).map((p) => p.name),
+            ...Object.values(evidence?.missingParts ?? {})
+              .flat()
+              .map((name) => name.replace(/ \(missing .+\)$/, "")),
+            ...(built.coverage?.sizes.flatMap((s) => s.uncertainParts ?? []) ?? []),
+          ];
+          entry.interference = yield* compareDrawing(
+            scope,
+            built,
+            entry.lastCompared ?? null,
+            {
+              path: shapes.onshapePath,
+              modelId: shapes.shapeModelId,
+              ...(built.syncedFaces && { queries: built.syncedFaces }),
+            },
+            {
+              path: cadModelPath(path, stateDir, modelId),
+              modelId,
+              ...(built.namedFaces && { queries: built.namedFaces }),
+              ...(built.ownParts && { added: built.ownParts.map((p) => p.madeBy) }),
+              ...(uncertain.length && { uncertain }),
+              ...((built.partly?.leftOut.length ?? built.leftOut.length) > 0 && {
+                unfinished: true,
+              }),
+              ...(inputs?.origins && { origins: inputs.origins }),
+              ...(inputs?.copies && { copies: inputs.copies }),
+              ...(inputs && "splits" in inputs && inputs.splits && { splits: inputs.splits }),
+            },
+            publish,
+          );
+          entry.lastCompared = built;
         });
       }),
       // Undo is opportunistic. Publish first, then let a newer edit interrupt

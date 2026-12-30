@@ -58,6 +58,7 @@ export default mergeConfig(
         "src/cad-model-worker.ts",
         "src/cad-local-worker.ts",
         "src/cad-estimate-worker.ts",
+        "src/cad-body-worker.ts",
       ],
       // The standard library that cad-local-worker reads.
       copy: [{ from: "../../packages/featurescript/std", to: "dist", rename: "featurescript-std" }],

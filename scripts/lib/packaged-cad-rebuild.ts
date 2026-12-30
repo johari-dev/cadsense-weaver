@@ -56,6 +56,31 @@ try {
 }
 `;
 
+// Compare the same saved drawing twice to check that the packaged worker
+// can load its WASM kernel and return a complete answer.
+const BODY_PROBE = `
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
+const path = process.argv[2];
+const file = { path, modelId: createHash("sha256").update(readFileSync(path)).digest("hex") };
+const worker = new Worker(pathToFileURL(process.argv[1]), {
+  execArgv: [],
+  resourceLimits: { maxOldGenerationSizeMb: 256 },
+  workerData: { before: file, after: file },
+});
+try {
+  const [reply] = await once(worker, "message");
+  if (reply.incomplete !== false || reply.splits.length || reply.overlaps.length)
+    throw new Error("The comparison worker could not check the saved drawing.");
+  console.log("compared");
+} finally {
+  await worker.terminate();
+}
+`;
+
 /** What a built script loads: other scripts beside it, and workers by their address. */
 const LOADED = /(?:\/assets\/|(?:from|import)\s*\(?\s*["'`]\.\/)([\w.-]+\.js)/g;
 
@@ -158,6 +183,16 @@ export const verifyCadRebuild = Effect.fn("verifyCadRebuild")(
     if (estimate.code !== 0 || estimate.output.trim() !== "estimated")
       return yield* fail(`its estimate worker failed. ${estimate.errors.slice(-2_000)}`);
     yield* Effect.log(`[desktop-artifact] Estimated a height edit from ${input.dist}.`);
+    const comparison = yield* run([
+      "--input-type=module",
+      "--eval",
+      BODY_PROBE,
+      path.join(input.dist, "cad-body-worker.mjs"),
+      edit.path,
+    ]);
+    if (comparison.code !== 0 || comparison.output.trim() !== "compared")
+      return yield* fail(`its comparison worker failed. ${comparison.errors.slice(-2_000)}`);
+    yield* Effect.log(`[desktop-artifact] Compared a saved drawing from ${input.dist}.`);
   },
   (effect, { dist }) =>
     effect.pipe(

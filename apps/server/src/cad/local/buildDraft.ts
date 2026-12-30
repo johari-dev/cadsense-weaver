@@ -48,7 +48,13 @@ import {
   simplePlacement,
   previewBodies,
 } from "./previewBodies.ts";
-import { knownParts, originalParts, partByPart, type PartByPart } from "./partByPart.ts";
+import {
+  extrusionCounts,
+  knownParts,
+  originalParts,
+  partByPart,
+  type PartByPart,
+} from "./partByPart.ts";
 import { plateDrawing } from "./plateDrawing.ts";
 import { syncedMirrorPlane } from "./syncedMirrorPlane.ts";
 
@@ -118,6 +124,7 @@ export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
   readonly bodyPreview?: true;
   /** Original solid for each occurrence, including copies in a body drawing. */
   readonly origins?: Readonly<Record<string, string>>;
+  readonly copies?: Readonly<Record<string, string>>;
   readonly sketchSigns?: Readonly<Record<string, readonly [number, number]>>;
   /** Synced sources selected by each successful body operation. */
   readonly targets?: Readonly<Record<string, readonly string[]>>;
@@ -139,6 +146,7 @@ export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
 }
 
 export interface BuiltDraft {
+  readonly extrusions?: Readonly<Record<string, number>>;
   readonly features: ReadonlyArray<CadLocalFeature>;
   readonly stop: CadLocalStop | null;
   /** The model file's bytes, null when no solid came out. */
@@ -1205,6 +1213,7 @@ export const makeBuilder = (
         return {
           ...combined,
           ...estimated,
+          ...(shown.splits && { splits: shown.splits }),
           ...(shown.omittedPartIds && { omittedPartIds: shown.omittedPartIds }),
           variablesByBody,
           drawnVariables,
@@ -1339,6 +1348,7 @@ export const makeBuilder = (
       stop,
       model: model && withLooks(model, looks, order),
       namedFaces: namedFacesOf(rebuild),
+      ...(!stop && { extrusions: extrusionCounts(rebuild, features) }),
       reused,
     };
   };

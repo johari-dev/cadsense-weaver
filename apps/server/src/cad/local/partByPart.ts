@@ -21,6 +21,8 @@ export interface BodyMembership {
 }
 
 export interface PartByPart {
+  /** A size change disconnected a previously single solid at its creator. */
+  readonly splits?: readonly string[];
   /** Only for showing a size edit. Never authorizes sending it. */
   readonly level?: "proven" | "probable";
   /** Onshape's shape with the parts that a change made others in their place. Null when nothing is left. */
@@ -117,9 +119,10 @@ const workIn = (rebuild: Rebuild, featureId: string) => {
   const makers = new Set<string>();
   const seeds = new Set<string>();
   const consumed = new Set<string>();
-  if (index < 0 || rebuild.leftOut.includes(featureId)) return { makers, seeds, consumed };
+  let solids = 0;
+  if (index < 0 || rebuild.leftOut.includes(featureId)) return { makers, seeds, consumed, solids };
   const [had, has] = [rebuild.models[index]!.geometry, rebuild.models[index + 1]!.geometry];
-  if (had === has) return { makers, seeds, consumed };
+  if (had === has) return { makers, seeds, consumed, solids };
   const bodies = new Set<string>();
   for (const one of has.entities.values())
     if (had.entities.get(one.id) !== one) bodies.add(one.body);
@@ -127,6 +130,15 @@ const workIn = (rebuild: Rebuild, featureId: string) => {
   for (const id of bodies) {
     const before = had.entities.get(id);
     const after = has.entities.get(id);
+    if (
+      !before &&
+      after &&
+      isPart(after) &&
+      after.bodyType === "SOLID" &&
+      after.createdBy.length === 1 &&
+      after.createdBy[0] === featureId
+    )
+      solids++;
     if (before && !after && isPart(before))
       for (const maker of makersOf(before)) consumed.add(maker);
     for (const body of [before, after])
@@ -141,8 +153,24 @@ const workIn = (rebuild: Rebuild, featureId: string) => {
       }
     }
   }
-  return { makers, seeds, consumed };
+  return { makers, seeds, consumed, solids };
 };
+
+const newExtrusion = (row: OnshapeFeature) =>
+  !row.namespace &&
+  row.featureType === "extrude" &&
+  Array.isArray(row.parameters) &&
+  row.parameters.some(
+    (p) => isJsonObject(p) && p.parameterId === "operationType" && p.value === "NEW",
+  );
+
+/** Count the original blank before later cuts or deletions change its bodies. */
+export const extrusionCounts = (rebuild: Rebuild, features: readonly OnshapeFeature[]) =>
+  Object.fromEntries(
+    features
+      .filter(newExtrusion)
+      .map(({ featureId }) => [featureId, workIn(rebuild, featureId).solids] as const),
+  );
 
 /** Follow a swept body's boundary through the sketch region to the original drawn curves.
  * Split or overlapping curves do not identify a region uniquely. Never compare transient ids
@@ -389,6 +417,28 @@ export const partByPart = ({
     return work;
   };
   const works = new Map<string, ReadonlySet<string>>();
+  // Inspect the blank immediately after its extrusion. Later failed cuts
+  // can leave the original plate on screen even when the new pad broke off.
+  const splits = changed.flatMap((row) => {
+    const id = row.featureId;
+    if (
+      !newExtrusion(row) ||
+      !row.name.trim() ||
+      isUnseen(row) ||
+      edited.has(id) ||
+      base.work.get(id)?.solids !== 1
+    )
+      return [];
+    const inputs = changes.shapedBy.get(id);
+    if (
+      !inputs?.size ||
+      [...inputs].some(
+        (parent) => edited.has(parent) || leftOut.has(parent) || wasLeftOut.has(parent),
+      )
+    )
+      return [];
+    return draftWork(id).solids > 1 ? [row.name] : [];
+  });
   /** That, now and before. What it cuts here it can miss in Onshape, and the other way round. */
   const workOf = ({ featureId }: OnshapeFeature) => {
     const work =
@@ -839,6 +889,7 @@ export const partByPart = ({
       ...(syncedPartId !== undefined && { syncedPartId }),
     })),
     ...(membership.size && { membership: Object.fromEntries(membership) }),
+    ...(splits.length && { splits }),
     ...(omittedPartIds.length && { omittedPartIds }),
     missesParts: missesParts || omittedPartIds.length > 0,
     withheld,

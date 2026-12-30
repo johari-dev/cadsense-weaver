@@ -20,6 +20,7 @@ import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import { isAsAnswered } from "../../../cad/batch/sameFeatureJson.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
+import { warningLines } from "../../../cad/local/drawingWarnings.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { diffFeatures, sameJson } from "../../../cad/mirror/featureList.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
@@ -33,6 +34,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { RequestedView, resolveViews } from "./userView.ts";
 import { changeLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
+import { matchesDraft } from "./rebuilt.ts";
 import { settled } from "./settled.ts";
 import { omittedNames, sizeNotes } from "./sizeNotes.ts";
 
@@ -472,6 +474,11 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
                 )
               : null;
 
+        const checked =
+          localDraft && !onshape
+            ? (yield* (yield* CadLocalRebuilds.CadLocalRebuilds).current({ threadId })).result
+            : null;
+
         // The renderer may have waited behind another drawing or a large model.
         if ((!onshape && !milestone) || shape.branch) {
           const mirror = yield* CadMirror.CadMirror;
@@ -523,6 +530,11 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           draftRevision: draft.revision,
           notShown: firstOf(notShown),
           notes: [
+            ...(checked &&
+            matchesDraft(checked, draft) &&
+            (checked.partly?.modelId ?? checked.modelId) === shape.modelId
+              ? warningLines(checked, "view")
+              : []),
             ...directions,
             ...(milestone?.since ?? []),
             ...sizeNotes(partialSizes, new Set(omitted)),

@@ -16,6 +16,7 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "utf-8-validate",
   // Loads its WASM file from beside itself.
   "replicad-opencascadejs",
+  "manifold-3d",
 ] as const;
 
 // Match Cursor dependency boundaries so zod does not externalize zod-to-json-schema.
