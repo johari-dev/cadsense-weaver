@@ -1328,7 +1328,12 @@ it("draws the open model again after the GPU is lost", async () => {
   const resume = app.holdDownloads();
   app.fake.lose();
   await app.until("still");
-  await vi.waitFor(() => expect(app.viewers).toHaveLength(2));
+  // The still can appear before the model read that starts the replacement download.
+  while (app.downloads.length < 2) {
+    expect(app.seen()).toBe("red");
+    await frame();
+  }
+  expect(app.viewers).toHaveLength(2);
   const replacement = app.fake;
   const drawn = replacement.holdAnswers();
   resume();
