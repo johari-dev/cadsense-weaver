@@ -128,7 +128,7 @@ export const layer = Layer.mergeAll(
                     .pipe(withDrawingWarnings),
                 ),
               )
-            : rebuilds.watch(input),
+            : rebuilds.watch(input).pipe(withDrawingWarnings),
         [CAD_WS_METHODS.rebuildMilestone]: (input) => rebuilds.rebuildMilestone(input),
       });
     }),
