@@ -204,7 +204,7 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
   });
   for (const { featureId, name, drawn } of before.features) {
     // An uncertain deletion can still have removed a solid from the worker
-    // drawing. Estimates never apply deletions of synced features.
+    // drawing. An estimate records every removal it applied as drawn.
     const deleted =
       !previous.estimate &&
       previous.edits.operations.some(
@@ -436,9 +436,15 @@ export const sizePictures = Effect.fnUntraced(function* (
                   f.featureType === "deleteBodies"),
             );
             if (required.some((f) => !edits?.includes(f))) return null;
-            // A ranked pick must account for bodies that an omitted addition could create.
-            const omitted = preview.workingFeatures
-              .filter((f) => !synced.has(f.featureId) && !edits?.includes(f) && !f.suppressed)
+            // A full estimate applies one size. Another change can alter the
+            // winning body of a ranked pick just as a skipped addition can.
+            const skipped = preview.workingFeatures
+              .filter(
+                (f) =>
+                  !synced.has(f.featureId) &&
+                  !edits?.includes(f) &&
+                  (!f.suppressed || f.suppressionConfigured),
+              )
               .map((f) => f.featureId);
             if (yield* assemblies.readFrom(input)) return null;
             const { source } = draft.manifest;
@@ -496,6 +502,10 @@ export const sizePictures = Effect.fnUntraced(function* (
                 held ? "sketch" : "height",
               ].join("/");
               if (disabled.has(key) || checking.has(key)) continue;
+              const omitted = [
+                ...skipped,
+                ...draft.variableChanges.filter((v) => v !== change).map((v) => "#" + v.name),
+              ];
               const drawn = yield* estimate({
                 path: base.onshapePath,
                 value,
