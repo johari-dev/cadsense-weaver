@@ -4659,6 +4659,9 @@
   "b9051a0c8a181f6a": "Sammanslagningen för in Onshapes form i din huvudarbetsyta. Titta på den först, eller låt agenten rätta utkastet.",
   "c6382c9f960ca85f": "Onshape byggde samma form som den här datorn.",
   "3a6493181d9b4b7d": "Weaver kunde inte jämföra Onshapes form med en från den här datorn. Titta på modellen innan du slår samman.",
+  "033e93d4d9fd8bce": [["first"], " överlappar nu ", ["second"], "."],
+  "44e86d221dc72010": [["name"], " skulle delas upp i två solida kroppar."],
+  "ae3bceb09eeaa559": [["name"], " skulle delas upp i ", ["count"], " solida kroppar."],
   "baf28328121ce132": ["Onshape kunde inte bygga ”", ["name"], "”."],
   "91e670fba94cdf42": ["Onshape byggde ”", ["name"], "” annorlunda."],
   "18847854886b5c07": [
@@ -4669,6 +4672,7 @@
   "182bd9d9b58904d8": ["På vissa delar kanske ”", ["name"], "” inte syns ännu."],
   "ec25b017f9ec1859": ["Det går inte att rita ”", ["name"], "” och ", ["count"], " till här än."],
   "b6d2f2ef937c6e54": ["Det går inte att rita ”", ["name"], "” här än."],
+  "53ae11ac35051433": ["+", ["count"], " till"],
   "5ce0a9e744bc0d05": "Former",
   "561cb97be847181e": "Onshape",
   "61686342cd2d193a": "Ändringen kanske inte syns",

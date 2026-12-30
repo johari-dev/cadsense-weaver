@@ -4680,6 +4680,9 @@
   "b9051a0c8a181f6a": "A mesclagem leva a forma do Onshape para seu espaço de trabalho principal. Veja-a primeiro ou deixe o agente corrigir o rascunho.",
   "c6382c9f960ca85f": "O Onshape construiu a mesma forma que este computador.",
   "3a6493181d9b4b7d": "O Weaver não conseguiu comparar a forma do Onshape com uma deste computador. Veja o modelo antes de mesclar.",
+  "033e93d4d9fd8bce": [["first"], " agora se sobrepõe a ", ["second"], "."],
+  "44e86d221dc72010": [["name"], " seria dividido em dois sólidos."],
+  "ae3bceb09eeaa559": [["name"], " seria dividido em ", ["count"], " sólidos."],
   "baf28328121ce132": ["O Onshape não conseguiu gerar “", ["name"], "”."],
   "91e670fba94cdf42": ["O Onshape gerou “", ["name"], "” de outra forma."],
   "18847854886b5c07": [
@@ -4696,6 +4699,7 @@
     " aqui."
   ],
   "b6d2f2ef937c6e54": ["Ainda não é possível desenhar “", ["name"], "” aqui."],
+  "53ae11ac35051433": ["+", ["count"], " mais"],
   "5ce0a9e744bc0d05": "Formas",
   "561cb97be847181e": "Onshape",
   "61686342cd2d193a": "A alteração pode não aparecer",

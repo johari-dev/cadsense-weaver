@@ -4933,6 +4933,9 @@
   "b9051a0c8a181f6a": "Scalenie przeniesie kształt z Onshape do głównego obszaru roboczego. Najpierw go obejrzyj albo pozwól agentowi poprawić wersję roboczą.",
   "c6382c9f960ca85f": "Onshape zbudował ten sam kształt co ten komputer.",
   "3a6493181d9b4b7d": "Weaver nie mógł porównać kształtu z Onshape z kształtem z tego komputera. Obejrzyj model przed scaleniem.",
+  "033e93d4d9fd8bce": [["first"], " i ", ["second"], " teraz na siebie nachodzą."],
+  "44e86d221dc72010": ["Część ", ["name"], " podzieliłaby się na dwie bryły."],
+  "ae3bceb09eeaa559": ["Liczba brył po podziale części ", ["name"], " wyniosłaby ", ["count"], "."],
   "baf28328121ce132": ["Nie udało się utworzyć „", ["name"], "” w Onshape."],
   "91e670fba94cdf42": ["W Onshape element „", ["name"], "” ma inny kształt."],
   "18847854886b5c07": [
@@ -4947,6 +4950,7 @@
   ],
   "ec25b017f9ec1859": ["Nie można tu jeszcze narysować „", ["name"], "” i ", ["count"], " innych."],
   "b6d2f2ef937c6e54": ["Nie można tu jeszcze narysować „", ["name"], "”."],
+  "53ae11ac35051433": ["+", ["count"], " więcej"],
   "5ce0a9e744bc0d05": "Kształty",
   "561cb97be847181e": "Onshape",
   "61686342cd2d193a": "Zmiana może być niewidoczna",

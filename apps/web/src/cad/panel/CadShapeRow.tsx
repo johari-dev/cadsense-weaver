@@ -159,6 +159,29 @@ export function CadShapeRow(props: {
     seen.preview.batchId === file?.batchId &&
     seen.modelId === file.modelId;
   const localOnScreen = onDraft && !seen.preview && seen.modelId === model;
+  // A repaint can retire an omission, but it may be an estimate. Wait
+  // for the viewer to identify the file before announcing its warnings.
+  const warnings =
+    localOnScreen &&
+    !props.seen?.repainted &&
+    shown === "local" &&
+    rebuild.warnings?.draftRevision === seen.draftRevision &&
+    rebuild.warnings.modelId === seen.modelId &&
+    (!rebuild.result?.coverage || drawingCoverage(copy, rebuild.result))
+      ? rebuild.warnings
+      : undefined;
+  const confirmed = warnings
+    ? [
+        ...warnings.overlaps.map(
+          ([first, second]) => gt`${{ first }} now overlaps the ${{ second }}.`,
+        ),
+        ...warnings.splits.map(({ name, solids }) =>
+          solids === 2
+            ? gt`${{ name }} would split into two solids.`
+            : gt`${{ name }} would split into ${{ count: solids }} solids.`,
+        ),
+      ]
+    : [];
   const cause =
     localOnScreen || props.check.cause?._tag === "failed" ? props.check.cause : undefined;
   const current = props.draft?.revision === copy.draftRevision ? props.draft : null;
@@ -276,18 +299,19 @@ export function CadShapeRow(props: {
         rank(edit) === rank(lead) &&
         edit.uncertainParts?.some((part) => part.endsWith(uncheckedThickness)),
     );
-  const omission =
+  const drawingNotice =
     !checkedOnScreen &&
     !cause &&
     !(props.pickedVersion && shown === "synced") &&
-    (names.length > 0 || !!quick);
+    (confirmed.length > 0 || names.length > 0 || !!quick);
   const issue =
     cause?._tag === "failed" ? (
       gt`Onshape couldn’t build “${{ name: problemName(cause.problem) }}”.`
     ) : cause ? (
       gt`Onshape built “${{ name: cause.name }}” differently.`
-    ) : omission ? (
-      <UndrawnEdits
+    ) : drawingNotice ? (
+      <DrawingNotice
+        confirmed={confirmed}
         actions={actions}
         names={names}
         edits={showRows ? [] : missing}
@@ -633,7 +657,7 @@ export function CadShapeRow(props: {
                   "relative flex flex-col gap-0.5 wrap-anywhere empty:sr-only",
                 )}
               >
-                {omission
+                {drawingNotice
                   ? shownNews?.title
                   : shownNews && (
                       <p
@@ -1103,7 +1127,8 @@ function NoticeDetails({ names, actions, edits, pending }: UndrawnChanges) {
   );
 }
 
-function UndrawnEdits({
+function DrawingNotice({
+  confirmed,
   actions,
   names,
   edits,
@@ -1111,11 +1136,13 @@ function UndrawnEdits({
   quick,
   pending,
 }: UndrawnChanges & {
+  readonly confirmed: readonly string[];
   readonly thickness: string | undefined;
   readonly quick: string | undefined;
 }) {
   const gt = useGT();
   const trigger = useRef<HTMLButtonElement>(null);
+  const more = confirmed.length + names.length - 1;
   const name = names[0];
   const warning = quick
     ? gt`Quick picture: “${{ name: quick }}” couldn’t be checked on this computer.`
@@ -1153,15 +1180,29 @@ function UndrawnEdits({
   return (
     <p className="flex h-14 items-center justify-center font-medium">
       <Popover>
-        <PopoverTrigger ref={trigger} openOnHover className="cursor-pointer">
-          <span className="line-clamp-3 text-center leading-4">
-            {warning}
-            {warning && text ? " " : null}
-            {text}
-            {(missing || uncertain || mixed || thickness) && names.length > 1
-              ? ` +${names.length - 1}`
-              : null}
-          </span>
+        <PopoverTrigger ref={trigger} openOnHover className="min-w-0 cursor-pointer">
+          {confirmed.length ? (
+            <span className="block text-center leading-3.5">
+              <span className="inline-block max-w-full align-middle text-warning-foreground">
+                <span className="line-clamp-3">{confirmed[0]}</span>
+              </span>
+              {more > 0 && (
+                <span className="align-middle whitespace-nowrap text-muted-foreground">
+                  {" "}
+                  {gt`+${{ count: more }} more`}
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="line-clamp-3 text-center leading-4">
+              {warning}
+              {warning && text ? " " : null}
+              {text}
+              {(missing || uncertain || mixed || thickness) && names.length > 1
+                ? ` +${names.length - 1}`
+                : null}
+            </span>
+          )}
         </PopoverTrigger>
         <PopoverPopup
           side="top"
@@ -1184,6 +1225,9 @@ function UndrawnEdits({
             }}
             className="max-h-[min(var(--half-frame,45dvh),calc(var(--available-height)-0.75rem))] space-y-2 overflow-y-auto overscroll-contain leading-snug"
           >
+            {confirmed.length > 0 && (
+              <ul className="space-y-1 text-warning-foreground">{partNames(confirmed)}</ul>
+            )}
             {names.length ? (
               <NoticeDetails
                 names={names}

@@ -1591,14 +1591,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const before = base.extrusions;
       const after = built.extrusions;
       const edited = changedIds(draft);
-      const splits = draft.workingFeatures.flatMap(({ featureId, name }) =>
-        !edited.has(featureId) &&
-        before[featureId] === 1 &&
-        (after[featureId] ?? 0) > 1 &&
-        name.trim()
-          ? [name]
-          : [],
-      );
+      const splits = draft.workingFeatures.flatMap(({ featureId, name }) => {
+        const solids = after[featureId] ?? 0;
+        return !edited.has(featureId) && before[featureId] === 1 && solids > 1 && name.trim()
+          ? [{ name, solids }]
+          : [];
+      });
       if (splits.length) comparisonInputs.set(result, { splits });
     }
     return result;

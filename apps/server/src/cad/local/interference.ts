@@ -112,7 +112,7 @@ export function interference(
   const a = input.main ? scene(kernel, read(input.before), input.before, budget, mainKeys) : synced;
   const b = scene(kernel, read(input.after), input.after, budget, mainKeys);
   const overlaps: BodyWarnings["overlaps"] = [];
-  const splits: string[] = [];
+  const splits: BodyWarnings["splits"] = [];
   let incomplete = false;
   const paired: { main?: Solid; old?: Solid; now: Solid; stationary: boolean; changed: boolean }[] =
     [];
@@ -143,14 +143,11 @@ export function interference(
       );
     if (!sameMesh)
       try {
-        if (
-          !now.uncertain &&
-          !old.uncertain &&
-          count(old) === 1 &&
-          count(now) > 1 &&
-          (!main || main === old || count(main) === 1)
-        )
-          splits.push(now.part.name);
+        if (!now.uncertain && !old.uncertain && count(old) === 1) {
+          const solids = count(now);
+          if (solids > 1 && (!main || main === old || count(main) === 1))
+            splits.push({ name: now.part.name, solids });
+        }
       } catch {
         if (budget.triangles < 0) throw new Error("Comparison budget exhausted");
         incomplete = true;
@@ -189,7 +186,9 @@ export function interference(
           ({ now, old, stationary }) =>
             now.uncertain || old?.uncertain || (stationary && old && hadOverlap(old)),
         );
-        overlaps.push({ parts: [x.now.part.name, y.now.part.name], possible });
+        // A stationary part can be remeshed. Name the moving part first in the notice.
+        const [first, second] = x.stationary && !y.stationary ? [y, x] : [x, y];
+        overlaps.push({ parts: [first.now.part.name, second.now.part.name], possible });
       } catch {
         if (budget.triangles < 0) throw new Error("Comparison budget exhausted");
         incomplete = true;

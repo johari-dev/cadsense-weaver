@@ -380,6 +380,17 @@ export const CadLocalRebuild = Schema.Struct({
    * after an import or a sync that changed the features.
    */
   result: Schema.NullOr(CadLocalResult),
+  /** Confirmed warnings for this drawing only. A late check can update them without a rebuild. */
+  warnings: Schema.optionalKey(
+    Schema.Struct({
+      draftRevision: NonNegativeInt,
+      modelId: TrimmedNonEmptyString,
+      overlaps: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+      splits: Schema.Array(
+        Schema.Struct({ name: Schema.String, solids: Schema.Int.check(Schema.isGreaterThan(1)) }),
+      ),
+    }),
+  ),
   estimate: Schema.optionalKey(CadSizeEstimate),
   /** Keep this already displayed picture. Its id and revision are the old
    * picture's. Coverage describes the current draft against that picture. */

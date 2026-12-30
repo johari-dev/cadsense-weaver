@@ -4691,6 +4691,9 @@
   "b9051a0c8a181f6a": "Das Zusammenführen bringt Onshapes Form in deinen Hauptarbeitsbereich. Sieh sie dir zuerst an oder lass den Agenten den Entwurf korrigieren.",
   "c6382c9f960ca85f": "Onshape hat dieselbe Form gebaut wie dieser Computer.",
   "3a6493181d9b4b7d": "Weaver konnte Onshapes Form nicht mit einer von diesem Computer vergleichen. Sieh dir das Modell an, bevor du zusammenführst.",
+  "033e93d4d9fd8bce": [["first"], " überschneidet sich jetzt mit ", ["second"], "."],
+  "44e86d221dc72010": [["name"], " würde sich in zwei Volumenkörper teilen."],
+  "ae3bceb09eeaa559": [["name"], " würde sich in ", ["count"], " Volumenkörper teilen."],
   "baf28328121ce132": ["Onshape konnte „", ["name"], "“ nicht erstellen."],
   "91e670fba94cdf42": ["Onshape hat „", ["name"], "“ anders erstellt."],
   "18847854886b5c07": [
@@ -4711,6 +4714,7 @@
     " weitere können hier noch nicht gezeichnet werden."
   ],
   "b6d2f2ef937c6e54": ["„", ["name"], "“ kann hier noch nicht gezeichnet werden."],
+  "53ae11ac35051433": ["+", ["count"], " weitere"],
   "5ce0a9e744bc0d05": "Formen",
   "561cb97be847181e": "Onshape",
   "61686342cd2d193a": "Änderung möglicherweise nicht sichtbar",

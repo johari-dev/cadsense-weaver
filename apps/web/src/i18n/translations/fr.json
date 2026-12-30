@@ -4692,6 +4692,9 @@
   "b9051a0c8a181f6a": "La fusion place la forme d'Onshape dans votre espace de travail principal. Regardez-la d'abord, ou laissez l'agent corriger le brouillon.",
   "c6382c9f960ca85f": "Onshape a construit la même forme que cet ordinateur.",
   "3a6493181d9b4b7d": "Weaver n'a pas pu comparer la forme d'Onshape à une forme de cet ordinateur. Regardez le modèle avant de fusionner.",
+  "033e93d4d9fd8bce": [["first"], " chevauche maintenant ", ["second"], "."],
+  "44e86d221dc72010": [["name"], " se diviserait en deux solides."],
+  "ae3bceb09eeaa559": [["name"], " se diviserait en ", ["count"], " solides."],
   "baf28328121ce132": ["Onshape n’a pas pu générer « ", ["name"], " »."],
   "91e670fba94cdf42": ["Onshape a généré « ", ["name"], " » différemment."],
   "18847854886b5c07": [
@@ -4708,6 +4711,7 @@
     " de plus pour le moment."
   ],
   "b6d2f2ef937c6e54": ["Impossible de dessiner ici « ", ["name"], " » pour le moment."],
+  "53ae11ac35051433": ["+", ["count"], " de plus"],
   "5ce0a9e744bc0d05": "Formes",
   "561cb97be847181e": "Onshape",
   "61686342cd2d193a": "Modification peut-être non visible",
