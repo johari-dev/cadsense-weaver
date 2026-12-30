@@ -1066,8 +1066,7 @@ const splitDiscs = (positions: number[], depth: string) => {
   return [{ ...sketch, entities }, extrude!] as const;
 };
 
-// With no usable profile, only an untouched, unique maker can carry the
-// original occurrence through a new sketch. Never match siblings by order.
+// A cut can modify a single survivor. It cannot tell siblings apart.
 it.each(["unused", "cut", "siblings", "inserted"])(
   "checks an added sketch before matching a resized split disc (%s)",
   (mode) => {
@@ -1084,14 +1083,139 @@ it.each(["unused", "cut", "siblings", "inserted"])(
     const result = builder().buildPartly(given(after), { ...given(before), onshape })!;
     expect(result.made).toHaveLength(positions.length);
     expect(result.made.flatMap((part) => part.syncedPartId ?? [])).toEqual(
-      mode === "unused" ? ["J0"] : [],
+      mode === "siblings" ? [] : ["J0"],
     );
+    for (const body of result.made) {
+      const evidence = result.membership?.[body.partId];
+      expect(evidence?.makers).toContain("Pair");
+      expect(evidence?.replaces.toSorted()).toEqual(mode === "siblings" ? ["J0", "J1"] : ["J0"]);
+      expect(!!evidence?.uncertain).toBe(mode === "siblings");
+    }
   },
 );
 
+it("counts both halves when a new cut splits one resized solid", () => {
+  const before = splitDiscs([0], "10 mm");
+  const slot = (id: string, yCenter: number) => {
+    const [sketch, cut] = disc(id, 0, "20 mm", { cuts: "Pair", radius: 3.5 });
+    const circle = sketch!.entities![0]!;
+    return [
+      { ...sketch, entities: [{ ...circle, geometry: { ...circle.geometry, yCenter } }] },
+      cut!,
+    ];
+  };
+  const after = [...splitDiscs([0], "15 mm"), ...slot("Lower", -0.0025), ...slot("Upper", 0.0025)];
+  const result = builder().buildPartly(given(after), {
+    ...given(before),
+    onshape: asOnshape(before),
+  })!;
+  expect(result.made).toHaveLength(2);
+  for (const body of result.made) {
+    expect.soft(body.syncedPartId).toBeUndefined();
+    expect.soft(result.membership?.[body.partId]?.uncertain).toBeDefined();
+  }
+});
+
+it("tracks a resized plate when a new boss adds material", () => {
+  const before = disc("Plate", 0, "10 mm");
+  const [sketch, boss] = disc("Boss", 0, "20 mm", { cuts: "Plate", radius: 2 });
+  const after = [
+    ...disc("Plate", 0, "15 mm"),
+    sketch!,
+    {
+      ...boss,
+      parameters: boss!.parameters.map((p) =>
+        p.parameterId === "operationType" ? { ...p, value: "ADD" } : p,
+      ),
+    },
+  ];
+  const result = builder().buildPartly(given(after), {
+    ...given(before),
+    onshape: asOnshape(before),
+  })!;
+  expect(result.made).toMatchObject([{ syncedPartId: "JPlate" }]);
+});
+
+it("does not transfer identity when a different deletion consumes the other sibling", () => {
+  const pair = splitDiscs([0, 0.03], "10 mm");
+  const remove = (x: number) => ({
+    btType: "BTMFeature-134",
+    featureId: "Delete" + x,
+    featureType: "deleteBodies",
+    name: "Delete",
+    suppressed: false,
+    parameters: [
+      query("entities", `qClosestTo(${bodyOf("Pair")}, vector(${x}, 0, 5) * millimeter)`),
+    ],
+  });
+  const before = [...pair, remove(0)];
+  const after = [...pair, { ...remove(0), suppressed: true }, remove(30)];
+  const result = builder().buildPartly(given(after), {
+    ...given(before),
+    onshape: asOnshape(before),
+  })!;
+  expect(result.made).toHaveLength(1);
+  expect(result.made[0]?.syncedPartId).toBeUndefined();
+});
+
+it("keeps a single maker when the same sketch line now crosses the circle", () => {
+  const [sketch, extrude] = splitDiscs([0], "10 mm");
+  const before = [
+    {
+      ...sketch,
+      entities: sketch.entities.map((e) =>
+        e.entityId === "line0" ? { ...e, geometry: { ...e.geometry, pntX: 0.006 } } : e,
+      ),
+    },
+    extrude,
+  ];
+  const result = builder().buildPartly(given(splitDiscs([0], "15 mm")), {
+    ...given(before),
+    onshape: asOnshape(before),
+  })!;
+  expect(result.made).toMatchObject([{ syncedPartId: "JPair" }]);
+});
+
+it("does not give a union of two synced solids the first solid's identity", () => {
+  const before = [...splitDiscs([0], "10 mm"), ...disc("Second", 7, "8 mm")];
+  const join = {
+    btType: "BTMFeature-134",
+    featureId: "Join",
+    featureType: "booleanBodies",
+    name: "Join",
+    suppressed: false,
+    parameters: [
+      choice("operationType", "BooleanOperationType", "UNION"),
+      query("tools", `qUnion([${bodyOf("Pair")}, ${bodyOf("Second")}])`),
+    ],
+  };
+  const result = builder().buildPartly(given([...before, join]), {
+    ...given(before),
+    onshape: asOnshape(before),
+  })!;
+  expect(result.made).toHaveLength(1);
+  const body = result.made[0]!;
+  expect(body.syncedPartId).toBeUndefined();
+  expect(result.membership?.[body.partId]?.replaces).toEqual([]);
+  expect(result.membership?.[body.partId]?.uncertain).toBeDefined();
+});
+
+it("requires distinct synced ids before replacing a group of siblings", () => {
+  const before = splitDiscs([0, 0.03], "10 mm");
+  const result = builder().buildPartly(given(splitDiscs([0, 0.03], "15 mm")), {
+    ...given(before),
+    onshape: asOnshape(before),
+  })!;
+  expect(result.made).toHaveLength(2);
+  for (const body of result.made) {
+    expect(result.membership?.[body.partId]?.replaces).toEqual([]);
+    expect(result.membership?.[body.partId]?.uncertain).toBeDefined();
+  }
+});
+
 // The same maker can switch regions without changing the number of bodies.
 // Neither half-disc has a unique profile to contradict a false match.
-it.each([false, true])("rejects a switched split region (trailing sketch %s)", (trailing) => {
+it.each(["alone", "trailing sketch", "pattern"])("rejects a switched split region (%s)", (mode) => {
   const region = (x: number) => {
     const [sketch, extrude] = splitDiscs([0, 0.03], "10 mm");
     return [
@@ -1107,20 +1231,28 @@ it.each([false, true])("rejects a switched split region (trailing sketch %s)", (
             : p,
         ),
       },
+      ...(mode === "pattern" ? [repeatPair(bodyOf("Pair"))] : []),
     ];
   };
   const before = region(-2);
-  const after = [...region(28), ...(trailing ? [disc("Extra", 80, "5 mm")[0]!] : [])];
+  const after = [
+    ...region(28),
+    ...(mode === "trailing sketch" ? [disc("Extra", 80, "5 mm")[0]!] : []),
+  ];
+  const from = readShapeFile(asOnshape(before));
   const result = builder().buildPartly(given(after), {
     ...given(before),
-    onshape: asOnshape(before),
+    onshape: joinParts(
+      from.header.parts.map((part, i) => ({ from, part: { ...part, partId: "J" + i } })),
+    )!,
   });
-  expect(result?.made).toHaveLength(1);
+  const count = mode === "pattern" ? 3 : 1;
+  expect(result?.made).toHaveLength(count);
   const { header } = readShapeFile(result!.file!);
-  expect(header.parts).toHaveLength(1);
+  expect(header.parts).toHaveLength(count);
   expect(header.bounds.min[0]).toBeCloseTo(0.025, 5);
-  expect(header.bounds.max[0]).toBeCloseTo(0.03, 5);
-  expect(result!.made[0]).not.toHaveProperty("syncedPartId");
+  expect(header.bounds.max[0]).toBeCloseTo(mode === "pattern" ? 0.23 : 0.03, 5);
+  for (const body of result!.made) expect(body).not.toHaveProperty("syncedPartId");
 });
 
 // Changing a loft section or consuming the opposite sibling can leave one
@@ -1191,6 +1323,71 @@ it.each(["loft", "deleteBodies", "booleanBodies"])(
     }
   },
 );
+
+// Neither an unrelated redraw nor a new creator reusing the old name
+// determines which split outline supplied a resized solid.
+it.each(["other sketch", "own sketch", "pattern", "new creator"])(
+  "checks the source of an unprofiled solid after a redraw (%s)",
+  (mode) => {
+    const spare = disc("Spare", 50, "2 mm")[0]!;
+    const copies = mode === "pattern" ? [repeatPair(bodyOf("Pair"))] : [];
+    const before = [spare, ...splitDiscs([0], "10 mm"), ...copies];
+    const [sketch, extrude] = splitDiscs([0], "15 mm");
+    const after = [
+      mode === "other sketch" ? { ...spare, entities: [] } : spare,
+      mode === "own sketch" || mode === "pattern"
+        ? {
+            ...sketch,
+            entities: sketch.entities.map((entity) => ({
+              ...entity,
+              entityId: "new-" + entity.entityId,
+            })),
+          }
+        : sketch,
+      mode === "new creator" ? { ...extrude, featureId: "Replacement" } : extrude,
+      ...copies,
+    ];
+    const from = readShapeFile(asOnshape(before));
+    const result = builder().buildPartly(given(after), {
+      ...given(before),
+      onshape: joinParts(
+        from.header.parts.map((part, i) => ({ from, part: { ...part, partId: "J" + i } })),
+      )!,
+    })!;
+    expect(result.made).toHaveLength(mode === "pattern" ? 3 : 1);
+    for (const body of result.made) {
+      const evidence = result.membership?.[body.partId];
+      expect(body.syncedPartId).toBe(mode === "other sketch" ? "J0" : undefined);
+      expect(evidence?.replaces).toEqual(mode === "other sketch" ? ["J0"] : []);
+      expect(!!evidence?.uncertain).toBe(mode === "own sketch" || mode === "pattern");
+    }
+  },
+);
+
+it("follows a redrawn face through an extrude, stopping at an independent sketch", () => {
+  const on = 'qCapEntity(makeId("Base"), CapType.END, EntityType.FACE)';
+  const thick = disc("Thick", 0, "4 mm")[1]!;
+  const fromFace = {
+    ...thick,
+    parameters: thick.parameters.map((p) =>
+      p.parameterId === "entities" ? query("entities", on) : p,
+    ),
+  };
+  const rest = [fromFace, ...disc("Pin", 15, "6 mm", { on })];
+  const before = [...disc("Base", 0, "10 mm"), ...rest];
+  const [sketch, extrude] = disc("Base", 0, "15 mm");
+  const after = [
+    { ...sketch, entities: [{ ...sketch!.entities![0]!, entityId: "new" }] },
+    extrude!,
+    ...rest,
+  ];
+  const result = builder().buildPartly(given(after), {
+    ...given(before),
+    onshape: asOnshape(before),
+  })!;
+  expect(result.made).toHaveLength(3);
+  expect(result.made.flatMap((part) => part.syncedPartId ?? [])).toEqual(["JPin"]);
+});
 
 // A divided circle still makes one cylinder, but the split curves cannot
 // prove which cylinder is which when the two sets of regions trade places.

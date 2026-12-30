@@ -955,6 +955,7 @@ export const makeBuilder = (
         {
           file: source,
           made: shown.made,
+          ...(shown.membership && { membership: shown.membership }),
           doubtful: shown.doubtful,
           ...(shown.omittedPartIds && { omittedPartIds: shown.omittedPartIds }),
           omitted: states
