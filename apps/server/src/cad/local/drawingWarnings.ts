@@ -120,27 +120,34 @@ export function warningLines(
   if (!report || report.picture.modelId !== (result.partly?.modelId ?? result.modelId)) return [];
   const { warnings } = report;
   const { splits, overlaps } = confirmed(report);
-  const lines = [
+  const findings = [
     ...overlaps.map(([a, b]) => `“${label(a)}” now overlaps “${label(b)}”.`),
     ...splits.map(({ name }) => `“${label(name)}” would split into separate solids.`),
-    ...(warnings?.overlaps ?? []).flatMap(({ parts: [a, b], possible }) =>
-      possible ? [`Possible new overlap between “${label(a)}” and “${label(b)}”.`] : [],
-    ),
   ].filter((line) => !seen?.has(line));
+  const possible = (warnings?.overlaps ?? [])
+    .flatMap(({ parts: [a, b], possible }) =>
+      possible ? [`Possible new overlap between “${label(a)}” and “${label(b)}”.`] : [],
+    )
+    .filter((line) => !seen?.has(line));
+  const lines = [...findings, ...possible];
   // Leave room for the guidance, count and check status in the 500-character line.
   const shown: string[] = [];
   for (const line of lines.slice(0, 3)) {
-    if ([...shown, line].join(" ").length > 285) break;
+    if ([...shown, line].join(" ").length > (possible.length ? 235 : 285)) break;
     seen?.add(line);
     shown.push(line);
   }
   if (lines.length > shown.length)
     shown.push(`${lines.length - shown.length} more drawing warnings.`);
   if (lines.length && report.skipped) shown.unshift("Since the last check,");
-  if (lines.length)
+  if (findings.length)
     shown.push(
-      "Tell the user in one sentence. Keep the requested edit and only make repairs if asked.",
+      possible.length
+        ? "Tell the user only confirmed findings in one sentence."
+        : "Tell the user in one sentence.",
     );
+  if (possible.length) shown.push("Keep possible overlaps private.");
+  if (lines.length) shown.push("Keep the requested edit and only make repairs if asked.");
   if (mode === "check") {
     if (!warnings) shown.push("The interference check is still running.");
     else if (warnings.incomplete) shown.push("Some parts could not be checked for interference.");

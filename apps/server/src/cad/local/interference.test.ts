@@ -253,11 +253,24 @@ it.live("warns only for new interference and splits, and clears on Undo", () =>
     );
     const view = warningLines(draft, "view", reported).join(" ");
     assert.match(view, /now overlaps.*Possible new overlap/);
+    assert.match(view, /Keep possible overlaps private/);
+    assert.match(view, /Tell the user.*confirmed/);
     assert.notMatch(view, /split/);
     assert.deepEqual(warningLines(draft, "view", reported), []);
     assert.deepEqual(warningLines(draft, "check", reported), []);
     // A different agent taking over the same draft still gets both findings.
     assert.match(warningLines(draft, "check", new Set()).join(" "), /overlaps.*split/);
+    // Uncertain geometry on both changed parts leaves only possible overlaps.
+    const uncertain = { ...draft, draftRevision: 6 };
+    yield* Fiber.join(
+      yield* compareDrawing(scope, uncertain, null, before, {
+        ...after,
+        uncertain: ["Motor mount", "Base"],
+      }),
+    );
+    const privateReply = warningLines(uncertain, "check").join(" ");
+    assert.match(privateReply, /Possible new overlap.*Keep possible overlaps private/);
+    assert.notMatch(privateReply, /Tell the user/);
     // Another draft's pending comparison must survive a rapid replacement.
     const other = { ...a };
     const old = yield* compareDrawing(scope, a, null, before, after);
