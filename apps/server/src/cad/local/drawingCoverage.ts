@@ -16,6 +16,7 @@ export function drawingCoverage(
   reasons?: ReadonlyMap<OnshapeFeatureId, string>,
   worker?: Pick<BuiltPartly, "drawnVariables" | "missingParts"> & {
     removed?: ReadonlySet<OnshapeFeatureId>;
+    uncertainParts?: readonly string[];
   },
   estimate?: { change: CadVariableChange; edits: readonly OnshapeFeature[] },
 ) {
@@ -62,8 +63,11 @@ export function drawingCoverage(
     const { elementId, name } = change;
     const key = name + "_" + elementId;
     const missingParts = part && worker?.missingParts?.[key];
+    const uncertainParts =
+      part && worker?.drawnVariables?.includes(key) ? worker.uncertainParts : undefined;
     const drawn =
       picture &&
+      !uncertainParts?.length &&
       (estimate
         ? change === estimate.change
         : part
@@ -74,12 +78,15 @@ export function drawingCoverage(
       name,
       drawn,
       ...(missingParts?.length && { missingParts }),
+      ...(uncertainParts?.length && { uncertainParts }),
       ...(!drawn && {
         reason: estimate
           ? "This size needs the local rebuild."
           : missingParts?.length
             ? "These parts do not show the size change: " + missingParts.join(", ")
-            : "The local rebuild could not establish which bodies this size changed.",
+            : uncertainParts?.length
+              ? "Some parts may not show this size yet."
+              : "The local rebuild could not establish which bodies this size changed.",
       }),
     };
   });

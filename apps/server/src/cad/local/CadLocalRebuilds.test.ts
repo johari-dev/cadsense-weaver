@@ -870,6 +870,7 @@ it.live.each([
   "conflict",
   "new mirror",
   "partial maker",
+  "unknown deletion",
 ])("previews the inverse of a synced mirror and removal (%s)", (mode) =>
   run(
     Effect.gen(function* () {
@@ -906,6 +907,8 @@ it.live.each([
         _tag: "delete-feature",
         featureId,
       }));
+      if (mode === "unknown deletion")
+        edits.push({ _tag: "delete-feature", featureId: fixed.featureId });
       if (mode === "lug" || mode === "tangent") {
         const plane = (q: string, origin: string, normal: string) =>
           `qIntersectsPlane(${q},plane(vector(${origin}) * millimeter, vector(${normal})))`;
@@ -940,7 +943,13 @@ it.live.each([
       assert.isTrue(result.partly?.bodyPreview);
       assert.deepEqual(
         result.coverage!.features.filter((f) => !f.drawn).map((f) => f.featureId),
-        mode === "tangent" ? ["lug"] : mode === "partial maker" ? ["ambiguous"] : [],
+        mode === "unknown deletion"
+          ? ["fixed"]
+          : mode === "tangent"
+            ? ["lug"]
+            : mode === "partial maker"
+              ? ["ambiguous"]
+              : [],
       );
       const shape = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
       const parts = shape.header.parts;
@@ -962,60 +971,78 @@ it.live.each([
   ),
 );
 
-it.live.each(["keep", "remove"])("resizes the source before a synced mirror (%s)", (mode) =>
-  run(
-    Effect.gen(function* () {
-      const fixed = decodeFeature({ ...custom("fixed"), featureType: "external", parameters: [] });
-      const panel = withoutSizes.slice(0, 2);
-      const pair = reverseSolids.map((f) => resolved(f, "original"));
-      const world = yield* startWorld(
-        [
-          [mine, [fixed, ...panel, ...pair]],
-          [other, panel],
-        ],
-        {
-          atEnd: true,
-          variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
-        },
-      );
-      yield* world.rebuild(other);
-      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
-      const extra = readShapeFile(exampleBodies());
-      const synced = joinParts([
-        { from, part: from.header.parts[0]! },
-        { from: extra, part: extra.header.parts[1]! },
-      ])!;
-      const input = withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
-        solids: [from.header.parts[0]!.partId, "two"],
-        createdBy: { fixed: ["two"] },
-      });
-      const bytes = previewBodies(input, reverseSolids)!.file;
-      const fs = yield* FileSystem.FileSystem;
-      yield* fs.writeFile(
-        yield* world.onshapeHasText(""),
-        withPartDetails(bytes, (p) => p, {
-          solids: ["two", "local:copy:0"],
-          createdBy: { fixed: ["two"], copy: ["local:copy:0"], remove: [] },
-        }),
-      );
-      if (mode === "remove")
-        yield* world.edit(
-          mine,
-          pair.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
+it.live.each(["keep", "remove", "uncertain keep", "uncertain remove", "union"])(
+  "resizes the source before a synced mirror (%s)",
+  (mode) =>
+    run(
+      Effect.gen(function* () {
+        const fixed = decodeFeature({
+          ...custom("fixed"),
+          featureType: "external",
+          parameters: [],
+        });
+        const panel = withoutSizes.slice(0, 2);
+        const uncertain = mode.startsWith("uncertain");
+        const copies = uncertain ? ["local:copy:0", "local:copy:1"] : ["local:copy:0"];
+        const union = otherSolids.replace(madeBy("fixed"), `qUnion([${madeBy("fixed")}])`);
+        const rows =
+          mode === "union"
+            ? [mirrorOf(union), removeBodies(`qSubtraction(${union},${madeBy("copy")})`)]
+            : reverseSolids;
+        const pair = rows.map((f) => resolved(f, "original", ...(uncertain ? ["second"] : [])));
+        const world = yield* startWorld(
+          [
+            [mine, [fixed, ...panel, ...pair]],
+            [other, panel],
+          ],
+          {
+            atEnd: true,
+            variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+          },
         );
-      yield* setValues(world, { thk: "20 mm" });
-      const result = yield* world.rebuild();
-      assert.isTrue(result.coverage?.sizes[0]?.drawn);
-      assert.isTrue(result.coverage?.features.every((x) => x.drawn));
-      assert.isNull(result.modelId);
-      const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
-      assert.lengthOf(header.parts, 2);
-      const plate = header.parts.find((p) => p.partId !== "two")!;
-      assert.strictEqual(plate.faceFeatureIds.flat().includes(pair[0]!.featureId), mode === "keep");
-      const { min, max } = header.meshes[plate.mesh]!.bounds;
-      assert.closeTo(max[2] - min[2], 0.02, 1e-6);
-    }),
-  ),
+        yield* world.rebuild(other);
+        const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+        const extra = readShapeFile(exampleBodies());
+        const synced = joinParts([
+          { from, part: from.header.parts[0]! },
+          { from: extra, part: extra.header.parts[1]! },
+          ...(uncertain ? [{ from: extra, part: extra.header.parts[0]! }] : []),
+        ])!;
+        const input = withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+          solids: [from.header.parts[0]!.partId, "two", ...(uncertain ? ["one"] : [])],
+          createdBy: { fixed: ["two"] },
+        });
+        const bytes = previewBodies(input, reverseSolids)!.file;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFile(
+          yield* world.onshapeHasText(""),
+          withPartDetails(bytes, (p) => p, {
+            solids: ["two", ...copies],
+            createdBy: { fixed: ["two"], copy: copies, remove: [] },
+          }),
+        );
+        if (mode.endsWith("remove"))
+          yield* world.edit(
+            mine,
+            pair.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
+          );
+        yield* setValues(world, { thk: "20 mm" });
+        const result = yield* world.rebuild();
+        assert.strictEqual(result.coverage?.sizes[0]?.drawn, !uncertain);
+        if (uncertain) assert.deepEqual(result.coverage?.sizes[0]?.uncertainParts, ["Plate one"]);
+        assert.isTrue(result.coverage?.features.every((x) => x.drawn));
+        assert.isNull(result.modelId);
+        const { header } = readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64"));
+        assert.lengthOf(header.parts, uncertain ? 3 : 2);
+        const plate = header.parts.find((p) => p.partId !== "two" && p.name !== "Plate one")!;
+        assert.strictEqual(
+          plate.faceFeatureIds.flat().includes(pair[0]!.featureId),
+          !mode.endsWith("remove"),
+        );
+        const { min, max } = header.meshes[plate.mesh]!.bounds;
+        assert.closeTo(max[2] - min[2], 0.02, 1e-6);
+      }),
+    ),
 );
 
 const resizeOrders = [
@@ -4456,6 +4483,7 @@ const endings = [
   "new base",
   "insertion",
   "undo omission",
+  "undo uncertain size",
   "restore solid",
   "recreated edits",
   "renamed pair",
@@ -4528,6 +4556,8 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
                 elementId,
                 name,
                 drawn: drawn && name !== "gap",
+                ...(end === "undo uncertain size" &&
+                  name === "gap" && { uncertainParts: ["Motor"] }),
               })),
             },
           },
@@ -4574,7 +4604,9 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         ]);
       yield* setValues(
         world,
-        end === "undo omission" ? { thk: "22 mm", gap: "8 mm" } : { thk: "22 mm" },
+        end === "undo omission" || end === "undo uncertain size"
+          ? { thk: "22 mm", gap: "8 mm" }
+          : { thk: "22 mm" },
       );
       const initial = yield* draft;
       const before = yield* publish(true, end === "undo");
@@ -4845,9 +4877,15 @@ it.live.each(endings)("selects and labels the previous drawing after %s", (end) 
         }
         return;
       }
-      if (end === "undo omission") {
+      if (end === "undo omission" || end === "undo uncertain size") {
         yield* setValues(world, { thk: "22 mm" });
-        assert.strictEqual((yield* publish(false)).retained?.modelId, "plate");
+        const held = (yield* publish(false)).retained;
+        assert.strictEqual(held?.modelId, "plate");
+        // Only a partial drawing can still show the size after Undo.
+        assert.strictEqual(
+          held?.coverage.sizes.some((s) => s.name === "gap" && s.removed),
+          end === "undo uncertain size",
+        );
         return;
       }
       if (end === "insertion")
