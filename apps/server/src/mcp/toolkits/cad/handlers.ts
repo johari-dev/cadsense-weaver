@@ -63,7 +63,7 @@ import { rebuildDraft } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
 import { settled } from "./settled.ts";
 import { heldSketches, looseSketches } from "./sketches.ts";
-import { lengthsBefore } from "./sketchDimensions.ts";
+import { lengthsBefore, pairedDimensions } from "./sketchDimensions.ts";
 import { readSteps, type StepEdit } from "./steps.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
 import * as UserWords from "./userWords.ts";
@@ -695,7 +695,14 @@ const handlersWith = (
           trackEdit(caller, local, finished, ready.draft, after);
           const checkSaved = (files?: string | null) => {
             const checked = checkDraft(after, ready.shared);
-            const warning = [late?.words, ...checked.warnings, files].filter(Boolean).join(" ");
+            const warning = [
+              late?.words,
+              ...checked.warnings,
+              ...bounded(pairedDimensions(after, operations)),
+              files,
+            ]
+              .filter(Boolean)
+              .join(" ");
             return { problems: boundedProblems(checked.problems), warning };
           };
           // An assembly revision without a named part can only set shared sizes. The panel
