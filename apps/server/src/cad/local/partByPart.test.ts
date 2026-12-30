@@ -3361,3 +3361,237 @@ it.each(["early", "late", "unmatched", "sketch", "round", "measured", "union", "
       expect(shapeDifference(result.file!, asOnshape([...prefix, ...edits]))).toBeNull();
   },
 );
+
+// The sketch plane was cut and split. Its face ID no longer exists. The saved
+// round wall comes from the selected circle and can confirm its solved XY.
+it("uses a synced circle for a vertical mirror only when its frame and support are proven", () => {
+  const pin = disc("Pin", -25, "8 mm");
+  const visible = asOnshape([...pin, ...disc("Hub", 0, "3 mm"), ...disc("Pulley", 30, "4 mm")]);
+  // The local tessellator averages adjacent triangles. Supply the exact
+  // surface normals that the synced model carries at the arc endpoints.
+  const { header, bytesOf } = readShapeFile(visible);
+  const pulley = header.parts.find((p) => p.partId === "JPulley")!;
+  const mesh = header.meshes[pulley.mesh]!;
+  const points = new Float32Array(bytesOf("positions", mesh).slice().buffer);
+  const bytes = bytesOf("normals", mesh);
+  const normals = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2);
+  for (let i = 0; i < points.length / 3; i++) {
+    if (normals[i * 4 + 2]) continue;
+    const x = points[i * 3]! + pulley.transform[12]! - 0.03,
+      y = points[i * 3 + 1]! + pulley.transform[13]!;
+    const scale = 32767 / Math.hypot(x, y);
+    normals[i * 4] = Math.round(x * scale);
+    normals[i * 4 + 1] = Math.round(y * scale);
+  }
+  const point = (id: string, vertex: string) =>
+    query("entities", `sketchEntityQuery(makeId("${id}"), EntityType.VERTEX, "${vertex}")`)
+      .queries[0]!;
+  const plane = {
+    btType: "BTMFeature-134",
+    featureType: "cPlane",
+    featureId: "Plane",
+    name: "Plane",
+    parameters: [
+      choice("cplaneType", "CPlaneType", "THREE_POINT"),
+      {
+        ...query("entities", ""),
+        queries: [point("Axis", "a.start"), point("Axis", "a.end"), point("Pitch", "center")],
+      },
+    ],
+  };
+  const step = flipPin("Copy", 'qCreatedBy(makeId("Plane"), EntityType.FACE)');
+  const feature = (featureId: string, featureType: string) => ({
+    btType: "BTMFeature-134",
+    featureId,
+    featureType,
+    name: featureId,
+    parameters: [],
+  });
+  const dimension = (direction: string, length: string) => ({
+    btType: "BTMSketchConstraint-2",
+    entityId: direction,
+    constraintType: "DISTANCE",
+    parameters: [
+      {
+        btType: "BTMParameterQueryList-148",
+        parameterId: "externalFirst",
+        queries: [{ btType: "BTMIndividualQuery-138", deterministicIds: ["IB"] }],
+      },
+      { btType: "BTMParameterString-149", parameterId: "localSecond", value: "center" },
+      choice("direction", "DimensionDirection", direction),
+      { btType: "BTMParameterQuantity-147", parameterId: "length", expression: length },
+      choice("alignment", "DimensionAlignment", "ALIGNED"),
+    ],
+  });
+  const packed = (param: string, text: string) => query(param, `qCompressed(1.0,"${text}",id)`);
+  const support = packed(
+    "sketchPlane",
+    "%B5$QueryM4Sa$entityTypeBa$EntityTypeS4$FACES9$queryTypeS5$MERGESb$derivedFromA1C0M3R0R1Sb$operationIdB2$IdA1S3.9$HubopRevolveR2Sa$SWEPT_FACER5C8A1S3.9$CutopBoolean",
+  );
+  const guide = packed(
+    "c",
+    "%B5$QueryM4Sa$entityTypeBa$EntityTypeS4$EDGESb$operationIdB2$IdA1S5.6$PitchwireOpS9$queryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS6$circle",
+  );
+  const show = (kind: string) => {
+    const axis = {
+      ...feature("Axis", "newSketch"),
+      btType: "BTMSketch-151",
+      parameters: [query("sketchPlane", 'qCreatedBy(makeId("Front"), EntityType.FACE)')],
+      entities: [
+        {
+          btType: "BTMSketchCurveSegment-155",
+          entityId: "a",
+          startPointId: "a.start",
+          endPointId: "a.end",
+          startParam: 0,
+          endParam: 0.1,
+          geometry: {
+            btType: "BTCurveGeometryLine-117",
+            pntX: 0,
+            pntY: 0,
+            dirX: kind === "tilted axis" ? 0.6 : 0,
+            dirY: kind === "tilted axis" ? 0.8 : 1,
+          },
+        },
+      ],
+      constraints: [],
+    };
+    const sketch = {
+      ...feature("Pitch", "newSketch"),
+      btType: "BTMSketch-151",
+      parameters: [support],
+      entities: [
+        {
+          btType: "BTMSketchCurve-4",
+          entityId: "circle",
+          centerId: "center",
+          isConstruction: false,
+          geometry: {
+            btType: "BTCurveGeometryCircle-115",
+            xCenter: 0.03001,
+            yCenter: 0.04,
+            radius: 0.005,
+            xDir: 1,
+            yDir: 0,
+          },
+        },
+      ],
+      constraints: [dimension("HORIZONTAL", "30 mm"), dimension("VERTICAL", "40 mm")],
+    };
+    const other = sketch.entities[0]!;
+    if (kind === "competing guide")
+      sketch.entities.push({
+        ...other,
+        entityId: "second",
+        centerId: "second.center",
+        geometry: { ...other.geometry, xCenter: -0.03001 },
+      });
+    const later = kind.startsWith("move")
+      ? [
+          {
+            ...feature("Later", "transform"),
+            parameters: [
+              {
+                ...query("entities", ""),
+                queries: [
+                  {
+                    btType: "BTMIndividualQuery-138",
+                    deterministicIds:
+                      kind === "move unknown" ? [] : [kind === "move support" ? "JHub" : "JPulley"],
+                  },
+                ],
+              },
+              choice("transformType", "TransformType", "ROTATION"),
+              flag("makeCopy", false),
+            ],
+          },
+        ]
+      : [];
+    const original = [
+      ...pin,
+      axis,
+      feature("Hub", "revolve"),
+      custom(feature("Cut", "cut")),
+      sketch,
+      custom({
+        ...feature("Pulley", "drive"),
+        parameters: [
+          {
+            btType: "BTMParameterArray-2025",
+            parameterId: "inputs",
+            items: [
+              { parameters: kind === "unrelated" ? [] : [guide] },
+              ...(kind === "competing guide"
+                ? [
+                    {
+                      parameters: [
+                        {
+                          ...guide,
+                          queries: guide.queries.map((q) => ({
+                            ...q,
+                            queryString: q.queryString.replace("$circle", "$second"),
+                          })),
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ],
+      }),
+      ...later,
+    ];
+    const onshape = withPartDetails(
+      visible,
+      (p) => {
+        const t = [...p.transform];
+        if (p.partId === "JPulley") {
+          t[12] = t[12]! + (kind === "turned" ? -0.07 : kind === "shifted" ? 0.001 : 0);
+          t[13] = t[13]! + (kind === "turned" ? 0.03 : kind === "mirrored" ? -0.04 : 0.04);
+        }
+        if (p.partId === "JHub" && kind === "tilted support") {
+          t[5] = 0.8;
+          t[6] = 0.6;
+          t[9] = -0.6;
+          t[10] = 0.8;
+        }
+        return { ...p, transform: t, isSolid: true };
+      },
+      {
+        solids: ["JPin", "JHub", "JPulley"],
+        createdBy: { Pin: ["JPin"], Hub: ["JHub"], Pulley: ["JPulley"] },
+      },
+    );
+    return builder().buildPartly(
+      {
+        ...given([...original, plane]),
+        changesOnly: true,
+        variables: kind === "size change" ? [{ name: "size", value: "1 meter" }] : [],
+        bodyEdits: decodeFeatures([step]),
+      },
+      { ...given(original), onshape },
+    );
+  };
+  for (const kind of [
+    "turned",
+    "shifted",
+    "mirrored",
+    "tilted support",
+    "tilted axis",
+    "competing guide",
+    "move support",
+    "move witness",
+    "move unknown",
+    "unrelated",
+    "size change",
+  ])
+    expect.soft(show(kind)?.file === null, kind).toBe(true);
+  const drawn = show("confirmed")!;
+  expect(drawn.features.slice(-2).map((f) => f.status)).toEqual(["OK", "OK"]);
+  const copy = readShapeFile(drawn.file!).header.parts.find(
+    (p) => !["JPin", "JHub", "JPulley"].includes(p.partId),
+  )!;
+  expect(copy.transform[12]).toBeCloseTo(0.007, 7);
+  expect(copy.transform[13]).toBeCloseTo(-0.024, 7);
+});
