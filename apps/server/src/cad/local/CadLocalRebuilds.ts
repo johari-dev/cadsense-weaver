@@ -418,7 +418,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         checks.blocked,
         (partly) => {
           const evidence = sources.get(partly.made);
-          return evidence?.origins && evidence.sketchSigns
+          // An unchecked mesh cannot supply the next size estimate.
+          return evidence?.origins && evidence.sketchSigns && !evidence.estimatedParts
             ? {
                 path: cadModelPath(path, stateDir, partly.modelId),
                 origins: evidence.origins,
@@ -734,7 +735,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   // their lineage and size evidence private to the same bounded drawing cache.
   type Evidence = Pick<
     BuiltPartly,
-    "origins" | "sketchSigns" | "targets" | "variablesByBody" | "missingParts" | "omittedPartIds"
+    | "origins"
+    | "sketchSigns"
+    | "targets"
+    | "variablesByBody"
+    | "missingParts"
+    | "estimatedParts"
+    | "estimatedFeatures"
+    | "omittedPartIds"
   >;
   const sources = new WeakMap<Parts["made"], Evidence>();
   type RemovalInput = {
@@ -924,6 +932,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const there = new Set(
         statuses.filter((f) => f.status !== "NOT_BUILT").map((f) => f.featureId),
       );
+      for (const id of previous?.evidence.estimatedFeatures ?? []) there.add(id);
       const result = checks.assess(draft, base.request, yield* engineId, {
         draftRevision: draft.revision,
         features,
@@ -1249,7 +1258,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           }).pipe(Effect.orElseSucceed(() => null))
         : builtParts;
     if (prepared && !removal) {
-      const { origins, targets, variablesByBody, missingParts } = prepared;
+      const { origins, targets, variablesByBody, missingParts, estimatedParts } = prepared;
       sources.set(prepared.made, {
         ...(origins && { origins }),
         ...(prepared.omittedPartIds && { omittedPartIds: prepared.omittedPartIds }),
@@ -1257,6 +1266,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ...(targets && { targets }),
         ...(variablesByBody && { variablesByBody }),
         ...(missingParts && { missingParts }),
+        ...(estimatedParts && { estimatedParts }),
+        ...(prepared.estimatedFeatures && { estimatedFeatures: prepared.estimatedFeatures }),
       });
     }
     const declined = [
@@ -1266,6 +1277,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (declined) yield* Effect.logInfo("CAD body selection unavailable", { reason: declined });
     const partlyOf = ({
       sketchMoves,
+      estimatedFeatures,
       level,
       bodyPreview,
       baseCenters,
@@ -1279,6 +1291,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const there = new Set(
         features.flatMap(({ featureId, status }) => (status === "NOT_BUILT" ? [] : [featureId])),
       );
+      for (const id of estimatedFeatures ?? []) there.add(id);
       // What a deleted feature did to a part that is not built here is told by that part.
       const leftOut = leftOutOf(draft, there, true).filter(({ change }) => change !== "deleted");
       // A change that is left out tells of it already.
@@ -1359,10 +1372,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       !blocked &&
       draft.variableChanges.length &&
       losesBodies(prepared) &&
-      !draft.variableChanges.some(
-        ({ name, elementId }) =>
-          prepared.drawnVariables?.includes(name + "_" + elementId) ?? !!candidate?.level,
-      )
+      !draft.variableChanges.some(({ name, elementId }) => {
+        const key = name + "_" + elementId;
+        return (
+          prepared.estimatedParts?.[key] ||
+          (prepared.drawnVariables?.includes(key) ?? !!candidate?.level)
+        );
+      })
         ? null
         : prepared;
     const published =

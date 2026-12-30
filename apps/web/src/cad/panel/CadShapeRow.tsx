@@ -262,6 +262,19 @@ export function CadShapeRow(props: {
   const actions = showRows
     ? visibleRows.map((row) => (row.deleted ? "deleted" : undone ? "undone" : null))
     : missing.map((edit) => omissionAction(edit, noticeDraft));
+  // A size can move the plate without reproducing its feature edits.
+  // Only explain that thickness while it belongs to the leading save.
+  const lead = missing[0];
+  const plate =
+    lead &&
+    !showRows &&
+    !quick &&
+    missing.find(
+      (edit) =>
+        "elementId" in edit &&
+        rank(edit) === rank(lead) &&
+        edit.uncertainParts?.some((part) => part.endsWith(" (unchecked thickness)")),
+    );
   const omission =
     !checkedOnScreen &&
     !cause &&
@@ -277,6 +290,7 @@ export function CadShapeRow(props: {
         actions={actions}
         names={names}
         edits={showRows ? [] : missing}
+        thickness={plate && "reason" in plate ? plate.reason : undefined}
         quick={quick}
         pending={!!delayed && !waiting}
       />
@@ -992,12 +1006,14 @@ function UndrawnEdits({
   actions,
   names,
   edits,
+  thickness,
   quick,
   pending,
 }: {
   readonly actions: readonly ("deleted" | "undone" | null)[];
   readonly names: readonly string[];
   readonly edits: readonly Omissions[number][];
+  readonly thickness: string | undefined;
   readonly quick: string | undefined;
   readonly pending: boolean;
 }) {
@@ -1036,15 +1052,16 @@ function UndrawnEdits({
           ? count
             ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
             : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
-          : uncertain
-            ? gt`Some parts may not show “${{ name }}” yet.`
-            : pending && !quick
-              ? count
-                ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
-                : gt`“${{ name }}” isn’t drawn yet.`
-              : count
-                ? gt`“${{ name }}” and ${{ count }} more can’t be drawn here yet.`
-                : gt`“${{ name }}” can’t be drawn here yet.`;
+          : (thickness ??
+            (uncertain
+              ? gt`Some parts may not show “${{ name }}” yet.`
+              : pending && !quick
+                ? count
+                  ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
+                  : gt`“${{ name }}” isn’t drawn yet.`
+                : count
+                  ? gt`“${{ name }}” and ${{ count }} more can’t be drawn here yet.`
+                  : gt`“${{ name }}” can’t be drawn here yet.`));
   return (
     <p className="flex h-14 items-center justify-center font-medium">
       <Popover>
@@ -1053,7 +1070,9 @@ function UndrawnEdits({
             {warning}
             {warning && text ? " " : null}
             {text}
-            {(missing || uncertain || mixed) && names.length > 1 ? ` +${names.length - 1}` : null}
+            {(missing || uncertain || mixed || thickness) && names.length > 1
+              ? ` +${names.length - 1}`
+              : null}
           </span>
         </PopoverTrigger>
         <PopoverPopup

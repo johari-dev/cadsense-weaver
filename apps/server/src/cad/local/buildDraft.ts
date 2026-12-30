@@ -49,6 +49,7 @@ import {
   previewBodies,
 } from "./previewBodies.ts";
 import { knownParts, originalParts, partByPart, type PartByPart } from "./partByPart.ts";
+import { plateDrawing } from "./plateDrawing.ts";
 import { syncedMirrorPlane } from "./syncedMirrorPlane.ts";
 
 export type TableVariable = { readonly name: string } & (
@@ -122,6 +123,11 @@ export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
   readonly targets?: Readonly<Record<string, readonly string[]>>;
   readonly variablesByBody?: Readonly<Record<string, readonly string[]>>;
   readonly drawnVariables?: readonly string[];
+  readonly estimatedParts?: Readonly<
+    Record<string, { readonly name: string; readonly thickness: number }>
+  >;
+  /** Drawn by the plate estimate only. Keep the actual run statuses for preview checks. */
+  readonly estimatedFeatures?: readonly OnshapeFeatureId[];
   readonly missingParts?: Readonly<Record<string, readonly string[]>>;
   readonly centers?: ReadonlyArray<CadMateCenter>;
   readonly baseCenters?: ReadonlyArray<CadMateCenter>;
@@ -983,18 +989,36 @@ export const makeBuilder = (
     });
     // A solved sketch or construction plane can change placement without
     // changing a single source mesh. Never resurrect a removed solid.
-    const source = shown.file ?? (unchanged ? original.onshape : null);
+    const file = shown.file ?? (unchanged ? original.onshape : null);
+    const plates = restored
+      ? undefined
+      : plateDrawing(original, input, changes, { ...shown, file });
+    const estimate = plates?.plate;
+    if (plates?.file) {
+      shown.file = plates.file;
+      delete shown.level;
+    }
+    const source = shown.file ?? file;
     let coverage:
-      | Pick<BuiltPartly, "missingParts" | "variablesByBody" | "drawnVariables">
+      | Pick<
+          BuiltPartly,
+          | "missingParts"
+          | "variablesByBody"
+          | "drawnVariables"
+          | "estimatedParts"
+          | "estimatedFeatures"
+        >
       | undefined;
-    if ((input.bodyEdits || incomplete.size) && source) {
+    if ((input.bodyEdits || incomplete.size || plates) && source) {
       // Only the maker and its input sketches describe this body's dimensions.
       // Following every upstream pick also counts unrelated sizes on other bodies.
       const byId = new Map<string, OnshapeFeature>(input.features.map((f) => [f.featureId, f]));
       const built = new Set<string>(
         states.filter((s) => s.status === "OK").map((s) => s.featureId),
       );
-      const synced = new Map(original.features.map((f) => [f.featureId, f]));
+      const synced = new Map<string, OnshapeFeature>(
+        original.features.map((f) => [f.featureId, f]),
+      );
       const issues = new Map<OnshapeFeatureId, string>();
       const placed = new Map<string, string>();
       for (const [before, after] of changes.sameShape) {
@@ -1112,6 +1136,50 @@ export const makeBuilder = (
           missing.set(name, names);
         }
       }
+      // A mirror can place an unchanged plate even though its pad and
+      // mounting holes did not follow the new position. Attribute only a
+      // dimension shared by the two affected sketches.
+      for (const { keys, name } of plates?.pads ?? []) {
+        for (const key of keys) {
+          if (!name.trim()) continue;
+          const names = missing.get(key) ?? new Set<string>();
+          names.delete(name);
+          missing.set(key, new Set([name + " (missing pad and holes update)", ...names]));
+        }
+      }
+      const estimates = new Map<string, { name: string; thickness: number }>();
+      const estimatedFeatures: OnshapeFeatureId[] = [];
+      if (
+        estimate &&
+        plates.file &&
+        (!combined || Object.values(combined.origins).includes(estimate.part.partId))
+      ) {
+        // plateDrawing checked every other parameter and matched the depth,
+        // grid top and thickness to this mesh. Credit only the picture, and
+        // only when a size can carry its unchecked-thickness warning.
+        const rows = [estimate.blank, estimate.grid, estimate.cut];
+        const { min, max } = estimate.mesh.header.meshes[0]!.bounds;
+        const thickness = max[2] - min[2];
+        for (const key of namesIn(rows)) {
+          missing.get(key)?.delete(estimate.part.name);
+          estimates.set(key, { name: estimate.part.name, thickness });
+        }
+        for (const id of rows) {
+          // An unsupported operation can still be pictured. A feature
+          // that ran and rejected its inputs must stay named.
+          const run = ran.get(id);
+          const row = byId.get(id);
+          if (!row || !run || (run.status === "ERROR" && !run.fault)) continue;
+          if (isEdited(synced.get(id), row)) estimatedFeatures.push(row.featureId);
+        }
+      }
+      const estimated = estimates.size
+        ? {
+            estimatedParts: Object.fromEntries(estimates),
+            estimatedFeatures,
+            bodyPreview: true as const,
+          }
+        : {};
       const missingParts = Object.fromEntries(
         [...missing].map(([name, parts]) => [name, [...parts]]),
       );
@@ -1128,6 +1196,7 @@ export const makeBuilder = (
       if (combined)
         return {
           ...combined,
+          ...estimated,
           ...(shown.omittedPartIds && { omittedPartIds: shown.omittedPartIds }),
           variablesByBody,
           drawnVariables,
@@ -1138,10 +1207,10 @@ export const makeBuilder = (
           missesParts: shown.missesParts,
         };
       if (input.bodyEdits)
-        return { ...shown, variablesByBody, drawnVariables, missingParts, features };
+        return { ...shown, ...estimated, variablesByBody, drawnVariables, missingParts, features };
       // Keep the sizes this drawing does show. A later deletion also
       // needs the per-body evidence to recompute them after trimming.
-      coverage = { missingParts, variablesByBody, drawnVariables };
+      coverage = { ...estimated, missingParts, variablesByBody, drawnVariables };
     }
     // Resolve while the kernel still has the draft. Never place an assembly on a
     // withheld body or on one whose original occurrence is ambiguous.

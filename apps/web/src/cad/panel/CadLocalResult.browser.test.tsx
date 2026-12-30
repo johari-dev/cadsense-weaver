@@ -684,6 +684,72 @@ it.each([true, false])(
   },
 );
 
+// A size can move a plate even when its depth and pocket features are
+// still missing. Keep both edits in the details and lead with a later save.
+it.each([true, false])(
+  "reports the unchecked plate thickness without hiding a newer edit (features drawn %s)",
+  async (drawn) => {
+    const sized = sizeDraft(3, "0.25 in");
+    const variableChanges = ["ribHeight", "lowerTop"].map((name) => ({
+      ...sized.variableChanges[0]!,
+      name,
+    }));
+    const reason = "Plate (lower) is shown at 0.25 in. This thickness couldn’t be checked here.";
+    const parts = ["Plate (lower)", "Bearing block 1", "Bearing block 2"];
+    const sizes = variableChanges.map((change) => ({
+      ...change,
+      drawn: false,
+      ...(change.name === "lowerTop"
+        ? { uncertainParts: ["Plate (lower) (unchecked thickness)", ...parts.slice(1)], reason }
+        : { uncertainParts: parts }),
+    }));
+    const features = [
+      { featureId: OnshapeFeatureId.make("plate"), name: "Plate", drawn },
+      { featureId: OnshapeFeatureId.make("bore"), name: "Bearing bore", drawn },
+    ];
+    const first = { ...sized, variableChanges, operations: CHANGES.slice(0, 2) };
+    await using app = await openPanel(
+      {
+        draft: first,
+        rebuild: {
+          rebuilding: null,
+          result: rebuiltHere(3, null, { coverage: { source, features, sizes } }),
+        },
+      },
+      { on: threadWithHistory("unchecked-plate-" + drawn, 1) },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    const notice = page.getByText(reason, { exact: false });
+    await expect.element(notice, { timeout: 4000 }).toBeVisible();
+    expect(app.panel.element().textContent).not.toContain("can’t be drawn here yet");
+    if (drawn)
+      await app.panel.screenshot({ path: "__screenshots__/cad-panel/unchecked-plate.png" });
+    await notice.click();
+    const details = page.getByRole("dialog", { name: "Notice details" });
+    await expect.element(details).toBeVisible();
+    const list = details.element().textContent;
+    expect(list).toContain("lowerTop");
+    expect(list).toContain("ribHeight");
+    expect(list?.includes("Bearing bore")).toBe(!drawn);
+    await userEvent.keyboard("{Escape}");
+    await act(() =>
+      app.cad.set({
+        draft: { ...first, revision: 4, operations: CHANGES },
+        rebuild: {
+          rebuilding: null,
+          result: rebuiltHere(4, null, {
+            coverage: { source, features: [...features, { ...feature, drawn: false }], sizes },
+          }),
+        },
+      }),
+    );
+    await expect
+      .element(page.getByText(drawn ? /“Hole 4” and 2 more/ : /“Hole 4” and 4 more/), SLOW)
+      .toBeVisible();
+    expect(notice.elements()).toHaveLength(0);
+  },
+);
+
 // Uncertain origin does not prove that the size was missed. Keep known
 // misses first without counting uncertain parts as definite misses.
 it.each([false, true])(

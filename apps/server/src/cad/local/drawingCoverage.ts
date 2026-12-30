@@ -14,7 +14,10 @@ export function drawingCoverage(
   draft: CadDraft,
   result?: CadLocalResult,
   reasons?: ReadonlyMap<OnshapeFeatureId, string>,
-  worker?: Pick<BuiltPartly, "drawnVariables" | "missingParts"> & {
+  worker?: Pick<
+    BuiltPartly,
+    "drawnVariables" | "missingParts" | "estimatedParts" | "estimatedFeatures"
+  > & {
     removed?: ReadonlySet<OnshapeFeatureId>;
     uncertainParts?: readonly string[];
   },
@@ -47,7 +50,8 @@ export function drawingCoverage(
       !absent.has(featureId) &&
       (!estimated || estimated.has(featureId)) &&
       status?.status !== "ERROR" &&
-      status?.status !== "NOT_BUILT";
+      (status?.status !== "NOT_BUILT" ||
+        !!(part && worker?.estimatedFeatures?.includes(featureId)));
     const reason =
       (uncertainRemoval
         ? "The partial drawing cannot confirm the effect of this removal."
@@ -63,8 +67,18 @@ export function drawingCoverage(
     const { elementId, name } = change;
     const key = name + "_" + elementId;
     const missingParts = part && worker?.missingParts?.[key];
-    const uncertainParts =
+    const unchecked = part && worker?.estimatedParts?.[key];
+    const uncertain =
       part && worker?.drawnVariables?.includes(key) ? worker.uncertainParts : undefined;
+    // A known omission is more specific than the blanket warning for
+    // restored parts. Keep the thickness caveat visible in short lists.
+    const known = new Set(missingParts?.map((label) => label.replace(/ \(missing .+\)$/, "")));
+    const uncertainParts = [
+      ...(unchecked ? [unchecked.name + " (unchecked thickness)"] : []),
+      ...(uncertain ?? []).filter(
+        (partName) => unchecked?.name !== partName && !known.has(partName),
+      ),
+    ];
     const drawn =
       picture &&
       !uncertainParts?.length &&
@@ -80,13 +94,15 @@ export function drawingCoverage(
       ...(missingParts?.length && { missingParts }),
       ...(uncertainParts?.length && { uncertainParts }),
       ...(!drawn && {
-        reason: estimate
-          ? "This size needs the local rebuild."
-          : missingParts?.length
-            ? "These parts do not show the size change: " + missingParts.join(", ")
-            : uncertainParts?.length
-              ? "Some parts may not show this size yet."
-              : "The local rebuild could not establish which bodies this size changed.",
+        reason: unchecked
+          ? `${unchecked.name} is shown at ${Number((unchecked.thickness / 0.0254).toFixed(5))} in. This thickness couldn’t be checked here.`
+          : estimate
+            ? "This size needs the local rebuild."
+            : missingParts?.length
+              ? "These parts do not show the size change: " + missingParts.join(", ")
+              : uncertainParts?.length
+                ? "Some parts may not show this size yet."
+                : "The local rebuild could not establish which bodies this size changed.",
       }),
     };
   });
