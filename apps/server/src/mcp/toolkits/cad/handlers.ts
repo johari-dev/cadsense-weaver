@@ -18,7 +18,6 @@ import type { Toolkit } from "effect/ai";
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
-import { warningLines } from "../../../cad/local/drawingWarnings.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
 import { BUILT_IN, sameJson } from "../../../cad/mirror/featureList.ts";
@@ -54,6 +53,7 @@ import { partLag } from "./partLag.ts";
 import {
   changedParts,
   currentVerdict,
+  drawingNotice,
   previewNotice,
   scheduleCheck,
   sketchNotice,
@@ -761,7 +761,7 @@ const handlersWith = (
             problems,
             rebuilt: bounded([
               ...(result && named.revision === result.draftRevision
-                ? warningLines(result, "edit")
+                ? drawingNotice(caller, result, "edit")
                 : []),
               // There is a shape, so nobody may take an empty list for a draft without parts.
               ...(result !== null && result.modelId !== null && !made?.length
@@ -880,7 +880,8 @@ const handlersWith = (
             ]),
       ];
       const changes = bounded([...lookLines(draft, bodies), ...changeLines(draft)]);
-      const asked = yield* session;
+      const caller = (yield* McpInvocationContext.McpInvocationContext).thread;
+      const asked = caller.providerSessionId;
       const isTold =
         changes.length > 0 &&
         Equal.equals<Told | undefined, Told>(told.get(asked), {
@@ -896,7 +897,7 @@ const handlersWith = (
         revision: draft.revision,
         changes: isTold ? ["As cad_edit just listed them."] : changes,
         problems: boundedProblems(problems),
-        rebuilt: bounded([...(result ? warningLines(result, "check") : []), ...rebuilt]),
+        rebuilt: bounded([...(result ? drawingNotice(caller, result, "check") : []), ...rebuilt]),
         // Without any, nobody knows where the names go.
         parts: bounded(bodies.length === 0 ? [] : [...lost, ...parts]),
         ...(notChecked.length > 0 && { notChecked }),

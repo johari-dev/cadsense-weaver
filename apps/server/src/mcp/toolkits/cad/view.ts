@@ -20,7 +20,6 @@ import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import { isAsAnswered } from "../../../cad/batch/sameFeatureJson.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
-import { warningLines } from "../../../cad/local/drawingWarnings.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { diffFeatures, sameJson } from "../../../cad/mirror/featureList.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
@@ -34,6 +33,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { RequestedView, resolveViews } from "./userView.ts";
 import { changeLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
+import { drawingNotice } from "./preview.ts";
 import { matchesDraft } from "./rebuilt.ts";
 import { settled } from "./settled.ts";
 import { omittedNames, sizeNotes } from "./sizeNotes.ts";
@@ -533,7 +533,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
             ...(checked &&
             matchesDraft(checked, draft) &&
             (checked.partly?.modelId ?? checked.modelId) === shape.modelId
-              ? warningLines(checked, "view")
+              ? drawingNotice(thread, checked, "view")
               : []),
             ...directions,
             ...(milestone?.since ?? []),

@@ -10,6 +10,7 @@ import type {
 import * as Effect from "effect/Effect";
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import type * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
+import { warningLines } from "../../../cad/local/drawingWarnings.ts";
 import type * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import type { McpThreadCaller } from "../../McpInvocationContext.ts";
 import { sameJson } from "../../../cad/mirror/featureList.ts";
@@ -54,6 +55,16 @@ const seenFor = (caller: McpThreadCaller, revision: number) => {
   const causes = new Set<string>();
   delivered.set(caller, { revision, causes });
   return causes;
+};
+
+/** A later view may add an overlap to a split already reported by the edit. */
+export const drawingNotice = (
+  caller: McpThreadCaller,
+  result: CadLocalResult,
+  mode: "edit" | "view" | "check",
+) => {
+  const seen = seenFor(caller, result.draftRevision);
+  return seen ? warningLines(result, mode, seen) : [];
 };
 
 const mm = (value: number) => `${value > 0 ? "+" : ""}${Number((value * 1000).toPrecision(5))}`;

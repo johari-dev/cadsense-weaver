@@ -233,6 +233,31 @@ it.live("warns only for new interference and splits, and clears on Undo", () =>
     assert.match(warningLines(unknown, "check").join(" "), /could not be checked/);
     yield* Fiber.join(yield* compareDrawing(scope, c, unknown, before, after));
     assert.match(warningLines(c, "check").join(" "), /since the last check.*Motor mount/i);
+    // The edit sees the split before the first view learns about the overlap.
+    const draft = { ...b, draftRevision: 5 };
+    const reported = new Set<string>();
+    const edit = Effect.sync(() => {
+      const reply = warningLines(draft, "edit", reported).join(" ");
+      assert.match(reply, /Base.*split.*user in one sentence.*only make repairs if asked/);
+      assert.notMatch(reply, /overlap/);
+    });
+    yield* Fiber.join(
+      yield* compareDrawing(
+        scope,
+        draft,
+        null,
+        before,
+        { ...after, splits: [{ name: "Base", solids: 2 }] },
+        edit,
+      ),
+    );
+    const view = warningLines(draft, "view", reported).join(" ");
+    assert.match(view, /now overlaps.*Possible new overlap/);
+    assert.notMatch(view, /split/);
+    assert.deepEqual(warningLines(draft, "view", reported), []);
+    assert.deepEqual(warningLines(draft, "check", reported), []);
+    // A different agent taking over the same draft still gets both findings.
+    assert.match(warningLines(draft, "check", new Set()).join(" "), /overlaps.*split/);
     // Another draft's pending comparison must survive a rapid replacement.
     const other = { ...a };
     const old = yield* compareDrawing(scope, a, null, before, after);

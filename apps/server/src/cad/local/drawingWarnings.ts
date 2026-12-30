@@ -111,7 +111,11 @@ function label(name: string) {
   return text.length > 96 ? text.slice(0, 95) + "…" : text;
 }
 
-export function warningLines(result: CadLocalResult, mode: "edit" | "check" | "view") {
+export function warningLines(
+  result: CadLocalResult,
+  mode: "edit" | "check" | "view",
+  seen?: Set<string>,
+) {
   const report = reports.get(result);
   if (!report || report.picture.modelId !== (result.partly?.modelId ?? result.modelId)) return [];
   const { warnings } = report;
@@ -122,17 +126,21 @@ export function warningLines(result: CadLocalResult, mode: "edit" | "check" | "v
     ...(warnings?.overlaps ?? []).flatMap(({ parts: [a, b], possible }) =>
       possible ? [`Possible new overlap between “${label(a)}” and “${label(b)}”.`] : [],
     ),
-  ];
-  // Leave space for the count and the check status inside the tool's
-  // 500-character line limit. Never lose the other part of a pair.
+  ].filter((line) => !seen?.has(line));
+  // Leave room for the guidance, count and check status in the 500-character line.
   const shown: string[] = [];
   for (const line of lines.slice(0, 3)) {
-    if ([...shown, line].join(" ").length > 375) break;
+    if ([...shown, line].join(" ").length > 285) break;
+    seen?.add(line);
     shown.push(line);
   }
   if (lines.length > shown.length)
     shown.push(`${lines.length - shown.length} more drawing warnings.`);
   if (lines.length && report.skipped) shown.unshift("Since the last check,");
+  if (lines.length)
+    shown.push(
+      "Tell the user in one sentence. Keep the requested edit and only make repairs if asked.",
+    );
   if (mode === "check") {
     if (!warnings) shown.push("The interference check is still running.");
     else if (warnings.incomplete) shown.push("Some parts could not be checked for interference.");
