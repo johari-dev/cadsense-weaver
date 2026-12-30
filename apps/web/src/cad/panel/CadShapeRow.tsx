@@ -1179,9 +1179,9 @@ function DrawingNotice({
       <Popover>
         <PopoverTrigger ref={trigger} openOnHover className="min-w-0 cursor-pointer">
           {confirmed.length ? (
-            <span className="block text-center leading-4">
+            <span className="block text-center leading-3.5">
               <span className="inline-block max-w-full align-middle text-warning-foreground">
-                <span className={more ? "line-clamp-2" : "line-clamp-3"}>{confirmed[0]}</span>
+                <span className="line-clamp-3">{confirmed[0]}</span>
               </span>
               {more > 0 && (
                 <span className="align-middle whitespace-nowrap text-muted-foreground">
