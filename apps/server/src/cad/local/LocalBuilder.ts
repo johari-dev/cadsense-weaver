@@ -150,6 +150,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
   const state = yield* SubscriptionRef.make<WorkerState>(null);
   let idle: Fiber.Fiber<void> | null = null;
   let lastId = 0;
+  let lastPartial = 0;
 
   const stop = Effect.suspend(() => {
     const ending = current;
@@ -160,6 +161,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
 
   const run = Effect.fnUntraced(function* (request: Work) {
     const id = ++lastId;
+    if ("original" in request && request.original) lastPartial = id;
     let featureId: OnshapeFeatureId | null = null;
     /** A worker from an earlier build may have died since. That says nothing about this draft. */
     let mayBeDead = current !== null;
@@ -264,7 +266,11 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
           (!assembly || (next.original !== undefined && next.cache?.path === request.cache?.path)),
       };
       return yield* Effect.raceFirst(
-        execute({ ...request, prepareOnly }).pipe(Effect.as(true)),
+        execute({ ...request, prepareOnly }).pipe(
+          Effect.map((result) =>
+            result.type === "built" && result.yielded ? { worker: current, id: result.id } : true,
+          ),
+        ),
         Deferred.await(cancel).pipe(Effect.as(false)),
       );
     },
@@ -296,19 +302,32 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
 
   // The synchronous worker cannot read stdin mid-build. Remove its private
   // marker to stop optional work between features without losing the studio.
-  const prepare = Effect.fn("LocalBuilder.prepare")(
-    function* (request: Request, closed?: Deferred.Deferred<void>) {
+  const prepare = Effect.fn("LocalBuilder.prepare")(function* (
+    request: Request,
+    closed?: Deferred.Deferred<void>,
+  ) {
+    const attempt = Effect.gen(function* () {
       // Only a replacement has to start in a fresh process.
       if (foreground || (closed && (current || (yield* Deferred.isDone(closed))))) return;
       const whileExists = yield* fs.makeTempFileScoped({ prefix: "cad-prepare-" });
       const work = warm(request, { whileExists });
-      yield* closed ? Effect.raceFirst(work, Deferred.await(closed)) : work;
-    },
-    Effect.scoped,
-    Effect.ignore(),
-    oneAtATime.withPermitsIfAvailable(1),
-    Effect.asVoid,
-  );
+      return yield* closed ? Effect.raceFirst(work, Deferred.await(closed)) : work;
+    }).pipe(
+      Effect.scoped,
+      Effect.orElseSucceed(() => false),
+    );
+    const first = yield* oneAtATime.withPermitsIfAvailable(1)(attempt);
+    if (first._tag === "None" || typeof first.value !== "object" || closed) return;
+
+    // A strict check uses another studio. Give the original one idle turn
+    // behind that check, only while the same worker still holds the prefix.
+    const { worker, id } = first.value;
+    yield* oneAtATime.withPermit(
+      Effect.suspend(() =>
+        worker && current === worker && lastPartial === id ? attempt : Effect.void,
+      ),
+    );
+  });
 
   const build = Effect.fn("LocalBuilder.build")(function* (
     request: Work,

@@ -717,6 +717,8 @@ function placementGeometry(
   };
 }
 
+export const yieldToEdit = Symbol();
+
 /** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
 export const makeBuilder = (
   runtime: FeatureScriptRuntime,
@@ -765,7 +767,6 @@ export const makeBuilder = (
     const names = new Map<string, string>(features.map((one) => [one.featureId, shownName(one)]));
     return (featureId: string) => names.get(featureId) ?? "Part";
   };
-  const yieldToEdit = Symbol();
   /** Goes on past what can't be built, and says so of nothing. */
   const rebuiltPast = (
     draft: string | null,
@@ -842,12 +843,19 @@ export const makeBuilder = (
     }
   };
 
-  const prepare = (draft: string, original: Original, assembly = false): JudgedOriginal => {
+  const prepare = (
+    draft: string,
+    original: Original,
+    assembly = false,
+    keepGoing?: () => boolean,
+  ): JudgedOriginal => {
     const { onshape } = original;
     const inputs = inputsOf(original);
     const moves = movesWithoutDeletedFaces(inputs.list.features, original.okMoves ?? []);
-    const base = rebuiltPast(draft, original, inputs, "sync", assembly, moves);
+    const base = rebuiltPast(draft, original, inputs, "sync", assembly, moves, keepGoing);
+    if (keepGoing && !keepGoing()) throw yieldToEdit;
     const model = modelOf(base.rebuild, nameIn(original.features));
+    if (keepGoing && !keepGoing()) throw yieldToEdit;
     const known =
       model === null || model === "undrawable"
         ? new Map<string, string>()
@@ -857,7 +865,7 @@ export const makeBuilder = (
     for (const [id, feature] of moves) {
       if (base.rebuild.leftOut.includes(id)) moves.delete(id);
       else if (!checkedMove(base.rebuild, feature, known))
-        return prepare(draft, { ...original, okMoves: [] }, assembly);
+        return prepare(draft, { ...original, okMoves: [] }, assembly, keepGoing);
     }
     const baseCenters = resolveCenters(base.rebuild, original.mateQueries ?? []).flatMap(
       (center) => {
