@@ -1786,6 +1786,42 @@ it.each(["missing", "drawn", "first file", "still rebuilding"])(
   },
 );
 
+// An estimate can paint before show() returns. Its paint signal must not
+// announce a confirmed warning for the local file that is still downloading.
+it("waits for the confirmed drawing when the estimate has painted without replying", async () => {
+  using live = captureViewer();
+  const mixed = { ...sizeDraft(3, "48 mm"), operations: CHANGES };
+  await using app = await openPanel(
+    { draft: mixed, shapeModelId: "synced", rebuild: { rebuilding: 3, result: null } },
+    { on: threadWithHistory("warning-after-estimate", 1) },
+  );
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  using paint = holdReply(await live.viewer);
+  const estimate = {
+    source,
+    draftRevision: 3,
+    baseModelId: "synced",
+    modelId: "early",
+    ...app.temporaryFile,
+    coverage,
+  };
+  await act(() => app.cad.set({ rebuild: { rebuilding: 3, result: null, estimate } }));
+  await paint.drawn;
+  await expect.poll(app.model, SLOW).toBe("batch");
+  const file = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => file.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = file.promise;
+  await act(() => app.cad.set({ rebuild: { ...rebuild, warnings } }));
+  await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("local");
+  expect(app.model()).toBe("batch");
+  expect(app.panel.element().textContent).not.toContain(overlap);
+  paint.release();
+  file.resolve();
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(button(overlap + " +1 more"), SLOW).toBeVisible();
+});
+
 it("clears the estimate omission when the local replacement paints before its reply", async () => {
   using live = captureViewer();
   const mixed = { ...sizeDraft(3, "48 mm"), operations: CHANGES };

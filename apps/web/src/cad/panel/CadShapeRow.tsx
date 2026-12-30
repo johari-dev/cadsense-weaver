@@ -159,8 +159,11 @@ export function CadShapeRow(props: {
     seen.preview.batchId === file?.batchId &&
     seen.modelId === file.modelId;
   const localOnScreen = onDraft && !seen.preview && seen.modelId === model;
+  // A repaint can retire an omission, but it may be an estimate. Wait
+  // for the viewer to identify the file before announcing its warnings.
   const warnings =
     localOnScreen &&
+    !props.seen?.repainted &&
     shown === "local" &&
     rebuild.warnings?.draftRevision === seen.draftRevision &&
     rebuild.warnings.modelId === seen.modelId &&
