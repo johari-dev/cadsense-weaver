@@ -4687,7 +4687,6 @@
     ["name"],
     "” neste computador."
   ],
-  "d218fbd8833ef6b9": ["Esta alteração pode não aparecer nas seguintes peças: ", ["parts"], "."],
   "182bd9d9b58904d8": ["Talvez algumas peças ainda não mostrem “", ["name"], "”."],
   "ec25b017f9ec1859": [
     "Ainda não é possível desenhar “",
@@ -4699,6 +4698,13 @@
   "b6d2f2ef937c6e54": ["Ainda não é possível desenhar “", ["name"], "” aqui."],
   "5ce0a9e744bc0d05": "Formas",
   "561cb97be847181e": "Onshape",
+  "61686342cd2d193a": "A alteração pode não aparecer",
+  "11925256110b5a6d": "Removido, mas ainda visível aqui",
+  "ecc9b4a06e1e096a": "Desfeito, mas ainda visível aqui",
+  "df76a796389fba96": "Ainda não foi desenhado",
+  "cafcd2d8b15a8ba8": "Ainda não é possível desenhar aqui",
+  "ea34f69e0f79daa2": "A alteração não aparece",
+  "952637bc59ca8aae": "Espessura exibida, mas não verificada",
   "c065fcf4f2c4ea5a": [
     "As alterações em “",
     ["name"],
