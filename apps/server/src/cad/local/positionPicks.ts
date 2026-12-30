@@ -35,7 +35,12 @@ const cross = (a: Vector, b: Vector): Vector => [
 
 // A solid contains a point when its oriented triangles wrap around it
 // once. A cavity cancels the outer shell. A broken shell cannot decide.
-function distanceToSolid(points: readonly Vector[], indices: Uint32Array, at: Vector) {
+function distanceToSolid(
+  points: readonly Vector[],
+  indices: Uint32Array,
+  at: Vector,
+  guard: number,
+) {
   let nearest = Infinity,
     angle = 0;
   const relative = points.map(([x, y, z]): Vector => [x - at[0], y - at[1], z - at[2]]);
@@ -48,7 +53,7 @@ function distanceToSolid(points: readonly Vector[], indices: Uint32Array, at: Ve
       v = relative[b]!,
       w = relative[c]!;
     nearest = Math.min(nearest, squaredDistance([...u, ...v, ...w], 0, 0, 0, 0));
-    if (nearest <= tolerance ** 2) return { distance: 0, boundary: true };
+    if (nearest <= guard ** 2) return { distance: 0, boundary: true };
     const x = lengths[a]!,
       y = lengths[b]!,
       z = lengths[c]!;
@@ -69,6 +74,7 @@ function crosses(
   indices: Uint32Array,
   origin: Vector,
   direction: Vector,
+  guard: number,
 ) {
   const d = cross(direction, Math.abs(direction[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0]);
   const length = Math.hypot(...d);
@@ -101,25 +107,22 @@ function crosses(
         sum,
     );
   }
-  if (nearest > tolerance ** 2) return false;
+  if (nearest > guard ** 2) return false;
   hits.sort((a, b) => a - b);
-  let width = 0,
-    mid = 0;
+  // A tube's widest interval can be air. Check the walls too, bounding
+  // the number of whole-mesh containment tests on perforated parts.
+  let attempts = 0;
   for (let i = 1; i < hits.length; i++) {
     const gap = hits[i]! - hits[i - 1]!;
-    if (gap > width) {
-      width = gap;
-      mid = hits[i - 1]! + gap / 2;
-    }
-  }
-  if (width > 2 * tolerance) {
-    const t = mid - dot(origin, direction);
+    if (gap <= 2 * guard) continue;
+    if (++attempts > 4) break;
+    const t = hits[i - 1]! + gap / 2 - dot(origin, direction);
     const p: Vector = [
       origin[0] + t * direction[0],
       origin[1] + t * direction[1],
       origin[2] + t * direction[2],
     ];
-    const result = distanceToSolid(points, indices, p);
+    const result = distanceToSolid(points, indices, p, guard);
     if (!result.boundary && result.distance === 0) return true;
   }
   throw new Error("The line may only graze the mesh.");
@@ -155,13 +158,18 @@ export function positionPicks(live: ReadonlyMap<string, Body>, doubtful: Readonl
         ? null
         : vector(line instanceof FsMap ? line.getField("origin") : map.getField("point"));
       const radius = valueOf(map.getField("radius"));
-      const ranks: { id: string; score: number }[] = [];
+      const ranks: { id: string; score: number; margin: number }[] = [];
       const selected = ids.filter((id) => {
         const body = live.get(id);
         if (!body || doubtful.has(id))
           return unsupported("The drawing lacks the position of a selected body.");
         const { from, part } = body;
         const mesh = from.header.meshes[part.mesh]!;
+        // A long curved surface can deviate more on a coarse mesh.
+        const { min, max } = mesh.bounds;
+        const guard = Math.max(tolerance, 0.002 * Math.hypot(...max.map((v, i) => v - min[i]!)));
+        if (!Number.isFinite(guard) || !mesh.indices.count)
+          return unsupported("The body has no measurable surface.");
         remaining -= mesh.positions.count + mesh.indices.count;
         if (remaining < 0)
           return unsupported("The selection is too large to resolve on the drawing.");
@@ -181,14 +189,15 @@ export function positionPicks(live: ReadonlyMap<string, Body>, doubtful: Readonl
         }
         if (!point) {
           if (!Number.isFinite(farthest)) return unsupported("The body has no extreme point.");
-          ranks.push({ id, score: farthest });
+          ranks.push({ id, score: farthest, margin: guard });
           return false;
         }
         const indices = new Uint32Array(new Uint8Array(from.bytesOf("indices", mesh)).buffer);
-        if (direction) return crosses(points, indices, point, direction);
-        const { distance, boundary } = distanceToSolid(points, indices, point);
+        if (direction) return crosses(points, indices, point, direction, guard);
+        const { distance, boundary } = distanceToSolid(points, indices, point, guard);
+        const margin = boundary ? 2 * guard : guard;
         if (type === "CLOSEST_TO") {
-          ranks.push({ id, score: -distance });
+          ranks.push({ id, score: -distance, margin });
           return false;
         }
         if (type === "CONTAINS_POINT" && !boundary) return distance === 0;
@@ -198,16 +207,16 @@ export function positionPicks(live: ReadonlyMap<string, Body>, doubtful: Readonl
           radius >= 0 &&
           Number.isFinite(radius)
         ) {
-          if (distance + (boundary ? 2 : 1) * tolerance < radius) return true;
-          if (distance - tolerance > radius) return false;
+          if (distance + margin < radius) return true;
+          if (distance - margin > radius) return false;
         }
         return unsupported(
           "The point is too close to the selection boundary of " + part.name + ".",
         );
       });
       if (!ranks.length) return selected;
-      const [best, next] = ranks.sort((a, b) => b.score - a.score);
-      if (!best || (next && best.score - next.score <= 2 * tolerance))
+      const [best, ...others] = ranks.sort((a, b) => b.score - a.score);
+      if (!best || others.some((next) => best.score - next.score <= best.margin + next.margin))
         return unsupported("Two bodies are too close to distinguish on the drawing.");
       return [best.id];
     }

@@ -687,6 +687,10 @@ export function previewBodies(
   for (const feature of edits) {
     const { featureId } = feature;
     if (byFeature.has(featureId)) return null;
+    if (feature.suppressed && !feature.suppressionConfigured) {
+      byFeature.set(featureId, []);
+      continue;
+    }
     refusal = "The local drawing cannot apply this operation to the available bodies.";
     if (solved && isReference(feature)) {
       if (solved.reference(feature, present)) continue;
