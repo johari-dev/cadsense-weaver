@@ -1498,7 +1498,7 @@ const importedParts = Effect.fn("importedParts")(function* (
   return { ...agent, shape };
 });
 
-const patterned = Effect.fn("patterned")(function* (gap: boolean) {
+const patterned = Effect.fn("patterned")(function* (gap: boolean, spacing = 100) {
   const tables = [
     { ...sizes, variables: [{ ...size("count", "2"), type: "NUMBER", value: "2.0" }] },
   ];
@@ -1512,7 +1512,8 @@ const patterned = Effect.fn("patterned")(function* (gap: boolean) {
       { ...choice("operationType", "NEW"), enumName: "NewBodyOperationType" },
       query("entities", 'query=qCreatedBy(makeId("seed"), EntityType.BODY);'),
       query("directionOne", 'query=qCreatedBy(makeId("Right"), EntityType.FACE);'),
-      quantity("distance", "100 mm"),
+      quantity("distance", Math.abs(spacing) + " mm"),
+      { btType: "BTMParameterBoolean-144", parameterId: "oppositeDirection", value: spacing < 0 },
       { ...quantity("instanceCount", "#count"), isInteger: true },
     ],
   };
@@ -1546,32 +1547,35 @@ const patterned = Effect.fn("patterned")(function* (gap: boolean) {
   );
 });
 
-// A bare creator query would silently delete the new copy on the second save.
-live("direct deletion of a sole pattern copy keeps a later copy", () =>
-  Effect.gen(function* () {
-    const agent = yield* patterned(false);
-    const first = yield* agent.call("cad_edit", {
-      revision: 1,
-      edits: [{ action: "deletePart", part: "copy" }],
-    });
-    yield* agent.build;
-    expect(agent.drawnParts().map((p) => p.name)).toEqual(["Seed", "Rail"]);
-    const second = yield* agent.call("cad_edit", {
-      revision: first.revision,
-      edits: [setSpan("3", { name: "count" })],
-    });
-    yield* agent.build;
-    expect(
-      agent
-        .drawnParts()
-        .map((p) => p.name)
-        .sort(),
-    ).toEqual(["Rail", "Row", "Seed"]);
-    expect(agent.drawnParts().find((p) => p.name === "Row")?.transform[12]).toBeCloseTo(0.23);
-    expect(first.warning).toMatch(/position.*size/i);
-    expect(second.problems).toEqual([]);
-  }),
-);
+// A vertex on the shared face would also delete the new copy in one direction.
+for (const spacing of [100, 60, -60])
+  live(`direct deletion of a sole pattern copy keeps a later copy at ${spacing} mm spacing`, () =>
+    Effect.gen(function* () {
+      const agent = yield* patterned(false, spacing);
+      const first = yield* agent.call("cad_edit", {
+        revision: 1,
+        edits: [{ action: "deletePart", part: "copy" }],
+      });
+      yield* agent.build;
+      expect(agent.drawnParts().map((p) => p.name)).toEqual(["Seed", "Rail"]);
+      const second = yield* agent.call("cad_edit", {
+        revision: first.revision,
+        edits: [setSpan("3", { name: "count" })],
+      });
+      yield* agent.build;
+      expect(
+        agent
+          .drawnParts()
+          .map((p) => p.name)
+          .sort(),
+      ).toEqual(["Rail", "Row", "Seed"]);
+      expect(agent.drawnParts().find((p) => p.name === "Row")?.transform[12]).toBeCloseTo(
+        0.03 + (2 * spacing) / 1000,
+      );
+      expect(first.warning).toMatch(/position.*size/i);
+      expect(second.problems).toEqual([]);
+    }),
+  );
 
 // The rail disappears as the row gains a copy. A named gap can keep the
 // picture usable, but a bare query for that row would now delete both copies.
@@ -1645,8 +1649,8 @@ live("direct deletion after resizing matches resetting the size, deleting and re
       const { operations, workingFeatures, variableChanges, partLooks } = agent.drafts.get(mine)!;
       expect(deleted.warning).toBe(
         reset
-          ? "Picked by position. A later size change that moves a part can change which part is deleted."
-          : "Picked by position on the synced model. The size change already in this draft, or a later one, can change which part is deleted.",
+          ? "Picked by position. A later size change can change which part is deleted. A new part at that position can be deleted too."
+          : "Picked by position on the synced model. The size change already in this draft, or a later one, can change which part is deleted. A new part at that position can be deleted too.",
       );
       expect(variableChanges).toMatchObject([{ expression: "120 mm" }]);
       expect(JSON.stringify(operations)).toMatch(/qClosestTo.*qCreatedBy.*lugs/);

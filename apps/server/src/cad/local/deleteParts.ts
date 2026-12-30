@@ -7,21 +7,26 @@ import type { DrawingPart } from "./drawingParts.ts";
 import { bodyQuery, bodyTable } from "./previewBodies.ts";
 import { positionPicks } from "./positionPicks.ts";
 
-// A box center may be in a hole, or even inside a different part. Use points on
-// the actual mesh, in studio coordinates. The evaluator rejects near ties.
-function* surfacePoints(file: ShapeFile, part: CadPart) {
+function* pickPoints(file: ShapeFile, part: CadPart) {
   const mesh = file.header.meshes[part.mesh]!;
-  const raw = new Float32Array(new Uint8Array(file.bytesOf("positions", mesh)).buffer);
   const t = part.transform;
+  const point = (x: number, y: number, z: number) => {
+    const xyz = [0, 1, 2].map((row) => {
+      const metres = t[row]! * x + t[row + 4]! * y + t[row + 8]! * z + t[row + 12]!;
+      return (metres * 1000).toFixed(5);
+    });
+    return `vector(${xyz.join(", ")}) * millimeter`;
+  };
+  // A later copy can share a face. Prefer the center only if the mesh
+  // confirms it is strictly inside this solid, rather than in a hole.
+  const { min, max } = mesh.bounds;
+  const mid = (i: number) => (min[i]! + max[i]!) / 2;
+  yield { point: point(mid(0), mid(1), mid(2)), checkInside: true };
+  const raw = new Float32Array(new Uint8Array(file.bytesOf("positions", mesh)).buffer);
   const count = raw.length / 3;
   for (let i = 0; i < Math.min(count, 8); i++) {
     const at = 3 * Math.floor((i * count) / Math.min(count, 8));
-    const xyz = [0, 1, 2].map((row) => {
-      const metres =
-        t[row]! * raw[at]! + t[row + 4]! * raw[at + 1]! + t[row + 8]! * raw[at + 2]! + t[row + 12]!;
-      return (metres * 1000).toFixed(5);
-    });
-    yield `vector(${xyz.join(", ")}) * millimeter`;
+    yield { point: point(raw[at]!, raw[at + 1]!, raw[at + 2]!), checkInside: false };
   }
 }
 
@@ -144,9 +149,9 @@ export function deletionPicks(
       ? `qCreatedBy(makeId("${maker.featureId}"), EntityType.BODY)`
       : "qEverything(EntityType.BODY)";
     let refusal: string | undefined;
-    const verifies = (query: string) => {
+    const verifies = (query: string, ids: Iterable<string> = live.keys()) => {
       const picked = evaluateBodyQuery(bodyQuery(query), {
-        ids: live.keys(),
+        ids,
         solids,
         createdBy: byFeature,
         deleted,
@@ -160,9 +165,14 @@ export function deletionPicks(
     };
     // Even a sole output can gain siblings when a later size edit changes a pattern.
     let query = "";
-    for (const point of surfacePoints(file, part)) {
+    for (const { point, checkInside } of pickPoints(file, part)) {
       const pick = `qClosestTo(qBodyType(${base}, BodyType.SOLID), ${point})`;
       try {
+        if (
+          checkInside &&
+          !verifies(`qContainsPoint(qEverything(EntityType.BODY), ${point})`, [id])
+        )
+          continue;
         if (verifies(pick)) {
           query = pick;
           break;
