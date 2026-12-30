@@ -1,4 +1,5 @@
-import { expect, it } from "vite-plus/test";
+import { unified } from "unified";
+import { expect, it, vi } from "vite-plus/test";
 import { searchableMessageSegments, searchablePlanSegments } from "./threadFindText.ts";
 
 it("skips the footnotes label that only screen readers get", () => {
@@ -40,6 +41,40 @@ it("excludes structured context chips without joining text across them", () => {
 
 const assistantSegments = (text: string, cwd?: string) =>
   searchableMessageSegments({ role: "assistant", text, streaming: false }, cwd);
+
+// Observe the real processors, including the ones cached by earlier searches.
+const processorPrototype: typeof unified = Object.getPrototypeOf(unified);
+
+it.each([
+  ["Dec 28 12:34:56 host worker[123]: started", "Dec 28 12:35:01 host worker[123]: done"],
+  ["PID\tNAME\tSTATUS", "123\tworker\tready"],
+])("skips Markdown parsing for pasted rows starting with %s", (first, second) => {
+  using parse = vi.spyOn(processorPrototype, "parse");
+  const text = [first, second].join("\n");
+  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual([
+    first,
+    " " + second,
+  ]);
+  expect(assistantSegments(text)).toEqual([first + " " + second]);
+  expect(parse).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["worker[123]: [status](hidden)", ["worker[123]: status"]],
+  ["worker[123]: done\n\n[123]: hidden", ["worker123: done"]],
+  ["Read [status]\n\n[status]: hidden", ["Read status"]],
+  ["Read [status][two words]\n\n[two\nwords]: hidden", ["Read status"]],
+  ["\tindented", ["indented\n"]],
+  ["first\t\nsecond", ["first second"]],
+  ["last\t", ["last"]],
+  ["1.\tfirst\n2.\tsecond", ["first", "second"]],
+  ["1)\tfirst", ["first"]],
+  ["| Name |\n|\t--- |\n| Ada |", ["Name", "Ada"]],
+] as const)("uses the Markdown renderer for %j", (text, expected) => {
+  using parse = vi.spyOn(processorPrototype, "parse");
+  expect(assistantSegments(text)).toEqual(expected);
+  expect(parse).toHaveBeenCalledWith(text);
+});
 
 it("tells apart same-named files cited in a footnote's continuation paragraph", () => {
   const cite = (path: string) => `:codex-file-citation{path="${path}" line_range_start="3"}`;

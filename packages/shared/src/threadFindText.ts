@@ -116,12 +116,14 @@ interface TextTree {
 
 // Any character or line-boundary pattern that could trigger CommonMark, GFM autolinks/tables,
 // file-path autolinking, HTML/entities, Codex directives, insights, skill mentions (`\p{Sc}`),
-// or line-whitespace trimming.
+// or line-whitespace trimming. Tabs between columns are literal. Inline links need `](`.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0008\u000B-\u001F\u007F\uFEFF*_`~{}<>&\\/|@★\p{Sc}]|(?:^|\n)(?:[ \t#>=+:-]|\d{1,9}[.)](?:[ \t\n]|$))|[ \t](?=\n|$)|\]\(|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
 
 function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
   if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
+  // Reference and footnote definitions start a line with `[`. Indentation is excluded above.
+  if (markdown.includes("]:") && /^\[/m.test(markdown)) return null;
   let start = 0;
   let end = markdown.length;
   while (start < end && markdown[start] === "\n") start++;
