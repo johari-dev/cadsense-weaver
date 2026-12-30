@@ -4670,11 +4670,11 @@
   "3a6493181d9b4b7d": "Weaver no pudo comparar la forma de Onshape con una de este equipo. Mira el modelo antes de fusionar.",
   "baf28328121ce132": ["Onshape no pudo generar «", ["name"], "»."],
   "91e670fba94cdf42": ["Onshape generó «", ["name"], "» de otra forma."],
-  "3650bdd848ded3ac": [
-    "«",
-    ["name"],
-    "» aún no se puede mostrar. Aparecerá cuando Onshape termine de generarlo."
-  ],
+  "18847854886b5c07": ["Vista rápida: no se pudo comprobar «", ["name"], "» en este equipo."],
+  "d218fbd8833ef6b9": ["Es posible que este cambio no se vea en ", ["parts"], "."],
+  "182bd9d9b58904d8": ["Es posible que «", ["name"], "» aún no se vea en algunas piezas."],
+  "ec25b017f9ec1859": ["Aquí aún no se pueden dibujar «", ["name"], "» y ", ["count"], " más."],
+  "b6d2f2ef937c6e54": ["Aquí aún no se puede dibujar «", ["name"], "»."],
   "5ce0a9e744bc0d05": "Formas",
   "561cb97be847181e": "Onshape",
   "c065fcf4f2c4ea5a": [
@@ -4705,13 +4705,6 @@
   "6d19ddf0708e6f89": ["«", ["missing"], "» aún no refleja «", ["name"], "»."],
   "1e856ca50b30c1cc": ["Aún no se han dibujado «", ["name"], "» y ", ["count"], " más."],
   "5ff4daef15e9c082": ["Aún no se ha dibujado «", ["name"], "»."],
-  "9d08a0bbb4ffd1db": [
-    "«",
-    ["name"],
-    "» y ",
-    ["count"],
-    " más aún no se pueden mostrar. Aparecerán cuando Onshape los genere."
-  ],
   "07666d7c51844529": "Principal",
   "2924c027ab8ca81d": "Principal, de Onshape",
   "b33170f529f000d0": "Este equipo",

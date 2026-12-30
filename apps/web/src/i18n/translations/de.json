@@ -4693,11 +4693,29 @@
   "3a6493181d9b4b7d": "Weaver konnte Onshapes Form nicht mit einer von diesem Computer vergleichen. Sieh dir das Modell an, bevor du zusammenführst.",
   "baf28328121ce132": ["Onshape konnte „", ["name"], "“ nicht erstellen."],
   "91e670fba94cdf42": ["Onshape hat „", ["name"], "“ anders erstellt."],
-  "3650bdd848ded3ac": [
+  "18847854886b5c07": [
+    "Schnellansicht: „",
+    ["name"],
+    "“ konnte auf diesem Computer nicht geprüft werden."
+  ],
+  "d218fbd8833ef6b9": [
+    "Bei folgenden Teilen ist diese Änderung möglicherweise nicht sichtbar: ",
+    ["parts"],
+    "."
+  ],
+  "182bd9d9b58904d8": [
+    "Bei einigen Teilen ist „",
+    ["name"],
+    "“ möglicherweise noch nicht sichtbar."
+  ],
+  "ec25b017f9ec1859": [
     "„",
     ["name"],
-    "“ kann noch nicht angezeigt werden. Die Darstellung erscheint, sobald Onshape die Berechnung abgeschlossen hat."
+    "“ und ",
+    ["count"],
+    " weitere können hier noch nicht gezeichnet werden."
   ],
+  "b6d2f2ef937c6e54": ["„", ["name"], "“ kann hier noch nicht gezeichnet werden."],
   "5ce0a9e744bc0d05": "Formen",
   "561cb97be847181e": "Onshape",
   "c065fcf4f2c4ea5a": [
@@ -4732,13 +4750,6 @@
   "6d19ddf0708e6f89": ["„", ["missing"], "“ zeigt „", ["name"], "“ noch nicht."],
   "1e856ca50b30c1cc": ["„", ["name"], "“ und ", ["count"], " weitere sind noch nicht gezeichnet."],
   "5ff4daef15e9c082": ["„", ["name"], "“ ist noch nicht gezeichnet."],
-  "9d08a0bbb4ffd1db": [
-    "„",
-    ["name"],
-    "“ und ",
-    ["count"],
-    " weitere sind noch nicht sichtbar. Sie erscheinen, sobald Onshape sie erstellt hat."
-  ],
   "07666d7c51844529": "Haupt",
   "2924c027ab8ca81d": "Haupt, von Onshape",
   "b33170f529f000d0": "Dieser Computer",

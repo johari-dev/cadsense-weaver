@@ -4694,11 +4694,25 @@
   "3a6493181d9b4b7d": "Weaver n'a pas pu comparer la forme d'Onshape à une forme de cet ordinateur. Regardez le modèle avant de fusionner.",
   "baf28328121ce132": ["Onshape n’a pas pu générer « ", ["name"], " »."],
   "91e670fba94cdf42": ["Onshape a généré « ", ["name"], " » différemment."],
-  "3650bdd848ded3ac": [
-    "Impossible d’afficher « ",
+  "18847854886b5c07": [
+    "Aperçu rapide : impossible de vérifier « ",
     ["name"],
-    " » pour le moment. Le résultat apparaîtra une fois qu’Onshape l’aura généré."
+    " » sur cet ordinateur."
   ],
+  "d218fbd8833ef6b9": [
+    "Cette modification peut ne pas être visible sur les pièces suivantes : ",
+    ["parts"],
+    "."
+  ],
+  "182bd9d9b58904d8": ["« ", ["name"], " » peut ne pas encore être visible sur certaines pièces."],
+  "ec25b017f9ec1859": [
+    "Impossible de dessiner ici « ",
+    ["name"],
+    " » et ",
+    ["count"],
+    " de plus pour le moment."
+  ],
+  "b6d2f2ef937c6e54": ["Impossible de dessiner ici « ", ["name"], " » pour le moment."],
   "5ce0a9e744bc0d05": "Formes",
   "561cb97be847181e": "Onshape",
   "c065fcf4f2c4ea5a": [
@@ -4739,13 +4753,6 @@
     " autres éléments ne sont pas encore dessinés."
   ],
   "5ff4daef15e9c082": ["« ", ["name"], " » n’est pas encore dessiné."],
-  "9d08a0bbb4ffd1db": [
-    "« ",
-    ["name"],
-    " » et ",
-    ["count"],
-    " autres éléments seront visibles une fois générés par Onshape."
-  ],
   "07666d7c51844529": "Principal",
   "2924c027ab8ca81d": "Principal, d'Onshape",
   "b33170f529f000d0": "Cet ordinateur",
