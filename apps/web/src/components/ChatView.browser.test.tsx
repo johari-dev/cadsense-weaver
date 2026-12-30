@@ -381,7 +381,7 @@ it("undo restores both files when their chips share a name, type and size", asyn
   await expect.element(chips.nth(1)).toBeVisible();
   // Changing the prompt prevents a pending chip focus callback from collapsing Select All.
   await userEvent.keyboard("Q");
-  await expect.element(editor).toHaveTextContent("Q");
+  await expect.element(editor).toMatchTextContent("Q");
 
   const draftFiles = () =>
     useComposerDraftStore.getState().getComposerDraft(threadRef)?.files ?? [];
