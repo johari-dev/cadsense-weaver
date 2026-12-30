@@ -379,6 +379,9 @@ it("undo restores both files when their chips share a name, type and size", asyn
   input!.dispatchEvent(new Event("change", { bubbles: true }));
   const chips = editor.getByRole("button", { name: /File attachment, notes\.txt/ });
   await expect.element(chips.nth(1)).toBeVisible();
+  // Changing the prompt prevents a pending chip focus callback from collapsing Select All.
+  await userEvent.keyboard("Q");
+  await expect.element(editor).toHaveTextContent("Q");
 
   const draftFiles = () =>
     useComposerDraftStore.getState().getComposerDraft(threadRef)?.files ?? [];
