@@ -939,15 +939,42 @@ const movedPoints = (result: CadLocalResult): CadLocalResult => ({
   },
 });
 
+// The same warning can arrive with the edit or alongside a late comparison.
+const movedWithSize =
+  (draft: CadDraft, featureCount = 0) =>
+  (result: CadLocalResult): CadLocalResult => ({
+    ...movedPoints(result),
+    coverage: {
+      source: draft.manifest!.source,
+      features: Array.from({ length: featureCount }, (_, index) => ({
+        featureId: OnshapeFeatureId.make("F" + index),
+        drawn: true,
+      })),
+      sizes: [
+        {
+          elementId: OnshapeElementId.make(SIZES),
+          name: "width",
+          drawn: false,
+          uncertainParts: ["Clip 2", "Clip 1"],
+        },
+      ],
+    },
+  });
+
 live("cad_edit names moved sketch points once alongside a new refusal", () =>
   Effect.gen(function* () {
     const agent = yield* connect(plate);
-    agent.picture(movedPoints);
+    yield* agent.build;
+    // There is no comparison here. Both tools need the size warning
+    // before 60 feature statuses fill their replies.
+    agent.picture(movedWithSize(agent.drafts.get(mine)!, 60));
     agent.afterSave(agent.show({ ...refusedPreview, draftRevision: 2 }));
     const answer = yield* agent.call("cad_edit", {
       revision: 1,
       edits: [update(plateIds.plate, quantity("depth", "4 mm"))],
     });
+    expect(answer.rebuilt.at(-1)).toMatch(/more not shown/);
+    expect(answer.rebuilt.join(" ").match(/#width may not show/g)).toHaveLength(1);
     const text = answer.preview?.join(" ");
     expect(text).toMatch(/row.*pin.*hole.*x -94\.1 to \+94\.1 mm/);
     expect(text).toMatch(/left.*first.*origin second/);
@@ -958,6 +985,9 @@ live("cad_edit names moved sketch points once alongside a new refusal", () =>
     expect(text).toMatch(/depend.*not drawn/);
     expect(text).toContain("Radius too large");
     expect((yield* agent.call("cad_read")).preview).toBeUndefined();
+    const snapshot = yield* agent.call("cad_check");
+    expect(snapshot.rebuilt.at(-1)).toMatch(/more not shown/);
+    expect(snapshot.rebuilt.join(" ").match(/#width may not show/g)).toHaveLength(1);
   }),
 );
 
@@ -1048,8 +1078,10 @@ live("a slow build outlives the edit, and a check never measures the previous dr
       true,
     );
     expect((yield* agent.call("cad_read")).preview).toBeUndefined();
-    agent.picture(movedPoints);
+    agent.picture(movedWithSize(agent.drafts.get(mine)!));
     const after = yield* agent.call("cad_check");
+    expect.soft(after.rebuilt).toContain("#width may not show on every part yet: Clip 2, Clip 1.");
+    expect.soft(after.preview?.join(" ")).not.toContain("#width may not show");
     expect(after.parts.join(" ")).toContain("96 x");
     expect(after.preview?.join(" ")).toContain("pin");
     expect(after.preview?.join(" ")).toContain("Draft revision 2: Changed:");
@@ -1265,6 +1297,25 @@ it("keeps withheld plates separate from removals in both directions", () => {
   const lid = { partId: "lid", name: "Lid", shape: "flat" };
   const rail = { partId: "rail", name: "Rail", shape: "long" };
   const full = { parts: [lid, rail] };
+  // A rebuilt part can match its old mesh even when the worker cannot
+  // verify its origin. It would be wrong to say the rebuild failed.
+  const motor = partChanges(full, {
+    parts: [lid, { ...rail, shape: "longer" }],
+    made: [lid],
+    doubtful: [lid],
+    sizes: [
+      {
+        elementId: OnshapeElementId.make(SIZES),
+        name: "pinGap",
+        drawn: false,
+        uncertainParts: ["Lid"],
+      },
+    ],
+    incomplete: true,
+  });
+  expect(motor).toBe(
+    "Changed: Rail (1 of 2 parts). The other part looks as before. #pinGap may not show on every part yet: Lid.",
+  );
   const twin = { ...lid, partId: "twin" };
   const gap = (name: string) => [
     { name: "depth", elementId: OnshapeElementId.make(SIZES), drawn: false, missingParts: [name] },
@@ -1342,7 +1393,8 @@ live("cad_read groups omitted bodies once and identifies the stale size on a ret
         features: [],
         sizes: [
           { ...size, name: "plate", missingParts: [...posts, floor] },
-          { ...size, name: "wall", missingParts: posts },
+          { ...size, name: "wall", missingParts: posts, uncertainParts: ["Belt"] },
+          { ...size, name: "pinGap", uncertainParts: ["Clip 1", "Clip 2"] },
           { ...size, name: "width", missingParts: [] },
         ],
       },
@@ -1351,6 +1403,13 @@ live("cad_read groups omitted bodies once and identifies the stale size on a ret
     expect.soft(reply).toContain(`#plate isn't shown on: ${floor}.`);
     expect.soft(reply).toContain("Left out of this picture, not deleted: Post 1–8.");
     expect.soft(reply).toContain("Not in this picture: #width.");
+    expect
+      .soft(reply)
+      .toContain(
+        "#wall is missing only on omitted parts. #wall may not show on every part yet: Belt.",
+      );
+    expect.soft(reply).toContain("#pinGap may not show on every part yet: Clip 1–2.");
+    expect(reply).not.toMatch(/Left out[^.]*Belt|Left out[^.]*Clip/);
     expect(reply).not.toMatch(/Post 1.*Post 1|Removed:/);
   }),
 );
@@ -2981,6 +3040,51 @@ live("identifies a new unsupported feature that precedes the original stop", () 
       expect(answer.rebuilt.join(" ").includes('stopped at "New cut" (FNew_1)')).toBe(!drawn);
       expect(answer.rebuilt.join(" ")).not.toContain("custom feature");
     }
+  }),
+);
+
+// A size can have known misses and uncertain ones together. Empty lists
+// must not imply any part was drawn, and a drawn size needs no warning.
+live("cad_check distinguishes uncertain parts from known misses", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    yield* agent.build;
+    const source = agent.drafts.get(mine)!.manifest!.source;
+    const size = { elementId: source.elementId, drawn: false };
+    agent.picture((result) => ({
+      ...result,
+      modelId: null,
+      stop: { reason: "not-supported", featureId: null, message: "Incomplete" },
+      partly: {
+        modelId: result.modelId!,
+        made: [],
+        features: [],
+        leftOut: [],
+        doubtful: [],
+        missesParts: true,
+      },
+      coverage: {
+        source,
+        features: [],
+        sizes: [
+          { ...size, name: "pinGap", uncertainParts: ["Clip 1", "Clip 2"] },
+          { ...size, name: "wall", missingParts: ["Cap"], uncertainParts: ["Belt"] },
+          { ...size, name: "width", uncertainParts: [] },
+          { ...size, name: "depth", drawn: true, uncertainParts: ["Lid"] },
+        ],
+      },
+    }));
+    const check = yield* agent.call("cad_check");
+    expect
+      .soft(check.rebuilt)
+      .toEqual([
+        "#pinGap may not show on every part yet: Clip 1–2.",
+        'Partly drawn locally: "wall". Not drawn for "Cap".',
+        "#wall may not show on every part yet: Belt.",
+        'Not drawn locally: "width"',
+        'Drawn locally: "depth"',
+      ]);
+    expect(check.notChecked).not.toContain("Some parts are missing from the drawing.");
   }),
 );
 

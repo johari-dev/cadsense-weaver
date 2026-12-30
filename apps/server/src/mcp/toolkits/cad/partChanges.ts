@@ -1,6 +1,6 @@
 import type { CadDrawingCoverage, CadLocalResult } from "@t3tools/contracts";
 import type { DrawingPart } from "../../../cad/local/drawingParts.ts";
-import { omittedNames, sizeNotes } from "./sizeNotes.ts";
+import { omittedNames, partialSize, sizeNotes } from "./sizeNotes.ts";
 
 const names = (parts: readonly string[], limit: number) =>
   parts
@@ -35,7 +35,9 @@ function drawing({ parts, made = [], doubtful = [], sizes = [] }: Drawing) {
     parts: parts.map((part) => ({
       ...part,
       partId: ids.get(part.partId) ?? part.partId,
-      uncertain: uncertain.has(part.partId),
+      // A rebuilt body can be doubtful because its origin is unknown.
+      // Only a retained body could have missed recalculation altogether.
+      uncertain: uncertain.has(part.partId) && !ids.has(part.partId),
     })),
     absent,
     includes: (part: DrawingPart) => !omittedIds.has(part.partId),
@@ -112,7 +114,7 @@ export function partChangeLines(before: Drawing, after: Drawing) {
       );
   }
   const sizes = after.sizes ?? [];
-  const missing = sizes.filter((size) => !size.drawn && !size.missingParts?.length);
+  const missing = sizes.filter((size) => !size.drawn && !partialSize(size));
   const notes = sizeNotes(sizes, current.absent);
   if (missing.length)
     notes.push(`Not in this picture: ${missing.map((size) => "#" + size.name).join(", ")}.`);

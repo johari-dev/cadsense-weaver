@@ -1689,6 +1689,55 @@ live("rebuilds a part that only a value in a Variable Studio makes solid", () =>
   }),
 );
 
+// Uncertain origins cannot suppress the only edited size, turn a filtered
+// part into a known omission, or repeat a generic reason beside its names.
+live("shows the motor picture when the size may have missed some parts", () =>
+  Effect.gen(function* () {
+    const { look, draft, world, setValues } = yield* connect(mine, [sizes({ pinGap: "5.5 in" })]);
+    yield* setValues({ pinGap: "6.5 in" });
+    const result = rebuilt(yield* draft);
+    world.savedModelId = result.modelId;
+    world.current = {
+      rebuilding: null,
+      result: {
+        ...result,
+        modelId: null,
+        partly: { modelId: result.modelId!, features: [], made: [], doubtful: [], leftOut: [] },
+        coverage: {
+          ...result.coverage!,
+          sizes: [
+            {
+              elementId: SIZES,
+              name: "pinGap",
+              drawn: false,
+              uncertainParts: [
+                "Belt",
+                "Clip 1",
+                "Clip 2",
+                "Clip 4",
+                "Post",
+                "Post",
+                "Cap",
+                "Ring",
+                "Rail 1",
+                "Rail 2",
+              ],
+              reason: "Some parts may not show this size yet.",
+            },
+          ],
+        },
+      },
+    };
+    const view = yield* look({ only: ["Part 1"] });
+    expect(view.modelId).toBe(result.modelId);
+    expect(view.notShown).toEqual([]);
+    expect(view.caption).not.toMatch(/Not in this picture|NOT SHOWN/);
+    expect(view.notes).toEqual([
+      "#pinGap may not show on every part yet: Belt, Clip 1–2, Clip 4, Post (×2), Cap, Ring and 2 more.",
+    ]);
+  }),
+);
+
 // A partially drawn size alone can justify showing the model. A withheld
 // part is different from a visible part still missing a cut or a size.
 live("separates partially drawn sizes from omitted bodies and wholly undrawn sizes", () =>
