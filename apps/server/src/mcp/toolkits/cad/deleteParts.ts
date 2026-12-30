@@ -168,10 +168,8 @@ export const resolveDeletions = Effect.fn("CadToolkit.resolveDeletions")(functio
         `Delete ${part.name} (${part.partId}).` +
         (imported ? " Other parts of the same import stay unless selected too." : ""),
     ),
-    warning: picks.some((p) => p.byPosition)
-      ? picture.afterSize
-        ? "Picked by position on the synced model. The size change already in this draft, or a later one, can change which part is deleted."
-        : "Picked by position. A later size change that moves a part can change which part is deleted."
-      : undefined,
+    warning: picture.afterSize
+      ? "Picked by position on the synced model. The size change already in this draft, or a later one, can change which part is deleted."
+      : "Picked by position. A later size change that moves a part can change which part is deleted.",
   };
 });

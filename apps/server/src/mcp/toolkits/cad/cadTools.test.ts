@@ -1498,50 +1498,86 @@ const importedParts = Effect.fn("importedParts")(function* (
   return { ...agent, shape };
 });
 
+const patterned = Effect.fn("patterned")(function* (gap: boolean) {
+  const tables = [
+    { ...sizes, variables: [{ ...size("count", "2"), type: "NUMBER", value: "2.0" }] },
+  ];
+  const pattern = {
+    btType: "BTMFeature-134",
+    featureId: "row",
+    featureType: "linearPattern",
+    name: "Row",
+    parameters: [
+      { ...choice("patternType", "PART"), enumName: "PatternType" },
+      { ...choice("operationType", "NEW"), enumName: "NewBodyOperationType" },
+      query("entities", 'query=qCreatedBy(makeId("seed"), EntityType.BODY);'),
+      query("directionOne", 'query=qCreatedBy(makeId("Right"), EntityType.FACE);'),
+      quantity("distance", "100 mm"),
+      { ...quantity("instanceCount", "#count"), isInteger: true },
+    ],
+  };
+  const features = [
+    ...blocks("seed", "Seed", [0]),
+    pattern,
+    ...blocks("rail", "Rail", [0.5]).map((f) => ({
+      ...f,
+      parameters: f.parameters.map((p) =>
+        gap && "parameterId" in p && p.parameterId === "depth"
+          ? { ...p, expression: "(3 - #count) * 5 mm" }
+          : p,
+      ),
+    })),
+  ];
+  const seed = yield* importParts(new Map([[mine, features]]), tables);
+  const file = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
+  const ids = ["original", "copy", "extra"];
+  const shape = withPartDetails(
+    yield* (yield* FileSystem.FileSystem).readFile(file!),
+    (part, header) => {
+      return { ...part, partId: ids[header.parts.indexOf(part)]! };
+    },
+    { solids: ids, createdBy: { seed: ["original"], row: ["copy"], rail: ["extra"] } },
+  );
+  return yield* connect(
+    gap ? [...features, unbuilt("opaque")] : features,
+    tables,
+    undefined,
+    shape,
+  );
+});
+
+// A bare creator query would silently delete the new copy on the second save.
+live("direct deletion of a sole pattern copy keeps a later copy", () =>
+  Effect.gen(function* () {
+    const agent = yield* patterned(false);
+    const first = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "deletePart", part: "copy" }],
+    });
+    yield* agent.build;
+    expect(agent.drawnParts().map((p) => p.name)).toEqual(["Seed", "Rail"]);
+    const second = yield* agent.call("cad_edit", {
+      revision: first.revision,
+      edits: [setSpan("3", { name: "count" })],
+    });
+    yield* agent.build;
+    expect(
+      agent
+        .drawnParts()
+        .map((p) => p.name)
+        .sort(),
+    ).toEqual(["Rail", "Row", "Seed"]);
+    expect(agent.drawnParts().find((p) => p.name === "Row")?.transform[12]).toBeCloseTo(0.23);
+    expect(first.warning).toMatch(/position.*size/i);
+    expect(second.problems).toEqual([]);
+  }),
+);
+
 // The rail disappears as the row gains a copy. A named gap can keep the
 // picture usable, but a bare query for that row would now delete both copies.
 live("a size change adding another pattern copy cannot broaden a deletion", () =>
   Effect.gen(function* () {
-    const tables = [
-      { ...sizes, variables: [{ ...size("count", "2"), type: "NUMBER", value: "2.0" }] },
-    ];
-    const pattern = {
-      btType: "BTMFeature-134",
-      featureId: "row",
-      featureType: "linearPattern",
-      name: "Row",
-      parameters: [
-        { ...choice("patternType", "PART"), enumName: "PatternType" },
-        { ...choice("operationType", "NEW"), enumName: "NewBodyOperationType" },
-        query("entities", 'query=qCreatedBy(makeId("seed"), EntityType.BODY);'),
-        query("directionOne", 'query=qCreatedBy(makeId("Right"), EntityType.FACE);'),
-        quantity("distance", "100 mm"),
-        { ...quantity("instanceCount", "#count"), isInteger: true },
-      ],
-    };
-    const features = [
-      ...blocks("seed", "Seed", [0]),
-      pattern,
-      ...blocks("rail", "Rail", [0.5]).map((f) => ({
-        ...f,
-        parameters: f.parameters.map((p) =>
-          "parameterId" in p && p.parameterId === "depth"
-            ? { ...p, expression: "(3 - #count) * 5 mm" }
-            : p,
-        ),
-      })),
-    ];
-    const seed = yield* importParts(new Map([[mine, features]]), tables);
-    const file = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
-    const ids = ["original", "copy", "extra"];
-    const shape = withPartDetails(
-      yield* (yield* FileSystem.FileSystem).readFile(file!),
-      (part, header) => {
-        return { ...part, partId: ids[header.parts.indexOf(part)]! };
-      },
-      { solids: ids, createdBy: { seed: ["original"], row: ["copy"], rail: ["extra"] } },
-    );
-    const agent = yield* connect([...features, unbuilt("opaque")], tables, undefined, shape);
+    const agent = yield* patterned(true);
     let preview: CadLocalResult | undefined;
     agent.picture((result) => {
       if (result.draftRevision === 2) preview = result;
@@ -1932,7 +1968,7 @@ live("direct deletion uses a single creator and leaves feature names to feature 
     });
     const pick = JSON.stringify((yield* agent.now).workingFeatures.at(-1)!.parameters);
     expect(pick).toMatch(/qCreatedBy.*rail/);
-    expect(pick).not.toContain("qClosestTo");
+    expect(pick).toContain("qClosestTo");
     expect(agent.drawnParts().map((p) => p.name)).toEqual(["Top lid"]);
     yield* agent.call("cad_edit", { revision: saved.revision, steps: "delete Top lid" });
     expect((yield* agent.now).workingFeatures.some((f) => f.featureId === "lid")).toBe(false);

@@ -79,7 +79,7 @@ export function deletionPicks(
       const mirror = /^local:([^:]+):\d+$/.exec(id)?.[1];
       if (!mirror || !features.some((f) => f.featureId === mirror && f.featureType === "mirror"))
         throw new Error(
-          "The size edit may add another part to this pick. Cannot safely delete it.",
+          "The size edit may add another part to this pick. Delete the part first, then change the size.",
         );
       newMakers.add(mirror);
     }
@@ -143,7 +143,6 @@ export function deletionPicks(
     const base = maker
       ? `qCreatedBy(makeId("${maker.featureId}"), EntityType.BODY)`
       : "qEverything(EntityType.BODY)";
-    const single = maker && byFeature.get(maker.featureId)?.length === 1;
     let refusal: string | undefined;
     const verifies = (query: string) => {
       const picked = evaluateBodyQuery(bodyQuery(query), {
@@ -159,18 +158,17 @@ export function deletionPicks(
       });
       return picked.size === 1 && picked.has(id);
     };
-    let query = single && verifies(base) ? base : "";
-    if (!query) {
-      for (const point of surfacePoints(file, part)) {
-        const pick = `qClosestTo(qBodyType(${base}, BodyType.SOLID), ${point})`;
-        try {
-          if (verifies(pick)) {
-            query = pick;
-            break;
-          }
-        } catch {
-          // A shared face can tie. Try another point on this same solid.
+    // Even a sole output can gain siblings when a later size edit changes a pattern.
+    let query = "";
+    for (const point of surfacePoints(file, part)) {
+      const pick = `qClosestTo(qBodyType(${base}, BodyType.SOLID), ${point})`;
+      try {
+        if (verifies(pick)) {
+          query = pick;
+          break;
         }
+      } catch {
+        // A shared face can tie. Try another point on this same solid.
       }
     }
     if (!query)
@@ -180,7 +178,6 @@ export function deletionPicks(
     return {
       part,
       query,
-      byPosition: query !== base,
       imported: maker?.featureType === "importDerived",
     };
   });
