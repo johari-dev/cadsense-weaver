@@ -32,7 +32,11 @@ export function deletionPicks(
   features: readonly OnshapeFeature[],
   names: readonly string[],
   looks?: readonly CadPartLook[],
-  afterSize?: { unchanged: ReadonlySet<string>; shown: readonly DrawingPart[] },
+  afterSize?: {
+    unchanged: ReadonlySet<string>;
+    shown: readonly DrawingPart[];
+    made: readonly { partId: string; syncedPartId?: string }[];
+  },
 ) {
   const file = readShapeFile(bytes);
   const drawn = file.header.parts;
@@ -56,6 +60,30 @@ export function deletionPicks(
   const table = bodyTable(file.header);
   if (!table) throw new Error("The drawing cannot identify all solid parts.");
   const { solids, byFeature } = table;
+  // The synced query omits any sibling added by a size edit. Account for
+  // every new id, including when a different body vanished in the same edit.
+  const newMakers = new Set<string>();
+  if (afterSize) {
+    const synced = new Set(drawn.map((p) => p.partId));
+    const shown = new Set(afterSize.shown.map((p) => p.partId));
+    const replacements = new Map(afterSize.made.map((p) => [p.partId, p.syncedPartId]));
+    const used = new Set<string>();
+    for (const id of shown) {
+      if (synced.has(id) && !replacements.has(id)) continue;
+      const prior = replacements.get(id);
+      if (prior && synced.has(prior) && !shown.has(prior) && !used.has(prior)) {
+        used.add(prior);
+        continue;
+      }
+      // previewBodies gives each replayed mirror copy its maker's id.
+      const mirror = /^local:([^:]+):\d+$/.exec(id)?.[1];
+      if (!mirror || !features.some((f) => f.featureId === mirror && f.featureType === "mirror"))
+        throw new Error(
+          "The size edit may add another part to this pick. Cannot safely delete it.",
+        );
+      newMakers.add(mirror);
+    }
+  }
   const live = new Map(parts.map((part) => [part.partId, { part, from: file }]));
   const deleted = new Set<string>();
   const position = positionPicks(live, new Set());
@@ -106,6 +134,7 @@ export function deletionPicks(
       (!maker ||
         maker.namespace ||
         maker.suppressionConfigured ||
+        newMakers.has(maker.featureId) ||
         !byFeature.get(maker.featureId)?.every((key) => afterSize.unchanged.has(key)))
     )
       throw new Error(

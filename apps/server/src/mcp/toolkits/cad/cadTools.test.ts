@@ -1498,6 +1498,70 @@ const importedParts = Effect.fn("importedParts")(function* (
   return { ...agent, shape };
 });
 
+// The rail disappears as the row gains a copy. A named gap can keep the
+// picture usable, but a bare query for that row would now delete both copies.
+live("a size change adding another pattern copy cannot broaden a deletion", () =>
+  Effect.gen(function* () {
+    const tables = [
+      { ...sizes, variables: [{ ...size("count", "2"), type: "NUMBER", value: "2.0" }] },
+    ];
+    const pattern = {
+      btType: "BTMFeature-134",
+      featureId: "row",
+      featureType: "linearPattern",
+      name: "Row",
+      parameters: [
+        { ...choice("patternType", "PART"), enumName: "PatternType" },
+        { ...choice("operationType", "NEW"), enumName: "NewBodyOperationType" },
+        query("entities", 'query=qCreatedBy(makeId("seed"), EntityType.BODY);'),
+        query("directionOne", 'query=qCreatedBy(makeId("Right"), EntityType.FACE);'),
+        quantity("distance", "100 mm"),
+        { ...quantity("instanceCount", "#count"), isInteger: true },
+      ],
+    };
+    const features = [
+      ...blocks("seed", "Seed", [0]),
+      pattern,
+      ...blocks("rail", "Rail", [0.5]).map((f) => ({
+        ...f,
+        parameters: f.parameters.map((p) =>
+          "parameterId" in p && p.parameterId === "depth"
+            ? { ...p, expression: "(3 - #count) * 5 mm" }
+            : p,
+        ),
+      })),
+    ];
+    const seed = yield* importParts(new Map([[mine, features]]), tables);
+    const file = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
+    const ids = ["original", "copy", "extra"];
+    const shape = withPartDetails(
+      yield* (yield* FileSystem.FileSystem).readFile(file!),
+      (part, header) => {
+        return { ...part, partId: ids[header.parts.indexOf(part)]! };
+      },
+      { solids: ids, createdBy: { seed: ["original"], row: ["copy"], rail: ["extra"] } },
+    );
+    const agent = yield* connect([...features, unbuilt("opaque")], tables, undefined, shape);
+    let preview: CadLocalResult | undefined;
+    agent.picture((result) => {
+      if (result.draftRevision === 2) preview = result;
+      return result;
+    });
+    const change = setSpan("3", { name: "count" });
+    const remove = { action: "deletePart", part: "copy" };
+    const saved = yield* agent.call("cad_edit", { revision: 1, edits: [change] });
+    yield* agent.build;
+    yield* agent.call("cad_check");
+    expect(preview?.coverage?.sizes[0]?.missingParts).toEqual(["Rail"]);
+    expect(preview?.partly?.made).toEqual([{ partId: expect.any(String), name: "Row" }]);
+    expect(agent.drawnParts().map((p) => p.partId)).toContain("copy");
+    expect(yield* agent.refusal("cad_edit", { revision: saved.revision, edits: [remove] })).toMatch(
+      /nothing was saved/i,
+    );
+    expect(agent.drafts.get(mine)?.revision).toBe(2);
+  }),
+);
+
 // The omitted custom feature can read a size implicitly. Its effect on a
 // position pick is unknown in either order. Save exactly the same query.
 live("direct deletion after resizing matches resetting the size, deleting and resizing again", () =>

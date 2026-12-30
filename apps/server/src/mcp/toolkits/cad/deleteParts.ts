@@ -111,7 +111,7 @@ const drawing = Effect.fnUntraced(function* (threadId: ThreadId, draft: CadDraft
     if (gaps.some((label) => label === name || label.startsWith(name + " ("))) continue;
     unchanged.add(partId);
   }
-  return { file, afterSize: { unchanged, shown } };
+  return { file, afterSize: { unchanged, shown, made: model.partly.made } };
 });
 
 export const resolveDeletions = Effect.fn("CadToolkit.resolveDeletions")(function* (
