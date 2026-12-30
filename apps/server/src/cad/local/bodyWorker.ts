@@ -18,9 +18,13 @@ export interface BodyComparison {
   readonly main?: BodyFile;
   readonly after: BodyFile;
 }
+export interface DrawingSplit {
+  readonly name: string;
+  readonly solids: number;
+}
 export interface BodyWarnings {
   overlaps: { parts: [string, string]; possible: boolean }[];
-  splits: string[];
+  splits: DrawingSplit[];
   incomplete: boolean;
   aborted?: boolean;
 }

@@ -5,6 +5,7 @@ import * as Predicate from "effect/Predicate";
 import { isJsonObject } from "../batch/sameFeatureJson.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
+import type { DrawingSplit } from "./bodyWorker.ts";
 import { sameOutlines } from "./sameOutlines.ts";
 import { measureModel, twinsOf } from "./shapeDifference.ts";
 
@@ -22,7 +23,7 @@ export interface BodyMembership {
 
 export interface PartByPart {
   /** A size change disconnected a previously single solid at its creator. */
-  readonly splits?: readonly string[];
+  readonly splits?: readonly DrawingSplit[];
   /** Only for showing a size edit. Never authorizes sending it. */
   readonly level?: "proven" | "probable";
   /** Onshape's shape with the parts that a change made others in their place. Null when nothing is left. */
@@ -437,7 +438,8 @@ export const partByPart = ({
       )
     )
       return [];
-    return draftWork(id).solids > 1 ? [row.name] : [];
+    const { solids } = draftWork(id);
+    return solids > 1 ? [{ name: row.name, solids }] : [];
   });
   /** That, now and before. What it cuts here it can miss in Onshape, and the other way round. */
   const workOf = ({ featureId }: OnshapeFeature) => {

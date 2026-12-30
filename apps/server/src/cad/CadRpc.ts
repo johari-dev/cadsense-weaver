@@ -27,6 +27,7 @@ import { CAD_PLACING_ENABLED } from "./enabled.ts";
 import * as CadLinkProjects from "./links/CadLinkProjects.ts";
 import * as CadLinks from "./links/CadLinks.ts";
 import * as CadLocalRebuilds from "./local/CadLocalRebuilds.ts";
+import { withDrawingWarnings } from "./local/drawingWarnings.ts";
 import * as CadDrives from "./mechanism/CadDrives.ts";
 import * as CadMirror from "./mirror/CadMirror.ts";
 import * as CadRequests from "./mirror/CadRequests.ts";
@@ -114,15 +115,17 @@ export const layer = Layer.mergeAll(
                 Stream.prepend([null]),
                 Stream.changes,
                 Stream.switchMap(() =>
-                  rebuilds.withEstimates(
-                    input,
-                    drawing.withDraft(input, batches.watchDraft(input), batches.previewFor),
-                    (bytes) =>
-                      issueCadEstimate(bytes).pipe(
-                        Effect.provideService(AssetSigner, signer),
-                        Effect.provideService(SecureRandom.SecureRandom, random),
-                      ),
-                  ),
+                  rebuilds
+                    .withEstimates(
+                      input,
+                      drawing.withDraft(input, batches.watchDraft(input), batches.previewFor),
+                      (bytes) =>
+                        issueCadEstimate(bytes).pipe(
+                          Effect.provideService(AssetSigner, signer),
+                          Effect.provideService(SecureRandom.SecureRandom, random),
+                        ),
+                    )
+                    .pipe(withDrawingWarnings),
                 ),
               )
             : rebuilds.watch(input),

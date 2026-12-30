@@ -1,17 +1,21 @@
-import type { CadLocalResult } from "@t3tools/contracts";
+import type { CadLocalRebuild, CadLocalResult } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
-import { checkBodies, type BodyFile, type BodyWarnings } from "./bodyWorker.ts";
+import * as Stream from "effect/Stream";
+import { sameJson } from "../mirror/featureList.ts";
+import { checkBodies, type BodyFile, type BodyWarnings, type DrawingSplit } from "./bodyWorker.ts";
 
 // Keep advisory data on the exact published result only. It must not enter
 // saved models, comparison decisions, the Undo cache or the Send verdict.
-type Picture = BodyFile & { readonly splits?: readonly string[] };
+type Picture = BodyFile & { readonly splits?: readonly DrawingSplit[] };
 interface Report {
   base: BodyFile;
   picture: Picture;
   before: Picture;
   skipped: boolean;
-  splits: readonly string[];
+  splits: readonly DrawingSplit[];
+  done: Deferred.Deferred<void>;
   warnings?: BodyWarnings;
 }
 const reports = new WeakMap<CadLocalResult, Report>();
@@ -34,12 +38,13 @@ export const compareDrawing = Effect.fnUntraced(function* (
   const before: Picture = last && last.modelId !== base.modelId ? last : base;
   // The rebuild already knows whether a blank split, even when the
   // mesh check finishes after cad_edit returns.
-  const old = new Set(before.splits);
-  const splits = picture.splits?.filter((name) => !old.has(name)) ?? [];
+  const old = new Set(before.splits?.map((split) => split.name));
+  const splits = picture.splits?.filter(({ name }) => !old.has(name)) ?? [];
   const report: Report = {
     base,
     picture,
     splits,
+    done: Deferred.makeUnsafe<void>(),
     before,
     skipped: skipped || !!(previous && result.draftRevision > previous.draftRevision + 1),
   };
@@ -58,7 +63,46 @@ export const compareDrawing = Effect.fnUntraced(function* (
       }),
     ),
     Effect.asVoid,
+    Effect.ensuring(Deferred.succeed(report.done, undefined)),
     Effect.forkIn(scope),
+  );
+});
+
+function confirmed(report: Report) {
+  const splits = new Map<string, DrawingSplit>();
+  for (const split of [...report.splits, ...(report.warnings?.splits ?? [])])
+    splits.set(split.name, split);
+  const overlaps =
+    report.warnings?.overlaps.flatMap(({ possible, parts }) => (possible ? [] : [parts])) ?? [];
+  return { overlaps, splits: [...splits.values()] };
+}
+
+// Subscribe after preview scheduling and estimate selection. Replacing the
+// drawing cancels just this panel's wait, never the worker or another reader.
+export const withDrawingWarnings = Stream.switchMap((state: CadLocalRebuild) => {
+  const { result } = state;
+  const report = result && reports.get(result);
+  if (!report || report.picture.modelId !== (result.partly?.modelId ?? result.modelId))
+    return Stream.make(state);
+  const current = (): CadLocalRebuild => {
+    const { overlaps, splits } = confirmed(report);
+    if (!overlaps.length && !splits.length) return state;
+    return {
+      ...state,
+      warnings: {
+        draftRevision: result.draftRevision,
+        modelId: report.picture.modelId,
+        overlaps,
+        splits,
+      },
+    };
+  };
+  const first = current();
+  if (report.warnings) return Stream.make(first);
+  return Stream.fromEffect(Deferred.await(report.done)).pipe(
+    Stream.map(current),
+    Stream.filter(({ warnings }) => !sameJson(warnings, first.warnings)),
+    Stream.prepend([first]),
   );
 });
 
@@ -71,14 +115,11 @@ export function warningLines(result: CadLocalResult, mode: "edit" | "check" | "v
   const report = reports.get(result);
   if (!report || report.picture.modelId !== (result.partly?.modelId ?? result.modelId)) return [];
   const { warnings } = report;
-  const splits = new Set([...report.splits, ...(warnings?.splits ?? [])]);
-  const overlaps = warnings?.overlaps ?? [];
+  const { splits, overlaps } = confirmed(report);
   const lines = [
-    ...overlaps.flatMap(({ parts: [a, b], possible }) =>
-      possible ? [] : [`“${label(a)}” now overlaps “${label(b)}”.`],
-    ),
-    ...[...splits].map((name) => `“${label(name)}” would split into separate solids.`),
-    ...overlaps.flatMap(({ parts: [a, b], possible }) =>
+    ...overlaps.map(([a, b]) => `“${label(a)}” now overlaps “${label(b)}”.`),
+    ...splits.map(({ name }) => `“${label(name)}” would split into separate solids.`),
+    ...(warnings?.overlaps ?? []).flatMap(({ parts: [a, b], possible }) =>
       possible ? [`Possible new overlap between “${label(a)}” and “${label(b)}”.`] : [],
     ),
   ];

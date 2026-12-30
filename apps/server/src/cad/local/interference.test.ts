@@ -1,14 +1,20 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { CadLocalRebuild, OnshapeFeatureId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import Module, { type Manifold } from "manifold-3d";
 import { vi } from "vite-plus/test";
 import { writeModelFile } from "../models/writeModelFile.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import { checkBodies } from "./bodyWorker.ts";
-import { compareDrawing, warningLines } from "./drawingWarnings.ts";
+import { compareDrawing, warningLines, withDrawingWarnings } from "./drawingWarnings.ts";
+
+const encodeRebuild = Schema.encodeEffect(CadLocalRebuild);
 
 it.live("warns only for new interference and splits, and clears on Undo", () =>
   Effect.gen(function* () {
@@ -102,7 +108,7 @@ it.live("warns only for new interference and splits, and clears on Undo", () =>
     ]);
     assert.isTrue(result.overlaps.find((p) => p.parts.includes("Module"))?.possible);
     assert.isFalse(result.overlaps.find((p) => p.parts.includes("Frame tube"))?.possible);
-    assert.deepEqual(result.splits, ["Base"]);
+    assert.deepEqual(result.splits, [{ name: "Base", solids: 2 }]);
     assert.isFalse(result.incomplete);
     const undone = yield* checkBodies({ before: after, after: before });
     assert.deepEqual(undone.overlaps, []);
@@ -141,14 +147,81 @@ it.live("warns only for new interference and splits, and clears on Undo", () =>
     assert.isTrue(
       checked.overlaps.some((p) => p.parts.includes("Added block") && p.parts.includes("Wall")),
     );
-    const a = { draftRevision: 2, features: [], stop: null, leftOut: [], modelId: after.modelId };
+    const a = {
+      draftRevision: 2,
+      features: [
+        {
+          featureId: OnshapeFeatureId.make("mount"),
+          status: "OK" as const,
+          message: null,
+          parameterId: null,
+        },
+      ],
+      stop: null,
+      leftOut: [],
+      modelId: after.modelId,
+    };
     const b = { ...a, draftRevision: 3 };
     const scope = yield* Effect.scope;
+    // Pause publication so the panel has to show the creator's split before the mesh reply.
+    const published = yield* Deferred.make<void>();
+    const seen = yield* Deferred.make<void>();
+    const split = { name: "Plate", solids: 3 };
+    const showing = { rebuilding: null, result: a };
+    const check = yield* compareDrawing(
+      scope,
+      a,
+      null,
+      before,
+      { ...after, splits: [split] },
+      Deferred.succeed(published, undefined).pipe(Effect.andThen(Deferred.await(seen))),
+    ).pipe(Effect.forkScoped);
+    yield* Deferred.await(published);
+    // An Undo on another panel must not wait for, or be overwritten by, this comparison.
+    const undo = { rebuilding: null, result: { ...b, modelId: before.modelId } };
+    const painted = yield* Deferred.make<void>();
+    const replacement = yield* Stream.make(showing).pipe(
+      Stream.concat(Stream.fromEffect(Effect.as(Deferred.await(painted), undo))),
+      withDrawingWarnings,
+      Stream.tap(() => Deferred.succeed(painted, undefined)),
+      Stream.runCollect,
+      Effect.timeout("2 seconds"),
+    );
+    assert.deepEqual(
+      replacement.map((s) => s.warnings?.splits),
+      [[split], undefined],
+    );
+    assert.deepEqual(replacement[1], undo);
+    const notices = yield* Stream.make(showing).pipe(
+      withDrawingWarnings,
+      Stream.tap(() => Deferred.succeed(seen, undefined)),
+      Stream.mapEffect((state) => encodeRebuild(state)),
+      Stream.runCollect,
+    );
+    yield* Fiber.join(yield* Fiber.join(check));
+    const identity = { modelId: after.modelId, draftRevision: a.draftRevision };
+    assert.deepEqual(
+      notices.map((state) => state.warnings),
+      [
+        { ...identity, overlaps: [], splits: [split] },
+        {
+          ...identity,
+          overlaps: [["Motor mount", "Frame tube"]],
+          splits: [split, { name: "Base", solids: 2 }],
+        },
+      ],
+    );
+    const reopened = yield* Stream.make(showing).pipe(withDrawingWarnings, Stream.runCollect);
+    assert.deepEqual(
+      reopened.map((state) => state.warnings),
+      [notices[1]!.warnings],
+    );
     const first = yield* compareDrawing(scope, a, null, before, after);
     yield* Fiber.interrupt(first);
     const second = yield* compareDrawing(scope, b, a, before, after);
     yield* Fiber.join(second);
     assert.match(warningLines(b, "check").join(" "), /since the last check.*Motor mount/i);
+    assert.match(warningLines(b, "view").join(" "), /Possible new overlap/);
     const c = { ...b, draftRevision: 4 };
     yield* Fiber.join(yield* compareDrawing(scope, c, b, before, after));
     assert.deepEqual(warningLines(c, "check"), []);
