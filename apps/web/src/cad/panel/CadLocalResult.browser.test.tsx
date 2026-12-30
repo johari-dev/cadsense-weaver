@@ -43,6 +43,12 @@ const differs = {
 } as const;
 const rebuild = { result, rebuilding: null };
 const show = button("Show Onshape’s shape");
+const noticeDetails = page.getByRole("dialog", { name: "Notice details" });
+const noticeHeadings = () =>
+  noticeDetails
+    .getByRole("heading")
+    .elements()
+    .map((heading) => heading.textContent);
 const uncertain =
   /not checked|out of date|exact shape|Checking in Onshape|Some changes may not|Loading the model/i;
 
@@ -465,7 +471,9 @@ it("keeps the partial picture and notice steady when local work ends with severa
       .toJSON();
   const position = box();
   await interim.hover();
-  await expect.element(page.getByText("Hole 4, Bearing bore"), { timeout: 4000 }).toBeVisible();
+  await expect.element(noticeDetails, SLOW).toBeVisible();
+  expect(noticeHeadings()).toEqual(["Hole 4", "Bearing bore"]);
+  expect(noticeDetails.getByText("Not drawn yet").elements()).toHaveLength(2);
   await act(() => app.cad.set({ rebuild: { result: drawing, rebuilding: null } }));
   await expect
     .element(page.getByText(/“Hole 4” and 1 more can’t be drawn here yet/).first())
@@ -750,6 +758,110 @@ it.each([true, false])(
   },
 );
 
+// Keep the plate warning specific to one size and show shared parts once.
+it.each(["dark", "light"] as const)(
+  "groups repeated parts by change and keeps the unchecked thickness on its own size (%s)",
+  async (theme) => {
+    const sized = sizeDraft(10, "0.25 in");
+    const variableChanges = ["ribHeight", "lowerTop"].map((name) => ({
+      ...sized.variableChanges[0]!,
+      name,
+    }));
+    const numbered = (name: string, count: number) =>
+      Array.from({ length: count }, (_, i) => name + " " + (i + 1));
+    const common = [
+      ...numbered("Bearing block", 8),
+      ...numbered("Drive axle standoff", 8),
+      ...["L", "R"].flatMap((side) => numbered("Guide belt " + side + " span", 4)),
+      ...numbered("Guide block", 5),
+      ...numbered("Rack pin", 6),
+      ...numbered("Bracket", 2),
+      "Mounting plate",
+      "Rear tab",
+      "Idler arm",
+    ];
+    const reason = "Lower plate is shown at 0.25 in. This thickness couldn’t be checked here.";
+    const sizes = variableChanges.map((size) => ({
+      ...size,
+      drawn: false,
+      ...(size.name === "lowerTop"
+        ? { reason, uncertainParts: ["Lower plate (unchecked thickness)", ...common] }
+        : { uncertainParts: [...common, "Lower plate"] }),
+    }));
+    await using app = await openPanel(
+      {
+        draft: { ...sized, variableChanges },
+        rebuild: {
+          rebuilding: null,
+          result: rebuiltHere(10, null, { coverage: { source, sizes, features: [] } }),
+        },
+      },
+      {
+        on: threadWithHistory("notice-groups-" + theme, 1),
+        theme,
+        localColor: [74, 255, 192, 255],
+      },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    const trigger = button(reason + " +1");
+    await expect.element(trigger, SLOW).toBeVisible();
+    await trigger.click();
+    await expect.element(noticeDetails, SLOW).toBeVisible();
+    expect(noticeHeadings()).toEqual(["ribHeight", "lowerTop", "ribHeight, lowerTop"]);
+    await expect.element(noticeDetails.getByText("Thickness shown but unchecked")).toBeVisible();
+    const bearings = noticeDetails.getByText("Bearing block (8)");
+    await expect.element(bearings).toHaveAccessibleName("Bearing block (8)");
+    await expect.element(noticeDetails.getByText("Guide belt … (8)")).toBeVisible();
+    expect(noticeDetails.getByText("Idler arm").elements()).toHaveLength(1);
+    const first = noticeDetails.getByText("Bearing block 1");
+    await expect.element(first).not.toBeVisible();
+    const panelShot = async (state: string) => {
+      const popup = noticeDetails.element();
+      await Promise.all(popup.getAnimations().map((animation) => animation.finished));
+      const status = trigger.element().closest("[role=status]")!;
+      expect(status.getBoundingClientRect().top - popup.getBoundingClientRect().bottom).toBeCloseTo(
+        5,
+        0,
+      );
+      await app.panel.screenshot({
+        path: `__screenshots__/cad-panel/notice-${state}-${theme}.png`,
+      });
+    };
+    await panelShot("collapsed");
+    const brackets = noticeDetails.getByText("Bracket (2)");
+    await brackets.click();
+    await expect.element(noticeDetails.getByText("Bracket 1")).toBeVisible();
+    const top = noticeDetails.getByRole("heading").first().element().getBoundingClientRect().top;
+    expect(top).toBeGreaterThanOrEqual(noticeDetails.element().getBoundingClientRect().top);
+    await panelShot("last");
+    await brackets.click();
+    await bearings.click();
+    await expect.element(first).toBeVisible();
+    await expect.element(noticeDetails.getByText("Bearing block 8")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(first).not.toBeVisible();
+    await userEvent.keyboard("{Tab}{Enter}");
+    await expect.element(noticeDetails.getByText("Drive axle standoff 8")).toBeVisible();
+    expect(noticeDetails.element().clientHeight).toBeLessThanOrEqual(
+      app.panel.element().clientHeight / 2 + 8,
+    );
+    await panelShot("groups");
+    await userEvent.keyboard("{Tab}");
+    const belts = noticeDetails.getByText("Guide belt … (8)");
+    await expect.element(belts).toHaveFocus();
+    await expect
+      .poll(() => belts.element().getBoundingClientRect().bottom)
+      .toBeLessThanOrEqual(noticeDetails.element().getBoundingClientRect().bottom);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(trigger).toHaveFocus();
+    await expect.element(noticeDetails).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(noticeDetails).toBeVisible();
+    await app.panel.click({ position: { x: 100, y: 210 } });
+    await expect.element(noticeDetails).not.toBeInTheDocument();
+  },
+);
+
 // Uncertain origin does not prove that the size was missed. Keep known
 // misses first without counting uncertain parts as definite misses.
 it.each([false, true])(
@@ -778,11 +890,18 @@ it.each([false, true])(
       known ? "“Drive cam” doesn’t show “pinGap” yet." : "Some parts may not show “pinGap” yet.",
     );
     await expect.element(text, { timeout: 3000 }).toBeVisible();
-    const parts = page.getByText(/Motor, Side plate may not show this change/);
+    const parts = noticeDetails.getByText("May not show the change");
     await text.click();
     // Leave the notice without opening the Now tooltip over it.
     await userEvent.unhover(text);
     await expect.element(parts, { timeout: 4000 }).toBeVisible();
+    expect(noticeHeadings()).toEqual(["pinGap"]);
+    expect(
+      noticeDetails
+        .getByRole("listitem")
+        .elements()
+        .map((item) => item.textContent),
+    ).toEqual(known ? ["Drive cam", "Motor", "Side plate"] : ["Motor", "Side plate"]);
     await userEvent.keyboard("{Escape}");
     await expect.element(parts).not.toBeInTheDocument();
     await expect.element(text).toHaveFocus();
@@ -817,9 +936,13 @@ it.each([1, 2])("names the %i parts still missing a partially drawn size", async
   await expect.element(text, { timeout: 3000 }).toBeVisible();
   if (count > 1) {
     await text.hover();
-    await expect
-      .element(page.getByText("Mounting bracket, Drive cam"), { timeout: 4000 })
-      .toBeVisible();
+    await expect.element(noticeDetails.getByText("Doesn’t show the change"), SLOW).toBeVisible();
+    expect(
+      noticeDetails
+        .getByRole("listitem")
+        .elements()
+        .map((item) => item.textContent),
+    ).toEqual(missingParts);
   }
 });
 
@@ -939,7 +1062,8 @@ it("leads with the newest undrawn edit and drops its name on Undo", async () => 
   const latest = page.getByText(/“Screw holes” and 1 more can’t be drawn here yet/);
   await expect.element(latest, { timeout: 4000 }).toBeVisible();
   await latest.hover();
-  await expect.element(page.getByText("Screw holes, Floor"), { timeout: 4000 }).toBeVisible();
+  await expect.element(noticeDetails, SLOW).toBeVisible();
+  expect(noticeHeadings()).toEqual(["Screw holes", "Floor"]);
   await act(() => app.cad.set({ draft: { ...previous, revision: 5 }, rebuild: state(5, [floor]) }));
   await expect.element(older, SLOW).toBeVisible();
   expect(app.panel.element().textContent).not.toContain("Screw holes");
@@ -968,9 +1092,8 @@ it("lists an older missing feature with a newly partial size", async () => {
   await expect.element(notice, SLOW).toBeVisible();
   expect.soft(notice.element().textContent).toContain("+1");
   await notice.hover();
-  await expect
-    .element(page.getByText("pinGap (Base Plate), Hole 4"), { timeout: 4000 })
-    .toBeVisible();
+  await expect.element(noticeDetails.getByText("Base Plate"), SLOW).toBeVisible();
+  expect(noticeHeadings()).toEqual(["pinGap", "Hole 4"]);
 });
 
 // A completed estimate can be the only picture that shows the raised tower.
@@ -1219,7 +1342,9 @@ it.each([false, true])(
     }
     await expect.element(notice, SLOW).toBeVisible();
     await notice.hover();
-    await expect.element(page.getByText("Bolt holes, width"), { timeout: 4000 }).toBeVisible();
+    await expect.element(noticeDetails, SLOW).toBeVisible();
+    expect(noticeHeadings()).toEqual(["Bolt holes", "width"]);
+    await expect.element(noticeDetails.getByText("Deleted but still shown here")).toBeVisible();
   },
 );
 

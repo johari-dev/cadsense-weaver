@@ -4698,11 +4698,6 @@
     ["name"],
     "“ konnte auf diesem Computer nicht geprüft werden."
   ],
-  "d218fbd8833ef6b9": [
-    "Bei folgenden Teilen ist diese Änderung möglicherweise nicht sichtbar: ",
-    ["parts"],
-    "."
-  ],
   "182bd9d9b58904d8": [
     "Bei einigen Teilen ist „",
     ["name"],
@@ -4718,6 +4713,13 @@
   "b6d2f2ef937c6e54": ["„", ["name"], "“ kann hier noch nicht gezeichnet werden."],
   "5ce0a9e744bc0d05": "Formen",
   "561cb97be847181e": "Onshape",
+  "61686342cd2d193a": "Änderung möglicherweise nicht sichtbar",
+  "11925256110b5a6d": "Gelöscht, aber hier noch sichtbar",
+  "ecc9b4a06e1e096a": "Rückgängig gemacht, aber hier noch sichtbar",
+  "df76a796389fba96": "Noch nicht gezeichnet",
+  "cafcd2d8b15a8ba8": "Kann hier noch nicht gezeichnet werden",
+  "ea34f69e0f79daa2": "Änderung nicht sichtbar",
+  "952637bc59ca8aae": "Dicke angezeigt, aber nicht geprüft",
   "c065fcf4f2c4ea5a": [
     "Die Änderungen an „",
     ["name"],

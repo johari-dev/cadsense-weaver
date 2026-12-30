@@ -4940,11 +4940,6 @@
     ["name"],
     "” na tym komputerze."
   ],
-  "d218fbd8833ef6b9": [
-    "Ta zmiana może nie być widoczna na następujących częściach: ",
-    ["parts"],
-    "."
-  ],
   "182bd9d9b58904d8": [
     "Na niektórych częściach zmiana „",
     ["name"],
@@ -4954,6 +4949,13 @@
   "b6d2f2ef937c6e54": ["Nie można tu jeszcze narysować „", ["name"], "”."],
   "5ce0a9e744bc0d05": "Kształty",
   "561cb97be847181e": "Onshape",
+  "61686342cd2d193a": "Zmiana może być niewidoczna",
+  "11925256110b5a6d": "Usunięto, ale nadal widać tutaj",
+  "ecc9b4a06e1e096a": "Cofnięto, ale nadal widać tutaj",
+  "df76a796389fba96": "Jeszcze nie narysowano",
+  "cafcd2d8b15a8ba8": "Nie można tu jeszcze narysować",
+  "ea34f69e0f79daa2": "Zmiana nie jest widoczna",
+  "952637bc59ca8aae": "Grubość jest widoczna, ale niesprawdzona",
   "c065fcf4f2c4ea5a": [
     "Cofnięto zmiany w „",
     ["name"],

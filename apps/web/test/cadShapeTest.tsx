@@ -94,13 +94,14 @@ function colorIn(canvas: HTMLCanvasElement | null | undefined) {
 interface Opening {
   readonly width: number;
   readonly theme: "dark" | "light";
+  readonly localColor: readonly [number, number, number, number];
   readonly on: typeof thread;
   readonly keybindings?: ResolvedKeybindingsConfig;
 }
 
 export async function openPanel(
   world: Partial<CadWorld>,
-  { width = 760, theme = "dark", on = thread, keybindings }: Partial<Opening> = {},
+  { width = 760, theme = "dark", on = thread, keybindings, localColor }: Partial<Opening> = {},
 ) {
   const ref = scopeThreadRef(ENVIRONMENT_ID, on.id);
   const stack = new AsyncDisposableStack();
@@ -113,7 +114,7 @@ export async function openPanel(
   const cad = stack.use(installFakeCad(world));
   const files = new Map<string, { readonly relativeUrl: string; readonly byteLength: number }>();
   for (const [name, color] of Object.entries(COLORS)) {
-    const block = await blockIn(color);
+    const block = await blockIn(name === "local" && localColor ? localColor : color);
     const relativeUrl = URL.createObjectURL(block);
     stack.defer(() => URL.revokeObjectURL(relativeUrl));
     files.set(name, { relativeUrl, byteLength: block.size });

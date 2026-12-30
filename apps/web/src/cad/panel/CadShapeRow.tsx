@@ -50,6 +50,7 @@ import { CAD_NOTE_CLASS } from "./surface";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
 import { cadChanges } from "./cadChanges";
+import { drawingNoticeGroups, type PartGroup, uncheckedThickness } from "./drawingNoticeGroups";
 import { CadPreviewNote } from "./CadPreviewNote";
 import { differs } from "./CadShapeCheck";
 import { stopText } from "./cadErrorText";
@@ -273,7 +274,7 @@ export function CadShapeRow(props: {
       (edit) =>
         "elementId" in edit &&
         rank(edit) === rank(lead) &&
-        edit.uncertainParts?.some((part) => part.endsWith(" (unchecked thickness)")),
+        edit.uncertainParts?.some((part) => part.endsWith(uncheckedThickness)),
     );
   const omission =
     !checkedOnScreen &&
@@ -1002,6 +1003,106 @@ function omissionAction(edit: Omissions[number], draft: CadDraft | null) {
     : null;
 }
 
+interface UndrawnChanges {
+  readonly actions: readonly ("deleted" | "undone" | null)[];
+  readonly names: readonly string[];
+  readonly edits: readonly Omissions[number][];
+  readonly pending: boolean;
+}
+
+function partNames(names: readonly string[]) {
+  const copies = new Map<string, number>();
+  return names.map((name) => {
+    const copy = (copies.get(name) ?? 0) + 1;
+    copies.set(name, copy);
+    return <li key={copy + ":" + name}>{name}</li>;
+  });
+}
+
+function PartList({ groups }: { readonly groups: readonly PartGroup[] }) {
+  return (
+    <ul>
+      {groups.map(({ label, names }) => (
+        <li key={label}>
+          {names.length === 1 ? (
+            label
+          ) : (
+            <details>
+              <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                {label} ({names.length})
+              </summary>
+              <ul className="list-disc pl-5">{partNames(names)}</ul>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function NoticeDetails({ names, actions, edits, pending }: UndrawnChanges) {
+  const gt = useGT();
+  const { individual, together } = drawingNoticeGroups(edits.filter((edit) => "elementId" in edit));
+  const uncertain = gt`May not show the change`;
+  return (
+    <>
+      {names.map((name, index) => {
+        const edit = edits[index];
+        const size = edit && "elementId" in edit ? edit : undefined;
+        const parts = size && individual.get(size);
+        const status =
+          actions[index] === "deleted"
+            ? gt`Deleted but still shown here`
+            : actions[index] === "undone"
+              ? gt`Undone but still shown here`
+              : size?.missingParts?.length || size?.uncertainParts?.length
+                ? null
+                : pending
+                  ? gt`Not drawn yet`
+                  : gt`Can’t be drawn here yet`;
+        if (
+          !status &&
+          !parts?.missing.length &&
+          !parts?.unchecked.length &&
+          !parts?.uncertain.length
+        )
+          return null;
+        return (
+          <section key={edit ? editKey(edit) : name + index}>
+            <h3 className="font-semibold">{name}</h3>
+            {status && <div>{status}</div>}
+            {parts && parts.missing.length > 0 && (
+              <>
+                <div>{gt`Doesn’t show the change`}</div>
+                <PartList groups={parts.missing} />
+              </>
+            )}
+            {parts && parts.unchecked.length > 0 && (
+              <>
+                <div>{gt`Thickness shown but unchecked`}</div>
+                <ul>{partNames(parts.unchecked)}</ul>
+              </>
+            )}
+            {parts && parts.uncertain.length > 0 && (
+              <>
+                <div>{uncertain}</div>
+                <PartList groups={parts.uncertain} />
+              </>
+            )}
+          </section>
+        );
+      })}
+      {together.map(({ sizes, groups }) => (
+        <section key={JSON.stringify(sizes.map(editKey))}>
+          <h3 className="font-semibold">{sizes.map((size) => size.name).join(", ")}</h3>
+          <div>{uncertain}</div>
+          <PartList groups={groups} />
+        </section>
+      ))}
+    </>
+  );
+}
+
 function UndrawnEdits({
   actions,
   names,
@@ -1009,15 +1110,12 @@ function UndrawnEdits({
   thickness,
   quick,
   pending,
-}: {
-  readonly actions: readonly ("deleted" | "undone" | null)[];
-  readonly names: readonly string[];
-  readonly edits: readonly Omissions[number][];
+}: UndrawnChanges & {
   readonly thickness: string | undefined;
   readonly quick: string | undefined;
-  readonly pending: boolean;
 }) {
   const gt = useGT();
+  const trigger = useRef<HTMLButtonElement>(null);
   const name = names[0];
   const warning = quick
     ? gt`Quick picture: “${{ name: quick }}” couldn’t be checked on this computer.`
@@ -1027,16 +1125,6 @@ function UndrawnEdits({
   const uncertain = first && "uncertainParts" in first && first.uncertainParts?.length;
   const missing = known?.[0];
   const count = (missing ? known.length : names.length) - 1;
-  const details = names.map((label, index) => {
-    const edit = edits[index];
-    if (!edit || !("elementId" in edit)) return label;
-    const absent = edit.missingParts?.join(", ");
-    const maybe = edit.uncertainParts?.join(", ");
-    const list = [absent, maybe && gt`${{ parts: maybe }} may not show this change.`]
-      .filter(Boolean)
-      .join(". ");
-    return !list ? label : names.length === 1 ? list : `${label} (${list})`;
-  });
   const mixed = actions[0] && actions.some((action) => action !== actions[0]);
   const text = !name
     ? null
@@ -1065,7 +1153,7 @@ function UndrawnEdits({
   return (
     <p className="flex h-14 items-center justify-center font-medium">
       <Popover>
-        <PopoverTrigger openOnHover className="cursor-pointer">
+        <PopoverTrigger ref={trigger} openOnHover className="cursor-pointer">
           <span className="line-clamp-3 text-center leading-4">
             {warning}
             {warning && text ? " " : null}
@@ -1077,12 +1165,35 @@ function UndrawnEdits({
         </PopoverTrigger>
         <PopoverPopup
           side="top"
+          anchor={() => trigger.current?.closest("[role=status]") ?? null}
+          sideOffset={5}
           tooltipStyle
+          variant="solid"
           aria-label={gt`Notice details`}
           className="max-w-80 wrap-anywhere"
         >
-          <div className="max-h-[calc(var(--available-height)-0.5rem)] overflow-y-auto leading-snug">
-            {details.join(", ") || warning}
+          <div
+            ref={(list) => {
+              // The popup is portalled outside the CAD frame, including in a split window.
+              const frame = trigger.current?.closest("[data-cad-frame]");
+              if (!list || !frame) return;
+              const fit = () =>
+                list.style.setProperty("--half-frame", frame.clientHeight / 2 + "px");
+              fit();
+              return observeResize(frame, fit);
+            }}
+            className="max-h-[min(var(--half-frame,45dvh),calc(var(--available-height)-0.75rem))] space-y-2 overflow-y-auto overscroll-contain leading-snug"
+          >
+            {names.length ? (
+              <NoticeDetails
+                names={names}
+                actions={actions}
+                edits={edits}
+                pending={pending && !quick}
+              />
+            ) : (
+              warning
+            )}
           </div>
         </PopoverPopup>
       </Popover>

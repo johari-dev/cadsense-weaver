@@ -4699,11 +4699,6 @@
     ["name"],
     " » sur cet ordinateur."
   ],
-  "d218fbd8833ef6b9": [
-    "Cette modification peut ne pas être visible sur les pièces suivantes : ",
-    ["parts"],
-    "."
-  ],
   "182bd9d9b58904d8": ["« ", ["name"], " » peut ne pas encore être visible sur certaines pièces."],
   "ec25b017f9ec1859": [
     "Impossible de dessiner ici « ",
@@ -4715,6 +4710,13 @@
   "b6d2f2ef937c6e54": ["Impossible de dessiner ici « ", ["name"], " » pour le moment."],
   "5ce0a9e744bc0d05": "Formes",
   "561cb97be847181e": "Onshape",
+  "61686342cd2d193a": "Modification peut-être non visible",
+  "11925256110b5a6d": "Suppression effectuée, mais élément encore visible ici",
+  "ecc9b4a06e1e096a": "Modification annulée, mais encore visible ici",
+  "df76a796389fba96": "Pas encore dessiné",
+  "cafcd2d8b15a8ba8": "Impossible à dessiner ici pour le moment",
+  "ea34f69e0f79daa2": "Modification non visible",
+  "952637bc59ca8aae": "Épaisseur affichée mais non vérifiée",
   "c065fcf4f2c4ea5a": [
     "Les modifications de « ",
     ["name"],
