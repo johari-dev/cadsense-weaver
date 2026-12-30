@@ -572,10 +572,14 @@ it.each(["withdraw", "checked"])(
     await act(() =>
       app.cad.set({ rebuild: { rebuilding: null, result: fallback, estimate, warnings } }),
     );
+    // The notice needs the viewer's reply, which follows the frame that is on screen already.
+    await expect
+      .element(
+        page.getByText(/Quick picture: “width” couldn’t be checked on this computer\./),
+        SLOW,
+      )
+      .toBeVisible();
     expect(app.panel.element().textContent).not.toContain(overlap);
-    expect(app.panel.element().textContent).toContain(
-      "Quick picture: “width” couldn’t be checked on this computer.",
-    );
     expect(app.panel.element().textContent).not.toContain("once Onshape");
     await expect
       .element(page.getByText(/“Hole 4” can’t be drawn here yet/), { timeout: 4000 })
