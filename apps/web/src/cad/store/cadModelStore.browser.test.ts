@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   type CadModelFile,
@@ -13,6 +13,7 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers } from "../../../test/render";
+import { randomUUID } from "../../lib/utils";
 import {
   type CadCamera,
   type CadKeptCamera,
@@ -42,10 +43,6 @@ type Color = keyof typeof COLORS;
 const synced: CadModelSource = { _tag: "synced", base: null };
 const batch = { _tag: "batch", batchId: "b" } as CadModelSource;
 const robot: CadShownSource = { _tag: "assembly" };
-const thread = (id: string) => ({
-  environmentId: EnvironmentId.make("env"),
-  threadId: ThreadId.make(id),
-});
 // Every frame is looked at, because one frame with the wrong picture is the failure.
 // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -242,22 +239,32 @@ function seenIn(host: HTMLElement): Color | null {
   )!;
 }
 
-/** Rewrites what the browser has saved of the threads' last views. */
-async function changeStills(change: (still: Record<string, unknown>) => Record<string, unknown>) {
+/** Rewrites one saved view to simulate an older version of the app. */
+async function changeStill(
+  key: string,
+  change: (still: Record<string, unknown>) => Record<string, unknown>,
+) {
   const done = <T>(request: IDBRequest<T>) =>
     new Promise<T>((resolve, reject) => {
       request.addEventListener("success", () => resolve(request.result));
       request.addEventListener("error", () => reject(request.error));
     });
   const database = await done(indexedDB.open("cadsense-weaver:cad-stills"));
-  const stills = database.transaction("stills", "readwrite").objectStore("stills");
-  const all: ReadonlyArray<Record<string, unknown>> = await done(stills.getAll());
-  expect(all).not.toHaveLength(0);
-  for (const still of all) await done(stills.put(change(still)));
-  database.close();
+  try {
+    const stills = database.transaction("stills", "readwrite").objectStore("stills");
+    const still = await done<Record<string, unknown> | undefined>(stills.get(key));
+    if (!still) throw new Error(`Missing saved view for ${key}`);
+    await done(stills.put(change(still)));
+  } finally {
+    database.close();
+  }
 }
 
 async function setUp(options: { readonly limit?: number } = {}) {
+  // A previous test's encoder can finish after the database is cleared. Keep
+  // each test's keys distinct, but reuse them when the app restarts.
+  const environmentId = EnvironmentId.make(randomUUID());
+  const thread = (id: string) => scopeThreadRef(environmentId, ThreadId.make(id));
   await new Promise((resolve) => {
     const request = indexedDB.deleteDatabase("cadsense-weaver:cad-stills");
     request.addEventListener("success", resolve);
@@ -339,6 +346,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
     });
   };
   return {
+    thread,
     told,
     get estimating() {
       return estimating;
@@ -810,14 +818,15 @@ it.each([
     await using app = await setUp();
     // Finish the save before opening a panel. A live panel can capture its size again and
     // replace the older still with one that says the whole model was in view.
-    await createCadStills().put(`${scopedThreadKey(thread("a"))}:${source._tag}`, "red", {
+    const key = `${scopedThreadKey(app.thread("a"))}:${source._tag}`;
+    await createCadStills().put(key, "red", {
       camera: view(2),
       isWhole: true,
       image: await createImageBitmap(new ImageData(40, 30)),
       inColor: null,
     });
     if (reason === "an older still") {
-      await changeStills(({ isWhole: _isWhole, ...still }) => still);
+      await changeStill(key, ({ isWhole: _isWhole, ...still }) => still);
     }
     app.models.set("a", modelId);
     app.open("a", source, modelId);
@@ -1328,7 +1337,12 @@ it("draws the open model again after the GPU is lost", async () => {
   const resume = app.holdDownloads();
   app.fake.lose();
   await app.until("still");
-  await vi.waitFor(() => expect(app.viewers).toHaveLength(2));
+  // The still can appear before the model read that starts the replacement download.
+  while (app.downloads.length < 2) {
+    expect(app.seen()).toBe("red");
+    await frame();
+  }
+  expect(app.viewers).toHaveLength(2);
   const replacement = app.fake;
   const drawn = replacement.holdAnswers();
   resume();

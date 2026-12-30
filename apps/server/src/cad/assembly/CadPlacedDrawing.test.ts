@@ -277,6 +277,7 @@ const makeWorld = Effect.gen(function* () {
     positionsDiffer: false,
     comparisons: 0,
     beforeComparison: Effect.void,
+    afterExactSave: Effect.void,
     /** What a rebuild of the draft gives instead, while it is set. */
     rebuilt: null as ReturnType<typeof rebuilds.rebuild> | null,
   };
@@ -323,6 +324,10 @@ const makeWorld = Effect.gen(function* () {
       Effect.map(Context.get(CadPlacedDrawing.CadPlacedDrawing)),
       Effect.provideService(CadAssemblies.CadAssemblies, {
         ...assemblies,
+        drawDraft: (input) =>
+          assemblies
+            .drawDraft(input)
+            .pipe(Effect.tap((drawing) => (drawing?.exact ? gate.afterExactSave : Effect.void))),
         readDraftDrawing: (input) =>
           gate.evicted
             ? Effect.fail(new CadRequestError({ reason: "no-model" }))
@@ -788,6 +793,7 @@ for (const [level, outcome] of [
   ["probable", "moved"],
   ["probable", "unknown"],
   ["probable", "early"],
+  ["probable", "interrupted after save"],
   ["probable", "pending verdict"],
   ["probable", "missing shape"],
   ["probable", "no list"],
@@ -836,12 +842,19 @@ for (const [level, outcome] of [
               },
             }
           : undefined;
-      const early = outcome === "early" || outcome === "failed";
+      const early =
+        outcome === "early" || outcome === "failed" || outcome === "interrupted after save";
       const unavailable =
         outcome === "missing shape" || outcome === "no list" || outcome === "failed";
       const painted = yield* Deferred.make<void>();
       const checked = yield* Deferred.make<void>();
       const repeated = yield* Deferred.make<void>();
+      // The verdict replaces the pending status after the exact drawing is
+      // cached, but before this subscription receives it.
+      if (outcome === "interrupted after save")
+        world.gate.afterExactSave = Deferred.succeed(checked, undefined).pipe(
+          Effect.andThen(Effect.never),
+        );
       // A slow surface comparison must not keep the checked drawing from the viewer.
       world.gate.beforeComparison = Deferred.await(repeated);
       world.gate.comparison =
@@ -943,7 +956,8 @@ for (const [level, outcome] of [
           ? undefined
           : {
               localModelId: first!.modelId,
-              same: outcome === "same" || outcome === "early",
+              same:
+                outcome === "same" || outcome === "early" || outcome === "interrupted after save",
             },
       );
       const persisted = yield* drawing.latestDraft({ threadId });
