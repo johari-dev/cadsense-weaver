@@ -352,6 +352,47 @@ it.each(["new", "existing"] as const)(
   },
 );
 
+it("undo restores both files when their chips share a name, type and size", async () => {
+  const thread = threadWithHistory("file-undo", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  using _uploads = acceptAttachmentUploads();
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  const input = document.querySelector<HTMLInputElement>(
+    'form[data-chat-composer-form] input[type="file"]',
+  );
+  const files = new DataTransfer();
+  files.items.add(new File(["one"], "notes.txt", { type: "text/plain" }));
+  files.items.add(new File(["two"], "notes.txt", { type: "text/plain" }));
+  input!.files = files.files;
+  input!.dispatchEvent(new Event("change", { bubbles: true }));
+  const chips = editor.getByRole("button", { name: /File attachment, notes\.txt/ });
+  await expect.element(chips.nth(1)).toBeVisible();
+
+  const draftFiles = () =>
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.files ?? [];
+  const ids = draftFiles().map((file) => file.id);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await vi.waitFor(() => expect(draftFiles()).toHaveLength(0));
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await expect.element(chips.nth(1)).toBeVisible();
+  expect(draftFiles().map((file) => file.id)).toEqual(ids);
+  expect(await Promise.all(draftFiles().map(({ file }) => file?.text()))).toEqual(["one", "two"]);
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+  await vi.waitFor(() => expect(draftFiles()).toHaveLength(0));
+});
+
 it("a file picked after the phone composer collapses still attaches", async () => {
   const thread = threadWithHistory("thread-40993", 1);
   using _environment = installFakeEnvironment([thread]);
