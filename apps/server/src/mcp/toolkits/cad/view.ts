@@ -330,7 +330,9 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           localDraft && notShown.length > 0 ? `Not in this picture: ${notShown.join("; ")}` : null;
         const what =
           milestone === null
-            ? TITLES[shape.source](draft)
+            ? shape.retainedRevision === undefined
+              ? TITLES[shape.source](draft)
+              : `Kept the drawing of revision ${shape.retainedRevision}. The draft is now at revision ${draft.revision}.`
             : `MILESTONE "${milestoneName(milestone.saved)}", saved ${milestone.saved.savedAt}, not the draft as it is now. Rebuilt on this computer. ONSHAPE HAS NOT CHECKED IT`;
         const isLocal = shape.source === "local";
         const partialSizes = shape.partialSizes ?? [];

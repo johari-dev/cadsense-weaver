@@ -114,9 +114,11 @@ export const rebuildDraft = Effect.fn("CadToolkit.rebuildDraft")(function* (
     return { lines: describeRebuild(draft, result), result };
   return {
     lines: [
-      waitMs === undefined || built !== null
-        ? "No local result for this revision yet."
-        : "Saved in the draft. The picture follows.",
+      waitMs === undefined && (draft.operations.length || draft.variableChanges.length)
+        ? "No local result for this revision yet. Say what you saved in the draft and that you have not seen the result yet."
+        : waitMs === undefined || built !== null
+          ? "No local result for this revision yet."
+          : "Saved in the draft. The picture follows.",
     ],
     result: null,
     timedOut,

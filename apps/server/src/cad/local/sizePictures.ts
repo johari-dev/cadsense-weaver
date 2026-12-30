@@ -229,6 +229,50 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
   };
 }
 
+/** The same saved drawings are available to cad_view with or without a panel.
+ * Estimates belong only to the subscriber that received their temporary file. */
+export function workerPicture(
+  previous: Previous | undefined,
+  draft: CadDraft,
+  base: string | undefined,
+  result: CadLocalResult,
+  blocked: (partly: NonNullable<CadLocalResult["partly"]>) => boolean,
+): Previous | undefined {
+  const { coverage, partly, draftRevision } = result;
+  if (
+    !base ||
+    !draft.manifest ||
+    draftRevision !== draft.revision ||
+    (!draft.operations.length && !draft.variableChanges.length) ||
+    draft.workingFilesProblem ||
+    draft.partLooks?.length ||
+    draft.otherParts?.length ||
+    (coverage && !sameJson(coverage.source, draft.manifest.source))
+  )
+    return undefined;
+  const modelId = partly?.modelId ?? result.modelId;
+  if (
+    previous &&
+    !previous.estimate &&
+    previous.picture.draftRevision < draftRevision &&
+    previous.base === base &&
+    !(previous.partly && blocked(previous.partly))
+  ) {
+    const held = retainedCoverage(previous, draft);
+    if (held && (!modelId || held.loses(coverage)))
+      return { ...previous, kept: { result, coverage: held.coverage } };
+  }
+  if (!modelId || !coverage || (partly && blocked(partly))) return undefined;
+  const { operations, workingFeatures, variableChanges, variableTables } = draft;
+  return {
+    picture: { modelId, draftRevision, coverage },
+    base,
+    partly,
+    estimate: false,
+    edits: { operations, workingFeatures, variableChanges, variableTables },
+  };
+}
+
 // The panel owns the estimate. It is never written into the state observed by
 // the worker, Send, measurements, saved models or non-preview subscriptions.
 export const sizePictures = Effect.fnUntraced(function* (
@@ -240,6 +284,7 @@ export const sizePictures = Effect.fnUntraced(function* (
   read: (id: string) => Effect.Effect<Uint8Array, PlatformError.PlatformError>,
   blocked: (partly: NonNullable<CadLocalResult["partly"]>) => boolean,
   previousFile: (partly: NonNullable<CadLocalResult["partly"]>) => EstimateInput["previous"],
+  select: (threadId: ThreadId, result: CadLocalResult, choice: Previous | undefined) => void,
   scope: Scope.Scope,
 ) {
   // Saving stops new estimates. A picture already shown stays until the
@@ -335,6 +380,10 @@ export const sizePictures = Effect.fnUntraced(function* (
   // The worker repeats the same result object while its successor builds.
   // A new subscription has no previous pixels and must skip a rejected file.
   const rejected = new WeakSet<CadLocalResult>();
+  // Two viewers may disagree when only one has the earlier file. Prefer
+  // that drawing while its viewer is open. The last choice survives closing.
+  type Views = Map<symbol, Previous | undefined>;
+  const panels = new WeakMap<CadLocalResult, Views>();
   const withEstimates: WithEstimates = (input, results, issue) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -521,6 +570,25 @@ export const sizePictures = Effect.fnUntraced(function* (
         // Another panel may have kept an older drawing instead of the
         // result this one already received. Each keeps its own choice.
         let accepted: CadLocalResult | null = null;
+        const viewer = Symbol();
+        let showing: CadLocalResult | undefined;
+        const share = (result: CadLocalResult, views: Views) => {
+          const choices = [...views.values()];
+          select(input.threadId, result, choices.find((p) => p?.kept) ?? choices[0]);
+        };
+        const choose = (result?: CadLocalResult, choice?: Previous) => {
+          if (showing && showing !== result) {
+            const others = panels.get(showing);
+            if (others?.delete(viewer) && others.size) share(showing, others);
+          }
+          showing = result;
+          if (!result) return;
+          const views = panels.get(result) ?? new Map<symbol, Previous | undefined>();
+          views.set(viewer, choice);
+          panels.set(result, views);
+          share(result, views);
+        };
+        yield* Effect.addFinalizer(() => Effect.sync(() => choose()));
         const replacedThrough = (state: CadLocalRebuild) =>
           Math.max(
             state.verdict?.models ? state.verdict.draftRevision : -1,
@@ -603,41 +671,25 @@ export const sizePictures = Effect.fnUntraced(function* (
             draft.otherParts?.length
           )
             return state;
-          const modelId = picture?.modelId ?? result?.partly?.modelId ?? result?.modelId;
-          if (
-            !picture &&
-            previous &&
-            !previous.estimate &&
-            previous.picture.draftRevision < revision &&
-            previous.base === base.shapeModelId &&
-            !(previous.partly && blocked(previous.partly))
-          ) {
-            const held = retainedCoverage(previous, draft);
-            if (held && (!modelId || held.loses(coverage))) {
-              if (result) {
-                rejected.add(result);
-                previous.kept = { result, coverage: held.coverage };
-              }
-              prior = previous;
-              return { ...state, retained: { ...previous.picture, coverage: held.coverage } };
-            }
+          if (!picture) {
+            if (!result) return state;
+            prior = workerPicture(previous, draft, base.shapeModelId, result, blocked);
+            if (!prior?.kept) return state;
+            rejected.add(result);
+            return { ...state, retained: { ...prior.picture, coverage: prior.kept.coverage } };
           }
-          // Withdrawal of a quick estimate is independent of a later
-          // partial result that passed the worker's own checks.
-          const partly = picture ? derived.get(picture) : result?.partly;
+          const partly = derived.get(picture);
           if (
-            modelId &&
             coverage &&
             !(partly && blocked(partly)) &&
-            (!picture ||
-              (picture.baseModelId === base.shapeModelId &&
-                deliveryFor(input.threadId, draft) !== "withdraw"))
+            picture.baseModelId === base.shapeModelId &&
+            deliveryFor(input.threadId, draft) !== "withdraw"
           )
             prior = {
-              picture: { modelId, draftRevision: revision, coverage },
+              picture: { modelId: picture.modelId, draftRevision: revision, coverage },
               base: base.shapeModelId,
               partly,
-              estimate: !!picture,
+              estimate: true,
               edits: {
                 operations: draft.operations,
                 workingFeatures: draft.workingFeatures,
@@ -675,8 +727,43 @@ export const sizePictures = Effect.fnUntraced(function* (
             )
               return Stream.make({ ...state, estimate: visible });
             const delivery = draft && deliveryFor(input.threadId, draft);
-            // A finished worker drawing supersedes the estimate even when
-            // its coverage cannot attribute every visible change to a size.
+            // Keep the panel's lease only when there is no worker file and
+            // the result explicitly missed the size this picture draws.
+            // A real file wins even if it could not attribute every change.
+            const result = state.result;
+            if (
+              visible &&
+              draft &&
+              state.rebuilding === null &&
+              result?.draftRevision === visible.draftRevision &&
+              !result.modelId &&
+              !result.partly &&
+              replaced < visible.draftRevision &&
+              finished === visible.draftRevision &&
+              draft.revision >= visible.draftRevision &&
+              delivery !== "withdraw" &&
+              !(last?.revision === visible.draftRevision && last.delivery === "withdraw") &&
+              sameJson(visible.source, draft.manifest?.source) &&
+              sameJson(visible.source, result.coverage?.source) &&
+              visible.coverage?.sizes.some(
+                (s) =>
+                  s.drawn &&
+                  result.coverage?.sizes.some(
+                    (t) => t.elementId === s.elementId && t.name === s.name && !t.drawn,
+                  ),
+              )
+            )
+              return Stream.fromEffect(
+                models.shapesOf(input.threadId, visible.source).pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.map((base) => {
+                    if (base?.synced === "same" && base.shapeModelId === visible.baseModelId)
+                      return { ...state, estimate: visible };
+                    clear();
+                    return state;
+                  }),
+                ),
+              );
             if (
               !draft ||
               draft.revision <= finished ||
@@ -704,14 +791,21 @@ export const sizePictures = Effect.fnUntraced(function* (
         return Stream.zipLatestAll(states, SubscriptionRef.changes(rejections)).pipe(
           Stream.mapEffect(([state]) => keepPrevious(state)),
           Stream.map((state) => {
-            // Record the actual choice, including when a check ends retention.
-            if (
-              state.result &&
-              !state.retained &&
-              !state.estimate &&
-              (state.rebuilding === null || state.rebuilding === state.result.draftRevision)
-            )
-              accepted = state.result;
+            // A checked preview may retire the previous file while the
+            // worker is still busy. Carry that choice forward without
+            // treating the repeated older result as newly accepted.
+            const { result, rebuilding, retained } = state;
+            if (result && state.estimate) {
+              // A settled estimate replaces the old drawing, but its
+              // temporary file is only available to this panel.
+              if (rebuilding === null && result.draftRevision === state.estimate.draftRevision)
+                choose(result);
+            } else if (result) {
+              const current = rebuilding === null || rebuilding === result.draftRevision;
+              if (retained || current || replacedThrough(state) >= result.draftRevision)
+                choose(result, prior);
+              if (current && !retained) accepted = result;
+            }
             // Recheck after the async draft and model reads. A different
             // subscriber may have rejected the source while we waited.
             const source = state.estimate && derived.get(state.estimate);
@@ -724,5 +818,9 @@ export const sizePictures = Effect.fnUntraced(function* (
         );
       }),
     );
-  return { settle, withEstimates, recheck: SubscriptionRef.update(rejections, (n) => n + 1) };
+  return {
+    settle,
+    withEstimates,
+    recheck: SubscriptionRef.update(rejections, (n) => n + 1),
+  };
 });

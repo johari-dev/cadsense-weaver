@@ -1219,43 +1219,43 @@ const partChanges = (...pair: Parameters<typeof partChangeLines>) => {
 // A mirror gives every copy a new id. Count replacements once, keep additions
 // and removals separate, and consume repeated names only as often as they occur.
 it("counts mirrored replacements against the current drawing", () => {
-  const rotor = Array.from({ length: 87 }, (_, i) => ({
+  const array = Array.from({ length: 72 }, (_, i) => ({
     partId: String(i),
     name: `Plate ${i}`,
     shape: `left ${i}`,
   }));
-  const copies = rotor.map(({ name }, i) => ({ partId: `copy${i}`, name, shape: `right ${i}` }));
-  const chassis = Array.from({ length: 10 }, (_, i) => ({
+  const copies = array.map(({ name }, i) => ({ partId: `copy${i}`, name, shape: `right ${i}` }));
+  const fixed = Array.from({ length: 10 }, (_, i) => ({
     partId: `base${i}`,
     name: "Belt",
     shape: `base ${i}`,
   }));
-  const before = [...rotor, ...chassis];
-  const list = "Plate 0, Plate 1, Plate 2, Plate 3, Plate 4, Plate 5 and 81 more";
+  const before = [...array, ...fixed];
+  const list = "Plate 0, Plate 1, Plate 2, Plate 3, Plate 4, Plate 5 and 66 more";
   expect
-    .soft(partChanges({ parts: before }, { parts: [...copies, ...chassis] }))
-    .toBe(`Changed: ${list} (87 of 97 parts). The other 10 look as before.`);
+    .soft(partChanges({ parts: before }, { parts: [...copies, ...fixed] }))
+    .toBe(`Changed: ${list} (72 of 82 parts). The other 10 look as before.`);
   expect
     .soft(partChanges({ parts: before }, { parts: [...before, ...copies] }))
-    .toBe(`Added: ${list} (87 of 184 parts). The other 97 look as before.`);
+    .toBe(`Added: ${list} (72 of 154 parts). The other 82 look as before.`);
   const fewer = before.slice(0, -1);
   expect
     .soft(partChanges({ parts: before }, { parts: fewer }))
-    .toBe("Removed: Belt (96 parts now). All 96 look as before.");
+    .toBe("Removed: Belt (81 parts now). All 81 look as before.");
   expect
     .soft(
       partChanges(
         { parts: before },
-        { parts: [{ ...rotor[0]!, shape: "longer" }, ...fewer.slice(1)] },
+        { parts: [{ ...array[0]!, shape: "longer" }, ...fewer.slice(1)] },
       ),
     )
-    .toBe("Changed: Plate 0 (1 of 96 parts). Removed: Belt. The other 95 look as before.");
+    .toBe("Changed: Plate 0 (1 of 81 parts). Removed: Belt. The other 80 look as before.");
   const replacements = copies.slice(0, 2).map((part) => ({ ...part, name: "Belt" }));
   expect
-    .soft(partChanges({ parts: chassis.slice(0, 3) }, { parts: replacements }))
+    .soft(partChanges({ parts: fixed.slice(0, 3) }, { parts: replacements }))
     .toBe("Changed: Belt, Belt (2 of 2 parts). Removed: Belt.");
   expect
-    .soft(partChanges({ parts: replacements }, { parts: chassis.slice(0, 3) }))
+    .soft(partChanges({ parts: replacements }, { parts: fixed.slice(0, 3) }))
     .toBe("Changed: Belt, Belt (2 of 3 parts). Added: Belt.");
 });
 
@@ -3236,7 +3236,8 @@ for (const [kind, seconds, deadline] of [
         expect.soft(reply).toContain("Floor ribs");
         expect.soft(reply).not.toContain("Special");
         const checked = yield* agent.call("cad_check");
-        expect(checked.rebuilt).toEqual(["No local result for this revision yet."]);
+        expect(checked.rebuilt.join(" ")).toContain("saved in the draft");
+        expect(checked.rebuilt.join(" ")).toContain("have not seen the result");
         expect(agent.scheduled).toEqual([answer.revision]);
       }
       if (seconds <= deadline) {
