@@ -131,7 +131,11 @@ export class CadLocalRebuilds extends Context.Service<
       input: CadThreadInput,
       mode?: "picture",
     ) => Effect.Effect<
-      RebuildState & { readonly immediateSize?: number; readonly pictureUnavailable?: true }
+      RebuildState & {
+        readonly immediateSize?: number;
+        readonly immediateFeature?: number;
+        readonly pictureUnavailable?: true;
+      }
     >;
     /** Read an immutable drawing, or the synced file for a still unedited draft. Never starts a build. */
     readonly drawingFile: (
@@ -251,8 +255,8 @@ interface Rebuilding {
   /** Survives an empty result after Undo or Send. Only used to discard late notifications. */
   lastStarted?: number;
   preparingSources?: string;
-  /** The size revision that bypassed the mirror's typing delay. */
-  immediateSize?: number;
+  /** Which kind of edit bypassed the mirror's typing delay for lastStarted. */
+  immediate?: "size" | "feature";
   /** Its own, because another thread may be building before this one's is stored. */
   readonly modelPath: string;
   readonly state: SubscriptionRef.SubscriptionRef<RebuildState>;
@@ -843,13 +847,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     return partly && modelId !== null ? { ...partly, modelId } : null;
   });
 
-  /** False once another part has taken the place of this one, or its Variable Studios have changed. */
-  const isCurrent = Effect.fnUntraced(function* (threadId: ThreadId, draft: CadDraft) {
-    const history = yield* mirror.readHistory({ threadId });
-    if (!history.some((version) => version.revision === draft.revision)) return false;
-    const now = yield* mirror.readDraft({ threadId });
-    return sameJson(now.variableTables, draft.variableTables);
-  });
+  const isCurrent = mirror.isDrawingCurrent;
 
   // This drawing uses Onshape's synced bodies directly. It neither needs a comparison
   // of the original nor supplies one to Send or to a later rebuild.
@@ -2421,13 +2419,16 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
 
   /** Starts on the draft as it is now, and says which one that is. */
   const start = Effect.fn("CadLocalRebuilds.start")(
-    function* (threadId: ThreadId, watching: boolean, saved?: CadDraft) {
+    function* (threadId: ThreadId, watching: boolean, saved?: CadMirror.CommittedEdit) {
       const entry = yield* entryOf(threadId);
-      if (saved && entry.lastStarted !== undefined && entry.lastStarted >= saved.revision)
-        return saved.revision;
-      const draft = saved ?? (yield* mirror.readDraft({ threadId }));
-      if (saved) entry.immediateSize = saved.revision;
-      else if (entry.lastStarted !== draft.revision) delete entry.immediateSize;
+      const draft = saved?.draft ?? (yield* mirror.readDraft({ threadId }));
+      if (saved) {
+        if (entry.lastStarted !== undefined && entry.lastStarted > draft.revision)
+          return draft.revision;
+        // A status read can see this save before its event. Keep its Undo time without restarting.
+        entry.immediate = saved.sizes ? "size" : "feature";
+        if (entry.lastStarted === draft.revision) return draft.revision;
+      } else if (entry.lastStarted !== draft.revision) delete entry.immediate;
       entry.lastStarted = draft.revision;
       if (
         entry.original &&
@@ -2465,8 +2466,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   // keeps the drawing alive, but must not keep preparing new workers.
   const follow = Effect.fnUntraced(function* (threadId: ThreadId, entry: Rebuilding) {
     // A committed edit need not wait for typing or a working-file write to settle.
-    yield* mirror.committedSizes({ threadId }).pipe(
-      Stream.runForEach(({ draft }) => Effect.ignore(start(threadId, true, draft), { log: true })),
+    yield* mirror.committedEdits({ threadId }).pipe(
+      Stream.runForEach((edit) => Effect.ignore(start(threadId, true, edit), { log: true })),
       Effect.forkScoped({ startImmediately: true }),
     );
     yield* mirror.status({ threadId }).pipe(
@@ -2480,7 +2481,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
               threadId,
               Effect.suspend(() => {
                 delete entry.lastStarted;
-                delete entry.immediateSize;
+                delete entry.immediate;
                 return forgetPicture(entry);
               }),
             )
@@ -2999,11 +3000,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           return { ...state, retained: { ...picture, coverage: kept.coverage } };
         }
       }
-      if (state.result && restored.has(state.result))
-        return { ...state, result: withoutDrawing(state.result) };
-      return entry.immediateSize === undefined
-        ? state
-        : { ...state, immediateSize: entry.immediateSize };
+      const current =
+        state.result && restored.has(state.result)
+          ? { ...state, result: withoutDrawing(state.result) }
+          : state;
+      if (entry.lastStarted === undefined || !entry.immediate) return current;
+      return entry.immediate === "size"
+        ? { ...current, immediateSize: entry.lastStarted }
+        : { ...current, immediateFeature: entry.lastStarted };
     }),
     preparePart,
     watch,

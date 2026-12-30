@@ -143,6 +143,11 @@ export interface PickInputs {
 
 type PreparePart = (inputs: PickInputs) => Effect.Effect<void>;
 
+export interface CommittedEdit {
+  readonly draft: CadDraft;
+  readonly sizes: boolean;
+}
+
 export interface CommittedSizes {
   readonly draft: CadDraft;
   /** Captured under the copy lock, even when this save joins an earlier undo step. */
@@ -159,6 +164,8 @@ interface SentSizes {
   readonly base: CadPartStudioRef;
   readonly originals: CadDraft["variableChanges"];
 }
+
+export const STATUS_DEBOUNCE = "50 millis";
 
 /** Each thread's local copy of a Part Studio and the draft edited in it. */
 export class CadMirror extends Context.Service<
@@ -245,6 +252,7 @@ export class CadMirror extends Context.Service<
     /** The previous revision, only when Send made its visible sizes the current base. */
     readonly sizesBeforeSend: (threadId: ThreadId, revision: number) => SentSizes | undefined;
     /** Internal only. A panel can start drawing as soon as the draft and its undo version are saved. */
+    readonly committedEdits: (input: CadThreadInput) => Stream.Stream<CommittedEdit>;
     readonly committedSizes: (input: CadThreadInput) => Stream.Stream<CommittedSizes>;
     /** Fast confirmation of a saved snapshot. Otherwise reopen the copy normally. */
     readonly isCurrentSize: (threadId: ThreadId, draft: CadDraft) => Effect.Effect<boolean>;
@@ -268,6 +276,11 @@ export class CadMirror extends Context.Service<
     ) => Effect.Effect<A, E, R>;
     /** Waits until no agent's edit runs any more. One often asks for the result in the same moment. */
     readonly settled: (input: CadThreadInput) => Effect.Effect<void>;
+    /** A drawing may still belong to an older edit while its part and variable tables are unchanged. */
+    readonly isDrawingCurrent: (
+      threadId: ThreadId,
+      draft: CadDraft,
+    ) => Effect.Effect<boolean, CadLocalError>;
     readonly readHistory: (
       input: CadThreadInput,
     ) => Effect.Effect<ReadonlyArray<CadDraftVersionSummary>, CadLocalError>;
@@ -563,12 +576,17 @@ const make = Effect.gen(function* () {
     { readonly revision: number; readonly messageId: MessageId | null }
   >();
   const changes = yield* PubSub.unbounded<ThreadId>();
-  const sizes = yield* PubSub.unbounded<{ threadId: ThreadId; saved: CommittedSizes }>();
-  const committedSizes: CadMirror["Service"]["committedSizes"] = ({ threadId }) =>
-    Stream.fromPubSub(sizes).pipe(
-      Stream.filter((saved) => saved.threadId === threadId),
+  const edits = yield* PubSub.unbounded<{
+    threadId: ThreadId;
+    saved: CommittedEdit & CommittedSizes;
+  }>();
+  const committedEdits = ({ threadId }: CadThreadInput) =>
+    Stream.fromPubSub(edits).pipe(
+      Stream.filter((edit) => edit.threadId === threadId),
       Stream.map(({ saved }) => saved),
     );
+  const committedSizes = (input: CadThreadInput) =>
+    committedEdits(input).pipe(Stream.filter((edit) => edit.sizes));
   const syncing = new Map<ThreadId, { copy: number; shape: number }>();
   const scope = yield* Effect.scope;
   const readingText = new Map<ThreadId, Fiber.Fiber<void>>();
@@ -2540,10 +2558,12 @@ const make = Effect.gen(function* () {
         } else sentSizes.delete(threadId);
         if (author === "agent" && running.has(threadId))
           lastByAgent.set(threadId, { revision: now, messageId });
-        if ((wanted || committed.variableChanges.length) && !partLooks?.length)
-          PubSub.publishUnsafe(sizes, {
+        const sizes = !!wanted || committed.variableChanges.length > 0;
+        if ((sizes || operations.length) && !partLooks?.length)
+          PubSub.publishUnsafe(edits, {
             threadId,
             saved: {
+              sizes,
               draft: draftOf(committed),
               before: {
                 workingFeatures: copy.workingFeatures,
@@ -2557,6 +2577,18 @@ const make = Effect.gen(function* () {
       return { revision: saved };
     },
   );
+
+  // Check the history and tables of a single copy. A tab switch or a sync
+  // between two opens could otherwise supply half the answer each.
+  const isDrawingCurrent: CadMirror["Service"]["isDrawingCurrent"] = Effect.fn(
+    "CadMirror.isDrawingCurrent",
+  )(function* (threadId, draft) {
+    const copy = yield* copyLock.withLock(threadId, openExisting(threadId));
+    return (
+      copy.history.some(({ revision }) => revision === draft.revision) &&
+      sameJson(copy.variableTables, draft.variableTables)
+    );
+  });
 
   const readHistory: CadMirror["Service"]["readHistory"] = Effect.fn("CadMirror.readHistory")(
     function* ({ threadId }) {
@@ -2656,7 +2688,7 @@ const make = Effect.gen(function* () {
               Stream.filter((changed) => changed === threadId),
               Stream.as(undefined),
               Stream.merge(saves),
-              Stream.debounce("50 millis"),
+              Stream.debounce(STATUS_DEBOUNCE),
             ),
           ),
           Stream.mapEffect(() => readStatus(threadId)),
@@ -3149,6 +3181,7 @@ const make = Effect.gen(function* () {
     sync,
     learnTabVersion,
     resumeShape,
+    committedEdits,
     committedSizes,
     isCurrentSize: Effect.fn("CadMirror.isCurrentSize")((threadId, draft) =>
       copyLock.withLock(threadId, copies.isCurrentSize(threadId, draft)),
@@ -3159,6 +3192,7 @@ const make = Effect.gen(function* () {
     updateDraft,
     inSteps,
     settled,
+    isDrawingCurrent,
     readHistory,
     readDraftVersion,
     status,

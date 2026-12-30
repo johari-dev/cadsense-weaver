@@ -206,6 +206,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     loadFeatureStudios,
     atEnd = false,
     brokenState = false,
+    commitGate,
     variableTables = [],
     robot = false,
     estimate,
@@ -215,6 +216,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     readonly bridge?: OnshapeBridge.OnshapeBridge["Service"];
     readonly atEnd?: boolean;
     readonly brokenState?: boolean;
+    readonly commitGate?: {
+      readonly release: Deferred.Deferred<void>;
+      readonly consumed: Deferred.Deferred<void>;
+    };
     readonly variableTables?: ReadonlyArray<TestTable>;
     readonly robot?: boolean;
     readonly estimate?: CadLocalRebuilds.Estimate;
@@ -391,6 +396,18 @@ const startWorld = Effect.fn("startWorld")(function* (
                 }
               : copies.mirror.sizesBeforeSend(threadId, revision),
           readDraft: (input) => copies.mirror.readDraft(input).pipe(Effect.map(withManifest)),
+          committedEdits: (input) => {
+            const edits = copies.mirror
+              .committedEdits(input)
+              .pipe(Stream.map(({ draft, sizes }) => ({ draft: withManifest(draft), sizes })));
+            return commitGate
+              ? edits.pipe(
+                  Stream.take(1),
+                  Stream.tap(() => Deferred.await(commitGate.release)),
+                  Stream.onEnd(Deferred.succeed(commitGate.consumed, undefined)),
+                )
+              : edits;
+          },
           committedSizes: (input) =>
             copies.mirror
               .committedSizes(input)
@@ -4209,9 +4226,17 @@ it.live.each(["agent", "user"] as const)(
             return new Tracer.NativeSpan(options);
           },
         });
-        const watch = world.rebuilds.watch(input);
-        yield* watch.pipe(Stream.runDrain, Effect.withTracer(tracer), Effect.forkScoped);
-        yield* world.until(mine, (state) => state.result?.draftRevision === initial.revision);
+        // Only one subscription should start reads. A second status timer can otherwise
+        // take the start lock behind the read gate that the first picture must release.
+        yield* world.rebuilds
+          .watch(input)
+          .pipe(Stream.runDrain, Effect.withTracer(tracer), Effect.forkScoped);
+        const watch = world.rebuilds.watch(input, "observe");
+        yield* watch.pipe(
+          Stream.filter((state) => state.result?.draftRevision === initial.revision),
+          Stream.runHead,
+          Effect.timeout("30 seconds"),
+        );
         events.length = 0;
         const release = yield* Deferred.make<void>();
         world.beforeReads(Deferred.await(release));
@@ -7021,4 +7046,183 @@ it.live.each(["reopen", "checked", "two panels", "early check", "early reopen", 
         assert.isUndefined((yield* picture()).retained);
       }),
     ),
+);
+
+// Exercise the real copy lock and subscription. A committed edit must start without
+// reopening the draft, even when the ordinary status read cannot finish yet.
+it.live.each(["second save", "undo", "another tab holding the lock"] as const)(
+  "committed feature edits start before a status reread with %s",
+  (next) =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* startWorld();
+        // The test double that synthesizes a synced model itself opens the draft.
+        yield* world.rebuild();
+        yield* world.onshapeHas(mine);
+        const input = { threadId: mine };
+        const mark = yield* world.keep("Before");
+        const original = yield* world.mirror.readDraft(input);
+        const first = original.revision + 1;
+        const last = next === "another tab holding the lock" ? first : first + 1;
+        const ready = yield* Deferred.make<void>();
+        const began = yield* Deferred.make<void>();
+        const shown = yield* Deferred.make<void>();
+        const reads = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        const published = new Set<number>();
+        yield* world.rebuilds.watch(input).pipe(
+          Stream.runForEach(({ rebuilding, result }) =>
+            Effect.gen(function* () {
+              if (rebuilding === first) yield* Deferred.succeed(began, undefined);
+              if (!result) return;
+              if (result.draftRevision === original.revision)
+                yield* Deferred.succeed(ready, undefined);
+              else published.add(result.draftRevision);
+              if (result.draftRevision === last) yield* Deferred.succeed(shown, undefined);
+            }),
+          ),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* Deferred.await(ready).pipe(Effect.timeout("10 seconds"));
+        world.beforeReads(Deferred.await(reads));
+        const holding = yield* Deferred.make<void>();
+        const saved = yield* Deferred.make<void>();
+        world.beforeSave(
+          Effect.andThen(Deferred.succeed(saved, undefined), Deferred.await(released)),
+        );
+        const change = world.mirror.updateDraft(
+          { ...input, revision: original.revision, operations: [thickness("20 mm")] },
+          "agent",
+        );
+        yield* Effect.gen(function* () {
+          if (next === "another tab holding the lock") {
+            const holder = yield* world.mirror
+              .whileRestorable(
+                { ...input, milestoneId: mark.milestoneId },
+                Effect.andThen(Deferred.succeed(holding, undefined), Deferred.await(released)),
+              )
+              .pipe(Effect.forkScoped);
+            yield* Deferred.await(holding).pipe(Effect.timeout("3 seconds"));
+            const waiting = yield* change.pipe(Effect.forkScoped({ startImmediately: true }));
+            assert.isFalse(yield* Deferred.isDone(began));
+            yield* Deferred.succeed(released, undefined);
+            yield* Fiber.join(holder);
+            yield* Fiber.join(waiting);
+          } else yield* change;
+          yield* Deferred.await(began).pipe(Effect.timeout("3 seconds"));
+          const state = yield* world.rebuilds.current(input);
+          assert.isUndefined(state.immediateSize);
+          assert.strictEqual(state.immediateFeature, first);
+          yield* Deferred.succeed(reads, undefined);
+          if (next === "another tab holding the lock") return;
+          yield* Deferred.await(saved).pipe(Effect.timeout("10 seconds"));
+          world.beforeSave(Effect.void);
+          const operations =
+            next === "undo"
+              ? diffFeatures(
+                  (yield* world.mirror.readDraft(input)).workingFeatures,
+                  original.workingFeatures,
+                )
+              : [thickness("24 mm")];
+          yield* world.mirror.updateDraft({ ...input, revision: first, operations }, "user");
+          yield* world.until(
+            mine,
+            (state) => state.rebuilding === last || state.result?.draftRevision === last,
+          );
+        }).pipe(
+          Effect.ensuring(
+            Effect.all([Deferred.succeed(reads, undefined), Deferred.succeed(released, undefined)]),
+          ),
+        );
+        yield* Deferred.await(shown).pipe(Effect.timeout("10 seconds"));
+        assert.deepEqual([...published], [last]);
+        assert.strictEqual((yield* world.mirror.readDraft(input)).revision, last);
+      }),
+    ),
+);
+
+it.live("validates a saved drawing without reopening its draft after the history check", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld();
+      yield* world.rebuild();
+      yield* world.onshapeHas(mine);
+      yield* world.edit(mine, [thickness("20 mm")]);
+      let rereads = 0;
+      world.afterSave(
+        Effect.sync(() => {
+          world.beforeReads(
+            Effect.sync(() => {
+              rereads++;
+            }),
+          );
+        }),
+      );
+      const result = yield* world.rebuild();
+      assert.isNotNull(result.modelId);
+      assert.strictEqual(world.saved.get(mine)?.modelId, result.modelId);
+      assert.strictEqual(rereads, 0);
+    }),
+  ),
+);
+
+it.live("keeps the feature Undo delay when a partial drawing comes from the cache", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, bodySources]], { atEnd: true });
+      const fs = yield* FileSystem.FileSystem;
+      const file = yield* world.onshapeHasText("", "one");
+      yield* fs.writeFile(file, exampleBodies({ tool: ["one"], spent: [] }));
+      const input = { threadId: mine };
+      const erase = addLast(removeBodies(madeBy("tool")), reflect.featureId);
+      yield* world.edit(mine, [addLast(reflect, OnshapeFeatureId.make("spent"))]);
+      yield* world.rebuild();
+      yield* world.edit(mine, [erase]);
+      const deleted = yield* world.rebuild();
+      yield* world.edit(mine, [
+        { _tag: "delete-feature", featureId: OnshapeFeatureId.make("remove") },
+      ]);
+      yield* world.rebuild();
+      yield* world.rebuilds
+        .watch(input)
+        .pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
+      const { revision } = yield* world.mirror.updateDraft(
+        {
+          ...input,
+          revision: (yield* world.mirror.readDraft(input)).revision,
+          operations: [erase],
+        },
+        "user",
+      );
+      const { result } = yield* world.until(mine, (s) => s.result?.draftRevision === revision);
+      assert.isDefined(deleted.partly);
+      assert.strictEqual(result?.partly?.modelId, deleted.partly?.modelId);
+      const current = yield* world.rebuilds.current(input);
+      assert.isUndefined(current.result?.partly);
+      assert.strictEqual(current.immediateFeature, revision);
+    }),
+  ),
+);
+
+it.live("keeps the feature Undo delay when status starts the same revision first", () =>
+  run(
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const consumed = yield* Deferred.make<void>();
+      const world = yield* startWorld(undefined, { commitGate: { release, consumed } });
+      const input = { threadId: mine };
+      yield* world.rebuilds.watch(input).pipe(Stream.runDrain, Effect.forkScoped);
+      yield* world.until(mine, (s) => !!s.result);
+      yield* world.edit(mine, [thickness("20 mm")]);
+      const { revision } = yield* world.mirror.readDraft(input);
+      yield* world.until(
+        mine,
+        (s) => s.rebuilding === revision || s.result?.draftRevision === revision,
+      );
+      assert.isUndefined((yield* world.rebuilds.current(input)).immediateFeature);
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.await(consumed).pipe(Effect.timeout("2 seconds"));
+      assert.strictEqual((yield* world.rebuilds.current(input)).immediateFeature, revision);
+    }),
+  ),
 );
