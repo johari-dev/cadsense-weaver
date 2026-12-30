@@ -58,6 +58,17 @@ export const builtEngine = Effect.fnUntraced(function* () {
 /** For JavaScript's own memory. The engine's shapes are kept outside of it. */
 const MAX_HEAP_MEGABYTES = 2048;
 
+// Count queued requests too, across the draft and comparison builders.
+// Advisory work observes this count without taking either builder's permit.
+let requests = 0;
+export const hasBuildWork = () => requests > 0;
+const tracked = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => requests++),
+    () => work,
+    () => Effect.sync(() => requests--),
+  );
+
 /** What the worker process is doing. Null when there is none. */
 export type WorkerState = { readonly buildingId: OnshapeFeatureId | null } | null;
 
@@ -290,7 +301,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
       if (wait > 0) yield* Effect.sleep(wait);
       else yield* Effect.yieldNow;
     }
-  });
+  }, tracked);
 
   // Killing a finishing comparison also loses the incremental studio.
   // A live preview may briefly wait for its own shape before taking the
@@ -327,7 +338,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
         worker && current === worker && lastPartial === id ? attempt : Effect.void,
       ),
     );
-  });
+  }, tracked);
 
   const build = Effect.fn("LocalBuilder.build")(function* (
     request: Work,
@@ -361,7 +372,7 @@ export const make = Effect.fn("LocalBuilder.make")(function* (options: LocalBuil
     )
       yield* Effect.forkIn(prepare(request, closed), scope);
     return result;
-  });
+  }, tracked);
 
   // Cancelling the queue interrupts an active preparation. An already
   // finished one still holds its geometry until the process exits.

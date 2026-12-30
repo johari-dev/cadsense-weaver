@@ -654,6 +654,9 @@ export function previewBodies(
   const deleted = new Set<string>();
   const omitted = new Set(resized?.omitted);
   const made = new Set<string>();
+  // The public id changes on a move. The copy's creator, seed and pattern
+  // occurrence stay the same even when other selected bodies are reordered.
+  const occurrences = new Map<string, string>();
   for (const { syncedPartId } of resized?.made ?? []) {
     if (!syncedPartId || !live.has(syncedPartId)) return null;
     made.add(syncedPartId);
@@ -743,7 +746,7 @@ export function previewBodies(
     }
     const { copy, mirror, offsets, rotation } = operation;
     const copies: string[] = [];
-    for (const offset of offsets)
+    for (const [index, offset] of offsets.entries())
       for (const id of picked) {
         const { part, from, origin, signs } = live.get(id)!;
         const partId = "local:" + featureId + ":" + copies.length;
@@ -752,6 +755,11 @@ export function previewBodies(
         // An in-place move retains the original creator and logical body id.
         // Only the new drawing's public id changes.
         const key = copy ? partId : id;
+        if (copy)
+          occurrences.set(
+            key,
+            (occurrences.get(id) ?? JSON.stringify(origin)) + JSON.stringify([featureId, index]),
+          );
         made.add(key);
         if (doubtful.has(id)) doubtful.add(key);
         solids.add(key);
@@ -774,9 +782,16 @@ export function previewBodies(
   const synced = new Set(parts.map((p) => p.partId));
   if (!applied || (!made.size && live.size === parts.length)) return null;
   const joined = joinParts([...live.values()]);
+  // A mirror replacing its seed is still compared against that original.
+  // When both survive, the extra instance must be checked independently.
+  const copies = [...live].flatMap(([key, { part, origin }]) => {
+    const occurrence = occurrences.get(key);
+    return occurrence && live.has(origin) ? [[part.partId, occurrence] as const] : [];
+  });
   return (
     joined && {
       file: joined,
+      ...(copies.length && { copies: Object.fromEntries(copies) }),
       targets: Object.fromEntries(targets),
       sketchSigns: Object.fromEntries(
         [...live.values()].flatMap(({ part, signs }) =>

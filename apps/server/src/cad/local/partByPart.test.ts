@@ -964,6 +964,29 @@ it("keeps unrelated profiles when an earlier sketch was redrawn", () => {
   expect(result.made.find((p) => p.name === "Part Later")?.syncedPartId).toBe("JLater");
 });
 
+// A later cut or deletion can hide the split in the final mesh. Count
+// solids at the NEW extrusion, never at the end of the feature list.
+it("records a full extrusion changing from one solid to two before a later deletion", () => {
+  const [sketch, extrude] = disc("Pair", 0, "10 mm");
+  const round = sketch!.entities![0]!;
+  const separate = { ...round, entityId: "second", geometry: { ...round.geometry, xCenter: 0.03 } };
+  const worker = builder();
+  const first = worker.build(given([sketch!, extrude!]));
+  const remove = {
+    btType: "BTMFeature-134",
+    featureId: "Remove",
+    featureType: "deleteBodies",
+    name: "Remove both",
+    parameters: [query("entities", bodyOf("Pair"))],
+  };
+  const second = worker.build(
+    given([{ ...sketch, entities: [round, separate] }, extrude!, remove]),
+  );
+  expect(second.stop).toBeNull();
+  expect(first.extrusions).toEqual({ Pair: 1 });
+  expect(second.extrusions).toEqual({ Pair: 2 });
+});
+
 it("does not pair two solids from one extrude by their order", () => {
   const pair = (depth: string, reverse: boolean) => {
     const [sketch, extrude] = disc("Pair", 0, depth);
@@ -2491,6 +2514,15 @@ it("places whole-body moves, copies and centered rows like a full replay", () =>
   const expected = asOnshape([...seed, ...edits]);
   const preview = previewBodies(from, decodeFeatures(edits));
   expect(preview?.made).toHaveLength(8);
+  // A copy and the original share an origin even after a further move.
+  // Only the copies have their own occurrence identity for interference.
+  expect(new Set(Object.values(preview!.copies!)).size).toBe(7);
+  expect(Object.keys(preview!.copies!).sort()).toEqual(
+    preview!.made
+      .filter((p) => !p.syncedPartId)
+      .map((p) => p.partId)
+      .sort(),
+  );
   expect(readShapeFile(preview!.file).header.meshes).toHaveLength(1);
   expect(shapeDifference(preview!.file, expected)).toBeNull();
   expect(preview?.made.filter((part) => part.syncedPartId)).toMatchObject([

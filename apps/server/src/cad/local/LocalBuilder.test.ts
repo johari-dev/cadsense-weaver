@@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
+import { checkBodies } from "./bodyWorker.ts";
 import type { BuildRequest } from "./workerMessages.ts";
 
 // Failures these guard against, by their names in the lane's list: P1 a feature never ends, P2 memory
@@ -640,6 +641,38 @@ it.live("U1 a name with a line separator in it does not break the draft", () =>
       }));
       const built = yield* build("bracket", features);
       assert.deepInclude(built, { type: "built", stop: null });
+    }),
+  ),
+);
+it.live("keeps advisory workers behind active and queued rebuilds", () =>
+  run(
+    Effect.gen(function* () {
+      const { build, until, fs, modelPath } = yield* setUp({ puppet: true });
+      const active = yield* Effect.forkChild(build("finishing"));
+      yield* until((state) => state?.buildingId === "B");
+      const queued = yield* Effect.forkChild(build("fine"), { startImmediately: true });
+      const file = { modelId: "absent", path: modelPath };
+      const first = yield* Effect.forkChild(checkBodies({ before: file, after: file }), {
+        startImmediately: true,
+      });
+      const other = yield* Effect.forkChild(checkBodies({ before: file, after: file }), {
+        startImmediately: true,
+      });
+      // The service interrupts only the old check on this draft.
+      yield* Fiber.interrupt(first);
+      const latest = yield* Effect.forkChild(checkBodies({ before: file, after: file }), {
+        startImmediately: true,
+      });
+      yield* Effect.yieldNow;
+      assert.isUndefined(other.pollUnsafe());
+      assert.isTrue(LocalBuilder.hasBuildWork());
+      assert.isUndefined(latest.pollUnsafe());
+      yield* fs.writeFileString(modelPath + ".release", "");
+      assert.strictEqual((yield* Fiber.join(active)).type, "built");
+      assert.strictEqual((yield* Fiber.join(queued)).type, "built");
+      assert.isFalse(LocalBuilder.hasBuildWork());
+      assert.isTrue((yield* Fiber.join(other)).aborted);
+      assert.isTrue((yield* Fiber.join(latest)).aborted);
     }),
   ),
 );
