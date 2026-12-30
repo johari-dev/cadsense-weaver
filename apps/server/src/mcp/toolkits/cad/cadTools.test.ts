@@ -4426,6 +4426,39 @@ live("cad_read puts the page's shared dimensions first and quotes their descript
   }),
 );
 
+live("cad_read ranks only visible references before a local assignment", () =>
+  Effect.gen(function* () {
+    const depth = (id: string, expression: string) => ({
+      ...unbuilt(id),
+      parameters: [quantity("depth", expression)],
+    });
+    const agent = yield* connect(
+      [
+        depth("long", "1 + ".repeat(125) + "#hidden"),
+        depth("first", "#width"),
+        ...bracket.features.slice(0, 2), // Local #width and #thk.
+        depth("last", "#thk"),
+      ],
+      [
+        {
+          ...sizes,
+          variables: [
+            ...Array.from({ length: 30 }, (_, i) => size("gap" + i, "1 mm")),
+            size("hidden", "5 mm"),
+            size("thk", "1 mm"),
+            size("width", "25 mm"),
+          ],
+        },
+      ],
+    );
+    const page = yield* agent.call("cad_read");
+    expect(page.features?.[0]).not.toContain("#hidden");
+    const shared = page.variables?.filter((line) => line.includes('(in "Sizes"'));
+    expect.soft(shared?.[0]).toContain("#width: 25 mm");
+    expect.soft(shared?.join()).not.toMatch(/#hidden:|#thk:/);
+  }),
+);
+
 live("G7 G10 finds one of many shared sizes, with its table", () =>
   Effect.gen(function* () {
     const many = Array.from({ length: 1_200 }, (_, index) => size(`hole_${index}`, "4 mm"));

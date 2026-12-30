@@ -49,12 +49,13 @@ export const featureLine = (
 ) => {
   const sizes = firstFew(sizesOf(feature), MAX_SIZES);
   const marks = [...(feature.suppressed === true ? ["suppressed"] : []), ...notes];
+  const heading = `${index + 1}. ${feature.featureId} ${feature.featureType} "${shownName(feature)}"`;
   const text = [
-    `${index + 1}. ${feature.featureId} ${feature.featureType} "${shownName(feature)}"`,
+    heading,
     ...(sizes === "" ? [] : [sizes]),
     ...(marks.length === 0 ? [] : [`[${marks.join(", ")}]`]),
   ].join(" ");
-  return { text, sizes: feature.suppressed ? "" : sizes };
+  return { text, feature, sizes, sizeStart: heading.length + 1 };
 };
 
 const textsOf = (feature: OnshapeFeature) =>
@@ -165,20 +166,19 @@ const sizeDescription = (value: Json | undefined) => {
   return text ? " " + JSON.stringify(text.length > 80 ? text.slice(0, 80) + "…" : text) : "";
 };
 
+const assignedName = (feature: OnshapeFeature) => {
+  if (feature.featureType !== "assignVariable") return undefined;
+  const name = inputsOf(feature.parameters).get("name")?.value;
+  return typeof name === "string" ? name : undefined;
+};
+
 /** Every variable there is, from the draft and not from the last sync, by where it comes from. */
 const variableRows = (draft: CadDraft, used: ReadonlySet<string>): ReadonlyArray<VariableRows> => {
   const own = draft.workingFeatures.flatMap((feature) => {
-    if (feature.featureType !== "assignVariable") return [];
-    const name = inputsOf(feature.parameters).get("name")?.value;
-    return typeof name === "string" ? [{ name, feature }] : [];
+    const name = assignedName(feature);
+    return name === undefined ? [] : [{ name, feature }];
   });
-  const fromFeatures = new Set(
-    [...draft.baseFeatures, ...draft.workingFeatures].flatMap((feature) => {
-      const name =
-        feature.featureType === "assignVariable" && inputsOf(feature.parameters).get("name")?.value;
-      return typeof name === "string" ? [name] : [];
-    }),
-  );
+  const fromFeatures = new Set([...draft.baseFeatures, ...draft.workingFeatures].map(assignedName));
   const isOwn = (name: string) =>
     own.some((one) => one.name === name && one.feature.suppressed !== true);
   const shared = draft.variableStudios.map((studio): VariableRows => {
@@ -206,7 +206,7 @@ const variableRows = (draft: CadDraft, used: ReadonlySet<string>): ReadonlyArray
           ];
           return {
             name,
-            preferred: used.has(name) && inPart.has(name) && !isOwn(name),
+            preferred: used.has(name) && inPart.has(name),
             text: `#${name}: ${change?.expression ?? before} (${notes.join(", ")})${sizeDescription(description)}`,
           };
         })
@@ -253,10 +253,21 @@ export const variableLines = (
   wanted: string,
   max: number,
   page: ReadonlyArray<ReturnType<typeof featureLine>>,
+  maxText: number,
 ): ReadonlyArray<string> => {
-  // Feature names can also contain #names. Only the displayed dimensions need their values.
-  const dimensions = wanted ? "" : page.map(({ sizes }) => sizes).join(" ");
-  const used = new Set(Array.from(dimensions.matchAll(VARIABLE_REFERENCE), (match) => match[1]!));
+  const used = new Set<string>();
+  const local = new Set<string>();
+  for (const { feature, sizes, sizeStart } of wanted ? [] : page) {
+    if (feature.suppressed) continue;
+    for (const match of sizes.matchAll(VARIABLE_REFERENCE)) {
+      // A clipped name is neither a visible reference nor a reference to its prefix.
+      if (sizeStart + match.index + match[0].length > maxText) break;
+      if (!local.has(match[1]!)) used.add(match[1]!);
+    }
+    // A local assignment can itself read the shared size it shadows.
+    const name = assignedName(feature);
+    if (name !== undefined) local.add(name);
+  }
   const isExact = ({ name }: { readonly name: string }) =>
     name.toLowerCase() === wanted.replace(/^#/, "");
   const found = variableRows(draft, used).flatMap((group) => {

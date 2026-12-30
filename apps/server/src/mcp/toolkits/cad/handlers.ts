@@ -466,7 +466,8 @@ const handlersWith = (
       });
       const end = cursor + FEATURES_PER_PAGE;
       const page = lines.slice(cursor, end);
-      const variables = draft && cursor === 0 ? variableLines(draft, wanted, MAX_LINES, page) : [];
+      const variables =
+        draft && cursor === 0 ? variableLines(draft, wanted, MAX_LINES, page, MAX_TEXT) : [];
       const failed = workingFeatures.filter(
         (feature) => (remote ?? manifest)?.featureStatuses[feature.featureId] === "ERROR",
       );
