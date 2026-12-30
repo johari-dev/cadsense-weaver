@@ -2120,6 +2120,29 @@ it.live("reuses a finished drawing across Undo and Redo until body answers chang
       assert.isNull(click?.modelId);
       assert.isUndefined(click?.partly);
       assert.isUndefined(click?.coverage);
+      // A blank first frame would flip the viewer back to the synced
+      // orientation. Only the worker's replacement may resolve the pick.
+      const input = { threadId: mine };
+      const shown = world.saved.get(mine)!;
+      const first = yield* world.rebuilds.watch(input, "observe").pipe(
+        Stream.filter((state) => state.rebuilding === shown.revision),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+        Effect.timeout("5 seconds"),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      world.beforeSave(Effect.die("Could not save the replacement"));
+      const failed = yield* Effect.flip(world.rebuilds.rebuild(input, "pick"));
+      assert.deepInclude(failed, { _tag: "CadRequestError", reason: "storage-failed" });
+      const frame = yield* Fiber.join(first);
+      assert.strictEqual(frame.result?.partly?.modelId, shown.modelId);
+      assert.deepEqual(frame.result?.coverage, original.coverage);
+      assert.isUndefined((yield* world.rebuilds.current(input)).result?.partly);
+      world.beforeSave(Effect.void);
+      const checked = yield* world.rebuilds.rebuild(input, "pick");
+      assert.strictEqual(checked.partly?.modelId, shown.modelId);
+      assert.notStrictEqual(checked, frame.result);
+      assert.strictEqual(checked, (yield* world.rebuilds.current(input)).result);
       yield* synced("two");
       assert.notStrictEqual((yield* step(erase)).bytes, deleted.bytes);
       assert.isAbove(builds, 0);

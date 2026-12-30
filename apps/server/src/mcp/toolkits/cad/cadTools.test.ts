@@ -239,8 +239,8 @@ const connect = Effect.fn("connect")(function* (
       ),
       Layer.updateService(CadLocalRebuilds.CadLocalRebuilds, (local) => ({
         ...local,
-        current: (input) =>
-          local.current(input).pipe(
+        current: (...args) =>
+          local.current(...args).pipe(
             Effect.map((state) =>
               state.result
                 ? {
@@ -251,10 +251,10 @@ const connect = Effect.fn("connect")(function* (
                 : state,
             ),
           ),
-        rebuild: (input) =>
+        rebuild: (...args) =>
           isDiskFull
             ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
-            : local.rebuild(input).pipe(
+            : local.rebuild(...args).pipe(
                 Effect.map(picture),
                 Effect.tap((result) => Queue.offer(finished, result.draftRevision)),
               ),
@@ -506,6 +506,8 @@ const connect = Effect.fn("connect")(function* (
     /** From here on, Onshape has the shape that this computer made last. */
     syncShape: () => void (synced = shape),
     drawnParts: () => shape?.parts ?? [],
+    savePicture: (id: string, bytes: Uint8Array) =>
+      fs.writeFile(cadModelPath(path, stateDir, id), bytes).pipe(Effect.orDie),
     fillDisk: () => void (isDiskFull = true),
     loseShape: (next: boolean) => void (isShapeLost = next),
     addStray: () => void (hasStray = true),
@@ -1462,7 +1464,16 @@ live("cad_edit names new and gone parts, and never counts doubtful parts as unch
 
 // One import, repeated names and a restored solid without a maker. The pick must
 // survive the real rebuild, and a bad second request must cancel the whole batch.
-const importedParts = Effect.fn("importedParts")(function* (overlap = false) {
+const importedParts = Effect.fn("importedParts")(function* (
+  overlap = false,
+  tables: Parameters<typeof importParts>[1] = [],
+  maker: object = {
+    featureId: "imported",
+    featureType: "importDerived",
+    name: "Chassis",
+    parameters: [],
+  },
+) {
   const seed = yield* importParts(new Map([[mine, blocks("seed", "Seed", [0, 0.1, 0.2, 0.3])]]));
   const file = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
   const ids = ["KTxB", "other", "third", "restored:copy"];
@@ -1483,13 +1494,179 @@ const importedParts = Effect.fn("importedParts")(function* (overlap = false) {
     },
     { solids: ids, createdBy: { imported: ids.slice(0, 3) } },
   );
-  return yield* connect(
-    [{ featureId: "imported", featureType: "importDerived", name: "Chassis", parameters: [] }],
-    [],
-    undefined,
-    shape,
-  );
+  const agent = yield* connect([maker], tables, undefined, shape);
+  return { ...agent, shape };
 });
+
+// The omitted custom feature can read a size implicitly. Its effect on a
+// position pick is unknown in either order. Save exactly the same query.
+live("direct deletion after resizing matches resetting the size, deleting and resizing again", () =>
+  Effect.gen(function* () {
+    const lugs = blocks("lugs", "Lugs", [0, 0.1]);
+    const post = blocks("post", "Post", [0.3]).map((f) => ({
+      ...f,
+      parameters: f.parameters.map((p) =>
+        "parameterId" in p && p.parameterId === "depth" ? { ...p, expression: "#span" } : p,
+      ),
+    }));
+    const seed = yield* importParts(new Map([[mine, [...lugs, ...post]]]), [sizes]);
+    const file = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
+    const shape = withPartDetails(
+      yield* (yield* FileSystem.FileSystem).readFile(file!),
+      (part, header) => ({ ...part, partId: ["a", "b", "c"][header.parts.indexOf(part)]! }),
+      { solids: ["a", "b", "c"], createdBy: { lugs: ["a", "b"], post: ["c"] } },
+    );
+    const agent = yield* connect([...lugs, unbuilt("opaque"), ...post], [sizes], undefined, shape);
+    const resize = (expression: string) =>
+      agent.call("cad_edit", {
+        revision: agent.drafts.get(mine)!.revision,
+        edits: [setSpan(expression)],
+      });
+    let preview: CadLocalResult | undefined;
+    agent.picture((result) => {
+      if (result.draftRevision === 2) preview = result;
+      return result;
+    });
+    yield* resize("120 mm");
+    yield* agent.build;
+    yield* agent.call("cad_check");
+    expect(preview?.partly?.level).toBe("probable");
+    expect(preview?.partly?.features).toContainEqual(
+      expect.objectContaining({ featureId: "opaque", status: "NOT_BUILT" }),
+    );
+    expect(preview?.partly?.made).toMatchObject([{ syncedPartId: "c" }]);
+    const run = Effect.fnUntraced(function* (reset: boolean) {
+      if (reset) yield* resize("80 mm");
+      const deleted = yield* agent.call("cad_edit", {
+        revision: agent.drafts.get(mine)!.revision,
+        edits: [{ action: "deletePart", part: "a" }],
+      });
+      if (reset) yield* resize("120 mm");
+      const { operations, workingFeatures, variableChanges, partLooks } = agent.drafts.get(mine)!;
+      expect(deleted.warning).toBe(
+        reset
+          ? "Picked by position. A later size change that moves a part can change which part is deleted."
+          : "Picked by position on the synced model. The size change already in this draft, or a later one, can change which part is deleted.",
+      );
+      expect(variableChanges).toMatchObject([{ expression: "120 mm" }]);
+      expect(JSON.stringify(operations)).toMatch(/qClosestTo.*qCreatedBy.*lugs/);
+      return { operations, workingFeatures, variableChanges, partLooks };
+    });
+    const direct = yield* run(false);
+    yield* agent.editAsUser([
+      { _tag: "delete-feature", featureId: OnshapeFeatureId.make("deletePart1") },
+    ]);
+    expect(direct).toEqual(yield* run(true));
+  }),
+);
+
+live("direct deletion after Undo back to the starting drawing rechecks the restored result", () =>
+  Effect.gen(function* () {
+    const agent = yield* importedParts(false, [sizes], unbuilt("imported"));
+    const first = yield* agent.call("cad_edit", { revision: 1, steps: "delete third" });
+    const second = yield* agent.call("cad_edit", {
+      revision: first.revision,
+      edits: [setSpan("120 mm")],
+    });
+    yield* agent.build;
+    const undone = yield* agent.copies.mirror.updateDraft(
+      { threadId: mine, revision: second.revision, operations: [], variableChanges: [] },
+      "user",
+    );
+    yield* agent.build;
+    expect(agent.drawnParts().map((p) => p.partId)).toEqual(["KTxB", "other", "restored:copy"]);
+    let display: CadLocalResult | undefined;
+    agent.picture((result) => {
+      if (result.draftRevision === undone.revision) display = result;
+      return result;
+    });
+    yield* agent.call("cad_check");
+    expect(display?.modelId).toBeNull();
+    expect(display?.partly).toBeUndefined();
+    const saved = yield* agent.call("cad_edit", {
+      revision: undone.revision,
+      steps: "delete KTxB",
+    });
+    yield* agent.build;
+    expect(saved.warning).toMatch(/position/i);
+    expect(agent.drawnParts().map((p) => p.partId)).toEqual(["other", "restored:copy"]);
+  }),
+);
+
+// Raising the post leaves the imported modules in place. A sibling that
+// might move nearer still makes a position pick unsafe.
+live("direct deletion after a height change only uses unchanged synced parts", () =>
+  Effect.gen(function* () {
+    const agent = yield* importedParts(false, [
+      { ...sizes, variables: [size("postSpan", "5 in")] },
+    ]);
+    const raised = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [setSpan("9 in", { name: "postSpan" })],
+    });
+    yield* agent.build;
+    const draft = agent.drafts.get(mine)!;
+    const modelId = "9".repeat(64);
+    const post = { name: "Post", partId: "raised", syncedPartId: "restored:copy" };
+    const raisedShape = withPartDetails(agent.shape, (part) =>
+      part.partId === post.syncedPartId ? { ...part, partId: post.partId, name: post.name } : part,
+    );
+    yield* agent.savePicture(modelId, raisedShape);
+    const remove = (...parts: string[]) => ({
+      revision: raised.revision,
+      edits: parts.map((part) => ({ action: "deletePart", part })),
+    });
+    const show = (
+      uncertainParts: string[] = [],
+      doubtful: { partId: string; name: string }[] = [],
+    ) =>
+      agent.picture((r) =>
+        r.draftRevision !== raised.revision
+          ? r
+          : {
+              ...r,
+              modelId: null,
+              partly: {
+                modelId,
+                ...(uncertainParts.length ? { missesParts: true } : { level: "probable" as const }),
+                made: [post],
+                features: [],
+                leftOut: [],
+                doubtful,
+              },
+              coverage: {
+                source: draft.manifest!.source,
+                features: [],
+                sizes: draft.variableChanges.map(({ elementId, name }) => ({
+                  elementId,
+                  name,
+                  drawn: !uncertainParts.length,
+                  uncertainParts,
+                })),
+              },
+            },
+      );
+    show(["Module"]);
+    expect.soft(yield* agent.refusal("cad_edit", remove("KTxB"))).toMatch(/size.*Module/i);
+    show(["Side plate"]);
+    expect.soft(yield* agent.refusal("cad_edit", remove("KTxB"))).toMatch(/size.*Module/i);
+    show([], [{ partId: "other", name: "Module" }]);
+    expect(yield* agent.refusal("cad_edit", remove("KTxB"))).toMatch(/nothing was saved/i);
+    // A partial size drawing can still identify every body in this import.
+    show(["Post"]);
+    for (const id of [post.partId, post.syncedPartId]) {
+      expect(yield* agent.refusal("cad_edit", remove("KTxB", id))).toMatch(/nothing was saved/i);
+    }
+    expect(agent.drafts.get(mine)).toEqual(draft);
+    const deleted = yield* agent.call("cad_edit", remove("KTxB"));
+    expect(deleted.warning).toMatch(/position on the synced model.*already in this draft/i);
+    const after = agent.drafts.get(mine)!;
+    expect(after.variableChanges).toEqual(draft.variableChanges);
+    expect(JSON.stringify(after.workingFeatures.at(-1)!.parameters)).toMatch(
+      /qClosestTo.*qCreatedBy.*imported/,
+    );
+  }),
+);
 for (const request of [
   { steps: "delete KTxB" },
   { steps: "delete part KTxB" },

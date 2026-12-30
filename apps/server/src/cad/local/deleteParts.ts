@@ -3,6 +3,7 @@ import { evaluateBodyQuery } from "@t3tools/featurescript";
 import { draftBodies } from "../assembly/draftBodies.ts";
 import { bodyFor } from "../models/partLooks.ts";
 import { readShapeFile, type ShapeFile } from "../models/joinParts.ts";
+import type { DrawingPart } from "./drawingParts.ts";
 import { bodyQuery, bodyTable } from "./previewBodies.ts";
 import { positionPicks } from "./positionPicks.ts";
 
@@ -31,6 +32,7 @@ export function deletionPicks(
   features: readonly OnshapeFeature[],
   names: readonly string[],
   looks?: readonly CadPartLook[],
+  afterSize?: { unchanged: ReadonlySet<string>; shown: readonly DrawingPart[] },
 ) {
   const file = readShapeFile(bytes);
   const drawn = file.header.parts;
@@ -64,6 +66,16 @@ export function deletionPicks(
     if (!byId && orphaned.has(name))
       throw new Error("Cannot confirm which part has that name. Use a part id from cad_view.");
     const part = byId ?? matches[0];
+    if (
+      afterSize &&
+      !byId &&
+      afterSize.shown.some(
+        (p) => p.partId === name || (p.name === name && p.partId !== part?.partId),
+      )
+    )
+      throw new Error(
+        "The size edit may have changed which part this identifies. Use an unchanged part id.",
+      );
     if (!part || !name.trim())
       throw new Error(`No part with that id or name. Use cad_view for the current part ids.`);
     if (!byId && matches.length > 1)
@@ -87,6 +99,18 @@ export function deletionPicks(
         /^[\w+/=.-]+$/.test(f.featureId) &&
         byFeature.get(f.featureId)?.includes(id),
     );
+    // qClosestTo compares every solid from this maker. A changed sibling
+    // can win the pick even when the requested body itself never moved.
+    if (
+      afterSize &&
+      (!maker ||
+        maker.namespace ||
+        maker.suppressionConfigured ||
+        !byFeature.get(maker.featureId)?.every((key) => afterSize.unchanged.has(key)))
+    )
+      throw new Error(
+        `The size edit may change ${part.name} or another part this pick depends on. Cannot safely delete it.`,
+      );
     const base = maker
       ? `qCreatedBy(makeId("${maker.featureId}"), EntityType.BODY)`
       : "qEverything(EntityType.BODY)";
