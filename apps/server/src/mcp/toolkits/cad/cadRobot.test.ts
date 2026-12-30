@@ -411,8 +411,10 @@ const connect = Effect.fn("connect")(function* (
                     }),
           }),
           Layer.succeed(CadMirror.CadMirror)({
+            committedEdits: () => Stream.empty,
             committedSizes: () => Stream.empty,
             isCurrentSize: () => Effect.succeed(false),
+            isDrawingCurrent: () => Effect.die("unused"),
             sizesBeforeSend: () => undefined,
             hasPart: () => Effect.die("unused"),
             preparePicks: () => Effect.die("unused"),

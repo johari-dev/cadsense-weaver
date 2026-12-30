@@ -6441,6 +6441,19 @@ const make = Effect.gen(function* () {
       : final;
   });
 
+  // An immediate feature bypasses both the status debounce and the local typing
+  // delay. Preserve both before opening a preview or retiring a reusable one.
+  const waitForSavedEdit = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    revision: number,
+    action: "preview" | "supersede",
+  ) {
+    const { immediateFeature, immediateSize } = yield* rebuilds.current({ threadId });
+    if (immediateFeature === revision) yield* Effect.sleep(CadMirror.STATUS_DEBOUNCE);
+    else if (action !== "preview" || immediateSize !== revision) return;
+    yield* Effect.sleep(CadLocalRebuilds.SETTLE_TIME);
+  });
+
   const previewFor = (
     threadId: ThreadId,
     draftRevision: number,
@@ -6476,10 +6489,7 @@ const make = Effect.gen(function* () {
         return Stream.make(null);
       const work = Effect.gen(function* () {
         if (!early) yield* Effect.sleep("650 millis");
-        // A saved size starts locally before the mirror settles. Keep that
-        // time for Undo on both worker and assembly requests to Onshape.
-        if ((yield* rebuilds.current({ threadId })).immediateSize === draftRevision)
-          yield* Effect.sleep(CadLocalRebuilds.SETTLE_TIME);
+        yield* waitForSavedEdit(threadId, draftRevision, "preview");
         // The save can be registered after the local worker starts its stream.
         if (!quiet && quietRevision(threadId) === draftRevision) return "quiet" as const;
         // Wait for sign-in outside the workspace lock. Local pictures never wait for it.
@@ -6891,7 +6901,9 @@ const make = Effect.gen(function* () {
                   // A shared size can already be visible while its feature list
                   // is pending. Give Undo time to restore it without a new branch.
                   const grace = drawing.reads ? "3 seconds" : "650 millis";
-                  const check = Effect.delay(supersede(drawing, revision), grace).pipe(
+                  const check = waitForSavedEdit(threadId, revision, "supersede").pipe(
+                    Effect.andThen(supersede(drawing, revision)),
+                    Effect.delay(grace),
                     logOnly("Could not compare a changed preview"),
                   );
                   yield* Effect.forkIn(check, scope);
@@ -6942,7 +6954,10 @@ const make = Effect.gen(function* () {
             // A manual edit fully drawn here needs the same quiet check as an
             // agent edit. Give a transient viewer time to close before scheduling it.
             return Stream.fromEffect(
-              Effect.delay(scheduleCheck(threadId, revision, "manual"), "650 millis"),
+              waitForSavedEdit(threadId, revision, "supersede").pipe(
+                Effect.andThen(scheduleCheck(threadId, revision, "manual")),
+                Effect.delay("650 millis"),
+              ),
             ).pipe(
               Stream.flatMap(() => previewFor(threadId, revision)),
               Stream.prepend([null]),

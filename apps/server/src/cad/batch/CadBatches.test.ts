@@ -505,6 +505,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const sessionStarted = yield* Deferred.make<void>();
   let sessionReads = 0;
   let immediateSize: number | undefined;
+  let immediateFeature: number | undefined;
   let listVersions = false;
   let desktopQueue: Semaphore.Semaphore | undefined;
   const accounts = new Set([accountId]);
@@ -808,8 +809,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
+        committedEdits: () => Stream.empty,
         committedSizes: () => Stream.empty,
         isCurrentSize: () => Effect.succeed(false),
+        isDrawingCurrent: () => Effect.die("unused"),
         sizesBeforeSend: () => undefined,
         hasPart: () => Effect.die("unused"),
         hasSmallPart: () => Effect.die("unused"),
@@ -1020,7 +1023,13 @@ const startWorld = Effect.fn("startWorld")(function* (
         current: () =>
           SubscriptionRef.get(local).pipe(
             Effect.map((state) =>
-              immediateSize === undefined ? state : { ...state, immediateSize },
+              immediateSize === undefined && immediateFeature === undefined
+                ? state
+                : {
+                    ...state,
+                    ...(immediateSize !== undefined && { immediateSize }),
+                    ...(immediateFeature !== undefined && { immediateFeature }),
+                  },
             ),
           ),
         watch: () => SubscriptionRef.changes(local),
@@ -1179,6 +1188,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     },
     sessionStarted: Deferred.await(sessionStarted),
     sessionReads: () => sessionReads,
+    immediateFeature: () => {
+      immediateFeature = draft.revision;
+    },
     immediateSize: () => {
       immediateSize = draft.revision;
     },
@@ -6760,14 +6772,19 @@ scenario("Preview: early rebuild ends locally before typing settles", (world) =>
 
 // Both automatic previews share the same quiet time. A slow rebuild
 // already waited 650 ms, an unmatched assembly asks directly.
-for (const slow of [false, true]) {
+for (const kind of ["placement", "size", "feature"] as const) {
+  const slow = kind !== "placement";
+  const undoWindow = kind === "feature" ? 1100 : 1050;
   scenario(
-    `Preview: a saved size gives Undo time before remote work (slow: ${slow})`,
+    `Preview: a saved ${kind} gives Undo time before remote work`,
     (world) =>
       Effect.gen(function* () {
         if (slow) world.change(setValue("Boss", "depth", "6 mm"));
-        world.changeVariable();
-        world.immediateSize();
+        if (kind === "feature") world.immediateFeature();
+        else {
+          world.changeVariable();
+          world.immediateSize();
+        }
         yield* world.rebuilding("incomplete");
         const requests = slow
           ? world.watch().pipe(Stream.map((s) => s.preview ?? null))
@@ -6788,15 +6805,21 @@ for (const slow of [false, true]) {
           yield* TestClock.adjust("650 millis");
         }
         yield* Deferred.await(building);
-        yield* TestClock.adjust(slow ? "250 millis" : "900 millis");
+        yield* TestClock.adjust(undoWindow - (slow ? 650 : 0) - 1);
         assert.strictEqual(world.sessionReads(), reads);
-        world.undoVariable();
+        if (kind === "feature") world.change(() => world.draft().baseFeatures);
+        else world.undoVariable();
         yield* world.built(true);
         yield* TestClock.adjust("2 seconds");
         yield* Fiber.interrupt(watch);
         assert.deepEqual(world.onshape.calls, []);
-        world.changeVariable();
-        world.immediateSize();
+        if (kind === "feature") {
+          world.change(setValue("Boss", "depth", "6 mm"));
+          world.immediateFeature();
+        } else {
+          world.changeVariable();
+          world.immediateSize();
+        }
         const started = yield* Deferred.make<void>();
         const next = yield* world.placementPreview().pipe(
           Stream.tap(() => Deferred.succeed(started, undefined)),
@@ -6804,12 +6827,64 @@ for (const slow of [false, true]) {
           Effect.forkScoped,
         );
         yield* Deferred.await(started);
-        yield* TestClock.adjust("1100 millis");
+        yield* TestClock.adjust(undoWindow);
         assert.strictEqual(Option.getOrThrow(yield* Fiber.join(next))?._tag, "ready");
         assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
       }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("6 seconds")),
     plate,
     withSizes,
+  );
+}
+
+// The first read completes 900 ms into the next edit. It must still own the branch
+// whether the panel receives the new revision immediately or after the old debounce.
+for (const immediate of [false, true]) {
+  scenario(
+    `Preview: a second depth reuses the first check across the feature delay (immediate: ${immediate})`,
+    (world) =>
+      Effect.gen(function* () {
+        const reading = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const building = yield* Deferred.make<void>();
+        const newer = yield* Deferred.make<void>();
+        world.onshape.interfere({
+          on: isFaces,
+          after: Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        });
+        world.change(setValue("Boss", "depth", "6 mm"));
+        const first = yield* world.placementPreview().pipe(
+          Stream.tap(() => Deferred.succeed(building, undefined)),
+          Stream.runLast,
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(building);
+        yield* TestClock.adjust("650 millis");
+        yield* Deferred.await(reading);
+        world.change(setValue("Boss", "depth", "7 mm"));
+        if (immediate) world.immediateFeature();
+        else yield* TestClock.adjust("450 millis");
+        yield* world.built();
+        const done = yield* world.watch().pipe(
+          Stream.tap(({ preview }) =>
+            preview?._tag === "building" ? Deferred.succeed(newer, undefined) : Effect.void,
+          ),
+          Stream.filter(({ preview }) => preview?._tag === "ready"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(newer);
+        yield* TestClock.adjust(immediate ? "900 millis" : "450 millis");
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(first);
+        yield* TestClock.adjust("200 millis");
+        const answer = Option.getOrThrow(yield* Fiber.join(done));
+        assert.strictEqual(answer.preview?.draftRevision, world.draft().revision);
+        assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+        assert.lengthOf(world.onshape.calls.filter(isFaces), 2);
+        assert.lengthOf(world.onshape.calls.filter(isUpdate), 2);
+        assert.isFalse(world.onshape.calls.some(isDeleteBranch));
+        assert.isFalse(world.onshape.calls.some(isMerge));
+      }).pipe(Effect.provide(TestClock.layer()), Effect.timeout("8 seconds")),
   );
 }
 
