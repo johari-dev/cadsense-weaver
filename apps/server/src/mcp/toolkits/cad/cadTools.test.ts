@@ -5497,6 +5497,44 @@ const dimension = (
   ],
 });
 const originPoint = 'query=qCreatedBy(makeId("Origin"), EntityType.VERTEX);';
+live("cad_edit warns when both signed distances put opposite centres on the same side", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    const across = (id: string, length: string, x = -20) =>
+      drawing(id, { a: [x, 10], b: [20, 30] }, [
+        dimension("first", originPoint, "a.center", "HORIZONTAL", "ALIGNED", length),
+        dimension("second", originPoint, "b.center", "HORIZONTAL", "ALIGNED", "20 mm"),
+      ]);
+    const answer = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [
+        lengthVariable("gap", "2 cm"),
+        across("bracket", "#gap"),
+        across("together", "20 mm", 20),
+        across("unknown", "sqrt(400) * mm"),
+        drawing("flange", { a: [10, -20], b: [30, 20] }, [
+          dimension("first", "a.center", originPoint, "VERTICAL", "ALIGNED", "20 mm"),
+          dimension("second", "b.center", originPoint, "VERTICAL", "ALIGNED", "#gap"),
+        ]),
+        drawing("correct", { a: [10, -20], b: [30, 20] }, [
+          dimension("first", "a.center", originPoint, "VERTICAL", "ALIGNED", "20 mm"),
+          dimension("second", originPoint, "b.center", "VERTICAL", "ALIGNED", "#gap"),
+        ]),
+      ].map((feature) => ({ action: "add", feature })),
+    });
+    expect(answer.revision).toBe(2);
+    expect(answer.warning).toBe(
+      "In bracket, the horizontal dimensions put a.center and b.center on the same side of the origin. To keep a.center on the left, put it first and the origin second in its positive ALIGNED distance. " +
+        "In flange, the vertical dimensions put b.center and a.center on the same side of the origin. To keep b.center above, put the origin first and it second in its positive ALIGNED distance.",
+    );
+    const next = yield* agent.call("cad_edit", {
+      revision: 2,
+      edits: [update(plateIds.plate, quantity("depth", "4 mm"))],
+    });
+    expect(next.warning).toBeUndefined();
+  }),
+);
+
 const pointOf = (sketch: string, point: string) =>
   `query=sketchEntityQuery(makeId("${sketch}"), EntityType.VERTEX, "${point}");`;
 const onlyPointOf = (sketch: string) =>

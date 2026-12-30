@@ -3,6 +3,7 @@ import { shownName } from "@t3tools/shared/cadNames";
 import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
 import type * as Schema from "effect/Schema";
 
+import { insertedVariables } from "../../../cad/mirror/variableChanges.ts";
 import type { CadProblem } from "./check.ts";
 import { lengthOf } from "./expression.ts";
 import { inputsOf, isObject, type JsonObject } from "./feature.ts";
@@ -104,15 +105,35 @@ const faceOf = (sketch: OnshapeFeature, earlier: Features): string | null => {
     : null;
 };
 
+const setLength = (
+  name: Json | undefined,
+  expression: Json | undefined,
+  into: Map<string, number>,
+) => {
+  if (typeof name !== "string") return;
+  const length = typeof expression === "string" ? lengthOf(expression, into) : null;
+  if (length === null) into.delete(name);
+  else into.set(name, length);
+};
+
+function assignLength(feature: JsonObject, lengths: Map<string, number>) {
+  if (feature.featureType !== "assignVariable" || feature.suppressed === true) return;
+  const inputs = inputsOf(feature.parameters);
+  const name = textOf(inputs.get("name"));
+  if (!name) return;
+  // A measured distance, for example, is only known to Onshape.
+  const typed = (inputs.get("mode")?.value ?? "ASSIGNED") === "ASSIGNED";
+  const expr = inputs.get("lengthValue")?.expression;
+  setLength(
+    name,
+    typed && inputs.get("variableType")?.value === "LENGTH" ? expr : undefined,
+    lengths,
+  );
+}
+
 /** Lengths the variables before a feature stand for, in meters. */
 export const lengthsBefore = (draft: CadDraft, earlier: ReadonlyArray<JsonObject>) => {
   const lengths = new Map<string, number>();
-  const set = (name: Json | undefined, expression: Json | undefined, into = lengths) => {
-    if (typeof name !== "string") return;
-    const length = typeof expression === "string" ? lengthOf(expression, into) : null;
-    if (length === null) into.delete(name);
-    else into.set(name, length);
-  };
   for (const table of draft.variableTables) {
     if (!table.variableStudioReference) continue;
     const elementId = changeableStudioOf(table);
@@ -126,7 +147,7 @@ export const lengthsBefore = (draft: CadDraft, earlier: ReadonlyArray<JsonObject
         (one) => one.elementId === elementId && one.name === name,
       );
       const now = change?.expression ?? expressionOf(row) ?? undefined;
-      set(name, uncertain.has(name) ? undefined : now, inTable);
+      setLength(name, uncertain.has(name) ? undefined : now, inTable);
     }
     for (const { name } of table.variables) {
       const length = inTable.get(name);
@@ -134,17 +155,7 @@ export const lengthsBefore = (draft: CadDraft, earlier: ReadonlyArray<JsonObject
       else lengths.set(name, length);
     }
   }
-  for (const feature of earlier) {
-    if (feature.featureType !== "assignVariable" || feature.suppressed === true) continue;
-    const inputs = inputsOf(feature.parameters);
-    // Onshape works out the other kinds, a measured distance for example.
-    const isTyped = (inputs.get("mode")?.value ?? "ASSIGNED") === "ASSIGNED";
-    const isLength = inputs.get("variableType")?.value === "LENGTH";
-    set(
-      inputs.get("name")?.value,
-      isTyped && isLength ? inputs.get("lengthValue")?.expression : undefined,
-    );
-  }
+  for (const feature of earlier) assignLength(feature, lengths);
   return lengths;
 };
 
@@ -356,3 +367,106 @@ export const backwardsDimensions = (
     }));
   });
 };
+
+const projected = (p: JsonObject | undefined) => {
+  const qs = objects(p?.queries);
+  const ids = qs[0]?.deterministicIds;
+  return (
+    qs.length === 1 &&
+    (qs[0]?.queryString
+      ? queryOf(p) === 'query=qCreatedBy(makeId("Origin"), EntityType.VERTEX);'
+      : Array.isArray(ids) && ids.length === 1 && ids[0] === "IB")
+  );
+};
+
+// A pair can contradict the drawing even when unrelated dimensions cannot
+// be solved here. Check only explicit distances to the projected origin.
+export function pairedDimensions(draft: CadDraft, operations: CadDraft["operations"]) {
+  const added = new Set(
+    operations.flatMap((op) =>
+      op._tag === "add-feature" && op.feature.featureType === "newSketch"
+        ? [op.feature.featureId]
+        : [],
+    ),
+  );
+  if (!added.size) return [];
+  const lengths = new Map<string, number>();
+  for (const row of insertedVariables(draft)) {
+    setLength(row.name, "formula" in row ? row.formula : row.value, lengths);
+  }
+  const warnings: string[] = [];
+  for (const sketch of draft.workingFeatures) {
+    if (sketch.suppressed) continue;
+    assignLength(sketch, lengths);
+    if (!added.has(sketch.featureId) || sketch.namespace) continue;
+    const { points, curves } = drawingOf(sketch);
+    const constraints = objects(sketch.constraints);
+    const origins = new Set<string>();
+    for (const c of constraints) {
+      if (c.constraintType !== "COINCIDENT" || c.suppressed) continue;
+      const inputs = inputsOf(c.parameters);
+      const name = textOf(inputs.get("localFirst"));
+      if (
+        name &&
+        projected(inputs.get("externalSecond")) &&
+        points.get(name)?.every((x) => x === 0)
+      )
+        origins.add(name);
+    }
+    const pairs = new Map<string, { correct?: string; reversed?: string }>();
+    for (const c of constraints) {
+      if (c.constraintType !== "DISTANCE" || c.isDriven || c.suppressed) continue;
+      const inputs = inputsOf(c.parameters);
+      const direction = inputs.get("direction")?.value;
+      const expr = inputs.get("length")?.expression;
+      if (
+        inputs.get("driven")?.value ||
+        (direction !== "HORIZONTAL" && direction !== "VERTICAL") ||
+        inputs.get("alignment")?.value !== "ALIGNED" ||
+        typeof expr !== "string"
+      )
+        continue;
+      const first = textOf(inputs.get("localFirst")),
+        second = textOf(inputs.get("localSecond"));
+      if ((first && inputs.has("externalFirst")) || (second && inputs.has("externalSecond")))
+        continue;
+      const fromOrigin = first ? origins.has(first) : projected(inputs.get("externalFirst"));
+      const toOrigin = second ? origins.has(second) : projected(inputs.get("externalSecond"));
+      if (fromOrigin === toOrigin) continue;
+      const name = fromOrigin ? second : first;
+      if (!name?.endsWith(".center") || curves.get(name.slice(0, -7))?.kind !== "circle") continue;
+      const drawn = points.get(name)?.[direction === "HORIZONTAL" ? 0 : 1];
+      const length = lengthOf(expr, lengths);
+      if (
+        drawn === undefined ||
+        length === null ||
+        length <= TOLERANCE ||
+        !agree(Math.abs(drawn), length)
+      )
+        continue;
+      const key = direction + (fromOrigin ? length : -length);
+      const pair = pairs.get(key) ?? {};
+      const rightOrAbove = drawn > 0;
+      if (rightOrAbove === fromOrigin) pair.correct = name;
+      else pair.reversed = name;
+      pairs.set(key, pair);
+      if (!pair.correct || !pair.reversed) continue;
+      const side =
+        direction === "HORIZONTAL"
+          ? fromOrigin
+            ? "on the left"
+            : "on the right"
+          : fromOrigin
+            ? "below"
+            : "above";
+      const order = fromOrigin
+        ? "it first and the origin second"
+        : "the origin first and it second";
+      warnings.push(
+        `In ${shownName(sketch)}, the ${direction.toLowerCase()} dimensions put ${pair.reversed} and ${pair.correct} on the same side of the origin. To keep ${pair.reversed} ${side}, put ${order} in its positive ALIGNED distance.`,
+      );
+      pairs.delete(key);
+    }
+  }
+  return warnings;
+}
