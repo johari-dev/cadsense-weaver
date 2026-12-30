@@ -64,7 +64,7 @@ import {
   type References,
   referencesWithoutIds,
 } from "../batch/featureDiff.ts";
-import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
+import { isAsAnswered, sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import { findValueConflicts, withValues } from "../batch/tables.ts";
 import * as CadModels from "../models/CadModels.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
@@ -847,6 +847,46 @@ const make = Effect.gen(function* () {
     manifest.accountId === accountId &&
     manifest.apiVersion === OnshapeApiVersion.literal &&
     sameJson(manifest.source, source);
+
+  // Only called for the verified readback of our own Send. Keep the old
+  // file alive until the new shape's picks and geometry can be checked.
+  function keepDrawing(
+    sent: Sent,
+    before: LocalCopies.StoredTab,
+    source: CadPartStudioRef,
+    features: CadDraft["baseFeatures"],
+  ) {
+    const prefixLength = before.baseFeatures.length;
+    const tail = features.slice(prefixLength);
+    if (
+      !before.manifest?.isRolledToEnd ||
+      !before.faceMakersKnown ||
+      !sameJson(sent.plan.source, before.manifest.source) ||
+      sent.plan.variableChanges?.length ||
+      sent.plan.partLooks?.length ||
+      sent.plan.operations.length !== tail.length ||
+      sent.plan.operations.some((op) => op._tag !== "add-feature") ||
+      !sameJson(sent.workingFeatures.slice(0, prefixLength), before.baseFeatures) ||
+      !tail.length ||
+      !isAsAnswered(before.baseFeatures, features.slice(0, prefixLength)) ||
+      tail.some(
+        (f) =>
+          !["mirror", "deleteBodies", "transform"].includes(f.featureType) ||
+          f.suppressed ||
+          f.suppressionConfigured,
+      )
+    )
+      return {};
+    const { elementId, microversionId } = before.manifest.source;
+    return {
+      retain: {
+        before: { elementId, microversionId },
+        accountId: before.manifest.accountId,
+        source,
+        prefixLength,
+      },
+    };
+  }
 
   // Older copies know who made the faces but not the bodies. If the first
   // matching chat still has the old file, another can already have the answer.
@@ -1844,11 +1884,16 @@ const make = Effect.gen(function* () {
         yield* nextDraft(latest);
       const versions = typeof history === "function" ? yield* history(parked) : history;
       const isSamePart = isOf(latest, studio);
+      const drawing =
+        checked && latest && input.sent && fromMerge(latest, input.sent, current)
+          ? keepDrawing(input.sent, latest, manifest.source, baseFeatures)
+          : {};
       const adopted =
         from &&
         (yield* models.adoptSynced({
           threadId,
           base: { elementId: studio.elementId, microversionId },
+          ...drawing,
           from,
         }));
       if (shape !== null) {
@@ -1865,6 +1910,7 @@ const make = Effect.gen(function* () {
           threadId,
           base: manifest.source,
           partsWithoutShape,
+          ...drawing,
           isSamePart,
         });
       }
@@ -2246,12 +2292,16 @@ const make = Effect.gen(function* () {
         fromMerge(tabs[0]!.before, sent, current)
           ? sent.merged
           : undefined;
+      const drawing = merged
+        ? keepDrawing(sent, tabs[0]!.before, manifest.source, baseFeatures)
+        : {};
       let adopted = false;
       const drop = Effect.gen(function* () {
         if (merged?.modelId) {
           adopted = yield* models.adoptSynced({
             threadId,
             base: manifest.source,
+            ...drawing,
             from: { batchId: merged.batchId, modelId: merged.modelId },
           });
         }
@@ -2259,6 +2309,7 @@ const make = Effect.gen(function* () {
           yield* models.dropSynced({
             threadId,
             base: manifest.source,
+            ...drawing,
             partsWithoutShape: null,
             isSamePart: true,
           });

@@ -81,6 +81,7 @@ import type { BuiltPartly } from "./buildDraft.ts";
 import { drawingParts, type DrawingPart } from "./drawingParts.ts";
 import { drawingCoverage } from "./drawingCoverage.ts";
 import { bodyEdits, needsPlacement, previewBodies } from "./previewBodies.ts";
+import { sentInput } from "./drawingHistory.ts";
 import { inverseBodies, uncertainSources, type Inverse } from "./inverseBodies.ts";
 import { independentRemovals, withoutBodies, type Removal } from "./removedBodies.ts";
 import { previewChecks } from "./previewChecks.ts";
@@ -223,11 +224,12 @@ type BaseRequest = Pick<
 
 type OnshapeShape = Pick<
   Effect.Success<ReturnType<CadModels.CadModels["Service"]["shapesOf"]>>,
-  "onshapePath" | "synced" | "referencePending" | "shapeModelId"
+  "onshapePath" | "synced" | "referencePending" | "shapeModelId" | "beforeSend"
 >;
 
 /** What a draft was made from. What was found for one request says nothing about any other. */
 interface Base {
+  readonly beforeSend?: OnshapeShape["beforeSend"];
   readonly shapeModelId?: string;
   readonly request: BaseRequest;
   readonly referencePending: boolean;
@@ -1022,12 +1024,26 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           draft.workingFilesProblem ||
           draft.otherParts?.length ||
           draft.partLooks?.length ||
-          draft.baseFeatures.at(-2)?.featureType !== "mirror" ||
-          draft.baseFeatures.at(-1)?.featureType !== "deleteBodies" ||
+          (!base.beforeSend &&
+            (draft.baseFeatures.at(-2)?.featureType !== "mirror" ||
+              draft.baseFeatures.at(-1)?.featureType !== "deleteBodies")) ||
           (yield* fs.stat(path)).size > 64 * 1024 ** 2
         )
           return null;
         const bytes = yield* fs.readFile(path);
+        const sent = base.beforeSend;
+        if (sent && !draft.operations.length && (prepareFor || draft.variableChanges.length)) {
+          const replayed = yield* Effect.gen(function* () {
+            if ((yield* fs.stat(sent.path)).size > 64 * 1024 ** 2) return null;
+            const old = yield* fs.readFile(sent.path);
+            return yield* Effect.try({
+              try: () =>
+                sentInput(draft, draft.baseFeatures.slice(0, sent.prefixLength), old, bytes),
+              catch: () => ({ _tag: "UnreadableBodyPreview" as const }),
+            });
+          }).pipe(Effect.orElseSucceed(() => null));
+          if (replayed) return replayed;
+        }
         return yield* Effect.try({
           try: () => inverseBodies(draft, bytes),
           catch: () => ({ _tag: "UnreadableBodyPreview" as const }),
@@ -1583,10 +1599,20 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   ) {
     const request = yield* baseRequest(threadId, draft, shape);
     const referencePending = !!shape.referencePending;
-    return known?.referencePending === referencePending && sameJson(known.request, request)
+    const beforeSend =
+      shape.beforeSend &&
+      draft.manifest?.isRolledToEnd &&
+      draft.manifest.accountId === shape.beforeSend.accountId &&
+      sameJson(draft.manifest.source, shape.beforeSend.source)
+        ? shape.beforeSend
+        : undefined;
+    return known?.referencePending === referencePending &&
+      sameJson(known.beforeSend ?? null, beforeSend ?? null) &&
+      sameJson(known.request, request)
       ? known
       : ({
           request,
+          ...(beforeSend && { beforeSend }),
           ...(shape.shapeModelId && { shapeModelId: shape.shapeModelId }),
           referencePending,
           comparison: null,

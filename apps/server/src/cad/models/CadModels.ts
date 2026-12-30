@@ -14,6 +14,8 @@ import {
   type CadModelSource,
   type CadOnshapeModelFile,
   CadModelBase,
+  CadPartStudioRef,
+  OnshapeUserId,
   type CadReadModelInput,
   CadRequestError,
   type CadThreadInput,
@@ -79,6 +81,14 @@ interface OnshapeShape {
   readonly solidParts: ReadonlyMap<string, boolean>;
 }
 
+const DrawingSource = Schema.Struct({
+  before: CadModelBase,
+  accountId: OnshapeUserId,
+  source: CadPartStudioRef,
+  prefixLength: NonNegativeInt,
+});
+type DrawingSource = typeof DrawingSource.Type;
+
 /** Ready-to-draw model files, one per distinct model, shared by the threads that show it. */
 export class CadModels extends Context.Service<
   CadModels,
@@ -95,6 +105,7 @@ export class CadModels extends Context.Service<
     readonly adoptSynced: (
       input: CadThreadInput & {
         readonly base: CadModelBase;
+        readonly retain?: DrawingSource;
         readonly from:
           | { readonly batchId: CadBatchId; readonly modelId: string }
           | { readonly before: CadModelBase }
@@ -149,6 +160,7 @@ export class CadModels extends Context.Service<
     readonly dropSynced: (
       input: CadThreadInput & {
         readonly base: CadModelBase | null;
+        readonly retain?: DrawingSource;
         readonly partsWithoutShape: number | null;
         readonly isSamePart: boolean;
       },
@@ -230,6 +242,7 @@ export class CadModels extends Context.Service<
         /** When the shape of `base` was stored, null when that is not noted or it is not here. */
         readonly storedAt: string | null;
         readonly shapeModelId?: string;
+        readonly beforeSend?: DrawingSource & { readonly path: string };
         /** How many parts of `base` Onshape lists and has no shape for. */
         readonly partsWithoutShape: number;
         readonly localRevision: number | null;
@@ -326,6 +339,10 @@ const savedModel = {
 const ThreadModels = Schema.Struct({
   threadId: ThreadId,
   synced: Schema.NullOr(Schema.Struct(savedModel)),
+  /** One pre-Send mesh, usable only for drawing the checked successor. */
+  drawingBefore: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ modelId: savedModel.modelId, retained: DrawingSource })),
+  ),
   /** What `synced` is of, also when that has nothing to draw. Absent in records from before it was kept. */
   syncedBase: Schema.optionalKey(Schema.NullOr(CadModelBase)),
   /** When that was. */
@@ -427,6 +444,7 @@ const lookedAt = (
 
 /** Every model the thread needs. */
 const modelsOf = ({
+  drawingBefore,
   synced,
   batch,
   preview,
@@ -436,7 +454,7 @@ const modelsOf = ({
   assembly,
   pinned,
 }: ThreadModels) => [
-  ...[synced, batch, preview, local, milestone, ...milestones].flatMap(
+  ...[drawingBefore, synced, batch, preview, local, milestone, ...milestones].flatMap(
     (model) => model?.modelId ?? [],
   ),
   ...(batch?.comparing ? [batch.comparing] : []),
@@ -458,6 +476,20 @@ const withoutCompared = ({ milestones = [] }: ThreadModels, isSamePart: boolean)
 });
 const isOfBase = ({ syncedBase }: ThreadModels, base: CadModelBase | null) =>
   syncedBase?.elementId === base?.elementId && syncedBase?.microversionId === base?.microversionId;
+function drawingBefore(models: ThreadModels, base: CadModelBase | null, retain?: DrawingSource) {
+  if (
+    base &&
+    retain &&
+    models.synced &&
+    isOfBase(models, retain.before) &&
+    retain.before.microversionId === models.synced.microversionId &&
+    retain.before.elementId === base.elementId &&
+    retain.source.elementId === base.elementId &&
+    retain.source.microversionId === base.microversionId
+  )
+    return { modelId: models.synced.modelId, retained: retain };
+  return base && isOfBase(models, base) ? (models.drawingBefore ?? null) : null;
+}
 const matchOf = (models: ThreadModels, base: CadModelBase | null): SyncedMatch => {
   const { synced, syncedBase, partsWithoutShape } = models;
   if (syncedBase === undefined)
@@ -795,6 +827,7 @@ const make = Effect.gen(function* () {
                 ...models,
                 synced: saved,
                 syncedBase: source.base,
+                drawingBefore: drawingBefore(models, source.base),
                 syncedStoredAt,
                 // An empty list can also be one that Onshape did not give.
                 partsWithoutShape: saved ? 0 : input.solidParts.size || null,
@@ -859,7 +892,7 @@ const make = Effect.gen(function* () {
   );
 
   const adoptSynced: CadModels["Service"]["adoptSynced"] = Effect.fn("CadModels.adoptSynced")(
-    function* ({ threadId, base, from }) {
+    function* ({ threadId, base, from, retain }) {
       const record = yield* readThreadModels(
         yield* threadPath("syncedThreadId" in from ? from.syncedThreadId : threadId),
       );
@@ -879,6 +912,7 @@ const make = Effect.gen(function* () {
         ...models,
         synced: { modelId, microversionId: base.microversionId },
         syncedBase: base,
+        drawingBefore: drawingBefore(models, base, retain),
         syncedStoredAt,
         partsWithoutShape: 0,
         ...withoutCompared(models, true),
@@ -969,7 +1003,7 @@ const make = Effect.gen(function* () {
     );
 
   const dropSynced: CadModels["Service"]["dropSynced"] = Effect.fn("CadModels.dropSynced")(
-    function* ({ threadId, base, partsWithoutShape, isSamePart }) {
+    function* ({ threadId, base, partsWithoutShape, isSamePart, retain }) {
       const syncedBase = base && {
         elementId: base.elementId,
         microversionId: base.microversionId,
@@ -986,6 +1020,7 @@ const make = Effect.gen(function* () {
               ...models,
               synced: null,
               syncedBase,
+              drawingBefore: drawingBefore(models, base, retain),
               syncedStoredAt,
               partsWithoutShape,
               ...withoutCompared(models, isSamePart),
@@ -1042,6 +1077,14 @@ const make = Effect.gen(function* () {
         models.partsWithoutShape === null && { referencePending: true as const }),
       storedAt: (synced === "same" && models.syncedStoredAt) || null,
       ...(synced === "same" && models.synced && { shapeModelId: models.synced.modelId }),
+      ...(synced === "same" &&
+        models.synced &&
+        models.drawingBefore && {
+          beforeSend: {
+            ...models.drawingBefore.retained,
+            path: modelPath(models.drawingBefore.modelId),
+          },
+        }),
       partsWithoutShape: (isOfBase(models, base) && models.partsWithoutShape) || 0,
       localRevision: local?.draftRevision ?? null,
       milestoneId: milestone?.milestoneId ?? null,
