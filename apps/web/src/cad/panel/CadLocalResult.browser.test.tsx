@@ -714,7 +714,8 @@ it.each([false, true])(
     await expect.element(text, { timeout: 3000 }).toBeVisible();
     const parts = page.getByText(/Motor, Side plate may not show this change/);
     await text.click();
-    await now.hover();
+    // Leave the notice without opening the Now tooltip over it.
+    await userEvent.unhover(text);
     await expect.element(parts, { timeout: 4000 }).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(parts).not.toBeInTheDocument();
