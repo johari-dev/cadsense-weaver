@@ -50,6 +50,7 @@ export const importParts = Effect.fn("importParts")(function* (
   parts: ReadonlyMap<ThreadId, unknown>,
   /** What Onshape answers when asked for a part's variables, for each of them. */
   variableTables: ReadonlyArray<TestTable> = [],
+  atEnd = false,
 ) {
   const lists = [...parts.values()];
   const calls: Array<string> = [];
@@ -84,13 +85,16 @@ export const importParts = Effect.fn("importParts")(function* (
             : [{ id: studio.referenceElementId, name: "Sizes", elementType: "VARIABLESTUDIO" }],
         ),
       ];
-    if (path.endsWith("/features"))
+    if (path.endsWith("/features")) {
+      const features = lists.find((_, index) => hexId(index) === element);
       return {
-        features: lists.find((_, index) => hexId(index) === element),
+        features,
+        ...(atEnd && { rollbackIndex: decodeFeatures(features).length }),
         featureStates: {},
         serializationVersion: "1.2.26",
         libraryVersion: 3149,
       };
+    }
     return [];
   };
   const context = yield* Layer.build(

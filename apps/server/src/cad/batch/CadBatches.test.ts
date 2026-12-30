@@ -1042,6 +1042,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             return comparing.before ?? comparing.check;
           }),
         headerForSend: () => Effect.die("unused"),
+        drawingFile: () => Effect.die("unused"),
         partsOfDrawing: () => Effect.succeed(null),
         whyNotCompared: () => Effect.sync(() => comparing.before),
       }),

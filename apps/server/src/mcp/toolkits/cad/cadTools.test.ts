@@ -48,6 +48,7 @@ import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import { draftBodies } from "../../../cad/assembly/draftBodies.ts";
 import { cadModelPath } from "../../../cad/models/modelPath.ts";
+import { withPartDetails } from "../../../cad/models/partLooks.ts";
 import { readModelHeader } from "../../../cad/models/readModelHeader.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
@@ -139,10 +140,12 @@ const connect = Effect.fn("connect")(function* (
   features: unknown,
   variableTables: Parameters<typeof importParts>[1] = [],
   robot?: CadAssemblies.CadAssemblies["Service"]["read"],
+  syncedFile?: Uint8Array,
 ) {
   const copies = yield* importParts(
     new Map([[other, plate], ...(features === null ? [] : [[mine, features] as const])]),
     variableTables,
+    !!syncedFile,
   );
   const { mirror } = copies;
   /** Each thread's draft as it was after the last call. */
@@ -171,6 +174,8 @@ const connect = Effect.fn("connect")(function* (
   yield* fs
     .makeDirectory(path.join(stateDir, "cad-models"), { recursive: true })
     .pipe(Effect.orDie);
+  const syncedPath = path.join(stateDir, "synced.cadm");
+  if (syncedFile) yield* fs.writeFile(syncedPath, syncedFile).pipe(Effect.orDie);
   /** How the part stands to the robot. Brings it up to date first where the real one could. */
   let lag: Effect.Effect<CadPartAndRobot.PartLag | null> = Effect.succeed(null);
   let localRevision: number | null = null;
@@ -298,7 +303,7 @@ const connect = Effect.fn("connect")(function* (
                 Effect.map(
                   Effect.andThen(
                     Effect.suspend(() => beforeStart),
-                    onshapeShape(threadId),
+                    syncedFile ? Effect.succeed(syncedPath) : onshapeShape(threadId),
                   ),
                   (onshapePath) => ({
                     onshapePath,
@@ -1452,6 +1457,279 @@ live("cad_edit names new and gone parts, and never counts doubtful parts as unch
     );
     expect(third.rebuilt.join(" ")).not.toMatch(/the same|Nothing changed/);
     expect(third.rebuilt.join(" ")).toContain("Parts shown may still have their old size");
+  }),
+);
+
+// One import, repeated names and a restored solid without a maker. The pick must
+// survive the real rebuild, and a bad second request must cancel the whole batch.
+const importedParts = Effect.fn("importedParts")(function* (overlap = false) {
+  const seed = yield* importParts(new Map([[mine, blocks("seed", "Seed", [0, 0.1, 0.2, 0.3])]]));
+  const file = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
+  const ids = ["KTxB", "other", "third", "restored:copy"];
+  const names = ["Module", "Module", "Side plate", "Motor mount"];
+  const shape = withPartDetails(
+    yield* (yield* FileSystem.FileSystem).readFile(file!),
+    (part, header) => {
+      const i = header.parts.indexOf(part);
+      return {
+        ...part,
+        partId: ids[i]!,
+        name: names[i]!,
+        transform: overlap ? header.parts[0]!.transform : part.transform,
+        faceFeatureIds: part.faceIds.map(() =>
+          i === 3 ? [] : [OnshapeFeatureId.make("imported")],
+        ),
+      };
+    },
+    { solids: ids, createdBy: { imported: ids.slice(0, 3) } },
+  );
+  return yield* connect(
+    [{ featureId: "imported", featureType: "importDerived", name: "Chassis", parameters: [] }],
+    [],
+    undefined,
+    shape,
+  );
+});
+for (const request of [
+  { steps: "delete KTxB" },
+  { steps: "delete part KTxB" },
+  { part: "KTxB", steps: "delete" },
+  { edits: [{ action: "deletePart", part: "KTxB" }] },
+]) {
+  live("direct deletion of one imported part " + JSON.stringify(request), () =>
+    Effect.gen(function* () {
+      const agent = yield* importedParts();
+      const saved = yield* agent.call("cad_edit", { revision: 1, ...request });
+      expect(saved.changes.join(" ")).toMatch(/Delete Module.*other parts/i);
+      expect(saved.warning).toMatch(/position.*size/i);
+      expect(saved.problems).toEqual([]);
+      expect(
+        agent
+          .drawnParts()
+          .map((p) => p.partId)
+          .sort(),
+      ).toEqual(["other", "restored:copy", "third"]);
+      const added = agent.drafts.get(mine)!.workingFeatures.at(-1)!;
+      expect(added).toMatchObject({ featureType: "deleteBodies", name: "Delete Module" });
+      expect(JSON.stringify(added.parameters)).toMatch(
+        /qClosestTo.*qBodyType.*qCreatedBy.*imported/,
+      );
+    }),
+  );
+}
+live("direct deletion by exact name and restored id uses separate picks", () =>
+  Effect.gen(function* () {
+    const agent = yield* importedParts();
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      steps: "delete Side plate\ndelete part restored:copy",
+    });
+    expect(
+      agent
+        .drawnParts()
+        .map((p) => p.partId)
+        .sort(),
+    ).toEqual(["KTxB", "other"]);
+    expect(JSON.stringify(agent.drafts.get(mine)!.workingFeatures.at(-1)!.parameters)).toMatch(
+      /qClosestTo.*qEverything/,
+    );
+  }),
+);
+live("direct deletion refuses duplicate names, missing parts and stale edits atomically", () =>
+  Effect.gen(function* () {
+    const agent = yield* importedParts();
+    const before = agent.drafts.get(mine);
+    expect(
+      yield* agent.refusal("cad_edit", { revision: 1, steps: "delete KTxB\ndelete imported" }),
+    ).toMatch(/separately/);
+    expect(yield* agent.refusal("cad_edit", { revision: 1, steps: "delete Module" })).toMatch(
+      /KTxB.*other/,
+    );
+    for (const steps of ["delete wrong", "delete body at 300,300,0"]) {
+      const error = yield* agent.refusal("cad_edit", { revision: 1, steps });
+      expect(error).toContain("cad_view");
+      expect(error).not.toContain("There is imported");
+    }
+    expect(yield* agent.refusal("cad_edit", { revision: 0, steps: "delete KTxB" })).toMatch(
+      /draft changed/i,
+    );
+    for (const part of ["KTxB", "wrong"]) {
+      const edits = ["KTxB", part].map((name) => ({ action: "deletePart", part: name }));
+      expect(yield* agent.refusal("cad_edit", { revision: 1, edits })).toMatch(
+        /nothing was saved/i,
+      );
+    }
+    expect(agent.drafts.get(mine)).toEqual(before);
+  }),
+);
+live("direct deletion checks a batch in order and rejects an incomplete follow-up drawing", () =>
+  Effect.gen(function* () {
+    const agent = yield* importedParts();
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: ["KTxB", "Side plate"].map((part) => ({ action: "deletePart", part })),
+    });
+    expect(
+      agent
+        .drawnParts()
+        .map((p) => p.partId)
+        .sort(),
+    ).toEqual(["other", "restored:copy"]);
+    const after = agent.drafts.get(mine);
+    agent.picture((result) => ({
+      ...result,
+      partly: {
+        modelId: result.partly?.modelId ?? result.modelId!,
+        made: [],
+        features: [],
+        leftOut: [],
+        doubtful: [{ partId: "other", name: "Module" }],
+      },
+    }));
+    expect(
+      yield* agent.refusal("cad_edit", { revision: saved.revision, steps: "delete other" }),
+    ).toMatch(/complete drawing/);
+    expect(agent.drafts.get(mine)).toEqual(after);
+  }),
+);
+live("direct deletion uses a new part name after a looks-only change on a synced draft", () =>
+  Effect.gen(function* () {
+    const features = [...blocks("rail", "Rail", [0]), ...blocks("lid", "Lid", [0.2])];
+    const seed = yield* importParts(new Map([[mine, features]]));
+    const file = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
+    const agent = yield* connect(
+      features,
+      [],
+      undefined,
+      yield* (yield* FileSystem.FileSystem).readFile(file!),
+    );
+    yield* agent.build;
+    const named = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [naming("rail", "Side rail", { color: "#666666" }), naming("lid", "Rail")],
+    });
+    expect(named.notNamed).toBeUndefined();
+    expect(agent.drafts.get(mine)?.operations).toEqual([]);
+    expect(
+      yield* agent.refusal("cad_edit", { revision: named.revision, steps: "delete part Rail" }),
+    ).toContain("different part in the drawing");
+    const saved = yield* agent.call("cad_edit", {
+      revision: named.revision,
+      steps: "delete part Side rail",
+    });
+    expect(saved.changes[0]).toContain("Delete Side rail");
+    expect(agent.drawnParts().map((p) => p.name)).toEqual(["Rail"]);
+  }),
+);
+live("direct deletion refuses an orphaned name after a sibling disappears but accepts the id", () =>
+  Effect.gen(function* () {
+    const agent = yield* emptyPart();
+    const made = yield* agent.call("cad_edit", {
+      revision: agent.revision,
+      edits: adding(...blocks("pair", "Pad", [0, 0.1]), ...blocks("rail", "Rail", [0.3])),
+    });
+    const named = yield* agent.call("cad_edit", {
+      revision: made.revision,
+      edits: [naming("pair", "Rail", { number: 1 }), naming("pair", "Spare", { number: 2 })],
+    });
+    expect(named.notNamed).toBeUndefined();
+    const trimmed = yield* agent.call("cad_edit", {
+      revision: named.revision,
+      steps: "delete part Spare",
+    });
+    expect(
+      agent
+        .drawnParts()
+        .map((p) => p.name)
+        .sort(),
+    ).toEqual(["Pad", "Rail"]);
+    const id = agent.drawnParts().find((p) => p.name === "Rail")!.partId;
+    expect((yield* agent.now).partLooks?.some((l) => l.name === "Rail")).toBe(true);
+    expect(
+      yield* agent.refusal("cad_edit", { revision: trimmed.revision, steps: "delete part Rail" }),
+    ).toContain("part id");
+    expect((yield* agent.now).revision).toBe(trimmed.revision);
+    yield* agent.call("cad_edit", { revision: trimmed.revision, steps: "delete part " + id });
+    expect(agent.drawnParts().map((p) => p.name)).toEqual(["Pad"]);
+  }),
+);
+live("direct deletion keeps the position warning when another edit immediately follows", () =>
+  Effect.gen(function* () {
+    const agent = yield* importedParts();
+    const original = agent.drafts.get(mine)!.workingFeatures[0]!;
+    agent.copies.afterAgentSaves(
+      agent.copies
+        .editAsUser(mine, [{ _tag: "update-feature", feature: { ...original, name: "Chassis B" } }])
+        .pipe(Effect.asVoid),
+    );
+    const saved = yield* agent.call("cad_edit", { revision: 1, steps: "delete KTxB" });
+    expect(saved.warning).toContain("draft changed again");
+    expect(saved.warning).toMatch(/position.*size/i);
+    expect(saved.changes[0]).toContain("KTxB");
+  }),
+);
+live("direct deletion refuses inseparable siblings", () =>
+  Effect.gen(function* () {
+    const agent = yield* importedParts(true);
+    expect(yield* agent.refusal("cad_edit", { revision: 1, steps: "delete KTxB" })).toMatch(
+      /distinguish|separate/i,
+    );
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+  }),
+);
+live("direct deletion uses a single creator and leaves feature names to feature deletion", () =>
+  Effect.gen(function* () {
+    const agent = yield* emptyPart();
+    const added = yield* agent.call("cad_edit", {
+      revision: agent.revision,
+      edits: adding(...blocks("rail", "Rail", [0]), ...blocks("lid", "Top lid", [0.2])),
+    });
+    const id = agent.drawnParts().find((p) => p.name === "Rail")!.partId;
+    const saved = yield* agent.call("cad_edit", {
+      revision: added.revision,
+      steps: "delete " + id,
+    });
+    const pick = JSON.stringify((yield* agent.now).workingFeatures.at(-1)!.parameters);
+    expect(pick).toMatch(/qCreatedBy.*rail/);
+    expect(pick).not.toContain("qClosestTo");
+    expect(agent.drawnParts().map((p) => p.name)).toEqual(["Top lid"]);
+    yield* agent.call("cad_edit", { revision: saved.revision, steps: "delete Top lid" });
+    expect((yield* agent.now).workingFeatures.some((f) => f.featureId === "lid")).toBe(false);
+  }),
+);
+
+live("deletes one body from a feature that makes several bodies", () =>
+  Effect.gen(function* () {
+    const agent = yield* emptyPart();
+    const first = yield* agent.call("cad_edit", {
+      revision: agent.revision,
+      edits: adding(...blocks("lugs", "Corner modules", [0, 0.1])),
+    });
+    expect((yield* agent.call("cad_check")).parts).toHaveLength(2);
+
+    const second = yield* agent.call("cad_edit", {
+      revision: first.revision,
+      edits: [
+        {
+          action: "add",
+          feature: {
+            featureId: "remove-lug",
+            featureType: "deleteBodies",
+            name: "Delete one lug",
+            parameters: [
+              query(
+                "entities",
+                'query=qClosestTo(qCreatedBy(makeId("lugs"), EntityType.BODY), vector(130, 20, 3) * millimeter);',
+              ),
+            ],
+          },
+        },
+      ],
+    });
+    expect(second.rebuilt.join(" ")).toContain("Removed:");
+    const checked = yield* agent.call("cad_check");
+    expect(checked.parts).toHaveLength(1);
+    expect(checked.parts[0]).toContain("from 0, 0, 0");
   }),
 );
 
@@ -2782,6 +3060,14 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
       "cad_read",
       "cad_start",
     ]);
+    const descriptions = Object.fromEntries(
+      listed.result.tools.map(({ name, description }) => [name, description]),
+    );
+    for (const name of ["cad_read", "cad_edit"])
+      expect(descriptions[name]).toContain(
+        "one part even from a multi-part import or derived feature",
+      );
+    expect(descriptions.cad_edit).toContain("deletePart");
     for (const tool of listed.result.tools.filter(
       ({ name }) => name === "cad_edit" || name === "cad_check",
     )) {
@@ -3392,6 +3678,9 @@ live("a named assembly part keeps the two-second local budget", () =>
         ],
       },
     };
+    expect(
+      yield* agent.refusal("cad_edit", { revision: 1, part: "Bracket", steps: "delete" }),
+    ).toMatch(/Part Studio/);
     yield* agent.build;
     agent.holdStart(Effect.sleep("10 seconds"));
     const [answer, elapsed] = yield* timed(

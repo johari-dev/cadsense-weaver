@@ -222,7 +222,36 @@ const modelOf = (
       faceEnds,
     };
   });
-  const details: ModelDetails = { partColors: {}, solidParts, faceFeatureIds };
+  // Only publish complete BODY answers. A maker can have an undrawn
+  // wire, or a split whose ownership the replay cannot establish.
+  const creators = new Map<string, string[]>();
+  if (!bodyIds) {
+    const unknown = new Set<string>();
+    for (const body of geometry.entities.values()) {
+      if (body.type !== "BODY") continue;
+      for (const [id] of body.maybeCreatedBy ?? []) if (id) unknown.add(id);
+      for (const id of makersOf(body)) {
+        if (body.ranOn || !Object.hasOwn(solidParts, body.id)) unknown.add(id);
+        else {
+          const ids = creators.get(id);
+          if (ids) ids.push(body.id);
+          else creators.set(id, [body.id]);
+        }
+      }
+    }
+    for (const id of unknown) creators.delete(id);
+  }
+  const details: ModelDetails = {
+    partColors: {},
+    solidParts,
+    faceFeatureIds,
+    ...(creators.size > 0 && {
+      bodyQueries: {
+        solids: Object.keys(solidParts).filter((id) => solidParts[id]),
+        createdBy: Object.fromEntries(creators),
+      },
+    }),
+  };
   return writeModelFile(bodies, edges, details);
 };
 
