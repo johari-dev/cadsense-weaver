@@ -569,7 +569,10 @@ it.each(["withdraw", "checked"])(
     const fallback = rebuiltHere(3, null, {
       coverage: { ...estimate.coverage, sizes: [{ ...mixed.variableChanges[0]!, drawn: false }] },
     });
-    await act(() => app.cad.set({ rebuild: { rebuilding: null, result: fallback, estimate } }));
+    await act(() =>
+      app.cad.set({ rebuild: { rebuilding: null, result: fallback, estimate, warnings } }),
+    );
+    expect(app.panel.element().textContent).not.toContain(overlap);
     expect(app.panel.element().textContent).toContain(
       "Quick picture: “width” couldn’t be checked on this computer.",
     );
@@ -757,6 +760,162 @@ it.each([true, false])(
     expect(notice.elements()).toHaveLength(0);
   },
 );
+
+// A comparison can finish after the local draw or before its download.
+// Never label Main, an earlier revision, or a different file with its result.
+const warnings = {
+  draftRevision: 3,
+  modelId: result.modelId!,
+  overlaps: [["Motor mount", "frame tube"]],
+  splits: [{ name: "Base plate", solids: 2 }],
+} as const;
+const overlap = "Motor mount now overlaps the frame tube.";
+const split = "Base plate would split into two solids.";
+
+it.each(["dark", "light"] as const)(
+  "shows confirmed drawing warnings in one notice (%s)",
+  async (theme) => {
+    await using app = await openPanel(
+      { draft, rebuild },
+      {
+        theme,
+        on: threadWithHistory("confirmed-warning-" + theme, 1),
+      },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    const send = button(/^Send to Onshape/);
+    await expect.element(send).toBeEnabled();
+    const position = () =>
+      [row.element(), app.panel.element().querySelector("[data-cad-frame]")!].map((node) =>
+        node.getBoundingClientRect().toJSON(),
+      );
+    const before = position();
+    const trigger = button(overlap + " +1 more");
+    for (const other of [
+      { ...warnings, modelId: "different" },
+      { ...warnings, draftRevision: 2 },
+    ]) {
+      await act(() => app.cad.set({ rebuild: { ...rebuild, warnings: other } }));
+      expect(trigger.elements()).toHaveLength(0);
+    }
+    await act(() => app.cad.set({ rebuild: { ...rebuild, warnings } }));
+    await expect.element(trigger, { timeout: 4000 }).toBeVisible();
+    expect(position()).toEqual(before);
+    expect(app.asked.map((item) => item._tag)).toEqual(["local"]);
+    await expect.element(send).toBeEnabled();
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/confirmed-${theme}.png` });
+    trigger.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(noticeDetails).toBeVisible();
+    await expect.element(noticeDetails.getByText(overlap)).toBeVisible();
+    await expect.element(noticeDetails.getByText(split)).toBeVisible();
+    await Promise.all(
+      noticeDetails
+        .element()
+        .getAnimations()
+        .map((animation) => animation.finished),
+    );
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/confirmed-open-${theme}.png` });
+    await userEvent.keyboard("{Escape}");
+    await expect.element(trigger).toHaveFocus();
+    await main.click();
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(trigger).not.toBeInTheDocument();
+    await now.click();
+    await expect.element(trigger, SLOW).toBeVisible();
+    await act(() =>
+      app.cad.set({
+        draft: { ...draft, revision: 4, operations: CHANGES.slice(0, 2) },
+        rebuild: { rebuilding: 4, result, warnings },
+      }),
+    );
+    await expect.element(trigger).not.toBeInTheDocument();
+  },
+);
+
+it("retires a single confirmed drawing warning on a source change or exact preview", async () => {
+  const local = { ...rebuild, warnings: { ...warnings, splits: [] } };
+  await using app = await openPanel({ draft, rebuild: local });
+  const trigger = page.getByRole("button", { name: overlap, exact: true });
+  await expect.element(trigger, SLOW).toBeVisible();
+  const moved = { ...coverage, source: { ...source, microversionId: MOVED } };
+  await act(() => app.cad.set({ rebuild: { ...local, result: { ...result, coverage: moved } } }));
+  await expect.element(trigger).not.toBeInTheDocument();
+  await act(() => app.cad.set({ rebuild: local }));
+  await expect.element(trigger).toBeVisible();
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        ...local,
+        preview,
+        verdict: { _tag: "agrees", draftRevision: 3, models },
+      },
+    }),
+  );
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await expect.element(trigger).not.toBeInTheDocument();
+});
+
+it("puts a split warning before grouped partial changes only when the matching drawing paints", async () => {
+  const sized = sizeDraft(3, "18 in");
+  const sizes = [
+    {
+      ...sized.variableChanges[0]!,
+      drawn: false,
+      uncertainParts: ["Bearing block 1", "Bearing block 2"],
+    },
+  ];
+  const partial = rebuiltHere(3, "outline", {
+    modelId: null,
+    coverage: { source, sizes, features: [] },
+    partly: {
+      modelId: "partial",
+      made: [],
+      doubtful: [],
+      features: [],
+      leftOut: [],
+      level: "probable",
+    },
+  });
+  await using app = await openPanel(
+    { draft: sized, rebuild: { rebuilding: 3, result: null } },
+    { on: threadWithHistory("confirmed-split", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("synced");
+  const read = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => read.resolve() };
+  app.waiting.of = ["local"];
+  app.waiting.for = read.promise;
+  const checked = {
+    rebuilding: null,
+    result: partial,
+    warnings: { ...warnings, modelId: "partial", overlaps: [] },
+  };
+  await act(() => app.cad.set({ rebuild: checked }));
+  await expect.poll(() => app.asked.at(-1)?._tag, SLOW).toBe("local");
+  const trigger = button(split + " +1 more");
+  expect(trigger.elements()).toHaveLength(0);
+  read.resolve();
+  await expect.element(trigger, { timeout: 4000 }).toBeVisible();
+  await trigger.click();
+  await expect.element(noticeDetails.getByText(split)).toBeVisible();
+  await noticeDetails.getByText("Bearing block (2)").click();
+  await expect.element(noticeDetails.getByText("Bearing block 2")).toBeVisible();
+  await expect.element(noticeDetails.getByText("May not show the change")).toBeVisible();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/confirmed-groups.png" });
+  await userEvent.keyboard("{Escape}");
+  await act(() =>
+    app.cad.set({
+      rebuild: {
+        ...checked,
+        warnings: { ...checked.warnings, splits: [{ name: "Base plate", solids: 3 }] },
+      },
+    }),
+  );
+  await expect.element(button("Base plate would split into 3 solids. +1 more")).toBeVisible();
+  await act(() => app.cad.set({ rebuild: { result: partial, rebuilding: null } }));
+  await expect.element(button("Some parts may not show “width” yet.")).toBeVisible();
+});
 
 // Keep the plate warning specific to one size and show shared parts once.
 it.each(["dark", "light"] as const)(
