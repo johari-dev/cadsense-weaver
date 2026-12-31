@@ -1,5 +1,6 @@
 import type {
   CadAssemblyCheck,
+  CadOtherPartsGone,
   CadBatch,
   CadBatchFailure,
   CadConflict,
@@ -762,6 +763,7 @@ function WhyItWaits({
     switch (reason) {
       // The title and what follows say it already.
       case "shape-differs":
+      case "parts-gone":
         return null;
       case "others-changed":
         return names.length === 0
@@ -818,6 +820,7 @@ function ReadyToMerge(
   props: BatchCardProps & {
     readonly problems: ReadonlyArray<CadFeatureProblem>;
     readonly assemblies: CadAssemblyCheck | undefined;
+    readonly otherPartsGone: CadOtherPartsGone | undefined;
     readonly alsoChanges: CadOtherTabs | undefined;
     readonly placed: CadPlacedCheck | undefined;
     readonly shape: CadShapeCheck | undefined;
@@ -841,6 +844,7 @@ function ReadyToMerge(
         warning !== null ||
         props.leavesCopies ||
         props.looks?.missing.length ||
+        props.otherPartsGone ||
         props.assemblies?.lostParts.length ||
         props.assemblies?.isComplete === false ||
         props.alsoChanges?.notChecked.length ||
@@ -947,6 +951,7 @@ function ReadyToMerge(
       )}
       {warning}
       {props.alsoChanges ? <AlsoChanges {...props.alsoChanges} /> : null}
+      {props.otherPartsGone ? <OtherPartsWarning {...props.otherPartsGone} /> : null}
       {props.assemblies ? <AssemblyWarning {...props.assemblies} /> : null}
       {props.placed ? (
         <PlacedCheck {...props.placed} showsChanges={props.robot?.showsChanges === true} />
@@ -1128,6 +1133,49 @@ function AlsoChanges({ partStudios, notChecked, warnings = [], assemblies = [] }
         <> {gt`Weaver did not check ${{ names: listed(assemblies) }} in detail.`}</>
       ) : null}
     </p>
+  );
+}
+
+/** A deletion goes by position, so Onshape can take another part than the one that was picked here. */
+function OtherPartsWarning({ names, uncheckedCount }: CadOtherPartsGone) {
+  const gt = useGT();
+  const listed = useListed();
+  const shown = listed(names.slice(0, 3));
+  const count = names.length - 3;
+  return (
+    <div
+      role="note"
+      className="flex items-start gap-2 rounded-md border border-warning/32 bg-warning-surface px-2.5 py-2"
+    >
+      <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
+      <div className="min-w-0 wrap-anywhere">
+        {names.length === 0 ? null : (
+          <p className="text-foreground">
+            {count > 0
+              ? gt`These changes also remove parts you did not delete: ${{ names: shown }} and ${{ count }} more.`
+              : gt`These changes also remove parts you did not delete: ${{ names: shown }}.`}
+          </p>
+        )}
+        {uncheckedCount === null ? (
+          <p className="text-foreground">
+            <T>Weaver could not check that only the parts you deleted are gone.</T>
+          </p>
+        ) : uncheckedCount > 0 ? (
+          <p className="text-foreground">
+            {gt`${plural(
+              { count: uncheckedCount },
+              {
+                one: part`${{ count: uncheckedCount }} part that your draft still shows may be missing in Onshape. Weaver cannot tell which one.`,
+                other: part`${{ count: uncheckedCount }} parts that your draft still shows may be missing in Onshape. Weaver cannot tell which ones.`,
+              },
+            )}`}
+          </p>
+        ) : null}
+        <p>
+          <T>Look at the model before you merge, or discard this.</T>
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -2265,6 +2313,7 @@ export function CadBatchCard(props: BatchCardProps) {
           {...props}
           problems={state.problems}
           assemblies={state.assemblies}
+          otherPartsGone={state.otherPartsGone}
           alsoChanges={state.alsoChanges}
           placed={state.placed}
           shape={state.shape}

@@ -9,6 +9,7 @@ import {
   type CadDiscardInput,
   CadManifest,
   type CadMergeInput,
+  CadOtherPartsGone,
   CadOtherTabs,
   type CadPartStudioRef,
   CadLooksCheck,
@@ -101,6 +102,7 @@ import {
 } from "../mates/checkHolds.ts";
 import { CanHold } from "../enabled.ts";
 import { checkAssemblies } from "./assemblies.ts";
+import { DrawnDraft, drawnDraft, partsGone } from "./partsGone.ts";
 import * as SizeChecks from "./SizeChecks.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { isAsAnswered, isEdited, isJsonObject } from "./sameFeatureJson.ts";
@@ -404,6 +406,8 @@ const Single = Schema.Struct({
   earlierPlaces: Schema.optionalKey(Schema.Record(Schema.String, CadPlacedPart)),
   /** The revision that the draft's history had begun with when the user clicked Apply. */
   historySince: Schema.optionalKey(Schema.Int),
+  /** The draft as it was drawn here when the user clicked. The user can go on editing meanwhile. */
+  drawn: Schema.optionalKey(DrawnDraft),
   /** What earlier batches had to note for placed parts. Kept, because they may not have been able to. */
   earlierNewIds: Schema.optionalKey(Schema.Array(NewId)),
   /** The manifest's, when the user clicked Apply. */
@@ -448,6 +452,7 @@ const Single = Schema.Struct({
       variableTables: Schema.optionalKey(Schema.Array(OnshapeVariableTable)),
       problems: Schema.Array(CadFeatureProblem),
       assemblies: Schema.optionalKey(CadAssemblyCheck),
+      otherPartsGone: Schema.optionalKey(CadOtherPartsGone),
       alsoChanges: Schema.optionalKey(CadOtherTabs),
       placed: Schema.optionalKey(CadPlacedCheck),
       /** Of the whole robot, when a part of it is held. Onshape could say something else of that version later. */
@@ -985,6 +990,14 @@ const isAsIn = (features: Features, one: Features[number]) => {
   const same = features.find(({ featureId }) => featureId === one.featureId);
   return same !== undefined && sameFeaturesButForIds([same], [one]);
 };
+/** Also one that was there before, and is edited or switched on again. */
+const deletesParts = ({ operations }: CadBatch["plan"]) =>
+  operations.some(
+    (one) =>
+      one._tag !== "delete-feature" &&
+      one.feature.featureType === "deleteBodies" &&
+      one.feature.suppressed !== true,
+  );
 /** What others made of `start` and main does not have like that after the merge. */
 const overwrittenIn = (
   main: Features,
@@ -2519,6 +2532,29 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** Which drawing here shows the draft that this sends. Null once the draft has moved on, or without any. */
+  const drawnFor = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    { draftRevision }: CadBatch["plan"],
+  ) {
+    const { result } = yield* rebuilds.current({ threadId });
+    return result?.draftRevision === draftRevision ? drawnDraft(result) : null;
+  });
+
+  const lookForOtherParts = Effect.fn("CadBatches.lookForOtherParts")(function* (
+    threadId: ThreadId,
+    drawn: DrawnDraft | null,
+    lists: Record<"inMain" | "onBranch", PartsList["identities"]>,
+  ): Effect.fn.Return<CadOtherPartsGone | undefined> {
+    const { inMain, onBranch } = lists;
+    const shown = drawn && (yield* rebuilds.partsOfDrawing(threadId, drawn.modelId));
+    if (!drawn || !shown || !inMain || !onBranch) return { names: [], uncheckedCount: null };
+    // The drawing has no curves.
+    const bodiesOf = (parts: NonNullable<PartsList["identities"]>) =>
+      new Set([...parts.values()].flatMap((p) => (p.bodyType === "wire" ? [] : [p.partId])));
+    return partsGone(drawn, shown, { inMain: bodiesOf(inMain), onBranch: bodiesOf(onBranch) });
+  });
+
   /**
    * What `compareShape` is going to say whatever Onshape has built, null when that depends on it. Null as well when
    * parts are placed or named, which needs the shape for more than the comparison.
@@ -3754,6 +3790,8 @@ const make = Effect.gen(function* () {
         lists = { onBranch, inMain };
         const [branchParts, mainParts] = [onBranch?.identities, inMain?.identities];
         const hasAllParts =
+          // Main's parts say nothing of those that the draft makes and a deletion could take as well.
+          !deletesParts(batch.plan) &&
           branchParts != null &&
           mainParts != null &&
           [...mainParts.values()].every(
@@ -3827,6 +3865,32 @@ const make = Effect.gen(function* () {
           modelId: named === null ? modelId : named.modelId,
         });
     const checkedVersion = inserted?.microversionId ?? namedVersion;
+    // An equal shape has all the parts already. Otherwise a deletion by position could have taken another part.
+    const looksForParts = shape?._tag !== "same" && deletesParts(batch.plan);
+    // The assemblies need main's list as well, so it is read once for both.
+    const inMain =
+      lists === null && looksForParts && checkedAgainst !== null
+        ? yield* readParts(job, checkedAgainst, "10 seconds")
+        : (lists?.inMain ?? null);
+    // Only the selected tab is drawn here.
+    const drawnHere =
+      looksForParts && !sibling
+        ? (job.saved.drawn ?? (yield* drawnFor(job.threadId, batch.plan)))
+        : null;
+    // The list can be there without a shape. Mostly it is by now, and otherwise it gets no second long wait.
+    const listed =
+      model?.identities || !drawnHere
+        ? null
+        : yield* parts.pipe(
+            Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(null) }),
+          );
+    const branchParts = model?.identities ?? listed?.identities ?? null;
+    const ownPartsGone = looksForParts
+      ? yield* lookForOtherParts(job.threadId, drawnHere, {
+          inMain: inMain?.identities ?? null,
+          onBranch: branchParts,
+        })
+      : undefined;
     // Placing and naming parts give the branch another version, and take no part away. Somebody else could.
     const hasSameParts = checkedVersion === microversionId || isAllProven(job.saved);
     // After the shape, because a refusal can stop every later read, and the shape matters more.
@@ -3835,8 +3899,8 @@ const make = Effect.gen(function* () {
         ? { lostParts: [], isComplete: true }
         : (alreadyLooked ??
           (yield* lookForLostParts(checkedVersion, {
-            branchParts: hasSameParts ? (model?.identities ?? null) : null,
-            ...(lists && { mainParts: lists.inMain?.identities ?? null }),
+            branchParts: hasSameParts ? branchParts : null,
+            ...((lists || looksForParts) && { mainParts: inMain?.identities ?? null }),
           })));
     // The user can look at it before they merge.
     const drawn = yield* Fiber.join(readingShape);
@@ -3849,6 +3913,9 @@ const make = Effect.gen(function* () {
       isComplete: assemblies.isComplete && checks.every((check) => check.isComplete),
     };
     const hasNews = combined.lostParts.length > 0 || !combined.isComplete;
+    const gone = [ownPartsGone, ...related.map(({ checked }) => checked?.otherPartsGone)].filter(
+      (one) => one !== undefined,
+    );
     const found = {
       problems: [
         ...warnings.map((problem) => withPlace(problem, shape)),
@@ -3866,6 +3933,16 @@ const make = Effect.gen(function* () {
       ],
       ...(shape && { shape }),
       ...(hasNews && { assemblies: combined }),
+      ...(gone.length > 0 && {
+        otherPartsGone: {
+          names: gone.flatMap(({ names }) => names),
+          uncheckedCount: gone.reduce<number | null>(
+            (sum, { uncheckedCount }) =>
+              sum === null || uncheckedCount === null ? null : sum + uncheckedCount,
+            0,
+          ),
+        },
+      }),
       ...(alsoChanges && { alsoChanges }),
       ...(inserted && { placed: inserted.placed }),
       ...(named && { looks: named.looks }),
@@ -5125,11 +5202,20 @@ const make = Effect.gen(function* () {
       // Without a rebuild there is no manually mergeable branch. A lost
       // response remains a Check or Discard, never permission to merge again.
       if (job.saved.sizeBranch) return { mayRefresh: false, isUnknown: true };
-      const { problems = [], assemblies, alsoChanges, placed, looks, shape } = checked ?? {};
+      const {
+        problems = [],
+        assemblies,
+        otherPartsGone,
+        alsoChanges,
+        placed,
+        looks,
+        shape,
+      } = checked ?? {};
       yield* job.setState({
         _tag: "ready-to-merge",
         problems,
         ...(assemblies === undefined ? {} : { assemblies }),
+        ...(otherPartsGone === undefined ? {} : { otherPartsGone }),
         ...(alsoChanges === undefined ? {} : { alsoChanges }),
         ...(placed === undefined ? {} : { placed }),
         ...(shape === undefined ? {} : { shape }),
@@ -7552,6 +7638,9 @@ const make = Effect.gen(function* () {
       const held = taken?.parts.filter(({ hold }) => hold !== undefined).length ?? 0;
       const bodies =
         partLooks.length === 0 ? null : yield* placedSends.draftBodies({ threadId, draft: now });
+      const drawn = deletesParts(part.batch.plan)
+        ? yield* drawnFor(threadId, part.batch.plan)
+        : null;
       const isEmpty =
         !part.siblings?.length &&
         operations.length + variableChanges.length + partLooks.length + count === 0;
@@ -7569,6 +7658,7 @@ const make = Effect.gen(function* () {
               }),
           },
         },
+        ...(drawn && { drawn }),
         ...(bodies && { looks: { bodies, isSending: false, sent: [] } }),
         ...(taken &&
           count > 0 && {
@@ -8058,13 +8148,14 @@ const make = Effect.gen(function* () {
       let found = whyAskAfter(saved, agreed, state);
       for (const { saved: tab } of otherJobs(before)) {
         if (!tab.checked) return;
-        const { problems, assemblies, shape, looks } = tab.checked;
+        const { problems, assemblies, otherPartsGone, shape, looks } = tab.checked;
         const reason = whyAsk(
           tab.batch.plan,
           {
             _tag: "ready-to-merge",
             problems,
             ...(assemblies && { assemblies }),
+            ...(otherPartsGone && { otherPartsGone }),
             ...(shape && { shape }),
             ...(looks && { looks }),
           },

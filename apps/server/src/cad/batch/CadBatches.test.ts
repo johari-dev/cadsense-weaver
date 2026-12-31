@@ -397,6 +397,8 @@ const startWorld = Effect.fn("startWorld")(function* (
   /** What the comparison with this computer's shape says, and what it was asked to compare. */
   const comparing = {
     withdrawn: new Set<NonNullable<CadLocalResult["partly"]>>(),
+    /** The parts in the drawing with that model id. */
+    drawnParts: {} as Record<string, ReadonlyArray<string>>,
     missingBase: false,
     failedDrawing: null as Deferred.Deferred<void> | null,
     bodyReads: 0,
@@ -1053,7 +1055,15 @@ const startWorld = Effect.fn("startWorld")(function* (
         headerForSend: () => Effect.die("unused"),
         checkSizesForPick: () => Effect.die("unused"),
         drawingFile: () => Effect.die("unused"),
-        partsOfDrawing: () => Effect.succeed(null),
+        partsOfDrawing: (_, model) =>
+          Effect.sync(
+            () =>
+              comparing.drawnParts[String(model)]?.map((partId) => ({
+                partId,
+                name: `Block ${partId}`,
+                shape: "",
+              })) ?? null,
+          ),
         whyNotCompared: () => Effect.sync(() => comparing.before),
       }),
     ),
@@ -1228,7 +1238,11 @@ const startWorld = Effect.fn("startWorld")(function* (
       comparing.withdrawn.add(partly);
       return { ...state, result };
     }),
-    built: (complete = false, partly?: CadLocalResult["partly"]) =>
+    built: (
+      complete = false,
+      partly?: CadLocalResult["partly"],
+      coverage?: CadLocalResult["coverage"],
+    ) =>
       SubscriptionRef.set(local, {
         rebuilding: null,
         result: {
@@ -1237,6 +1251,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           leftOut: [],
           modelId: complete ? "here" : null,
           ...(partly && { partly }),
+          ...(coverage && { coverage }),
           stop: complete
             ? null
             : { featureId: null, reason: "not-supported", message: "Custom feature" },
@@ -16670,6 +16685,346 @@ for (const mode of ["current", "feature", "withdrawn", "newer", "missing"] as co
     }),
   );
 }
+
+// A part deleted by its position. D1 a second part goes too, D2 another one goes instead, D3 none does and the user
+// is asked all the same, D4 missing answers pass as clean, D5 more calls, D6 no merge any more, D7 new ids count as
+// gone, D8 one with a new id is really gone, D9 an edited deletion, D10 edits after the click, D11 all of main's parts
+// survive and a new one does not, D12 a part missing in our drawing hides a lost one, D13 there is a list but no shape.
+
+const deleteBlock = (point: string) =>
+  feature("deletePart1", "deleteBodies", "Delete Block middle", [
+    {
+      btType: "BTMParameterQueryList-148",
+      parameterId: "entities",
+      queries: [
+        {
+          btType: "BTMIndividualQuery-138",
+          queryString: `query=qClosestTo(qBodyType(qCreatedBy(makeId("Boss"), EntityType.BODY), BodyType.SOLID), vector(${point}) * millimeter);`,
+        },
+      ],
+    },
+  ]);
+const deletesMiddle = addLast(deleteBlock("25, 5, 5"));
+const range = (count: number, name: string) => Array.from({ length: count }, (_, i) => name + i);
+const THREE = ["left", "middle", "right"];
+/** What Onshape lists before and after, null when it does not answer. Each list is asked for once. */
+const listed = (
+  world: World,
+  before: ReadonlyArray<string> | null,
+  after: ReadonlyArray<string> | null,
+) => {
+  const isOfMain = ({ path }: OnshapeCall) => path.includes(world.onshape.main().microversion);
+  for (const [isMain, ids] of [
+    [true, before],
+    [false, after],
+  ] as const)
+    world.onshape.interfere({
+      on: (call) => listsParts(call) && isOfMain(call) === isMain,
+      answer: ({ path }) =>
+        ids === null
+          ? { status: 404, body: [] }
+          : {
+              status: 200,
+              body: ids.map((partId) => ({
+                partId,
+                partIdentity: `identity of ${partId}`,
+                bodyType: partId.startsWith("curve") ? "wire" : "solid",
+                configurationId: "",
+                microversionId: path.split("/")[5]!,
+                elementId: path.split("/")[7]!,
+              })),
+            },
+    });
+};
+/** The local drawing of the draft as it is now. `made` names the parts built here, with the synced id if known. */
+const drawsHere = Effect.fnUntraced(function* (
+  world: World,
+  parts: ReadonlyArray<string>,
+  made: Readonly<Record<string, string | null>> = {},
+  missesParts = false,
+) {
+  const modelId = `drawing of ${world.draft().revision}`;
+  world.comparing.drawnParts[modelId] = parts;
+  world.comparing.check = { _tag: "not-compared", reason: "not-built-here" };
+  yield* world.built(false, {
+    modelId,
+    features: [],
+    made: Object.entries(made).map(([partId, syncedPartId]) => ({
+      partId,
+      name: partId,
+      ...(syncedPartId !== null && { syncedPartId }),
+    })),
+    doubtful: [],
+    leftOut: [],
+    ...(missesParts && { missesParts: true }),
+  });
+});
+
+for (const [title, after, gone] of [
+  ["D1 a second part is gone", ["left"], ["Block right"]],
+  ["D2 another part is gone instead", ["left", "middle"], ["Block right"]],
+] as const)
+  scenario(`one click: ${title}, so the user decides`, (world) =>
+    Effect.gen(function* () {
+      const otherPartsGone = { names: gone, uncheckedCount: 0 };
+      world.change(deletesMiddle);
+      yield* drawsHere(world, ["left", "right"]);
+      listed(world, THREE, after);
+      yield* world.sendAll;
+      const { state } = yield* waits(world, "ready-to-merge", "parts-gone");
+      assert.deepInclude(state, { otherPartsGone });
+      // D5: the assemblies need both lists as well.
+      assert.lengthOf(world.onshape.calls.filter(listsParts), 2);
+      yield* world.restart;
+      assert.deepInclude((yield* world.rested).state, { otherPartsGone });
+      // D6
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+    }),
+  );
+
+const mirrored = [...range(8, "mirrored"), ...range(3, "own"), "curve"];
+const own = range(3, "own");
+const unmirrored = (count: number) => range(count, "restored:");
+const asMade = (parts: ReadonlyArray<string>) =>
+  Object.fromEntries(parts.map((id) => [id, null] as const));
+
+// Equal counts can hide a different copy being deleted on the branch.
+scenario(
+  "one click: an unchecked deletion cannot confirm matching numbers of restored copies",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(deletesMiddle);
+      const modelId = "unchecked";
+      world.comparing.drawnParts[modelId] = ["restored:1"];
+      world.comparing.check = { _tag: "not-compared", reason: "not-built-here" };
+      yield* world.built(
+        false,
+        {
+          modelId,
+          features: [],
+          made: [{ partId: "restored:1", name: "Copy" }],
+          doubtful: [],
+          leftOut: [],
+          bodyPreview: true,
+        },
+        {
+          source: world.draft().manifest!.source,
+          features: [
+            { featureId: OnshapeFeatureId.make("deletePart1"), drawn: true, unchecked: true },
+          ],
+          sizes: [],
+        },
+      );
+      listed(world, ["mirror0", "mirror1"], ["restored:0"]);
+      yield* world.sendAll;
+      const { state } = yield* waits(world, "ready-to-merge", "parts-gone");
+      assert.deepInclude(state, { otherPartsGone: { names: [], uncheckedCount: null } });
+    }),
+);
+
+for (const [title, before, shown, made, after] of [
+  ["only the picked part is gone", THREE, ["left", "right"], {}, ["left", "right"]],
+  [
+    "a mirror is taken away and one of 8 restored parts is deleted",
+    mirrored,
+    [...unmirrored(7), ...own],
+    asMade(unmirrored(7)),
+    [...range(7, "new"), ...own],
+  ],
+  [
+    "a mirror is taken away and the parts come back under the ids main had",
+    mirrored,
+    [...unmirrored(7), ...own],
+    asMade(unmirrored(7)),
+    [...range(7, "mirrored"), ...own],
+  ],
+  [
+    "a pattern gets another copy and all copies get new ids",
+    ["seed", "copy0", "copy1", "other"],
+    ["seed", "built0", "built1", "built2"],
+    asMade(["built0", "built1", "built2"]),
+    ["seed", "new0", "new1", "new2"],
+  ],
+  [
+    "a part is resized and keeps or changes its id",
+    ["plate0", "plate1", "lug"],
+    ["built0", "built1"],
+    { built0: "plate0", built1: "plate1" },
+    ["plate0", "new"],
+  ],
+] as const)
+  scenario(`one click: D3 D7 ${title}, so it is merged`, (world) =>
+    Effect.gen(function* () {
+      world.change(deletesMiddle);
+      yield* drawsHere(world, shown, made);
+      listed(world, before, after);
+      yield* world.sendAll;
+      const { state, agreed } = yield* world.rested;
+      assert.strictEqual(state._tag, "merged", describeState(state));
+      assert.deepEqual(agreed, { isShapeUnsure: true });
+      assert.lengthOf(world.onshape.calls.filter(listsParts), 2);
+    }),
+  );
+
+scenario("one click: D8 parts missing among those with new ids are counted, not named", (world) =>
+  Effect.gen(function* () {
+    world.change(deletesMiddle);
+    yield* drawsHere(world, [...unmirrored(7), ...own], asMade(unmirrored(7)));
+    listed(world, mirrored, [...range(5, "new"), ...own]);
+    yield* world.sendAll;
+    const { state } = yield* waits(world, "ready-to-merge", "parts-gone");
+    assert.deepInclude(state, { otherPartsGone: { names: [], uncheckedCount: 2 } });
+  }),
+);
+
+for (const [title, before, shown, made, after] of [
+  [
+    "D11 main's parts are all there but a new copy is not",
+    ["left"],
+    ["left", "copy"],
+    { copy: null },
+    ["left"],
+  ],
+  [
+    "D12 a restored part that is not drawn here does not make up for a lost one",
+    THREE,
+    ["left", "right"],
+    {},
+    ["left", "restored"],
+  ],
+  [
+    "D8 a new id can be of the resized part or of the new copy",
+    ["plate", "lug"],
+    ["built", "copy"],
+    { built: "plate", copy: null },
+    ["newPlate"],
+  ],
+] as const)
+  scenario(`one click: ${title}, so the user decides`, (world) =>
+    Effect.gen(function* () {
+      world.change(deletesMiddle);
+      yield* drawsHere(world, shown, made, title.startsWith("D12"));
+      // Known before there is a shape, which lets a merge go on early.
+      world.comparing.before = { _tag: "not-compared", reason: "not-built-here" };
+      listed(world, before, after);
+      yield* world.sendAll;
+      const { state } = yield* waits(world, "ready-to-merge", "parts-gone");
+      assert.deepInclude(state, { otherPartsGone: { names: [], uncheckedCount: 1 } });
+      assert.lengthOf(world.onshape.calls.filter(listsParts), 2);
+    }),
+  );
+
+scenario("one click: D3 D12 a drawing that misses a part is no reason to ask by itself", (world) =>
+  Effect.gen(function* () {
+    world.change(deletesMiddle);
+    yield* drawsHere(world, [...unmirrored(7), ...own], asMade(unmirrored(7)), true);
+    listed(world, mirrored, [...range(7, "new"), ...own]);
+    yield* world.sendAll;
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+  }),
+);
+
+for (const [title, after] of [
+  ["one of main's parts is deleted", ["left", "right"]],
+  ["a part that is new in this send is deleted", THREE],
+] as const)
+  scenario(`one click: D13 the lists are enough without a shape when ${title}`, (world) =>
+    Effect.gen(function* () {
+      world.change(deletesMiddle);
+      yield* drawsHere(world, after);
+      listed(world, THREE, after);
+      world.breakModels("fail");
+      yield* world.sendAll;
+      const { state } = yield* world.rested;
+      assert.strictEqual(state._tag, "merged", describeState(state));
+      assert.lengthOf(world.onshape.calls.filter(listsParts), 2);
+      // Only a part that main had can be missing in an assembly.
+      assert.strictEqual(world.onshape.calls.some(isTabsRead), after !== THREE);
+    }),
+  );
+
+scenario("one click: D4 without a drawing the branch is not asked for its parts again", (world) =>
+  Effect.gen(function* () {
+    world.change(deletesMiddle);
+    world.onshape.interfere({ on: isFaces, answer: { status: 500, body: {} } });
+    yield* world.sendAll;
+    const { state } = yield* waits(world, "ready-to-merge", "parts-gone");
+    assert.deepInclude(state, { otherPartsGone: { names: [], uncheckedCount: null } });
+    const { checkedBranch } = Option.getOrThrow(Option.fromNullOr(yield* world.read));
+    assert.isAtMost(
+      world.onshape.calls.filter((call) => listsParts(call) && call.path.includes(checkedBranch!))
+        .length,
+      1,
+    );
+  }),
+);
+
+for (const [title, edited] of [
+  ["edited", { ...deleteBlock("45, 5, 5") }],
+  ["switched on again", { ...deleteBlock("25, 5, 5"), suppressed: false }],
+] as const)
+  scenario(
+    `one click: D9 a deletion that was there before and is ${title} counts too`,
+    (world) =>
+      Effect.gen(function* () {
+        world.change((features) =>
+          features.map((one) => (one.featureId === "deletePart1" ? edited : one)),
+        );
+        yield* drawsHere(world, ["left", "right"]);
+        listed(world, THREE, ["left"]);
+        yield* world.sendAll;
+        const { state } = yield* waits(world, "ready-to-merge", "parts-gone");
+        assert.deepInclude(state, {
+          otherPartsGone: { names: ["Block right"], uncheckedCount: 0 },
+        });
+      }),
+    [...plate, { ...deleteBlock("25, 5, 5"), suppressed: title !== "edited" }],
+  );
+
+scenario("one click: D10 edits after the click do not change what was sent", (world) =>
+  Effect.gen(function* () {
+    world.change(deletesMiddle);
+    yield* drawsHere(world, ["left", "right"]);
+    listed(world, THREE, ["left", "right"]);
+    world.onshape.interfere({
+      on: isAdd,
+      after: Effect.gen(function* () {
+        world.change(wider);
+        yield* drawsHere(world, ["left", "right", "later"]);
+      }),
+    });
+    yield* world.sendAll;
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+  }),
+);
+
+for (const [title, isDrawn, before, after] of [
+  ["a drawing", false, THREE, ["left", "right"]],
+  ["main's parts", true, null, ["left", "right"]],
+  ["the branch's parts", true, THREE, null],
+] as const)
+  scenario(`one click: D4 without ${title}, nobody can tell, so the user decides`, (world) =>
+    Effect.gen(function* () {
+      world.change(deletesMiddle);
+      if (isDrawn) yield* drawsHere(world, ["left", "right"]);
+      else world.comparing.check = { _tag: "not-compared", reason: "not-built-here" };
+      listed(world, before, after);
+      yield* world.sendAll;
+      const { state } = yield* waits(world, "ready-to-merge", "parts-gone");
+      assert.deepInclude(state, { otherPartsGone: { names: [], uncheckedCount: null } });
+    }),
+  );
+
+scenario(
+  "one click: D3 the shape is as it was drawn here, so the lists are not compared",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(deletesMiddle);
+      yield* world.sendAll;
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+    }),
+);
 
 scenario(
   "one click: Q1 a merge doesn't wait for a shape that nothing can be compared with",

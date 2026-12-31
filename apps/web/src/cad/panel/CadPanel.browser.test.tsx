@@ -2122,6 +2122,38 @@ it("warns that an assembly loses a part, and still offers the merge", async () =
   await expect.element(card.getByRole("note")).not.toBeInTheDocument();
 });
 
+it("names parts that a deletion took away beside the picked one, and still offers the merge", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const ready = (names: ReadonlyArray<string>, uncheckedCount: number | null = 0) =>
+    during({ _tag: "ready-to-merge", problems: [], otherPartsGone: { names, uncheckedCount } });
+  using cad = installFakeCad(ready(["Left rail", "Spacer"]));
+  await using _app = await openPanel(WIDE);
+  const card = page.getByRole("region", { name: "Ready to merge" });
+  const note = card.getByRole("note");
+  await expect
+    .element(note)
+    .toMatchTextContent(
+      /^These changes also remove parts you did not delete: Left rail, Spacer\. *Look at the model before you merge, or discard this\.$/,
+    );
+  await expect.element(button("Merge 3 changes")).toBeEnabled();
+  await card.screenshot({ path: "__screenshots__/cad-panel/other-parts-gone.png" });
+
+  await act(() => cad.set(ready(["A", "B", "C", "D", "E"])));
+  await expect.element(note).toMatchTextContent(/did not delete: A, B, C and 2 more\./);
+  await act(() => cad.set(ready([], 2)));
+  await expect
+    .element(note)
+    .toMatchTextContent(
+      /^2 parts that your draft still shows may be missing in Onshape\. Weaver cannot tell which ones\./,
+    );
+  await card.screenshot({ path: "__screenshots__/cad-panel/other-parts-counted.png" });
+  await act(() => cad.set(ready([], null)));
+  await expect
+    .element(note)
+    .toMatchTextContent(/^Weaver could not check that only the parts you deleted are gone\./);
+});
+
 it("names what else a new value changes, before the merge and when it breaks something", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
