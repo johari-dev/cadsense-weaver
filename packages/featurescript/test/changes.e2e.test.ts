@@ -96,6 +96,91 @@ const compared = (then: readonly FeatureJson[], now: readonly FeatureJson[]) => 
 };
 const nothing = { features: [], gone: [], made: [] };
 
+// A pattern runs its features again, with what the sizes are by then. Someone's feature that was left out may
+// have set one of them, or not. The rod itself stays the same, so only that size tells of the change.
+it("counts a pattern that repeats a feature with a size that a skipped one may have set", () => {
+  const named = custom(
+    "Label",
+    { btType: "BTMParameterString-149", parameterId: "text", value: "a" },
+    written("on", bodyOf("Rod_2")),
+  );
+  const again = (id: string, expression: string) => ({ ...size("a", expression), featureId: id });
+  const row = (full: boolean) =>
+    feature("Around", "circularPattern", [
+      choice("patternType", "PatternType", "FEATURE"),
+      {
+        btType: "BTMParameterFeatureList-1749",
+        parameterId: "instanceFunction",
+        featureIds: ["One", "Rod_1"],
+      },
+      written("axis", 'sketchEntityQuery(makeId("Axis"), EntityType.EDGE, "axis")'),
+      amount("angle", "90 deg"),
+      amount("instanceCount", "2"),
+      flag("fullFeaturePattern", full),
+    ]);
+  const axis = sketch("Axis", line("axis", [100, 0], [100, 10]));
+  const changed = (between: readonly FeatureJson[], now: string, full = true) => {
+    const list = (a: string) => [
+      ...sizes("5 mm"),
+      ...rods,
+      axis,
+      again("Later", a),
+      ...between,
+      row(full),
+    ];
+    return compared(list("10 mm"), list(now)).features;
+  };
+  expect(changed([named], "12 mm")).toEqual(["Later", "Around"]);
+  expect(changed([named], "10 mm")).toEqual([]);
+  expect(changed([], "12 mm")).toContain("Around");
+});
+
+// The size is only told by a feature inside: in a pattern that is itself repeated, or in one that fails as a
+// whole. A name that is no more than what somebody calls the feature isn't one.
+it.each([
+  ["by another pattern", ["Around", "Outer"]],
+  ["by a mirror", ["Around", "Over"]],
+  ["by a pattern that fails", ["Around"]],
+  ["by its name alone", []],
+])("counts a size that is used through what is repeated (%s)", (how, expected) => {
+  const text = { btType: "BTMParameterString-149", parameterId: "text", value: "a" };
+  const label = custom("Label", text, written("on", bodyOf("Rod_2")));
+  const again = (id: string, expression: string) => ({ ...size("a", expression), featureId: id });
+  const repeating = (id: string, type: string, of: string[], ...more: FeatureJson["parameters"]) =>
+    feature(id, type, [
+      choice("patternType", type === "mirror" ? "MirrorType" : "PatternType", "FEATURE"),
+      { btType: "BTMParameterFeatureList-1749", parameterId: "instanceFunction", featureIds: of },
+      flag("fullFeaturePattern", true),
+      ...more,
+    ]);
+  const axis = written("axis", 'sketchEntityQuery(makeId("Axis"), EntityType.EDGE, "axis")');
+  const turned = (id: string, of: string[], count = "2") =>
+    repeating(
+      id,
+      "circularPattern",
+      of,
+      axis,
+      amount("angle", "40 deg"),
+      amount("instanceCount", count),
+    );
+  const plane = written("mirrorPlane", 'qCreatedBy(makeId("Front"), EntityType.FACE)');
+  const isNamed = how === "by its name alone";
+  const list = (a: string) => [
+    ...sizes("5 mm"),
+    ...rods.slice(2),
+    sketch("One", circle("one", [0, 0], 5)),
+    { ...extrude("Rod_1", "One", isNamed ? "5 mm" : "#a"), ...(isNamed && { name: "Rod #a" }) },
+    sketch("Axis", line("axis", [100, 0], [100, 10])),
+    again("Later", a),
+    label,
+    turned("Around", ["One", "Rod_1"], how === "by a pattern that fails" ? "nothing" : "2"),
+    ...(how === "by another pattern" ? [turned("Outer", ["Around"], "3")] : []),
+    ...(how === "by a mirror" ? [repeating("Over", "mirror", ["Around"], plane)] : []),
+  ];
+  expect(compared(list("10 mm"), list("12 mm")).features).toEqual(["Later", ...expected]);
+  expect(compared(list("10 mm"), list("10 mm")).features).toEqual([]);
+});
+
 describe("what a change made different", () => {
   it("indexes an untouched edge once across several picked faces", () => {
     const cap = written("face", 'qCapEntity(makeId("Rod_1"), CapType.END, EntityType.FACE)');
