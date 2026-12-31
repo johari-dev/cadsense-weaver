@@ -1,8 +1,8 @@
-import { type CadModelHeader, OnshapeFeature } from "@t3tools/contracts";
+import { type CadModelHeader, OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
 import * as engine from "@t3tools/featurescript";
 import { FeatureScriptRuntime } from "@t3tools/featurescript";
 import * as Schema from "effect/Schema";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { withPartDetails } from "../models/partLooks.ts";
@@ -1783,6 +1783,109 @@ it("distinguishes a complete size edit from one waiting only on a custom feature
   expect(resized([opaque, ...a], synced, true)?.level).toBeUndefined();
 });
 
+// Someone's feature may set the size that a text of it names. Then its value isn't known here any more,
+// but the feature may as well have left it alone: what uses the size later must not pass for unchanged.
+describe("a size that a skipped feature has the name of", () => {
+  const named = (text: string, { on = bodyOf("B") as string | null, id = "Label" } = {}) =>
+    custom({
+      ...opaque,
+      featureId: id,
+      featureType: "label",
+      parameters: [
+        { btType: "BTMParameterString-149", parameterId: "text", value: text },
+        ...(on === null ? [] : [query("on", on)]),
+      ],
+    });
+  const sets = (expression: string, name = "size") => ({
+    btType: "BTMFeature-134",
+    featureId: "Again",
+    featureType: "assignVariable",
+    name: "#" + name,
+    suppressed: false,
+    parameters: [
+      choice("mode", "VariableMode", "ASSIGNED"),
+      { btType: "BTMParameterString-149", parameterId: "name", value: name },
+      choice("variableType", "VariableType", "LENGTH"),
+      { btType: "BTMParameterQuantity-147", parameterId: "lengthValue", expression },
+    ],
+  });
+  /** A follows another size, so that there is something to draw. E or a hole in B uses `#size`. */
+  const edited = (
+    between: object[],
+    { now = "-0.004 meter", last = disc("E", 60, "-#size * 3") as object[] } = {},
+  ) => {
+    const plain = [...disc("A", 30, "10 mm"), ...disc("B", 0, "20 mm")];
+    const rows = (a: string) => [...disc("A", 30, a), ...plain.slice(2), ...between, ...last];
+    const at = (size: string, other: string) => ({
+      ...given(rows("#other")),
+      variables: [
+        { name: "size", value: size },
+        { name: "other", value: other },
+      ],
+    });
+    const drawn = last.length && "featureId" in last[1]! && last[1].featureId === "E";
+    const synced = asOnshape([
+      ...plain,
+      ...(drawn ? disc("E", 60, "9 mm") : disc("Bore", -3, "20 mm", { cuts: "B", radius: 1 })),
+    ]);
+    const partly = builder().buildPartly(at(now, "0.012 meter"), {
+      ...at("-0.003 meter", "0.01 meter"),
+      onshape: synced,
+    });
+    expect(partly?.made.map((p) => p.syncedPartId)).toContain("JA");
+    return {
+      rebuilt: partly?.made.flatMap((p) => (p.syncedPartId === "JA" ? [] : [p.syncedPartId])),
+      doubtful: partly?.doubtful.map((p) => p.name),
+    };
+  };
+  const doubted = { rebuilt: [], doubtful: ["Part E"] };
+  const quiet = { rebuilt: [], doubtful: [] };
+
+  it.each([
+    ["with a pick", [named("size")], doubted],
+    ["without one", [named("size", { on: null })], doubted],
+    ["and another text", [named("plate")], { rebuilt: ["JE"], doubtful: [] }],
+    ["twice", [named("size"), named("size", { id: "Next" })], doubted],
+    // The size that counts is the one that is set last, and that is the same.
+    ["and then set again", [named("size"), sets("-3 mm")], quiet],
+    ["and then set again from it", [sets("#size"), named("size")], doubted],
+    // Onshape rolls back a row that fails, and the size stays what it was.
+    [
+      "by a variable that fails",
+      [
+        {
+          ...sets("#nowhere"),
+          parameters: [...sets("#nowhere").parameters, query("on", bodyOf("B"))],
+        },
+      ],
+      doubted,
+    ],
+  ] as const)("doubts what uses it later (%s)", (_, between, expected) => {
+    expect(edited([...between])).toEqual(expected);
+  });
+
+  it("doubts nothing when the size is the same, also written differently", () => {
+    for (const now of ["-0.003 meter", "-3.0e-3 meter"])
+      expect(edited([named("size")], { now })).toEqual(quiet);
+  });
+
+  it("doubts what uses another size that is worked out from it", () => {
+    const last = disc("E", 60, "-#twice * 1.5");
+    expect(edited([named("size"), sets("2 * #size", "twice")], { last })).toEqual(doubted);
+  });
+
+  it("doubts a part by a sketch that uses it", () => {
+    const hole = (between: object[]) => {
+      const [sketch, cut] = located(-3, "#size");
+      const scoped = cut!.parameters.map((p) =>
+        p.parameterId === "booleanScope" ? query("booleanScope", bodyOf("B")) : p,
+      );
+      return edited(between, { last: [sketch!, { ...cut!, parameters: scoped }] });
+    };
+    expect(hole([named("size")]).doubtful).toContain("Part B");
+  });
+});
+
 it("withholds the exception for changed failed inputs or an unmatched changed part", () => {
   const a = disc("A", 0, "#depth");
   const synced = asOnshape(disc("A", 0, "10 mm"));
@@ -3107,6 +3210,636 @@ it("patterns the visible solids when an unrelated change is withheld", () => {
   expect(result.bodyPreview).toBe(true);
   expect(result.doubtful.map((p) => p.partId)).toContain("JC");
   expect(readShapeFile(result.file!).header.parts).toHaveLength(5);
+});
+
+// A skipped cut can affect a later copy, a skipped NEW pattern can move
+// its own instances, and a held-back edit can invalidate a positional pick.
+// Even a scoped cut can affect solids that were separate at sync.
+it("marks positional deletions after skipped edits or a changed scoped cut", () => {
+  const worker = builder();
+  const remove = (text: string) => ({
+    btType: "BTMFeature-134",
+    featureId: "Erase",
+    name: "Erase",
+    featureType: "deleteBodies",
+    parameters: [query("entities", text)],
+  });
+  const nearest = (maker: string) =>
+    remove(`qClosestTo(qBodyType(${bodyOf(maker)},BodyType.SOLID),vector(60,0,5)*millimeter)`);
+  const file = asOnshape(original);
+  const bodies = (maker: string) =>
+    withPartDetails(file, (p) => ({ ...p, isSolid: true }), {
+      solids: ["JA", "JB", "JC"],
+      createdBy: { A: ["JA"], Import: ["JB"], [maker]: ["JC"] },
+    });
+  const imported = {
+    btType: "BTMFeature-134",
+    featureId: "Import",
+    name: "Import",
+    featureType: "importDerived",
+    parameters: [],
+  };
+  const plate = original.slice(0, 2);
+  const change = (rows: object[], maker: string, onshape: Uint8Array) => {
+    const input = (value: string) => ({ ...given(rows), variables: [{ name: "floor", value }] });
+    return worker.buildPartly(
+      { ...input("0.018 meter"), bodyEdits: decodeFeatures([nearest(maker)]) },
+      { ...input("0.01 meter"), onshape },
+    );
+  };
+  const cut = {
+    ...opaque,
+    parameters: [
+      { btType: "BTMParameterQuantity-147", parameterId: "depth", expression: "#floor" },
+    ],
+  };
+  const mirror = {
+    btType: "BTMFeature-134",
+    featureId: "Flip",
+    name: "Flip",
+    featureType: "mirror",
+    parameters: [
+      choice("patternType", "MirrorType", "PART"),
+      choice("operationType", "NewBodyOperationType", "NEW"),
+      query("entities", bodyOf("Import")),
+      query("mirrorPlane", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+    ],
+  };
+  const copied = change([...plate, imported, cut, mirror], "Flip", bodies("Flip"));
+  expect.soft(copied?.targets?.Erase).toEqual(["JC"]);
+  expect.soft(copied?.uncheckedDeletions).toEqual(["Erase"]);
+
+  const row = repeatPair(bodyOf("Import"));
+  const pattern = {
+    ...row,
+    parameters: row.parameters.map((p) =>
+      p.parameterId === "distance" ? { ...p, expression: "#floor" } : p,
+    ),
+  };
+  const spaced = change([...plate, imported, pattern], "Row", bodies("Row"));
+  expect.soft(spaced?.features.find((f) => f.featureId === "Row")?.status).toBe("NOT_BUILT");
+  expect.soft(spaced?.targets?.Erase).toEqual(["JC"]);
+  expect.soft(spaced?.uncheckedDeletions).toEqual(["Erase"]);
+
+  const start = [...disc("Plate", 0, "10 mm"), ...original.slice(2)];
+  const held = worker.buildPartly(
+    { ...given([...start, ...located(-3, "3 mm")]), bodyEdits: decodeFeatures([nearest("C")]) },
+    {
+      ...given(start),
+      onshape: withPartDetails(asOnshape(start), (p) => ({ ...p, isSolid: true }), {
+        solids: ["JPlate", "JB", "JC"],
+        createdBy: { Plate: ["JPlate"], B: ["JB"], C: ["JC"] },
+      }),
+    },
+  );
+  expect.soft(held?.sketchMoves).toHaveLength(1);
+  expect.soft(held?.targets?.Erase).toEqual(["JC"]);
+  expect.soft(held?.uncheckedDeletions).toEqual(["Erase"]);
+
+  const bore = disc("Hole", 0, "25 mm", { cuts: "A", radius: 1 });
+  const drilled = withPartDetails(
+    asOnshape([...original, ...bore]),
+    (p) => ({ ...p, isSolid: true }),
+    { solids: ["JA", "JB", "JC"], createdBy: { A: ["JA"], B: ["JB"], C: ["JC"] } },
+  );
+  const scoped = change([...disc("A", 0, "#floor"), ...original.slice(2), ...bore], "C", drilled);
+  expect.soft(scoped?.features.find((f) => f.featureId === "Hole")?.status).toBe("OK");
+  expect.soft(scoped?.targets?.Erase).toEqual(["JC"]);
+  expect.soft(scoped?.uncheckedDeletions).toEqual(["Erase"]);
+  const unrelated = change(
+    [imported, ...disc("A", 0, "#floor"), ...bore],
+    "Import",
+    withPartDetails(drilled, (p) => p, {
+      solids: ["JA", "JB", "JC"],
+      createdBy: { A: ["JA"], Import: ["JB", "JC"] },
+    }),
+  );
+  expect.soft(unrelated?.targets?.Erase).toEqual(["JC"]);
+  expect.soft(unrelated?.uncheckedDeletions).toEqual(["Erase"]);
+  const unknown = change(
+    [...disc("A", 0, "#floor"), ...original.slice(2), ...bore],
+    "C",
+    withPartDetails(drilled, (p) => p, {
+      solids: ["JA", "JB", "JC"],
+      createdBy: { B: ["JB"], C: ["JC"] },
+    }),
+  );
+  expect.soft(unknown?.uncheckedDeletions).toEqual(["Erase"]);
+});
+
+// Joining an imported pin to A gives one solid two makers. A deeper
+// hole through A can change the nearest imported solid, even though
+// the local replay sees only the same through hole in a 10 mm plate.
+it("checks a scoped cut on a shared solid with and without a saved pick", () => {
+  const imported = {
+    btType: "BTMFeature-134",
+    featureId: "Import",
+    featureType: "importDerived",
+    name: "Import",
+    parameters: [],
+  };
+  const join = {
+    btType: "BTMFeature-134",
+    featureId: "Join",
+    featureType: "booleanBodies",
+    name: "Join",
+    parameters: [
+      choice("operationType", "BooleanOperationType", "UNION"),
+      query(
+        "tools",
+        `qUnion([${bodyOf("A")},qClosestTo(${bodyOf("Import")},vector(0,0,5)*millimeter)])`,
+      ),
+    ],
+  };
+  const plate = (depth: string) => disc("A", 0, depth, { radius: 8 });
+  const hole = (depth: string) => disc("Bore", 0, depth, { cuts: "A", radius: 6 });
+  const other = disc("D", 60, "10 mm");
+  const input = (value: string) => ({
+    ...given([imported, ...plate("10 mm"), join, ...hole("#depth"), ...other]),
+    variables: [{ name: "depth", value }],
+  });
+  const bodyEdits = decodeFeatures([
+    {
+      btType: "BTMFeature-134",
+      featureId: "Remove",
+      name: "Remove",
+      featureType: "deleteBodies",
+      parameters: [
+        query(
+          "entities",
+          `qClosestTo(qBodyType(${bodyOf("Import")},BodyType.SOLID),vector(0,0,29)*millimeter)`,
+        ),
+      ],
+    },
+  ]);
+  const reference = (depth: string) =>
+    withPartDetails(
+      asOnshape([...plate("30 mm"), ...hole(depth), ...disc("B", 0, "5 mm"), ...other]),
+      (p) => ({
+        ...p,
+        isSolid: true,
+        transform: p.transform.map((v, i) => (p.partId === "JB" && i === 14 ? 0.033 : v)),
+      }),
+      { solids: ["JA", "JB", "JD"], createdBy: { A: ["JA"], Import: ["JA", "JB"], D: ["JD"] } },
+    );
+  const before = { ...input("0.015 meter"), onshape: reference("15 mm") };
+  const saved = previewBodies(before.onshape, bodyEdits, before.features)!.deletions!;
+  expect(saved).toMatchObject([{ id: "JA" }]);
+  expect(previewBodies(reference("40 mm"), bodyEdits, before.features)?.targets.Remove).toEqual([
+    "JB",
+  ]);
+  const worker = builder();
+  for (const picks of [{}, { deletions: saved }]) {
+    const result = worker.buildPartly({ ...input("0.04 meter"), bodyEdits, ...picks }, before);
+    expect(result?.features.find((f) => f.featureId === "Bore")?.status).toBe("OK");
+    expect(result?.targets?.Remove).toEqual(["JA"]);
+    expect.soft(result?.uncheckedDeletions).toEqual(["Remove"]);
+  }
+
+  // Even an import after the bore can share its target through a later
+  // union that the local builder skips.
+  const afterBore = (value: string) => ({
+    ...given([...plate("10 mm"), ...hole("#depth"), imported, join, ...other]),
+    variables: [{ name: "depth", value }],
+  });
+  const joined = worker.buildPartly(
+    { ...afterBore("0.009 meter"), bodyEdits },
+    { ...afterBore("0.005 meter"), onshape: reference("5 mm") },
+  );
+  expect(joined?.features.find((f) => f.featureId === "Join")?.status).toBe("NOT_BUILT");
+  expect(joined?.targets?.Remove).toEqual(["JA"]);
+  expect(joined?.uncheckedDeletions).toEqual(["Remove"]);
+});
+
+// A plane can still select a visible solid at its old position after
+// a move was skipped. The worker must flag that answer too.
+it("marks a plane deletion after an undrawn move in the worker", () => {
+  const move = {
+    btType: "BTMFeature-134",
+    featureId: "Move",
+    name: "Move",
+    featureType: "transform",
+    parameters: [
+      query("entities", bodyOf("C")),
+      choice("transformType", "TransformType", "TRANSLATION_3D"),
+      ...["dx", "dy", "dz"].map((parameterId) => ({
+        btType: "BTMParameterQuantity-147",
+        parameterId,
+        expression: parameterId === "dx" ? "#floor * -10" : "0 mm",
+      })),
+      flag("makeCopy", false),
+    ],
+  };
+  const remove = {
+    btType: "BTMFeature-134",
+    featureId: "Remove",
+    name: "Remove",
+    featureType: "deleteBodies",
+    parameters: [
+      query(
+        "entities",
+        "qInFrontOfPlane(qAllSolidBodies(),plane(vector(50,0,0)*millimeter,vector(1,0,0)))",
+      ),
+    ],
+  };
+  const file = withPartDetails(asOnshape(original), (p) => ({ ...p, isSolid: true }), {
+    solids: ["JA", "JB", "JC"],
+    createdBy: { A: ["JA"], B: ["JB"], C: ["JC"] },
+  });
+  const result = builder().buildPartly(
+    { ...given(changed("A", "15 mm", original)), bodyEdits: decodeFeatures([move, remove]) },
+    { ...given(original), onshape: file },
+  );
+  expect(result?.features.slice(-2).map((f) => f.status)).toEqual(["NOT_BUILT", "OK"]);
+  expect(result?.targets?.Remove).toEqual(["JC"]);
+  expect(result?.uncheckedDeletions).toEqual(["Remove"]);
+});
+
+// A later cut, including a repeated or skipped one, may change which
+// sibling wins. Never re-rank a stale group, certify it or silently use
+// the last position after a move, replacement or loss of a sibling.
+it.each(["plane", "nearest"])("keeps a %s deletion as unchecked when the drill changes", (kind) => {
+  const group = `qBodyType(${bodyOf("Import")},BodyType.SOLID)`;
+  const pick =
+    kind === "plane"
+      ? `qInFrontOfPlane(${group},plane(vector(50,0,0)*millimeter,vector(1,0,0)))`
+      : `qClosestTo(${group},vector(60,0,5)*millimeter)`;
+  const remove = {
+    btType: "BTMFeature-134",
+    featureId: "Remove",
+    name: "Remove",
+    featureType: "deleteBodies",
+    parameters: [query("entities", pick)],
+  };
+  const solids = ["JA", "JB", "JC"];
+  const synced = (radius: number, extra: object[] = []) =>
+    withPartDetails(
+      asOnshape([
+        ...disc("A", 0, "60 mm", { radius: 75 }),
+        ...disc("Bore", 0, "2 mm", { cuts: "all", radius }),
+        ...extra,
+        ...original.slice(2),
+      ]),
+      (p) => ({
+        ...p,
+        isSolid: true,
+        faceFeatureIds: p.faceIds.map(() => [
+          OnshapeFeatureId.make(p.partId === "JA" ? "A" : "Import"),
+        ]),
+      }),
+      { solids, createdBy: { A: ["JA"], Import: ["JB", "JC"] } },
+    );
+  const imported = {
+    btType: "BTMFeature-134",
+    featureId: "Import",
+    featureType: "importDerived",
+    name: "Import",
+    parameters: [],
+  };
+  const prefix = (depth: string, radius: number) => [
+    imported,
+    ...disc("A", 0, "60 mm", { radius: 75 }),
+    ...disc("Bore", 0, depth, { cuts: "all", radius }),
+  ];
+  const before = { ...given(prefix("2 mm", 2)), onshape: synced(2) };
+  const worker = builder();
+  const saved = (edits: object[]) =>
+    previewBodies(before.onshape, decodeFeatures(edits), before.features)?.deletions ?? [];
+  const remembered = saved([remove]);
+  expect.soft(remembered).toMatchObject([{ maker: "Import", id: "JC" }]);
+  const draw = (
+    radius: number,
+    edits: object[] = [remove],
+    rows: object[] = prefix("4 mm", radius),
+  ) =>
+    worker.buildPartly(
+      {
+        ...given(rows),
+        bodyEdits: decodeFeatures(edits),
+        deletions: remembered,
+      },
+      before,
+    )!;
+  const deletionOnly = draw(2, [remove], prefix("2 mm", 2));
+  expect(deletionOnly.targets?.Remove).toEqual(["JC"]);
+  expect(deletionOnly.uncheckedDeletions).toBeUndefined();
+  // An explicit pick does not describe variable reads inside a custom
+  // feature. No parameter or visible geometry mentions this size.
+  const hidden = (value: string) => ({
+    ...given([
+      ...prefix("2 mm", 2),
+      { ...opaque, parameters: [query("entities", bodyOf("Import"))] },
+    ]),
+    variables: [{ name: "gap", value }],
+  });
+  const implicit = worker.buildPartly(
+    { ...hidden("0.02 meter"), bodyEdits: decodeFeatures([remove]), deletions: remembered },
+    { ...hidden("0.01 meter"), onshape: before.onshape },
+  );
+  expect(implicit?.features.find((f) => f.featureId === "Opaque")?.status).toBe("NOT_BUILT");
+  expect(implicit?.targets?.Remove).toEqual(["JC"]);
+  expect(implicit?.uncheckedDeletions).toEqual(["Remove"]);
+  const result = draw(2);
+  expect.soft(result.features.at(-1)?.status).toBe("OK");
+  expect.soft(readShapeFile(result.file!).header.parts.map((p) => p.partId)).not.toContain("JC");
+  expect.soft(result.doubtful.map((p) => p.partId)).toContain("JB");
+  expect.soft(result.made.map((p) => p.syncedPartId)).toContain("JA");
+  expect.soft(result.uncheckedDeletions).toEqual(["Remove"]);
+  expect.soft(draw(26).uncheckedDeletions).toEqual(["Remove"]);
+  const shrinking = worker.buildPartly(
+    { ...given(prefix("4 mm", 2)), bodyEdits: decodeFeatures([remove]), deletions: remembered },
+    { ...given(prefix("2 mm", 24.75)), onshape: synced(24.75) },
+  );
+  expect.soft(shrinking?.uncheckedDeletions).toEqual(["Remove"]);
+  const missed = {
+    ...remove,
+    featureId: "Missing",
+    parameters: [query("entities", bodyOf("Unknown"))],
+  };
+  expect.soft(draw(2, [missed, remove]).features.at(-1)?.status).toBe("NOT_BUILT");
+  const other = {
+    ...remove,
+    featureId: "Other",
+    parameters: [query("entities", `qClosestTo(${group},vector(30,0,5)*millimeter)`)],
+  };
+  const pair = decodeFeatures([remove, other]);
+  const both = worker.buildPartly(
+    { ...given(prefix("4 mm", 2)), bodyEdits: pair, deletions: saved(pair.slice()) },
+    before,
+  );
+  expect.soft(both?.uncheckedDeletions).toEqual(["Remove", "Other"]);
+  // Only X was saved before the cut changed. Y must use its own unique
+  // point in the import, including when X is later taken back.
+  const later = (bodyEdits: typeof pair) =>
+    worker.buildPartly(
+      {
+        ...given(prefix("4 mm", 2)),
+        bodyEdits,
+        deletions: remembered,
+      },
+      before,
+    );
+  const secondPick = later(pair);
+  expect.soft(secondPick?.uncheckedDeletions).toEqual(["Remove", "Other"]);
+  expect.soft(secondPick?.targets).toMatchObject({ Remove: ["JC"], Other: ["JB"] });
+  const afterUndo = later(pair.slice(1));
+  expect.soft(afterUndo?.targets?.Other).toEqual(["JB"]);
+  expect.soft(afterUndo?.uncheckedDeletions).toEqual(["Other"]);
+  expect.soft(readShapeFile(afterUndo!.file!).header.parts.map((p) => p.partId)).toContain("JC");
+  // Never let a second closest pick silently take the runner-up.
+  const repeatedPick = later(decodeFeatures([remove, { ...remove, featureId: "Again" }]));
+  expect.soft(repeatedPick?.targets?.Again).toBeUndefined();
+  const changedMaker = [
+    { ...imported, parameters: [flag("changed", true)] },
+    ...prefix("4 mm", 2).slice(1),
+  ];
+  expect.soft(draw(2, [remove], changedMaker).features.at(-1)?.status).toBe("NOT_BUILT");
+  const stale = {
+    file: before.onshape,
+    made: [],
+    doubtful: [{ partId: "JC" }],
+    deletions: remembered,
+  };
+  const test = (change: Partial<NonNullable<Parameters<typeof previewBodies>[3]>>, edit = remove) =>
+    previewBodies(before.onshape, decodeFeatures([edit]), before.features, { ...stale, ...change });
+  expect.soft(test({ doubtful: [] })?.uncheckedDeletions).toBeUndefined();
+  expect.soft(test({}, { ...other, featureId: "Remove" })).toBeNull();
+  expect.soft(test({ made: [{ partId: "JB", syncedPartId: "JB" }] })).toBeNull();
+  expect
+    .soft(
+      test({
+        file: withPartDetails(before.onshape, (p) =>
+          p.partId === "JB"
+            ? { ...p, transform: p.transform.map((v, i) => (i === 12 ? v + 1 : v)) }
+            : p,
+        ),
+      }),
+    )
+    .toBeNull();
+  expect.soft(test({ omitted: ["Plate"] })?.uncheckedDeletions).toEqual(["Remove"]);
+  const fresh = {
+    deletions: [],
+    omitted: ["Plate"],
+    riskyChange: true,
+    changedMakers: new Set<string>(),
+  };
+  expect.soft(test(fresh)?.targets?.Remove).toEqual(["JC"]);
+  expect.soft(test(fresh)?.uncheckedDeletions).toEqual(["Remove"]);
+  expect.soft(test({ ...fresh, omitted: ["Import"] })).toBeNull();
+  expect.soft(test({ ...fresh, changedMakers: new Set(["Import"]) })).toBeNull();
+  expect.soft(test({ ...fresh, omittedPartIds: ["JB"] })).toBeNull();
+  expect.soft(test({ ...fresh, made: [{ partId: "JB", syncedPartId: "JB" }] })).toBeNull();
+  expect
+    .soft(
+      test({
+        ...fresh,
+        file: withPartDetails(before.onshape, (p) =>
+          p.partId === "JB"
+            ? { ...p, transform: p.transform.map((n, i) => (i === 12 ? n + 1 : n)) }
+            : p,
+        ),
+      }),
+    )
+    .toBeNull();
+  if (kind === "nearest") {
+    const flip = {
+      btType: "BTMFeature-134",
+      featureId: "Flip",
+      featureType: "mirror",
+      name: "Flip",
+      parameters: [
+        choice("patternType", "MirrorType", "PART"),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+        query("entities", bodyOf("Import")),
+        query("mirrorPlane", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+      ],
+    };
+    const copyDelete = {
+      ...remove,
+      parameters: [query("entities", pick.replace("Import", "Flip").replace("60", "-60"))],
+    };
+    const copied = decodeFeatures([flip, copyDelete]);
+    const copies = saved(copied.slice());
+    const mirrorResult = worker.buildPartly(
+      { ...given(prefix("40 mm", 52)), bodyEdits: copied, deletions: copies },
+      before,
+    );
+    expect.soft(mirrorResult?.uncheckedDeletions).toEqual(["Remove"]);
+    const trim = {
+      ...opaque,
+      parameters: [
+        { btType: "BTMParameterQuantity-147", parameterId: "depth", expression: "#floor" },
+      ],
+    };
+    const sized = (value: string) => ({
+      ...given([...prefix("2 mm", 2), trim]),
+      variables: [{ name: "floor", value }],
+    });
+    // The local plate already has a through hole. A longer cut can
+    // still reach the imported sibling above it, unseen by the worker.
+    const plate = disc("A", 0, "10 mm", { radius: 75 });
+    const drill = (depth: string) => disc("Bore", 60, depth, { cuts: "all", radius: 6 });
+    const drilled = withPartDetails(
+      asOnshape([...plate, ...drill("15 mm"), ...original.slice(2)]),
+      (p) => ({
+        ...p,
+        isSolid: true,
+        transform: p.transform.map((v, i) => (i === 14 && p.partId !== "JA" ? 0.02 : v)),
+      }),
+      { solids, createdBy: { A: ["JA"], Import: ["JB", "JC"] } },
+    );
+    const deeper = (value: string) => ({
+      ...given([imported, ...plate, ...drill("#floor")]),
+      variables: [{ name: "floor", value }],
+    });
+    const deepEdits = decodeFeatures([remove]);
+    const deepPick = previewBodies(drilled, deepEdits, deeper("0.015 meter").features)!.deletions!;
+    expect(deepPick[0]?.id).toEqual("JC");
+    const deep = worker.buildPartly(
+      { ...deeper("0.06 meter"), bodyEdits: deepEdits, deletions: deepPick },
+      { ...deeper("0.015 meter"), onshape: drilled },
+    );
+    expect.soft(deep?.uncheckedDeletions).toEqual(["Remove"]);
+    // Suppression looks successful now, but the original custom cut was skipped.
+    const suppressed = worker.buildPartly(
+      {
+        ...given([...prefix("2 mm", 2), { ...opaque, suppressed: true }]),
+        bodyEdits: decodeFeatures([remove]),
+        deletions: remembered,
+      },
+      { ...given([...prefix("2 mm", 2), opaque]), onshape: before.onshape },
+    );
+    expect.soft(suppressed?.uncheckedDeletions).toEqual(["Remove"]);
+    // Import order alone cannot rule out a later connection to the cut.
+    const earlier = (value: string) => ({
+      ...given([trim, ...prefix("2 mm", 2)]),
+      variables: [{ name: "floor", value }],
+    });
+    const laterImport = worker.buildPartly(
+      { ...earlier("0.04 meter"), bodyEdits: decodeFeatures([remove]), deletions: remembered },
+      { ...earlier("0.02 meter"), onshape: before.onshape },
+    );
+    expect.soft(laterImport?.targets?.Remove).toEqual(["JC"]);
+    expect.soft(laterImport?.uncheckedDeletions).toEqual(["Remove"]);
+
+    const skipped = worker.buildPartly(
+      { ...sized("0.04 meter"), bodyEdits: decodeFeatures([remove]), deletions: remembered },
+      { ...sized("0.02 meter"), onshape: before.onshape },
+    );
+    expect.soft(skipped?.uncheckedDeletions).toEqual(["Remove"]);
+    // A new selection in this same draft has no certain earlier target.
+    const first = worker.buildPartly(
+      { ...sized("0.04 meter"), bodyEdits: decodeFeatures([remove]) },
+      { ...sized("0.02 meter"), onshape: before.onshape },
+    );
+    expect.soft(first?.features.at(-1)?.status).toBe("OK");
+    expect.soft(first?.uncheckedDeletions).toEqual(["Remove"]);
+    const many = (queries: string[]) =>
+      worker.buildPartly(
+        {
+          ...sized("0.04 meter"),
+          bodyEdits: decodeFeatures([
+            {
+              ...remove,
+              parameters: [
+                {
+                  ...query("entities", pick),
+                  queries: queries.flatMap((q) => query("entities", q).queries),
+                },
+              ],
+            },
+          ]),
+        },
+        { ...sized("0.02 meter"), onshape: before.onshape },
+      );
+    const second = pick.replace("60", "30");
+    // A plane can deliberately select several bodies, or none in a union.
+    const plane = `qInFrontOfPlane(${group},plane(vector(20,0,0)*millimeter,vector(1,0,0)))`;
+    const empty = plane.replace("20,", "90,");
+    expect.soft(many([`qUnion([${pick},${empty}])`])?.targets?.Remove).toEqual(["JC"]);
+    expect
+      .soft(many([`qUnion([${pick},${plane.replace("Import", "Missing")}])`])?.targets?.Remove)
+      .toBeUndefined();
+    for (const picks of [
+      [pick, second],
+      [`qUnion([${pick},${second}])`],
+      [group],
+      [plane],
+      [pick, plane],
+    ]) {
+      const together = many(picks);
+      expect.soft(together?.uncheckedDeletions).toEqual(["Remove"]);
+      expect.soft(together?.targets?.Remove).toEqual(expect.arrayContaining(["JB", "JC"]));
+    }
+    for (const picks of [[empty], [pick, pick.replace("60", "45")]]) {
+      const refused = many(picks);
+      expect.soft(refused?.features.at(-1)?.status).toBe("NOT_BUILT");
+      expect.soft(refused?.uncheckedDeletions).toBeUndefined();
+    }
+    // A valid live answer wins even if a sibling was rebuilt and the
+    // worker can no longer reuse the saved group.
+    const current = previewBodies(before.onshape, decodeFeatures([remove]), before.features, {
+      file: before.onshape,
+      made: [{ partId: "JB", syncedPartId: "JB" }],
+      deletions: remembered,
+      riskyChange: true,
+    });
+    expect.soft(current?.uncheckedDeletions).toEqual(["Remove"]);
+    expect.soft(current?.targets?.Remove).toEqual(["JC"]);
+    const pattern = (distance: number) => ({
+      btType: "BTMFeature-134",
+      featureId: "Row",
+      featureType: "linearPattern",
+      name: "Row",
+      parameters: [
+        choice("patternType", "PatternType", "FEATURE"),
+        {
+          btType: "BTMParameterFeatureList-1749",
+          parameterId: "instanceFunction",
+          featureIds: ["BoreSketch", "Bore"],
+        },
+        query("directionOne", 'qCreatedBy(makeId("Right"), EntityType.FACE)'),
+        {
+          btType: "BTMParameterQuantity-147",
+          parameterId: "distance",
+          expression: distance + " mm",
+        },
+        {
+          btType: "BTMParameterQuantity-147",
+          parameterId: "instanceCount",
+          expression: "2",
+          isInteger: true,
+        },
+        flag("oppositeDirection", false),
+        flag("isCentered", false),
+        flag("hasSecondDir", false),
+        flag("fullFeaturePattern", true),
+      ],
+    });
+    const repeated = worker.buildPartly(
+      {
+        ...given([...prefix("40 mm", 12), pattern(60)]),
+        bodyEdits: decodeFeatures([remove]),
+        deletions: remembered,
+      },
+      { ...given([...prefix("2 mm", 2), pattern(45)]), onshape: synced(2, [pattern(45)]) },
+    );
+    expect.soft(repeated?.uncheckedDeletions).toEqual(["Remove"]);
+    for (const extent of ["THROUGH_ALL", "UP_TO_NEXT"]) {
+      const [sketch, cut] = disc("Bore", 0, "4 mm", { cuts: "all" });
+      const rows = [
+        ...prefix("4 mm", 2).slice(0, -2),
+        sketch!,
+        {
+          ...cut,
+          parameters: cut!.parameters.map((p) =>
+            p.parameterId === "endBound" ? choice("endBound", "BoundingType", extent) : p,
+          ),
+        },
+      ];
+      expect.soft(draw(2, [remove], rows).uncheckedDeletions).toEqual(["Remove"]);
+    }
+  }
 });
 
 // Placement is solved on the engine prefix. Its face must also be present

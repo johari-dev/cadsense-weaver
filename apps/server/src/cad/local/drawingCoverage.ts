@@ -16,7 +16,11 @@ export function drawingCoverage(
   reasons?: ReadonlyMap<OnshapeFeatureId, string>,
   worker?: Pick<
     BuiltPartly,
-    "drawnVariables" | "missingParts" | "estimatedParts" | "estimatedFeatures"
+    | "uncheckedDeletions"
+    | "drawnVariables"
+    | "missingParts"
+    | "estimatedParts"
+    | "estimatedFeatures"
   > & {
     removed?: ReadonlySet<OnshapeFeatureId>;
     uncertainParts?: readonly string[];
@@ -52,6 +56,16 @@ export function drawingCoverage(
       status?.status !== "ERROR" &&
       (status?.status !== "NOT_BUILT" ||
         !!(part && worker?.estimatedFeatures?.includes(featureId)));
+    if ((part || estimate) && drawn && worker?.uncheckedDeletions?.includes(featureId)) {
+      const label = name || featureId;
+      return {
+        featureId,
+        name: label,
+        drawn,
+        unchecked: true as const,
+        reason: `“${label}” is applied here, but couldn't be checked.`,
+      };
+    }
     const reason =
       (uncertainRemoval
         ? "The partial drawing cannot confirm the effect of this removal."

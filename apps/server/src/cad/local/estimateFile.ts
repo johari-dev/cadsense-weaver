@@ -2,6 +2,7 @@ import { boundsOf, joinParts, readShapeFile, type ShapeFile } from "../models/jo
 import { previewBodies } from "./previewBodies.ts";
 import { restoredBodies, type MirrorPair } from "./inverseBodies.ts";
 import { estimateBodies } from "./estimateBodies.ts";
+import type { EstimateResult } from "./sizePictures.ts";
 
 const box = (from: ShapeFile, id: string) => {
   const part = from.header.parts.find((p) => p.partId === id);
@@ -23,7 +24,7 @@ export function fullEstimate(
     readonly omitted?: readonly string[];
     readonly restore?: MirrorPair;
   },
-) {
+): EstimateResult | null {
   const file = context.restore ? restoredBodies(synced, context.restore)?.file : synced;
   if (!file) return null;
   const changed = estimateBodies({ file, value }, target, context);
@@ -51,6 +52,7 @@ export function fullEstimate(
     {
       file: joined,
       made: changed.made,
+      riskyChange: true,
       ...(context.omitted && { omitted: context.omitted }),
     },
     (feature) => omitted.push(feature.featureId),
@@ -61,7 +63,12 @@ export function fullEstimate(
   boxes.clear();
   for (const { partId, syncedPartId } of combined.made)
     boxes.set(syncedPartId ?? partId, box(picture, partId));
-  return { file: combined.file, boxes, omitted };
+  return {
+    file: combined.file,
+    boxes,
+    omitted,
+    ...(combined.uncheckedDeletions && { uncheckedDeletions: combined.uncheckedDeletions }),
+  };
 }
 
 export function compareEstimate(

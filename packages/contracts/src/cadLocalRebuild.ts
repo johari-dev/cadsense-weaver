@@ -92,6 +92,8 @@ export const CadDrawingCoverage = Schema.Struct({
       featureId: OnshapeFeatureId,
       name: Schema.optionalKey(Schema.String),
       ...drawnEdit,
+      /** Applied from a saved selection the current drawing could not verify. */
+      unchecked: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
   sizes: Schema.Array(

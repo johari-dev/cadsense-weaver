@@ -14,6 +14,7 @@ type Drawing = {
   doubtful?: NonNullable<CadLocalResult["partly"]>["doubtful"];
   sizes?: CadDrawingCoverage["sizes"];
   incomplete?: boolean;
+  unchecked?: boolean;
 };
 
 const label = (part: DrawingPart) => part.name || part.partId;
@@ -97,7 +98,14 @@ export function partChangeLines(before: Drawing, after: Drawing) {
     lines.push(`Removed: ${names(removed, 6)}${lines.length ? "" : ` (${total} now)`}.`);
   const previously = [...prior.absent].filter((name) => !current.absent.has(name));
   const incomplete = before.incomplete || after.incomplete;
-  if (!lines.length && !current.absent.size && !previously.length && !incomplete)
+  if (
+    !lines.length &&
+    !current.absent.size &&
+    !previously.length &&
+    !incomplete &&
+    !before.unchecked &&
+    !after.unchecked
+  )
     lines.push("Nothing changed in the drawing.");
   const others = changed.length + added.length;
   if (same && (others || removed.length || unsure)) {

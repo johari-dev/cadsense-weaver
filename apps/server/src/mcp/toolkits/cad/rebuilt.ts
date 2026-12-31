@@ -15,11 +15,14 @@ const coverageLines = (coverage: CadDrawingCoverage) =>
   // The caller caps its reply. A partial size may have no separate
   // comparison to report it before a long list of feature statuses.
   [
+    ...coverage.features.filter((f) => f.unchecked),
     ...coverage.sizes.filter(partialSize),
-    ...coverage.features,
+    ...coverage.features.filter((f) => !f.unchecked),
     ...coverage.sizes.filter((size) => !partialSize(size)),
   ].flatMap((edit) => {
     const name = "featureId" in edit ? edit.name || edit.featureId : edit.name;
+    if ("unchecked" in edit && edit.unchecked)
+      return edit.reason ?? `“${name}” is applied here, but couldn't be checked.`;
     if (!("featureId" in edit) && partialSize(edit)) {
       const missing = edit.missingParts?.length
         ? [`Partly drawn locally: "${name}". Not drawn for "${edit.missingParts.join('", "')}".`]
