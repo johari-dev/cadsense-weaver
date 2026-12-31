@@ -620,8 +620,8 @@ live(
       expect(yield* agent.refusal("cad_edit", { revision: "1", part: "Bracket", edits })).toMatch(
         /part.*assembly/i,
       );
-      expect(yield* agent.refusal("cad_read", { variable: "width" })).toMatch(
-        /variable.*assembly/i,
+      expect(yield* agent.call("cad_read", { variable: "width" })).toEqual(
+        yield* agent.call("cad_read", { search: "width" }),
       );
       expect((yield* agent.call("cad_read")).revision).toBe(1);
     }),
@@ -4105,7 +4105,14 @@ live("the size fallback ignores an identically named row in a different table", 
   }),
 );
 
-for (const order of ["numeric", "robot first", "draft first", "both", "next send"] as const)
+for (const order of [
+  "numeric",
+  "robot first",
+  "draft first",
+  "both",
+  "next send",
+  "edited during send",
+] as const)
   live(`cad_edit carries a shared size across its own checked merge only (${order})`, () =>
     Effect.gen(function* () {
       let robot:
@@ -4180,6 +4187,32 @@ for (const order of ["numeric", "robot first", "draft first", "both", "next send
           },
         },
       });
+      if (order === "edited during send") {
+        const newer = yield* agent.call("cad_edit", {
+          revision: click.revision,
+          edits: [setSpan("100 mm")],
+        });
+        yield* takeover;
+        const current = yield* agent.copies.mirror.readDraft({ threadId: mine });
+        expect(current.variableStudios[0]?.variables[0]?.expression).toBe("90 mm");
+        expect(current.variableChanges).toEqual([
+          { elementId: SIZES, name: "span", expression: "100 mm" },
+        ]);
+        const why = yield* agent.refusal("cad_edit", {
+          revision: newer.revision,
+          edits: [setSpan("#span + 12 in")],
+        });
+        expect(why).toContain('"100 mm"');
+        expect(agent.drafts.get(mine)?.revision).toBe(current.revision);
+        yield* agent.call("cad_edit", {
+          revision: newer.revision,
+          edits: [setSpan("100 mm + 12 in")],
+        });
+        expect(agent.drafts.get(mine)?.variableChanges).toEqual([
+          { elementId: SIZES, name: "span", expression: "100 mm + 12 in" },
+        ]);
+        return;
+      }
       if (order !== "robot first") yield* takeover;
       if (order === "next send") {
         // A normal edit follows the first takeover. The next robot gets
@@ -4378,6 +4411,107 @@ live("warns on saved forward reads in the same studio only for the final formula
   }),
 );
 
+// A self-reference cannot use the row's previous value. Preserve the whole
+// draft, show the current formula and check only the final edit to each row.
+live("refuses a shared size referencing itself before saving any edit", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features, [sizes]);
+    const half = (expression: string) => setSpan(expression, { name: "#half", table: SIZES });
+    const refused = yield* agent.refusal("cad_edit", {
+      revision: 1,
+      edits: [
+        setSpan("90 mm"),
+        update(ids.boss, quantity("depth", "15 mm")),
+        half("#half + 12 in"),
+      ],
+    });
+    expect(refused).toMatch(/#half.*itself.*#span \/ 2.*Nothing was saved/);
+    expect(agent.drafts.get(mine)).toMatchObject({
+      revision: 1,
+      variableChanges: [],
+      operations: [],
+    });
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [half("#half + 12 in"), half("#span / 2 + 12 in")],
+    });
+    expect(saved.revision).toBe(2);
+    const again = yield* agent.refusal("cad_edit", {
+      revision: 2,
+      edits: [half("30 mm"), half("max(1 in, #half)")],
+    });
+    expect(again).toContain("#span / 2 + 12 in");
+    expect(agent.drafts.get(mine)).toMatchObject({
+      revision: 2,
+      variableChanges: [{ name: "half", expression: "#span / 2 + 12 in" }],
+    });
+  }),
+);
+
+live("shared size references after unreadable inputs still prevent a save", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect([], [sizes]);
+    for (const expression of ["=#span + 12 in", '1 ft 2" + #span', "12 in #span"]) {
+      const why = yield* agent.refusal("cad_edit", { revision: 1, edits: [setSpan(expression)] });
+      expect(why).toContain("#span cannot refer to itself");
+    }
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+  }),
+);
+
+live("shared size references label shortened formulas and escape quoted expressions", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(
+      [],
+      [
+        {
+          ...sizes,
+          variables: [
+            size("span", "1 mm + ".repeat(80) + "2 mm"),
+            { ...size("label", '"old"'), type: "ANY", value: '"old"' },
+          ],
+        },
+      ],
+    );
+    const long = yield* agent.refusal("cad_edit", { revision: 1, edits: [setSpan("#span")] });
+    expect.soft(long).toMatch(/shortened/i);
+    const text = yield* agent.refusal("cad_edit", {
+      revision: 1,
+      edits: [setSpan("#label", { name: "label" })],
+    });
+    expect(text).toContain('"\\"old\\""');
+  }),
+);
+
+live("shared size references use whole names and ignore quoted text", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(
+      [],
+      [
+        {
+          ...sizes,
+          variables: [
+            size("span長", "6.5 in"),
+            ...sizes.variables,
+            { ...size("label", '"old"'), type: "ANY", value: '"old"' },
+          ],
+        },
+      ],
+    );
+    const why = yield* agent.refusal("cad_edit", {
+      revision: 1,
+      edits: [setSpan("#span長 + 12 in", { name: "span長" })],
+    });
+    expect(why).toMatch(/#span長.*itself.*6\.5 in/);
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [setSpan("#span長 + 12 in"), setSpan('"#label"', { name: "label" })],
+    });
+    expect(saved.revision).toBe(2);
+    expect(saved.problems).toEqual([]);
+  }),
+);
+
 live("G5 says what is wrong with a shared size", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features, [sizes]);
@@ -4420,6 +4554,9 @@ live("cad_read puts the page's shared dimensions first and quotes their descript
     expect(page.variables?.join()).not.toContain("#later");
     expect((yield* agent.call("cad_read", { cursor: 60 })).variables).toBeUndefined();
     const found = (yield* agent.call("cad_read", { search: "opening" })).variables;
+    expect((yield* agent.call("cad_read", { variable: "opening" })).variables).toEqual(found);
+    expect((yield* agent.call("cad_read", { variable: "" })).variables).toEqual(page.variables);
+    expect((yield* agent.call("cad_read", { variable: "absent" })).variables).toBeUndefined();
     expect(found?.[1]).toMatch(/^#opening: 8 mm .*"Long .*…"$/);
     expect(found?.[1]!.length).toBeLessThan(150);
     expect(found?.[2]).toBe(line);
@@ -5571,7 +5708,7 @@ live("cad_edit warns when both signed distances put opposite centres on the same
         lengthVariable("gap", "2 cm"),
         across("bracket", "#gap"),
         across("together", "20 mm", 20),
-        across("unknown", "sqrt(400) * mm"),
+        across("unknown", "abs(-20) * mm"),
         drawing("flange", { a: [10, -20], b: [30, 20] }, [
           dimension("first", "a.center", originPoint, "VERTICAL", "ALIGNED", "20 mm"),
           dimension("second", "b.center", originPoint, "VERTICAL", "ALIGNED", "#gap"),
@@ -5610,6 +5747,452 @@ const lengthVariable = (name: string, expression: string) => ({
     quantity("lengthValue", expression),
   ],
 });
+
+// Sketch diameters keep their units even when the old formula is unreadable.
+// Angles use a separate parameter, and replacing one broken outline size
+// must not discard the formula of another.
+live("steps repair centerline and ellipse dimensions with fractional inputs", () =>
+  Effect.gen(function* () {
+    const kinds = ["CENTERLINE_DIMENSION", "MAJOR_DIAMETER", "MINOR_DIAMETER"];
+    const agent = yield* connect([
+      {
+        ...plateSketch,
+        featureId: "s1",
+        constraints: kinds.map((constraintType, i) => ({
+          ...plateSketch.constraints[0],
+          entityId: "dim" + i,
+          constraintType,
+          parameters: [text("localFirst", "bottom"), quantity("length", "1/2 in")],
+        })),
+      },
+    ]);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      steps: kinds.map((_, i) => `set s1 dim${i} 20`).join("\n"),
+    });
+    expect(featureIn(agent.drafts, "s1").constraints).toMatchObject(
+      kinds.map((constraintType) => ({
+        constraintType,
+        parameters: [{}, { expression: "20 mm" }],
+      })),
+    );
+  }),
+);
+
+live("steps identify sketch angles without writing millimeters", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect([
+      {
+        ...plateSketch,
+        featureId: "s1",
+        constraints: [
+          {
+            ...plateSketch.constraints[0],
+            entityId: "a1",
+            constraintType: "ANGLE",
+            parameters: [
+              text("localFirst", "bottom"),
+              text("localSecond", "right"),
+              quantity("angle", "90 deg"),
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(yield* agent.refusal("cad_edit", { revision: 1, steps: "set s1 a1 45" })).toMatch(
+      /s1\.a1.*90 deg.*update.*45 deg/,
+    );
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+  }),
+);
+
+live("steps repair a broken outline size after deleting its variable", () =>
+  Effect.gen(function* () {
+    const { call, refusal, revision } = yield* emptyPart();
+    const first = yield* call("cad_edit", {
+      revision,
+      steps: "#width = 60\nsketch s1 on Top\n  rect r 0,0 #width x 30\nextrude plate s1 6",
+    });
+    expect(
+      yield* refusal("cad_edit", {
+        revision: first.revision,
+        steps: "delete var_width\nset s1 r.height 20",
+      }),
+    ).toContain("Nothing was saved");
+    const fixed = yield* call("cad_edit", {
+      revision: first.revision,
+      steps: "delete var_width\nset s1 r.width 40",
+    });
+    expect(fixed.problems).toEqual([]);
+    expect((yield* call("cad_check")).parts).toEqual([expect.stringContaining("40 x 30 x 6 mm")]);
+  }),
+);
+
+// A dimension can need repair precisely because its old value is unreadable.
+// Conversely an old edit may have put mm in an angle or a count.
+live("steps repair declared lengths even when the old value cannot be calculated", () =>
+  Effect.gen(function* () {
+    const depths = [
+      "1/2 in",
+      "1 1/2 in",
+      "#span / #count",
+      "#missing",
+      "max(#span, 10 mm)",
+      "10",
+      "#width",
+    ];
+    const agent = yield* connect([
+      lengthVariable("width", "12 mm"),
+      {
+        ...plateSketch,
+        constraints: [
+          {
+            ...plateSketch.constraints[0],
+            entityId: "dim",
+            parameters: [text("localFirst", "bottom"), quantity("length", "#missing")],
+          },
+        ],
+      },
+      ...depths.map((expression, i) => ({
+        ...plate[1],
+        featureId: "p" + i,
+        parameters: [...plate[1]!.parameters.slice(0, -1), quantity("depth", expression)],
+      })),
+    ]);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      steps: [
+        "delete variable-width",
+        ...depths.map((_, i) => `set p${i} depth 20`),
+        `set ${plateIds.outline} dim 60`,
+      ].join("\n"),
+    });
+    expect(featureIn(agent.drafts, plateIds.outline).constraints).toMatchObject([
+      { parameters: [{}, { expression: "60 mm" }] },
+    ]);
+    for (const i of depths.keys())
+      expect(featureIn(agent.drafts, "p" + i).parameters).toContainEqual(
+        expect.objectContaining({ parameterId: "depth", expression: "20 mm" }),
+      );
+  }),
+);
+
+live("steps use declared angles and integer flags ahead of misleading mm", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect([
+      {
+        featureId: "bevel",
+        featureType: "chamfer",
+        name: "Bevel",
+        parameters: [quantity("angle", "45 mm")],
+      },
+      { ...unbuilt("dial"), parameters: [{ ...quantity("ticks", "4 mm"), isInteger: true }] },
+    ]);
+    for (const [key, input, old] of [
+      ["dial", "ticks", "4 mm"],
+      ["bevel", "angle", "45 mm"],
+    ] as const) {
+      const why = yield* agent.refusal("cad_edit", {
+        revision: 1,
+        steps: `set ${key} ${input} 20`,
+      });
+      expect(why).toContain(`${key}.${input}`);
+      expect(why).toContain(old);
+      expect(why).toContain("update");
+      expect(why).toContain(input === "angle" ? "deg" : "integer");
+    }
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+  }),
+);
+
+live("steps infer custom lengths with counts but ignore a matching standard feature name", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(
+      [
+        {
+          ...unbuilt("custom"),
+          featureType: "extrude",
+          parameters: [quantity("size", "#span / #count"), quantity("depth", "90 deg")],
+        },
+      ],
+      [
+        {
+          ...sizes,
+          variables: [...sizes.variables, { ...size("count", "4"), type: "NUMBER", value: "4" }],
+        },
+      ],
+    );
+    yield* agent.call("cad_edit", { revision: 1, steps: "set custom size 25" });
+    const why = yield* agent.refusal("cad_edit", { revision: 2, steps: "set custom depth 25" });
+    expect(why).toMatch(/custom\.depth.*90 deg.*update/);
+    expect(featureIn(agent.drafts, "custom").parameters).toMatchObject([
+      { expression: "25 mm" },
+      { expression: "90 deg" },
+    ]);
+  }),
+);
+
+live("steps explain units for shared expressions without changing the table", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(
+      [],
+      [
+        {
+          ...sizes,
+          variables: [
+            ...sizes.variables,
+            size("pitch", "10 mm"),
+            { ...size("tilt", "30 deg"), type: "ANGLE", value: "30 deg" },
+            { ...size("count", "3"), type: "NUMBER", value: "3" },
+          ],
+        },
+      ],
+    );
+    const why = (steps: string) => agent.refusal("cad_edit", { revision: 1, steps });
+    expect(yield* why("#pitch = #span - 3")).toMatch(/set_variable.*#span - 3 mm/);
+    expect(yield* why("#pitch = 1/2 in")).toMatch(/set_variable.*(?:12\.7 mm|0\.5 in|length unit)/);
+    expect(yield* why("#tilt = 45")).toMatch(/set_variable.*deg/);
+    expect(yield* why("#count = 4")).toMatch(/set_variable.*unitless/);
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+  }),
+);
+
+// A step interprets a bare number as mm. That would corrupt angles,
+// counts and unitless ratios, which have the same Onshape parameter type.
+for (const [which, expression, value] of [
+  ["angle", "90 deg", "PI"],
+  ["instanceCount", "2", "45"],
+  ["ratio", "0.25", "3"],
+] as const)
+  live(`steps refuse to write a length into ${which}`, () =>
+    Effect.gen(function* () {
+      const agent = yield* connect([
+        {
+          ...unbuilt("dial"),
+          parameters: [{ ...quantity(which, expression), isInteger: which === "instanceCount" }],
+        },
+      ]);
+      const why = yield* agent.refusal("cad_edit", {
+        revision: 1,
+        steps: `set dial ${which} ${value}`,
+      });
+      expect(why).toContain(which);
+      expect(why).toMatch(/length/);
+      expect(agent.drafts.get(mine)?.revision).toBe(1);
+    }),
+  );
+
+live("steps reject an infinite divisor and keep PI in a dependent length", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect([lengthVariable("w", "40 mm")]);
+    expect(yield* agent.refusal("cad_edit", { revision: 1, steps: "#r = #w + 5/(3/0)" })).toMatch(
+      /length/,
+    );
+    yield* agent.call("cad_edit", { revision: 1, steps: "#r = #w / PI" });
+    expect(featureIn(agent.drafts, "var_r").parameters).toContainEqual(
+      expect.objectContaining({ parameterId: "lengthValue", expression: "#w / PI" }),
+    );
+  }),
+);
+
+live("steps suggest a usable length edit when two editable tables share a name", () =>
+  Effect.gen(function* () {
+    const target = "d".repeat(24);
+    const agent = yield* connect(
+      [],
+      [
+        { ...sizes, whole: [...sizes.variables, size("pitch", "9 mm")] },
+        {
+          variableStudioReference: { referenceElementId: target },
+          variables: [size("pitch", "5 mm")],
+        },
+      ],
+    );
+    const advice = yield* agent.refusal("cad_edit", { revision: 1, steps: "#pitch = 12" });
+    const edit = setSpan("12 mm", { table: target, name: "pitch" });
+    expect(advice).toContain(JSON.stringify(edit));
+    const saved = yield* agent.call("cad_edit", { revision: 1, edits: [edit] });
+    expect(agent.drafts.get(mine)?.variableChanges).toEqual([
+      { elementId: target, name: "pitch", expression: "12 mm" },
+    ]);
+    yield* agent.call("cad_edit", {
+      revision: saved.revision,
+      steps: "sketch face on Top\n  circle c #pitch,0 d 5",
+    });
+    expect(featureIn(agent.drafts, "face").entities).toMatchObject([
+      { geometry: { xCenter: expect.closeTo(0.012, 9) } },
+    ]);
+  }),
+);
+
+live("steps use PI as a unitless divisor in a circle diameter", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect([]);
+    yield* agent.call("cad_edit", {
+      revision: 1,
+      steps: "sketch rim on Top\n  circle edge 0,0 d 75/PI",
+    });
+    expect(featureIn(agent.drafts, "rim").entities).toMatchObject([
+      { geometry: { radius: expect.closeTo(0.075 / (2 * Math.PI), 9) } },
+    ]);
+  }),
+);
+
+// Step lengths must keep their units, follow upstream edits and respect feature order.
+// An unsupported function can use its synced value only until an input changes.
+live("steps draw with calculated sizes even after a shared input changes", () =>
+  Effect.gen(function* () {
+    const variables = [
+      size("span", "50 mm"),
+      { ...size("count", "2"), type: "NUMBER", value: "2.0" },
+      { ...size("reach", "sqrt((#span / #count) ^ 2 - (15 mm) ^ 2)"), value: "0.02 meter" },
+      { ...size("limit", "max(#reach, 10 mm)"), value: "0.02 meter" },
+    ];
+    const agent = yield* connect([], [{ ...sizes, variables }]);
+    const draw = (id: string, name: string) => `sketch ${id} on Top\n  circle c #${name},0 d 5`;
+    const first = yield* agent.call("cad_edit", { revision: 1, steps: draw("start", "limit") });
+    const changed = yield* agent.call("cad_edit", {
+      revision: first.revision,
+      edits: [setSpan("78 mm")],
+    });
+    const refusal = yield* agent.refusal("cad_edit", {
+      revision: changed.revision,
+      steps: draw("stale", "limit"),
+    });
+    expect(refusal).toMatch(/#limit.*cannot.*calculat/i);
+    expect(refusal).toContain("#reach");
+    expect(
+      yield* agent.refusal("cad_edit", {
+        revision: changed.revision,
+        steps: "#limit = 12",
+      }),
+    ).toMatch(/Variable Studio.*set_variable/);
+    const saved = yield* agent.call("cad_edit", {
+      revision: changed.revision,
+      steps: draw("after", "reach"),
+    });
+    expect(saved.revision).toBe(changed.revision + 1);
+    for (const [id, x] of [
+      ["start", 0.02],
+      ["after", 0.036],
+    ] as const) {
+      expect(featureIn(agent.drafts, id).entities).toMatchObject([
+        { geometry: { xCenter: expect.closeTo(x, 9) } },
+      ]);
+    }
+  }),
+);
+
+// A same-named editable row can be absent from this part. Unqualified
+// set_variable would edit it instead of the read-only row the part sees.
+live("steps recommend only the visible size's editable studio", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(
+      [],
+      [
+        { ...sizes, whole: [...sizes.variables, size("pitch", "9 mm")] },
+        { ...standards, variables: [size("pitch", "1/2 in")] },
+      ],
+    );
+    const rejected = (steps: string) => agent.refusal("cad_edit", { revision: 1, steps });
+    const fixed = yield* rejected("#pitch = 12");
+    expect(fixed).toMatch(/#pitch.*read.only/i);
+    expect(fixed).not.toContain("set_variable");
+    expect(yield* rejected("#span = 12")).toMatch(/#span.*Sizes.*set_variable.*table.*a{24}/);
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+  }),
+);
+
+live("steps explain a self reference before a later assignment to the same name", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect([
+      { ...lengthVariable("gap", "7 mm"), featureId: "first" },
+      { ...lengthVariable("gap", "8 mm"), featureId: "later" },
+    ]);
+    const why = yield* agent.refusal("cad_edit", {
+      revision: 1,
+      steps: "set first lengthValue #gap / 2",
+    });
+    expect(why).toMatch(/#gap.*feature first.*this assignment/i);
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+  }),
+);
+
+live("steps explain unavailable sizes and suggest visible lengths with scope", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(
+      [lengthVariable("gap", "7 mm"), lengthVariable("rail", "9 mm")],
+      [{ ...sizes, whole: [...sizes.variables, size("hidden", "4 mm")] }],
+    );
+    const rejected = (steps: string) => agent.refusal("cad_edit", { revision: 1, steps });
+    const miss = yield* rejected("#other = #spna");
+    expect(miss).toMatch(/#span.*80 mm.*Sizes/);
+    expect(yield* rejected("#other = #gapp")).toMatch(/#gap.*7 mm.*variable-gap/);
+    expect(yield* rejected("#other = #hidden")).toMatch(/#hidden.*Sizes.*not in this part/i);
+    expect(yield* rejected("#gap = #rail")).toMatch(/#rail.*variable-rail.*after this step/i);
+    expect(yield* rejected("#gap = #gap / 2")).toMatch(/#gap.*variable-gap.*this assignment/i);
+    expect(agent.drafts.get(mine)?.revision).toBe(1);
+  }),
+);
+
+// A division by zero can disappear inside a second division. A changed
+// formula must neither use the old value nor place a point at a finite residue.
+live("steps reject nonfinite intermediate values after an edit", () =>
+  Effect.gen(function* () {
+    const variables = [
+      size("span", "50 mm"),
+      size("pitch", "10 mm"),
+      size("offset", "5 mm + #span / ceil(#span / #pitch)"),
+    ];
+    const agent = yield* connect([], [{ ...sizes, variables }]);
+    const { revision } = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [setSpan("0 mm", { name: "pitch" })],
+    });
+    expect(
+      yield* agent.refusal("cad_edit", {
+        revision,
+        steps: "sketch face on Top\n  circle c #offset,0 d 5",
+      }),
+    ).toMatch(/#offset.*cannot calculate/);
+    expect(agent.drafts.get(mine)?.revision).toBe(revision);
+  }),
+);
+
+// A local assignment may use the table's count, then shadow it. Keep
+// earlier lengths intact, and never interpret a count itself as a length.
+live("steps carry counts through ordered feature assignments", () =>
+  Effect.gen(function* () {
+    const variables = [
+      size("span", "50 mm"),
+      { ...size("count", "2"), type: "NUMBER", value: "2.0" },
+    ];
+    const agent = yield* connect(
+      [
+        lengthVariable("pitch", "#span / #count"),
+        {
+          ...lengthVariable("count", ""),
+          parameters: [
+            choice("mode", "ASSIGNED"),
+            choice("variableType", "NUMBER"),
+            text("name", "count"),
+            quantity("numberValue", "5"),
+          ],
+        },
+        lengthVariable("next", "#span / #count"),
+      ],
+      [{ ...sizes, variables }],
+    );
+    const draw = (x: string) => `sketch face on Top\n  circle c #${x},#next d 5`;
+    expect(yield* agent.refusal("cad_edit", { revision: 1, steps: draw("count") })).toMatch(
+      /#count.*length/,
+    );
+    yield* agent.call("cad_edit", { revision: 1, steps: draw("pitch") });
+    expect(featureIn(agent.drafts, "face").entities).toMatchObject([
+      { geometry: { xCenter: expect.closeTo(0.025, 9), yCenter: expect.closeTo(0.01, 9) } },
+    ]);
+  }),
+);
 
 live("finds dimensions that would put a hole on the other side, and says how to turn them", () =>
   Effect.gen(function* () {
@@ -6120,6 +6703,10 @@ it("works out plain lengths, and nothing it is not sure about", () => {
     ["2 in / 2 + 0.4 in", 0.03556],
     ["9.5*mm", 0.0095],
     ["(3/4) in", 0.01905],
+    ["sqrt(4) mm", 0.002],
+    ["sqrt(#width ^ 2 - (3 cm) ^ 2)", 0.04],
+    ["#width ^ 2 / (25 mm)", 0.1],
+    ["2 * #width / PI", 0.1 / Math.PI],
   ] as const)
     expect(lengthOf(text, variables), text).toBeCloseTo(meters, 9);
   for (const text of [
@@ -6131,7 +6718,12 @@ it("works out plain lengths, and nothing it is not sure about", () => {
     "1/2 in",
     "30 deg",
     "2 mm * 3 mm",
-    "sqrt(4) mm",
+    "sqrt(4 mm)",
+    "sqrt(-(4 mm) ^ 2)",
+    "sqrt((4 mm) ^ 2 + 2 mm)",
+    "#width ^ 2",
+    "#width ^ (2 mm)",
+    "sqrt(4) mm extra",
     "5 mm)",
   ])
     expect(lengthOf(text, variables), text).toBeNull();

@@ -19,7 +19,7 @@ export const METERS: ReadonlyMap<string, number> = new Map(
   ).flatMap(([names, meters]) => names.map((name) => [name, meters] as const)),
 );
 const TOKEN =
-  /\s*(?:(?<number>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)|#(?<variable>[A-Za-z_]\w*)|(?<word>[A-Za-z_]\w*)|(?<string>"(?:[^"\\]|\\.)*")|(?<operator>&&|\|\||\?\?|==|!=|<=|>=|[-+*/%^~<>!?:.,()[\]]))/y;
+  /\s*(?:(?<number>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)|#(?<variable>[\p{L}_][\p{L}\p{N}_]*)|(?<word>[A-Za-z_]\w*)|(?<string>"(?:[^"\\]|\\.)*")|(?<operator>&&|\|\||\?\?|==|!=|<=|>=|[-+*/%^~<>!?:.,()[\]]))/uy;
 const CLOSES: Readonly<Record<string, string>> = { ")": "(", "]": "[" };
 
 export interface ParsedExpression {
@@ -115,13 +115,14 @@ interface Quantity {
 /** Longer ones are not worth reading, and could nest too deep to. */
 const MAX_LENGTH_TEXT = 500;
 
-/**
- * The length in meters of plain arithmetic such as `#width / 2 + 3 mm`, with `variables` in meters.
- * Null for anything else, a function or `1 1/2 in` for example: callers then know nothing about it.
- */
-export const lengthOf = (text: string, variables: ReadonlyMap<string, number>): number | null => {
+/** Bounded arithmetic on lengths and counts. Keep units through intermediate areas and ratios. */
+export const quantityOf = (
+  text: string,
+  variables: ReadonlyMap<string, number>,
+  counts?: ReadonlyMap<string, number>,
+): Quantity | null => {
   if (text.length > MAX_LENGTH_TEXT) return null;
-  const tokens = [...text.trim().matchAll(new RegExp(TOKEN.source, "gy"))];
+  const tokens = [...text.trim().matchAll(new RegExp(TOKEN.source, "guy"))];
   if (tokens.map(([token]) => token).join("") !== text.trim()) return null;
   let at = 0;
   const take = (...operators: ReadonlyArray<string>) => {
@@ -135,38 +136,67 @@ export const lengthOf = (text: string, variables: ReadonlyMap<string, number>): 
     if (meters !== undefined) at += 1;
     return meters;
   };
+  const raised = (base: Quantity): Quantity | null => {
+    if (!Number.isFinite(base.value)) return null;
+    if (!take("^")) return base;
+    const exponent = Number(tokens[at++]?.groups?.number);
+    if (!Number.isSafeInteger(exponent) || exponent > 8) return null;
+    const value = base.value ** exponent;
+    const power = base.power * exponent;
+    return Number.isFinite(value) && Number.isSafeInteger(power) ? { value, power } : null;
+  };
   const operand = (): Quantity | null => {
     if (take("-")) {
       const inner = operand();
       return inner && { ...inner, value: -inner.value };
+    }
+    const word = tokens[at]?.groups?.word;
+    if (word === "sqrt" || word === "floor" || word === "ceil") {
+      at++;
+      if (!take("(")) return null;
+      const inner = sum();
+      if (!take(")") || !inner || inner.power % 2 !== 0) return null;
+      if (word === "sqrt")
+        return inner.value < 0
+          ? null
+          : withUnit({ value: Math.sqrt(inner.value), power: inner.power / 2 });
+      return inner.power === 0 ? withUnit({ value: Math[word](inner.value), power: 0 }) : null;
     }
     if (take("(")) {
       const inner = sum();
       return take(")") ? withUnit(inner) : null;
     }
     const alone = unit();
-    if (alone !== undefined) return { value: alone, power: 1 };
+    if (alone !== undefined) return raised({ value: alone, power: 1 });
     const { number, variable } = tokens[at++]?.groups ?? {};
+    if (word === "PI") return raised({ value: Math.PI, power: 0 });
     if (number !== undefined) return withUnit({ value: Number(number), power: 0 });
-    const value = variables.get(variable ?? "");
-    return value === undefined ? null : { value, power: 1 };
+    if (!variable) return null;
+    const value = variables.get(variable);
+    if (value !== undefined) return raised({ value, power: 1 });
+    const count = counts?.get(variable);
+    return count === undefined ? null : raised({ value: count, power: 0 });
   };
   const withUnit = (quantity: Quantity | null): Quantity | null => {
     const meters = unit();
-    return meters === undefined
-      ? quantity
-      : quantity && { value: quantity.value * meters, power: quantity.power + 1 };
+    if (!quantity || !Number.isFinite(quantity.value)) return null;
+    if (meters === undefined) return raised(quantity);
+    // As in FeatureScript, 4 mm^2 means 4 * (mm^2).
+    const factor = raised({ value: meters, power: 1 });
+    if (!factor) return null;
+    const value = quantity.value * factor.value;
+    return Number.isFinite(value) ? { value, power: quantity.power + factor.power } : null;
   };
   const product = () => {
     let left = operand();
     for (let sign = take("*", "/"); sign !== null; sign = take("*", "/")) {
       const right = operand();
+      if (!left || !right || (sign === "/" && right.value === 0)) return null;
       left =
-        left &&
-        right &&
-        (sign === "*"
+        sign === "*"
           ? { value: left.value * right.value, power: left.power + right.power }
-          : { value: left.value / right.value, power: left.power - right.power });
+          : { value: left.value / right.value, power: left.power - right.power };
+      if (!Number.isFinite(left.value) || !Number.isSafeInteger(left.power)) return null;
     }
     return left;
   };
@@ -174,15 +204,18 @@ export const lengthOf = (text: string, variables: ReadonlyMap<string, number>): 
     let left = product();
     for (let sign = take("+", "-"); sign !== null; sign = take("+", "-")) {
       const right = product();
-      left =
-        left && right && left.power === right.power
-          ? { ...left, value: left.value + (sign === "+" ? right.value : -right.value) }
-          : null;
+      if (!left || !right || left.power !== right.power) return null;
+      left = { power: left.power, value: left.value + (sign === "+" ? right.value : -right.value) };
+      if (!Number.isFinite(left.value)) return null;
     }
     return left;
   };
   const result = sum();
-  return result?.power === 1 && at === tokens.length && Number.isFinite(result.value)
-    ? result.value
-    : null;
+  return result && at === tokens.length && Number.isFinite(result.value) ? result : null;
+};
+
+/** A length in meters, or null if its value or units are unknown. */
+export const lengthOf = (text: string, variables: ReadonlyMap<string, number>): number | null => {
+  const result = quantityOf(text, variables);
+  return result?.power === 1 ? result.value : null;
 };

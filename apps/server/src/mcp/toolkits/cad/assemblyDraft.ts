@@ -73,26 +73,29 @@ const viewOf = (robot: Robot, draft: CadDraft | null) => {
   return { ...robot, draft, variables, revisionKey: `A${robot.revision}-${draft?.revision ?? 0}` };
 };
 type View = ReturnType<typeof viewOf>;
+const viewOrNone = Effect.fnUntraced(function* (threadId: ThreadId, waitForSizes = false) {
+  const assemblies = yield* CadAssemblies.CadAssemblies;
+  const robot = yield* assemblies.read({ threadId, waitForSizes }).pipe(
+    Effect.catchIf(
+      (error) => error._tag === "CadRequestError" && error.reason === "no-assembly",
+      () => Effect.succeed(null),
+    ),
+    Effect.mapError(failure),
+  );
+  return robot && viewOf(robot, yield* draftOrNone(threadId));
+});
 const view = Effect.fnUntraced(function* (
   threadId: ThreadId,
-  argument: "part" | "variable" | "revision",
+  argument: "part" | "revision",
   waitForSizes = false,
 ) {
-  const assemblies = yield* CadAssemblies.CadAssemblies;
-  const robot = yield* assemblies
-    .read({ threadId, waitForSizes })
-    .pipe(
-      Effect.mapError((error) =>
-        error._tag === "CadRequestError" && error.reason === "no-assembly"
-          ? invalid(
-              argument === "revision"
-                ? "Use the whole number revision from cad_read for this draft."
-                : `${argument} is only for an assembly. Omit ${argument} to work with this draft.`,
-            )
-          : failure(error),
-      ),
-    );
-  return viewOf(robot, yield* draftOrNone(threadId));
+  const robot = yield* viewOrNone(threadId, waitForSizes);
+  if (robot) return robot;
+  return yield* invalid(
+    argument === "revision"
+      ? "Use the whole number revision from cad_read for this draft."
+      : "part is only for an assembly. Omit part to work with this draft.",
+  );
 });
 
 const sizesWarning = (robot: Robot) =>
@@ -155,7 +158,8 @@ export const readSizes = Effect.fnUntraced(function* (
   variable: string,
   cursor: number,
 ) {
-  const robot = yield* view(threadId, "variable");
+  const robot = yield* viewOrNone(threadId);
+  if (!robot) return null;
   const { variables, revisionKey } = robot;
   const warning = sizesWarning(robot);
   const wanted = fromBrief(variable).toLowerCase().replace(/^#/, "");

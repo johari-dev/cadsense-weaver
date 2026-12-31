@@ -130,20 +130,25 @@ const conditionOf = (expression: Expression, definition: string): Condition => {
     .reduce((all, next) => ["and", all, next]);
 };
 
-const rulesOf = (statement: Statement | null, definition: string): readonly Rule[] => {
+const rulesOf = (
+  statement: Statement | null,
+  definition: string,
+  quantities?: Map<string, string>,
+): readonly Rule[] => {
   switch (statement?.kind) {
     case "Block":
-      return statement.body.flatMap((inner) => rulesOf(inner, definition));
+      return statement.body.flatMap((inner) => rulesOf(inner, definition, quantities));
     case "Annotated":
-      return rulesOf(statement.statement, definition);
+      return rulesOf(statement.statement, definition, quantities);
     case "If": {
-      const then = rulesOf(statement.consequent, definition);
-      const otherwise = rulesOf(statement.alternate, definition);
+      const then = rulesOf(statement.consequent, definition, quantities);
+      const otherwise = rulesOf(statement.alternate, definition, quantities);
       return then.length + otherwise.length === 0
         ? []
         : [["if", conditionOf(statement.test, definition), then, otherwise]];
     }
     case "ForIn": {
+      // A list item's fields are not inputs on the feature itself.
       const list = fieldOf(statement.iterable, definition);
       const rules = list === null ? [] : rulesOf(statement.body, statement.value);
       return list === null || rules.length === 0 ? [] : [["each", list, rules]];
@@ -151,7 +156,7 @@ const rulesOf = (statement: Statement | null, definition: string): readonly Rule
     case "ExpressionStatement": {
       const { expression } = statement;
       const predicate = predicateOf(expression, definition);
-      if (predicate) return rulesOf(predicate.body, predicate.definition);
+      if (predicate) return rulesOf(predicate.body, predicate.definition, quantities);
       if (expression.kind === "Is") {
         const id = fieldOf(expression.value, definition);
         const { name } = expression.type;
@@ -162,7 +167,13 @@ const rulesOf = (statement: Statement | null, definition: string): readonly Rule
       if (expression.kind === "Call" && expression.callee.kind === "Identifier") {
         const id = fieldOf(expression.args[0], definition);
         if (id === null) return [];
-        if (QUANTITIES.has(expression.callee.name)) return [["input", id, "quantity"]];
+        if (QUANTITIES.has(expression.callee.name)) {
+          const kind = expression.callee.name;
+          if (quantities?.has(id) && quantities.get(id) !== kind)
+            throw new Error(`Conflicting quantity declarations for ${id}`);
+          quantities?.set(id, kind);
+          return [["input", id, "quantity"]];
+        }
         return [["unchecked", id]];
       }
       return [];
@@ -237,12 +248,23 @@ const featuresIn = (file: (typeof files)[number]) => {
     if (defaults?.kind === "Map")
       for (const { key, value } of defaults.entries)
         if (key.kind === "String") filledIn[key.value] = literalOf(value);
-    const rules = rulesOf(lambda.precondition, "definition");
+    const quantities = new Map<string, string>();
+    const rules = rulesOf(lambda.precondition, "definition", quantities);
     const text = JSON.stringify(rules);
     const selections = [...new Set(verifiedSelections(file))].filter((id) =>
       text.includes(`["input","${id}","query"]`),
     );
-    return [[name, { defaults: filledIn, rules, selections }] as const];
+    return [
+      [
+        name,
+        {
+          defaults: filledIn,
+          rules,
+          selections,
+          ...(quantities.size && { quantities: Object.fromEntries(quantities) }),
+        },
+      ] as const,
+    ];
   });
 };
 const features = files.flatMap(featuresIn);

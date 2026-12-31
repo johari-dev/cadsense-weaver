@@ -27,7 +27,11 @@ interface Term {
 }
 
 /** Reads a length. `lengths` has the variables in meters. Throws a message for the agent. */
-export const readFormula = (text: string, lengths: ReadonlyMap<string, number>): Formula => {
+export const readFormula = (
+  text: string,
+  lengths: ReadonlyMap<string, number>,
+  missing?: (name: string) => string,
+): Formula => {
   const tokens: Array<string> = [];
   for (TOKEN.lastIndex = 0; TOKEN.lastIndex < text.trimEnd().length;) {
     const found = TOKEN.exec(text);
@@ -35,6 +39,11 @@ export const readFormula = (text: string, lengths: ReadonlyMap<string, number>):
     tokens.push(found[0].trim());
   }
   let at = 0;
+  // A second division can turn an infinite divisor back into a finite result.
+  const finite = (value: number) => {
+    if (!Number.isFinite(value)) throw new Error(`"${text}" is no length`);
+    return value;
+  };
   const inBrackets = ({ text: one, kind }: Term) => (kind === "sum" ? `(${one})` : one);
   /** Behind an operator, where two signs in a row are hard to read. */
   const behind = (term: Term, operator: string) =>
@@ -62,15 +71,26 @@ export const readFormula = (text: string, lengths: ReadonlyMap<string, number>):
     }
     if (token?.startsWith("#")) {
       const meters = lengths.get(token.slice(1));
-      if (meters === undefined) throw new Error(`there is no length ${token} before this step`);
-      return { text: token, value: meters * 1000, isLength: true, isPlain: false, kind: "one" };
+      if (meters === undefined)
+        throw new Error(
+          missing?.(token.slice(1)) ?? `there is no length ${token} before this step`,
+        );
+      return {
+        text: token,
+        value: finite(meters * 1000),
+        isLength: true,
+        isPlain: false,
+        kind: "one",
+      };
     }
+    if (token === "PI")
+      return { text: token, value: Math.PI, isLength: false, isPlain: true, kind: "one" };
     if (token === undefined || !/^[\d.]/.test(token)) throw new Error(`"${text}" is no length`);
     const meters = METERS.get(tokens[at] ?? "");
     const written = meters === undefined ? token : `${token} ${tokens[at++]}`;
     return {
       text: written,
-      value: Number(token) * (meters === undefined ? 1 : meters * 1000),
+      value: finite(Number(token) * (meters === undefined ? 1 : meters * 1000)),
       isLength: meters !== undefined,
       isPlain: true,
       kind: "one",
@@ -85,7 +105,7 @@ export const readFormula = (text: string, lengths: ReadonlyMap<string, number>):
         throw new Error(`"${text}" is no length, because it multiplies or divides by one`);
       left = {
         text: `${inBrackets(left)} ${operator} ${behind(right, operator)}`,
-        value: operator === "*" ? left.value * right.value : left.value / right.value,
+        value: finite(operator === "*" ? left.value * right.value : left.value / right.value),
         isLength: left.isLength || right.isLength,
         isPlain: left.isPlain && right.isPlain,
         kind: "product",
@@ -102,7 +122,7 @@ export const readFormula = (text: string, lengths: ReadonlyMap<string, number>):
       const [one, other] = isLength ? [asLength(left), asLength(right)] : [left, right];
       left = {
         text: `${one.text} ${operator} ${behind(other, operator)}`,
-        value: operator === "+" ? one.value + other.value : one.value - other.value,
+        value: finite(operator === "+" ? one.value + other.value : one.value - other.value),
         isLength,
         isPlain: one.isPlain && other.isPlain,
         kind: "sum",
@@ -111,7 +131,7 @@ export const readFormula = (text: string, lengths: ReadonlyMap<string, number>):
     return left;
   };
   const read = asLength(sum());
-  if (at < tokens.length || !Number.isFinite(read.value)) throw new Error(`"${text}" is no length`);
+  if (at < tokens.length) throw new Error(`"${text}" is no length`);
   return read.isPlain ? plain(read.value) : { text: read.text, mm: read.value, isPlain: false };
 };
 

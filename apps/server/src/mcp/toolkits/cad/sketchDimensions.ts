@@ -1,12 +1,18 @@
 import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
+import {
+  changeableStudioOf,
+  expressionOf,
+  uncertainNames,
+  VARIABLE_REFERENCE,
+} from "@t3tools/shared/cadVariables";
 import type * as Schema from "effect/Schema";
 
 import { insertedVariables } from "../../../cad/mirror/variableChanges.ts";
 import type { CadProblem } from "./check.ts";
-import { lengthOf } from "./expression.ts";
+import { lengthOf, quantityOf } from "./expression.ts";
 import { inputsOf, isObject, type JsonObject } from "./feature.ts";
+import { closestNames } from "./requiredInputs.ts";
 
 type Json = Schema.Json;
 type Point = readonly [x: number, y: number];
@@ -116,23 +122,32 @@ const setLength = (
   else into.set(name, length);
 };
 
-function assignLength(feature: JsonObject, lengths: Map<string, number>) {
+function assignLength(
+  feature: JsonObject,
+  lengths: Map<string, number>,
+  counts?: Map<string, number>,
+) {
   if (feature.featureType !== "assignVariable" || feature.suppressed === true) return;
   const inputs = inputsOf(feature.parameters);
   const name = textOf(inputs.get("name"));
   if (!name) return;
   // A measured distance, for example, is only known to Onshape.
   const typed = (inputs.get("mode")?.value ?? "ASSIGNED") === "ASSIGNED";
-  const expr = inputs.get("lengthValue")?.expression;
-  setLength(
-    name,
-    typed && inputs.get("variableType")?.value === "LENGTH" ? expr : undefined,
-    lengths,
-  );
+  const type = inputs.get("variableType")?.value;
+  const expr = inputs.get(type === "NUMBER" ? "numberValue" : "lengthValue")?.expression;
+  const result = typed && typeof expr === "string" ? quantityOf(expr, lengths, counts) : null;
+  lengths.delete(name);
+  counts?.delete(name);
+  if (type === "LENGTH" && result?.power === 1) lengths.set(name, result.value);
+  if (type === "NUMBER" && result?.power === 0) counts?.set(name, result.value);
 }
 
-/** Lengths the variables before a feature stand for, in meters. */
-export const lengthsBefore = (draft: CadDraft, earlier: ReadonlyArray<JsonObject>) => {
+/** Lengths in meters. When checking a quantity's units, retain the counts in the same scope too. */
+export const lengthsBefore = (
+  draft: CadDraft,
+  earlier: ReadonlyArray<JsonObject>,
+  numbers = new Map<string, number>(),
+) => {
   const lengths = new Map<string, number>();
   for (const table of draft.variableTables) {
     if (!table.variableStudioReference) continue;
@@ -140,24 +155,100 @@ export const lengthsBefore = (draft: CadDraft, earlier: ReadonlyArray<JsonObject
     const studio = draft.variableStudios.find((one) => one.elementId === elementId);
     // Worked out in the whole table, because the part may not have all the rows that one of its own needs.
     const inTable = new Map<string, number>();
+    const counts = new Map<string, number>();
+    const changed = new Set<string>();
     const uncertain = uncertainNames(draft, table);
     for (const row of studio?.variables ?? table.variables) {
       const { name } = row;
       const change = draft.variableChanges.find(
         (one) => one.elementId === elementId && one.name === name,
       );
-      const now = change?.expression ?? expressionOf(row) ?? undefined;
-      setLength(name, uncertain.has(name) ? undefined : now, inTable);
+      const now = change?.expression ?? expressionOf(row);
+      if (
+        change ||
+        uncertain.has(name) ||
+        (now && Array.from(now.matchAll(VARIABLE_REFERENCE)).some(([, ref]) => changed.has(ref!)))
+      )
+        changed.add(name);
+      let result = now && !uncertain.has(name) ? quantityOf(now, inTable, counts) : null;
+      // An unsupported function can still supply an input to a later row. Never use
+      // its synced answer once any upstream value has changed.
+      if (
+        !result &&
+        row.value &&
+        now &&
+        !changed.has(name) &&
+        /\b(?!(?:sqrt|floor|ceil)\b)\w+\s*\(/.test(now)
+      )
+        result = quantityOf(row.value, new Map());
+      inTable.delete(name);
+      counts.delete(name);
+      if (result?.power === 1 && row.type === "LENGTH") inTable.set(name, result.value);
+      if (result?.power === 0 && row.type === "NUMBER") counts.set(name, result.value);
     }
     for (const { name } of table.variables) {
       const length = inTable.get(name);
       if (length === undefined) lengths.delete(name);
       else lengths.set(name, length);
+      const count = counts.get(name);
+      if (count === undefined) numbers.delete(name);
+      else numbers.set(name, count);
     }
   }
-  for (const feature of earlier) assignLength(feature, lengths);
+  for (const feature of earlier) assignLength(feature, lengths, numbers);
   return lengths;
 };
+
+/** Explain a failed step using only the lengths in scope at that point in the feature list. */
+export function missingLength(
+  draft: CadDraft,
+  name: string,
+  lengths: ReadonlyMap<string, number>,
+  features: readonly JsonObject[],
+  at: number,
+) {
+  const places = new Map<string, string>();
+  for (const table of draft.variableTables) {
+    if (!table.variableStudioReference) continue;
+    const id = changeableStudioOf(table);
+    const studio = draft.variableStudios.find((s) => s.elementId === id);
+    for (const row of table.variables)
+      places.set(
+        row.name,
+        studio ? `Variable Studio ${JSON.stringify(studio.name)}` : "a Variable Studio",
+      );
+  }
+  let assignment: string | undefined;
+  let elsewhere: string | undefined;
+  for (const [i, feature] of features.entries()) {
+    const inputs = inputsOf(feature.parameters);
+    if (feature.featureType === "assignVariable") {
+      const key = textOf(inputs.get("name"));
+      if (!key) continue;
+      const place = `feature ${String(feature.featureId)}`;
+      if (!feature.suppressed && i < at) places.set(key, place);
+      else if (key === name && i === at && !feature.suppressed)
+        assignment = `#${name} is set by ${place} and has no value before this assignment`;
+      else if (key === name)
+        elsewhere = `#${name} is set by ${place}, which is ${feature.suppressed ? "suppressed" : "after this step"}`;
+    } else if (inputs.has(name)) {
+      elsewhere ??= `${name} is an input on feature ${String(feature.featureId)}, not a variable`;
+    }
+  }
+  const place = places.get(name);
+  const other = draft.variableStudios.find((s) => s.variables.some((v) => v.name === name));
+  const why = place
+    ? `#${name} exists in ${place}, but this step cannot calculate a length for it`
+    : (assignment ??
+      (other
+        ? `#${name} is in Variable Studio ${JSON.stringify(other.name)}, not in this part`
+        : (elsewhere ?? `there is no length #${name} before this step`)));
+  const near = closestNames(name, lengths.keys()).map(
+    (key) =>
+      `#${key} = ${Number((lengths.get(key)! * 1000).toPrecision(10))} mm (${places.get(key) ?? "this part"})`,
+  );
+  return near.length ? why + ". Closest available lengths: " + near.join(", ") : why;
+}
 
 /** Agents round what they draw. */
 const TOLERANCE = 1e-5;

@@ -1,11 +1,15 @@
-import type { OnshapeFeature } from "@t3tools/contracts";
+import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
+import { changeableStudioOf, VARIABLE_REFERENCE } from "@t3tools/shared/cadVariables";
 import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
+import { quantityOf } from "./expression.ts";
 import { inputsOf, isObject, type JsonObject } from "./feature.ts";
 import { type Formula, minus, plain, plus, readFormula, times } from "./formula.ts";
+import { quantityType } from "./requiredInputs.ts";
+import { missingLength } from "./sketchDimensions.ts";
 import type { CadEdit } from "./tools.ts";
 
 type Json = Schema.Json;
@@ -525,6 +529,7 @@ const readOutline = (
   sketch: JsonObject,
   id: string,
   lengths: ReadonlyMap<string, number>,
+  repair?: { readonly which: string; readonly formula: Formula },
 ): Drawn | null => {
   const { entities, own, others } = partsOf(sketch, id);
   const middle = `${id}.middle`;
@@ -550,8 +555,12 @@ const readOutline = (
 
   const sizeOf = (one: JsonObject): Formula | null => {
     const { expression } = inputsOf(one.parameters).get("length") ?? {};
-    const read = Result.try(() => readFormula(String(expression), lengths));
-    return typeof expression === "string" && Result.isSuccess(read) ? read.success : null;
+    if (typeof expression !== "string") return null;
+    const read = Result.try(() => readFormula(expression, lengths));
+    if (Result.isSuccess(read)) return read.success;
+    // Only the dimension being replaced may have lost its variable. The
+    // outline must still match all the original curves and constraints.
+    return repair && one.entityId === repair.which ? repair.formula : null;
   };
   const sizeCalled = (called: string) => {
     const one = own.find(({ entityId }) => entityId === `${id}.${called}`);
@@ -800,14 +809,25 @@ const isTurned = (sketch: JsonObject, id: string, outline: Outline) => {
     was.some(([x, y], at) => x * now[at]![0] + y * now[at]![1] < 0.8)
   );
 };
-const withSize = (holder: JsonObject, id: string, formula: Formula): JsonObject | null => {
-  let isFound = false;
-  const parameters = objects(holder.parameters).map((one) =>
-    one.parameterId === id && typeof one.expression === "string"
-      ? ((isFound = true), { ...one, expression: formula.text })
-      : one,
-  );
-  return isFound ? { ...holder, parameters } : null;
+const LENGTH_CONSTRAINTS = new Set([
+  "LENGTH",
+  "DIAMETER",
+  "RADIUS",
+  "DISTANCE",
+  "CENTERLINE_DIMENSION",
+  "MAJOR_DIAMETER",
+  "MINOR_DIAMETER",
+]);
+
+const dimensionType = (constraint: JsonObject) => {
+  if (LENGTH_CONSTRAINTS.has(String(constraint.constraintType))) return "isLength";
+  return constraint.constraintType === "ANGLE" ? "isAngle" : undefined;
+};
+
+const inputHints = {
+  isAngle: "an angle with a unit such as 45 deg",
+  isInteger: "an integer",
+  isReal: "a unitless number",
 };
 
 const PLANES: Readonly<Record<string, readonly [number, number, number]>> = {
@@ -860,13 +880,22 @@ const NAMED = /\s+"([^"]+)"\s*$/;
 export const readSteps = (
   source: string,
   before: ReadonlyArray<OnshapeFeature>,
-  lengthsOf: (features: ReadonlyArray<JsonObject>) => ReadonlyMap<string, number>,
+  lengthsOf: (
+    features: ReadonlyArray<JsonObject>,
+    counts?: Map<string, number>,
+  ) => ReadonlyMap<string, number>,
+  draft?: CadDraft,
 ): Result.Result<ReadonlyArray<StepEdit>, string> => {
   const edits: Array<StepEdit> = [];
   let features = new Map<string, JsonObject>(before.map((one) => [one.featureId, { ...one }]));
   const { directions, note } = directionsOf(before);
   /** Those that count where the step stands: a variable is only there for the features after it. */
-  let lengths = lengthsOf(before);
+  let atFeature = before.length;
+  const scope = (earlier: readonly JsonObject[], counts?: Map<string, number>) => {
+    atFeature = earlier.length;
+    return lengthsOf(earlier, counts);
+  };
+  let lengths = scope(before);
   const listBefore = (id: string) => {
     const all = [...features.values()];
     return all.slice(
@@ -920,7 +949,12 @@ export const readSteps = (
     }
     return feature;
   };
-  const length = (one: string) => readFormula(one, lengths);
+  const length = (one: string) =>
+    readFormula(
+      one,
+      lengths,
+      draft && ((name) => missingLength(draft, name, lengths, [...features.values()], atFeature)),
+    );
   const spot = (one: string): Spot => {
     const [x, y, ...more] = one.split(",");
     if (!x || !y || more.length > 0)
@@ -1118,8 +1152,56 @@ export const readSteps = (
         `several features set #${name}. Say which: set ${String(old?.featureId)} lengthValue ${value}`,
       );
     if (old !== undefined) return setSize(String(old.featureId), "lengthValue", value);
-    if (lengths.has(name))
-      throw new Error(`#${name} is in a Variable Studio. Use edits with set_variable for it`);
+    // Match the last visible definition, as in lengthsBefore. An unqualified
+    // set_variable can reach a hidden row in a different studio.
+    const visibleTable = (key: string) =>
+      draft?.variableTables.findLast(
+        (one) => one.variableStudioReference && one.variables.some((row) => row.name === key),
+      );
+    const table = visibleTable(name);
+    if (table || lengths.has(name)) {
+      const id = table && changeableStudioOf(table);
+      const studio = draft?.variableStudios.find((one) => one.elementId === id);
+      const row = studio?.variables.find((one) => one.name === name);
+      if (!studio || !row) throw new Error(`#${name} is read-only in this part`);
+      // Only suggest references to earlier rows that mean the same thing in both scopes.
+      const earlier = new Map<string, number>();
+      const references = new Set(
+        Array.from(value.matchAll(VARIABLE_REFERENCE), (match) => match[1]),
+      );
+      for (const other of studio.variables) {
+        if (other.name === name) break;
+        if (!references.has(other.name)) continue;
+        const metres = lengths.get(other.name);
+        if (
+          metres !== undefined &&
+          visibleTable(other.name) === table &&
+          !all.some((one) => isCalled(one, other.name))
+        )
+          earlier.set(other.name, metres);
+      }
+      const formula = Result.try(() => readFormula(value, earlier));
+      const units =
+        row.type === "LENGTH"
+          ? "Include a length unit on bare lengths, for example 0.5 in. Reference only earlier rows in this studio"
+          : row.type === "ANGLE"
+            ? "Include an angle unit, for example 45 deg"
+            : row.type === "NUMBER"
+              ? "Use a unitless number"
+              : "Use the units required by this row";
+      const advice =
+        row.type === "LENGTH" && Result.isSuccess(formula)
+          ? JSON.stringify({
+              action: "set_variable",
+              table: studio.elementId,
+              name,
+              expression: formula.success.text,
+            } satisfies CadEdit)
+          : `set_variable with table "${studio.elementId}". ${units}`;
+      throw new Error(
+        `#${name} is in Variable Studio ${JSON.stringify(studio.name)}. Use ${advice}`,
+      );
+    }
     const formula = length(value);
     // Behind what it uses itself, and ahead of everything that may use it, also of what was there before.
     const used = [...formula.text.matchAll(/#(\w+)/g)].map(([, one]) =>
@@ -1214,9 +1296,31 @@ export const readSteps = (
   };
   const setSize = (id: string, which: string, value: string) => {
     const feature = existing(id);
-    lengths = lengthsOf(listBefore(id));
+    const counts = new Map<string, number>();
+    lengths = scope(listBefore(id), counts);
     const formula = length(value);
-    const own = withSize(feature, which, formula);
+    const withSize = (holder: JsonObject, key: string) => {
+      const declared = holder === feature ? quantityType(feature, key) : dimensionType(holder);
+      let found = false;
+      const parameters = objects(holder.parameters).map((one) => {
+        if (one.parameterId !== key || typeof one.expression !== "string") return one;
+        const kind = one.isInteger === true ? "isInteger" : declared;
+        // Only infer units from the old value for inputs with no known declaration.
+        if (
+          kind !== "isLength" &&
+          (kind || quantityOf(one.expression, lengths, counts)?.power !== 1)
+        ) {
+          const hint = kind ? inputHints[kind] : "the correct units for this input";
+          throw new Error(
+            `${id}.${which} is now ${JSON.stringify(one.expression)}. Steps set only lengths. Use edits with action update and ${hint}`,
+          );
+        }
+        found = true;
+        return { ...one, expression: formula.text };
+      });
+      return found ? { ...holder, parameters } : null;
+    };
+    const own = withSize(feature, which);
     if (own !== null) {
       if (POSITIVE.includes(which) && formula.mm <= 0)
         throw new Error(`${which} has to be more than 0`);
@@ -1231,7 +1335,8 @@ export const readSteps = (
     const constraints = objects(feature.constraints);
     const [, outline = "", called = ""] = /^(.+)\.(\w+)$/.exec(which) ?? [];
     const { entities } = partsOf(feature, outline);
-    const known = entities.length === 0 ? null : readOutline(feature, outline, lengths);
+    const known =
+      entities.length === 0 ? null : readOutline(feature, outline, lengths, { which, formula });
     if (known !== null) {
       const now = resized(known, called, formula);
       if (now === null)
@@ -1241,7 +1346,10 @@ export const readSteps = (
       return write(withOutline(feature, outline, outlineAs(outline, now)));
     }
     const at = constraints.findIndex(({ entityId }) => entityId === which);
-    const held = constraints[at] && withSize(constraints[at], "length", formula);
+    const constraint = constraints[at];
+    const held =
+      constraint &&
+      withSize(constraint, constraint.constraintType === "ANGLE" ? "angle" : "length");
     if (held) {
       if (entities.length > 0 && OWN.test(called))
         throw new Error(`${outline} is not as a step draws it, so use edits for this sketch`);
@@ -1272,9 +1380,9 @@ export const readSteps = (
     const line = (isRaw ? lines[at]! : lines[at]!.replace(/(^|\s)\/\/.*$/, "")).trimEnd();
     if (line.trim() === "") continue;
     try {
-      lengths = lengthsOf([...features.values()]);
+      lengths = scope([...features.values()]);
       if (/^\s/.test(line) && sketchId !== null) {
-        lengths = lengthsOf(listBefore(sketchId));
+        lengths = scope(listBefore(sketchId));
         write(drawIn(existing(sketchId), closeUp(line.trim()), isChange));
         continue;
       }
