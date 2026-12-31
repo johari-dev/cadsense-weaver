@@ -283,7 +283,7 @@ function compare({ was, effects, bodies, names }: Prepared, after: Rebuilt): Cha
       if (finished.size === targets.size) cutTargets.set(one.id, finished);
       if (targets.size) changedInputs.add(one.id);
     }
-    if (one.isOut !== old.isOut) return features.add(one.id);
+    if (one.isOut !== old.isOut || one.lost !== old.lost) return features.add(one.id);
     if (one.isOut) {
       // What it does isn't seen, so neither is that something is made before it now and not after.
       const earlier = is.features.slice(0, index).filter(({ id }) => was.at.has(id));
@@ -693,6 +693,8 @@ interface Read {
   readonly found: string;
   readonly direct: number | null;
   readonly repeated?: readonly string[];
+  /** For one that repeats others: the sizes they use that aren't known any more, as they were. */
+  readonly lost?: number;
   readonly scope?: ReturnType<typeof cutInputs>;
   readonly copies?: ReturnType<typeof repeatedCutsOf>;
 }
@@ -732,8 +734,23 @@ function read(
     return same ?? shape;
   };
   const before: { one: Read; parts: ReadonlySet<string>; isSketch: boolean }[] = [];
-  /** By name, the last feature that was left out and may have set it. */
-  const unset = new Map<string, Read>();
+  /** What these features are given, and all that they repeat in turn. What they are called is no input. */
+  const inputsOf = (ids: readonly string[]) => {
+    const all = new Set(ids);
+    const inputs: unknown[] = [];
+    for (const id of all) {
+      const { name: _, ...given } = byId.get(id) ?? { name: "", parameters: [] };
+      inputs.push(given);
+      for (const { featureIds = [] } of given.parameters)
+        for (const one of featureIds) all.add(one);
+    }
+    return inputs;
+  };
+  /**
+   * By name, the last feature that was left out and may have set it, and what it was before that. It
+   * may not have, or Onshape rolls it back when it fails. Then what uses the name depends on that value.
+   */
+  const unset = new Map<string, { readonly by: Read; readonly was: string | number }>();
   const features = rebuild.features.map(({ featureId: id }, index): Read => {
     const { name: _, ...feature } = byId.get(id)!;
     const {
@@ -761,9 +778,18 @@ function read(
     // their inputs even for a copy that failed and left no operations behind.
     const reapply = valueOf("fullFeaturePattern") ?? feature.featureType === "mirror";
     const reapplied = !isOut && reapply ? features.map((key) => byId.get(key)) : [];
-    const inputsHere = reapplied.length ? JSON.stringify([text, reapplied]) : text;
+    const repeated = reapply ? inputsOf(features) : [];
+    const inputsHere = repeated.length ? JSON.stringify([text, repeated]) : text;
     const keys = new Set([...inputsHere.matchAll(/#([A-Za-z_]\w*)/g)].map((match) => match[1]!));
     const explicit = [...keys].map((key) => [key, keyOf(model.getVariable(key))]);
+    // Std repeats what it can and leaves out the rest without a word. So a size that isn't known any more
+    // doesn't show in what came out.
+    const lost = [...(repeated.length ? keys : [])].flatMap((key) => {
+      const last = unset.get(key);
+      return last && !variablesOf(model).has(key)
+        ? [[key, last.by.text, last.by.found, last.was]]
+        : [];
+    });
     if (!isOut && !picks.length && !features.length) {
       return {
         id,
@@ -930,6 +956,7 @@ function read(
         ...(scope && { scope }),
         ...(copies && { copies }),
         ...(features.length && { repeated: features }),
+        ...(lost.length && { lost: nameOf(JSON.stringify(lost)) }),
       };
       if (scope && valueOf("defaultScope") === false && valueOf("operationType") === "REMOVE")
         cuts.set(id, one);
@@ -942,8 +969,8 @@ function read(
       reads(key) ? [`${key}=${value}`] : [],
     );
     // One without a value is what the feature that would have set it was given.
-    const missing = [...unset].flatMap(([key, by]) =>
-      !variables.has(key) && reads(key) ? [[key, by.text, by.found] as const] : [],
+    const missing = [...unset].flatMap(([key, { by, was }]) =>
+      !variables.has(key) && reads(key) ? [[key, by.text, by.found, was] as const] : [],
     );
     // One that uses something that was left out works on the part that was worked on by that, or on what
     // that would have made, which is told by its id. A sketch is only looked at.
@@ -979,7 +1006,13 @@ function read(
       found: String(nameOf(found)),
     };
     before.push({ one, parts, isSketch: feature.btType.startsWith("BTMSketch") });
-    for (const name of namesSetBy(byId.get(id)!)) unset.set(name, one);
+    for (const name of namesSetBy(byId.get(id)!)) {
+      const last = unset.get(name);
+      const was =
+        variables.get(name) ??
+        nameOf(JSON.stringify(last ? [last.by.text, last.by.found, last.was] : null));
+      unset.set(name, { by: one, was });
+    }
     return one;
   });
   return { features, at: new Map(features.map(({ id }, index) => [id, index])) };
