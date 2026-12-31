@@ -2044,9 +2044,7 @@ it.each([
   await button(says).click();
   expect(app.cad.draft()?.revision).toBe(492);
   if (asks) arrives.resolve();
-  await expect
-    .element(page.getByText(/^The draft changed after this check\. Merging leaves/))
-    .toBeVisible();
+  await expect.element(page.getByText("Your newer changes stay in the draft.")).toBeVisible();
   arrives.resolve();
   expect(sent(app, "merge")).toEqual([]);
 });
@@ -8067,7 +8065,7 @@ it.each([380, 760])("keeps the assembly still under bottom notices at %i px", as
   expect(await at(10)).toEqual(nine);
   expect(await at(100)).toEqual(nine);
   await act(() => app.cad.set({ draft: partOf("4", 303) }));
-  await expect.element(progress.getByText(/Your draft has newer changes/)).toBeVisible();
+  await expect.element(progress.getByText("Your newer changes stay in the draft.")).toBeVisible();
   expect(button("Stop").element().getBoundingClientRect().toJSON()).toEqual(nine[1]);
   await expect.element(button("Send to Onshape and merge")).toBeVisible();
   check();

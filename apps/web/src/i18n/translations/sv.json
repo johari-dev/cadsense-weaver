@@ -2743,12 +2743,10 @@
     " i Onshape."
   ],
   "f47b3a43fabab92a": "Fråga agenten",
-  "c247046823a09042": "Ditt utkast har nyare ändringar som inte ingår i det här.",
   "bb999959a731c504": "Ändringar som görs i utkastet nu ingår inte i det här.",
   "ba887e5397ffa7f7": "Onshape har ändrats sedan du senast synkroniserade.",
   "a3aa4296b9b06940": "Onshape har ändrats sedan du senast synkroniserade, och dina ändringar lades på en nyare version.",
   "7bfd4f28bf44e3bc": "Onshape har ändrats sedan du senast synkroniserade, så dina ändringar lades på en nyare version. Granska resultatet innan du slår samman.",
-  "a9505767ae7b5201": "Utkastet ändrades efter den här kontrollen. Sammanslagningen tar inte med de nyare ändringarna, och nästa synkronisering tar bort dem. Behåll dem genom att kassera och skicka igen.",
   "9f063fde7a099177": "Visa delen",
   "d8ff1e402733d544": "Den ombyggda modellen finns inte här, så titta på den tillfälliga grenen i Onshape.",
   "4980b06457cbc3b8": "Kontrollera vad som hände",
@@ -4494,6 +4492,7 @@
   "115c69de3202f664": "Öppna",
   "8d1896d6fbb7bedf": "De här ändringarna gäller en annan Part Studio, inte den del du har öppen.",
   "460f7efebeba46e8": "Vissa ändringar i arbetsfilerna kunde inte läsas, så de finns inte i utkastet. Rätta dem innan du skickar.",
+  "60fd7447ba2a81e6": "Dina nyare ändringar finns kvar i utkastet.",
   "8cd3abd4cd9845e6": "Den här delen är äldre än sammanställningen. Synkronisera för att uppdatera den.",
   "667293da0ceabbc1": "Den här delen är äldre än sammanställningen. Slutför den här sändningen och synkronisera sedan.",
   "f528505b2ec9ed59": "Du är utloggad från Onshape.",
@@ -4708,6 +4707,7 @@
   "61686342cd2d193a": "Ändringen kanske inte syns",
   "11925256110b5a6d": "Borttaget men visas fortfarande här",
   "ecc9b4a06e1e096a": "Ångrat men visas fortfarande här",
+  "69a495e3863355af": "Tillämpad men inte kontrollerad",
   "df76a796389fba96": "Ännu inte ritat",
   "cafcd2d8b15a8ba8": "Kan inte ritas här ännu",
   "ea34f69e0f79daa2": "Ändringen syns inte",
@@ -4728,6 +4728,7 @@
     " till har tagits bort men visas fortfarande här."
   ],
   "709718f277476dd8": ["”", ["name"], "” har tagits bort men visas fortfarande här."],
+  "3c2d10319eab6ea7": ["”", ["name"], "” är tillämpad här, men kunde inte kontrolleras."],
   "30a2223e423dd390": [
     "”",
     ["missing"],

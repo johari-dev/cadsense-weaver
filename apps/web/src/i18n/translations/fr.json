@@ -2750,12 +2750,10 @@
     " dans Onshape."
   ],
   "f47b3a43fabab92a": "Demander à l'agent",
-  "c247046823a09042": "Votre brouillon contient des modifications plus récentes qui n'en font pas partie.",
   "bb999959a731c504": "Les modifications apportées maintenant au brouillon n'en feront pas partie.",
   "ba887e5397ffa7f7": "Onshape a changé depuis votre dernière synchronisation.",
   "a3aa4296b9b06940": "Onshape a changé depuis votre dernière synchronisation, et vos modifications ont été appliquées à une version plus récente.",
   "7bfd4f28bf44e3bc": "Onshape a changé depuis votre dernière synchronisation : vos modifications ont été appliquées à une version plus récente. Vérifiez le résultat avant de fusionner.",
-  "a9505767ae7b5201": "Le brouillon a changé après cette vérification. La fusion n'inclut pas ces modifications plus récentes, et votre prochaine synchronisation les supprimera. Pour les garder, abandonnez puis envoyez à nouveau.",
   "9f063fde7a099177": "Afficher la pièce",
   "d8ff1e402733d544": "Le modèle reconstruit n'est pas ici. Regardez donc la branche temporaire dans Onshape.",
   "4980b06457cbc3b8": "Vérifier ce qui s'est passé",
@@ -4527,6 +4525,7 @@
   "115c69de3202f664": "Ouvrir",
   "8d1896d6fbb7bedf": "Ces modifications concernent un autre Part Studio, pas la pièce que vous avez ouverte.",
   "460f7efebeba46e8": "Certaines modifications des fichiers de travail n'ont pas pu être lues et ne sont donc pas dans le brouillon. Corrigez-les avant d'envoyer.",
+  "60fd7447ba2a81e6": "Vos modifications plus récentes restent dans le brouillon.",
   "8cd3abd4cd9845e6": "Cette pièce est plus ancienne que l'assemblage. Synchronisez pour la mettre à jour.",
   "667293da0ceabbc1": "Cette pièce est plus ancienne que l'assemblage. Terminez cet envoi, puis synchronisez.",
   "f528505b2ec9ed59": "Vous êtes déconnecté d'Onshape.",
@@ -4747,6 +4746,7 @@
   "61686342cd2d193a": "Modification peut-être non visible",
   "11925256110b5a6d": "Suppression effectuée, mais élément encore visible ici",
   "ecc9b4a06e1e096a": "Modification annulée, mais encore visible ici",
+  "69a495e3863355af": "Appliqué, mais non vérifié",
   "df76a796389fba96": "Pas encore dessiné",
   "cafcd2d8b15a8ba8": "Impossible à dessiner ici pour le moment",
   "ea34f69e0f79daa2": "Modification non visible",
@@ -4771,6 +4771,7 @@
     " autres éléments ont été supprimés mais restent visibles ici."
   ],
   "709718f277476dd8": ["« ", ["name"], " » a été supprimé mais reste visible ici."],
+  "3c2d10319eab6ea7": ["« ", ["name"], " » est appliqué ici, mais n’a pas pu être vérifié."],
   "30a2223e423dd390": [
     "« ",
     ["missing"],

@@ -2725,12 +2725,10 @@
     " in Onshape."
   ],
   "f47b3a43fabab92a": "Ask agent",
-  "c247046823a09042": "Your draft has newer changes that are not part of this.",
   "bb999959a731c504": "Edits made to the draft now will not be part of this.",
   "ba887e5397ffa7f7": "Onshape has changed since you last synced.",
   "a3aa4296b9b06940": "Onshape has changed since you last synced, and your changes were put on a newer version.",
   "7bfd4f28bf44e3bc": "Onshape has changed since you last synced, so your changes were put on a newer version. Look it over before you merge.",
-  "a9505767ae7b5201": "The draft changed after this check. Merging leaves those newer changes out, and your next sync drops them. To keep them, discard and send again.",
   "9f063fde7a099177": "Show the part",
   "d8ff1e402733d544": "The rebuilt model is not here, so look at the temporary branch in Onshape.",
   "4980b06457cbc3b8": "Check what happened",
@@ -4449,6 +4447,7 @@
   "115c69de3202f664": "Open",
   "8d1896d6fbb7bedf": "These changes are for another Part Studio, not for the part you have open.",
   "460f7efebeba46e8": "Some edits to the working files could not be read, so they are not in the draft. Fix them before you send.",
+  "60fd7447ba2a81e6": "Your newer changes stay in the draft.",
   "8cd3abd4cd9845e6": "This part is older than the assembly. Sync to bring it up to date.",
   "667293da0ceabbc1": "This part is older than the assembly. Finish this send, then sync.",
   "f528505b2ec9ed59": "You are signed out of Onshape.",
@@ -4656,6 +4655,7 @@
   "61686342cd2d193a": "May not show the change",
   "11925256110b5a6d": "Deleted but still shown here",
   "ecc9b4a06e1e096a": "Undone but still shown here",
+  "69a495e3863355af": "Applied but unchecked",
   "df76a796389fba96": "Not drawn yet",
   "cafcd2d8b15a8ba8": "Can’t be drawn here yet",
   "ea34f69e0f79daa2": "Doesn’t show the change",
@@ -4676,6 +4676,7 @@
     " more are deleted but still shown here."
   ],
   "709718f277476dd8": ["“", ["name"], "” is deleted but still shown here."],
+  "3c2d10319eab6ea7": ["“", ["name"], "” is applied here, but couldn’t be checked."],
   "30a2223e423dd390": [
     "“",
     ["missing"],

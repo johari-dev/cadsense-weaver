@@ -26,6 +26,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useId, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -79,6 +80,11 @@ interface BatchCardProps {
   readonly unreadableEdits: boolean;
   /** What stands in the way of every action, such as being signed out. */
   readonly notices: ReactNode;
+  /**
+   * Where the lines go that come and go during a send, instead of into its own box. That is at the free end
+   * of the notices, so that none of them pushes away what is there already.
+   */
+  readonly newsPlace?: HTMLElement | null | undefined;
   readonly rebuiltModel: RebuiltModel;
   /** A merge would leave copies of the part behind, on a robot in another document. */
   readonly leavesCopies?: boolean;
@@ -690,8 +696,8 @@ const hasNewerPlaces = ({ batch, robot }: Pick<BatchCardProps, "batch" | "robot"
 
 const NewerChanges = ({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) =>
   hasNewerChanges(batch, draft) ? (
-    <p className="text-warning-foreground">
-      <T>Your draft has newer changes that are not part of this.</T>
+    <p>
+      <T>Your newer changes stay in the draft.</T>
     </p>
   ) : null;
 
@@ -737,12 +743,8 @@ const BuiltOnNewerMain = ({ batch }: Pick<BatchCardProps, "batch">) =>
     </p>
   );
 
-const NewerLeftOut = () => (
-  <T>
-    The draft changed after this check. Merging leaves those newer changes out, and your next sync
-    drops them. To keep them, discard and send again.
-  </T>
-);
+/** The sync after a merge carries them over, or else leaves the draft as it is. See `afterMerge`. */
+const NewerLeftOut = () => <T>Your newer changes stay in the draft.</T>;
 
 /** Merging is held back until the user could have seen the model and what is wrong with it. */
 /** Then the first line says already that others were in the document. */
@@ -1990,6 +1992,9 @@ function NextSend({
   );
 }
 
+const inPlace = (place: HTMLElement | null | undefined, news: ReactNode) =>
+  place ? createPortal(news, place) : news;
+
 /** The current step, elapsed time and a way out until the merge starts. */
 function GoingOn(props: BatchCardProps) {
   const messages = useMessages();
@@ -2016,10 +2021,15 @@ function GoingOn(props: BatchCardProps) {
       className={cn(CAD_SURFACE_CLASS, "flex w-full max-w-75 flex-col gap-1.5 py-1 pr-1 pl-3")}
     >
       <div className="flex flex-col gap-1.5 pr-2 text-muted-foreground empty:hidden">
-        {/* Known since the merge, and nothing that the check could still change. */}
-        <MixedMerge batch={batch} />
-        {notices}
-        <NextSend {...props} />
+        {inPlace(
+          props.newsPlace,
+          <>
+            {/* Known since the merge, and nothing that the check could still change. */}
+            <MixedMerge batch={batch} />
+            {notices}
+            <NextSend {...props} />
+          </>,
+        )}
       </div>
       {/* Reserve the same bottom line through checking, merging and the receipt. */}
       <div className="flex min-h-8 items-center gap-2">
@@ -2085,7 +2095,8 @@ function InMain(props: BatchCardProps) {
   // A skipped edit is still in the draft. Keep the warning and the count visible.
   const skipped = !!batch.agreed?.missingLooks?.length;
   const showDetails = skipped || expanded;
-  const updates = (
+  const updates = inPlace(
+    props.newsPlace,
     <>
       {notices}
       {batch.canQueue || batch.queuedRevision !== undefined ? (
@@ -2093,7 +2104,7 @@ function InMain(props: BatchCardProps) {
       ) : hasNewerChanges(batch, draft) ? (
         <LeftToDo batch={batch} draft={draft} />
       ) : null}
-    </>
+    </>,
   );
   if (batch.finishing === "restoring" && !skipped)
     return (

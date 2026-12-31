@@ -1740,7 +1740,7 @@ it.each([380, 760])("keeps the part still under bottom notices at %i px", async 
   check();
   const sent = batchOf({ _tag: "merged", ...merge }, { agreed: {}, finishing: "updating" });
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4) }));
-  await expect.element(progress.getByText(/Your draft has newer changes/)).toBeVisible();
+  await expect.element(app.panel.getByText("Your newer changes stay in the draft.")).toBeVisible();
   await shot("newer");
   check();
   // A Send only covers the revision that went to Onshape. A later edit can still fail.

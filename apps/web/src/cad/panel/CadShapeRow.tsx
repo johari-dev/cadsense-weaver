@@ -191,10 +191,21 @@ export function CadShapeRow(props: {
     (estimateVisible ? drawingCoverage(copy, props.shownEstimate) : props.check.coverage);
   const omissions =
     estimateVisible || props.retained ? undrawnEdits(coverage) : props.check.missing;
-  // Coverage is in model order. Lead with the latest save still missing
-  // from this picture, but only ever name rows in its actual coverage.
+  const noticeDraft = current ?? saved.draft;
+  // Coverage is in model order. Lead with what misleads most, and among those with the latest save,
+  // but only ever name rows in its actual coverage. Something deleted that is still on screen is worst.
   const rank = (edit: Omissions[number]) => saved.changed.get(editKey(edit))?.revision ?? -1;
-  const latest = omissions.toSorted((a, b) => rank(b) - rank(a));
+  // Then what is known to be missing, what is applied as far as anybody can tell, and what may be off.
+  const weight = (edit: Omissions[number]) => {
+    const action = omissionAction(edit, noticeDraft);
+    if (action === "deleted") return 3;
+    if (action === "unchecked") return 1;
+    return isDoubtful(edit) ? 0 : 2;
+  };
+  const byWeight = (a: Omissions[number], b: Omissions[number]) =>
+    weight(b) - weight(a) || rank(b) - rank(a);
+  const unchecked = (coverage?.features ?? []).filter((edit) => edit.drawn && edit.unchecked);
+  const latest = [...omissions, ...unchecked].sort(byWeight);
   // A later save can start rebuilding before the copy advances. Its
   // progress does not make the previous drawing's omissions pending.
   const noticeResult =
@@ -230,10 +241,9 @@ export function CadShapeRow(props: {
       )
     : [];
   const visibleRows = saved.rows.filter((row) => !hidden.some((edit) => editKey(edit) === row.key));
-  const newRemoval =
-    latest[0] &&
-    rank(latest[0]) === copy.draftRevision &&
-    omissionAction(latest[0], current) !== null;
+  const newRemoval = omissions.some(
+    (edit) => rank(edit) === copy.draftRevision && omissionAction(edit, current) !== null,
+  );
   const delayed = interim || newRemoval;
   const elapsed = useDeadlinePassed(delayed ? saved.deadline : null);
   // A save can arrive before its rows, and their notice may itself be
@@ -243,7 +253,6 @@ export function CadShapeRow(props: {
     (pending && !visibleRows.length) ||
     (undone && painted?.draftRevision !== saved.undoFrom) ||
     (!current && (!!saved.draft || !!props.retained));
-  const noticeDraft = current ?? saved.draft;
   // A partial result can already be on screen while rebuilding continues.
   // Keep the rows this drawing still omits, excluding the new save's rows.
   const visible = !interim || localOnScreen || (estimateVisible && !!coverage) || !!props.retained;
@@ -265,7 +274,7 @@ export function CadShapeRow(props: {
               appliesTo(edit, noticeDraft) ||
               (replacing && saved.changed.get(editKey(edit))?.added),
           )
-          .sort((a, b) => rank(b) - rank(a));
+          .sort(byWeight);
   const showRows = pending && !waiting;
   const names = showRows
     ? visibleRows.map((row) => row.name)
@@ -299,29 +308,33 @@ export function CadShapeRow(props: {
         rank(edit) === rank(lead) &&
         edit.uncertainParts?.some((part) => part.endsWith(uncheckedThickness)),
     );
+  // Onshape's answer leads, and what the drawing itself cannot vouch for stays within reach under it.
+  const headline =
+    cause?._tag === "failed"
+      ? gt`Onshape couldn’t build “${{ name: problemName(cause.problem) }}”.`
+      : cause
+        ? gt`Onshape built “${{ name: cause.name }}” differently.`
+        : null;
   const drawingNotice =
     !checkedOnScreen &&
-    !cause &&
+    !(cause && showRows) &&
     !(props.pickedVersion && shown === "synced") &&
     (confirmed.length > 0 || names.length > 0 || !!quick);
-  const issue =
-    cause?._tag === "failed" ? (
-      gt`Onshape couldn’t build “${{ name: problemName(cause.problem) }}”.`
-    ) : cause ? (
-      gt`Onshape built “${{ name: cause.name }}” differently.`
-    ) : drawingNotice ? (
-      <DrawingNotice
-        confirmed={confirmed}
-        actions={actions}
-        names={names}
-        edits={showRows ? [] : missing}
-        thickness={plate && "reason" in plate ? plate.reason : undefined}
-        quick={quick}
-        pending={!!delayed && !waiting}
-      />
-    ) : !estimated && props.check.missesParts && preview && !checkedOnScreen ? (
-      gt`Some of your changes are not shown`
-    ) : null;
+  const issue = drawingNotice ? (
+    <DrawingNotice
+      confirmed={headline ? [headline, ...confirmed] : confirmed}
+      actions={actions}
+      names={names}
+      edits={showRows ? [] : missing}
+      thickness={plate && "reason" in plate ? plate.reason : undefined}
+      quick={quick}
+      pending={!!delayed && !waiting}
+    />
+  ) : headline ? (
+    headline
+  ) : !estimated && props.check.missesParts && preview && !checkedOnScreen ? (
+    gt`Some of your changes are not shown`
+  ) : null;
   const news: LocalNews | null =
     !copy.operationCount ||
     copy.workingFilesProblem ||
@@ -502,7 +515,10 @@ export function CadShapeRow(props: {
   const showingSend = batch && (isSendProgress(batch) || isSendResult(batch));
   const showingPartial = shown === "local" && isIncomplete;
   const isOnshapesTurn =
-    props.isSent && (isWithoutPreview || !!preview || (showingSend && !showingPartial));
+    props.isSent &&
+    // Nobody but the user can tell whether that deletion is right, so it is never left unsaid.
+    !(drawingNotice && actions.includes("unchecked")) &&
+    (isWithoutPreview || !!preview || (showingSend && !showingPartial));
   // Only a warning with a way back to it on Now can be closed.
   const warningKey =
     now && isIncomplete && news?.text
@@ -1011,7 +1027,12 @@ function appliesTo(edit: Omissions[number], draft: CadDraft | null, ahead?: CadL
   return op._tag === "delete-feature" ? !exists : exists;
 }
 
+/** No part is known to lack it, and some may. */
+const isDoubtful = (edit: Omissions[number]) =>
+  "uncertainParts" in edit && !!edit.uncertainParts?.length && !edit.missingParts?.length;
+
 function omissionAction(edit: Omissions[number], draft: CadDraft | null) {
+  if ("drawn" in edit && edit.drawn) return "unchecked";
   if ("removed" in edit && edit.removed) {
     // Reverting an addition deletes it. Reverting an existing feature
     // or a size undoes the edit, not the feature itself.
@@ -1028,7 +1049,7 @@ function omissionAction(edit: Omissions[number], draft: CadDraft | null) {
 }
 
 interface UndrawnChanges {
-  readonly actions: readonly ("deleted" | "undone" | null)[];
+  readonly actions: readonly ("deleted" | "undone" | "unchecked" | null)[];
   readonly names: readonly string[];
   readonly edits: readonly Omissions[number][];
   readonly pending: boolean;
@@ -1079,11 +1100,13 @@ function NoticeDetails({ names, actions, edits, pending }: UndrawnChanges) {
             ? gt`Deleted but still shown here`
             : actions[index] === "undone"
               ? gt`Undone but still shown here`
-              : size?.missingParts?.length || size?.uncertainParts?.length
-                ? null
-                : pending
-                  ? gt`Not drawn yet`
-                  : gt`Can’t be drawn here yet`;
+              : actions[index] === "unchecked"
+                ? gt`Applied but unchecked`
+                : size?.missingParts?.length || size?.uncertainParts?.length
+                  ? null
+                  : pending
+                    ? gt`Not drawn yet`
+                    : gt`Can’t be drawn here yet`;
         if (
           !status &&
           !parts?.missing.length &&
@@ -1152,7 +1175,7 @@ function DrawingNotice({
   const uncertain = first && "uncertainParts" in first && first.uncertainParts?.length;
   const missing = known?.[0];
   const count = (missing ? known.length : names.length) - 1;
-  const mixed = actions[0] && actions.some((action) => action !== actions[0]);
+  const mixed = actions.some((action) => action !== actions[0]);
   const text = !name
     ? null
     : actions[0] === "undone"
@@ -1163,28 +1186,33 @@ function DrawingNotice({
         ? count && !mixed
           ? gt`“${{ name }}” and ${{ count }} more are deleted but still shown here.`
           : gt`“${{ name }}” is deleted but still shown here.`
-        : missing
-          ? count
-            ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
-            : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
-          : (thickness ??
-            (uncertain
-              ? gt`Some parts may not show “${{ name }}” yet.`
-              : pending && !quick
-                ? count
-                  ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
-                  : gt`“${{ name }}” isn’t drawn yet.`
-                : count
-                  ? gt`“${{ name }}” and ${{ count }} more can’t be drawn here yet.`
-                  : gt`“${{ name }}” can’t be drawn here yet.`));
+        : actions[0] === "unchecked"
+          ? gt`“${{ name }}” is applied here, but couldn’t be checked.`
+          : missing
+            ? count
+              ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
+              : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
+            : (thickness ??
+              (uncertain
+                ? gt`Some parts may not show “${{ name }}” yet.`
+                : pending && !quick
+                  ? count && !mixed
+                    ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
+                    : gt`“${{ name }}” isn’t drawn yet.`
+                  : count && !mixed
+                    ? gt`“${{ name }}” and ${{ count }} more can’t be drawn here yet.`
+                    : gt`“${{ name }}” can’t be drawn here yet.`));
   return (
-    <p className="flex h-14 items-center justify-center font-medium">
+    // Between the lines of a send there is room for one whole line in a low panel. The rest is in the list.
+    <p className="flex h-14 items-center justify-center font-medium group-has-[[data-send-news]:not(:empty)]/status:[@container(max-height:33rem)]:h-4.5">
       <Popover>
         <PopoverTrigger ref={trigger} openOnHover className="min-w-0 cursor-pointer">
           {confirmed.length ? (
             <span className="block text-center leading-3.5">
               <span className="inline-block max-w-full align-middle text-warning-foreground">
-                <span className="line-clamp-3">{confirmed[0]}</span>
+                <span className="line-clamp-3 group-has-[[data-send-news]:not(:empty)]/status:[@container(max-height:33rem)]:line-clamp-1">
+                  {confirmed[0]}
+                </span>
               </span>
               {more > 0 && (
                 <span className="align-middle whitespace-nowrap text-muted-foreground">
@@ -1194,11 +1222,12 @@ function DrawingNotice({
               )}
             </span>
           ) : (
-            <span className="line-clamp-3 text-center leading-4">
+            <span className="line-clamp-3 text-center leading-4 group-has-[[data-send-news]:not(:empty)]/status:[@container(max-height:33rem)]:line-clamp-1">
               {warning}
               {warning && text ? " " : null}
               {text}
-              {(missing || uncertain || mixed || thickness) && names.length > 1
+              {(missing || uncertain || mixed || thickness || actions[0] === "unchecked") &&
+              names.length > 1
                 ? ` +${names.length - 1}`
                 : null}
             </span>
