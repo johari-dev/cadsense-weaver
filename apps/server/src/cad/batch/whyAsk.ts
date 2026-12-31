@@ -38,10 +38,22 @@ interface Around {
  */
 export const whyAsk = (
   plan: Pick<CadPlan, "operations" | "variableChanges" | "partLooks" | "placed">,
-  { _tag, problems, assemblies, alsoChanges, placed, shape, looks, ...rest }: Checked,
+  {
+    _tag,
+    problems,
+    otherPartsGone,
+    assemblies,
+    alsoChanges,
+    placed,
+    shape,
+    looks,
+    ...rest
+  }: Checked,
   { hasNewHole, isBranchOwn, isMainNewer, namesOldPart }: Around,
 ): CadAskReason | null => {
   const changesPart = plan.operations.length + (plan.variableChanges?.length ?? 0) > 0;
+  // There only with parts that nobody picked, or without an answer.
+  if (otherPartsGone !== undefined) return "parts-gone";
   // There only with parts that would be lost, or assemblies that could not be read.
   if (assemblies !== undefined) return "assembly";
   if (shape?._tag === "differs") return "shape-differs";

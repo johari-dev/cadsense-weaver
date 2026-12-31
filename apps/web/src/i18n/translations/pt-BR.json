@@ -2644,6 +2644,36 @@
   "bd01f6a77b886c34": ["Novos avisos em ", ["names"], "."],
   "b602abfc34b8c215": ["Não verificado: ", ["names"], "."],
   "48f0b657fe0af4e5": ["O Weaver não verificou ", ["names"], " em detalhes."],
+  "51ade2d1bd25d400": [
+    "Estas alterações também removem peças que você não excluiu: ",
+    ["names"],
+    " e mais ",
+    ["count"],
+    "."
+  ],
+  "be3792d9c88275be": [
+    "Estas alterações também removem peças que você não excluiu: ",
+    ["names"],
+    "."
+  ],
+  "c73a4d577156ab93": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Pode faltar no Onshape ",
+          ["count"],
+          " peça que o seu rascunho ainda mostra. O Weaver não sabe dizer qual."
+        ],
+        "other": [
+          "Podem faltar no Onshape ",
+          ["count"],
+          " peças que o seu rascunho ainda mostra. O Weaver não sabe dizer quais."
+        ]
+      }
+    ]
+  ],
   "c43ae77689b329eb": [["assembly"], " perde uma peça."],
   "e992fe44772d3680": "Estas alterações deixam cópias sem peça nas montagens.",
   "10b3aab1494055a6": "uma peça sem nome",
@@ -4329,6 +4359,8 @@
   "c6dfec830a803fac": "Você poderá mesclar quando o modelo reconstruído for carregado e verificado.",
   "11262850675e420b": "As peças novas mudaram depois desta verificação. A mesclagem as envia como estavam, e só enquanto ainda estiverem no lugar. Para enviá-las como estão agora, descarte e envie de novo.",
   "2926ff17aaf8f56a": "Isso não causou erros novos lá, mas o Weaver não mostra.",
+  "8133404b3498e455": "O Weaver não conseguiu verificar se só faltam as peças que você excluiu.",
+  "59029f69960f9d4b": "Veja o modelo antes de mesclar ou descarte isto.",
   "83ceb96c5f367aa8": "O Weaver não conseguiu verificar se todas as montagens mantêm suas peças.",
   "b7a81eacea8e3cb7": "Elas receberão a forma construída pelo Onshape, que difere da sua prévia.",
   "db2491c45e7d72ff": "Isto não pode ser cancelado.",

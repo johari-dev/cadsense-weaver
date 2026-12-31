@@ -2631,6 +2631,34 @@
   "bd01f6a77b886c34": ["Neue Warnungen in ", ["names"], "."],
   "b602abfc34b8c215": ["Nicht geprüft: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver hat ", ["names"], " nicht im Detail überprüft."],
+  "51ade2d1bd25d400": [
+    "Diese Änderungen entfernen auch Teile, die du nicht gelöscht hast: ",
+    ["names"],
+    " und ",
+    ["count"],
+    " weitere."
+  ],
+  "be3792d9c88275be": [
+    "Diese Änderungen entfernen auch Teile, die du nicht gelöscht hast: ",
+    ["names"],
+    "."
+  ],
+  "c73a4d577156ab93": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " Teil, das dein Entwurf noch zeigt, fehlt möglicherweise in Onshape. Weaver kann nicht sagen, welches."
+        ],
+        "other": [
+          ["count"],
+          " Teile, die dein Entwurf noch zeigt, fehlen möglicherweise in Onshape. Weaver kann nicht sagen, welche."
+        ]
+      }
+    ]
+  ],
   "c43ae77689b329eb": [["assembly"], " verliert ein Teil."],
   "e992fe44772d3680": "Durch diese Änderungen bleiben Kopien in Baugruppen ohne Teil stehen.",
   "10b3aab1494055a6": "ein Teil ohne Namen",
@@ -4329,6 +4357,8 @@
   "c6dfec830a803fac": "Du kannst zusammenführen, sobald das neu aufgebaute Modell geladen und geprüft ist.",
   "11262850675e420b": "Die neuen Teile haben sich nach dieser Prüfung geändert. Der Merge sendet sie, wie sie waren, und nur solange sie noch an ihrem Platz sind. Um sie so zu senden, wie sie jetzt sind, verwirf das hier und sende den Entwurf erneut.",
   "2926ff17aaf8f56a": "Dort gab es dadurch keine neuen Fehler, aber Weaver zeigt es nicht an.",
+  "8133404b3498e455": "Weaver konnte nicht prüfen, ob nur die von dir gelöschten Teile weg sind.",
+  "59029f69960f9d4b": "Sieh dir das Modell an, bevor du zusammenführst, oder verwirf das hier.",
   "83ceb96c5f367aa8": "Weaver konnte nicht alle Baugruppen auf verlorene Teile prüfen.",
   "b7a81eacea8e3cb7": "Sie bekommen die Form, die Onshape gebaut hat. Sie weicht von deiner Vorschau ab.",
   "db2491c45e7d72ff": "Das lässt sich nicht abbrechen.",

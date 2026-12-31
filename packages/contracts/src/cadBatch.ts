@@ -412,6 +412,18 @@ export const CadAssemblyCheck = Schema.Struct({
 });
 export type CadAssemblyCheck = typeof CadAssemblyCheck.Type;
 
+/**
+ * What a send with a deletion takes away in Onshape although the draft still shows it here. Only when nobody could
+ * compare the whole shape.
+ */
+export const CadOtherPartsGone = Schema.Struct({
+  /** The ones that are gone for certain, as they are called here. */
+  names: Schema.Array(Schema.String),
+  /** How many more are missing that nobody can name. Null when Onshape's parts or the draft's are not known. */
+  uncheckedCount: Schema.NullOr(NonNegativeInt),
+});
+export type CadOtherPartsGone = typeof CadOtherPartsGone.Type;
+
 /** One part of an assembly that is not as it was. */
 export const CadPieceChange = Schema.Struct({
   /** As in `pieceId`. */
@@ -473,6 +485,8 @@ export const CadBatchState = Schema.Union([
     problems: Schema.Array(CadFeatureProblem),
     /** Absent when there is nothing to say, and in a batch of an older version. */
     assemblies: Schema.optionalKey(CadAssemblyCheck),
+    /** Absent when only the picked parts are gone, or nothing was deleted. */
+    otherPartsGone: Schema.optionalKey(CadOtherPartsGone),
     /** Absent when the send changes nothing outside this Part Studio. */
     alsoChanges: Schema.optionalKey(CadOtherTabs),
     /** Absent when no parts were placed. */
@@ -506,6 +520,8 @@ export type CadBatchState = typeof CadBatchState.Type;
 
 /** Why a send that was to merge by itself waits for the user. Only the most serious one, to say it first. */
 export const CadAskReason = Schema.Literals([
+  /** A deletion took away a part that the draft still shows, or nobody could tell. */
+  "parts-gone",
   /** An assembly would lose a part, or could not be read. */
   "assembly",
   "shape-differs",

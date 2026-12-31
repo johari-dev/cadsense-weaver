@@ -2606,6 +2606,30 @@
   "bd01f6a77b886c34": ["New warnings in ", ["names"], "."],
   "b602abfc34b8c215": ["Not checked: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver did not check ", ["names"], " in detail."],
+  "51ade2d1bd25d400": [
+    "These changes also remove parts you did not delete: ",
+    ["names"],
+    " and ",
+    ["count"],
+    " more."
+  ],
+  "be3792d9c88275be": ["These changes also remove parts you did not delete: ", ["names"], "."],
+  "c73a4d577156ab93": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " part that your draft still shows may be missing in Onshape. Weaver cannot tell which one."
+        ],
+        "other": [
+          ["count"],
+          " parts that your draft still shows may be missing in Onshape. Weaver cannot tell which ones."
+        ]
+      }
+    ]
+  ],
   "c43ae77689b329eb": [["assembly"], " loses a part."],
   "e992fe44772d3680": "These changes leave copies in assemblies without a part.",
   "10b3aab1494055a6": "a part without a name",
@@ -4256,6 +4280,8 @@
   "c6dfec830a803fac": "You can merge once the rebuilt model has loaded and been checked.",
   "11262850675e420b": "The new parts changed after this check. Merging sends them as they were, and only while those are still in their places. To send them as they are now, discard and send again.",
   "2926ff17aaf8f56a": "That caused no new errors there, but Weaver does not show it.",
+  "8133404b3498e455": "Weaver could not check that only the parts you deleted are gone.",
+  "59029f69960f9d4b": "Look at the model before you merge, or discard this.",
   "83ceb96c5f367aa8": "Weaver could not check every assembly for lost parts.",
   "b7a81eacea8e3cb7": "They will get the shape that Onshape built, which differs from your preview.",
   "db2491c45e7d72ff": "This cannot be cancelled.",

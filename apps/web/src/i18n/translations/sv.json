@@ -2620,6 +2620,34 @@
   "bd01f6a77b886c34": ["Nya varningar i ", ["names"], "."],
   "b602abfc34b8c215": ["Inte kontrollerat: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver kontrollerade inte ", ["names"], " i detalj."],
+  "51ade2d1bd25d400": [
+    "De här ändringarna tar också bort delar som du inte tog bort: ",
+    ["names"],
+    " och ",
+    ["count"],
+    " till."
+  ],
+  "be3792d9c88275be": [
+    "De här ändringarna tar också bort delar som du inte tog bort: ",
+    ["names"],
+    "."
+  ],
+  "c73a4d577156ab93": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " del som ditt utkast fortfarande visar kan saknas i Onshape. Weaver kan inte avgöra vilken."
+        ],
+        "other": [
+          ["count"],
+          " delar som ditt utkast fortfarande visar kan saknas i Onshape. Weaver kan inte avgöra vilka."
+        ]
+      }
+    ]
+  ],
   "c43ae77689b329eb": [["assembly"], " förlorar en del."],
   "e992fe44772d3680": "De här ändringarna lämnar kopior utan del i sammanställningar.",
   "10b3aab1494055a6": "en del utan namn",
@@ -4297,6 +4325,8 @@
   "c6dfec830a803fac": "Du kan slå samman när den ombyggda modellen har lästs in och kontrollerats.",
   "11262850675e420b": "De nya delarna ändrades efter den här kontrollen. Sammanslagningen skickar dem som de var, och bara så länge de är kvar på sina platser. För att skicka dem som de är nu, kasta och skicka igen.",
   "2926ff17aaf8f56a": "Det gav inga nya fel där, men Weaver visar det inte.",
+  "8133404b3498e455": "Weaver kunde inte kontrollera att bara de delar du tog bort är borta.",
+  "59029f69960f9d4b": "Titta på modellen innan du slår samman, eller kassera det här.",
   "83ceb96c5f367aa8": "Weaver kunde inte kontrollera om alla sammanställningar har kvar sina delar.",
   "b7a81eacea8e3cb7": "De får formen som Onshape byggde, och den skiljer sig från din förhandsvisning.",
   "db2491c45e7d72ff": "Det här går inte att avbryta.",

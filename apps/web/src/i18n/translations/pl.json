@@ -2789,6 +2789,42 @@
   "bd01f6a77b886c34": ["Nowe ostrzeżenia w ", ["names"], "."],
   "b602abfc34b8c215": ["Nie sprawdzono: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver nie sprawdził szczegółowo ", ["names"], "."],
+  "51ade2d1bd25d400": [
+    "Te zmiany usuwają też części, których nie usunięto: ",
+    ["names"],
+    " i jeszcze ",
+    ["count"],
+    "."
+  ],
+  "be3792d9c88275be": ["Te zmiany usuwają też części, których nie usunięto: ", ["names"], "."],
+  "c73a4d577156ab93": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "W Onshape może brakować ",
+          ["count"],
+          " części, którą nadal pokazuje wersja robocza. Weaver nie wie której."
+        ],
+        "few": [
+          "W Onshape może brakować ",
+          ["count"],
+          " części, które nadal pokazuje wersja robocza. Weaver nie wie których."
+        ],
+        "many": [
+          "W Onshape może brakować ",
+          ["count"],
+          " części, które nadal pokazuje wersja robocza. Weaver nie wie których."
+        ],
+        "other": [
+          "W Onshape może brakować ",
+          ["count"],
+          " części, które nadal pokazuje wersja robocza. Weaver nie wie których."
+        ]
+      }
+    ]
+  ],
   "c43ae77689b329eb": [["assembly"], " traci część."],
   "e992fe44772d3680": "Te zmiany pozostawiają w złożeniach kopie bez części.",
   "10b3aab1494055a6": "część bez nazwy",
@@ -4559,6 +4595,8 @@
   "c6dfec830a803fac": "Scalenie będzie możliwe, gdy przebudowany model się wczyta i zostanie sprawdzony.",
   "11262850675e420b": "Nowe części zmieniły się po tym sprawdzeniu. Scalenie wysyła je takie, jakie były, i tylko dopóki są na swoich miejscach. Aby wysłać je takie, jakie są teraz, odrzuć i wyślij ponownie.",
   "2926ff17aaf8f56a": "Nie spowodowało to tam nowych błędów, ale Weaver tego nie pokazuje.",
+  "8133404b3498e455": "Weaver nie mógł sprawdzić, czy zniknęły tylko usunięte przez ciebie części.",
+  "59029f69960f9d4b": "Obejrzyj model przed scaleniem albo odrzuć to.",
   "83ceb96c5f367aa8": "Weaver nie mógł sprawdzić wszystkich złożeń pod kątem utraconych części.",
   "b7a81eacea8e3cb7": "Otrzymają kształt zbudowany przez Onshape, który różni się od Twojego podglądu.",
   "db2491c45e7d72ff": "Tego nie można anulować.",

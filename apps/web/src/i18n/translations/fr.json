@@ -2628,6 +2628,34 @@
   "bd01f6a77b886c34": ["Nouveaux avertissements dans ", ["names"], "."],
   "b602abfc34b8c215": ["Non vérifié : ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver n’a pas vérifié ", ["names"], " en détail."],
+  "51ade2d1bd25d400": [
+    "Ces modifications retirent aussi des pièces que vous n'avez pas supprimées : ",
+    ["names"],
+    " et ",
+    ["count"],
+    " autres."
+  ],
+  "be3792d9c88275be": [
+    "Ces modifications retirent aussi des pièces que vous n'avez pas supprimées : ",
+    ["names"],
+    "."
+  ],
+  "c73a4d577156ab93": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " pièce que votre brouillon montre encore manque peut-être dans Onshape. Weaver ne peut pas dire laquelle."
+        ],
+        "other": [
+          ["count"],
+          " pièces que votre brouillon montre encore manquent peut-être dans Onshape. Weaver ne peut pas dire lesquelles."
+        ]
+      }
+    ]
+  ],
   "c43ae77689b329eb": [["assembly"], " perd une pièce."],
   "e992fe44772d3680": "Ces modifications laissent des copies sans pièce dans des assemblages.",
   "10b3aab1494055a6": "une pièce sans nom",
@@ -4330,6 +4358,8 @@
   "c6dfec830a803fac": "Vous pourrez fusionner une fois le modèle reconstruit chargé et vérifié.",
   "11262850675e420b": "Les nouvelles pièces ont changé après cette vérification. La fusion les envoie telles qu'elles étaient, et seulement tant qu'elles sont encore à leur place. Pour les envoyer telles qu'elles sont maintenant, abandonnez et envoyez à nouveau.",
   "2926ff17aaf8f56a": "Cela n'y a causé aucune nouvelle erreur, mais Weaver ne l'affiche pas.",
+  "8133404b3498e455": "Weaver n'a pas pu vérifier que seules les pièces que vous avez supprimées manquent.",
+  "59029f69960f9d4b": "Regardez le modèle avant de fusionner, ou abandonnez ceci.",
   "83ceb96c5f367aa8": "Weaver n'a pas pu vérifier si des pièces manquent dans tous les assemblages.",
   "b7a81eacea8e3cb7": "Ils obtiendront la forme construite par Onshape, qui diffère de votre aperçu.",
   "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
