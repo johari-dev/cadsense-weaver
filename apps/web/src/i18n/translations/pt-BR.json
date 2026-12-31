@@ -2769,12 +2769,10 @@
     " no Onshape."
   ],
   "f47b3a43fabab92a": "Perguntar ao agente",
-  "c247046823a09042": "Seu rascunho tem alterações mais recentes que não fazem parte disto.",
   "bb999959a731c504": "As edições feitas agora no rascunho não farão parte disto.",
   "ba887e5397ffa7f7": "O Onshape mudou desde a sua última sincronização.",
   "a3aa4296b9b06940": "O Onshape mudou desde a sua última sincronização, e suas alterações foram aplicadas a uma versão mais recente.",
   "7bfd4f28bf44e3bc": "O Onshape mudou desde a sua última sincronização, então suas alterações foram aplicadas a uma versão mais recente. Confira antes de mesclar.",
-  "a9505767ae7b5201": "O rascunho mudou depois desta verificação. A mesclagem não inclui essas alterações mais recentes, e sua próxima sincronização as descarta. Para mantê-las, descarte e envie de novo.",
   "9f063fde7a099177": "Mostrar a peça",
   "d8ff1e402733d544": "O modelo reconstruído não está aqui, então veja o branch temporário no Onshape.",
   "4980b06457cbc3b8": "Verificar o que aconteceu",
@@ -4524,6 +4522,7 @@
   "115c69de3202f664": "Abrir",
   "8d1896d6fbb7bedf": "Estas alterações são de outro Part Studio, não da peça que você tem aberta.",
   "460f7efebeba46e8": "Algumas edições nos arquivos de trabalho não puderam ser lidas, então não estão no rascunho. Corrija-as antes de enviar.",
+  "60fd7447ba2a81e6": "Suas alterações mais recentes ficam no rascunho.",
   "8cd3abd4cd9845e6": "Esta peça é mais antiga que a montagem. Sincronize para atualizá-la.",
   "667293da0ceabbc1": "Esta peça é mais antiga que a montagem. Conclua este envio e depois sincronize.",
   "f528505b2ec9ed59": "Você saiu do Onshape.",
@@ -4737,6 +4736,7 @@
   "61686342cd2d193a": "A alteração pode não aparecer",
   "11925256110b5a6d": "Removido, mas ainda visível aqui",
   "ecc9b4a06e1e096a": "Desfeito, mas ainda visível aqui",
+  "69a495e3863355af": "Aplicado, mas não verificado",
   "df76a796389fba96": "Ainda não foi desenhado",
   "cafcd2d8b15a8ba8": "Ainda não é possível desenhar aqui",
   "ea34f69e0f79daa2": "A alteração não aparece",
@@ -4757,6 +4757,7 @@
     " foram excluídos, mas ainda aparecem aqui."
   ],
   "709718f277476dd8": ["“", ["name"], "” foi excluído, mas ainda aparece aqui."],
+  "3c2d10319eab6ea7": ["“", ["name"], "” foi aplicado aqui, mas não pôde ser verificado."],
   "30a2223e423dd390": [
     "“",
     ["missing"],

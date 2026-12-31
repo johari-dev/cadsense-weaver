@@ -3,7 +3,7 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
 import { OnshapeFeatureId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { CHANGES, MOVED, problem, rebuiltHere } from "../../../test/fakeCad";
+import { batchOf, CHANGES, draftOf, MOVED, problem, rebuiltHere } from "../../../test/fakeCad";
 import { threadWithHistory } from "../../../test/fakeEnvironment";
 import { act, fakeTimers } from "../../../test/render";
 import { applyOperations } from "../edit/cadFeatures";
@@ -1425,7 +1425,7 @@ it.each(["worker first", "copy first", "worker finishes", "new file"])(
       expect
         .soft(
           page
-            .getByText(`“ribHeight” and ${extra.length} more can’t be drawn here yet.`)
+            .getByText(`“Bolt holes” is deleted but still shown here. +${extra.length}`)
             .elements(),
         )
         .toHaveLength(1);
@@ -1510,6 +1510,142 @@ it.each([false, true])(
     await expect.element(noticeDetails.getByText("Deleted but still shown here")).toBeVisible();
   },
 );
+
+// A part that is gone from the draft and still on screen misleads more than a size that may be off.
+it("names a deletion that is still shown before a later size", async () => {
+  const belt = { featureId: OnshapeFeatureId.make("bolts"), name: "Bolt holes", drawn: false };
+  const deleted = { _tag: "delete-feature", featureId: belt.featureId } as const;
+  const state = (revision: number, sizes: ReturnType<typeof sizeDraft>["variableChanges"]) => {
+    const result = rebuiltHere(revision);
+    return {
+      draft: { ...sizeDraft(revision, "24 in"), operations: [deleted], variableChanges: sizes },
+      rebuild: {
+        rebuilding: null,
+        result: {
+          ...result,
+          features: result.features.filter((f) => f.featureId !== belt.featureId),
+          coverage: {
+            source,
+            features: [belt],
+            sizes: sizes.map((size) => ({
+              ...size,
+              drawn: false,
+              uncertainParts: ["Floor plate"],
+            })),
+          },
+        },
+      },
+    };
+  };
+  await using app = await openPanel(state(3, []), { on: threadWithHistory("deletion-first", 1) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect
+    .element(page.getByText("“Bolt holes” is deleted but still shown here."), SLOW)
+    .toBeVisible();
+  await act(() => app.cad.set(state(4, sizeDraft(4, "24 in").variableChanges)));
+  const notice = page.getByText("“Bolt holes” is deleted but still shown here. +1");
+  await expect.element(notice, SLOW).toBeVisible();
+  await notice.hover();
+  await expect.element(noticeDetails, SLOW).toBeVisible();
+  expect(noticeHeadings()).toEqual(["Bolt holes", "width"]);
+});
+
+it("names an applied but unchecked deletion after what is missing and before what may be off", async () => {
+  const belt = {
+    featureId: OnshapeFeatureId.make("bolts"),
+    name: "Bolt holes",
+    drawn: true,
+    unchecked: true,
+  } as const;
+  const plate = { featureId: OnshapeFeatureId.make("plate"), name: "Plate", drawn: false };
+  const deletions = [belt, plate].map(
+    ({ featureId }) => ({ _tag: "delete-feature", featureId }) as const,
+  );
+  const state = (revision: number, withPlate: boolean) => {
+    const sized = sizeDraft(revision, "24 in");
+    const result = rebuiltHere(revision);
+    return {
+      draft: { ...sized, operations: withPlate ? deletions : deletions.slice(0, 1) },
+      rebuild: {
+        rebuilding: null,
+        result: {
+          ...result,
+          features: result.features.filter((f) => f.featureId !== belt.featureId),
+          coverage: {
+            source,
+            features: withPlate ? [belt, plate] : [belt],
+            sizes: sized.variableChanges.map((size) => ({
+              ...size,
+              drawn: false,
+              uncertainParts: ["Floor plate"],
+            })),
+          },
+        },
+      },
+    };
+  };
+  await using app = await openPanel(state(3, false), { on: threadWithHistory("unchecked", 1) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  const notice = page.getByText("“Bolt holes” is applied here, but couldn’t be checked. +1");
+  await expect.element(notice, SLOW).toBeVisible();
+  await notice.hover();
+  await expect.element(noticeDetails, SLOW).toBeVisible();
+  expect(noticeHeadings()).toEqual(["Bolt holes", "width"]);
+  await expect.element(noticeDetails.getByText("Applied but unchecked")).toBeVisible();
+  await act(() => app.cad.set(state(4, true)));
+  await expect
+    .element(page.getByText("“Plate” is deleted but still shown here. +2"), SLOW)
+    .toBeVisible();
+  expect(noticeHeadings()).toEqual(["Plate", "Bolt holes", "width"]);
+});
+
+// The line about newer edits and the notice about the drawing come and go on their own during a Send.
+it("keeps every notice in its place while others change during a Send", async () => {
+  const plate = { featureId: OnshapeFeatureId.make("plate"), name: "Plate" };
+  const state = (revision: number, drawn: boolean) => ({
+    draft: draftOf(CHANGES, revision),
+    rebuild: {
+      rebuilding: null,
+      result: {
+        ...rebuiltHere(revision),
+        coverage: { source, features: [{ ...plate, drawn }], sizes: [] },
+      },
+    },
+  });
+  const sending = batchOf(
+    { _tag: "applying", appliedOperations: 0 },
+    { agreed: {}, branchWorkspaceId: null },
+  );
+  await using app = await openPanel(
+    { ...state(3, true), batch: sending },
+    { on: threadWithHistory("send-notices", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const newer = page.getByText("Your newer changes stay in the draft.");
+  const queued = page.getByText("Next send queued");
+  const notice = page.getByText("“Plate” can’t be drawn here yet.");
+  const bottom = (one: typeof notice) => one.element().getBoundingClientRect().bottom;
+  const stop = button("Stop");
+  await expect.element(stop, SLOW).toBeVisible();
+  const stopAt = bottom(stop);
+  await act(() => app.cad.set(state(4, false)));
+  await expect.element(notice, SLOW).toBeVisible();
+  await expect.element(newer).toBeVisible();
+  const [noticeAt, newerAt] = [bottom(notice), bottom(newer)];
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/send-notices.png" });
+  await act(() => app.cad.set({ batch: { ...sending, queuedRevision: 4 } }));
+  await expect.element(queued).toBeVisible();
+  expect.soft(bottom(notice)).toBe(noticeAt);
+  expect.soft(bottom(queued)).toBe(newerAt);
+  await act(() => app.cad.set({ rebuild: state(4, true).rebuild }));
+  await expect.element(notice, SLOW).not.toBeInTheDocument();
+  expect.soft(bottom(queued)).toBe(newerAt);
+  await act(() => app.cad.set({ ...state(5, false), batch: sending }));
+  await expect.element(notice, SLOW).toBeVisible();
+  expect.soft(bottom(notice)).toBe(noticeAt);
+  expect.soft(bottom(newer)).toBe(newerAt);
+  expect(bottom(stop)).toBe(stopAt);
+});
 
 // A fast refusal can retain a drawing with a now-deleted addition or
 // an undone size. The newest removal takes precedence over old omissions.

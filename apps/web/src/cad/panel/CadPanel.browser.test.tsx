@@ -375,7 +375,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     {
       name: "ready-with-newer-changes",
       show: { ...during({ _tag: "ready-to-merge", problems: [] }), draft: draftOf(CHANGES, 5) },
-      says: "To keep them, discard and send again.",
+      says: "Your newer changes stay in the draft.",
       next: "Merge 3 changes",
     },
     {

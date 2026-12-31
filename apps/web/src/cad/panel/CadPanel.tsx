@@ -1816,6 +1816,7 @@ function OpenedPartStudio(props: {
   // A milestone has no editing layer to ask it.
   usePanelKeys({ escape: () => !hasEditLayer && closeTool() });
   const [wordsPlace, setWordsPlace] = useState<HTMLDivElement | null>(null);
+  const [newsPlace, setNewsPlace] = useState<HTMLDivElement | null>(null);
   const floatingSend = batch && !isOther && (isSendProgress(batch) || isSendResult(batch));
   const notes = (
     <>
@@ -1923,6 +1924,7 @@ function OpenedPartStudio(props: {
         leavesCopies={props.leavesCopies}
         unreadableEdits={unreadableEdits}
         notices={floatingSend ? null : notices}
+        newsPlace={floatingSend ? newsPlace : null}
         rebuiltModel={rebuiltModel}
         isOnOtherRobot={
           batch.plan.placed !== undefined &&
@@ -1965,7 +1967,7 @@ function OpenedPartStudio(props: {
       ref={root}
       tabIndex={-1}
       data-cad-in-use={(cutting || measuring ? "tool" : undefined) satisfies InUse}
-      className="pointer-events-none absolute inset-0 outline-none [container-type:size] [--cad-notes:min(10rem,30cqh)]"
+      className="pointer-events-none absolute inset-0 outline-none [container-type:size] [--cad-notes:min(11rem,max(30cqh,7.5rem))]"
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
     >
@@ -2144,13 +2146,26 @@ function OpenedPartStudio(props: {
         )}
       >
         <div className="z-20 flex w-full shrink-0 flex-col items-center gap-1.5">
-          <div data-cad-status className={cn(CAD_STATUS_CLASS, "max-h-(--cad-notes)")}>
+          <div data-cad-status className={cn(CAD_STATUS_CLASS, "group/status max-h-(--cad-notes)")}>
             {floatingSend ? card : null}
             <div
               ref={setStatusLine}
-              className="flex flex-col gap-1.5 overflow-y-auto has-[>:not(:empty)]:min-h-9 has-[>:not(:empty)]:shrink not-has-[>:not(:empty)]:sr-only"
+              className="peer/drawing flex flex-col gap-1.5 overflow-y-auto has-[>:not(:empty)]:min-h-9 has-[>:not(:empty)]:shrink not-has-[>:not(:empty)]:sr-only"
+            />
+            {/* The notice about the drawing goes and comes back while a line above it stays. */}
+            <div
+              aria-hidden
+              className="hidden h-18.5 [@container(max-height:33rem)]:h-9 group-has-[[data-send-news]:not(:empty)]/status:block peer-has-[>:not(:empty)]/drawing:hidden!"
             />
             {notes}
+            <div
+              ref={setNewsPlace}
+              data-send-news
+              className={cn(
+                CAD_SURFACE_CLASS,
+                "flex flex-col gap-1.5 px-3 py-1.5 text-muted-foreground empty:hidden",
+              )}
+            />
           </div>
           <div
             ref={setWordsPlace}
