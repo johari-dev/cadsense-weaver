@@ -22,6 +22,7 @@ import {
   type OnshapeFeatureId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
@@ -49,7 +50,7 @@ import { mateQueries } from "../mates/solvePositions.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { featureSources, studioRoots } from "./featureSources.ts";
-import { sameJson, wordlessReferences } from "../mirror/featureList.ts";
+import { contentIdOf, sameJson, wordlessReferences } from "../mirror/featureList.ts";
 import { hasSameTables, insertedVariables } from "../mirror/variableChanges.ts";
 import * as CadModels from "../models/CadModels.ts";
 import { cadModelPath } from "../models/modelPath.ts";
@@ -81,7 +82,7 @@ import type { BuiltPartly } from "./buildDraft.ts";
 import { compareDrawing } from "./drawingWarnings.ts";
 import { drawingParts, type DrawingPart } from "./drawingParts.ts";
 import { drawingCoverage } from "./drawingCoverage.ts";
-import { bodyEdits, needsPlacement, previewBodies } from "./previewBodies.ts";
+import { bodyEdits, needsPlacement, previewBodies, SavedDeletion } from "./previewBodies.ts";
 import { sentInput } from "./drawingHistory.ts";
 import { inverseBodies, uncertainSources, type Inverse } from "./inverseBodies.ts";
 import { independentRemovals, withoutBodies, type Removal } from "./removedBodies.ts";
@@ -102,6 +103,12 @@ export const isIncompleteDrawing = ({ partly, stop }: CadLocalResult) =>
       (partly.missesParts && partly.level !== "probable") ||
       (partly.doubtful.length > 0 && !partly.level)
     : !!stop;
+
+// Body previews deliberately hide the size comparison level. Keep its
+// evidence for picks on this exact picture only, never for display or Send.
+const comparedSizes = new WeakSet<NonNullable<CadLocalResult["partly"]>>();
+export const hasSizeComparison = (partly: NonNullable<CadLocalResult["partly"]>) =>
+  !!partly.level || comparedSizes.has(partly);
 
 /**
  * Rebuilds each thread's draft on this computer. Only the open panel may fetch pinned code after the synced picture is available. Edits never wait for it.
@@ -148,6 +155,11 @@ export class CadLocalRebuilds extends Context.Service<
       threadId: ThreadId,
       model: string | CadModelBase,
     ) => Effect.Effect<readonly DrawingPart[] | null>;
+    /** Check a proposed size edit before picking bodies, without publishing a draft or picture. */
+    readonly checkSizesForPick: (
+      threadId: ThreadId,
+      draft: CadDraft,
+    ) => Effect.Effect<{ result: CadLocalResult; parts: readonly DrawingPart[] } | null>;
     /** A pick needs a worker result even when Undo already restored a display file. */
     readonly rebuild: (
       input: CadThreadInput,
@@ -432,7 +444,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         (partly) => {
           const evidence = sources.get(partly.made);
           // An unchecked mesh cannot supply the next size estimate.
-          return evidence?.origins && evidence.sketchSigns && !evidence.estimatedParts
+          return evidence?.origins &&
+            evidence.sketchSigns &&
+            !evidence.estimatedParts &&
+            !evidence.uncheckedDeletions
             ? {
                 path: cadModelPath(path, stateDir, partly.modelId),
                 origins: evidence.origins,
@@ -753,6 +768,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     | "copies"
     | "sketchSigns"
     | "targets"
+    | "uncheckedDeletions"
     | "variablesByBody"
     | "missingParts"
     | "estimatedParts"
@@ -875,6 +891,84 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
 
   const isCurrent = mirror.isDrawingCurrent;
 
+  // Pin synced row order and added operations through each deletion.
+  // Its label and anything added later cannot change what it picked.
+  const selectionPrefix = (draft: CadDraft, length: number, features = draft.workingFeatures) => {
+    const existing = new Set(draft.baseFeatures.map((f) => f.featureId));
+    return features
+      .slice(0, length)
+      .map(({ name, ...f }) =>
+        existing.has(f.featureId)
+          ? f.featureId
+          : f.featureType === "deleteBodies"
+            ? f
+            : { ...f, name },
+      );
+  };
+  const selections = Schema.fromJsonString(
+    Schema.Struct({ version: Schema.String, picks: Schema.Array(SavedDeletion) }),
+  );
+  const versionOf = (draft: CadDraft) =>
+    contentIdOf(draft.baseFeatures, draft.workingFeatures, draft.variableChanges);
+  const selectionFiles = (
+    threadId: ThreadId,
+    draft: CadDraft,
+    base: Base,
+    edits: NonNullable<ReturnType<typeof bodyEdits>>,
+  ) => {
+    const { manifest } = draft;
+    if (!base.shapeModelId || !manifest) return [];
+    return edits.flatMap(({ featureType, featureId }, index) => {
+      if (featureType !== "deleteBodies") return [];
+      const prefix = selectionPrefix(
+        draft,
+        draft.workingFeatures.length - edits.length + index + 1,
+      );
+      const key = NodeCrypto.createHash("sha256")
+        .update(
+          encodeParts([
+            threadId,
+            draft.historySince,
+            manifest.accountId,
+            manifest.source,
+            base.shapeModelId,
+            prefix,
+          ]),
+        )
+        .digest("hex");
+      return [
+        {
+          featureId,
+          prefix,
+          index,
+          filePath: path.join(stateDir, "cad", "deletions", key + ".json"),
+        },
+      ];
+    });
+  };
+  type SelectionFile = ReturnType<typeof selectionFiles>[number];
+  const saveSelections = Effect.fnUntraced(function* (
+    files: readonly SelectionFile[],
+    draft: CadDraft,
+    picks: readonly SavedDeletion[],
+  ) {
+    if (!files.length || !picks.length) return;
+    const version = versionOf(draft);
+    for (const { featureId, filePath } of files) {
+      const own = picks.filter((p) => p.featureId === featureId);
+      // Never let a failed drawing prevent a later successful save.
+      if (!own.length) continue;
+      yield* writeFileStringAtomically({
+        filePath,
+        contents: encodeParts({ version, picks: own }),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.ignore({ log: true }),
+      );
+    }
+  });
+
   // This drawing uses Onshape's synced bodies directly. It neither needs a comparison
   // of the original nor supplies one to Send or to a later rebuild.
   const drawBodies = Effect.fn("CadLocalRebuilds.drawBodies")(
@@ -939,6 +1033,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       );
       const kept = new Map(previous?.partly.features.map((f) => [f.featureId, f]));
       const { made, doubtful } = trimmed ?? preview;
+      const uncheckedDeletions =
+        "uncheckedDeletions" in preview ? preview.uncheckedDeletions : undefined;
       comparisonInputs.set(made, {
         origins: comparisonOrigins("origins" in preview ? (preview.origins ?? {}) : {}, inverse),
         ...("copies" in preview && preview.copies && { copies: preview.copies }),
@@ -949,6 +1045,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           ...(preview.copies && { copies: preview.copies }),
           ...(preview.sketchSigns && { sketchSigns: preview.sketchSigns }),
           ...(preview.targets && { targets: preview.targets }),
+          ...(uncheckedDeletions && { uncheckedDeletions }),
         });
       const statuses = features.map((f) => {
         if (trimmed?.emptied.has(f.featureId)) return f;
@@ -1007,11 +1104,19 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         yield* models.dropLocal(threadId, source);
         return null;
       }
+      if (!removal && result.partly && "deletions" in preview && preview.deletions) {
+        yield* saveSelections(
+          selectionFiles(threadId, draft, base, edits),
+          draft,
+          preview.deletions,
+        );
+      }
       return {
         ...result,
         ...drawingCoverage(draft, result, reasons, {
           ...previous?.evidence,
           ...trimmed,
+          ...(uncheckedDeletions && { uncheckedDeletions }),
           ...(inverse && { removed: inverse.removed }),
         }),
       };
@@ -1026,6 +1131,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const rebuildAs = Effect.fn("CadLocalRebuilds.rebuildAs")(function* (
     threadId: ThreadId,
     of:
+      | { readonly _tag: "pick" }
       | { readonly _tag: "local"; readonly draftRevision: number }
       | { readonly _tag: "milestone"; readonly milestoneId: CadMilestoneId },
     modelPath: string,
@@ -1078,7 +1184,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       Effect.orElseSucceed(() => null),
     );
     const inverse =
-      live &&
+      (live || of._tag === "pick") &&
       !removal &&
       !prepareFor &&
       (draft.variableChanges.length ||
@@ -1090,7 +1196,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         : null;
     const previewDraft = removal?.plan.restored ?? inverse?.draft ?? draft;
     const edits =
-      live && onshape?.path && !base.referencePending && !prepareFor
+      (live || of._tag === "pick") && onshape?.path && !base.referencePending && !prepareFor
         ? bodyEdits(previewDraft)
         : null;
     const reasons = new Map<OnshapeFeatureId, string>();
@@ -1184,7 +1290,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // Only a part that is known to be built here as in Onshape has a shape to show.
     const isWhole = base.comparison?.result === "same";
     const partial =
-      !hasPicture && of._tag === "local" && originalStopOf(base, null) !== null
+      !hasPicture && of._tag !== "milestone" && originalStopOf(base, null) !== null
         ? yield* partialRequest(
             removal || inverse
               ? {
@@ -1219,6 +1325,66 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       partial && !prepareFor && !((removal || inverse) && drawing)
         ? yield* Effect.gen(function* () {
             const request = yield* withSource(partial, inverse);
+            const files =
+              mixed && of._tag === "local" && !removal
+                ? selectionFiles(threadId, draft, base, mixed)
+                : [];
+            const missing = new Set<SelectionFile>();
+            const deletions: SavedDeletion[] = [];
+            const version = files.length ? versionOf(draft) : null;
+            for (const file of files) {
+              const saved = yield* fs.readFileString(file.filePath).pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(selections)),
+                Effect.orElseSucceed(() => null),
+              );
+              const picks = saved?.picks.filter((p) => p.featureId === file.featureId);
+              if (!picks?.length) missing.add(file);
+              // Undo and Redo to the original save use the original strict check.
+              else if (saved?.version !== version) deletions.push(...picks);
+            }
+            // Walk older drafts only once, even if several records are missing.
+            // Resolve each pick on the synced input through its original edit.
+            // The worker checks every sibling again before using it, unchecked.
+            const recovered: {
+              file: SelectionFile;
+              earlier: CadDraft;
+              picks: readonly SavedDeletion[];
+            }[] = [];
+            const recover = Effect.fnUntraced(function* () {
+              if (!mixed || !missing.size) return;
+              const history = yield* mirror.readHistory({ threadId });
+              const pending = new Set(missing);
+              let bytes = inverse?.file;
+              for (const { revision } of history.toReversed()) {
+                if (!pending.size) break;
+                if (revision >= draft.revision || revision < draft.historySince) continue;
+                const saved = yield* mirror.readDraftVersion({ threadId, revision });
+                const earlier = {
+                  ...draft,
+                  workingFeatures: saved.workingFeatures,
+                  variableChanges: saved.variableChanges,
+                };
+                for (const file of pending) {
+                  const { prefix, index, featureId } = file;
+                  if (
+                    !sameJson(selectionPrefix(draft, prefix.length, saved.workingFeatures), prefix)
+                  )
+                    continue;
+                  pending.delete(file);
+                  if (saved.partLooks?.length || versionOf(earlier) === version) continue;
+                  const features = saved.workingFeatures.slice(0, prefix.length - index - 1);
+                  if (!sameJson(features, previewDraft.baseFeatures)) continue;
+                  bytes ??= yield* fs.readFile(request.original.onshapePath);
+                  const picked = previewBodies(bytes, mixed.slice(0, index + 1), features);
+                  const picks = picked?.deletions?.filter((p) => p.featureId === featureId);
+                  if (!picks?.length) continue;
+                  missing.delete(file);
+                  recovered.push({ file, earlier, picks });
+                  deletions.push(...picks);
+                }
+              }
+            });
+            yield* recover().pipe(Effect.ignore({ log: true }));
             const result = yield* buildInParts(
               {
                 ...request,
@@ -1233,12 +1399,22 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
                 ...(mixed && {
                   features: previewDraft.workingFeatures.slice(0, -mixed.length),
                   bodyEdits: mixed,
+                  ...(deletions?.length && { deletions }),
                 }),
               },
               base,
               previewClosed,
               !inverse && ahead?.original?.base === base ? ahead.original : undefined,
             );
+            if (
+              result &&
+              (recovered.length || missing.size) &&
+              (yield* isCurrent(threadId, draft))
+            ) {
+              for (const { file, earlier, picks } of recovered)
+                yield* saveSelections([file], earlier, picks);
+              yield* saveSelections([...missing], draft, result.deletions ?? []);
+            }
             if (!inverse || !result) return result;
             // A normalized base must never escape as the drawing if the
             // worker failed to put the synced mirror back.
@@ -1320,6 +1496,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ...(prepared.omittedPartIds && { omittedPartIds: prepared.omittedPartIds }),
         ...(prepared.sketchSigns && { sketchSigns: prepared.sketchSigns }),
         ...(targets && { targets }),
+        ...(prepared.uncheckedDeletions && { uncheckedDeletions: prepared.uncheckedDeletions }),
         ...(variablesByBody && { variablesByBody }),
         ...(missingParts && { missingParts }),
         ...(estimatedParts && { estimatedParts }),
@@ -1394,6 +1571,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // Saving replaces the local file reference. If this rebuild already drew the
     // synced bodies, choose between the two drawings before replacing it.
     const candidate = prepared ? partlyOf(prepared) : undefined;
+    // A saved pick can hide a doubtful sibling. The remaining bodies alone
+    // cannot establish which part a subsequent position pick would delete.
+    if (candidate && !removal && builtParts?.level && !builtParts.deletedDoubtful)
+      comparedSizes.add(candidate);
     const blocked =
       candidate?.bodyPreview &&
       !checks.assess(draft, base.request, yield* engineId, {
@@ -1438,7 +1619,9 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ? null
         : prepared;
     const published =
-      inParts && !drawing ? !blocked && (yield* savePartial(inParts.modelId)) : null;
+      of._tag !== "pick" && inParts && !drawing
+        ? !blocked && (yield* savePartial(inParts.modelId))
+        : null;
     const partly = inParts && published !== false ? candidate : undefined;
     if (ahead && partly && draft.manifest) {
       const assessed = checks.assess(draft, base.request, yield* engineId, {
@@ -1525,6 +1708,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ...drawingCoverage(draft, result, reasons, inParts ?? undefined),
       };
     };
+    const assess = Effect.fnUntraced(function* (result: CadLocalResult) {
+      if (result.partly?.level !== "probable" && !result.partly?.bodyPreview) return result;
+      const assessed = checks.assess(draft, base.request, yield* engineId, result);
+      return { ...assessed, ...drawingCoverage(draft, assessed, reasons, inParts ?? undefined) };
+    });
+    if (of._tag === "pick") return yield* assess(resultOf(isThere && !blocked));
     /** What a milestone has stays to look at once its base is gone, so nothing is changed after that. */
     const inPlace = <A, E>(change: Effect.Effect<A, E>) =>
       of._tag === "local" ? change : mirror.whileRestorable({ threadId, ...of }, change);
@@ -1572,13 +1761,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     }
     let result = resultOf(isThere);
     const savedCoverage = result.coverage;
-    if (result.partly?.level === "probable" || result.partly?.bodyPreview) {
-      const assessed = checks.assess(draft, base.request, yield* engineId, result);
-      result = {
-        ...assessed,
-        ...drawingCoverage(draft, assessed, reasons, inParts ?? undefined),
-      };
-    }
+    result = yield* assess(result);
     if (estimates && !ahead && published && partly)
       yield* estimates.settle(
         threadId,
@@ -3134,6 +3317,26 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       { discard: true },
     ).pipe(Effect.andThen(builder.releaseAssembly)),
     drawingFile,
+    checkSizesForPick: Effect.fn("CadLocalRebuilds.checkSizesForPick")(
+      function* (threadId, draft) {
+        if (!draft.manifest || !draft.variableChanges.length || !sizesOnly(draft)) return null;
+        const entry = yield* entryOf(threadId);
+        const shape = yield* models.shapesOf(threadId, draft.manifest.source);
+        if (!shape.onshapePath || shape.referencePending || shape.synced !== "same") return null;
+        const base = yield* baseOf(threadId, entry, draft, shape);
+        const file = yield* fs.makeTempFileScoped();
+        // Trial timeouts and retries must not change the live base's failure counters.
+        const result = yield* rebuildAs(threadId, { _tag: "pick" }, file, { ...base }, draft);
+        const id = result.partly?.modelId ?? result.modelId;
+        if (!id || Number((yield* fs.stat(file)).size) > sizeBudget) return null;
+        const bytes = yield* fs.readFile(file);
+        if (NodeCrypto.createHash("sha256").update(bytes).digest("hex") !== id) return null;
+        if (!(yield* isCurrent(threadId, draft))) return null;
+        return { result, parts: drawingParts(bytes) };
+      },
+      Effect.scoped,
+      Effect.catchCause(() => Effect.succeed(null)),
+    ),
     partsOfDrawing: Effect.fn("CadLocalRebuilds.partsOfDrawing")((threadId, model) =>
       drawingFile(threadId, model).pipe(
         Effect.map((file) => file && drawingParts(file)),

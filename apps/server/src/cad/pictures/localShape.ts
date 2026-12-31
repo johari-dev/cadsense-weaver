@@ -140,7 +140,11 @@ const localDrawing = (
         ? [...coverage.features, ...coverage.sizes.filter((size) => !partialSize(size))].flatMap(
             (one) =>
               // Coverage can fall back to the full rebuild's stop, even for a later edit.
-              !one.drawn && one.reason && one.reason !== result?.stop?.message ? [one.reason] : [],
+              (!one.drawn || ("unchecked" in one && one.unchecked)) &&
+              one.reason &&
+              one.reason !== result?.stop?.message
+                ? [one.reason]
+                : [],
           )
         : []),
     ],

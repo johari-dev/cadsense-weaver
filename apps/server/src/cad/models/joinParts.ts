@@ -23,6 +23,7 @@ export type ShapeFile = ReturnType<typeof readShapeFile>;
 /** One model file of `chosen` parts, each as it's in the file it's from, with every mesh once. Null without any. */
 export function joinParts(
   chosen: ReadonlyArray<{ readonly from: ShapeFile; readonly part: CadPart }>,
+  bodyQueries?: CadModelHeader["bodyQueries"],
 ): Uint8Array | null {
   if (chosen.length === 0) return null;
   const meshes: Array<{ readonly from: ShapeFile; readonly mesh: CadMesh }> = [];
@@ -72,6 +73,7 @@ export function joinParts(
   };
   const header: CadModelHeader = {
     formatVersion: 1,
+    ...(bodyQueries && { bodyQueries }),
     bounds: boundsOf(parts, meshes),
     meshes: laidOut,
     parts,

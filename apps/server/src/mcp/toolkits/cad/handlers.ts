@@ -581,7 +581,7 @@ const handlersWith = (
             revision,
             tables ? requested.map((edit, i) => ({ ...edit, table: tables[i]! })) : requested,
           );
-          const resolved = yield* resolveDeletions(thread, draft, read.success);
+          const resolved = yield* resolveDeletions(thread, draft, read.success, variableChanges);
           const { operations, held, sizes } = yield* operationsFor(draft, resolved.edits);
           const edits = resolved.edits.flatMap((one) => (one.action === "replace" ? [] : [one]));
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;

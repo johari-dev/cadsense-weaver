@@ -42,6 +42,7 @@ import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
 import {
+  type SavedDeletion,
   type MirrorPlane,
   type Present,
   isReference,
@@ -50,6 +51,7 @@ import {
 } from "./previewBodies.ts";
 import {
   extrusionCounts,
+  isShaping,
   knownParts,
   originalParts,
   partByPart,
@@ -85,6 +87,7 @@ export interface DraftToBuild {
   readonly previouslySynced?: readonly string[];
   /** Apply to the result of the size pass, never to the original mesh. */
   readonly bodyEdits?: readonly OnshapeFeature[];
+  readonly deletions?: readonly SavedDeletion[];
   /** Names the draft. Another draft than the last one is built from its first feature. */
   readonly draft: string;
   readonly customFeatures?: readonly CustomFeatureSource[];
@@ -127,6 +130,10 @@ export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
   readonly copies?: Readonly<Record<string, string>>;
   readonly sketchSigns?: Readonly<Record<string, readonly [number, number]>>;
   /** Synced sources selected by each successful body operation. */
+  readonly deletions?: readonly SavedDeletion[];
+  readonly uncheckedDeletions?: readonly OnshapeFeatureId[];
+  /** A deletion removed a doubtful body from the list of visible parts. */
+  readonly deletedDoubtful?: true;
   readonly targets?: Readonly<Record<string, readonly string[]>>;
   readonly variablesByBody?: Readonly<Record<string, readonly string[]>>;
   readonly drawnVariables?: readonly string[];
@@ -974,6 +981,7 @@ export const makeBuilder = (
     // partByPart takes every unchanged mesh straight from the synced file.
     const drawn = modelOf(draft.rebuild, nameIn(input.features), changes.made, previousDrawing);
     if (drawn === "undrawable") return null;
+    const tableChanged = JSON.stringify(input.variables) !== JSON.stringify(original.variables);
     const { withheld, unchanged, incomplete, ...shown } = partByPart({
       onshape: original.onshape,
       known,
@@ -987,7 +995,7 @@ export const makeBuilder = (
         !original.mayFail.length &&
         JSON.stringify(input.features) === JSON.stringify(original.features) &&
         JSON.stringify(input.references) === JSON.stringify(original.references) &&
-        JSON.stringify(input.variables) !== JSON.stringify(original.variables) &&
+        tableChanged &&
         [...original.variables, ...input.variables].every(
           (v) => inputOf(v) !== null && !("mayChange" in v && v.mayChange),
         ),
@@ -1044,6 +1052,25 @@ export const makeBuilder = (
       for (const part of shown.made)
         if (part.syncedPartId) placed.set(part.partId, part.syncedPartId);
       const confirmed = new Set<string>();
+      // A skipped union can connect a cut's target to a later import.
+      // Neither scope nor feature order can clear an individual deletion.
+      const unseen = new Set([...base.leftOut, ...leftOut, ...withheld]);
+      // A skipped custom feature can read a variable inside its code even
+      // when its parameters name only the body it works on.
+      const variableChanged =
+        tableChanged ||
+        [...original.features, ...input.features].some(
+          (f) => f.featureType === "assignVariable" && changes.features.has(f.featureId),
+        );
+      const riskyChange = input.features.some((feature) => {
+        const id = feature.featureId;
+        if (variableChanged && feature.namespace && unseen.has(id)) return true;
+        return (
+          (unseen.has(id) || feature.namespace || isShaping(feature)) &&
+          (changes.changedInputs.has(id) ||
+            (changes.features.has(id) && (unseen.has(id) || isEdited(synced.get(id), feature))))
+        );
+      });
       const combined = previewBodies(
         original.onshape,
         input.bodyEdits ?? [],
@@ -1051,6 +1078,9 @@ export const makeBuilder = (
         {
           file: source,
           made: shown.made,
+          ...(input.deletions && { deletions: input.deletions }),
+          changedMakers: new Set([...changes.features, ...(restored ?? [])]),
+          riskyChange: riskyChange || !!restored?.size,
           ...(shown.membership && { membership: shown.membership }),
           doubtful: shown.doubtful,
           ...(shown.omittedPartIds && { omittedPartIds: shown.omittedPartIds }),

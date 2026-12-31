@@ -154,6 +154,20 @@ function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE") {
   return args && id?.kind === "String" && member(args[1], "EntityType", type) ? id.value : null;
 }
 
+// Remember only a positional pick confined to a single maker. A ranking
+// over all solids cannot be bound to a stable sibling group.
+function deletionMaker(expr: Expression) {
+  let group = call(expr, "qClosestTo", 2)?.[0] ?? expr;
+  while (true) {
+    const inner = call(group, "qInFrontOfPlane", 2)?.[0];
+    if (!inner) break;
+    group = inner;
+  }
+  if (group === expr) return null;
+  const filter = call(group, "qBodyType", 2);
+  return filter?.[0] && member(filter[1], "BodyType", "SOLID") ? creator(filter[0], "BODY") : null;
+}
+
 // A query ranked over the engine prefix can pick a different face once
 // copies exist. Only take direct picks by maker. Guides can also collect
 // several named points, provided every maker was checked.
@@ -590,6 +604,15 @@ export function bodyQuery(text: string) {
   return !expression || diagnostics.length ? undefined : queryValue(expression);
 }
 
+export const SavedDeletion = Schema.Struct({
+  featureId: Schema.String,
+  maker: Schema.String,
+  query: Schema.String,
+  id: Schema.String,
+  group: Schema.String,
+});
+export type SavedDeletion = typeof SavedDeletion.Type;
+
 type Replacement = { partId: string; syncedPartId?: string };
 /** Use stable synced identities for queries, even though rebuilding a
  * resized body changes its mesh and public id. */
@@ -603,6 +626,9 @@ export function previewBodies(
     doubtful?: readonly { partId: string }[];
     omitted?: readonly string[];
     omittedPartIds?: readonly string[];
+    deletions?: readonly SavedDeletion[];
+    changedMakers?: ReadonlySet<string>;
+    riskyChange?: boolean;
   },
   unavailable?: (feature: OnshapeFeature, reason: string) => void,
   solved?: Solved,
@@ -664,6 +690,38 @@ export function previewBodies(
   // A skipped creator has no answer, not an empty one. Explicit dependants
   // therefore fail even inside a subtraction. Other edits see the live bodies.
   const position = positionPicks(live, doubtful);
+  const deletions: SavedDeletion[] = [];
+  const uncheckedDeletions: OnshapeFeatureId[] = [];
+  const prior = Map.groupBy(resized?.deletions ?? [], (one) => one.featureId);
+  const initialOmissions = omitted.size;
+  const originals = new Map(parts.map((part) => [part.partId, { part, from: base }]));
+  const syncedPosition = positionPicks(originals, new Set());
+  // A copy must still be attached to the same seed and mirror. A public
+  // local id alone is just its ordinal among this run's copies.
+  const groupOf = (maker: string) => {
+    const siblings = byFeature.get(maker);
+    if (!siblings?.length || omitted.has(maker) || resized?.changedMakers?.has(maker)) return null;
+    const group = [];
+    for (const id of siblings) {
+      if (deleted.has(id)) continue;
+      const body = live.get(id);
+      if (!body || !solids.has(id) || body.part.partId !== id || ids.has(body.origin)) return null;
+      const path = occurrences.get(id);
+      if (path) {
+        if (!edits.some((f) => f.featureId === maker && f.featureType === "mirror")) return null;
+      } else {
+        const original = originals.get(id)?.part;
+        if (
+          made.has(id) ||
+          !original ||
+          original.transform.some((v, i) => v !== body.part.transform[i])
+        )
+          return null;
+      }
+      group.push([id, path, body.part.transform]);
+    }
+    return JSON.stringify(group);
+  };
   const prepare = (feature: OnshapeFeature) => {
     // Configured suppression can change the result.
     const decoded = Option.getOrNull(standard(feature));
@@ -678,29 +736,111 @@ export function previewBodies(
       return null;
     const params = new Map(decoded.parameters.map((p) => [p.parameterId, p]));
     if (params.size !== decoded.parameters.length) return null;
-    const expr = pick(params.get("entities"));
-    if (!expr) return null;
-    let picked: Set<string>;
-    try {
-      picked = evaluateBodyQuery(queryValue(expr), {
-        // Query the full set. A pick including a withheld solid fails the
-        // live check below, while independent operations can still proceed.
-        ids: [...live.keys(), ...absent],
-        solids,
-        createdBy: byFeature,
-        position,
-        omitted,
-        deleted,
-        unsupported(reason) {
-          refusal = reason;
-          throw new Error(reason);
-        },
-      });
-    } catch {
-      return null;
+    let usedPosition = false;
+    const select = (expr: Expression, syncedImport = false) => {
+      try {
+        const picked = evaluateBodyQuery(queryValue(expr), {
+          // Query the full set, including withheld solids, before testing liveness.
+          ids: [...live.keys(), ...absent],
+          solids,
+          createdBy: byFeature,
+          position(...args) {
+            usedPosition = true;
+            return (syncedImport ? syncedPosition : position)(...args);
+          },
+          ...(syncedImport ? {} : { omitted }),
+          // Rank the entire import, then require a surviving winner. Never
+          // turn a repeated pick into a deletion of the next closest part.
+          deleted: syncedImport ? new Set<string>() : deleted,
+          unsupported(reason) {
+            refusal = reason;
+            throw new Error(reason);
+          },
+        });
+        return [...picked].every((id) => solids.has(id) && live.has(id)) ? picked : null;
+      } catch {
+        return null;
+      }
+    };
+    const entities = params.get("entities");
+    if (featureType === "deleteBodies" && params.size === 1) {
+      if (!entities?.queries?.length) return null;
+      const picked = new Set<string>();
+      const records: SavedDeletion[] = [];
+      let unchecked = resized?.riskyChange || uncheckedDeletions.length > 0;
+      // Resolve each pick before removing anything. Two separate positions
+      // can identify two solids, but one position must never break a tie.
+      for (const item of entities.queries) {
+        const parameter = { ...entities, queries: [item] };
+        const expr = pick(parameter);
+        const text = pickText(parameter);
+        if (!expr || !text) return null;
+        const union = call(expr, "qUnion", 1)?.[0];
+        const members = union?.kind === "Array" ? union.elements : call(expr, "qUnion", 2);
+        // Non-positional unions can deliberately contain empty sets.
+        const picks = members?.some((e) => deletionMaker(e)) ? members : [expr];
+        for (const [index, one] of picks.entries()) {
+          const maker = deletionMaker(one);
+          const group = maker && groupOf(maker);
+          const query = picks.length === 1 ? text : index + ":" + text;
+          const saved =
+            maker &&
+            prior
+              .get(featureId)
+              ?.find((record) => record.query === query && record.maker === maker);
+          let found = select(one);
+          // A fresh answer on rebuilt bodies is still a valid drawing.
+          // Only falling back to a stored id requires the old group.
+          if (saved && !found) {
+            if (
+              saved.group !== group ||
+              !live.has(saved.id) ||
+              !byFeature.get(maker)?.includes(saved.id) ||
+              omitted.size !== initialOmissions
+            )
+              return null;
+            unchecked = true;
+            picked.add(saved.id);
+            continue;
+          }
+          // Later cuts can make positions doubtful, but cannot add a
+          // sibling to a fixed import. This answer is for display only.
+          if (
+            !found &&
+            group &&
+            resized?.changedMakers &&
+            !prior.has(featureId) &&
+            omitted.size === initialOmissions &&
+            features.some(
+              (f) =>
+                f.featureId === maker &&
+                f.featureType === "importDerived" &&
+                !f.namespace &&
+                !f.suppressed &&
+                !f.suppressionConfigured,
+            )
+          ) {
+            found = select(one, true);
+            if (found?.size !== 1) return null;
+            unchecked = true;
+          }
+          if (!found) return null;
+          // A successful empty union member contributes nothing. Nearest
+          // ties fail in positionPicks, whereas a plane selects a set.
+          for (const id of found) picked.add(id);
+          const [id] = found;
+          if (maker && group && id && found.size === 1 && omitted.size === initialOmissions)
+            records.push({ featureId, maker, query, id, group });
+        }
+      }
+      if (!picked.size) return null;
+      if (unchecked || (usedPosition && omitted.size)) uncheckedDeletions.push(featureId);
+      deletions.push(...records);
+      return { picked, operation: null };
     }
-    if (!picked.size || [...picked].some((id) => !solids.has(id) || !live.has(id))) return null;
-    if (featureType === "deleteBodies" && params.size === 1) return { picked, operation: null };
+    const expr = pick(entities);
+    const picked = expr && select(expr);
+    if (!picked?.size) return null;
     const operation = placements(featureType, params, present, solved);
     return operation && { picked, operation };
   };
@@ -781,7 +921,22 @@ export function previewBodies(
   }
   const synced = new Set(parts.map((p) => p.partId));
   if (!applied || (!made.size && live.size === parts.length)) return null;
-  const joined = joinParts([...live.values()]);
+  // A deletion alone preserves the surviving bodies' creators. Keep only
+  // pinned answers so the next pick can stay within the original import.
+  const queries =
+    !resized && !omitted.size && edits.every((f) => f.featureType === "deleteBodies")
+      ? base.header.bodyQueries
+      : undefined;
+  const survives = (id: string) => !deleted.has(id);
+  const joined = joinParts(
+    [...live.values()],
+    queries && {
+      solids: queries.solids.filter(survives),
+      createdBy: Object.fromEntries(
+        Object.entries(queries.createdBy).map(([id, parts]) => [id, parts.filter(survives)]),
+      ),
+    },
+  );
   // A mirror replacing its seed is still compared against that original.
   // When both survive, the extra instance must be checked independently.
   const copies = [...live].flatMap(([key, { part, origin }]) => {
@@ -792,6 +947,9 @@ export function previewBodies(
     joined && {
       file: joined,
       ...(copies.length && { copies: Object.fromEntries(copies) }),
+      ...(deletions.length && { deletions }),
+      ...(uncheckedDeletions.length && { uncheckedDeletions }),
+      ...(!deleted.isDisjointFrom(doubtful) && { deletedDoubtful: true as const }),
       targets: Object.fromEntries(targets),
       sketchSigns: Object.fromEntries(
         [...live.values()].flatMap(({ part, signs }) =>

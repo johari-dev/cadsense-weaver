@@ -51,6 +51,7 @@ export interface EstimateResult {
   readonly file: Uint8Array;
   readonly boxes: Boxes;
   readonly omitted?: readonly string[];
+  readonly uncheckedDeletions?: readonly OnshapeFeatureId[];
 }
 export type Estimate = (input: EstimateInput) => Effect.Effect<EstimateResult | null>;
 
@@ -465,6 +466,9 @@ export const sizePictures = Effect.fnUntraced(function* (
             const extra = draft.variableChanges.filter((c) => !earlier.some((v) => sameJson(c, v)));
             const previous =
               !plan &&
+              // A sketch-only estimate reuses the previous coverage without
+              // replaying deletions. Use the full estimate for those edits.
+              !edits?.some((f) => f.featureType === "deleteBodies" && !f.suppressed) &&
               last?.partly?.bodyPreview &&
               !last.estimate &&
               last.base === baseModelId &&
@@ -553,7 +557,7 @@ export const sizePictures = Effect.fnUntraced(function* (
                       }),
                     ...(held
                       ? { coverage: held }
-                      : drawingCoverage(draft, undefined, undefined, undefined, {
+                      : drawingCoverage(draft, undefined, undefined, drawn, {
                           change,
                           edits: [
                             ...(plan?.tail ?? []),

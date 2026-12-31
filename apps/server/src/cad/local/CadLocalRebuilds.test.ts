@@ -173,6 +173,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     while (true);
   }
   if (original) fs.appendFileSync(original.onshapePath + ".parts", prepareOnly ? "w" : "d");
+  if (original && fs.existsSync(file + ".failPick")) process.exit(3);
   if (prepareOnly) fs.writeFileSync(original.onshapePath + ".prepared", "");
   const onshapePath = onshape && onshape.path;
   if (onshapePath !== null) fs.appendFileSync(onshapePath + ".asked", "x");
@@ -442,6 +443,10 @@ const startWorld = Effect.fn("startWorld")(function* (
             ).pipe(
               Effect.map((onshapePath) => ({
                 onshapePath,
+                ...(onshapePath &&
+                  /^[a-f0-9]{64}\.cadm$/.test(path.basename(onshapePath)) && {
+                    shapeModelId: path.basename(onshapePath, ".cadm"),
+                  }),
                 ...(threadId === mine && beforeSend && { beforeSend }),
                 ...(robot &&
                   onshapePath &&
@@ -2382,6 +2387,56 @@ it.live("keeps the synced custom bodies without loading cached or missing studio
   ),
 );
 
+// With no size edit the direct preview can be the final picture. It must
+// carry the same uncertainty as a worker picture after an undrawn move.
+it.live("marks a plane deletion after an undrawn move in the direct preview", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, [...bodySources]]], { atEnd: true });
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(""),
+        exampleBodies({ tool: ["two"], spent: ["one"] }),
+      );
+      const move = decodeFeature({
+        btType: "BTMFeature-134",
+        featureId: "Move",
+        featureType: "transform",
+        name: "Move",
+        parameters: [
+          bodyPick("entities", madeBy("tool")),
+          {
+            btType: "BTMParameterEnum-145",
+            enumName: "TransformType",
+            parameterId: "transformType",
+            value: "TRANSLATION_3D",
+          },
+          ...["dx", "dy", "dz"].map((parameterId) => ({
+            btType: "BTMParameterQuantity-147",
+            parameterId,
+            expression: parameterId === "dx" ? "#floor * -10" : "0 mm",
+          })),
+          { btType: "BTMParameterBoolean-144", parameterId: "makeCopy", value: false },
+        ],
+      });
+      const plane = removeBodies(
+        "qInFrontOfPlane(qAllSolidBodies(),plane(vector(1.5,0,0)*meter,vector(1,0,0)))",
+      );
+      yield* world.edit(mine, [
+        addLast(move, OnshapeFeatureId.make("spent")),
+        addLast(plane, move.featureId),
+      ]);
+      const result = yield* world.rebuild();
+      assert.deepEqual(
+        result.coverage?.features.map((f) => f.drawn),
+        [false, true],
+      );
+      assert.isTrue(result.coverage?.features[1]?.unchecked);
+      assert.strictEqual(world.onshapeCalls(), 0);
+    }),
+  ),
+);
+
 it.live("a suppressed addition leaves live bodies available to later picks", () =>
   run(
     Effect.gen(function* () {
@@ -3454,6 +3509,39 @@ it.live("W6 text that cannot be read counts as none", () =>
   ),
 );
 
+// Two failed trial drawings must not suppress the next real partial build on the same base.
+it.live("failed size picks do not exhaust the live drawing retries", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, withoutSizes]], {
+        puppet: true,
+        atEnd: true,
+        variableTables: [studioTable(width, thk)],
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* world.onshapeHasText("");
+      yield* world.rebuild();
+      const before = yield* fs.readFileString(path + ".parts");
+      const draft = yield* world.mirror.readDraft({ threadId: mine });
+      yield* fs.writeFileString(world.worker + ".failPick", "");
+      for (const expression of ["60 mm", "70 mm"]) {
+        assert.isNull(
+          yield* world.rebuilds.checkSizesForPick(mine, {
+            ...draft,
+            variableChanges: [{ elementId: SIZES, name: "width", expression }],
+          }),
+        );
+      }
+      const failed = yield* fs.readFileString(path + ".parts");
+      assert.isAtLeast(failed.length, before.length + 2);
+      yield* fs.remove(world.worker + ".failPick");
+      yield* setValues(world, { width: "90 mm" });
+      yield* world.rebuild();
+      assert.strictEqual(yield* fs.readFileString(path + ".parts"), failed + "d");
+    }),
+  ),
+);
+
 it.live("W3 a crash during the comparison does not let a wrong shape through", () =>
   run(
     Effect.gen(function* () {
@@ -4281,6 +4369,219 @@ const setValues = Effect.fn("setValues")(function* (
     "user",
   );
 });
+
+// A later deletion or a rename must not change the first selection.
+// A skipped cut makes the live positions too uncertain to pick again.
+it.live("keeps each deletion across a resize, another deletion, Undo, rename and reopening", () =>
+  run(
+    Effect.gen(function* () {
+      const tool = decodeFeature({
+        btType: "BTMFeature-134",
+        featureId: "tool",
+        name: "Import",
+        featureType: "importDerived",
+        parameters: [],
+      });
+      const cut = decodeFeature({
+        ...custom("cut"),
+        featureType: "external",
+        parameters: [
+          bodyPick("entities", madeBy("tool")),
+          { btType: "BTMParameterQuantity-147", parameterId: "depth", expression: "#thk" },
+        ],
+      });
+      const panel = withoutSizes.slice(0, 2);
+      const world = yield* startWorld(
+        [
+          [mine, [...panel, tool, cut]],
+          [other, panel],
+        ],
+        {
+          atEnd: true,
+          variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+        },
+      );
+      yield* world.rebuild(other);
+      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const part = from.header.parts[0]!;
+      const extra = readShapeFile(exampleBodies());
+      const synced = joinParts([
+        { from, part },
+        ...extra.header.parts.map((part) => ({ from: extra, part })),
+      ])!;
+      const bytes = withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+        solids: [part.partId, "one", "two"],
+        createdBy: { [panel[1]!.featureId]: [part.partId], tool: ["one", "two"] },
+      });
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(
+          "",
+          NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+        ),
+        bytes,
+      );
+      const x = removeBodies(
+        `qInFrontOfPlane(qBodyType(${madeBy("tool")},BodyType.SOLID),plane(vector(1.5,0,0)*meter,vector(1,0,0)))`,
+      );
+      const y = decodeFeature({
+        ...removeBodies(madeBy("tool")),
+        featureId: "second",
+        name: "Other",
+      });
+      const check = Effect.fnUntraced(function* (both = false, unchecked = true) {
+        const result = yield* world.rebuild();
+        const shown = readShapeFile(
+          Buffer.from(world.saved.get(mine)!.bytes, "base64"),
+        ).header.parts.map((p) => p.partId);
+        const deletion = result.coverage?.features.find((f) => f.featureId === x.featureId);
+        assert.isTrue(deletion?.drawn, JSON.stringify(result.coverage));
+        assert.strictEqual(!!deletion?.unchecked, unchecked);
+        assert.notInclude(shown, "two");
+        assert.strictEqual(shown.includes("one"), !both);
+        if (both)
+          assert.isTrue(
+            result.coverage?.features.find((f) => f.featureId === y.featureId)?.unchecked,
+          );
+      });
+      yield* world.edit(mine, [addLast(x, cut.featureId)]);
+      yield* check(false, false);
+      yield* setValues(world, { thk: "20 mm" });
+      yield* check();
+      yield* world.edit(mine, [addLast(y, x.featureId)]);
+      yield* check(true);
+      yield* world.edit(mine, [{ _tag: "delete-feature", featureId: y.featureId }]);
+      yield* check();
+      yield* world.edit(mine, [{ _tag: "update-feature", feature: { ...x, name: "Renamed" } }]);
+      yield* check();
+      const path = yield* Path.Path;
+      const dir = path.join(world.stateDir, "userdata", "cad", "deletions");
+      assert.lengthOf(yield* fs.readDirectory(dir), 1);
+      yield* fs.remove(dir, { recursive: true });
+      yield* setValues(world, { thk: "21 mm" });
+      yield* check();
+      assert.lengthOf(yield* fs.readDirectory(dir), 1);
+      // Add another point in this same import, then take the first
+      // deletion back. The remaining pick must not switch siblings.
+      const nearest = decodeFeature({
+        ...removeBodies(
+          `qClosestTo(qBodyType(${madeBy("tool")},BodyType.SOLID),vector(-3,0,0)*meter)`,
+        ),
+        featureId: "nearest",
+        name: "Near",
+      });
+      assert.deepEqual(previewBodies(bytes, [nearest])?.targets.nearest, ["one"]);
+      yield* world.edit(mine, [addLast(nearest, x.featureId)]);
+      const both = yield* world.rebuild();
+      assert.deepEqual(
+        both.coverage?.features.filter((f) => f.drawn && f.unchecked).map((f) => f.featureId),
+        [x.featureId, nearest.featureId],
+        JSON.stringify(both.coverage),
+      );
+      yield* setValues(world, { thk: "22 mm" });
+      yield* world.rebuild();
+      yield* world.edit(mine, [{ _tag: "delete-feature", featureId: x.featureId }]);
+      const remaining = yield* world.rebuild();
+      assert.isTrue(
+        remaining.coverage?.features.find((f) => f.featureId === nearest.featureId)?.unchecked,
+      );
+      const shown = readShapeFile(
+        Buffer.from(world.saved.get(mine)!.bytes, "base64"),
+      ).header.parts.map((p) => p.partId);
+      assert.include(shown, "two");
+      assert.notInclude(shown, "one");
+      assert.strictEqual(world.onshapeCalls(), 0);
+    }),
+  ),
+);
+
+// A raw feature saved with a size bypasses deletePart's pick guard. On
+// first open its synced selection must not certify a rebuilt sibling.
+it.live("rechecks a raw deletion saved with a size that rebuilds a sibling", () =>
+  run(
+    Effect.gen(function* () {
+      const fixed = decodeFeature({
+        ...custom("fixed"),
+        featureType: "external",
+        parameters: [
+          { btType: "BTMParameterQuantity-147", parameterId: "depth", expression: "#thk" },
+        ],
+      });
+      const panel = withoutSizes.slice(0, 2);
+      const world = yield* startWorld(
+        [
+          [mine, [fixed, ...panel]],
+          [other, panel],
+        ],
+        {
+          atEnd: true,
+          variableTables: [studioTable(width, ["thk", "12 mm", "0.012 meter"]), ownTable()],
+        },
+      );
+      yield* world.rebuild(other);
+      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const part = from.header.parts[0]!;
+      const extra = readShapeFile(exampleBodies());
+      const synced = joinParts([
+        { from, part },
+        { from: extra, part: extra.header.parts[1]! },
+      ])!;
+      const fs = yield* FileSystem.FileSystem;
+      const bytes = withPartDetails(synced, (p) => ({ ...p, isSolid: true }), {
+        solids: [part.partId, "two"],
+        createdBy: { fixed: [part.partId, "two"] },
+      });
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(
+          "",
+          NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+        ),
+        bytes,
+      );
+      const raw = removeBodies(
+        `qInFrontOfPlane(qBodyType(${madeBy("fixed")},BodyType.SOLID),plane(vector(1.5,0,0)*meter,vector(1,0,0)))`,
+      );
+      const original = previewBodies(bytes, [raw]);
+      assert.deepEqual(original?.targets.remove, ["two"]);
+      const { revision } = yield* world.mirror.readDraft({ threadId: mine });
+      yield* world.mirror.updateDraft(
+        {
+          threadId: mine,
+          revision,
+          operations: [addLast(raw, panel.at(-1)!.featureId)],
+          variableChanges: [{ elementId: SIZES, name: "thk", expression: "20 mm" }],
+        },
+        "user",
+      );
+      // No earlier drawing exists. Recover from the saved version after
+      // another edit, as when opening a draft from an older installation.
+      yield* setValues(world, { thk: "22 mm" });
+      const result = yield* world.rebuild();
+      const deletion = result.coverage?.features.find((f) => f.featureId === raw.featureId);
+      assert.isDefined(deletion);
+      // Recovery found the old pick. The rebuilt sibling prevents reuse,
+      // but the live plane still has a valid answer on the current shapes.
+      const path = yield* Path.Path;
+      const dir = path.join(world.stateDir, "userdata", "cad", "deletions");
+      const files = yield* fs.readDirectory(dir);
+      assert.lengthOf(files, 1);
+      const remembered: { readonly picks: unknown } = JSON.parse(
+        yield* fs.readFileString(path.join(dir, files[0]!)),
+      );
+      assert.deepEqual(remembered.picks, original?.deletions);
+      assert.isTrue(result.partly?.made.some((p) => p.syncedPartId === part.partId));
+      assert.isTrue(deletion!.drawn);
+      assert.isTrue(deletion!.unchecked);
+      assert.isFalse(
+        readShapeFile(Buffer.from(world.saved.get(mine)!.bytes, "base64")).header.parts.some(
+          (p) => p.partId === "two",
+        ),
+      );
+      assert.strictEqual(world.onshapeCalls(), 0);
+    }),
+  ),
+);
+
 /** What the bracket with its own variables looks like at this thickness. */
 const bracketAt = Effect.fn("bracketAt")(function* (size: string) {
   const own = yield* startWorld();
@@ -5600,6 +5901,126 @@ it.live.each(["building", "finished", "withdrawn", "superseded", "missed"])(
         }
       }),
     ),
+);
+
+// The saved deletion must not look verified in the quick picture or in
+// any frame between that picture and the worker's resized plate.
+it.live("keeps a saved deletion unchecked from the height estimate through the rebuild", () =>
+  run(
+    Effect.gen(function* () {
+      const panel = withoutSizes.slice(0, 2);
+      const fixed = decodeFeature({
+        btType: "BTMFeature-134",
+        featureId: "fixed",
+        featureType: "importDerived",
+        name: "Imported",
+        parameters: [],
+      });
+      const cut = decodeFeature({
+        ...custom("cut"),
+        featureType: "external",
+        parameters: [bodyPick("entities", madeBy("fixed"))],
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const world = yield* startWorld(
+        [
+          [mine, [...panel, fixed, cut]],
+          [other, panel],
+        ],
+        {
+          robot: true,
+          atEnd: true,
+          variableTables: [
+            studioTable(
+              width,
+              ["height", "1000 mm", "1 meter"],
+              ["thk", "#height * 0.012", "0.012 meter"],
+            ),
+            ownTable(),
+          ],
+          estimate: (input) =>
+            fs.readFile(input.path).pipe(
+              Effect.orDie,
+              Effect.map((file) =>
+                fullEstimate(file, input.value, input.target, {
+                  ...input,
+                  ...estimateContext(input.target),
+                }),
+              ),
+            ),
+        },
+      );
+      yield* world.rebuild(other);
+      const from = readShapeFile(Buffer.from(world.saved.get(other)!.bytes, "base64"));
+      const part = from.header.parts[0]!;
+      const model = readShapeFile(estimateModel());
+      const file = joinParts([
+        { from, part },
+        ...model.header.parts.map((part) => ({ from: model, part })),
+      ])!;
+      const bytes = withPartDetails(file, (p) => ({ ...p, isSolid: true }), {
+        solids: [part.partId, "fixed", "post", "bar", "cap"],
+        createdBy: { [panel[1]!.featureId]: [part.partId], fixed: ["fixed"] },
+      });
+      world.saved.delete(other);
+      yield* fs.writeFile(
+        yield* world.onshapeHasText(
+          "",
+          NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+        ),
+        bytes,
+      );
+      const remove = removeBodies(
+        `qClosestTo(qBodyType(${madeBy("fixed")},BodyType.SOLID),vector(0,0,0)*meter)`,
+      );
+      yield* world.edit(mine, [addLast(remove, cut.featureId)]);
+      const input = { threadId: mine };
+      const initial = yield* world.mirror.readDraft(input);
+      world.showStudio(initial.manifest!.source);
+      const ready = yield* Deferred.make<void>();
+      const issued = yield* Deferred.make<void>();
+      const done = yield* Deferred.make<void>();
+      const frames: CadLocalRebuild[] = [];
+      yield* world.rebuilds
+        .withEstimates(input, world.rebuilds.watch(input), () =>
+          Effect.succeed({ modelId: "quick", relativeUrl: "/temp", release: () => {} }),
+        )
+        .pipe(
+          Stream.runForEach((state) => {
+            if (state.estimate || frames.length) frames.push(state);
+            if (state.estimate) return Deferred.succeed(issued, undefined);
+            if (state.rebuilding === null && state.result)
+              return Deferred.succeed(
+                state.result.draftRevision === initial.revision ? ready : done,
+                undefined,
+              );
+            return Effect.void;
+          }),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      yield* Deferred.await(ready).pipe(Effect.timeout("10 seconds"));
+      world.beforeSave(Deferred.await(issued));
+      yield* setValues(world, { height: "1250 mm" });
+      yield* Deferred.await(done).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.ensuring(Deferred.succeed(issued, undefined)),
+      );
+      assert.strictEqual(frames[0]?.estimate?.modelId, "quick");
+      assert.isDefined(frames.at(-1)?.result?.partly);
+      for (const frame of frames) {
+        const coverage =
+          frame.estimate?.coverage ??
+          frame.partPicture?.result.coverage ??
+          frame.retained?.coverage ??
+          frame.result?.coverage;
+        const deletion = coverage?.features.find((f) => f.featureId === remove.featureId);
+        assert.isTrue(deletion?.drawn);
+        assert.isTrue(deletion?.unchecked);
+        assert.include(deletion?.reason ?? "", "Delete");
+      }
+      assert.strictEqual(world.onshapeCalls(), 0);
+    }),
+  ),
 );
 
 // The first height can arrive before the opening comparison finishes.

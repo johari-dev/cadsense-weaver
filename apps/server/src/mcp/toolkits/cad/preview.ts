@@ -127,6 +127,7 @@ type Drawing = {
   doubtful: NonNullable<CadLocalResult["partly"]>["doubtful"];
   sizes: CadDrawingCoverage["sizes"];
   incomplete: boolean;
+  unchecked?: boolean;
 };
 
 const drawingOf = (
@@ -142,6 +143,7 @@ const drawingOf = (
     made: partly?.made ?? [],
     doubtful: partly?.doubtful ?? [],
     sizes: coverage?.sizes ?? [],
+    unchecked: !!coverage?.features.some((f) => f.unchecked),
     incomplete: !!(
       partly?.missesParts ||
       partly?.leftOut.length ||
