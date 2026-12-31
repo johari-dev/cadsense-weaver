@@ -8,6 +8,7 @@ import {
   OnshapeFeature,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
+import { VARIABLE_REFERENCE } from "@t3tools/shared/cadVariables";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -299,9 +300,21 @@ function assignedSize(before: OnshapeFeature, after: OnshapeFeature) {
   return sameJson(before, { ...after, parameters }) ? name : null;
 }
 
+/** A syntax error can stop the parser before a self-reference. Ignore quoted text only. */
+function selfReference({ name, expression }: CadVariableChange, before: string) {
+  const unquoted = expression.replace(/"(?:[^"\\]|\\.)*"/g, " ");
+  for (const [, used] of unquoted.matchAll(VARIABLE_REFERENCE)) {
+    if (used !== name) continue;
+    const current = JSON.stringify(clip(before));
+    const shortened = before.length > MAX_TEXT ? " (shortened)" : "";
+    return `#${name} cannot refer to itself. Its current expression is ${current}${shortened}. Write the new value or an expression using other sizes. Nothing was saved.`;
+  }
+}
+
 /** The draft's new values for Variable Studios with the agent's, or undefined when it sets none. */
 const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
-  { variableStudios, variableChanges }: CadDraft,
+  { variableStudios, variableChanges, revision }: CadDraft,
+  requestedRevision: number,
   edits: ReadonlyArray<CadEdit>,
 ) {
   const values = new Map(
@@ -311,6 +324,7 @@ const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
     ]),
   );
   const shared: EditedSize[] = [];
+  const pending = new Map<string, { change: CadVariableChange; before: string }>();
   const wanted = edits.flatMap((edit) => (edit.action === "set_variable" ? [edit] : []));
   for (const { table, name: written, expression: raw } of wanted) {
     const expression = fromBrief(raw);
@@ -335,7 +349,8 @@ const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
           ),
         ].join("\n"),
       );
-    if (!studio.variables.some((one) => one.name === name))
+    const row = studio.variables.find((one) => one.name === name);
+    if (!row)
       return yield* invalid(
         `Variable Studio "${studio.name}" has no #${name}. It has ${firstFew(
           studio.variables.map((one) => `#${one.name}`),
@@ -346,7 +361,21 @@ const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
       return yield* invalid(`#${name} needs an expression. Nothing was saved.`);
     const { elementId } = studio;
     shared.push({ name, elementId });
-    values.set(`${elementId} ${name}`, { elementId, name, expression });
+    const key = `${elementId} ${name}`;
+    pending.set(key, {
+      change: { elementId, name, expression },
+      before: values.get(key)?.expression ?? row.expression,
+    });
+  }
+  // Across a Send, report the current draft but submit only the requested rows.
+  // The mirror carries any other edits forward under the copy lock.
+  if (requestedRevision !== revision) values.clear();
+  // Only the last edit of a row is saved. Its formula replaces the previous
+  // one, so a reference to this row cannot mean its previous value.
+  for (const [key, { change, before }] of pending) {
+    const problem = selfReference(change, before);
+    if (problem) return yield* invalid(problem);
+    values.set(key, change);
   }
   return { variableChanges: wanted.length === 0 ? undefined : [...values.values()], shared };
 });
@@ -411,8 +440,11 @@ const handlersWith = (
       if (variable !== undefined) {
         if (part !== undefined || featureId !== undefined)
           return yield* invalid("Read a shared size or a part, one at a time.");
-        const { draft, ...sizes } = yield* readSizes(id, variable, cursor);
-        return { ...sizes, ...(yield* lastSend(id, draft)) };
+        const assembly = yield* readSizes(id, variable, cursor);
+        if (assembly) {
+          const { draft, ...sizes } = assembly;
+          return { ...sizes, ...(yield* lastSend(id, draft)) };
+        }
       }
       const { early, lag } = yield* settled;
       const named = part === undefined ? null : yield* inspectPart(id, part);
@@ -454,7 +486,7 @@ const handlersWith = (
               ],
         ),
       );
-      const wanted = search?.toLowerCase() ?? "";
+      const wanted = (variable ?? search)?.toLowerCase() ?? "";
       const lines = workingFeatures.flatMap((feature, index) => {
         const { name, featureType } = feature;
         const change = changed.get(feature.featureId);
@@ -536,21 +568,22 @@ const handlersWith = (
               ? Result.succeed([{ action: "deletePart", part: body }] as const)
               : steps === undefined
                 ? Result.succeed(written ?? [])
-                : readSteps(steps, draft.workingFeatures, (features) =>
-                    lengthsBefore(draft, features),
+                : readSteps(
+                    steps,
+                    draft.workingFeatures,
+                    (features, counts) => lengthsBefore(draft, features, counts),
+                    draft,
                   );
           if (Result.isFailure(read)) return yield* invalid(`${read.failure} Nothing was saved.`);
+          const requested = read.success.filter((one) => one.action === "set_variable");
+          const { variableChanges, shared } = yield* valuesFor(
+            draft,
+            revision,
+            tables ? requested.map((edit, i) => ({ ...edit, table: tables[i]! })) : requested,
+          );
           const resolved = yield* resolveDeletions(thread, draft, read.success);
           const { operations, held, sizes } = yield* operationsFor(draft, resolved.edits);
           const edits = resolved.edits.flatMap((one) => (one.action === "replace" ? [] : [one]));
-          const { variableChanges, shared } = yield* valuesFor(
-            draft.revision === revision ? draft : { ...draft, variableChanges: [] },
-            tables
-              ? edits.map((edit, i) =>
-                  edit.action === "set_variable" ? { ...edit, table: tables[i]! } : edit,
-                )
-              : edits,
-          );
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
           const isOnlyNames = read.success.every(({ action }) => action === "set_part");
           const { meant, refused, bodies } = yield* partsMeant(

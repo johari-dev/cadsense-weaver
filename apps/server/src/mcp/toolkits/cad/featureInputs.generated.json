@@ -311,7 +311,8 @@
         ["input", "cornerType", "enum", "BodyDraftCornerType"],
         ["input", "keepMaterial", "boolean"]
       ],
-      "selections": ["topEdges", "faces", "bodies"]
+      "selections": ["topEdges", "faces", "bodies"],
+      "quantities": { "angle": "isAngle", "concaveRepairRadius": "isLength" }
     },
     "booleanBodies": {
       "defaults": {
@@ -352,7 +353,8 @@
         ],
         ["input", "keepTools", "boolean"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "offsetDistance": "isLength" }
     },
     "bridgingCurve": {
       "defaults": {
@@ -523,7 +525,21 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "side1Magnitude": "isReal",
+        "side1CurvatureOffset": "isReal",
+        "side1G3Offset": "isReal",
+        "side2Magnitude": "isReal",
+        "side2CurvatureOffset": "isReal",
+        "side2G3Offset": "isReal",
+        "magnitude": "isReal",
+        "bias": "isReal",
+        "startEdgeParameter": "isReal",
+        "endEdgeParameter": "isReal",
+        "startAngle": "isAngle",
+        "endAngle": "isAngle"
+      }
     },
     "boundarySurface": {
       "defaults": {
@@ -561,7 +577,8 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "curveCount": "isInteger" }
     },
     "chamfer": {
       "defaults": {
@@ -600,7 +617,13 @@
         ],
         ["input", "tangentPropagation", "boolean"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "width": "isLength",
+        "width1": "isLength",
+        "width2": "isLength",
+        "angle": "isAngle"
+      }
     },
     "circularPattern": {
       "defaults": {
@@ -684,7 +707,8 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "angle": "isAngle", "instanceCount": "isInteger" }
     },
     "compositeCurve": {
       "defaults": { "approximate": false },
@@ -711,7 +735,13 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "approximationDegree": "isInteger",
+        "approximationMaxCPs": "isInteger",
+        "approximationTolerance": "isLength",
+        "maxDeviation": "isLength"
+      }
     },
     "compositePart": {
       "defaults": {},
@@ -764,7 +794,8 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "tolerance": "isLength", "maxDeviation": "isLength", "limit": "isLength" }
     },
     "cPlane": {
       "defaults": {
@@ -795,7 +826,13 @@
         ["input", "width", "quantity"],
         ["input", "height", "quantity"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "offset": "isLength",
+        "angle": "isAngle",
+        "width": "isLength",
+        "height": "isLength"
+      }
     },
     "cPoint": {
       "defaults": { "pointType": "EDGE_POINT", "parameter": null, "x": null, "y": null, "z": null },
@@ -823,7 +860,8 @@
           ]
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "parameter": "isReal", "x": "isLength", "y": "isLength", "z": "isLength" }
     },
     "curvePattern": {
       "defaults": {
@@ -907,7 +945,8 @@
           []
         ]
       ],
-      "selections": ["edges"]
+      "selections": ["edges"],
+      "quantities": { "distance": "isLength", "instanceCount": "isInteger" }
     },
     "cutlist": {
       "defaults": { "selectAllFrames": false, "columnOverrides": null },
@@ -995,7 +1034,15 @@
         ],
         ["input", "imageOriginIndex", "quantity"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "angle": "isAngle",
+        "uShift": "isLength",
+        "vShift": "isLength",
+        "width": "isLength",
+        "height": "isLength",
+        "imageOriginIndex": "isInteger"
+      }
     },
     "deleteBodies": {
       "defaults": { "compositePartOption": "DELETE" },
@@ -1089,7 +1136,8 @@
         ],
         ["input", "reFillet", "boolean"]
       ],
-      "selections": ["partingEdges"]
+      "selections": ["partingEdges"],
+      "quantities": { "angle": "isAngle", "secondAngle": "isAngle" }
     },
     "editCurve": {
       "defaults": {
@@ -1184,7 +1232,18 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "approximationDegree": "isInteger",
+        "approximationMaxCPs": "isInteger",
+        "approximationTolerance": "isLength",
+        "elevationDegree": "isInteger",
+        "selectedIndex": "isInteger",
+        "curveDegree": "isInteger",
+        "curveNumCPs": "isInteger",
+        "curveNumSpans": "isInteger",
+        "maxDeviation": "isLength"
+      }
     },
     "enclose": {
       "defaults": { "keepTools": false, "operationType": "NEW" },
@@ -1263,7 +1322,15 @@
           []
         ]
       ],
-      "selections": ["faces"]
+      "selections": ["faces"],
+      "quantities": {
+        "thickness": "isLength",
+        "offsetDistance": "isLength",
+        "internalOffsetDistance": "isLength",
+        "internalShiftDistance": "isLength",
+        "cornerDistance": "isLength",
+        "cornerRadius": "isLength"
+      }
     },
     "extendSurface": {
       "defaults": {
@@ -1332,7 +1399,8 @@
         ],
         ["input", "maintainCurvature", "boolean"]
       ],
-      "selections": ["entities", "targetFace", "targetVertex", "targetPart"]
+      "selections": ["entities", "targetFace", "targetVertex", "targetPart"],
+      "quantities": { "extendDistance": "isLength", "offset": "isLength" }
     },
     "externalThread": {
       "defaults": {
@@ -1375,7 +1443,14 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "threadDepth": "isLength",
+        "chamferWidth": "isLength",
+        "chamferAngle": "isAngle",
+        "undercutDiameter": "isLength",
+        "undercutLength": "isLength"
+      }
     },
     "extrude": {
       "defaults": {
@@ -1786,7 +1861,19 @@
           []
         ]
       ],
-      "selections": ["wallShape"]
+      "selections": ["wallShape"],
+      "quantities": {
+        "thickness1": "isLength",
+        "thickness2": "isLength",
+        "thickness": "isLength",
+        "depth": "isLength",
+        "offsetDistance": "isLength",
+        "startOffsetDistance": "isLength",
+        "draftAngle": "isAngle",
+        "secondDirectionDepth": "isLength",
+        "secondDirectionOffsetDistance": "isLength",
+        "secondDirectionDraftAngle": "isAngle"
+      }
     },
     "faceBlend": {
       "defaults": {},
@@ -1923,7 +2010,17 @@
         ["input", "showIsocurves", "boolean"],
         ["if", ["is", "showIsocurves", true], [["input", "curveCount", "quantity"]], []]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "propagationAngle": "isAngle",
+        "radius": "isLength",
+        "width": "isLength",
+        "secondRadius": "isLength",
+        "widthRatio": "isReal",
+        "rho": "isReal",
+        "magnitude": "isReal",
+        "curveCount": "isInteger"
+      }
     },
     "intersectionCurve": {
       "defaults": { "approximate": false },
@@ -1951,7 +2048,13 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "approximationDegree": "isInteger",
+        "approximationMaxCPs": "isInteger",
+        "approximationTolerance": "isLength",
+        "maxDeviation": "isLength"
+      }
     },
     "fill": {
       "defaults": {
@@ -2017,7 +2120,8 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "sampleSize": "isInteger", "curveCount": "isInteger" }
     },
     "fillet": {
       "defaults": {
@@ -2276,7 +2380,19 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "radius": "isLength",
+        "nonCircularRadius": "isLength",
+        "width": "isLength",
+        "rho": "isReal",
+        "magnitude": "isReal",
+        "otherRadius": "isLength",
+        "startPartialOffset": "isLength",
+        "partialFirstEdgeTotalParameter": "isReal",
+        "endPartialOffset": "isLength",
+        "partialSecondEdgeTotalParameter": "isReal"
+      }
     },
     "fitSpline": {
       "defaults": {
@@ -2345,7 +2461,15 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "startMagnitude": "isReal",
+        "endMagnitude": "isReal",
+        "approximationDegree": "isInteger",
+        "approximationMaxCPs": "isInteger",
+        "approximationTolerance": "isLength",
+        "maxDeviation": "isLength"
+      }
     },
     "frame": {
       "defaults": {
@@ -2402,7 +2526,8 @@
         ],
         ["input", "index", "quantity"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "angle": "isAngle", "index": "isInteger" }
     },
     "frameTrim": {
       "defaults": { "trimType": "GROUP", "useToolExtents": false, "flipTrim": false },
@@ -2461,7 +2586,13 @@
         ["input", "shouldFlipOffset", "boolean"],
         ["input", "baseSweptFaces", "query"]
       ],
-      "selections": ["edges", "alignedReference"]
+      "selections": ["edges", "alignedReference"],
+      "quantities": {
+        "length": "isLength",
+        "thickness": "isLength",
+        "chamferSize": "isLength",
+        "offset": "isLength"
+      }
     },
     "helix": {
       "defaults": {
@@ -2581,7 +2712,17 @@
         ["input", "handedness", "enum", "Direction"],
         ["input", "showStartEndProfiles", "boolean"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "startAngle": "isAngle",
+        "startRadius": "isLength",
+        "height": "isLength",
+        "endRadius": "isLength",
+        "revolutions": "isReal",
+        "actualRevolutions": "isReal",
+        "helicalPitch": "isLength",
+        "actualPitch": "isLength"
+      }
     },
     "hole": {
       "defaults": {
@@ -3019,7 +3160,35 @@
         ],
         ["unchecked", "toleranceMatching"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "holeDiameterV3": "isLength",
+        "tapDrillDiameterV3": "isLength",
+        "holeDiameterV2": "isLength",
+        "tapDrillDiameterV2": "isLength",
+        "offsetDistance": "isLength",
+        "holeDiameter": "isLength",
+        "cBoreDiameterV3": "isLength",
+        "cBoreDepthV3": "isLength",
+        "cBoreDiameter": "isLength",
+        "cBoreDepth": "isLength",
+        "cSinkDiameterV3": "isLength",
+        "cSinkAngleV3": "isAngle",
+        "cSinkDiameter": "isLength",
+        "cSinkAngle": "isAngle",
+        "tapDrillDiameter": "isLength",
+        "majorDiameter": "isLength",
+        "holeDepthComputedV3": "isLength",
+        "holeDepthComputed": "isLength",
+        "holeDepthV3": "isLength",
+        "holeDepth": "isLength",
+        "tipAngleV3": "isAngle",
+        "tipAngle": "isAngle",
+        "tappedDepthV3": "isLength",
+        "tappedDepth": "isLength",
+        "tappedAngle": "isAngle",
+        "tapClearance": "isReal"
+      }
     },
     "importDerived": {
       "defaults": {
@@ -3062,7 +3231,11 @@
           ]
         ]
       ],
-      "selections": ["parts"]
+      "selections": ["parts"],
+      "quantities": {
+        "mateConnectorIndex": "isInteger",
+        "mateConnectorIndexInFeature": "isInteger"
+      }
     },
     "importForeign": {
       "defaults": {
@@ -3116,7 +3289,8 @@
         ["if", ["is", "createComposite", true], [["input", "compositeName", "string"]], []],
         ["input", "fixSingleCompositeEmptyName", "boolean"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "maxAssembliesToCreate": "isInteger" }
     },
     "isocline": {
       "defaults": {},
@@ -3127,7 +3301,8 @@
         ["input", "angle", "quantity"],
         ["input", "split", "boolean"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "angle": "isAngle" }
     },
     "isoparametricCurve": {
       "defaults": {},
@@ -3157,7 +3332,8 @@
           ]
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "nCurves": "isInteger" }
     },
     "linearPattern": {
       "defaults": {
@@ -3262,7 +3438,13 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "distance": "isLength",
+        "instanceCount": "isInteger",
+        "distanceTwo": "isLength",
+        "instanceCountTwo": "isInteger"
+      }
     },
     "loft": {
       "defaults": {
@@ -3493,7 +3675,16 @@
           ]
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "thickness1": "isLength",
+        "thickness2": "isLength",
+        "thickness": "isLength",
+        "startMagnitude": "isReal",
+        "endMagnitude": "isReal",
+        "sectionCount": "isInteger",
+        "curveCount": "isInteger"
+      }
     },
     "mateConnector": {
       "defaults": {
@@ -3590,7 +3781,16 @@
         ["input", "secondaryAxisType", "enum", "MateConnectorAxisType"],
         ["input", "isForSubFeature", "boolean"]
       ],
-      "selections": ["ownerPart", "attachTo"]
+      "selections": ["ownerPart", "attachTo"],
+      "quantities": {
+        "translationX": "isLength",
+        "translationY": "isLength",
+        "translationZ": "isLength",
+        "rotation": "isAngle",
+        "nx": "isReal",
+        "ny": "isReal",
+        "nz": "isReal"
+      }
     },
     "mirror": {
       "defaults": { "patternType": "PART", "operationType": "NEW", "fullFeaturePattern": true },
@@ -3667,7 +3867,8 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "radius": "isLength" }
     },
     "trimCurve": {
       "defaults": {},
@@ -3692,7 +3893,8 @@
         ["input", "helpPoint", "query"],
         ["input", "flipHeuristics", "boolean"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "extensionDistance": "isLength" }
     },
     "moveFace": {
       "defaults": {
@@ -3770,7 +3972,13 @@
         ],
         ["if", ["is", "outputType", "MOVE"], [["input", "reFillet", "boolean"]], []]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "translationDistance": "isLength",
+        "angle": "isAngle",
+        "offsetDistance": "isLength",
+        "offset": "isLength"
+      }
     },
     "mutualTrim": {
       "defaults": { "merge": true },
@@ -3858,7 +4066,16 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "distance": "isLength",
+        "startTrim": "isLength",
+        "endTrim": "isLength",
+        "approximationDegree": "isInteger",
+        "approximationMaxCPs": "isInteger",
+        "approximationTolerance": "isLength",
+        "maxDeviation": "isLength"
+      }
     },
     "offsetSurface": {
       "defaults": { "oppositeDirection": false },
@@ -3867,7 +4084,8 @@
         ["input", "offset", "quantity"],
         ["input", "oppositeDirection", "boolean"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "offset": "isLength" }
     },
     "pcbEnd": {
       "defaults": { "initEntities": null },
@@ -4159,16 +4377,32 @@
         ["input", "flipDirectionUp", "boolean"],
         ["input", "kFactor", "quantity"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "depth": "isLength",
+        "offsetDistance": "isLength",
+        "secondDirectionDepth": "isLength",
+        "secondDirectionOffsetDistance": "isLength",
+        "clearance": "isLength",
+        "thickness": "isLength",
+        "radius": "isLength",
+        "kFactor": "isReal"
+      }
     },
-    "cube": { "defaults": {}, "rules": [["input", "sideLength", "quantity"]], "selections": [] },
+    "cube": {
+      "defaults": {},
+      "rules": [["input", "sideLength", "quantity"]],
+      "selections": [],
+      "quantities": { "sideLength": "isLength" }
+    },
     "sphere": {
       "defaults": {},
       "rules": [
         ["if", ["set", "center"], [["input", "center", "query"]], []],
         ["input", "radius", "quantity"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "radius": "isLength" }
     },
     "projectCurves": {
       "defaults": {
@@ -4222,7 +4456,13 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "approximationDegree": "isInteger",
+        "approximationMaxCPs": "isInteger",
+        "approximationTolerance": "isLength",
+        "maxDeviation": "isLength"
+      }
     },
     "queryVariable": {
       "defaults": { "filterByBodyType": false },
@@ -4594,7 +4834,8 @@
         ["input", "offset", "quantity"],
         ["input", "oppositeDirection", "boolean"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "offset": "isLength" }
     },
     "revolve": {
       "defaults": {
@@ -4808,7 +5049,16 @@
           ]
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "thickness1": "isLength",
+        "thickness2": "isLength",
+        "thickness": "isLength",
+        "angle": "isAngle",
+        "endBoundOffset": "isAngle",
+        "angleBack": "isAngle",
+        "startBoundOffset": "isAngle"
+      }
     },
     "rib": {
       "defaults": {
@@ -4838,7 +5088,8 @@
         ["input", "extendProfilesUpToPart", "boolean"],
         ["input", "mergeRibs", "boolean"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "thickness": "isLength", "draftAngle": "isAngle" }
     },
     "routingCurve": {
       "defaults": {
@@ -5012,7 +5263,21 @@
         ],
         ["input", "curveLength", "quantity"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "bendRadius": "isLength",
+        "targetLength": "isLength",
+        "samples": "isInteger",
+        "startColumn": "isInteger",
+        "multiDx": "isLength",
+        "multiDy": "isLength",
+        "multiDz": "isLength",
+        "pointIndex": "isInteger",
+        "segmentIndex": "isInteger",
+        "numPointsToAdd": "isInteger",
+        "solutionIndex": "isInteger",
+        "curveLength": "isLength"
+      }
     },
     "ruledSurface": {
       "defaults": {
@@ -5143,7 +5408,13 @@
           []
         ]
       ],
-      "selections": ["edges"]
+      "selections": ["edges"],
+      "quantities": {
+        "angleFromVector": "isAngle",
+        "angle": "isAngle",
+        "distance": "isLength",
+        "ruledLineCount": "isInteger"
+      }
     },
     "sheetMetalBend": {
       "defaults": {
@@ -5195,7 +5466,13 @@
         ["input", "useDefaultKFactor", "boolean"],
         ["if", ["not", ["is", "useDefaultKFactor", true]], [["input", "kFactor", "quantity"]], []]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "bendAngle": "isAngle",
+        "angleFromDirection": "isAngle",
+        "bendRadius": "isLength",
+        "kFactor": "isReal"
+      }
     },
     "sheetMetalBendRelief": {
       "defaults": {
@@ -5234,7 +5511,12 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "bendReliefDepthScale": "isReal",
+        "bendReliefWidthScale": "isReal",
+        "bendReliefDepth": "isLength"
+      }
     },
     "sheetMetalCorner": {
       "defaults": {
@@ -5265,7 +5547,12 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "cornerReliefScale": "isReal",
+        "roundReliefDiameter": "isLength",
+        "squareReliefWidth": "isLength"
+      }
     },
     "sheetMetalCornerBreak": {
       "defaults": {
@@ -5364,7 +5651,18 @@
           ]
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "width": "isLength",
+        "width1": "isLength",
+        "width2": "isLength",
+        "angle": "isAngle",
+        "radius": "isLength",
+        "filletWidth": "isLength",
+        "rho": "isReal",
+        "magnitude": "isReal",
+        "otherRadius": "isLength"
+      }
     },
     "sheetMetalCornerBreakAttributeBased": {
       "defaults": {},
@@ -5373,7 +5671,8 @@
         ["input", "cornerBreakStyle", "enum", "SMCornerBreakStyle"],
         ["input", "range", "quantity"]
       ],
-      "selections": ["entities"]
+      "selections": ["entities"],
+      "quantities": { "range": "isLength" }
     },
     "sheetMetalEnd": {
       "defaults": {},
@@ -5539,7 +5838,19 @@
           []
         ]
       ],
-      "selections": ["limitEntity"]
+      "selections": ["limitEntity"],
+      "quantities": {
+        "distance": "isLength",
+        "offset": "isLength",
+        "bendAngle": "isAngle",
+        "angleFromDirection": "isAngle",
+        "miterAngle": "isAngle",
+        "bendRadius": "isLength",
+        "firstBoundOffset": "isLength",
+        "firstBoundingEntityOffset": "isLength",
+        "secondBoundOffset": "isLength",
+        "secondBoundingEntityOffset": "isLength"
+      }
     },
     "sheetMetalFormed": {
       "defaults": {},
@@ -5601,7 +5912,13 @@
         ["input", "hemAlignment", "enum", "SMHemAlignment"],
         ["input", "hemCornerType", "enum", "SMHemCornerType"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "innerRadius": "isLength",
+        "tipGap": "isLength",
+        "angle": "isAngle",
+        "length": "isLength"
+      }
     },
     "sheetMetalJog": {
       "defaults": {
@@ -5690,7 +6007,17 @@
         ["input", "bendOffsetAnchor", "enum", "JogOffsetAnchor"],
         ["input", "preserveMaterial", "boolean"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "bendAngleReadOnly": "isAngle",
+        "bendAngle": "isAngle",
+        "angleFromDirection": "isAngle",
+        "bendRadius": "isLength",
+        "kFactor": "isReal",
+        "bendOffset": "isLength",
+        "jogLimitDistance": "isLength",
+        "thicknessFactor": "isReal"
+      }
     },
     "sheetMetalJoint": {
       "defaults": {
@@ -5756,7 +6083,13 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "radius": "isLength",
+        "kFactor": "isReal",
+        "bendAllowance": "isLength",
+        "bendDeduction": "isLength"
+      }
     },
     "sheetMetalLoft": {
       "defaults": {
@@ -5854,7 +6187,20 @@
           ]
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "chordalTolerance": "isLength",
+        "thickness": "isLength",
+        "radius": "isLength",
+        "kFactor": "isReal",
+        "kFactorRolled": "isReal",
+        "minimalClearance": "isLength",
+        "defaultCornerReliefScale": "isReal",
+        "defaultRoundReliefDiameter": "isLength",
+        "defaultSquareReliefWidth": "isLength",
+        "defaultBendReliefDepthScale": "isReal",
+        "defaultBendReliefScale": "isReal"
+      }
     },
     "sheetMetalMakeJoint": {
       "defaults": { "joint": "RIP", "jointType": "EDGE" },
@@ -5872,7 +6218,8 @@
         ],
         ["if", ["is", "joint", "RIP"], [["input", "jointType", "enum", "SMJointStyle"]], []]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "radius": "isLength" }
     },
     "sheetMetalRip": {
       "defaults": { "useDefaultGap": true },
@@ -5886,7 +6233,8 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "minimalClearance": "isLength" }
     },
     "sheetMetalStart": {
       "defaults": {
@@ -6207,7 +6555,24 @@
           []
         ]
       ],
-      "selections": ["partToConvert"]
+      "selections": ["partToConvert"],
+      "quantities": {
+        "depth": "isLength",
+        "offsetDistance": "isLength",
+        "secondDirectionDepth": "isLength",
+        "secondDirectionOffsetDistance": "isLength",
+        "clearance": "isLength",
+        "thickness": "isLength",
+        "radius": "isLength",
+        "kFactor": "isReal",
+        "kFactorRolled": "isReal",
+        "minimalClearance": "isLength",
+        "defaultCornerReliefScale": "isReal",
+        "defaultRoundReliefDiameter": "isLength",
+        "defaultSquareReliefWidth": "isLength",
+        "defaultBendReliefDepthScale": "isReal",
+        "defaultBendReliefScale": "isReal"
+      }
     },
     "sheetMetalRecognize": {
       "defaults": {
@@ -6225,7 +6590,13 @@
         ["input", "kFactor", "quantity"],
         ["input", "minimalClearance", "quantity"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": {
+        "radius": "isLength",
+        "surfaceThickness": "isLength",
+        "kFactor": "isReal",
+        "minimalClearance": "isLength"
+      }
     },
     "sheetMetalTab": {
       "defaults": { "booleanSubtractScope": null },
@@ -6235,7 +6606,8 @@
         ["input", "booleanOffset", "quantity"],
         ["input", "booleanSubtractScope", "query"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "booleanOffset": "isLength" }
     },
     "sheetMetalUnfold": {
       "defaults": {},
@@ -6269,7 +6641,8 @@
         ["input", "thickness", "quantity"],
         ["input", "oppositeDirection", "boolean"]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "thickness": "isLength" }
     },
     "splitPart": {
       "defaults": {
@@ -6468,7 +6841,16 @@
           ]
         ]
       ],
-      "selections": ["path", "wallShape"]
+      "selections": ["path", "wallShape"],
+      "quantities": {
+        "thickness1": "isLength",
+        "thickness2": "isLength",
+        "thickness": "isLength",
+        "turns": "isReal",
+        "angle": "isAngle",
+        "pitch": "isLength",
+        "scaleFactor": "isReal"
+      }
     },
     "tag": {
       "defaults": {
@@ -6623,7 +7005,8 @@
           []
         ]
       ],
-      "selections": []
+      "selections": [],
+      "quantities": { "thickness1": "isLength", "thickness2": "isLength", "thickness": "isLength" }
     },
     "transform": {
       "defaults": { "oppositeDirection": false, "scale": null, "uniform": true },
@@ -6721,7 +7104,18 @@
         ["if", ["is", "transformType", "SCALE_UNIFORMLY"], [["input", "scalePoint", "query"]], []],
         ["if", ["not", ["is", "transformType", "COPY"]], [["input", "makeCopy", "boolean"]], []]
       ],
-      "selections": ["scalePoint"]
+      "selections": ["scalePoint"],
+      "quantities": {
+        "distance": "isLength",
+        "scale": "isReal",
+        "scaleX": "isReal",
+        "scaleY": "isReal",
+        "scaleZ": "isReal",
+        "angle": "isAngle",
+        "dx": "isLength",
+        "dy": "isLength",
+        "dz": "isLength"
+      }
     },
     "copyPart": { "defaults": {}, "rules": [["input", "entities", "query"]], "selections": [] },
     "assignVariable": {
@@ -6937,7 +7331,25 @@
         ],
         ["input", "description", "string"]
       ],
-      "selections": ["entityCouple", "customDirection", "lengthEntities", "diameterEntity"]
+      "selections": ["entityCouple", "customDirection", "lengthEntities", "diameterEntity"],
+      "quantities": {
+        "lengthValue": "isLength",
+        "angleValue": "isAngle",
+        "numberValue": "isReal",
+        "rowIndex": "isInteger",
+        "rowMinIndex": "isInteger",
+        "rowMaxIndex": "isInteger",
+        "rowLabelIndex": "isInteger",
+        "columnIndex": "isInteger",
+        "columnMinIndex": "isInteger",
+        "columnMaxIndex": "isInteger",
+        "columnLabelIndex": "isInteger",
+        "distance": "isLength",
+        "xOffset": "isLength",
+        "yOffset": "isLength",
+        "zOffset": "isLength",
+        "customOffset": "isLength"
+      }
     },
     "wrap": {
       "defaults": {
@@ -7018,7 +7430,13 @@
           []
         ]
       ],
-      "selections": ["source"]
+      "selections": ["source"],
+      "quantities": {
+        "angle": "isAngle",
+        "uShift": "isLength",
+        "vShift": "isLength",
+        "thickness": "isLength"
+      }
     }
   }
 }

@@ -26,6 +26,7 @@ type Rule =
   | readonly ["each", list: string, ReadonlyArray<Rule>]
   | readonly ["if", Condition, ReadonlyArray<Rule>, ReadonlyArray<Rule>];
 interface FeatureRules {
+  readonly quantities?: Readonly<Record<string, "isLength" | "isAngle" | "isInteger" | "isReal">>;
   /** Inputs Onshape fills in when they are left out. Null when the value is not a plain choice. */
   readonly defaults: Readonly<Record<string, string | boolean | null>>;
   readonly rules: ReadonlyArray<Rule>;
@@ -70,13 +71,13 @@ const SELECTIONS: Readonly<Record<string, ReadonlyArray<string>>> = {
 };
 const RULES = new Map<string, FeatureRules>([
   ...Object.entries(features).map(
-    ([name, { defaults, rules, selections }]) =>
+    ([name, feature]) =>
       [
         name,
         {
-          defaults,
-          rules: [...rules, ...(HIDDEN[name] ?? [])],
-          selections: [...selections, ...(SELECTIONS[name] ?? [])],
+          ...feature,
+          rules: [...feature.rules, ...(HIDDEN[name] ?? [])],
+          selections: [...feature.selections, ...(SELECTIONS[name] ?? [])],
         },
       ] as const,
   ),
@@ -102,11 +103,19 @@ export const custom = ({ namespace }: JsonObject) =>
   typeof namespace === "string" && namespace.trim() !== "";
 
 /** Custom features, and any type the library does not have, cannot be checked. */
-export const rulesFor = (feature: OnshapeFeature) =>
-  custom(feature) ? undefined : RULES.get(feature.featureType);
+export const rulesFor = (feature: JsonObject) =>
+  custom(feature) || typeof feature.featureType !== "string"
+    ? undefined
+    : RULES.get(feature.featureType);
+
+/** A parameter keeps its declared units even if its current expression is invalid. */
+export const quantityType = (feature: JsonObject, id: string) => {
+  const types = rulesFor(feature)?.quantities;
+  return types && Object.hasOwn(types, id) ? types[id] : undefined;
+};
 
 /** Rank by edit distance, bounding the work even for a pasted value. */
-const closest = (name: string, candidates: Iterable<string>) => {
+export const closestNames = (name: string, candidates: Iterable<string>) => {
   const text = name.slice(0, 80).toLowerCase();
   const distance = (candidate: string) => {
     let row = Array.from({ length: text.length + 1 }, (_, i) => i);
@@ -122,8 +131,7 @@ const closest = (name: string, candidates: Iterable<string>) => {
     .map((id) => ({ id, distance: distance(id) }))
     .sort((a, b) => a.distance - b.distance)
     .slice(0, 3)
-    .map(({ id }) => id)
-    .join(", ");
+    .map(({ id }) => id);
 };
 
 /** Include inactive branches too. Onshape keeps their inputs when the user changes a choice. */
@@ -149,14 +157,14 @@ export const unknownName = (feature: JsonObject, draft: CadDraft): string | null
   };
   const rules = RULES.get(featureType);
   if (!custom(feature) && !rules && !usedHere())
-    return `Unknown featureType "${featureType}". Closest standard types: ${closest(featureType, RULES.keys())}.`;
+    return `Unknown featureType "${featureType}". Closest standard types: ${closestNames(featureType, RULES.keys()).join(", ")}.`;
   // Sketches have only a hand-written plane rule. Holes generate tolerance ids dynamically.
   if (!custom(feature) && rules && featureType !== "newSketch" && featureType !== "hole") {
     const ids = new Set([...Object.keys(rules.defaults), ...declared(rules.rules)]);
     for (const id of inputsOf(feature.parameters).keys()) {
       // defineFeature handles versioning outside the individual feature's precondition.
       if (id === "asVersion" || ids.has(id) || usedHere(id)) continue;
-      return `Unknown parameterId "${id}" for ${featureType}. Closest inputs: ${closest(id, ids)}.`;
+      return `Unknown parameterId "${id}" for ${featureType}. Closest inputs: ${closestNames(id, ids).join(", ")}.`;
     }
   }
   for (const child of subFeatures(feature)) {
