@@ -104,6 +104,7 @@ import {
 import { CanHold } from "../enabled.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import { DrawnDraft, drawnDraft, fewerParts, partsGone } from "./partsGone.ts";
+import { partsLeft } from "./partsLeft.ts";
 import * as SizeChecks from "./SizeChecks.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { isAsAnswered, isEdited, isJsonObject } from "./sameFeatureJson.ts";
@@ -2659,6 +2660,37 @@ const make = Effect.gen(function* () {
     return fewer && !shown && takesOutFeatures(plan) ? null : fewer;
   });
 
+  /** The user's deletions that did not work in Onshape, as far as that is certain. */
+  const lookForPartsLeft = Effect.fn("CadBatches.lookForPartsLeft")(
+    function* ({ threadId, saved }: Job, onBranch: PartsList["identities"]) {
+      const { plan, checkedAgainst, featureIds } = saved.batch;
+      // At another version of main the same place can be another part's.
+      if (!onBranch || !deletesParts(plan) || checkedAgainst !== plan.source.microversionId)
+        return [];
+      const synced = yield* rebuilds.drawingFile(threadId, plan.source);
+      const left = synced
+        ? yield* Effect.try({
+            try: () => partsLeft(synced, saved, onBranch),
+            catch: () => "unreadable" as const,
+          })
+        : [];
+      return left.map(({ featureId, name, featureType }): CadFeatureProblem => ({
+        featureId: featureIds[featureId] ?? featureId,
+        name,
+        featureType,
+        status: "WARNING",
+        reason: "The part is still there in Onshape.",
+        parameterId: null,
+        operationIndex: plan.operations.findIndex(
+          (op) => op._tag === "add-feature" && op.feature.featureId === featureId,
+        ),
+        brokenBefore: false,
+      }));
+    },
+    // A shape that cannot be read proves nothing.
+    Effect.orElseSucceed(() => []),
+  );
+
   /**
    * What `compareShape` is going to say whatever Onshape has built, null when that depends on it. Null as well when
    * parts are placed or named, which needs the shape for more than the comparison.
@@ -4000,6 +4032,7 @@ const make = Effect.gen(function* () {
           );
     const branchParts = model?.identities ?? listed?.identities ?? null;
     const partLists = { inMain: inMain?.identities ?? null, onBranch: branchParts };
+    const left = yield* lookForPartsLeft(job, branchParts);
     const fewer = looksForFewer
       ? yield* lookForFewerParts(job.threadId, batch.plan, drawnHere, partLists)
       : undefined;
@@ -4043,6 +4076,7 @@ const make = Effect.gen(function* () {
     );
     const found = {
       problems: [
+        ...left,
         ...warnings.map((problem) => withPlace(problem, shape)),
         ...related.flatMap(({ checked, plan }) => {
           const part = batch.plan.otherParts?.find(
