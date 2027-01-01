@@ -2620,6 +2620,7 @@
   "bd01f6a77b886c34": ["Nya varningar i ", ["names"], "."],
   "b602abfc34b8c215": ["Inte kontrollerat: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver kontrollerade inte ", ["names"], " i detalj."],
+  "a6d278c89adb2983": ["Onshape har färre delar efter de här ändringarna. Borta: ", ["names"], "."],
   "e804869f0d945d66": [
     [
       "count",
@@ -2651,6 +2652,24 @@
     "De här ändringarna tar också bort delar som du inte tog bort: ",
     ["names"],
     "."
+  ],
+  "340de45e1f149f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Onshape har ",
+          ["count"],
+          " del färre efter de här ändringarna. Weaver kan inte avgöra vilken som är borta."
+        ],
+        "other": [
+          "Onshape har ",
+          ["count"],
+          " delar färre efter de här ändringarna. Weaver kan inte avgöra vilka som är borta."
+        ]
+      }
+    ]
   ],
   "c73a4d577156ab93": [
     [
@@ -4330,6 +4349,7 @@
   "0be6b2546df12f66": "Stoppa",
   "2006b2e85991d03b": "Öppna i Onshape",
   "29ca254c71153479": "Onshape byggde om allt utan nya fel. Weaver kunde inte jämföra formerna.",
+  "2f8e796d41680c97": "Ingen kunde kontrollera om delar saknas.",
   "f092e436bd913f2d": "Ångra sändningen",
   "65518192aa178982": "Slutför dina aktuella ändringar innan du återställer måtten.",
   "ebdad1f4c4b54fc9": "Du kan kassera de här ändringarna när det här är klart.",

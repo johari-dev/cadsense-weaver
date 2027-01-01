@@ -1282,7 +1282,7 @@ function CheckDetails(
 }
 
 /** A deletion goes by position, so Onshape can take another part than the one that was picked here. */
-function OtherPartsWarning({ names, uncheckedCount }: CadOtherPartsGone) {
+function OtherPartsWarning({ names, uncheckedCount, fewer }: CadOtherPartsGone) {
   const gt = useGT();
   const listed = useListed();
   const shown = listed(names.slice(0, 3));
@@ -1300,7 +1300,11 @@ function OtherPartsWarning({ names, uncheckedCount }: CadOtherPartsGone) {
     >
       <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
       <div className="min-w-0 wrap-anywhere">
-        {names.length === 0 ? null : (
+        {names.length === 0 ? null : fewer ? (
+          <p className="text-foreground">
+            {gt`Onshape has fewer parts after these changes. Gone: ${{ names: listed(names) }}.`}
+          </p>
+        ) : (
           <p className="text-foreground">
             {count > 0
               ? gt`These changes also remove parts you did not delete: ${{ names: shown }} and ${{ count }} more.`
@@ -1310,6 +1314,16 @@ function OtherPartsWarning({ names, uncheckedCount }: CadOtherPartsGone) {
         {uncheckedCount === null ? (
           <p className="text-foreground">
             <T>Weaver could not check that only the parts you deleted are gone.</T>
+          </p>
+        ) : uncheckedCount > 0 && fewer ? (
+          <p className="text-foreground">
+            {gt`${plural(
+              { count: uncheckedCount },
+              {
+                one: part`Onshape has ${{ count: uncheckedCount }} fewer part after these changes. Weaver cannot tell which one is gone.`,
+                other: part`Onshape has ${{ count: uncheckedCount }} fewer parts after these changes. Weaver cannot tell which ones are gone.`,
+              },
+            )}`}
           </p>
         ) : uncheckedCount > 0 ? (
           <p className="text-foreground">
@@ -2288,6 +2302,12 @@ function SendDetails({ batch }: Pick<BatchCardProps, "batch">) {
       {batch.state._tag === "merged" && batch.agreed?.isShapeUnsure ? (
         <p>
           <T>Onshape rebuilt everything without new errors. Weaver could not compare the shapes.</T>
+          {batch.agreed.arePartsUnchecked ? (
+            <>
+              {" "}
+              <T>Nobody could check whether parts are missing.</T>
+            </>
+          ) : null}
         </p>
       ) : null}
       {batch.state._tag !== "merged" || stillFailing === 0 ? null : (

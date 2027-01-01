@@ -2159,6 +2159,35 @@ it("names parts that a deletion took away beside the picked one, and still offer
   await expect.element(note).not.toBeInTheDocument();
 });
 
+it("says that Onshape has fewer parts without calling them deleted", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const ready = (names: ReadonlyArray<string>, uncheckedCount: number) =>
+    during({
+      _tag: "ready-to-merge",
+      problems: [],
+      otherPartsGone: { names, uncheckedCount, fewer: true },
+    });
+  using cad = installFakeCad(ready(["Left rail"], 0));
+  await using _app = await openPanel(WIDE);
+  const card = page.getByRole("region", { name: "Ready to merge" });
+  const note = card.getByRole("note");
+  await expect
+    .element(note)
+    .toMatchTextContent(
+      /^Onshape has fewer parts after these changes\. Gone: Left rail\. *Look at the model before you merge, or discard this\.$/,
+    );
+  await expect.element(button("Merge 3 changes")).toBeEnabled();
+  await act(() => cad.set(ready([], 1)));
+  await expect
+    .element(note)
+    .toMatchTextContent(
+      /^Onshape has 1 fewer part after these changes\. Weaver cannot tell which one is gone\./,
+    );
+  await act(() => cad.set(ready([], 2)));
+  await expect.element(note).toMatchTextContent(/^Onshape has 2 fewer parts after these changes\./);
+});
+
 it("names what else a new value changes, before the merge and when it breaks something", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();

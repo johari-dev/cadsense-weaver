@@ -4217,7 +4217,7 @@ it("keeps a queued send visible and pauses dismissal while reading the result", 
 
 it("P7 P8 says that it is in main, with what went in, and what nobody looked at", async () => {
   const world = sendable(BRACES);
-  const agreed = { isShapeUnsure: true, stillFailing: 2 } as const;
+  const agreed = { isShapeUnsure: true, arePartsUnchecked: true, stillFailing: 2 } as const;
   await using app = await openRobot({ ...world, batch: agreedBatch(world, mergedState(), agreed) });
   const done = page.getByRole("region", { name: "In Onshape" });
   const details = done.getByRole("button", { name: "In Onshape" });
@@ -4229,6 +4229,9 @@ it("P7 P8 says that it is in main, with what went in, and what nobody looked at"
   await expect.element(details).toHaveAttribute("aria-expanded", "true");
   await expect.element(done.getByText("3 changes, 2 new parts")).toBeVisible();
   await expect.element(done.getByText(/Weaver could not compare the shapes/)).toBeVisible();
+  await expect
+    .element(done.getByText(/Nobody could check whether parts are missing/))
+    .toBeVisible();
   await expect
     .element(done.getByText("2 features have the same problems as before."))
     .toBeVisible();

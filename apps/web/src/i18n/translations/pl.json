@@ -2789,6 +2789,7 @@
   "bd01f6a77b886c34": ["Nowe ostrzeżenia w ", ["names"], "."],
   "b602abfc34b8c215": ["Nie sprawdzono: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver nie sprawdził szczegółowo ", ["names"], "."],
+  "a6d278c89adb2983": ["Po tych zmianach Onshape ma mniej części. Brakuje: ", ["names"], "."],
   "e804869f0d945d66": [
     [
       "count",
@@ -2821,6 +2822,34 @@
     "."
   ],
   "be3792d9c88275be": ["Te zmiany usuwają też części, których nie usunięto: ", ["names"], "."],
+  "340de45e1f149f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Po tych zmianach Onshape ma o ",
+          ["count"],
+          " część mniej. Weaver nie wie, której brakuje."
+        ],
+        "few": [
+          "Po tych zmianach Onshape ma o ",
+          ["count"],
+          " części mniej. Weaver nie wie, których brakuje."
+        ],
+        "many": [
+          "Po tych zmianach Onshape ma o ",
+          ["count"],
+          " części mniej. Weaver nie wie, których brakuje."
+        ],
+        "other": [
+          "Po tych zmianach Onshape ma o ",
+          ["count"],
+          " części mniej. Weaver nie wie, których brakuje."
+        ]
+      }
+    ]
+  ],
   "c73a4d577156ab93": [
     [
       "count",
@@ -4604,6 +4633,7 @@
   "0be6b2546df12f66": "Zatrzymaj",
   "2006b2e85991d03b": "Otwórz w Onshape",
   "29ca254c71153479": "Onshape przebudował wszystko bez nowych błędów. Weaver nie mógł porównać kształtów.",
+  "2f8e796d41680c97": "Nikt nie mógł sprawdzić, czy brakuje części.",
   "f092e436bd913f2d": "Cofnij wysłanie",
   "65518192aa178982": "Zakończ bieżącą edycję przed przywróceniem wymiarów.",
   "ebdad1f4c4b54fc9": "Te zmiany można odrzucić po zakończeniu.",

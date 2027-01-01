@@ -2631,6 +2631,7 @@
   "bd01f6a77b886c34": ["Neue Warnungen in ", ["names"], "."],
   "b602abfc34b8c215": ["Nicht geprüft: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver hat ", ["names"], " nicht im Detail überprüft."],
+  "a6d278c89adb2983": ["Nach diesen Änderungen hat Onshape weniger Teile. Weg: ", ["names"], "."],
   "e804869f0d945d66": [
     [
       "count",
@@ -2662,6 +2663,24 @@
     "Diese Änderungen entfernen auch Teile, die du nicht gelöscht hast: ",
     ["names"],
     "."
+  ],
+  "340de45e1f149f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Nach diesen Änderungen hat Onshape ",
+          ["count"],
+          " Teil weniger. Weaver kann nicht sagen, welches fehlt."
+        ],
+        "other": [
+          "Nach diesen Änderungen hat Onshape ",
+          ["count"],
+          " Teile weniger. Weaver kann nicht sagen, welche fehlen."
+        ]
+      }
+    ]
   ],
   "c73a4d577156ab93": [
     [
@@ -4362,6 +4381,7 @@
   "0be6b2546df12f66": "Stopp",
   "2006b2e85991d03b": "In Onshape öffnen",
   "29ca254c71153479": "Onshape hat alles ohne neue Fehler neu aufgebaut. Weaver konnte die Formen nicht vergleichen.",
+  "2f8e796d41680c97": "Niemand konnte prüfen, ob Teile fehlen.",
   "f092e436bd913f2d": "Senden rückgängig machen",
   "65518192aa178982": "Schließe deine aktuellen Änderungen ab, bevor du die Größen zurücksetzt.",
   "ebdad1f4c4b54fc9": "Du kannst diese Änderungen verwerfen, sobald das abgeschlossen ist.",
