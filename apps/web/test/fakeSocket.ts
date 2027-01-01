@@ -42,6 +42,7 @@ const RealWebSocket = globalThis.WebSocket;
  */
 export function installFakeSocket() {
   let latest: SocketEnd | null = null;
+  let isReachable = Promise.resolve();
   const accepted = Effect.runSync(Queue.unbounded<SocketEnd>());
 
   const layerSocketServer = Layer.succeed(SocketServer.SocketServer)({
@@ -88,7 +89,7 @@ export function installFakeSocket() {
     far.peer = near;
     far.readyState = WebSocket.OPEN;
     far.onListening = () =>
-      queueMicrotask(() => {
+      void isReachable.then(() => {
         near.readyState = WebSocket.OPEN;
         near.dispatchEvent(new Event("open"));
       });
@@ -98,7 +99,13 @@ export function installFakeSocket() {
   }
   Object.assign(globalThis, { WebSocket: Object.assign(connect, RealWebSocket) });
   return {
-    /** Loses the connection, as when the network goes away. The app connects again on its own. */
-    drop: () => latest?.close(1006),
+    /**
+     * Loses the connection, as when the network goes away. The app connects again on its own, but not
+     * before `until`.
+     */
+    drop: (until = Promise.resolve()) => {
+      isReachable = until;
+      latest?.close(1006);
+    },
   };
 }

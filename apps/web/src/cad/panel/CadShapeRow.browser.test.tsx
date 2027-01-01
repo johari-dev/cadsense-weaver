@@ -212,7 +212,10 @@ const NEWS: ReadonlyArray<{
 ];
 
 it("says what this computer cannot show, and why", async () => {
-  await using app = await openPanel({ draft, ...rebuilt(null, 3) });
+  await using app = await openPanel(
+    { draft, ...rebuilt(null, 3) },
+    { on: threadWithHistory("not-shown-here", 1) },
+  );
   for (const { name, result, says, labelled, hasNow } of NEWS) {
     const finished = result?.draftRevision === draft.revision;
     await act(() => app.cad.set(rebuilt(result, finished ? null : draft.revision)));
@@ -285,7 +288,10 @@ it("keeps Main quiet from the size edit through the first local frame", async ()
 it("keeps the part wait through a second local run of the same edit", async () => {
   const finished = { rebuilding: null, result: withoutPreview(3) };
   const preview = { _tag: "building", draftRevision: 3 } as const;
-  await using app = await openPanel({ draft, rebuild: finished });
+  await using app = await openPanel(
+    { draft, rebuild: finished },
+    { on: threadWithHistory("second-run", 1) },
+  );
   await act(() => app.cad.set({ rebuild: { ...finished, preview } }));
   const waiting = page.getByText(/exact shape is coming/i);
   await expect.element(waiting).toBeVisible();
@@ -297,10 +303,11 @@ it("keeps the part wait through a second local run of the same edit", async () =
 });
 
 it("keeps the first drawing until the exact draft is ready, without offering a send result", async () => {
+  const on = threadWithHistory("part-wait", 1);
   const result = withoutPreview(3);
   const build = { rebuilding: null, result };
   const preview = { _tag: "building", draftRevision: 3, estimateSeconds: 40 } as const;
-  await using app = await openPanel({ draft, rebuild: { ...build, preview } });
+  await using app = await openPanel({ draft, rebuild: { ...build, preview } }, { on });
   await expect.poll(app.cad.previewSubscriptions, SLOW).toBe(1);
   await expect.element(page.getByText(/Exact shape in about/), SLOW).toBeVisible();
   await expect
@@ -346,7 +353,7 @@ it("keeps the first drawing until the exact draft is ready, without offering a s
     .element(row.getByRole("button", { name: /Now, from Onshape.*Without your latest changes/ }))
     .toHaveAttribute("aria-pressed", "true");
   expect(app.model()).toBe("batch");
-  await act(() => useRightPanelStore.getState().close(ref));
+  await act(() => useRightPanelStore.getState().close({ ...ref, threadId: on.id }));
   await expect.poll(app.cad.previewSubscriptions, SLOW).toBe(0);
 });
 
@@ -358,7 +365,10 @@ it("holds a measurement started on an exact picture while the original is rebuil
     modelId: "checked",
     featureIds: {},
   } as const;
-  await using app = await openPanel({ draft, rebuild: { rebuilding: 3, result: null, preview } });
+  await using app = await openPanel(
+    { draft, rebuild: { rebuilding: 3, result: null, preview } },
+    { on: threadWithHistory("part-wait-only", 1) },
+  );
   await expect.poll(app.model, SLOW).toBe("batch");
   await button("Measure").click();
   await app.clickModel();
@@ -375,7 +385,10 @@ it("holds a measurement started on an exact picture while the original is rebuil
 it("keeps a measurement and labels the local drawing until the exact download finishes", async () => {
   const result = rebuiltHere(3, "bolts");
   const build = { result, rebuilding: null };
-  await using app = await openPanel({ draft, rebuild: build });
+  await using app = await openPanel(
+    { draft, rebuild: build },
+    { on: threadWithHistory("first-drawing", 1) },
+  );
   await expect.poll(app.model, SLOW).toBe("local");
   await button("Measure").click();
   await app.clickModel();
@@ -469,7 +482,10 @@ it("shows a checked partial drawing and names the refusal even if the file goes 
     omitted: 2,
     featureIds: {},
   } as const;
-  await using app = await openPanel({ draft, rebuild: { ...build, preview: failure } });
+  await using app = await openPanel(
+    { draft, rebuild: { ...build, preview: failure } },
+    { on: threadWithHistory("partial-refusal", 1) },
+  );
   const refused = app.panel.getByText(/Post.*No such option/);
   await expect.element(refused, SLOW).toBeVisible();
   // A cached picture may have the same color. Only a live model stays during the download.
@@ -517,10 +533,13 @@ it("shows the feature refusal and the connection fallback in the same place", as
     operationIndex: null,
     brokenBefore: false,
   } as const;
-  await using app = await openPanel({
-    draft,
-    rebuild: { ...build, preview: { _tag: "failed", draftRevision: 3, problems: [problem] } },
-  });
+  await using app = await openPanel(
+    {
+      draft,
+      rebuild: { ...build, preview: { _tag: "failed", draftRevision: 3, problems: [problem] } },
+    },
+    { on: threadWithHistory("refusal-and-fallback", 1) },
+  );
   await expect.element(app.panel.getByText(/Round top.*Radius is too large/), SLOW).toBeVisible();
   await act(() =>
     app.cad.set({
@@ -568,7 +587,10 @@ it("still warns of a feature that failed in a part without a preview", async () 
   };
   const tooLarge = failedAt("The hole is larger than the plate.");
   const { originalStop: _, ...result } = withoutPreview(3, tooLarge);
-  await using app = await openPanel({ draft, ...rebuilt(result) });
+  await using app = await openPanel(
+    { draft, ...rebuilt(result) },
+    { on: threadWithHistory("failed-without-preview", 1) },
+  );
   const title = app.panel.getByText("This computer cannot show your changes");
   await expect.element(title, SLOW).toBeVisible();
   await expect.element(app.panel).toMatchTextContent(/The hole is larger than the plate\./);
@@ -631,7 +653,10 @@ it("names what stops the draft, too, in a part without a preview, for as long as
   const stop = { ...rebuiltHere(3, "bolts").stop!, unbuildable: "Bolt holes", noShapeWhy: why };
   const { features } = rebuiltHere(3, "bolts");
   const unbuildable = rebuilt(withoutPreview(3, { features, stop, originalStop }));
-  await using app = await openPanel({ draft, ...unbuildable });
+  await using app = await openPanel(
+    { draft, ...unbuildable },
+    { on: threadWithHistory("unbuildable-draft", 1) },
+  );
   const said = app.panel.getByText(/Weaver cannot build “Bolt holes” on this computer yet\./);
   await expect.element(said, SLOW).toBeVisible();
   await expect.element(app.panel).toMatchTextContent(/yet\. This computer does not rebuild/);
@@ -669,7 +694,10 @@ it("names what stops the draft, too, in a part without a preview, for as long as
 });
 
 it("says nothing of a missing preview once Onshape has the changes", async () => {
-  await using app = await openPanel({ draft, ...rebuilt(withoutPreview(3)) });
+  await using app = await openPanel(
+    { draft, ...rebuilt(withoutPreview(3)) },
+    { on: threadWithHistory("missing-preview", 1) },
+  );
   const title = app.panel.getByText("No preview of changes for this part");
   await expect.element(title, SLOW).toBeVisible();
   for (const state of [

@@ -39,6 +39,7 @@ import {
 } from "./fakeEnvironment";
 import { installFakeSocket } from "./fakeSocket";
 import { act, render } from "./render";
+import { createCadStills } from "../src/cad/store/cadStills";
 import blockUrl from "../src/cad/store/fixtures/block.cadm?url";
 
 // Drawing the viewer in software on CI can take longer than the default 15 seconds.
@@ -60,7 +61,7 @@ export const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
 export const plainThread = threadWithHistory("thread-without-shapes", 1);
 /** Its model never arrives. */
 export const stuckThread = threadWithHistory("thread-stuck", 1);
-installFakeSocket();
+export const socket = installFakeSocket();
 
 /** A block in one color, with the feature "Plate" named as the maker of every face. */
 async function blockIn(color: ReadonlyArray<number>) {
@@ -96,18 +97,27 @@ interface Opening {
   readonly theme: "dark" | "light";
   readonly localColor: readonly [number, number, number, number];
   readonly on: typeof thread;
+  /** To leave for and come back from. */
+  readonly others: ReadonlyArray<typeof thread>;
   readonly keybindings?: ResolvedKeybindingsConfig;
 }
 
 export async function openPanel(
   world: Partial<CadWorld>,
-  { width = 760, theme = "dark", on = thread, keybindings, localColor }: Partial<Opening> = {},
+  {
+    width = 760,
+    theme = "dark",
+    on = thread,
+    others = [],
+    keybindings,
+    localColor,
+  }: Partial<Opening> = {},
 ) {
   const ref = scopeThreadRef(ENVIRONMENT_ID, on.id);
   const stack = new AsyncDisposableStack();
   stack.use(
     installFakeEnvironment(
-      on === thread ? [thread, stuckThread] : [on],
+      on === thread ? [thread, stuckThread] : [on, ...others],
       keybindings && { keybindings },
     ),
   );
@@ -207,6 +217,18 @@ export async function openPanel(
       page
         .elementLocator(panel.element().querySelector("canvas:not([aria-hidden])")!)
         .click({ position: { x: width / 2, y: 260 } }),
+    // Measure can be enabled before capture finishes. Check the opening
+    // thread's saved picture as a new window would, before navigating away.
+    waitForSavedView: async (view: number | "synced" | "batch") => {
+      // An Onshape preview uses the batch file in the draft's local slot.
+      const key = scopedThreadKey(ref) + (view === "synced" ? ":synced" : ":local");
+      const stills = createCadStills();
+      if (typeof view === "number") {
+        await expect.poll(async () => (await stills.get(key))?.draft?.revision, SLOW).toBe(view);
+      } else {
+        await expect.poll(async () => (await stills.get(key))?.modelId, SLOW).toBe(view);
+      }
+    },
     goTo: (next: typeof thread) => {
       useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, next.id), "cad");
       return act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${next.id}` }));

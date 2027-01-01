@@ -24,13 +24,22 @@ import type { DraftWriter } from "../edit/cadEditing";
 import { isElectron } from "../../env";
 import { changeOnshapeAccount, openOnshapeSignIn } from "../../state/onshape";
 import { CadModelPicture, CadModelView, readEditBody } from "../store/CadModelView";
+import type { LastDrawing } from "../store/cadModelStore";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 
 /**
  * `still` is a stored picture of the last view, shown until the live model can take its place.
+ * `earlier` is one too, but of the draft's previous drawing and not of the source that was asked for.
  * `empty` means the server has no model for that source.
  */
-export type CadModelPhase = "loading" | "switching" | "still" | "live" | "empty" | "failed";
+export type CadModelPhase =
+  | "loading"
+  | "switching"
+  | "still"
+  | "earlier"
+  | "live"
+  | "empty"
+  | "failed";
 
 /** Why a model could not be shown, once the store has given up on it. */
 export interface CadModelFailure {
@@ -88,6 +97,10 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   readonly isHeld?: boolean;
   /** The user picked this version for comparison, rather than editing the part. */
   readonly keepView?: boolean;
+  /** Of which draft a local `source` is a drawing. */
+  readonly drawnFrom?: { readonly key: string; readonly part: string } | undefined;
+  /** Without a drawing of `draft`, its last one up to edit `to` is better than `source`. Null until known. */
+  readonly earlier?: LastDrawing | undefined;
   /**
    * Everything that floats over the model. `viewer` is there while exactly this model is live.
    * `onScreen` is what can be seen, which is the model before this one while this one loads.
