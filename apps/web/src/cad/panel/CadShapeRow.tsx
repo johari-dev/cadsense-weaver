@@ -200,7 +200,14 @@ export function CadShapeRow(props: {
   const cause =
     localOnScreen || props.check.cause?._tag === "failed" ? props.check.cause : undefined;
   const current = props.draft?.revision === copy.draftRevision ? props.draft : null;
-  const saved = useSavedEdits(copy.draftRevision, current);
+  // An estimate can cover a different revision from the file underneath.
+  const painted = estimated ? props.shownEstimate : seen?._tag === "local" ? seen : undefined;
+  /** The edit that what is on screen is of, or that the server last tried to draw. */
+  const pictured =
+    props.retained?.draftRevision ??
+    painted?.draftRevision ??
+    props.seen?.localResult?.draftRevision;
+  const saved = useSavedEdits(copy.draftRevision, current, pictured);
   const coverage =
     props.retained?.coverage ??
     (estimateVisible ? drawingCoverage(copy, props.shownEstimate) : props.check.coverage);
@@ -242,20 +249,25 @@ export function CadShapeRow(props: {
     !localOnScreen &&
     !(estimated && coverage) &&
     (!props.pickedVersion || shown === "local");
-  // An estimate can cover a different revision from the file underneath.
-  // Never say a reverted edit is still visible if that picture omitted it.
-  const undone = pending && saved.undoFrom !== undefined;
-  const painted = estimated ? props.shownEstimate : seen?._tag === "local" ? seen : undefined;
-  const hidden = undone
-    ? undrawnEdits(
-        estimated
-          ? props.shownEstimate?.coverage
-          : seen?._tag === "local" && !seen.preview
-            ? props.seen?.localResult?.coverage
-            : undefined,
-      )
-    : [];
-  const visibleRows = saved.rows.filter((row) => !hidden.some((edit) => editKey(edit) === row.key));
+  // Never say that a reverted edit is still visible if that picture never showed it.
+  const hidden = new Set(
+    undrawnEdits(
+      estimated
+        ? props.shownEstimate?.coverage
+        : seen?._tag === "local" && !seen.preview
+          ? props.seen?.localResult?.coverage
+          : undefined,
+    ).map(editKey),
+  );
+  const before = saved.drafts.findLast((one) => pictured !== undefined && one.revision <= pictured);
+  const openRows =
+    pending && noticeDraft
+      ? openEdits(before ?? null, noticeDraft).filter(
+          (row) =>
+            !row.isReverted ||
+            (painted?.draftRevision === before?.revision && !hidden.has(row.key)),
+        )
+      : [];
   const newRemoval = omissions.some(
     (edit) => rank(edit) === copy.draftRevision && omissionAction(edit, current) !== null,
   );
@@ -265,8 +277,7 @@ export function CadShapeRow(props: {
   // delayed. Keep naming omissions of the visible drawing in the meantime.
   const waiting =
     (delayed && !elapsed) ||
-    (pending && !visibleRows.length) ||
-    (undone && painted?.draftRevision !== saved.undoFrom) ||
+    (pending && !openRows.length) ||
     (!current && (!!saved.draft || !!props.retained));
   // A partial result can already be on screen while rebuilding continues.
   // Keep the rows this drawing still omits, excluding the new save's rows.
@@ -275,9 +286,14 @@ export function CadShapeRow(props: {
     !current && rebuild.result?.draftRevision === copy.draftRevision ? rebuild.result : undefined;
   // Recreating additions can change all their IDs. An intervening edit
   // still counts as an addition, but Undo withdraws the old warning.
-  const replacing =
-    pending && !undone && noticeDraft?.operations.some((op) => op._tag === "add-feature");
+  const replacing = pending && noticeDraft?.operations.some((op) => op._tag === "add-feature");
+  // A new save gets its second. What was named before it stays named meanwhile.
+  const [announced, setAnnounced] = useState(-1);
+  const visibleRows = openRows.filter(
+    (row) => !waiting || (saved.changed.get(row.key)?.revision ?? -1) <= announced,
+  );
   const showRows = pending && !waiting;
+  if (showRows && announced !== copy.draftRevision) setAnnounced(copy.draftRevision);
   // While a save is worked out, the drawing before it stays on screen, and with it what is wrong there.
   const onScreen =
     !waiting && !showRows
@@ -301,18 +317,18 @@ export function CadShapeRow(props: {
     action === "unchecked" ||
     (!!edit && "unchecked" in edit && !!edit.unchecked);
   // One that the new save changes once more is said once: as the row, unless it needs a look.
-  const rowKeys = new Set(showRows ? visibleRows.map((row) => row.key) : []);
+  const rowKeys = new Set(visibleRows.map((row) => row.key));
   const missing = onScreen.filter(
     (edit) => !rowKeys.has(editKey(edit)) || needsLook(omissionAction(edit, noticeDraft), edit),
   );
   const warned = new Set(missing.map(editKey));
   /** Onshape's answer stands for the new save's rows, but not for what the drawing shows wrong. */
-  const newRows = showRows && !cause ? visibleRows.filter((row) => !warned.has(row.key)) : [];
+  const newRows = !cause ? visibleRows.filter((row) => !warned.has(row.key)) : [];
   const entries = [
     ...newRows.map((row): NoticeEntry => ({
       key: row.key,
       name: row.name,
-      action: row.deleted ? "deleted" : undone ? "undone" : null,
+      action: row.action,
       edit: undefined,
     })),
     ...missing.map((edit): NoticeEntry => ({
@@ -384,7 +400,7 @@ export function CadShapeRow(props: {
     drawingNotice &&
     !headline &&
     !confirmed.length &&
-    !showRows &&
+    !newRows.length &&
     !quick &&
     missing.every((edit) => isDoubtful(edit) && !hasUncheckedThickness(edit));
   // Until a new save is worked out, only its doubts may be left for a moment. The box, which may be
@@ -401,7 +417,7 @@ export function CadShapeRow(props: {
       edits={edits}
       thickness={plate && "reason" in plate ? plate.reason : undefined}
       quick={quick}
-      pending={!!delayed && !waiting}
+      pending={(!!delayed && !waiting) || (entries.length > 0 && !entries[0]!.edit)}
     />
   ) : headline ? (
     headline
@@ -1069,52 +1085,86 @@ function inOneOrder(...lists: ReadonlyArray<ReadonlyArray<NamedFeature>>) {
 }
 
 // Copy and draft can arrive in either order. Start the clock with the saved
-// revision and compare its rows only once, when the matching draft arrives.
-function useSavedEdits(revision: number, draft: CadDraft | null) {
+// revision, and note what it changed once the matching draft arrives.
+function useSavedEdits(revision: number, draft: CadDraft | null, pictured: number | undefined) {
   const [saved, setSaved] = useState(() => ({
     revision,
     draft: null as CadDraft | null,
+    /** Since the one in the picture on screen, to tell what that is behind. */
+    drafts: [] as readonly CadDraft[],
     /** Every feature since the last sync, also those that are gone again. */
     order: [] as readonly NamedFeature[],
-    rows: [] as { name: string; key: string; deleted: boolean }[],
     changed: new Map<string, { revision: number; added: boolean }>(),
-    undoFrom: undefined as number | undefined,
     deadline: deadlineAfter(1000),
   }));
   if (revision !== saved.revision) {
-    setSaved({ ...saved, revision, rows: [], undoFrom: undefined, deadline: deadlineAfter(1000) });
+    setSaved({ ...saved, revision, deadline: deadlineAfter(1000) });
   } else if (draft && saved.draft?.revision !== revision) {
     const before = Equal.equals(saved.draft?.manifest?.source, draft.manifest?.source)
       ? saved.draft
       : null;
-    const { features, sizes } = changedRows(draft, before);
-    const changes = [...features, ...sizes];
-    // Undo can remove every changed row from the delta. A retained picture
-    // still names those rows, so rank their removal as the latest save.
-    const reverted =
-      !changes.length && before && before.historySince === draft.historySince
-        ? changedRows(before, draft)
-        : undefined;
-    const rows = reverted ? [...reverted.sizes, ...reverted.features] : changes;
     const changed = new Map(before ? saved.changed : undefined);
-    for (const edit of rows) {
-      const added = !reverted && "kind" in edit && edit.kind === "added";
-      changed.set(editKey(edit), { revision, added });
+    const edits = openEdits(before, draft);
+    // Undo alone takes an addition back. Beside another edit it may only have a new id.
+    const isUndo = edits.every((edit) => edit.isReverted);
+    for (const { key, isAdded, isReverted } of edits) {
+      const wasAdded = isReverted && !isUndo && changed.get(key)?.added === true;
+      changed.set(key, { revision, added: isAdded || wasAdded });
     }
+    const drafts = before ? saved.drafts : [];
+    const oldest = drafts.findLastIndex(
+      (one) => pictured !== undefined && one.revision <= pictured,
+    );
     setSaved({
       ...saved,
       draft,
+      drafts: [...drafts.slice(Math.max(oldest, 0)), draft],
       order: inOneOrder(before ? saved.order : [], draft.baseFeatures, draft.workingFeatures),
-      rows: rows.map((edit) => ({
-        name: edit.name,
-        key: editKey(edit),
-        deleted: "kind" in edit && edit.kind === (reverted ? "added" : "deleted"),
-      })),
-      undoFrom: reverted ? before?.revision : undefined,
       changed,
     });
   }
   return saved;
+}
+
+interface OpenEdit {
+  readonly key: string;
+  readonly name: string;
+  readonly action: NoticeAction;
+  readonly isAdded: boolean;
+  /** `to` no longer has it, so a picture of `from` still shows it. */
+  readonly isReverted: boolean;
+}
+
+/** All that a picture of `from` lacks or still shows of `to`. Null for the part without a draft. */
+function openEdits(from: CadDraft | null, to: CadDraft): ReadonlyArray<OpenEdit> {
+  const { features, sizes } = changedRows(to, from);
+  const changes = [...features, ...sizes].map((edit) => {
+    const kind = "kind" in edit ? edit.kind : null;
+    const action = kind === "deleted" ? kind : null;
+    return {
+      key: editKey(edit),
+      name: edit.name,
+      action,
+      isAdded: kind === "added",
+      isReverted: false,
+    };
+  });
+  if (!from || from.historySince !== to.historySince) return changes;
+  const kept = new Set([
+    ...cadChanges(to.operations, to.baseFeatures).map(editKey),
+    ...to.variableChanges.map(editKey),
+  ]);
+  const reverted = [...from.variableChanges, ...cadChanges(from.operations, from.baseFeatures)]
+    .filter((edit) => !kept.has(editKey(edit)))
+    .map((edit) => ({
+      key: editKey(edit),
+      name: edit.name,
+      // Without its addition a feature is gone. Any other edit is only taken back.
+      action: "kind" in edit && edit.kind === "added" ? ("deleted" as const) : ("undone" as const),
+      isAdded: false,
+      isReverted: true,
+    }));
+  return [...changes, ...reverted];
 }
 
 function changedRows(draft: CadDraft, before: CadDraft | null) {

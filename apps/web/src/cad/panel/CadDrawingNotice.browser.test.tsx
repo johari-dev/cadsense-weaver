@@ -624,3 +624,81 @@ it("keeps an undrawn deletion distinct from an applied deletion", async () => {
   await notice.hover();
   await expect.element(details.getByText("Not drawn and unchecked").first(), SLOW).toBeVisible();
 });
+
+// Saves can follow each other faster than they are drawn. What is open is then all that the picture on
+// screen lacks or still shows, and not just the last save.
+it.each([
+  { saves: ["delete", "height"], open: ["Bolt holes", "height"] },
+  { saves: ["height", "delete"], open: ["Bolt holes", "height"] },
+  { saves: ["delete", "height", "depth"], open: ["Bolt holes", "height", "depth"] },
+  { saves: ["delete", "height", "undo height"], open: ["Bolt holes"] },
+  { saves: ["height", "delete", "undo delete"], open: ["height"] },
+])("names all that the picture is behind after $saves", async ({ saves, open }) => {
+  // One edit is drawn already, or Main would be on screen.
+  const edited = CHANGES[0]!;
+  const base = { ...sizeDraft(3, "24 in"), variableChanges: [], operations: [edited] };
+  const features = [{ ...plate, drawn: true }];
+  const result = rebuiltHere(3, null, { coverage: { source, features, sizes: [] } });
+  await using app = await openPanel(
+    { draft: base, rebuild: { rebuilding: null, result } } as never,
+    { on: threadWithHistory("notice-saves-" + saves.join("-").replaceAll(" ", "-"), 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const status = app.panel.getByRole("status");
+  const notice = status.getByRole("button").filter({ hasText: /“/ });
+  const list = async () => {
+    await notice.click();
+    await expect.element(details, SLOW).toBeVisible();
+    const found = headings();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(details).not.toBeInTheDocument();
+    return found.toSorted();
+  };
+  const size = (name: string) => ({ ...sizeDraft(3, "24 in").variableChanges[0]!, name });
+  let now: { operations: readonly object[]; variableChanges: readonly { name: string }[] } = {
+    operations: [edited],
+    variableChanges: [],
+  };
+  let revision = 3;
+  let named: readonly string[] = [];
+  for (const save of saves) {
+    const undone = save.startsWith("undo ") ? save.slice(5) : null;
+    now =
+      undone === "delete"
+        ? { ...now, operations: [edited] }
+        : undone
+          ? { ...now, variableChanges: now.variableChanges.filter((one) => one.name !== undone) }
+          : save === "delete"
+            ? { ...now, operations: [edited, deleted] }
+            : { ...now, variableChanges: [...now.variableChanges, size(save)] };
+    revision += 1;
+    await act(() =>
+      app.cad.set({
+        draft: { ...base, ...now, revision },
+        rebuild: { rebuilding: revision, result },
+      } as never),
+    );
+    // What was named before stays named at once, and not only after the second that a new save gets.
+    const kept = named.filter((name) => name !== (undone === "delete" ? "Bolt holes" : undone));
+    if (kept.length > 0) expect(await list()).toEqual(kept.toSorted());
+    named = [
+      ...now.operations.slice(1).map(() => "Bolt holes"),
+      ...now.variableChanges.map((s) => s.name),
+    ];
+    await expect.poll(list, SLOW).toEqual(named.toSorted());
+  }
+  expect(await list()).toEqual(open.toSorted());
+  expect(app.model()).toBe("local");
+  const plan = { source, draftRevision: revision, ...now } as never;
+  await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, { plan, agreed: {} }) }));
+  await expect
+    .element(page.getByRole("region", { name: "Send to Onshape and merge" }))
+    .toBeVisible();
+  if (open.includes("Bolt holes")) {
+    await expect
+      .element(status.getByText(/^“Bolt holes” is deleted but still shown here\./))
+      .toBeVisible();
+    expect(await list()).toEqual(open.toSorted());
+  }
+  expect(app.model()).toBe("local");
+});
