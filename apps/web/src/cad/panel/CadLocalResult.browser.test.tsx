@@ -918,7 +918,9 @@ it("puts a split warning before grouped partial changes only when the matching d
   );
   await expect.element(button("Base plate would split into 3 solids. +1 more")).toBeVisible();
   await act(() => app.cad.set({ rebuild: { result: partial, rebuilding: null } }));
-  await expect.element(button("Some parts may not show “width” yet.")).toBeVisible();
+  // On its own a doubt is only the mark.
+  await expect.element(button("2 parts may not show the change")).toBeVisible();
+  await expect.element(page.getByText(/Some parts may not show/)).not.toBeInTheDocument();
 });
 
 // Keep the plate warning specific to one size and show shared parts once.
@@ -1050,7 +1052,7 @@ it.each([false, true])(
     );
     await expect.poll(app.model, SLOW).toBe("local");
     const text = button(
-      known ? "“Drive cam” doesn’t show “pinGap” yet." : "Some parts may not show “pinGap” yet.",
+      known ? "“Drive cam” doesn’t show “pinGap” yet." : "2 parts may not show the change",
     );
     await expect.element(text, { timeout: 3000 }).toBeVisible();
     const parts = noticeDetails.getByText("May not show the change");
@@ -1414,11 +1416,9 @@ it.each(["worker first", "copy first", "worker finishes", "new file"])(
         expect.soft(message.elements()).toHaveLength(1);
         await act(() => vi.advanceTimersByTime(1000));
         steady();
-        const waiting =
-          extra.length === 2
-            ? "“ribHeight” and 1 more aren’t drawn yet."
-            : "“ribHeight” isn’t drawn yet.";
-        expect.soft(page.getByText(waiting).elements()).toHaveLength(1);
+        // However long the new sizes take, the bolts are still on the screen.
+        const both = `“Bolt holes” is deleted but still shown here. +${extra.length}`;
+        expect.soft(page.getByText(both).elements()).toHaveLength(1);
         await act(() => app.cad.set({ rebuild: kept(8) }));
       }
       steady();
@@ -1890,7 +1890,8 @@ it.each(["missing", "drawn", "first file", "still rebuilding"])(
       await act(() => vi.advanceTimersByTime(999));
       expect.soft(warning.elements()).toHaveLength(1);
       await act(() => vi.advanceTimersByTime(1));
-      const pending = page.getByText("“Hole 4” isn’t drawn yet.");
+      // The bore is still missing on the drawing that stays meanwhile.
+      const pending = page.getByText("“Hole 4” isn’t drawn yet. +1");
       await expect.element(pending).toBeVisible();
       expect(frame()).toEqual(before);
       await act(() => app.cad.set({ rebuild: { rebuilding: null, result: next } }));

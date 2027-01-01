@@ -4664,6 +4664,7 @@
   "033e93d4d9fd8bce": [["first"], " now overlaps the ", ["second"], "."],
   "44e86d221dc72010": [["name"], " would split into two solids."],
   "ae3bceb09eeaa559": [["name"], " would split into ", ["count"], " solids."],
+  "598b7027464a93cd": [["name"], " (", ["index"], " of ", ["count"], ")"],
   "baf28328121ce132": ["Onshape couldn’t build “", ["name"], "”."],
   "91e670fba94cdf42": ["Onshape built “", ["name"], "” differently."],
   "18847854886b5c07": ["Quick picture: “", ["name"], "” couldn’t be checked on this computer."],
@@ -4681,6 +4682,16 @@
   "cafcd2d8b15a8ba8": "Can’t be drawn here yet",
   "ea34f69e0f79daa2": "Doesn’t show the change",
   "952637bc59ca8aae": "Thickness shown but unchecked",
+  "fa92aabb41276d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " part may not show the change"],
+        "other": [["count"], " parts may not show the change"]
+      }
+    ]
+  ],
   "c065fcf4f2c4ea5a": [
     "“",
     ["name"],

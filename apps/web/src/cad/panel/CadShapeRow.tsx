@@ -20,6 +20,7 @@ import {
   CloudIcon,
   FlagIcon,
   GitBranchIcon,
+  InfoIcon,
   LaptopIcon,
   type LucideIcon,
   TriangleAlertIcon,
@@ -28,6 +29,7 @@ import {
 import {
   type ComponentProps,
   type ReactNode,
+  type RefObject,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -50,7 +52,12 @@ import { CAD_NOTE_CLASS } from "./surface";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
 import { cadChanges } from "./cadChanges";
-import { drawingNoticeGroups, type PartGroup, uncheckedThickness } from "./drawingNoticeGroups";
+import {
+  doubtfulParts,
+  drawingNoticeGroups,
+  type PartGroup,
+  uncheckedThickness,
+} from "./drawingNoticeGroups";
 import { CadPreviewNote } from "./CadPreviewNote";
 import { differs } from "./CadShapeCheck";
 import { stopText } from "./cadErrorText";
@@ -204,15 +211,15 @@ export function CadShapeRow(props: {
   // but only ever name rows in its actual coverage. Something deleted that is still on screen is worst.
   const rank = (edit: Omissions[number]) => saved.changed.get(editKey(edit))?.revision ?? -1;
   // Then what is known to be missing, what is applied as far as anybody can tell, and what may be off.
-  const weight = (edit: Omissions[number]) => {
-    const action = omissionAction(edit, noticeDraft);
+  const weightOf = (action: NoticeAction, edit?: Omissions[number]) => {
     if (action === "deleted") return 3;
     if (action === "unchecked") return 1;
-    return isDoubtful(edit) ? 0 : 2;
+    return edit && isDoubtful(edit) ? 0 : 2;
   };
+  const weight = (edit: Omissions[number]) => weightOf(omissionAction(edit, noticeDraft), edit);
   const byWeight = (a: Omissions[number], b: Omissions[number]) =>
     weight(b) - weight(a) || rank(b) - rank(a);
-  const unchecked = (coverage?.features ?? []).filter((edit) => edit.drawn && edit.unchecked);
+  const unchecked = uncheckedEdits(coverage);
   const latest = [...omissions, ...unchecked].sort(byWeight);
   // A later save can start rebuilding before the copy advances. Its
   // progress does not make the previous drawing's omissions pending.
@@ -270,23 +277,72 @@ export function CadShapeRow(props: {
   // still counts as an addition, but Undo withdraws the old warning.
   const replacing =
     pending && !undone && noticeDraft?.operations.some((op) => op._tag === "add-feature");
-  const missing = !waiting
-    ? latest
-    : visible
-      ? latest.filter(
-          (edit) => rank(edit) < copy.draftRevision && appliesTo(edit, noticeDraft, ahead),
-        )
-      : previousOmissions(props.seen, copy, estimateVisible ? props.shownEstimate : undefined)
-          .filter(
-            (edit) =>
-              appliesTo(edit, noticeDraft) ||
-              (replacing && saved.changed.get(editKey(edit))?.added),
-          )
-          .sort(byWeight);
   const showRows = pending && !waiting;
-  const names = showRows
-    ? visibleRows.map((row) => row.name)
-    : missing.map((edit) => omittedName(edit, noticeDraft));
+  // While a save is worked out, the drawing before it stays on screen, and with it what is wrong there.
+  const onScreen =
+    !waiting && !showRows
+      ? latest
+      : visible
+        ? latest.filter(
+            (edit) =>
+              (showRows || rank(edit) < copy.draftRevision) && appliesTo(edit, noticeDraft, ahead),
+          )
+        : previousOmissions(props.seen, copy, estimateVisible ? props.shownEstimate : undefined)
+            .filter(
+              (edit) =>
+                appliesTo(edit, noticeDraft) ||
+                // Until the new save's rows name what replaces it.
+                (replacing && !showRows && saved.changed.get(editKey(edit))?.added),
+            )
+            .sort(byWeight);
+  /** A deletion that is still on screen or that nobody could check. */
+  const needsLook = (action: NoticeAction, edit?: Omissions[number]) =>
+    action === "deleted" ||
+    action === "unchecked" ||
+    (!!edit && "unchecked" in edit && !!edit.unchecked);
+  // One that the new save changes once more is said once: as the row, unless it needs a look.
+  const rowKeys = new Set(showRows ? visibleRows.map((row) => row.key) : []);
+  const missing = onScreen.filter(
+    (edit) => !rowKeys.has(editKey(edit)) || needsLook(omissionAction(edit, noticeDraft), edit),
+  );
+  const warned = new Set(missing.map(editKey));
+  /** Onshape's answer stands for the new save's rows, but not for what the drawing shows wrong. */
+  const newRows = showRows && !cause ? visibleRows.filter((row) => !warned.has(row.key)) : [];
+  const entries = [
+    ...newRows.map((row): NoticeEntry => ({
+      key: row.key,
+      name: row.name,
+      action: row.deleted ? "deleted" : undone ? "undone" : null,
+      edit: undefined,
+    })),
+    ...missing.map((edit): NoticeEntry => ({
+      key: editKey(edit),
+      name: omittedName(edit, noticeDraft),
+      action: omissionAction(edit, noticeDraft),
+      edit,
+    })),
+  ];
+  // A row that only takes its time comes after every deletion that needs a look.
+  const urgency = ({ action, edit }: NoticeEntry) =>
+    action !== "deleted" && needsLook(action, edit) ? 2.5 : weightOf(action, edit);
+  if (newRows.length) entries.sort((a, b) => urgency(b) - urgency(a));
+  /**
+   * Two features can have one name. Their order in the feature list then tells which is meant, counting
+   * those in the notice by the name it shows, also when they are gone from the list.
+   */
+  const shownNames = new Map(entries.map(({ key, name }) => [key, name.trim()]));
+  const listed = new Set(noticeDraft?.workingFeatures.map((one) => one.featureId));
+  const sameNames = Map.groupBy(
+    saved.order.filter((one) => shownNames.has(one.featureId) || listed.has(one.featureId)),
+    (one) => shownNames.get(one.featureId) ?? one.name.trim(),
+  );
+  const names = entries.map(({ key, name }) => {
+    const same = sameNames.get(name.trim()) ?? [];
+    const index = same.findIndex((one) => one.featureId === key);
+    return same.length < 2 || index === -1
+      ? name
+      : gt`${{ name }} (${{ index: index + 1 }} of ${{ count: same.length }})`;
+  });
   const quick =
     estimateVisible &&
     rebuild.rebuilding === null &&
@@ -300,9 +356,8 @@ export function CadShapeRow(props: {
             ),
         )?.name
       : undefined;
-  const actions = showRows
-    ? visibleRows.map((row) => (row.deleted ? "deleted" : undone ? "undone" : null))
-    : missing.map((edit) => omissionAction(edit, noticeDraft));
+  const actions = entries.map((entry) => entry.action);
+  const edits = entries.map((entry) => entry.edit);
   // A size can move the plate without reproducing its feature edits.
   // Only explain that thickness while it belongs to the leading save.
   const lead = missing[0];
@@ -311,10 +366,7 @@ export function CadShapeRow(props: {
     !showRows &&
     !quick &&
     missing.find(
-      (edit) =>
-        "elementId" in edit &&
-        rank(edit) === rank(lead) &&
-        edit.uncertainParts?.some((part) => part.endsWith(uncheckedThickness)),
+      (edit) => "elementId" in edit && rank(edit) === rank(lead) && hasUncheckedThickness(edit),
     );
   // Onshape's answer leads, and what the drawing itself cannot vouch for stays within reach under it.
   const headline =
@@ -325,15 +377,28 @@ export function CadShapeRow(props: {
         : null;
   const drawingNotice =
     !checkedOnScreen &&
-    !(cause && showRows) &&
     !(props.pickedVersion && shown === "synced") &&
     (confirmed.length > 0 || names.length > 0 || !!quick);
+  // After nearly every new size nobody can prove that all parts followed. That alone is only a mark.
+  const isOnlyDoubt =
+    drawingNotice &&
+    !headline &&
+    !confirmed.length &&
+    !showRows &&
+    !quick &&
+    missing.every((edit) => isDoubtful(edit) && !hasUncheckedThickness(edit));
+  // Until a new save is worked out, only its doubts may be left for a moment. The box, which may be
+  // open, does not turn into the mark and back for that.
+  const [hadBox, setHadBox] = useState(false);
+  const hasBox = drawingNotice && !isOnlyDoubt;
+  if (!waiting && hadBox !== hasBox) setHadBox(hasBox);
+  const isDoubt = isOnlyDoubt && !(waiting && hadBox);
   const issue = drawingNotice ? (
     <DrawingNotice
       confirmed={headline ? [headline, ...confirmed] : confirmed}
       actions={actions}
       names={names}
-      edits={showRows ? [] : missing}
+      edits={edits}
       thickness={plate && "reason" in plate ? plate.reason : undefined}
       quick={quick}
       pending={!!delayed && !waiting}
@@ -421,7 +486,9 @@ export function CadShapeRow(props: {
     const track = viewport?.firstElementChild;
     if (!viewport || !track) return;
     const selected =
-      (requestedId && track.querySelector<HTMLElement>("[aria-expanded=true]")) ||
+      (requestedId && track.querySelector<HTMLElement>("[aria-pressed][aria-expanded=true]")) ||
+      // With the mark beside it, which is about what is on screen.
+      track.querySelector<HTMLElement>("[data-with-mark]:has([aria-pressed=true])") ||
       track.querySelector<HTMLElement>("[aria-pressed=true]");
     if (!selected) return;
     // Remember the previous range of scroll positions where this button fit. That distinguishes
@@ -445,7 +512,7 @@ export function CadShapeRow(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a form or comparison goes away with the button that closed it, which drops the browser's focus to the page
   useEffect(() => {
     if (holdsFocus.current && root.current?.ownerDocument.activeElement?.tagName === "BODY") {
-      const next = strip.current?.querySelector<HTMLElement>("[tabindex='0']");
+      const next = strip.current?.querySelector<HTMLElement>("[aria-pressed][tabindex='0']");
       // Its keyboard tooltip opens synchronously, after React has committed the new row.
       if (next)
         queueMicrotask(() => {
@@ -542,8 +609,8 @@ export function CadShapeRow(props: {
   const showingPartial = shown === "local" && isIncomplete;
   const isOnshapesTurn =
     props.isSent &&
-    // Nobody but the user can tell whether that deletion is right, so it is never left unsaid.
-    !(drawingNotice && actions.includes("unchecked")) &&
+    // Nobody but the user can tell whether a deletion is right that is still on screen or was not checked.
+    !(drawingNotice && entries.some(({ action, edit }) => needsLook(action, edit))) &&
     (isWithoutPreview || !!preview || (showingSend && !showingPartial));
   // Only a warning with a way back to it on Now can be closed.
   const warningKey =
@@ -571,6 +638,12 @@ export function CadShapeRow(props: {
           !showsLocalDraft(props.seen, copy)
         ? { title: <CadPreviewNote />, isProblem: false, text: null }
         : news;
+  const showsDoubt = isDoubt && shownNews !== null && shownNews === news;
+  const statusNews = showsDoubt ? null : shownNews;
+  const doubt = useDoubtText()(missing);
+  const mark = showsDoubt ? (
+    <DoubtMark names={names} actions={actions} edits={missing} pending={false} />
+  ) : null;
   // Only an open form or comparison takes space below the model.
   const floats = !isOpen;
   /** The buttons beside the shapes stand level with their words, which are the first line of the card. */
@@ -580,11 +653,12 @@ export function CadShapeRow(props: {
     <div
       ref={root}
       data-cad-in-use={(lookingAt === null ? undefined : "picked") satisfies InUse}
+      data-cad-shapes
       data-floating-shapes={floats || undefined}
       className={cn(
         "flex shrink-0 gap-1",
         floats
-          ? "z-20 -mt-(--cad-row) mb-2 h-[calc(var(--cad-row)-0.5rem)] w-fit max-w-[calc(100%-1rem)] self-center rounded-xl border bg-card/95 p-1 shadow-lg"
+          ? "relative z-20 -mt-(--cad-row) mb-2 h-[calc(var(--cad-row)-0.5rem)] w-fit max-w-[calc(100%-1rem)] self-center rounded-xl border bg-card/95 p-1 shadow-lg"
           : "max-h-3/5 border-t p-2",
       )}
       onFocus={() => (holdsFocus.current = true)}
@@ -647,21 +721,29 @@ export function CadShapeRow(props: {
                   </Version>
                 );
               })}
-              {version(
-                "local",
-                gt`Now`,
-                [
-                  fromOnshape ? gt`Now, from Onshape` : gt`Now, from this computer`,
-                  isBehind ? gt`Without your latest changes` : null,
-                  isIncomplete ? gt`Incomplete` : null,
-                ]
-                  .filter((each) => each !== null)
-                  .join(". "),
-                isIncomplete ? (
-                  <TileMark icon={TriangleAlertIcon} className="bg-warning text-black" />
-                ) : null,
-              )}
-
+              <div
+                data-with-mark
+                className="relative flex items-center before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border first:before:hidden"
+              >
+                {version(
+                  "local",
+                  gt`Now`,
+                  [
+                    fromOnshape ? gt`Now, from Onshape` : gt`Now, from this computer`,
+                    isBehind ? gt`Without your latest changes` : null,
+                    isIncomplete ? gt`Incomplete` : null,
+                  ]
+                    .filter((each) => each !== null)
+                    .join(". "),
+                  isIncomplete ? (
+                    <TileMark icon={TriangleAlertIcon} className="bg-warning text-black" />
+                  ) : null,
+                )}
+                {/* Its place is always there, so that nothing moves when it comes. */}
+                <div className="flex w-12 shrink-0 items-center">
+                  {mark ?? <span aria-hidden className="h-px flex-1 bg-border" />}
+                </div>
+              </div>
               {hasBranch ? (
                 version(
                   "batch",
@@ -696,21 +778,24 @@ export function CadShapeRow(props: {
               <div
                 role="status"
                 className={cn(
-                  shownNews && CAD_NOTE_CLASS,
+                  statusNews && CAD_NOTE_CLASS,
+                  showsDoubt && "sr-only",
                   "relative flex flex-col gap-0.5 wrap-anywhere empty:sr-only",
                 )}
               >
+                {/* The mark says it in plain sight. */}
+                {showsDoubt ? doubt.text : null}
                 {drawingNotice
-                  ? shownNews?.title
-                  : shownNews && (
+                  ? statusNews?.title
+                  : statusNews && (
                       <p
                         className={cn(
                           "font-medium",
                           warningKey && "px-4",
-                          shownNews.isProblem && "text-warning-foreground",
+                          statusNews.isProblem && "text-warning-foreground",
                         )}
                       >
-                        {shownNews.title}
+                        {statusNews.title}
                       </p>
                     )}
                 {shownNews && cause && props.onShowComparison && !checkedOnScreen && (
@@ -780,6 +865,17 @@ export function CadShapeRow(props: {
           }
         />
       )}
+      {/* Beside the folded row and not in it, where it would have to keep an empty place. */}
+      {folded && mark ? (
+        <div
+          className={cn(
+            "flex w-12 items-center",
+            floats && "absolute inset-y-0 right-full mr-1 rounded-xl border bg-card/95 shadow-lg",
+          )}
+        >
+          {mark}
+        </div>
+      ) : null}
       {/* One button for both, so it keeps the focus. */}
       <SharedTooltipTrigger
         label={folded ? gt`Show shapes` : gt`Hide shapes`}
@@ -947,12 +1043,30 @@ type Omissions = ReturnType<typeof studioCheck>["missing"];
 const editKey = (edit: { featureId: string } | { elementId: string; name: string }) =>
   "featureId" in edit ? edit.featureId : JSON.stringify([edit.elementId, edit.name]);
 
+type NamedFeature = Pick<CadDraft["workingFeatures"][number], "featureId" | "name">;
+
+/** The features of all lists, a new one right after the one it follows in its own list. */
+function inOneOrder(...lists: ReadonlyArray<ReadonlyArray<NamedFeature>>) {
+  const order: NamedFeature[] = [];
+  for (const list of lists) {
+    let last = -1;
+    for (const { featureId, name } of list) {
+      const at = order.findIndex((one) => one.featureId === featureId);
+      if (at === -1) order.splice(++last, 0, { featureId, name });
+      else order[(last = at)] = { featureId, name };
+    }
+  }
+  return order;
+}
+
 // Copy and draft can arrive in either order. Start the clock with the saved
 // revision and compare its rows only once, when the matching draft arrives.
 function useSavedEdits(revision: number, draft: CadDraft | null) {
   const [saved, setSaved] = useState(() => ({
     revision,
     draft: null as CadDraft | null,
+    /** Every feature since the last sync, also those that are gone again. */
+    order: [] as readonly NamedFeature[],
     rows: [] as { name: string; key: string; deleted: boolean }[],
     changed: new Map<string, { revision: number; added: boolean }>(),
     undoFrom: undefined as number | undefined,
@@ -981,6 +1095,7 @@ function useSavedEdits(revision: number, draft: CadDraft | null) {
     setSaved({
       ...saved,
       draft,
+      order: inOneOrder(before ? saved.order : [], draft.baseFeatures, draft.workingFeatures),
       rows: rows.map((edit) => ({
         name: edit.name,
         key: editKey(edit),
@@ -1009,6 +1124,10 @@ function changedRows(draft: CadDraft, before: CadDraft | null) {
   return { features: cadChanges(edits, draft.baseFeatures), sizes };
 }
 
+/** Applied as far as anybody can tell. */
+const uncheckedEdits = (coverage: CadLocalResult["coverage"]) =>
+  (coverage?.features ?? []).filter((edit) => edit.drawn && edit.unchecked);
+
 function previousOmissions(
   seen: Seen,
   copy: LocalCopy,
@@ -1029,7 +1148,9 @@ function previousOmissions(
   if (!picture || picture.draftRevision >= copy.draftRevision) return [];
   const { coverage } = picture;
   if (coverage)
-    return Equal.equals(coverage.source, copy.onshape?.source) ? undrawnEdits(coverage) : [];
+    return Equal.equals(coverage.source, copy.onshape?.source)
+      ? [...undrawnEdits(coverage), ...uncheckedEdits(coverage)]
+      : [];
   // Older partial files name the missing edits directly.
   return picture === localResult ? (localResult.partly?.leftOut ?? []) : [];
 }
@@ -1054,11 +1175,17 @@ function appliesTo(edit: Omissions[number], draft: CadDraft | null, ahead?: CadL
   return op._tag === "delete-feature" ? !exists : exists;
 }
 
+const isSize = (edit: UndrawnChanges["edits"][number]) => edit !== undefined && "elementId" in edit;
+
 /** No part is known to lack it, and some may. */
 const isDoubtful = (edit: Omissions[number]) =>
   "uncertainParts" in edit && !!edit.uncertainParts?.length && !edit.missingParts?.length;
 
-function omissionAction(edit: Omissions[number], draft: CadDraft | null) {
+const hasUncheckedThickness = (edit: Omissions[number]) =>
+  "uncertainParts" in edit &&
+  !!edit.uncertainParts?.some((part) => part.endsWith(uncheckedThickness));
+
+function omissionAction(edit: Omissions[number], draft: CadDraft | null): NoticeAction {
   if ("drawn" in edit && edit.drawn) return "unchecked";
   if ("removed" in edit && edit.removed) {
     // Reverting an addition deletes it. Reverting an existing feature
@@ -1075,10 +1202,20 @@ function omissionAction(edit: Omissions[number], draft: CadDraft | null) {
     : null;
 }
 
+type NoticeAction = "deleted" | "undone" | "unchecked" | null;
+
+interface NoticeEntry {
+  readonly key: string;
+  readonly name: string;
+  readonly action: NoticeAction;
+  /** Undefined for a row of a save that is still being worked out. */
+  readonly edit: Omissions[number] | undefined;
+}
+
 interface UndrawnChanges {
-  readonly actions: readonly ("deleted" | "undone" | "unchecked" | null)[];
+  readonly actions: readonly NoticeAction[];
   readonly names: readonly string[];
-  readonly edits: readonly Omissions[number][];
+  readonly edits: readonly NoticeEntry["edit"][];
   readonly pending: boolean;
 }
 
@@ -1114,7 +1251,7 @@ function PartList({ groups }: { readonly groups: readonly PartGroup[] }) {
 
 function NoticeDetails({ names, actions, edits, pending }: UndrawnChanges) {
   const gt = useGT();
-  const { individual, together } = drawingNoticeGroups(edits.filter((edit) => "elementId" in edit));
+  const { individual, together } = drawingNoticeGroups(edits.filter(isSize));
   const uncertain = gt`May not show the change`;
   return (
     <>
@@ -1177,6 +1314,78 @@ function NoticeDetails({ names, actions, edits, pending }: UndrawnChanges) {
   );
 }
 
+function useDoubtText() {
+  const gt = useGT();
+  return (edits: UndrawnChanges["edits"]) => {
+    const count = doubtfulParts(edits.filter(isSize));
+    const text = gt`${plural(
+      { count },
+      {
+        one: part`${{ count }} part may not show the change`,
+        other: part`${{ count }} parts may not show the change`,
+      },
+    )}`;
+    return { count, text };
+  };
+}
+
+/** Says how many parts may not show the change, and opens the same list as the notice. */
+function DoubtMark(props: UndrawnChanges) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const { count, text } = useDoubtText()(props.edits);
+  return (
+    <Popover>
+      <PopoverTrigger
+        ref={trigger}
+        openOnHover
+        aria-label={text}
+        render={<Button size="xs" variant="ghost-muted" className="w-full pointer-coarse:h-11" />}
+      >
+        <InfoIcon aria-hidden />
+        <span className="tabular-nums">{count}</span>
+      </PopoverTrigger>
+      <NoticePopup trigger={trigger} anchor="[data-cad-shapes]">
+        <NoticeDetails {...props} />
+      </NoticePopup>
+    </Popover>
+  );
+}
+
+/** The list behind the notice or its mark, above the element that `anchor` finds around the trigger. */
+function NoticePopup(props: {
+  readonly trigger: RefObject<HTMLButtonElement | null>;
+  readonly anchor: string;
+  readonly children: ReactNode;
+}) {
+  const { trigger } = props;
+  const gt = useGT();
+  return (
+    <PopoverPopup
+      side="top"
+      anchor={() => trigger.current?.closest(props.anchor) ?? null}
+      sideOffset={5}
+      tooltipStyle
+      variant="solid"
+      aria-label={gt`Notice details`}
+      className="max-w-80 wrap-anywhere"
+    >
+      <div
+        ref={(list) => {
+          // The popup is portalled outside the CAD frame, including in a split window.
+          const frame = trigger.current?.closest("[data-cad-frame]");
+          if (!list || !frame) return;
+          const fit = () => list.style.setProperty("--half-frame", frame.clientHeight / 2 + "px");
+          fit();
+          return observeResize(frame, fit);
+        }}
+        className="max-h-[min(var(--half-frame,45dvh),calc(var(--available-height)-0.75rem))] space-y-2 overflow-y-auto overscroll-contain leading-snug"
+      >
+        {props.children}
+      </div>
+    </PopoverPopup>
+  );
+}
+
 function DrawingNotice({
   confirmed,
   actions,
@@ -1202,7 +1411,10 @@ function DrawingNotice({
   const uncertain = first && "uncertainParts" in first && first.uncertainParts?.length;
   const missing = known?.[0];
   const count = (missing ? known.length : names.length) - 1;
-  const mixed = actions.some((action) => action !== actions[0]);
+  // One sentence for all of them has to be true of each.
+  const isNew = edits.map((edit) => edit === undefined);
+  const mixed =
+    actions.some((action) => action !== actions[0]) || isNew.some((one) => one !== isNew[0]);
   const text = !name
     ? null
     : actions[0] === "undone"
@@ -1260,42 +1472,21 @@ function DrawingNotice({
             </span>
           )}
         </PopoverTrigger>
-        <PopoverPopup
-          side="top"
-          anchor={() => trigger.current?.closest("[role=status]") ?? null}
-          sideOffset={5}
-          tooltipStyle
-          variant="solid"
-          aria-label={gt`Notice details`}
-          className="max-w-80 wrap-anywhere"
-        >
-          <div
-            ref={(list) => {
-              // The popup is portalled outside the CAD frame, including in a split window.
-              const frame = trigger.current?.closest("[data-cad-frame]");
-              if (!list || !frame) return;
-              const fit = () =>
-                list.style.setProperty("--half-frame", frame.clientHeight / 2 + "px");
-              fit();
-              return observeResize(frame, fit);
-            }}
-            className="max-h-[min(var(--half-frame,45dvh),calc(var(--available-height)-0.75rem))] space-y-2 overflow-y-auto overscroll-contain leading-snug"
-          >
-            {confirmed.length > 0 && (
-              <ul className="space-y-1 text-warning-foreground">{partNames(confirmed)}</ul>
-            )}
-            {names.length ? (
-              <NoticeDetails
-                names={names}
-                actions={actions}
-                edits={edits}
-                pending={pending && !quick}
-              />
-            ) : (
-              warning
-            )}
-          </div>
-        </PopoverPopup>
+        <NoticePopup trigger={trigger} anchor="[role=status]">
+          {confirmed.length > 0 && (
+            <ul className="space-y-1 text-warning-foreground">{partNames(confirmed)}</ul>
+          )}
+          {names.length ? (
+            <NoticeDetails
+              names={names}
+              actions={actions}
+              edits={edits}
+              pending={pending && !quick}
+            />
+          ) : (
+            warning
+          )}
+        </NoticePopup>
       </Popover>
     </p>
   );

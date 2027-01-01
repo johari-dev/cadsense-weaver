@@ -4712,6 +4712,7 @@
   "033e93d4d9fd8bce": [["first"], " överlappar nu ", ["second"], "."],
   "44e86d221dc72010": [["name"], " skulle delas upp i två solida kroppar."],
   "ae3bceb09eeaa559": [["name"], " skulle delas upp i ", ["count"], " solida kroppar."],
+  "598b7027464a93cd": [["name"], " (", ["index"], " av ", ["count"], ")"],
   "baf28328121ce132": ["Onshape kunde inte bygga ”", ["name"], "”."],
   "91e670fba94cdf42": ["Onshape byggde ”", ["name"], "” annorlunda."],
   "18847854886b5c07": [
@@ -4733,6 +4734,16 @@
   "cafcd2d8b15a8ba8": "Kan inte ritas här ännu",
   "ea34f69e0f79daa2": "Ändringen syns inte",
   "952637bc59ca8aae": "Tjockleken visas men har inte kontrollerats",
+  "fa92aabb41276d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " del kanske inte visar ändringen"],
+        "other": [["count"], " delar kanske inte visar ändringen"]
+      }
+    ]
+  ],
   "c065fcf4f2c4ea5a": [
     "Ändringarna i ”",
     ["name"],

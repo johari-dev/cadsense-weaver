@@ -4998,6 +4998,7 @@
   "033e93d4d9fd8bce": [["first"], " i ", ["second"], " teraz na siebie nachodzą."],
   "44e86d221dc72010": ["Część ", ["name"], " podzieliłaby się na dwie bryły."],
   "ae3bceb09eeaa559": ["Liczba brył po podziale części ", ["name"], " wyniosłaby ", ["count"], "."],
+  "598b7027464a93cd": [["name"], " (", ["index"], " z ", ["count"], ")"],
   "baf28328121ce132": ["Nie udało się utworzyć „", ["name"], "” w Onshape."],
   "91e670fba94cdf42": ["W Onshape element „", ["name"], "” ma inny kształt."],
   "18847854886b5c07": [
@@ -5023,6 +5024,18 @@
   "cafcd2d8b15a8ba8": "Nie można tu jeszcze narysować",
   "ea34f69e0f79daa2": "Zmiana nie jest widoczna",
   "952637bc59ca8aae": "Grubość jest widoczna, ale niesprawdzona",
+  "fa92aabb41276d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " część może nie pokazywać zmiany"],
+        "few": [["count"], " części mogą nie pokazywać zmiany"],
+        "many": [["count"], " części może nie pokazywać zmiany"],
+        "other": [["count"], " części może nie pokazywać zmiany"]
+      }
+    ]
+  ],
   "c065fcf4f2c4ea5a": [
     "Cofnięto zmiany w „",
     ["name"],

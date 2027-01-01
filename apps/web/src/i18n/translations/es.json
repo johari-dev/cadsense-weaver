@@ -4721,6 +4721,7 @@
   "033e93d4d9fd8bce": [["first"], " ahora se superpone con ", ["second"], "."],
   "44e86d221dc72010": [["name"], " se dividiría en dos sólidos."],
   "ae3bceb09eeaa559": [["name"], " se dividiría en ", ["count"], " sólidos."],
+  "598b7027464a93cd": [["name"], " (", ["index"], " de ", ["count"], ")"],
   "baf28328121ce132": ["Onshape no pudo generar «", ["name"], "»."],
   "91e670fba94cdf42": ["Onshape generó «", ["name"], "» de otra forma."],
   "18847854886b5c07": ["Vista rápida: no se pudo comprobar «", ["name"], "» en este equipo."],
@@ -4738,6 +4739,17 @@
   "cafcd2d8b15a8ba8": "Aún no se puede dibujar aquí",
   "ea34f69e0f79daa2": "No se ve el cambio",
   "952637bc59ca8aae": "El espesor se muestra sin verificar",
+  "fa92aabb41276d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Puede que ", ["count"], " pieza no muestre el cambio"],
+        "many": ["Puede que ", ["count"], " piezas no muestren el cambio"],
+        "other": ["Puede que ", ["count"], " piezas no muestren el cambio"]
+      }
+    ]
+  ],
   "c065fcf4f2c4ea5a": [
     "Se deshicieron los cambios en «",
     ["name"],
