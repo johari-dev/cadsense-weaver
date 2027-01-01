@@ -4753,6 +4753,7 @@
   "eac3fdbd54f6745c": "Weaver odczytuje je z Onshape.",
   "1123f9a860b453e3": "Wklej link do Part Studio lub złożenia. Zmiany w części pozostają tutaj, dopóki ich nie wyślesz.",
   "4c889dc7c72a6eb9": "Link Onshape",
+  "01f6170c21f1ee5a": ["Części usunięte przez operację „", ["name"], "” są nadal widoczne."],
   "a579015da019ddf2": [
     [
       "count",
@@ -4815,6 +4816,7 @@
   "f94efcb4be31dbb7": "Ten link nie prowadzi do żadnego Part Studio ani złożenia.",
   "115c69de3202f664": "Otwórz",
   "8d1896d6fbb7bedf": "Te zmiany dotyczą innego Part Studio, a nie otwartej części.",
+  "8d4f0392b0b18101": "To model sprzed scalenia.",
   "460f7efebeba46e8": "Nie udało się odczytać niektórych zmian w plikach roboczych, więc nie ma ich w wersji roboczej. Popraw je przed wysłaniem.",
   "60fd7447ba2a81e6": "Twoje nowsze zmiany zostają w wersji roboczej.",
   "8cd3abd4cd9845e6": "Ta część jest starsza niż złożenie. Zsynchronizuj, aby ją zaktualizować.",
@@ -4827,6 +4829,8 @@
   "a4e9d446f2be169e": "Kliknij jedną lub dwie ściany albo krawędzie. Krzywe są przybliżone.",
   "5e4bd493da5d7ffe": "Model nie pokazuje jeszcze Twoich zmian.",
   "02bb8da31ef06a75": "Use another link",
+  "6be3c234986e50ac": "Nie udało się wczytać nowego modelu. To ostatni wyświetlony widok.",
+  "363a9cceb43f2e8a": "Nowy model nadal się wczytuje. To ostatni wyświetlony widok.",
   "edd1de301d7731b6": "Ładowanie modelu",
   "2448021c74edf410": "To ostatni widok modelu.",
   "59943ef3d2b22064": "Ładowanie modelu. To jego ostatni widok.",

@@ -4486,6 +4486,7 @@
   "eac3fdbd54f6745c": "Weaver lo está leyendo de Onshape.",
   "1123f9a860b453e3": "Pega el enlace de un Part Studio o de un ensamblaje. Los cambios en una pieza se quedan aquí hasta que los envíes.",
   "4c889dc7c72a6eb9": "Enlace de Onshape",
+  "01f6170c21f1ee5a": ["Las piezas eliminadas con «", ["name"], "» siguen visibles."],
   "a579015da019ddf2": [
     [
       "count",
@@ -4544,6 +4545,7 @@
   "f94efcb4be31dbb7": "Este enlace no lleva a ningún Part Studio ni ensamblaje.",
   "115c69de3202f664": "Abrir",
   "8d1896d6fbb7bedf": "Estos cambios son de otro Part Studio, no de la pieza que tienes abierta.",
+  "8d4f0392b0b18101": "Este modelo es anterior a la fusión.",
   "460f7efebeba46e8": "No se pudieron leer algunas ediciones de los archivos de trabajo, así que no están en el borrador. Corrígelas antes de enviar.",
   "60fd7447ba2a81e6": "Tus cambios más recientes se quedan en el borrador.",
   "8cd3abd4cd9845e6": "Esta pieza es más antigua que el ensamblaje. Sincroniza para actualizarla.",
@@ -4556,6 +4558,8 @@
   "a4e9d446f2be169e": "Haz clic en una o dos caras o aristas. Las curvas son aproximadas.",
   "5e4bd493da5d7ffe": "El modelo aún no muestra tus cambios.",
   "02bb8da31ef06a75": "Use another link",
+  "6be3c234986e50ac": "No se pudo cargar el nuevo modelo. Esta es la última vista que tenías.",
+  "363a9cceb43f2e8a": "El nuevo modelo se sigue cargando. Esta es la última vista que tenías.",
   "edd1de301d7731b6": "Cargando el modelo",
   "2448021c74edf410": "Esta es tu última vista del modelo.",
   "59943ef3d2b22064": "Cargando el modelo. Esta es tu última vista.",

@@ -135,6 +135,9 @@ const NO_REQUESTS: ReadonlyArray<CadRequestState> = [];
 /** How long an idle server may take to begin rebuilding a draft before the panel says that nothing comes. */
 const REBUILD_START_MS = 2000;
 
+const waitsForMergedModel = (batch: CadBatch) =>
+  !!(batch.plan.operations.length || batch.plan.partLooks?.length) && !!exactMerge(batch);
+
 /** One thread's Part Studio: the model fills the panel and everything else floats over it. */
 export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const { environmentId, threadId } = threadRef;
@@ -332,6 +335,23 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       setOverdueIn(null);
     };
   }, [isRebuildKnown, threadKey]);
+  // A second Send can replace the receipt before the first model arrives.
+  // Remember only the merge that led from this canvas to the next base.
+  const [lastMerge, setLastMerge] = useState<{ threadKey: string; batch: CadBatch } | null>(null);
+  const receipt = batchQuery.data;
+  const merged = receipt && waitsForMergedModel(receipt) ? receipt : null;
+  const previous = lastMerge?.threadKey === threadKey ? lastMerge.batch : null;
+  const queued =
+    previous &&
+    receipt &&
+    receipt.batchId !== previous.batchId &&
+    (receipt.state._tag === "checking" || isSendProgress(receipt)) &&
+    isSamePart(receipt.plan.source, previous.plan.source) &&
+    receipt.plan.source.microversionId === exactMerge(previous)
+      ? previous
+      : null;
+  const refresh = merged ?? queued;
+  if (previous !== refresh) setLastMerge(refresh && { threadKey, batch: refresh });
   const shownId = (visible && onScreen?.facts.milestone?.milestoneId) || null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat says beside the message which one is on screen
   useEffect(() => {
@@ -657,17 +677,42 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       (!batch.checkedModelId || visibleSend.modelId === batch.checkedModelId);
     const newer =
       newest?._tag === "local" && batch && newest.draftRevision > batch.plan.draftRevision;
-    const retained =
-      !newer &&
-      (original ||
-        older ||
-        carrying ||
-        (visibleSend?._tag === "batch" && visibleSend.batchId === batch?.batchId) ||
-        samePreview ||
-        (visibleSend?._tag === "local" &&
-          !visibleSend.preview &&
-          !newest &&
-          visibleSend.draftRevision === batch?.plan.draftRevision))
+    // The rebuild can clear before the copy moves to the merged base.
+    // Keep only the last drawing already on this screen, including a later
+    // save made during Send. Never use its faces on the new base.
+    const lastDuringSync =
+      refresh &&
+      partSource &&
+      onScreen?.facts.part &&
+      isFromSameBase(refresh, onScreen.facts.part) &&
+      isSamePart(partSource, onScreen.facts.part) &&
+      (syncing || batch?.finishing || queued) &&
+      !copy.workingFilesProblem &&
+      !failed &&
+      !withdrawn &&
+      !check.cause &&
+      !newest &&
+      liveSource?._tag === "local" &&
+      !liveSource.preview &&
+      !onScreen.paintedEstimate &&
+      liveSource.draftRevision >= refresh.plan.draftRevision &&
+      (isFromSameBase(refresh, partSource)
+        ? sending && liveSource.draftRevision <= copy.draftRevision
+        : exactMerge(refresh) === partSource.microversionId &&
+          missingMain &&
+          liveSource.draftRevision < copy.draftRevision);
+    const retained = lastDuringSync
+      ? liveSource
+      : !newer &&
+          (original ||
+            older ||
+            carrying ||
+            (visibleSend?._tag === "batch" && visibleSend.batchId === batch?.batchId) ||
+            samePreview ||
+            (visibleSend?._tag === "local" &&
+              !visibleSend.preview &&
+              !newest &&
+              visibleSend.draftRevision === batch?.plan.draftRevision))
         ? visibleSend
         : undefined;
     // A background send must not switch the tool under the cursor to a read-only branch.
@@ -707,6 +752,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       setHeld({ ...held, result: null });
     const isHeld =
       isInUse &&
+      !(lastDuringSync && held.byTool) &&
       canCarry(held.estimate) &&
       (branch === null ||
         held.branch === branch ||
@@ -883,7 +929,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       ((drawing?.draftRevision === source.draftRevision &&
         drawing.partly?.modelId === source.modelId) ||
         (source === retained && !!older));
+    const showingLast = !!lastDuringSync && source === retained;
     const provisional =
+      showingLast ||
       (source === retained && !!original) ||
       studioPicture ||
       (isHeld && held.provisional) ||
@@ -1047,7 +1095,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               source: onScreen.facts.source,
               isCurrent: onScreen.isCurrent,
               repainted: onScreen.repainted,
-              localResult: before ? onScreen.facts.localResult : null,
+              localResult: before || showingLast ? onScreen.facts.localResult : null,
               retained: visibleOffer,
             }
           }
@@ -1137,6 +1185,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             phase={phase}
             failure={failure}
             viewer={viewer}
+            holdingMerge={showingLast}
+            refresh={refresh}
             source={source}
             isComparing={canFlip}
             isFlipped={isFlipped}
@@ -1560,6 +1610,8 @@ function OpenedPartStudio(props: {
   readonly viewer: CadViewer | null;
   readonly source: CadModelSource;
   readonly heldByTool: boolean;
+  readonly holdingMerge: boolean;
+  readonly refresh: CadBatch | null;
   /** The row of shapes is there, so a label says which one is on screen. */
   readonly hasRow: boolean;
   /** Of the draft, when that is on screen in place of `source`. */
@@ -1613,7 +1665,7 @@ function OpenedPartStudio(props: {
   readonly isMilestoneChosen: boolean;
   readonly pickedVersion: boolean;
 }) {
-  const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
+  const { threadRef, syncing, localCopy, batchQuery, phase, source, refresh } = props;
   const { environmentId, threadId } = threadRef;
   const target = { environmentId, input: { threadId } };
   const gt = useGT();
@@ -1654,6 +1706,18 @@ function OpenedPartStudio(props: {
   }, [isGone]);
   const isCurrent = phase === "live" || phase === "still";
   const { onScreen, estimating } = props;
+  // Gate picks on the visible file until the new Main has painted.
+  const beforeMerge = refresh && onScreen?.part && isFromSameBase(refresh, onScreen.part);
+  const oldMain = beforeMerge && onScreen?.source._tag === "synced";
+  const loadingMerge =
+    props.holdingMerge ||
+    (beforeMerge &&
+      source._tag === "synced" &&
+      onScreen?.source._tag === "local" &&
+      exactMerge(refresh) === localCopy.data?.copy?.onshape?.source.microversionId &&
+      (phase === "loading" || phase === "switching"));
+  const viewer = oldMain || loadingMerge ? null : props.viewer;
+
   const shownVersion = JSON.stringify([
     estimating,
     props.estimate?.modelId,
@@ -1706,8 +1770,15 @@ function OpenedPartStudio(props: {
     source._tag === "local" && !source.preview ? props.localResult?.partly : undefined;
   const bodyPreview = partial?.bodyPreview === true;
   const { savedSizePending } = props;
-  const provisional = props.provisional || bodyPreview || savedSizePending || estimating;
+  const provisional =
+    !!oldMain ||
+    !!loadingMerge ||
+    props.provisional ||
+    bodyPreview ||
+    savedSizePending ||
+    estimating;
   const [wantsToMeasure, setMeasuring] = useState(false);
+  if (wantsToMeasure && (oldMain || loadingMerge)) setMeasuring(false);
   const measuring = wantsToMeasure && !provisional;
   /** The part that is cut open, so that another one opens whole. */
   const [cutPart, setCutPart] = useState<string | null>(null);
@@ -1808,7 +1879,8 @@ function OpenedPartStudio(props: {
       : null;
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
-  const cutting = cutPart === openPart && !estimating;
+  if (cutPart && (oldMain || loadingMerge)) setCutPart(null);
+  const cutting = cutPart === openPart && !estimating && !oldMain && !loadingMerge;
   // The same canvas can display a superseded drawing without reporting
   // live, or move to a popout. Only its current panel owns the pick mode.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- switch the shared viewer's pick mode before it can receive input
@@ -1900,11 +1972,23 @@ function OpenedPartStudio(props: {
   const [wordsPlace, setWordsPlace] = useState<HTMLDivElement | null>(null);
   const [newsPlace, setNewsPlace] = useState<HTMLDivElement | null>(null);
   const floatingSend = batch && !isOther && (isSendProgress(batch) || isSendResult(batch));
+  const deletions = oldMain
+    ? refresh.plan.operations.flatMap((op) =>
+        op._tag === "add-feature" &&
+        op.feature.featureType === "deleteBodies" &&
+        !op.feature.suppressed &&
+        !op.feature.namespace
+          ? [op.feature]
+          : [],
+      )
+    : [];
   const notes = (
     <>
-      {(isPreview && (isGone || (phase === "loading" && !props.pickedVersion))) ||
-      (showsSentSizes && source._tag === "synced" && phase === "loading") ||
-      (floatingSend && isLoading(phase) && phase !== "earlier") ? null : (
+      {loadingMerge && phase !== "failed" && phase !== "empty" ? (
+        <LoadingMerge />
+      ) : (isPreview && (isGone || (phase === "loading" && !props.pickedVersion))) ||
+        (showsSentSizes && source._tag === "synced" && phase === "loading") ||
+        (floatingSend && isLoading(phase) && phase !== "earlier") ? null : (
         <ModelNote
           threadRef={threadRef}
           phase={phase}
@@ -1918,6 +2002,14 @@ function OpenedPartStudio(props: {
           lastView={props.lastView}
         />
       )}
+      {oldMain ? (
+        <p role="alert" className={CAD_NOTE_CLASS}>
+          <T>This model is from before the merge.</T>{" "}
+          {deletions.map(({ name, featureId }) => (
+            <span key={featureId}>{gt`Parts removed by “${{ name }}” are still visible.`} </span>
+          ))}
+        </p>
+      ) : null}
       {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
         <p role="alert" className={CAD_NOTE_CLASS}>
           {batch === null || isOther ? (
@@ -2452,6 +2544,24 @@ const isSending = (batch: CadBatch | null, draft: CadDraft | null) => {
     ? isCopyBehind(batch, draft)
     : ["applying", "checking", "merging"].includes(_tag);
 };
+
+// Time changes the explanation. Only a result can make a different file safe to use.
+function LoadingMerge() {
+  const [start] = useState(() => Date.now());
+  const slow = useDeadlinePassed(start + 30_000);
+  const stalled = useDeadlinePassed(start + 300_000);
+  return (
+    <p role="status" className={CAD_NOTE_CLASS}>
+      {stalled ? (
+        <T>The new model could not be loaded. This is your last view of it.</T>
+      ) : slow ? (
+        <T>Still loading the new model. This is your last view of it.</T>
+      ) : (
+        <T>Loading the model. This is your last view of it.</T>
+      )}
+    </p>
+  );
+}
 
 function LoadingModel() {
   const [deadline] = useState(() => Date.now() + 500);

@@ -4424,6 +4424,7 @@
   "eac3fdbd54f6745c": "Weaver is reading it from Onshape.",
   "1123f9a860b453e3": "Paste the link of a Part Studio or an assembly. Changes to a part stay here until you send them.",
   "4c889dc7c72a6eb9": "Onshape link",
+  "01f6170c21f1ee5a": ["Parts removed by “", ["name"], "” are still visible."],
   "a579015da019ddf2": [
     [
       "count",
@@ -4486,6 +4487,7 @@
   "f94efcb4be31dbb7": "This link leads to no Part Studio and no assembly.",
   "115c69de3202f664": "Open",
   "8d1896d6fbb7bedf": "These changes are for another Part Studio, not for the part you have open.",
+  "8d4f0392b0b18101": "This model is from before the merge.",
   "460f7efebeba46e8": "Some edits to the working files could not be read, so they are not in the draft. Fix them before you send.",
   "60fd7447ba2a81e6": "Your newer changes stay in the draft.",
   "8cd3abd4cd9845e6": "This part is older than the assembly. Sync to bring it up to date.",
@@ -4498,6 +4500,8 @@
   "a4e9d446f2be169e": "Click one or two faces or edges. Curves are approximate.",
   "5e4bd493da5d7ffe": "The model does not show your changes yet.",
   "02bb8da31ef06a75": "Use another link",
+  "6be3c234986e50ac": "The new model could not be loaded. This is your last view of it.",
+  "363a9cceb43f2e8a": "Still loading the new model. This is your last view of it.",
   "edd1de301d7731b6": "Loading the model",
   "2448021c74edf410": "This is your last view of the model.",
   "59943ef3d2b22064": "Loading the model. This is your last view of it.",

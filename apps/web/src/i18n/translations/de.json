@@ -4501,6 +4501,7 @@
   "eac3fdbd54f6745c": "Weaver liest es aus Onshape.",
   "1123f9a860b453e3": "Füge den Link eines Part Studios oder einer Baugruppe ein. Änderungen an einem Teil bleiben hier, bis du sie sendest.",
   "4c889dc7c72a6eb9": "Onshape-Link",
+  "01f6170c21f1ee5a": ["Die mit „", ["name"], "“ entfernten Teile sind noch sichtbar."],
   "a579015da019ddf2": [
     [
       "count",
@@ -4563,6 +4564,7 @@
   "f94efcb4be31dbb7": "Dieser Link führt zu keinem Part Studio und keiner Baugruppe.",
   "115c69de3202f664": "Öffnen",
   "8d1896d6fbb7bedf": "Diese Änderungen gehören zu einem anderen Part Studio, nicht zu dem geöffneten Teil.",
+  "8d4f0392b0b18101": "Dieses Modell zeigt den Stand vor dem Zusammenführen.",
   "460f7efebeba46e8": "Einige Änderungen an den Arbeitsdateien konnten nicht gelesen werden und sind daher nicht im Entwurf. Korrigiere sie vor dem Senden.",
   "60fd7447ba2a81e6": "Deine neueren Änderungen bleiben im Entwurf.",
   "8cd3abd4cd9845e6": "Dieses Teil ist älter als die Baugruppe. Synchronisiere, um es zu aktualisieren.",
@@ -4575,6 +4577,8 @@
   "a4e9d446f2be169e": "Klicke auf eine oder zwei Flächen oder Kanten. Kurven sind Näherungswerte.",
   "5e4bd493da5d7ffe": "Das Modell zeigt deine Änderungen noch nicht.",
   "02bb8da31ef06a75": "Use another link",
+  "6be3c234986e50ac": "Das neue Modell konnte nicht geladen werden. Hier siehst du die letzte Ansicht.",
+  "363a9cceb43f2e8a": "Das neue Modell wird noch geladen. Hier siehst du die letzte Ansicht.",
   "edd1de301d7731b6": "Modell wird geladen",
   "2448021c74edf410": "Das ist deine letzte Ansicht des Modells.",
   "59943ef3d2b22064": "Modell wird geladen. Das ist deine letzte Ansicht davon.",
