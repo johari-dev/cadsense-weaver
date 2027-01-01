@@ -6,6 +6,7 @@ import {
   batchOf,
   CHANGES,
   draftOf,
+  feature,
   milestoneOf,
   MOVED,
   rebuiltHere,
@@ -1431,5 +1432,278 @@ it.each(["same", "probable", "restored", "different", "omitted", "missing"])(
     );
     file.resolve();
     await expect.poll(app.model, SLOW).toBe("synced");
+  },
+);
+
+// A Send may finish before Main's file arrives. The rebuild and the copy
+// can invalidate the old draft in either order, even after another save.
+it.each([
+  ["empty", true, true],
+  ["empty", false, false],
+  ["new size", true, true],
+  ["new size", true, false],
+  ["new size", false, true],
+  ["new size", false, false],
+  ["failed sync", true, true],
+  ["90 second sync", true, true],
+  ["slow empty draft", true, false],
+  ["stalled sync", true, true],
+  ["open Measure", true, true],
+  ["another save", true, true],
+  ["second Send", true, true],
+  ["second Send", false, true],
+  ["another Main", true, true],
+  ["unchecked merge", true, true],
+  ["withdrawn", true, true],
+  ["rejected", true, true],
+  ["new drawing", true, false],
+  ["missing file with empty draft", true, false],
+  ["missing file", true, false],
+] as const)(
+  "waits for Main after sending a deletion (%s, named %s, rebuild clears first %s)",
+  async (mode, named, clearFirst) => {
+    const mirror = feature("mirror", "mirror", "Mirror bracket");
+    const remove = feature("remove", "deleteBodies", "Delete wheel");
+    const base = sizeDraft(5, "60 mm");
+    const look = { madeBy: base.baseFeatures[1]!.featureId, nth: 0, name: "Side" };
+    const operations = [
+      { _tag: "delete-feature", featureId: mirror.featureId },
+      { _tag: "add-feature", feature: remove, afterFeatureId: base.baseFeatures.at(-1)!.featureId },
+    ] as const;
+    const workingFeatures = [...base.workingFeatures, remove];
+    const sent = {
+      ...base,
+      baseFeatures: [...base.baseFeatures, mirror],
+      workingFeatures,
+      operations,
+      partLooks: named
+        ? [{ ...look, given: { count: 1, min: [0, 0, 0] as const, max: [1, 1, 1] as const } }]
+        : [],
+    };
+    const drawing = (revision: number) =>
+      rebuilt(
+        withoutPreview(revision, {
+          leftOut: [],
+          partly: {
+            modelId: "drawn-" + revision,
+            made: [{ partId: "plate", name: "Side" }],
+            doubtful: [],
+            features: [],
+            leftOut: [],
+            level: "probable",
+          },
+          coverage: {
+            source: sent.manifest!.source,
+            features: [
+              { featureId: mirror.featureId, name: mirror.name, drawn: true },
+              { featureId: remove.featureId, name: remove.name, drawn: true, unchecked: true },
+            ],
+            sizes: [{ ...sent.variableChanges[0]!, drawn: true }],
+          },
+        }),
+      );
+    const plan = {
+      ...ready.plan,
+      draftRevision: 5,
+      operations,
+      variableChanges: sent.variableChanges,
+      partLooks: sent.partLooks,
+    };
+    const fields = { plan, agreed: {}, branchWorkspaceId: null };
+    using observed = observeLocalDrawing();
+    await using app = await openPanel(
+      { draft: sent, ...drawing(5) },
+      {
+        on: threadWithHistory(`mixed-send-${mode.replaceAll(" ", "-")}-${named}-${clearFirst}`, 1),
+      },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, fields) }));
+    const edited =
+      mode !== "empty" && mode !== "slow empty draft" && mode !== "missing file with empty draft";
+    const later = sizeDraft(6, "72 mm");
+    if (edited) {
+      await act(() =>
+        app.cad.set({
+          draft: { ...sent, revision: 6, variableChanges: later.variableChanges },
+          ...drawing(6),
+        }),
+      );
+      await expect.poll(() => observed.live.revision, SLOW).toBe(6);
+    }
+    const count = app.asked.length;
+    const lastView = page.getByText("Loading the model. This is your last view of it.");
+    const receipt = batchOf({ _tag: "merged", ...merge }, fields);
+    const still = page.getByText("Still loading the new model. This is your last view of it.");
+    const checkHolding = (slow = false) => {
+      expect((slow ? still : lastView).elements(), "the last drawing is labelled").toHaveLength(1);
+      expect(app.model()).toBe("local");
+      expect(app.asked.slice(count)).toEqual([]);
+      expect(button("Measure").element()).toBeDisabled();
+      expect(button("Circle an area to ask about").element()).toBeDisabled();
+      expect(button("Section").element()).toBeDisabled();
+      expect(button("Measure").element()).toHaveAttribute("aria-pressed", "false");
+    };
+    if (mode === "open Measure") {
+      await button("Measure").click();
+      await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "true");
+    }
+    const slow = mode === "90 second sync" || mode === "slow empty draft";
+    using _clock = slow || mode === "stalled sync" ? fakeTimers() : null;
+    await act(() => app.cad.set({ batch: { ...receipt, finishing: "updating" } }));
+    if (clearFirst) {
+      await act(() => app.cad.set(rebuilt(null)));
+      checkHolding();
+    }
+    if (mode === "unchecked merge") {
+      await act(() =>
+        app.cad.set({ batch: batchOf({ _tag: "merged", ...merge, unchecked: true }, fields) }),
+      );
+      await expect.poll(app.model, SLOW).toBe("synced");
+      await expect.element(lastView).not.toBeInTheDocument();
+      return;
+    }
+    if (mode === "withdrawn" || mode === "rejected") {
+      await act(() =>
+        app.cad.set(
+          mode === "withdrawn"
+            ? rebuilt(withoutPreview(6))
+            : {
+                rebuild: {
+                  rebuilding: null,
+                  result: null,
+                  preview: { _tag: "failed", draftRevision: 6, problems: [] },
+                },
+              },
+        ),
+      );
+      await expect.poll(app.model, SLOW).toBe("synced");
+      await expect.element(lastView).not.toBeInTheDocument();
+      return;
+    }
+    if (mode === "another save") {
+      await act(() =>
+        app.cad.set({
+          draft: { ...sent, revision: 7, variableChanges: sizeDraft(7, "84 mm").variableChanges },
+          ...rebuilt(null, 7),
+        }),
+      );
+      checkHolding();
+      await act(() => app.cad.set(rebuilt(rebuiltHere(7))));
+      await expect.poll(() => observed.live.revision, SLOW).toBe(7);
+      await expect.element(lastView).not.toBeInTheDocument();
+      return;
+    }
+    if (mode === "stalled sync") {
+      await act(() => vi.advanceTimersByTimeAsync(301_000));
+      expect(document.body.innerText).toContain(
+        "The new model could not be loaded. This is your last view of it.",
+      );
+      expect(app.model()).toBe("local");
+      expect(button("Measure").element()).toBeDisabled();
+      return;
+    }
+    if (mode === "90 second sync") {
+      await act(() => vi.advanceTimersByTimeAsync(45_000));
+      checkHolding(true);
+    }
+    if (mode === "failed sync") {
+      await act(() => app.cad.set({ batch: receipt }));
+      await expect.poll(app.model, SLOW).toBe("synced");
+      await expect.element(lastView).not.toBeInTheDocument();
+      await expect
+        .poll(() => document.body.innerText, SLOW)
+        .toMatch(
+          /This model is from before the merge.\s*Parts removed by “Delete wheel” are still visible./,
+        );
+      expect(button("Measure").element()).toBeDisabled();
+      return;
+    }
+    app.synced.isThere = false;
+    const version = mode === "another Main" ? ready.checkedBranch! : MOVED;
+    const next = {
+      ...(edited ? sizeDraft(7, "72 mm", version) : draftOf([], 6, version)),
+      historySince: 6,
+      baseFeatures: workingFeatures,
+      workingFeatures,
+    };
+    await act(() =>
+      app.cad.set({ draft: next, syncing: true, readingShapeOnly: true, shapeStoredAt: null }),
+    );
+    if (!clearFirst) await act(() => app.cad.set(rebuilt(null)));
+    if (mode === "another Main") {
+      await expect
+        .poll(() => app.asked.at(-1), SLOW)
+        .toMatchObject({ _tag: "synced", base: { microversionId: version } });
+      await expect.element(lastView).not.toBeInTheDocument();
+      return;
+    }
+    if (slow) {
+      await act(() => vi.advanceTimersByTimeAsync(mode === "90 second sync" ? 45_000 : 90_000));
+      vi.useRealTimers();
+    }
+    checkHolding(slow);
+    if (mode === "second Send") {
+      const again = {
+        batchId: CadBatchId.make("again"),
+        plan: {
+          ...ready.plan,
+          source: next.manifest!.source,
+          draftRevision: 7,
+          operations: [],
+          variableChanges: next.variableChanges,
+        },
+        checkedAgainst: MOVED,
+        ...(named && { agreed: {} }),
+      };
+      await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, again) }));
+      checkHolding();
+    }
+    if (mode === "new drawing" || mode === "second Send") {
+      await act(() => app.cad.set(rebuilt(rebuiltHere(7))));
+      await expect.poll(() => observed.live.revision, SLOW).toBe(7);
+      await expect.element(lastView).not.toBeInTheDocument();
+      expect(app.asked.slice(count)).toMatchObject([{ _tag: "local", draftRevision: 7 }]);
+      return;
+    }
+    if (mode === "missing file" || mode === "missing file with empty draft") {
+      await act(() => app.cad.set({ batch: receipt, syncing: false, readingShapeOnly: false }));
+      await expect.element(lastView).not.toBeInTheDocument();
+      if (edited) {
+        await expect.element(page.getByText("There is no model to show yet.")).toBeVisible();
+      } else {
+        await expect.poll(app.model, SLOW).toBe("local");
+        expect(app.asked.slice(count)).toEqual([]);
+      }
+      return;
+    }
+    app.synced.isThere = true;
+    const download = Promise.withResolvers<void>();
+    using _release = { [Symbol.dispose]: () => download.resolve() };
+    app.waiting.for = download.promise;
+    await act(() =>
+      app.cad.set({
+        batch: receipt,
+        shapeStoredAt: "2026-03-18T09:00:00.000Z",
+        shapeModelId: "new",
+        syncing: false,
+        readingShapeOnly: false,
+      }),
+    );
+    await expect
+      .poll(() => app.asked.at(-1), SLOW)
+      .toMatchObject({ _tag: "synced", base: { microversionId: MOVED } });
+    expect(app.model()).toBe("local");
+    expect((slow ? still : lastView).elements(), "last view during download").toHaveLength(1);
+    download.resolve();
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(lastView).not.toBeInTheDocument();
+    await expect.element(still).not.toBeInTheDocument();
+    if (edited) {
+      await expect.element(page.getByText("“width” isn’t drawn yet.")).toBeVisible();
+      await act(() => app.cad.set(rebuilt(rebuiltHere(7))));
+      await expect.poll(app.model, SLOW).toBe("local");
+      await expect.element(button("Measure"), SLOW).toBeEnabled();
+    }
   },
 );

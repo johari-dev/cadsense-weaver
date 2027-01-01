@@ -3411,6 +3411,8 @@ chapter("One click into main", async () => {
   const landing = Promise.withResolvers<void>();
   await step("One line says how far it is, and no card asks to merge", async (page) => {
     await draftSize("width", "88 mm");
+    // Else main is still on screen, and the panel says after the merge that it is from before it.
+    await waitForDrawing(LOCAL_SHAPE);
     onshape.fake.interfere({ on: isUpdate, before: Effect.promise(() => landing.promise) });
     from = onshape.fake.events.length;
     await sendAndMerge();

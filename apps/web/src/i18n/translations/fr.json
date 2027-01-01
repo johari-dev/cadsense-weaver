@@ -4508,6 +4508,7 @@
   "eac3fdbd54f6745c": "Weaver le lit depuis Onshape.",
   "1123f9a860b453e3": "Collez le lien d'un Part Studio ou d'un assemblage. Les modifications d'une pièce restent ici jusqu'à ce que vous les envoyiez.",
   "4c889dc7c72a6eb9": "Lien Onshape",
+  "01f6170c21f1ee5a": ["Les pièces supprimées par « ", ["name"], " » restent visibles."],
   "a579015da019ddf2": [
     [
       "count",
@@ -4570,6 +4571,7 @@
   "f94efcb4be31dbb7": "Ce lien ne mène à aucun Part Studio ni assemblage.",
   "115c69de3202f664": "Ouvrir",
   "8d1896d6fbb7bedf": "Ces modifications concernent un autre Part Studio, pas la pièce que vous avez ouverte.",
+  "8d4f0392b0b18101": "Ce modèle date d’avant la fusion.",
   "460f7efebeba46e8": "Certaines modifications des fichiers de travail n'ont pas pu être lues et ne sont donc pas dans le brouillon. Corrigez-les avant d'envoyer.",
   "60fd7447ba2a81e6": "Vos modifications plus récentes restent dans le brouillon.",
   "8cd3abd4cd9845e6": "Cette pièce est plus ancienne que l'assemblage. Synchronisez pour la mettre à jour.",
@@ -4582,6 +4584,8 @@
   "a4e9d446f2be169e": "Cliquez sur une ou deux faces ou arêtes. Les courbes sont approximatives.",
   "5e4bd493da5d7ffe": "Le modèle n'affiche pas encore vos modifications.",
   "02bb8da31ef06a75": "Use another link",
+  "6be3c234986e50ac": "Impossible de charger le nouveau modèle. Voici la dernière vue affichée.",
+  "363a9cceb43f2e8a": "Le nouveau modèle est toujours en cours de chargement. Voici la dernière vue affichée.",
   "edd1de301d7731b6": "Chargement du modèle",
   "2448021c74edf410": "Voici votre dernière vue du modèle.",
   "59943ef3d2b22064": "Chargement du modèle. Voici votre dernière vue.",
