@@ -71,6 +71,8 @@ const VersionFile = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 const StoredVersion = Schema.Struct({
   ...CadDraftVersionSummary.fields,
   requests: Schema.optionalKey(Schema.Array(NonNegativeInt)),
+  // Unlike requests (all work still present), this identifies this save alone.
+  answerBefore: Schema.optionalKey(NonNegativeInt),
   // Content equality ignores some pick ids. Two tabs must never overwrite each other's exact picks.
   fileId: Schema.optionalKey(VersionFile),
   /** On a document step only the target tab owns the edit. A second record just mirrors its shared rows. */
@@ -221,6 +223,7 @@ export type NextCopy = Pick<
 
 /** What else is said of an edit. */
 export interface About {
+  readonly restoreAnswer?: number;
   /** The message that the agent makes it for, and how much it has changed for that by now. */
   readonly request?: Omit<typeof Request.Type, "id" | "keptIn"> | null;
   /** It belongs to the edit before it. It takes the place of that version, so one undo takes back both. */
@@ -664,6 +667,10 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         ...(variableChanges.length > 0 && { changesVariables: true as const }),
         // Said also when there are none, unlike in a version from before Weaver noted it.
         requests: held.filter(isKnown),
+        ...(author === "agent" &&
+          request?.before != null &&
+          (next.history[0]?.revision === request.before ||
+            next.history[0]?.answerBefore === request.before) && { answerBefore: request.before }),
       },
       ...earlier.map((version) =>
         version.requests?.every(isKnown) === false

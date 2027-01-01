@@ -18,6 +18,7 @@ import {
   type CadOperation,
   type CadShapeCheck,
   EnvironmentId,
+  MessageId,
   OnshapeElementId,
   type OnshapeFeature,
   OnshapeFeatureId,
@@ -54,6 +55,7 @@ import { joinParts, readShapeFile } from "../../../cad/models/joinParts.ts";
 import { withPartDetails } from "../../../cad/models/partLooks.ts";
 import { writeModelFile } from "../../../cad/models/writeModelFile.ts";
 import { readModelHeader } from "../../../cad/models/readModelHeader.ts";
+import * as CadRequests from "../../../cad/mirror/CadRequests.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { diffFeatures } from "../../../cad/mirror/featureList.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
@@ -119,6 +121,7 @@ interface Problem {
   readonly fix: string;
 }
 interface Result {
+  readonly restore?: number;
   readonly revision: number;
   readonly preview?: readonly string[];
   readonly partStudio?: string;
@@ -8675,5 +8678,221 @@ live("handwritten deletion in a file loses the generated exemption when its quer
     const picture = yield* agent.build;
     expect(picture.coverage?.features[0]?.unchecked).toBe(true);
     expect((yield* agent.call("cad_check")).rebuilt.join(" ")).toMatch(/couldn.t be checked/i);
+  }),
+);
+
+const withAnswers = Effect.fnUntraced(function* () {
+  let message = "first";
+  const agent = yield* connect(plate, [sizes]).pipe(
+    Effect.provideService(CadRequests.CadRequests, {
+      current: () => Effect.sync(() => MessageId.make(message)),
+      at: () => Effect.succeed(null),
+      textOf: () => Effect.succeed(null),
+    }),
+  );
+  return { ...agent, answer: (id: string) => void (message = id) };
+});
+live("cad_edit restores an entire answer including construction lines, constraints and sizes", () =>
+  Effect.gen(function* () {
+    const agent = yield* withAnswers();
+    yield* agent.call("cad_edit", { revision: 1, edits: [setSpan("95 mm")] });
+    const before = agent.drafts.get(mine)!;
+    agent.answer("bridge");
+    const changes = {
+      entities: plateSketch.entities.map((e, i) => ({
+        ...e,
+        entityId: "bridge" + i,
+        isConstruction: true,
+      })),
+      constraints: plateSketch.constraints.map((c, i) => ({ ...c, entityId: "mark" + i })),
+    };
+    const saved = yield* agent.call("cad_edit", {
+      revision: before.revision,
+      edits: [setSpan("120 mm"), { action: "update", featureId: plateIds.outline, changes }],
+    });
+    expect(saved.restore).toBe(before.revision);
+    const next = yield* agent.call("cad_edit", {
+      revision: saved.revision,
+      edits: [update(plateIds.plate, quantity("depth", "8 mm"))],
+    });
+    expect(next.restore).toBe(before.revision);
+    const changed = agent.drafts.get(mine)!;
+    expect(featureIn(agent.drafts, plateIds.outline).entities).toHaveLength(
+      plateSketch.entities.length + 4,
+    );
+    agent.answer("undo");
+    yield* agent.handOver;
+    const restored = yield* agent.call("cad_edit", {
+      revision: next.revision,
+      restore: next.restore,
+    });
+    expect(restored.revision).toBe(changed.revision + 1);
+    expect(restored.changes.join(" ")).toMatch(/assembly placements.*stay/i);
+    const compare = (expected: CadDraft) =>
+      expect(agent.drafts.get(mine)).toEqual({
+        ...expected,
+        revision: agent.drafts.get(mine)!.revision,
+      });
+    compare(before);
+    const go = Effect.fnUntraced(function* (step: "undoTo" | "redoTo") {
+      const [current] = yield* agent.history;
+      const version = yield* agent.copies.mirror.readDraftVersion({
+        threadId: mine,
+        revision: current![step]!,
+      });
+      yield* agent.copies.mirror.updateDraft(
+        {
+          threadId: mine,
+          revision: current!.revision,
+          operations: diffFeatures(
+            agent.drafts.get(mine)!.workingFeatures,
+            version.workingFeatures,
+          ),
+          variableChanges: version.variableChanges,
+          partLooks: version.partLooks ?? [],
+        },
+        "user",
+      );
+      yield* agent.call("cad_read");
+    });
+    yield* go("undoTo");
+    compare(changed);
+    yield* go("redoTo");
+    compare(before);
+  }),
+);
+
+for (const later of ["user", "agent", "sync"])
+  live("cad_edit refuses to restore across a newer " + later + " edit", () =>
+    Effect.gen(function* () {
+      const agent = yield* withAnswers();
+      yield* agent.call("cad_edit", { revision: 1, edits: [setSpan("100 mm")] });
+      agent.answer("newer");
+      if (later === "agent")
+        yield* agent.call("cad_edit", { revision: 2, edits: [setSpan("110 mm")] });
+      else if (later === "sync") yield* agent.copies.syncFeatures(mine, plate.slice(0, 2));
+      else
+        yield* agent.editAsUser([
+          { _tag: "delete-feature", featureId: OnshapeFeatureId.make(plateIds.plate) },
+        ]);
+      agent.answer("undo");
+      yield* agent.call("cad_read");
+      const before = agent.drafts.get(mine)!;
+      expect(yield* agent.refusal("cad_edit", { revision: 2, restore: 1 })).toMatch(
+        /draft changed/i,
+      );
+      expect(yield* agent.refusal("cad_edit", { revision: before.revision, restore: 1 })).toMatch(
+        later === "sync" ? /sync/i : /newer/i,
+      );
+      expect(agent.drafts.get(mine)).toEqual(before);
+    }),
+  );
+
+for (const handwritten of [true, false])
+  live(
+    "restoring a removed deletion preserves " +
+      (handwritten ? "an identity warning" : "a generated pick"),
+    () =>
+      Effect.gen(function* () {
+        let message = "first";
+        const right = blocks("right", "Right", [0.1]).map((f) => ({
+          ...f,
+          parameters: f.parameters.map((p) =>
+            "parameterId" in p && p.parameterId === "depth" ? { ...p, expression: "40 mm" } : p,
+          ),
+        }));
+        const features = [...blocks("left", "Left", [0]), ...right, ...sizedPost()];
+        const seed = yield* importParts(new Map([[mine, features]]), [sizes]);
+        const path = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
+        const agent = yield* connect(
+          features,
+          [sizes],
+          undefined,
+          yield* (yield* FileSystem.FileSystem).readFile(path!),
+        ).pipe(
+          Effect.provideService(CadRequests.CadRequests, {
+            current: () => Effect.sync(() => MessageId.make(message)),
+            at: () => Effect.succeed(null),
+            textOf: () => Effect.succeed(null),
+          }),
+        );
+        const current = () => agent.drafts.get(mine)!;
+        yield* agent.call("cad_edit", {
+          revision: 1,
+          edits: [
+            handwritten
+              ? { action: "add", feature: highPick }
+              : { action: "deletePart", part: "Left" },
+          ],
+        });
+        const feature = current().workingFeatures.at(-1)!;
+        const remove = { action: "delete", featureId: feature.featureId };
+        if (handwritten)
+          yield* agent.call("cad_edit", {
+            revision: current().revision,
+            edits: [setSpan("20 mm")],
+          });
+        yield* agent.build;
+        const before = current();
+        message = "remove";
+        const answer = yield* agent.call("cad_edit", {
+          revision: before.revision,
+          edits: [remove],
+        });
+        expect(answer.restore).toBe(before.revision);
+        message = "undo";
+        yield* agent.call("cad_edit", { revision: answer.revision, restore: answer.restore });
+        yield* agent.build;
+        expect(current()).toEqual({ ...before, revision: current().revision });
+        let result: CadLocalResult | undefined;
+        agent.picture((r) => (result = r));
+        yield* agent.call("cad_check");
+        expect(result?.coverage?.features).toHaveLength(1);
+        expect(!!result?.coverage?.features[0]?.unchecked).toBe(handwritten);
+      }),
+  );
+
+live("cad_edit restore after a move works from cad_read and refuses extra fields", () =>
+  Effect.gen(function* () {
+    const agent = yield* withAnswers();
+    const a = unbuilt("first");
+    const b = unbuilt("second");
+    yield* agent.call("cad_edit", { revision: 1, edits: adding(a, b) });
+    const before = agent.drafts.get(mine)!;
+    agent.answer("move");
+    const moved = yield* agent.call("cad_edit", {
+      revision: before.revision,
+      edits: [
+        { action: "delete", featureId: "first" },
+        { action: "add", feature: a, afterFeatureId: "second" },
+      ],
+    });
+    expect(agent.drafts.get(mine)!.workingFeatures.at(-1)?.featureId).toBe("first");
+    agent.answer("undo");
+    yield* agent.handOver;
+    const read = yield* agent.call("cad_read");
+    expect.soft(read.restore).toBe(before.revision);
+    const undo = { revision: moved.revision, restore: before.revision };
+    for (const extra of [{ steps: "delete" }, { edits: adding(a) }, { part: "Plate" }])
+      expect(yield* agent.refusal("cad_edit", { ...undo, ...extra })).toMatch(/restore alone/i);
+    const restored = yield* agent.call("cad_edit", undo);
+    expect(agent.drafts.get(mine)!.workingFeatures).toEqual(before.workingFeatures);
+    expect(yield* agent.refusal("cad_edit", { ...undo, revision: restored.revision })).toMatch(
+      /ask the user|undo in the panel/i,
+    );
+    expect((yield* agent.call("cad_read")).restore).toBeUndefined();
+  }),
+);
+live("cad_edit restore refuses a user edit during the answer", () =>
+  Effect.gen(function* () {
+    const agent = yield* withAnswers();
+    yield* agent.call("cad_edit", { revision: 1, edits: [setSpan("100 mm")] });
+    yield* agent.editAsUser([
+      { _tag: "delete-feature", featureId: OnshapeFeatureId.make(plateIds.plate) },
+    ]);
+    const latest = yield* agent.call("cad_edit", { revision: 3, edits: [setSpan("120 mm")] });
+    expect(latest.restore).toBeUndefined();
+    agent.answer("undo");
+    expect(yield* agent.refusal("cad_edit", { revision: 4, restore: 1 })).toMatch(/newer/i);
   }),
 );
