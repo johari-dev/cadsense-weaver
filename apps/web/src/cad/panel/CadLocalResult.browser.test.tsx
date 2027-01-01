@@ -2227,7 +2227,8 @@ it.each(["replacement", "edit then replace", "replacement then resize", "Undo th
     await act(() => vi.advanceTimersByTime(1));
     const message =
       order === "replacement then resize"
-        ? "“width” isn’t drawn yet."
+        ? // The picture is from before both saves.
+          "“Cut” and 2 more aren’t drawn yet."
         : "“Cut” and 1 more aren’t drawn yet.";
     expect(page.getByText(message).elements()).toHaveLength(1);
   },
