@@ -19,7 +19,6 @@ import { type CadModelSlotProps, cadPanelSlots } from "./slots";
 import {
   SLOW,
   ref,
-  thread,
   stuckThread,
   openPanel,
   button,
@@ -836,18 +835,23 @@ it.each([false, true])(
       modelId: "batch",
       featureIds: {},
     } as const;
-    await using app = await openPanel({
-      draft: shared(3, "90 mm"),
-      rebuild: { result: rebuiltHere(3, "bolts"), rebuilding: null, preview },
-    });
+    const on = threadWithHistory(batchId, 1);
+    await using app = await openPanel(
+      {
+        draft: shared(3, "90 mm"),
+        rebuild: { result: rebuiltHere(3, "bolts"), rebuilding: null, preview },
+      },
+      { on, others: [stuckThread] },
+    );
     await expect.element(button("Measure"), SLOW).toBeEnabled();
     await expect.poll(app.model, SLOW).toBe("batch");
+    await app.waitForSavedView("batch");
     await app.goTo(stuckThread);
     const download = Promise.withResolvers<void>();
     using _release = { [Symbol.dispose]: () => download.resolve() };
     app.waiting.for = download.promise;
     app.waiting.of = ["batch"];
-    await app.goTo(thread);
+    await app.goTo(on);
     const still = page.getByText("Loading the model. This is your last view of it.");
     await expect.element(still, SLOW).toBeVisible();
     await row.getByRole("button", { name: "Now, from Onshape" }).click();
@@ -906,9 +910,11 @@ it("reopens a draft on its own last drawing, not on Main", async () => {
   await main.click();
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await app.waitForSavedView("synced");
   await now.click();
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await app.waitForSavedView(draft.revision);
   await app.goTo(stuckThread);
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(null) }));
   const count = app.asked.length;
@@ -940,6 +946,7 @@ it.each(["hangs", "ends without a drawing", "names what is missing", "never star
     );
     await expect.poll(app.model, SLOW).toBe("local");
     await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await app.waitForSavedView(draft.revision);
     await app.goTo(stuckThread);
     await act(() =>
       app.cad.set({
@@ -953,6 +960,7 @@ it.each(["hangs", "ends without a drawing", "names what is missing", "never star
     {
       using _clock = fakeTimers();
       await app.goTo(on);
+      await expect.poll(app.model, SLOW).toBe("local");
       await act(() => vi.advanceTimersByTimeAsync(1000));
       expect(isLoading.elements()).toHaveLength(1);
       if (how === "ends without a drawing")
@@ -997,12 +1005,14 @@ it.each(["while it rebuilds", "after an answer without one"])(
     );
     await expect.poll(app.model, SLOW).toBe("local");
     await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await app.waitForSavedView(draft.revision);
     await app.goTo(stuckThread);
     await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(null, 5) }));
     const count = app.asked.length;
     {
       using _clock = fakeTimers();
       await app.goTo(on);
+      await expect.poll(app.model, SLOW).toBe("local");
       if (when.startsWith("after")) await act(() => app.cad.set(rebuilt(withoutPreview(5))));
       await act(() => vi.advanceTimersByTimeAsync(600_000));
     }
@@ -1023,6 +1033,7 @@ it("says that it reconnects over a reopened draft's last view, and not that it l
   );
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await app.waitForSavedView(draft.revision);
   await app.goTo(stuckThread);
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(null, 5) }));
   await app.goTo(on);
@@ -1048,6 +1059,7 @@ it("does not call Main the last view of a draft that it stands in for", async ()
   await using app = await openPanel({ draft: draftOf([], 1) }, { on, others: [stuckThread] });
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await app.waitForSavedView("synced");
   await app.goTo(stuckThread);
   const download = Promise.withResolvers<void>();
   using _release = { [Symbol.dispose]: () => download.resolve() };
