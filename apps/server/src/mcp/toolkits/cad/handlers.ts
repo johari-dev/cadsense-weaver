@@ -600,13 +600,14 @@ const handlersWith = (
               return (yield* inTime(looking, yield* left(byMs))) ?? [];
             }),
           );
-          const [first] = refused;
+          const applied = isOnlyNames ? looksWith(draft, meant, bodies) : null;
+          const first = refused[0] ?? applied?.refused[0];
           // Features and sizes are never lost over a name. Alone, it is refused like any other edit.
           if (first !== undefined && isOnlyNames)
             return yield* invalid(`${first.why} Nothing was saved.`);
           // Looking for the bodies can take long, and the robot can have been synced meanwhile.
           const late = (yield* partLag) ?? lag;
-          const looks = isOnlyNames ? looksWith(draft, meant, bodies).looks : null;
+          const looks = applied?.looks ?? null;
           const sizeOnly = sizes.length + shared.length === read.success.length;
           return {
             draft,

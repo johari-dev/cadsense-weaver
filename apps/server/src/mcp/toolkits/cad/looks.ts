@@ -17,7 +17,7 @@ import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import type { DraftBody } from "../../../cad/assembly/draftBodies.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
-import { bodyFor, givenIn } from "../../../cad/models/partLooks.ts";
+import { bodyFor, givenIn, localBodyFor } from "../../../cad/models/partLooks.ts";
 import { inTime } from "./inTime.ts";
 import { scheduleCheck } from "./preview.ts";
 import type { CadEdit } from "./tools.ts";
@@ -125,16 +125,20 @@ const withLook = (
   { name, color }: Wanted,
   body: DraftBody,
   bodies: Bodies,
-): Looks => {
+): Looks | string => {
   const { part } = body;
   const given = part && givenIn(bodies, part);
   if (part === null || given === null) return looks;
   const [red, green, blue] =
     color?.match(/[0-9a-f]{2}/gi)?.map((channel) => Number.parseInt(channel, 16)) ?? [];
   const before = looks.find((one) => one.nth === part.nth && one.madeBy === part.madeBy);
+  const same = before && localBodyFor(before, bodies) === body;
+  // Looks share a slot by number. A color-only edit must not overwrite
+  // a saved name when the number may now belong to a different body.
+  if (before?.name && name === undefined && !same)
+    return "This part may have changed. To keep the saved name safe, set the name and color together for the intended part.";
   const next = {
-    // What another body was called is not for this one, also if this has its number now.
-    ...(before && bodyFor(before, bodies) !== null && before),
+    ...(same && before),
     madeBy: part.madeBy,
     nth: part.nth,
     given,
@@ -152,8 +156,9 @@ const setOn = (looks: Looks, meant: ReadonlyArray<Meant>, bodies: Bodies) => {
   let next = looks;
   for (const one of meant) {
     const body = findNow(one, bodies);
-    if (typeof body === "string") refused.push({ wanted: one.wanted, was: one.was, why: body });
-    else next = withLook(next, one.wanted, body, bodies);
+    const result = typeof body === "string" ? body : withLook(next, one.wanted, body, bodies);
+    if (typeof result === "string") refused.push({ wanted: one.wanted, was: one.was, why: result });
+    else next = result;
   }
   return { looks: next, refused };
 };
@@ -205,7 +210,7 @@ export const isSetAlready = (
 ) => {
   // By what it was, not by its number, which another part can have by now.
   const meant = was && bodyFor(was, bodies);
-  const own = meant && partLooks.find((one) => bodyFor(one, bodies) === meant);
+  const own = meant && partLooks.find((one) => localBodyFor(one, bodies) === meant);
   return (
     !!own &&
     (name === undefined || own.name === name.trim()) &&
@@ -305,7 +310,7 @@ export const lookLines = (
   bodies: Bodies,
 ): ReadonlyArray<string> => {
   const names = new Map(workingFeatures.map((one) => [one.featureId, shownName(one)]));
-  const shown = partLooks.filter((one) => bodyFor(one, bodies) !== null);
+  const shown = partLooks.filter((one) => localBodyFor(one, bodies) !== null);
   const others = partLooks.length - shown.length;
   return [
     ...shown.map(
@@ -356,7 +361,7 @@ export const partLines = (
     if (part === null) return `${quotedName(name)}; nobody knows which feature made it${size}`;
     const key = `${part.nth} ${part.madeBy}`;
     const own = looks.get(key);
-    const isFor = own !== undefined && bodyFor(own, bodies) !== null;
+    const isFor = own !== undefined && localBodyFor(own, bodies) !== null;
     if (isFor) found.add(key);
     const color = isFor ? own.color : undefined;
     // The shape can be from just before it was named.

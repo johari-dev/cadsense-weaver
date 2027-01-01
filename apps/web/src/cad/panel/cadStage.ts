@@ -301,7 +301,7 @@ export const finishedLocalResult = (rebuild: CadLocalRebuild | null, revision: n
     : null;
 
 export const hasCoverage = (coverage: CadDrawingCoverage | undefined) =>
-  !!(coverage?.features.length || coverage?.sizes.length);
+  !!(coverage?.features.length || coverage?.sizes.length || coverage?.looks?.length);
 
 export function drawingCoverage(
   copy: LocalCopy,
@@ -319,7 +319,11 @@ export function drawingCoverage(
 }
 
 export const undrawnEdits = (coverage: CadDrawingCoverage | undefined) =>
-  coverage ? [...coverage.features, ...coverage.sizes].filter((edit) => !edit.drawn) : [];
+  coverage
+    ? [...coverage.features, ...coverage.sizes, ...(coverage.looks ?? [])].filter(
+        (edit) => !edit.drawn,
+      )
+    : [];
 
 /** Only compare the two files of this edit. A ready preview can arrive
  * before the comparison, while an undrawn edit needs it immediately. */
@@ -345,7 +349,8 @@ export function studioCheck(copy: LocalCopy, rebuild: CadLocalRebuild | null) {
   const known = hasCoverage(coverage);
   const missing = known ? undrawnEdits(coverage) : ((result?.partly ?? result)?.leftOut ?? []);
   const missesParts = !known && result?.partly?.missesParts;
-  const omitted = missing.length > 0 || missesParts;
+  // A missing appearance gets a notice but says nothing about the local geometry.
+  const omitted = missing.some((edit) => !("madeBy" in edit)) || missesParts;
   return {
     cause,
     file,

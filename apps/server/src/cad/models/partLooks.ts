@@ -8,7 +8,7 @@ import type {
   OnshapeFeatureId,
 } from "@t3tools/contracts";
 
-import { type Box, draftBodies } from "../assembly/draftBodies.ts";
+import { type Box, type DraftBody, draftBodies } from "../assembly/draftBodies.ts";
 import { isSameBox } from "../batch/placing.ts";
 
 type Look = Pick<CadPartLook, "name" | "color">;
@@ -92,7 +92,7 @@ export const ownPartsIn = (
   const fromOnshape = new Set(baseFeatures.map(({ featureId }) => featureId));
   const order = workingFeatures.map(({ featureId }) => featureId);
   const bodies = draftBodies(header, order, 0);
-  const lookOf = new Map(partLooks.map((look) => [bodyFor(look, bodies), look]));
+  const lookOf = new Map(partLooks.map((look) => [localBodyFor(look, bodies), look]));
   return bodies.flatMap((body) => {
     const { part, name: label } = body;
     if (part === null || fromOnshape.has(part.madeBy)) return [];
@@ -162,3 +162,106 @@ export const withLooks = (
   };
   return withPartLooks(file, ({ partId }, header) => (found ??= find(header)).get(partId));
 };
+
+// Numbers follow position. After a count change only a unique box match
+// can identify the part. Otherwise the number and any box match must agree.
+function siblingFor(look: CadPartLook, bodies: readonly DraftBody[]) {
+  const { given, nth } = look;
+  const matches = bodies.filter((p) => isSameBox(p.box, given));
+  if (matches.length > 1) return;
+  if (given.count !== bodies.length) return matches[0];
+  const numbered = bodies.find(isNumber(nth));
+  if (matches.length && matches[0] !== numbered) return;
+  if (!numbered || given.count === 1) return numbered;
+  // A frame can take the block's number and contain its old center.
+  // For siblings, also require both bounds within 1 mm on at least two axes.
+  const kept = [0, 1, 2].filter(
+    (axis) =>
+      Math.abs(numbered.box.min[axis]! - given.min[axis]!) <= 1e-3 &&
+      Math.abs(numbered.box.max[axis]! - given.max[axis]!) <= 1e-3,
+  );
+  return isAround(numbered.box, given) && kept.length >= 2 ? numbered : undefined;
+}
+
+/** A saved appearance at the same number in a local drawing. Send and
+ * new selections still need their own stricter checks. */
+export function localBodyFor(look: CadPartLook, bodies: readonly DraftBody[]) {
+  const alike = madeIn(bodies, look.madeBy);
+  if (alike.length !== look.given.count) return null;
+  return look.given.count === 1 ? bodyFor(look, alike) : (siblingFor(look, alike) ?? null);
+}
+
+/** Apply draft appearances after all geometry edits. A partial drawing can
+ * also identify a renumbered body by its synced id or a single replacement.
+ * A complete rebuild has its own, unrelated ids. */
+export function drawingLooks(
+  file: Uint8Array,
+  draft: Pick<CadDraft, "baseFeatures" | "workingFeatures" | "partLooks">,
+  synced?: CadModelHeader,
+  made?: readonly { partId: string; syncedPartId?: string }[],
+) {
+  const appliedLooks: number[] = [];
+  const looks = draft.partLooks;
+  if (!looks?.length) return { file, appliedLooks };
+  const original =
+    synced &&
+    draftBodies(
+      synced,
+      draft.baseFeatures.map((f) => f.featureId),
+      0,
+    );
+  const find = (header: CadModelHeader) => {
+    const current = draftBodies(
+      header,
+      draft.workingFeatures.map((f) => f.featureId),
+      0,
+    );
+    const ids = new Set(current.map((p) => p.partId));
+    const found = new Map<string, Look>();
+    if (ids.size !== current.length) return found;
+    const replacements = Map.groupBy(made ?? [], (p) => p.syncedPartId);
+    const origins = new Map(made?.map((p) => [p.partId, p.syncedPartId]));
+    const syncedIds = new Set(original?.map((p) => p.partId));
+    const before = Map.groupBy(original ?? [], (p) => p.part?.madeBy);
+    const after = Map.groupBy(current, (p) => p.part?.madeBy);
+    for (const [index, look] of looks.entries()) {
+      const siblings = before.get(look.madeBy) ?? [];
+      const drawn = after.get(look.madeBy) ?? [];
+      // An existing maker without numbers may have indistinguishable bodies.
+      if (!siblings.length && synced && draft.baseFeatures.some((f) => f.featureId === look.madeBy))
+        continue;
+      const source = siblingFor(look, siblings);
+      // A draft-only maker has no synced identity to follow through
+      // a deletion. Use the same count and number as the editable list.
+      const target = siblings.length ? siblingFor(look, drawn) : localBodyFor(look, drawn);
+      let id = target?.partId;
+      // A block named after deleting its frame may later be replaced by
+      // the frame alone. Both would be number one, with a count of one.
+      // Require an unchanged box or a verified identity after a count change.
+      if (siblings.length > look.given.count && target && !isSameBox(target.box, look.given))
+        id = undefined;
+      if (made && source) {
+        const candidates = new Set(
+          [source.partId, ...(replacements.get(source.partId) ?? []).map((p) => p.partId)].filter(
+            (id) => ids.has(id),
+          ),
+        );
+        if (candidates.size > 1) continue;
+        const [known] = candidates;
+        if (known) {
+          if (drawn.length === look.given.count && known !== target?.partId) continue;
+          id = known;
+        } else if (id && syncedIds.has(id)) continue;
+        const origin = id && origins.get(id);
+        if (origin && origin !== source.partId) continue;
+      }
+      if (!id) continue;
+      found.set(id, { ...found.get(id), ...look });
+      appliedLooks.push(index);
+    }
+    return found;
+  };
+  let found: ReadonlyMap<string, Look> | undefined;
+  const changed = withPartLooks(file, ({ partId }, header) => (found ??= find(header)).get(partId));
+  return { file: appliedLooks.length ? changed : file, appliedLooks };
+}

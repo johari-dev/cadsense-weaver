@@ -43,7 +43,7 @@ export function fullEstimate(
   if (boxes.size !== parts.size) return null;
   const joined = joinParts(chosen);
   if (!joined) return null;
-  if (!context.edits) return { file: joined, boxes };
+  if (!context.edits) return { file: joined, boxes, made: changed.made };
   const omitted: string[] = [];
   const combined = previewBodies(
     file,
@@ -58,13 +58,20 @@ export function fullEstimate(
     (feature) => omitted.push(feature.featureId),
   );
   // A missing selection invalidates the overlay, not the independent size.
-  if (!combined) return { file: joined, boxes, omitted: context.edits.map((f) => f.featureId) };
+  if (!combined)
+    return {
+      file: joined,
+      boxes,
+      made: changed.made,
+      omitted: context.edits.map((f) => f.featureId),
+    };
   const picture = readShapeFile(combined.file);
   boxes.clear();
   for (const { partId, syncedPartId } of combined.made)
     boxes.set(syncedPartId ?? partId, box(picture, partId));
   return {
     file: combined.file,
+    made: combined.made,
     boxes,
     omitted,
     ...(combined.uncheckedDeletions && { uncheckedDeletions: combined.uncheckedDeletions }),

@@ -77,10 +77,17 @@ export const previewChecks = Effect.fnUntraced(function* (filePath: string) {
     original: Original,
     engine: string,
     result: CadLocalResult,
+    // A name or color changes the file hash, never the geometry we checked.
+    geometryId?: string,
   ): CadLocalResult => {
     const { partly, ...without } = result;
     if (!partly?.bodyPreview && partly?.level !== "probable") return result;
-    const keys = keysFor(draft, original, engine, partly);
+    const keys = keysFor(
+      draft,
+      original,
+      engine,
+      geometryId ? { ...partly, modelId: geometryId } : partly,
+    );
     if (!keys) return result;
     if (keys.risks.some((key) => differs.has(key))) return without;
     const { missesParts: _, ...rest } = partly;

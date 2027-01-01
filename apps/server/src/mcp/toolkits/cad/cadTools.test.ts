@@ -3310,6 +3310,48 @@ live("V20 saves the features also when looking for a named part takes too long",
   }),
 );
 
+live("recolors a resized sibling without losing its name", () =>
+  Effect.gen(function* () {
+    const { call, refusal, revision, now } = yield* emptyPart();
+    const built = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [0, 0.1])),
+    });
+    const named = yield* call("cad_edit", {
+      revision: built.revision,
+      edits: [naming("rail", "Outer", { number: 2 })],
+    });
+    const thicker = yield* call("cad_edit", {
+      revision: named.revision,
+      edits: [update("rail", quantity("depth", "10 mm"))],
+    });
+    const checked = yield* call("cad_check");
+    expect.soft(checked.parts).toHaveLength(2);
+    expect.soft(unsized(checked.parts)).toContain('"Outer"; part 2 of feature rail');
+    const tint = { action: "set_part", featureId: "rail", number: 2, color: "#ff0000" };
+    const colored = yield* call("cad_edit", { revision: thicker.revision, edits: [tint] });
+    expect((yield* now).partLooks).toMatchObject([
+      { madeBy: "rail", nth: 1, name: "Outer", color: [255, 0, 0] },
+    ]);
+    expect(unsized((yield* call("cad_check")).parts)).toContain(
+      '"Outer"; part 2 of feature rail; #ff0000',
+    );
+    // The saved middle is now outside the part. Don't silently erase
+    // the name or give it to an unverified part just to save a color.
+    const thin = yield* call("cad_edit", {
+      revision: colored.revision,
+      edits: [update("rail", quantity("depth", "2 mm"))],
+    });
+    expect(
+      yield* refusal("cad_edit", {
+        revision: thin.revision,
+        edits: [{ ...tint, color: "#0000ff" }],
+      }),
+    ).toContain("saved name");
+    expect((yield* now).partLooks).toMatchObject([{ name: "Outer", color: [255, 0, 0] }]);
+  }),
+);
+
 live("V19 never says of one name that it is set and that it is not", () =>
   Effect.gen(function* () {
     const { call, revision } = yield* emptyPart();
@@ -4657,6 +4699,33 @@ live("tells an agent what the user sees of a part that is only built here in par
     expect((yield* agent.call("cad_check")).rebuilt).toEqual([
       'Drawn locally: "Thickness"',
       'Not drawn locally: "Cap"',
+    ]);
+    agent.picture((result) => ({
+      ...result,
+      coverage: {
+        source,
+        features: [],
+        sizes: [],
+        looks: [
+          { madeBy: drawn.featureId, nth: 0, name: "Outer", drawn: true },
+          { madeBy: drawn.featureId, nth: 1, name: "Inner", drawn: false },
+        ],
+      },
+    }));
+    expect((yield* agent.call("cad_check")).rebuilt).toEqual([
+      'Name or color not applied locally: "Inner".',
+    ]);
+    agent.picture((result) => ({
+      ...result,
+      coverage: {
+        source,
+        features: [],
+        sizes: [],
+        looks: [{ madeBy: drawn.featureId, nth: 0, name: "Outer", drawn: true }],
+      },
+    }));
+    expect((yield* agent.call("cad_check")).rebuilt).toEqual([
+      'Name or color applied locally: "Outer".',
     ]);
     const failure = {
       featureId: OnshapeFeatureId.make(ids.bore),
