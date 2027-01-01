@@ -2631,6 +2631,26 @@
   "bd01f6a77b886c34": ["Neue Warnungen in ", ["names"], "."],
   "b602abfc34b8c215": ["Nicht geprüft: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver hat ", ["names"], " nicht im Detail überprüft."],
+  "e804869f0d945d66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Baugruppe nicht im Detail geprüft"],
+        "other": [["count"], " Baugruppen nicht im Detail geprüft"]
+      }
+    ]
+  ],
+  "b6105aa103e43736": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ändert auch ", ["count"], " anderen Tab"],
+        "other": ["Ändert auch ", ["count"], " andere Tabs"]
+      }
+    ]
+  ],
   "51ade2d1bd25d400": [
     "Diese Änderungen entfernen auch Teile, die du nicht gelöscht hast: ",
     ["names"],
@@ -4350,7 +4370,6 @@
   "0d234fc2460e727b": "Alle Features wurden auf dem temporären Branch neu aufgebaut.",
   "f2e057a04a1ae042": "Einige Features haben Warnungen. Sieh sie dir vor dem Zusammenführen an.",
   "3fb9aa59d0f30584": "Deine Änderungen haben in diesem Part Studio keine neuen Fehler verursacht.",
-  "d05a73d5f14ec1e9": "Das Zusammenführen aktualisiert deinen Hauptarbeitsbereich.",
   "59238d414677a4b9": "Kopien dieses Teils sind in einer Baugruppe eines anderen Dokuments. Beim Zusammenführen hier würden sie zurückbleiben.",
   "c6dfec830a803fac": "Du kannst zusammenführen, sobald das neu aufgebaute Modell geladen und geprüft ist.",
   "11262850675e420b": "Die neuen Teile haben sich nach dieser Prüfung geändert. Der Merge sendet sie, wie sie waren, und nur solange sie noch an ihrem Platz sind. Um sie so zu senden, wie sie jetzt sind, verwirf das hier und sende den Entwurf erneut.",
@@ -4359,6 +4378,7 @@
   "59029f69960f9d4b": "Sieh dir das Modell an, bevor du zusammenführst, oder verwirf das hier.",
   "83ceb96c5f367aa8": "Weaver konnte nicht alle Baugruppen auf verlorene Teile prüfen.",
   "b7a81eacea8e3cb7": "Sie bekommen die Form, die Onshape gebaut hat. Sie weicht von deiner Vorschau ab.",
+  "79cc9926a4500b7c": "Weaver konnte die Form nicht vergleichen. Sieh dir das Modell an.",
   "db2491c45e7d72ff": "Das lässt sich nicht abbrechen.",
   "cfac722716a6ec1f": "Die Zusammenführung hat deinen Hauptarbeitsbereich erreicht, aber Weaver hat noch nicht bestätigt, dass die Baugruppe dort die geprüfte ist. Bleibt es dabei, sieh in Onshape nach, ob jedes neue Teil befestigt ist und sich sonst nichts bewegt hat.",
   "baa0adac5266265a": "Die Zusammenführung hat deinen Hauptarbeitsbereich erreicht, aber Weaver hat dort noch nicht alle Namen und Farben deiner Teile gesehen. Dein Entwurf hat sie noch, und beim Synchronisieren gehen sie verloren.",
@@ -4720,7 +4740,7 @@
   "f9ecd3da9a5eec18": "Orange zeigt, wo.",
   "b9051a0c8a181f6a": "Das Zusammenführen bringt Onshapes Form in deinen Hauptarbeitsbereich. Sieh sie dir zuerst an oder lass den Agenten den Entwurf korrigieren.",
   "c6382c9f960ca85f": "Onshape hat dieselbe Form gebaut wie dieser Computer.",
-  "3a6493181d9b4b7d": "Weaver konnte Onshapes Form nicht mit einer von diesem Computer vergleichen. Sieh dir das Modell an, bevor du zusammenführst.",
+  "d1a645e91a3ba601": "Prüfe, ob nur die von dir gelöschten Teile weg sind. Weaver konnte es nicht prüfen.",
   "033e93d4d9fd8bce": [["first"], " überschneidet sich jetzt mit ", ["second"], "."],
   "44e86d221dc72010": [["name"], " würde sich in zwei Volumenkörper teilen."],
   "ae3bceb09eeaa559": [["name"], " würde sich in ", ["count"], " Volumenkörper teilen."],

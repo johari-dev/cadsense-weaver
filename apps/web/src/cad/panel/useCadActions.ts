@@ -40,6 +40,14 @@ export const useIsMerging = (threadRef: ScopedThreadRef) => {
   const key = scopedThreadKey(threadRef);
   return useAskedMerges((now) => now[key] !== undefined);
 };
+/** The user has clicked Merge on just this send, and the server has not said yet what becomes of it. */
+export const useIsMergeAsked = (threadRef: ScopedThreadRef, batch: CadBatch | null) => {
+  const key = scopedThreadKey(threadRef);
+  return useAskedMerges((now) => {
+    const asked = now[key];
+    return asked !== undefined && isAsAsked(asked, batch);
+  });
+};
 /**
  * For the panel, once. From the first news of that send its own state says what may change, and an answer to the
  * request can stay away for good. `batch` is undefined until it is known.

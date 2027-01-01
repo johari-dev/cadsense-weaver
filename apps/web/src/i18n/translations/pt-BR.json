@@ -2644,6 +2644,28 @@
   "bd01f6a77b886c34": ["Novos avisos em ", ["names"], "."],
   "b602abfc34b8c215": ["Não verificado: ", ["names"], "."],
   "48f0b657fe0af4e5": ["O Weaver não verificou ", ["names"], " em detalhes."],
+  "e804869f0d945d66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " montagem não verificada em detalhes"],
+        "many": [["count"], " montagens não verificadas em detalhes"],
+        "other": [["count"], " montagens não verificadas em detalhes"]
+      }
+    ]
+  ],
+  "b6105aa103e43736": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Também altera ", ["count"], " outra aba"],
+        "many": ["Também altera ", ["count"], " outras abas"],
+        "other": ["Também altera ", ["count"], " outras abas"]
+      }
+    ]
+  ],
   "51ade2d1bd25d400": [
     "Estas alterações também removem peças que você não excluiu: ",
     ["names"],
@@ -4352,7 +4374,6 @@
   "0d234fc2460e727b": "Todos os recursos foram reconstruídos na ramificação temporária.",
   "f2e057a04a1ae042": "Alguns recursos têm avisos. Confira-os antes de mesclar.",
   "3fb9aa59d0f30584": "Suas alterações não causaram novos erros neste Part Studio.",
-  "d05a73d5f14ec1e9": "A mesclagem atualiza seu espaço de trabalho principal.",
   "59238d414677a4b9": "Há cópias desta peça em uma montagem de outro documento. Mesclar aqui as deixaria para trás.",
   "c6dfec830a803fac": "Você poderá mesclar quando o modelo reconstruído for carregado e verificado.",
   "11262850675e420b": "As peças novas mudaram depois desta verificação. A mesclagem as envia como estavam, e só enquanto ainda estiverem no lugar. Para enviá-las como estão agora, descarte e envie de novo.",
@@ -4361,6 +4382,7 @@
   "59029f69960f9d4b": "Veja o modelo antes de mesclar ou descarte isto.",
   "83ceb96c5f367aa8": "O Weaver não conseguiu verificar se todas as montagens mantêm suas peças.",
   "b7a81eacea8e3cb7": "Elas receberão a forma construída pelo Onshape, que difere da sua prévia.",
+  "79cc9926a4500b7c": "O Weaver não conseguiu comparar a forma. Veja o modelo.",
   "db2491c45e7d72ff": "Isto não pode ser cancelado.",
   "cfac722716a6ec1f": "A mesclagem chegou ao seu espaço de trabalho principal, mas o Weaver ainda não confirmou que a montagem de lá é a que foi verificada. Se continuar assim, veja no Onshape se cada peça nova está presa e se nada mais se moveu.",
   "baa0adac5266265a": "A mesclagem chegou ao seu espaço de trabalho principal, mas o Weaver ainda não viu lá todos os nomes e cores das suas peças. Seu rascunho ainda os tem, e a sincronização os descarta.",
@@ -4711,7 +4733,7 @@
   "f9ecd3da9a5eec18": "O laranja mostra onde.",
   "b9051a0c8a181f6a": "A mesclagem leva a forma do Onshape para seu espaço de trabalho principal. Veja-a primeiro ou deixe o agente corrigir o rascunho.",
   "c6382c9f960ca85f": "O Onshape construiu a mesma forma que este computador.",
-  "3a6493181d9b4b7d": "O Weaver não conseguiu comparar a forma do Onshape com uma deste computador. Veja o modelo antes de mesclar.",
+  "d1a645e91a3ba601": "Verifique se só faltam as peças que você excluiu. O Weaver não conseguiu verificar isso.",
   "033e93d4d9fd8bce": [["first"], " agora se sobrepõe a ", ["second"], "."],
   "44e86d221dc72010": [["name"], " seria dividido em dois sólidos."],
   "ae3bceb09eeaa559": [["name"], " seria dividido em ", ["count"], " sólidos."],

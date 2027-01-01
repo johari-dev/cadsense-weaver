@@ -254,7 +254,7 @@ export function RobotSend(props: {
       notices
     ) : (
       <>
-        {cleared ? null : <BatchAnnouncement batch={card} />}
+        {cleared ? null : <BatchAnnouncement threadRef={threadRef} batch={card} />}
         <CadBatchCard
           key={card.batchId}
           batch={card}

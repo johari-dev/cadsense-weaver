@@ -2620,6 +2620,26 @@
   "bd01f6a77b886c34": ["Nya varningar i ", ["names"], "."],
   "b602abfc34b8c215": ["Inte kontrollerat: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver kontrollerade inte ", ["names"], " i detalj."],
+  "e804869f0d945d66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sammanställning inte kontrollerad i detalj"],
+        "other": [["count"], " sammanställningar inte kontrollerade i detalj"]
+      }
+    ]
+  ],
+  "b6105aa103e43736": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ändrar också ", ["count"], " annan flik"],
+        "other": ["Ändrar också ", ["count"], " andra flikar"]
+      }
+    ]
+  ],
   "51ade2d1bd25d400": [
     "De här ändringarna tar också bort delar som du inte tog bort: ",
     ["names"],
@@ -4318,7 +4338,6 @@
   "0d234fc2460e727b": "Alla funktioner byggdes om på den tillfälliga grenen.",
   "f2e057a04a1ae042": "Vissa funktioner har varningar. Granska dem innan du slår samman.",
   "3fb9aa59d0f30584": "Dina ändringar orsakade inga nya fel i den här Part Studion.",
-  "d05a73d5f14ec1e9": "Sammanslagningen uppdaterar din huvudarbetsyta.",
   "59238d414677a4b9": "Kopior av den här delen finns i en sammanställning i ett annat dokument. En sammanslagning här skulle lämna dem kvar.",
   "c6dfec830a803fac": "Du kan slå samman när den ombyggda modellen har lästs in och kontrollerats.",
   "11262850675e420b": "De nya delarna ändrades efter den här kontrollen. Sammanslagningen skickar dem som de var, och bara så länge de är kvar på sina platser. För att skicka dem som de är nu, kasta och skicka igen.",
@@ -4327,6 +4346,7 @@
   "59029f69960f9d4b": "Titta på modellen innan du slår samman, eller kassera det här.",
   "83ceb96c5f367aa8": "Weaver kunde inte kontrollera om alla sammanställningar har kvar sina delar.",
   "b7a81eacea8e3cb7": "De får formen som Onshape byggde, och den skiljer sig från din förhandsvisning.",
+  "79cc9926a4500b7c": "Weaver kunde inte jämföra formen. Titta på modellen.",
   "db2491c45e7d72ff": "Det här går inte att avbryta.",
   "cfac722716a6ec1f": "Sammanslagningen nådde din huvudarbetsyta, men Weaver har ännu inte bekräftat att sammanställningen där är den som kontrollerades. Om det förblir så, se efter i Onshape att varje ny del är fäst och att inget annat har flyttat sig.",
   "baa0adac5266265a": "Sammanslagningen nådde din huvudarbetsyta, men Weaver har ännu inte sett alla namn och färger på dina delar där. Ditt utkast har dem kvar, och en synkning tar bort dem.",
@@ -4688,7 +4708,7 @@
   "f9ecd3da9a5eec18": "Orange visar var.",
   "b9051a0c8a181f6a": "Sammanslagningen för in Onshapes form i din huvudarbetsyta. Titta på den först, eller låt agenten rätta utkastet.",
   "c6382c9f960ca85f": "Onshape byggde samma form som den här datorn.",
-  "3a6493181d9b4b7d": "Weaver kunde inte jämföra Onshapes form med en från den här datorn. Titta på modellen innan du slår samman.",
+  "d1a645e91a3ba601": "Kontrollera att bara de delar du tog bort är borta. Weaver kunde inte kontrollera det.",
   "033e93d4d9fd8bce": [["first"], " överlappar nu ", ["second"], "."],
   "44e86d221dc72010": [["name"], " skulle delas upp i två solida kroppar."],
   "ae3bceb09eeaa559": [["name"], " skulle delas upp i ", ["count"], " solida kroppar."],

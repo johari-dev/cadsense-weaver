@@ -5,6 +5,7 @@ import {
   type CadDraft,
   type CadBatchFailure,
   type CadPlacedCheck,
+  type CadBatch,
   type CadBatchState,
   CAD_WS_METHODS,
   CadRequestError,
@@ -29,6 +30,7 @@ import { AppRoot } from "~/AppRoot";
 // Its first transform is slow; importing it here keeps that out of the tests' timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { setAppearanceMode } from "~/hooks/useTheme";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
@@ -390,7 +392,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     {
       name: "ready-and-compared",
       show: during({ _tag: "ready-to-merge", problems: [], shape: { _tag: "same" } }),
-      says: "Onshape built the same shape as this computer did.",
+      says: "Changes",
       next: "Merge 3 changes",
     },
     {
@@ -400,7 +402,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         problems: [],
         shape: { _tag: "not-compared", reason: "not-built-here" },
       }),
-      says: "Weaver could not compare Onshape's shape with one from this computer.",
+      says: "Weaver could not compare the shape. Look at the model.",
       next: "Merge 3 changes",
     },
     {
@@ -2150,8 +2152,11 @@ it("names parts that a deletion took away beside the picked one, and still offer
   await card.screenshot({ path: "__screenshots__/cad-panel/other-parts-counted.png" });
   await act(() => cad.set(ready([], null)));
   await expect
-    .element(note)
-    .toMatchTextContent(/^Weaver could not check that only the parts you deleted are gone\./);
+    .element(
+      card.getByText("Check that only the parts you deleted are gone. Weaver could not check it."),
+    )
+    .toBeVisible();
+  await expect.element(note).not.toBeInTheDocument();
 });
 
 it("names what else a new value changes, before the merge and when it breaks something", async () => {
@@ -2162,11 +2167,15 @@ it("names what else a new value changes, before the merge and when it breaks som
   using cad = installFakeCad(ready(["Side plate", "Cover"], ["Assembly 1"]));
   await using _app = await openPanel(WIDE);
   const card = page.getByRole("region", { name: "Ready to merge" });
+  // A tab nobody checked is said at once, and what went well behind a click.
+  await expect.element(card.getByText("Not checked: Assembly 1.")).toBeVisible();
+  const names = card.getByText("Also changes Side plate, Cover.");
+  await expect.element(names).not.toBeVisible();
+  await card.getByText("Also changes 2 other tabs").click();
+  await expect.element(names).toBeVisible();
   await expect
-    .element(card)
-    .toMatchTextContent(
-      /Also changes Side plate, Cover\. That caused no new errors there, but Weaver does not show it\. Not checked: Assembly 1\./,
-    );
+    .element(card.getByText(/That caused no new errors there, but Weaver does not show it\./))
+    .toBeVisible();
   await expect.element(button("Merge 3 changes")).toBeEnabled();
   await act(() => cad.set(ready(["A", "B", "C", "D", "E", "F"], [])));
   await expect.element(card).toMatchTextContent(/Also changes A, B, C, D and 2 more\./);
@@ -2195,6 +2204,86 @@ it("names what else a new value changes, before the merge and when it breaks som
     .element(page.getByRole("region", { name: "Weaver could not check Side plate" }))
     .toBeVisible();
   await expect.element(button("Try again")).toBeVisible();
+});
+
+it("keeps the card short, and orange only for what needs a look", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const alsoChanges = {
+    partStudios: ["Part Studio 1", "Detailed plate", "Pulleys", "Spacers"],
+    notChecked: [],
+    assemblies: ["Assembly 1", "Robot"],
+  };
+  const same = { _tag: "same" } as const;
+  const ready = (fields: object, revision = 5) => ({
+    ...during({ _tag: "ready-to-merge", problems: [], shape: same, alsoChanges, ...fields }),
+    draft: draftOf(CHANGES, revision),
+  });
+  using cad = installFakeCad(ready({}));
+  await using _app = await openPanel(WIDE);
+  const card = page.getByRole("region", { name: "Ready to merge" });
+  const toCheck = () => card.element().querySelectorAll(".text-warning-foreground").length;
+  const shot = async (name: string) => {
+    for (const theme of ["light", "dark"] as const) {
+      await act(() => void setAppearanceMode(theme));
+      await card.screenshot({ path: `__screenshots__/cad-panel/merge-card-${name}-${theme}.png` });
+    }
+  };
+  try {
+    // Newer changes alone are nothing to look at.
+    await expect
+      .element(card.getByText("Your newer changes stay in the draft.", { exact: true }))
+      .toBeVisible();
+    expect(toCheck()).toBe(0);
+    // It comes while the user does something else.
+    expect(card.element().contains(document.activeElement)).toBe(false);
+    await shot("clean");
+    const rebuilt = card.getByText(/^Every feature rebuilt on the temporary branch\./);
+    await expect.element(rebuilt).not.toBeVisible();
+    // By keyboard, as with any fold.
+    const more = card.getByText("Also changes 4 other tabs, 2 assemblies not checked in detail", {
+      exact: true,
+    });
+    more.element().closest("summary")!.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(rebuilt).toBeVisible();
+    await expect.element(rebuilt).toMatchTextContent(/Onshape built the same shape/);
+    await expect
+      .element(card.getByText("Weaver did not check Assembly 1, Robot in detail."))
+      .toBeVisible();
+    await expect.element(card.getByRole("list", { name: "Changes" })).toBeVisible();
+    await expect.element(button("Merge 3 changes")).toBeInViewport({ ratio: 1 });
+    await shot("open");
+    await userEvent.keyboard("{Enter}");
+    await act(() => (document.activeElement as HTMLElement).blur());
+
+    // What Weaver could not do itself is left to the user, in plain sight.
+    await act(() => cad.set(ready({ otherPartsGone: { names: [], uncheckedCount: null } }, 3)));
+    await expect
+      .element(
+        card.getByText(
+          "Check that only the parts you deleted are gone. Weaver could not check it.",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(card.getByText(/newer changes/)).not.toBeInTheDocument();
+    expect(toCheck()).toBe(2);
+    await shot("deleted");
+    const shape = { _tag: "not-compared", reason: "not-built-here" };
+    await act(() => cad.set(ready({ shape })));
+    await expect
+      .element(card.getByText("Weaver could not compare the shape. Look at the model."))
+      .toBeVisible();
+    expect(toCheck()).toBe(2);
+    await shot("not-compared");
+    await act(() =>
+      cad.set(ready({ otherPartsGone: { names: ["Left rail", "Spacer"], uncheckedCount: 0 } })),
+    );
+    await expect.element(card.getByRole("note")).toBeVisible();
+    await shot("others-gone");
+  } finally {
+    await act(() => void setAppearanceMode("dark"));
+  }
 });
 
 it("shows how far a large send is", async () => {
@@ -2544,6 +2633,56 @@ it("does not render while a reply streams", async () => {
 });
 
 // Last, because the app waits before it connects again.
+it("says that it merges from the click on, and gives the button back when that is refused", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }));
+  // The server waits for the call to Onshape before this one, and says nothing meanwhile.
+  const answers = [
+    Deferred.makeUnsafe<CadBatch, CadRequestError>(),
+    Deferred.makeUnsafe<CadBatch, CadRequestError>(),
+  ] as const;
+  let asked = 0;
+  using _slow = answerRpc(CAD_WS_METHODS.merge, () => Deferred.await(answers[asked++]!));
+  await using _app = await openPanel(WIDE);
+  const ready = page.getByRole("region", { name: "Ready to merge" });
+  const merging = page.getByRole("region", { name: "Merging into your main workspace" });
+  const merge = button("Merge 3 changes");
+  await ready.getByText("Changes", { exact: true }).click();
+  const list = ready.getByRole("list", { name: "Changes" });
+  await expect.element(list).toBeVisible();
+  await merge.click();
+  await expect.element(merging).toBeVisible();
+  await expect.element(ready).not.toBeInTheDocument();
+  await expect.element(button("Discard")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("status").filter({ hasText: "Merging into your main workspace" }))
+    .toBeInTheDocument();
+  await merging.screenshot({ path: "__screenshots__/cad-panel/merging-from-the-click.png" });
+
+  await act(() =>
+    Deferred.doneUnsafe(answers[0], Effect.fail(new CadRequestError({ reason: "batch-changed" }))),
+  );
+  await expect.element(merge).toBeEnabled();
+  await expect.element(ready.getByText(/Could not merge/)).toBeVisible();
+  // As the user left it.
+  await expect.element(list).toBeVisible();
+  await expect.element(merging).not.toBeInTheDocument();
+
+  // It can also answer without having merged, when main may have an earlier merge already.
+  await merge.click();
+  await expect.element(merging).toBeVisible();
+  await expect.element(page.getByText(/Could not merge/)).not.toBeInTheDocument();
+  const unsure = batchOf({ _tag: "ready-to-merge", problems: [] }, { mayBeInMain: true });
+  await act(() => cad.set({ batch: unsure }));
+  await expect.element(merging).toBeVisible();
+  await act(() => Deferred.doneUnsafe(answers[1], Effect.succeed(unsure)));
+  await expect.element(merge).toBeEnabled();
+  await expect
+    .element(ready.getByText(/Weaver could not confirm what became of an earlier merge/))
+    .toBeVisible();
+});
+
 it("does not call a merge failed when only its answer was lost", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
@@ -2551,7 +2690,9 @@ it("does not call a merge failed when only its answer was lost", async () => {
   using _unanswered = answerRpc(CAD_WS_METHODS.merge, () => Effect.never);
   await using _app = await openPanel(WIDE);
   await button("Merge 3 changes").click();
-  await expect.element(button("Merge 3 changes")).toBeDisabled();
+  await expect
+    .element(page.getByRole("region", { name: "Merging into your main workspace" }))
+    .toBeVisible();
   await expect.element(page.getByText("Draft open")).toBeInTheDocument();
   await act(() => socket.drop());
   await expect.element(button("Merge 3 changes")).toBeEnabled();
