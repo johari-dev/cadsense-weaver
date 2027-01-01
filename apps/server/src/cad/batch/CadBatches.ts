@@ -243,6 +243,8 @@ export class CadBatches extends Context.Service<
 
 /** Past this the user gets to merge without seeing the shape. */
 const SHAPE_TIMEOUT = Duration.minutes(2);
+/** How long checks of later drafts leave Onshape to a click on Merge. An open card must not end them for good. */
+const CARD_TIME = Duration.minutes(5);
 
 const FACE_MAKERS_TIMEOUT = "30 seconds";
 
@@ -1689,6 +1691,52 @@ const make = Effect.gen(function* () {
       isOfThisApp(saved)
     );
   };
+  /** Since when each batch waits for the click on Merge. */
+  const cards = new Map<CadBatchId, number>();
+  /** Counts up when there is a card to wait for. */
+  const cardNews = yield* SubscriptionRef.make(0);
+  const tellOfCard = SubscriptionRef.update(cardNews, (count) => count + 1);
+  const noteCard = Effect.fn("CadBatches.noteCard")(function* (saved: SavedBatch) {
+    const { batchId, state } = saved.batch;
+    if (saved.previewThread !== undefined) return;
+    if (state._tag !== "ready-to-merge") cards.delete(batchId);
+    else if (!cards.has(batchId)) cards.set(batchId, yield* Clock.currentTimeMillis);
+  });
+  /** The card for this document that checks still have to wait for, and for how long. */
+  const openCard = Effect.fnUntraced(function* (documentId: OnshapeDocumentId) {
+    const now = yield* Clock.currentTimeMillis;
+    for (const ref of refs.values()) {
+      const saved = yield* SubscriptionRef.get(ref);
+      if (!saved || saved.batch.plan.source.documentId !== documentId) continue;
+      const { batchId, state } = saved.batch;
+      if (state._tag !== "ready-to-merge") continue;
+      const since = cards.get(batchId);
+      const left = since === undefined ? 0 : since + Duration.toMillis(CARD_TIME) - now;
+      if (left > 0) return { ref, batchId, left };
+    }
+    return null;
+  });
+  /** Until no card for this document holds up the checks any more. */
+  const awaitCards = Effect.fnUntraced(function* (documentId: OnshapeDocumentId) {
+    while (true) {
+      const news = yield* SubscriptionRef.get(cardNews);
+      const card = yield* openCard(documentId);
+      if (card === null) return;
+      const { ref, batchId, left } = card;
+      const isOver = SubscriptionRef.changes(ref).pipe(
+        Stream.filter(
+          (saved) =>
+            saved?.batch.batchId !== batchId || saved.batch.state._tag !== "ready-to-merge",
+        ),
+        Stream.runHead,
+      );
+      const hasNews = SubscriptionRef.changes(cardNews).pipe(
+        Stream.filter((count) => count !== news),
+        Stream.runHead,
+      );
+      yield* Effect.race(isOver, hasNews).pipe(Effect.timeoutOption(left));
+    }
+  });
   const restoredMerges = new WeakSet<SavedBatch>();
   const open = (threadId: ThreadId) =>
     loading.withLock(
@@ -1708,7 +1756,9 @@ const make = Effect.gen(function* () {
         const initial = isDone ? withoutModel(saved) : saved;
         if (initial && needsFinishing(initial)) restoredMerges.add(initial);
         const ref: Ref = yield* SubscriptionRef.make(initial);
+        if (initial) yield* noteCard(initial);
         refs.set(threadId, ref);
+        if (initial?.batch.state._tag === "ready-to-merge") yield* tellOfCard;
         return ref;
       }),
     );
@@ -1751,22 +1801,31 @@ const make = Effect.gen(function* () {
         !state.unchecked &&
         takingNext.has(batchId)));
   const publish = (ref: Ref, { queued: _, ...next }: SavedBatch) =>
-    SubscriptionRef.update(ref, (before) => {
-      const saved = asAgreed(next);
-      const state = saved.batch.state;
-      if (
-        before?.agreed &&
-        (before.agreed.yesId !== saved.agreed?.yesId ||
-          state._tag === "interrupted" ||
-          state._tag === "merged" ||
-          state._tag === "merged-broken" ||
-          (state._tag === "merged-unverified" && state.unchecked))
-      )
-        takeDrawing(before.agreed.yesId)?.release();
-      return before?.queued && acceptsNext(saved) && before.agreed?.yesId === saved.agreed?.yesId
-        ? { ...saved, queued: before.queued }
-        : saved;
-    });
+    Effect.andThen(
+      noteCard(next),
+      SubscriptionRef.update(ref, (before) => {
+        const saved = asAgreed(next);
+        const state = saved.batch.state;
+        if (
+          before?.agreed &&
+          (before.agreed.yesId !== saved.agreed?.yesId ||
+            state._tag === "interrupted" ||
+            state._tag === "merged" ||
+            state._tag === "merged-broken" ||
+            (state._tag === "merged-unverified" && state.unchecked))
+        )
+          takeDrawing(before.agreed.yesId)?.release();
+        return before?.queued && acceptsNext(saved) && before.agreed?.yesId === saved.agreed?.yesId
+          ? { ...saved, queued: before.queued }
+          : saved;
+      }),
+    ).pipe(
+      Effect.andThen(
+        next.previewThread === undefined && next.batch.state._tag === "ready-to-merge"
+          ? tellOfCard
+          : Effect.void,
+      ),
+    );
 
   const drawingAt = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -2265,6 +2324,10 @@ const make = Effect.gen(function* () {
     return { foreign, historyRead, isAllOurs };
   });
 
+  /** Asked right before every write of a check, because the draft can change or the user can click during the last call. */
+  const mustStop = (job: Job) =>
+    job.obsolete ? Deferred.isDone(job.obsolete) : Effect.succeed(false);
+
   const sendSteps = Effect.fn("CadBatches.sendSteps")(function* (
     job: Job,
     branchId: OnshapeWorkspaceId,
@@ -2281,7 +2344,11 @@ const make = Effect.gen(function* () {
     let order = orderAfter({ start, working, steps: applied, count, featureIds: {} });
     let bar = order.length;
     const moveBar = Effect.fnUntraced(function* (to: number) {
-      if (!job.saved.movedRollbackBar) yield* job.set({ ...job.saved, movedRollbackBar: true });
+      if (!job.saved.movedRollbackBar) {
+        yield* job.set({ ...job.saved, movedRollbackBar: true });
+        // The caller ends as well.
+        if (yield* mustStop(job)) return null;
+      }
       const { left, version } = yield* job.onshape.moveRollbackBar(branchId, to);
       yield* job.record(job.saved.landedSteps, version, { _tag: "bar-moved" });
       bar = to;
@@ -2342,17 +2409,19 @@ const make = Effect.gen(function* () {
       yield* job.record(index, null, { _tag: "not-applied", reason });
       if (step._tag === "add") missing.push(step.feature);
       plan = null;
-      if (index === steps.length - 1 && bar !== order.length) yield* moveBar(order.length);
+      if (index === steps.length - 1 && bar !== order.length && !(yield* mustStop(job)))
+        yield* moveBar(order.length);
     });
 
     for (const [index, step] of steps.entries()) {
       if (index < first) continue;
-      if (job.obsolete && (yield* Deferred.isDone(job.obsolete))) return;
+      if (yield* mustStop(job)) return;
       const { ownVersions = [], historyRead } = job.saved;
       // Later the history would no longer reach back to the last look. Without an answer it asks before each write.
       if (ownVersions.length - (historyRead?.writes ?? 0) >= WRITES_PER_LOOK) {
         const read = yield* verifyHistory(job, branchId);
         if (read !== null) yield* job.set(looked(job.saved, read));
+        if (yield* mustStop(job)) return;
       }
       const { featureIds } = job.saved.batch;
       yield* job.progress(earlierOperations + step.operationIndex);
@@ -2387,7 +2456,11 @@ const make = Effect.gen(function* () {
         }
       }
       isCounted = true;
-      if (stopsAt !== null) yield* moveBar(stopsAt).pipe(sent);
+      if (yield* mustStop(job)) return;
+      if (stopsAt !== null) {
+        yield* moveBar(stopsAt).pipe(sent);
+        if (yield* mustStop(job)) return;
+      }
 
       if (step._tag === "add") {
         const placeholder = step.feature.featureId;
@@ -2429,7 +2502,10 @@ const make = Effect.gen(function* () {
         order = order.filter((id) => id !== step.featureId);
         bar = order.length;
       }
-      if (after !== null) yield* moveBar(after).pipe(sent);
+      if (after !== null) {
+        if (yield* mustStop(job)) return;
+        yield* moveBar(after).pipe(sent);
+      }
     }
   });
 
@@ -3109,12 +3185,17 @@ const make = Effect.gen(function* () {
     });
     let after = microversionId;
     for (const group of Arr.chunksOf(news, WRITES_PER_LOOK)) {
-      for (const { part, sent: look } of group)
+      let writes = 0;
+      for (const { part, sent: look } of group) {
+        if (yield* mustStop(job)) break;
         yield* job.onshape.setLook(branchId, part, look).pipe(rejected("look"));
+        writes += 1;
+      }
+      if (writes === 0) return null;
       // One entry for each call, on the version before them, or somebody else has worked there meanwhile.
-      const history = yield* readHistory(job, branchId, { since: after, writes: group.length });
-      const own = history.slice(0, group.length);
-      if (own.length < group.length || own.at(-1)?.before !== after)
+      const history = yield* readHistory(job, branchId, { since: after, writes });
+      const own = history.slice(0, writes);
+      if (own.length < writes || own.at(-1)?.before !== after)
         return yield* stopped("branch-changed");
       const isWhole = isChain(own, after);
       after = history[0].microversionId;
@@ -3123,6 +3204,7 @@ const make = Effect.gen(function* () {
         .reduce((saved, one) => wrote(saved, one.microversionId), job.saved);
       const next = lookedAt(named, after);
       yield* job.set({ ...(isWhole ? withProof(job.saved, next) : next), firstSeen: after });
+      if (yield* mustStop(job)) return null;
     }
     yield* job.setState({ _tag: "checking" });
     const named = yield* job.onshape.parts(after, source.elementId).pipe(rejected("check"));
@@ -3854,6 +3936,7 @@ const make = Effect.gen(function* () {
     if (readingRows && (saved.looks || saved.places)) yield* Fiber.join(readingRows);
     // First, because a copy on the assembly is called after its part.
     const named = yield* sendLooks(job, branchId, { microversionId, now, modelId });
+    if (yield* mustStop(job)) return;
     if (saved.siblings?.length && named?.looks.missing.length)
       return yield* stopped("unexpected-result");
     const namedVersion = named?.microversionId ?? microversionId;
@@ -4068,18 +4151,15 @@ const make = Effect.gen(function* () {
     if (changed.length === 0) return yield* job.set({ ...job.saved, tables: sent });
     // Values go first. A preview can be replacing its own previous table on this branch.
     let versionAfter = job.saved.versionAfter ?? job.saved.batch.checkedAgainst;
-    const written: Array<OnshapeMicroversionId> = [];
-    let isEachNamed = true;
     for (const [index, table] of changed.entries()) {
+      if (index > 0 && (yield* mustStop(job))) return;
       // The first was read just now, with its version. Somebody may have worked there since.
       if (index > 0) {
         const now = yield* job.onshape.readTable(branchId, table.before).pipe(rejected("check"));
         const isUntouched = now !== null && sameRows(now, table.before);
-        const version = yield* readVersion(
-          { ...job, saved: { ...job.saved, ownVersions: written } },
-          branchId,
-        );
+        const version = yield* readVersion(job, branchId);
         if (!isUntouched || version !== versionAfter) return yield* stopped("branch-changed");
+        if (yield* mustStop(job)) return;
       }
       // First, so that it cannot go out a second time, whatever fails from here on.
       if (index === 0) {
@@ -4114,13 +4194,15 @@ const make = Effect.gen(function* () {
       );
       if (!hasNews([last, ...older])) return yield* stopped("not-confirmed");
       if (last.before !== since) return yield* stopped("branch-changed");
-      // Otherwise nothing is proven, and everything is compared.
-      isEachNamed &&= last.tab === name;
       versionAfter = last.microversionId;
-      written.push(versionAfter);
+      const next = lookedAt(wrote(job.saved, versionAfter), versionAfter);
+      // Saved after each, because without the proof nobody could ever delete the branch of a check that ends here.
+      yield* job.set({
+        // Under another name nothing is proven, and everything is compared.
+        ...(last.tab === name ? withProof(job.saved, next) : next),
+        tables: index === changed.length - 1 ? sent : { ...tables, isSending: true },
+      });
     }
-    const next = lookedAt(written.reduce(wrote, job.saved), versionAfter);
-    yield* job.set({ ...(isEachNamed ? withProof(job.saved, next) : next), tables: sent });
   });
 
   /** Stops unless the branch's tables are main's with the draft's values. */
@@ -4417,8 +4499,10 @@ const make = Effect.gen(function* () {
     if (job.obsolete && (yield* Deferred.isDone(job.obsolete))) return;
     // Rebuild checks see all writes, including later tabs and shared values. The primary
     // check is last so only its model and the complete decision reach the panel.
-    for (const other of siblings)
+    for (const other of siblings) {
       yield* checkBranch(other, branchId, other.saved.start!, null, true);
+      if (yield* mustStop(job)) return;
+    }
     yield* checkBranch(job, branchId, start, null);
   });
 
@@ -5327,19 +5411,48 @@ const make = Effect.gen(function* () {
   const runSend = (work: Effect.Effect<void>) =>
     FiberSet.run(sends, Effect.interruptible(work), { startImmediately: false });
 
+  /** Counts as a Send from here on, so that no check begins or goes on meanwhile. */
+  const asSending = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
+      const isOver = Deferred.makeUnsafe<void>();
+      return runSend(Deferred.await(isOver)).pipe(
+        Effect.andThen(effect),
+        Effect.ensuring(Deferred.succeed(isOver, undefined)),
+      );
+    });
+
+  /** Also while the user decides, so that a click on Merge finds nothing before it. */
+  const isSending = Effect.fnUntraced(function* (documentId: OnshapeDocumentId) {
+    return (yield* FiberSet.size(sends)) > 0 || (yield* openCard(documentId)) !== null;
+  });
+
+  /** Until a check may have its turn, or has to wait for a card, which can open while another chat still sends. */
+  const awaitTurn = (documentId: OnshapeDocumentId) =>
+    Effect.race(
+      FiberSet.awaitEmpty(sends),
+      SubscriptionRef.changes(cardNews).pipe(
+        Stream.mapEffect(() => openCard(documentId)),
+        Stream.filter((card) => card !== null),
+        Stream.runHead,
+      ),
+    );
+
   /** Saves `next` and starts the work on it, or does neither. */
   const startWork = (job: Job, next: SavedBatch, work: Effect.Effect<void>) =>
-    holdDrawing(job.threadId, next).pipe(
-      Effect.andThen(job.set(next)),
-      Effect.onError(() =>
-        Effect.sync(() => {
-          if (next.agreed) takeDrawing(next.agreed.yesId)?.release();
-        }),
+    asSending(
+      // Before the save, because a check that goes on meanwhile can write once more.
+      makeWay.pipe(
+        Effect.andThen(holdDrawing(job.threadId, next)),
+        Effect.andThen(job.set(next)),
+        Effect.onError(() =>
+          Effect.sync(() => {
+            if (next.agreed) takeDrawing(next.agreed.yesId)?.release();
+          }),
+        ),
+        Effect.tap(() => runSend(work)),
+        Effect.map(published),
       ),
-      Effect.tap(() => runSend(work)),
-      Effect.map(published),
-      Effect.uninterruptible,
-    );
+    ).pipe(Effect.uninterruptible);
 
   const startApply = Effect.fn("CadBatches.startApply")(function* (
     job: Job,
@@ -5900,6 +6013,8 @@ const make = Effect.gen(function* () {
     partial?: { readonly faces: PendingDrawing["faces"]; readonly omitted: number };
     readonly finished: Deferred.Deferred<boolean>;
     release?: Deferred.Deferred<boolean>;
+    /** Stopped for a click, not because its draft has changed. So it is still due. */
+    madeWay?: true;
   }
   const drawingNow = new Map<OnshapeDocumentId, Drawing>();
   const lastUse = new Map<OnshapeDocumentId, number>();
@@ -5941,7 +6056,19 @@ const make = Effect.gen(function* () {
 
   /** Only delete a workspace made for this preview, still at the end of our own writes. After a
    * crash the last answer may still be in the step log and its history not yet checked. */
-  const retirePreview = Effect.fn("CadBatches.retirePreview")(function* (job: Job) {
+  const retirePreview = Effect.fn("CadBatches.retirePreview")(function* (
+    job: Job,
+    /** Of the click itself, or before one. Then nothing is deleted once a click comes, and this gives null. */
+    isOfClick: boolean,
+  ) {
+    const { documentId } = job.saved.batch.plan.source;
+    // A call that waits behind others would delete what somebody else does on the branch meanwhile.
+    const givesWay = isOfClick
+      ? Effect.succeed(false)
+      : Effect.map(
+          isSending(documentId),
+          (sending) => sending || [...drawingNow.keys()].some((id) => id !== documentId),
+        );
     if (job.saved.creatingBranch) {
       yield* Effect.sleep(yield* lateFor(job.saved.lostAt));
       yield* adoptBranches(job);
@@ -5963,6 +6090,7 @@ const make = Effect.gen(function* () {
     const kept: Array<SavedBatch["retiredBranches"][number]> = [];
     for (const { workspaceId, microversionId, isProven } of branches) {
       if (workspaceId === job.mainId) continue;
+      if (yield* givesWay) return null;
       if (!isProven && id === workspaceId && versionAfter) {
         const history = yield* verifyHistory(job, id).pipe(
           Effect.catchIf(
@@ -5987,6 +6115,8 @@ const make = Effect.gen(function* () {
         ),
       );
       if (current === null) continue;
+      // Right before it is deleted.
+      if (yield* givesWay) return null;
       if (
         current === microversionId &&
         (isProven || (id === workspaceId && isAllProven(job.saved)))
@@ -6041,6 +6171,8 @@ const make = Effect.gen(function* () {
         .withLock(
           id,
           Effect.gen(function* () {
+            // Its calls would come before the ones of a click.
+            if (yield* isSending(id)) return;
             const last = lastUse.get(id);
             if (
               !pending &&
@@ -6049,7 +6181,7 @@ const make = Effect.gen(function* () {
             )
               return;
             const job = yield* readPreview(id, path.join(previewsDir, name));
-            if (job) yield* retirePreview(job);
+            if (job) yield* retirePreview(job, false);
           }),
         )
         .pipe(logOnly("Could not retire a CAD preview"));
@@ -6059,6 +6191,26 @@ const make = Effect.gen(function* () {
     logOnly("Could not read CAD previews"),
     Effect.repeat(Schedule.spaced("1 minute")),
     Effect.forkScoped,
+  );
+  /** Deletes the branch of a check, or leaves it for later when a click comes first. */
+  const retireOrLeave = Effect.fn("CadBatches.retireOrLeave")(function* (job: Job) {
+    const kept = yield* retirePreview(job, false).pipe(Effect.orElseSucceed(() => undefined));
+    if (kept) return;
+    yield* movePreview(job, "pending");
+    if (kept === null) yield* sweepAfterClick(job.saved.batch.plan.source.documentId);
+  });
+  /** For a check that has left its branch behind for a click. The branch goes as soon as the click is through. */
+  const sweepAfterClick = Effect.fn("CadBatches.sweepAfterClick")(
+    function* (documentId: OnshapeDocumentId) {
+      do {
+        yield* FiberSet.awaitEmpty(sends);
+        yield* awaitCards(documentId);
+        yield* sweep;
+        // The next click may have been faster.
+      } while (yield* isSending(documentId));
+    },
+    logOnly("Could not read CAD previews"),
+    Effect.forkIn(scope),
   );
 
   /** A complete replacement of one table or one feature's parameters leaves nothing of
@@ -6264,8 +6416,13 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     part: SavedBatch,
     scheduled: boolean,
+    /** Nobody was told that it runs, because a card was open. Then it only looks for a finished picture. */
+    isUnannounced: boolean,
   ) {
     const { documentId } = part.batch.plan.source;
+    const mayNotRun = Effect.suspend(() =>
+      isUnannounced ? Effect.succeed(true) : isSending(documentId),
+    );
     const current = yield* mirror.readDraft({ threadId });
     if (
       current.revision !== part.batch.plan.draftRevision ||
@@ -6284,7 +6441,7 @@ const make = Effect.gen(function* () {
     }
     if (old) {
       // A cache hit is local, but replacing an old preview can delete its workspace.
-      if (yield* FiberSet.size(sends)) return "sending" as const;
+      if (yield* mayNotRun) return "sending" as const;
       if (old.threadId === threadId) replacement = onPreviousBranch(old.saved, part);
       if (
         replacement &&
@@ -6292,8 +6449,7 @@ const make = Effect.gen(function* () {
           replacement.batch.checkedAgainst
       )
         replacement = null;
-      if (!replacement)
-        yield* retirePreview(old).pipe(Effect.catch(() => movePreview(old, "pending")));
+      if (!replacement) yield* retireOrLeave(old);
     }
     const { source } = current.manifest;
     // Send publishes under actions. Make the last look and registration one
@@ -6318,7 +6474,7 @@ const make = Effect.gen(function* () {
           if (scheduled) return null;
           if (sent.batch.state._tag !== "discarded") return { sent: sent.batch.batchId };
         }
-        if (yield* FiberSet.size(sends)) return "sending" as const;
+        if (yield* mayNotRun) return "sending" as const;
         const next = withState(
           {
             ...withEarlierTabs(replacement ?? part, sent),
@@ -6340,6 +6496,12 @@ const make = Effect.gen(function* () {
           finished: yield* Deferred.make<boolean>(),
         };
         drawingNow.set(documentId, active);
+        // A click in another chat may have looked for running checks just before this one was there.
+        if (yield* isSending(documentId)) {
+          drawingNow.delete(documentId);
+          yield* Deferred.succeed(active.finished, false);
+          return "sending" as const;
+        }
         return active;
       }),
     );
@@ -6380,10 +6542,12 @@ const make = Effect.gen(function* () {
       drawingNow.delete(documentId);
       // A superseded preview was never claimed by Send. Retire it under the
       // document lock once its last write is recorded, before caching a result.
-      if (job.obsolete && (yield* Deferred.isDone(job.obsolete))) {
+      // One that was already done when the click came is as good as any other.
+      const isDone = drawing.madeWay && (result._tag === "ready" || result._tag === "failed");
+      if (!isDone && (yield* mustStop(job))) {
         if (job.saved.creatingBranch) yield* movePreview(job, "pending");
-        else yield* retirePreview(job).pipe(Effect.catch(() => movePreview(job, "pending")));
-        return null;
+        else yield* retireOrLeave(job);
+        return drawing.madeWay ? ("sending" as const) : null;
       }
       lastUse.set(documentId, end);
       if (result._tag === "ready")
@@ -6573,11 +6737,14 @@ const make = Effect.gen(function* () {
       // The panel follows the saved refusal directly. Don't even open an old preview workspace.
       if (refusedCheck(yield* SubscriptionRef.get(yield* open(threadId)), part))
         return Stream.make(null);
+      const isWaiting = (yield* openCard(manifest.source.documentId)) !== null;
       const work = Effect.gen(function* () {
         if (!early) yield* Effect.sleep("650 millis");
         yield* waitForSavedEdit(threadId, draftRevision, "preview");
         // The save can be registered after the local worker starts its stream.
         if (!quiet && quietRevision(threadId) === draftRevision) return "quiet" as const;
+        // It has not been announced as building, so it begins again now that it may run.
+        if (isWaiting && !(yield* openCard(manifest.source.documentId))) return "card" as const;
         // Wait for sign-in outside the workspace lock. Local pictures never wait for it.
         const session = Option.getOrNull(yield* Stream.runHead(bridge.session));
         if (session?._tag === "signed-out") {
@@ -6587,15 +6754,23 @@ const make = Effect.gen(function* () {
         }
         // Cancelling a listener must never interrupt a write between Onshape's reply and our
         // record of it. Queued jobs re-read the revision under the lock before doing anything.
-        const attempt = Effect.forkIn(
-          previews.withLock(manifest.source.documentId, preview(threadId, part, quiet === "timer")),
-          scope,
-        ).pipe(Effect.flatMap(Fiber.join));
-        let result = yield* attempt;
+        const attempt = (part: SavedBatch) =>
+          Effect.forkIn(
+            previews.withLock(
+              manifest.source.documentId,
+              preview(threadId, part, quiet === "timer", isWaiting),
+            ),
+            scope,
+          ).pipe(Effect.flatMap(Fiber.join));
+        let result = yield* attempt(part);
         while (result === "sending") {
           // Wait outside both locks. A refresh or another edit may replace this revision.
-          yield* FiberSet.awaitEmpty(sends);
-          result = yield* attempt;
+          yield* awaitTurn(manifest.source.documentId);
+          // The card can have closed meanwhile. The check begins again all the same, and says that it runs.
+          if (isWaiting || (yield* openCard(manifest.source.documentId))) return "card" as const;
+          // The branch of a check that was stopped may still be there, under the name and in the record of its id.
+          const batchId = CadBatchId.make(yield* random.uuidV4().pipe(Effect.orDie));
+          result = yield* attempt({ ...part, batch: { ...part.batch, batchId } });
         }
         let answer: BranchPreview | null;
         if (result && "sent" in result) {
@@ -6628,18 +6803,41 @@ const make = Effect.gen(function* () {
           return null;
         return answer;
       }).pipe(Effect.orElseSucceed(() => unavailable));
+      // Nothing is being checked meanwhile, and nobody should wait for it.
+      const afterCard = Stream.unwrap(
+        awaitCards(manifest.source.documentId).pipe(
+          Effect.andThen(Effect.suspend(() => previewStream)),
+        ),
+      );
+      const notYet = Effect.gen(function* () {
+        const ref = observed.get(threadId);
+        if (ref)
+          yield* SubscriptionRef.update(ref, (old) =>
+            old?._tag === "building" && old.draftRevision === draftRevision ? null : old,
+          );
+        return null;
+      });
+      const later = isWaiting
+        ? afterCard
+        : Stream.fromEffect(notYet).pipe(Stream.concat(afterCard));
       const estimateSeconds = previewSeconds.get(partKey(manifest.source));
-      return Stream.make({
-        _tag: "building",
-        draftRevision,
-        ...(estimateSeconds && { estimateSeconds }),
-      }).pipe(
+      // A finished picture still comes while a card is open.
+      const first: Stream.Stream<BranchPreview | null> = isWaiting
+        ? Stream.fromEffect(notYet)
+        : Stream.make({
+            _tag: "building",
+            draftRevision,
+            ...(estimateSeconds && { estimateSeconds }),
+          });
+      return first.pipe(
         Stream.concat(
           Stream.fromEffect(work).pipe(
             Stream.flatMap((result) =>
               result === "quiet"
                 ? Stream.unwrap(quietFallback(threadId, draftRevision))
-                : Stream.make(result),
+                : result === "card"
+                  ? later
+                  : Stream.make(result),
             ),
           ),
         ),
@@ -6711,6 +6909,21 @@ const make = Effect.gen(function* () {
     drawingNow.delete(documentId);
     yield* Deferred.succeed(job.obsolete, undefined);
   });
+
+  /**
+   * A click goes first: a check that it does not take over ends before its next write. The call that is
+   * running can't be taken back. Those of other documents too, because the desktop has one queue for all.
+   */
+  const makeWay = Effect.suspend(() =>
+    Effect.forEach(
+      [...drawingNow.values()].filter(({ release }) => !release),
+      (drawing) => {
+        drawing.madeWay = true;
+        return stopDrawing(drawing);
+      },
+      { discard: true },
+    ),
+  );
 
   const supersede = Effect.fn("CadBatches.supersede")(function* (
     drawing: Drawing,
@@ -6801,23 +7014,25 @@ const make = Effect.gen(function* () {
           !coversEdit(local) &&
           panels.has(threadId);
         if (!answer && !expecting) return Effect.succeed(null);
-        return mirror.readDraft({ threadId }).pipe(
-          Effect.map((draft) => {
-            if (draft.workingFilesProblem) return null;
-            if (draft.revision === answer?.draftRevision) return answer;
-            if (
-              expecting &&
-              local.draftRevision === draft.revision &&
-              (!sameJson(draft.baseFeatures, draft.workingFeatures) ||
-                draft.variableChanges.length ||
-                draft.otherParts?.length) &&
-              misleadingProblem(draft.baseFeatures, draft.workingFeatures) === null
-            )
-              return { _tag: "building", draftRevision: draft.revision } satisfies CadDraftPreview;
-            return null;
-          }),
-          Effect.orElseSucceed(() => null),
-        );
+        return Effect.gen(function* () {
+          const draft = yield* mirror.readDraft({ threadId });
+          if (draft.workingFilesProblem) return null;
+          const documentId = draft.manifest?.source.documentId;
+          const isWaiting = documentId !== undefined && (yield* openCard(documentId)) !== null;
+          if (draft.revision === answer?.draftRevision)
+            return isWaiting && answer._tag === "building" ? null : answer;
+          if (
+            expecting &&
+            !isWaiting &&
+            local.draftRevision === draft.revision &&
+            (!sameJson(draft.baseFeatures, draft.workingFeatures) ||
+              draft.variableChanges.length ||
+              draft.otherParts?.length) &&
+            misleadingProblem(draft.baseFeatures, draft.workingFeatures) === null
+          )
+            return { _tag: "building", draftRevision: draft.revision } satisfies CadDraftPreview;
+          return null;
+        }).pipe(Effect.orElseSucceed(() => null));
       }),
     );
   };
@@ -7401,7 +7616,7 @@ const make = Effect.gen(function* () {
           if (!abandoned.saved.batch.branchWorkspaceId) return yield* remember;
           yield* adoptBranches(abandoned);
         }
-        return yield* retirePreview(abandoned);
+        return (yield* retirePreview(abandoned, true)) ?? [];
       }).pipe(Effect.catch(() => remember));
       const { state } = abandoned.saved.batch;
       const changed =
@@ -7985,102 +8200,105 @@ const make = Effect.gen(function* () {
   });
 
   /** Only while holding `actions`. */
-  const mergeNow = Effect.fn("CadBatches.mergeNow")(function* (
-    input: CadMergeInput,
-    yesId?: string,
-  ) {
-    const job = yield* jobOf(input);
-    // Stop can take back this click during the history read. Never treat that as a manual Merge.
-    if (yesId !== undefined && job.saved.agreed?.yesId !== yesId) return published(job.saved);
-    const { state, branchWorkspaceId: branchId, checkedAgainst } = job.saved.batch;
-    const { checked } = job.saved;
-    if (
-      state._tag !== "ready-to-merge" ||
-      branchId === null ||
-      checked?.microversionId !== input.checkedBranch
-    ) {
-      return yield* requestError("batch-changed");
-    }
-    if (job.saved.siblings?.some((tab) => !tab.checked))
-      return yield* requestError("batch-changed");
-    // An older version of Weaver may have sent it. Discarding it is still possible.
-    if (
-      [job, ...otherJobs(job)].some(
-        ({ saved }) => misleadingProblem(saved.baseFeatures, saved.workingFeatures) !== null,
+  const mergeNow = Effect.fn("CadBatches.mergeNow")(
+    function* (input: CadMergeInput, yesId?: string) {
+      const job = yield* jobOf(input);
+      // Stop can take back this click during the history read. Never treat that as a manual Merge.
+      if (yesId !== undefined && job.saved.agreed?.yesId !== yesId) return published(job.saved);
+      const { state, branchWorkspaceId: branchId, checkedAgainst } = job.saved.batch;
+      const { checked } = job.saved;
+      if (
+        state._tag !== "ready-to-merge" ||
+        branchId === null ||
+        checked?.microversionId !== input.checkedBranch
+      ) {
+        return yield* requestError("batch-changed");
+      }
+      if (job.saved.siblings?.some((tab) => !tab.checked))
+        return yield* requestError("batch-changed");
+      // A check may have begun because the card was open for long.
+      yield* makeWay;
+      // An older version of Weaver may have sent it. Discarding it is still possible.
+      if (
+        [job, ...otherJobs(job)].some(
+          ({ saved }) => misleadingProblem(saved.baseFeatures, saved.workingFeatures) !== null,
+        )
       )
-    )
-      return yield* requestError("invalid-edit");
-    if (!maySend(job.saved)) return yield* requestError("batch-of-other-app");
-    const { placed } = job.saved.batch.plan;
-    const { places } = job.saved;
-    // What the user sees on the robot is what goes into main.
-    if (placed !== undefined && places !== undefined) {
-      const sent = { threadId: input.threadId, on: placed.on, parts: places.parts };
-      if (!(yield* placedSends.areAsTaken(sent))) return yield* requestError("places-changed");
-    }
-    // Before the first look, because the time may run out while its answer is on the way.
-    const mayBeOvertaken =
-      job.saved.mergeSentAt !== null && (yield* lateFor(job.saved.mergeLostAt)) > 0;
-    // An earlier merge whose answer was lost may have landed since. Someone may even have removed
-    // its branch, so main is asked first.
-    if (job.saved.mergeSentAt !== null) {
-      const { mayBeInMain } = job.saved.batch;
-      yield* settleFor(job, input).pipe(BatchOnshape.refusedMeansBlocked);
-      // Main may hold it after all, and what the user confirmed did not say so.
-      const isNews = job.saved.batch.mayBeInMain !== mayBeInMain;
-      if (isNews || job.saved.batch.state._tag !== "ready-to-merge") return published(job.saved);
-    }
-    // They can have been placed since the part was sent.
-    if (job.saved.baseFeatures.length === 0)
-      yield* requireWithCopies(input.threadId, job.saved.batch.plan.source);
+        return yield* requestError("invalid-edit");
+      if (!maySend(job.saved)) return yield* requestError("batch-of-other-app");
+      const { placed } = job.saved.batch.plan;
+      const { places } = job.saved;
+      // What the user sees on the robot is what goes into main.
+      if (placed !== undefined && places !== undefined) {
+        const sent = { threadId: input.threadId, on: placed.on, parts: places.parts };
+        if (!(yield* placedSends.areAsTaken(sent))) return yield* requestError("places-changed");
+      }
+      // Before the first look, because the time may run out while its answer is on the way.
+      const mayBeOvertaken =
+        job.saved.mergeSentAt !== null && (yield* lateFor(job.saved.mergeLostAt)) > 0;
+      // An earlier merge whose answer was lost may have landed since. Someone may even have removed
+      // its branch, so main is asked first.
+      if (job.saved.mergeSentAt !== null) {
+        const { mayBeInMain } = job.saved.batch;
+        yield* settleFor(job, input).pipe(BatchOnshape.refusedMeansBlocked);
+        // Main may hold it after all, and what the user confirmed did not say so.
+        const isNews = job.saved.batch.mayBeInMain !== mayBeInMain;
+        if (isNews || job.saved.batch.state._tag !== "ready-to-merge") return published(job.saved);
+      }
+      // They can have been placed since the part was sent.
+      if (job.saved.baseFeatures.length === 0)
+        yield* requireWithCopies(input.threadId, job.saved.batch.plan.source);
 
-    // Nothing has been written yet, so a failed read leaves the batch ready.
-    const isAsChecked = yield* requireAsChecked(job).pipe(
-      // Last, so that as little as can be happens between this and the merge.
-      Effect.andThen(readVersion(job, branchId)),
-      Effect.filterOrFail(
-        (microversionId) => microversionId === checked.microversionId,
-        () => stopped("branch-changed"),
-      ),
-      Effect.as(true),
-      Effect.catchIf(isStopped, (stop) => settle(job, Effect.fail(stop)).pipe(Effect.as(false))),
-    );
-    if (!isAsChecked) return published(job.saved);
+      // Nothing has been written yet, so a failed read leaves the batch ready.
+      const isAsChecked = yield* requireAsChecked(job).pipe(
+        // Last, so that as little as can be happens between this and the merge.
+        Effect.andThen(readVersion(job, branchId)),
+        Effect.filterOrFail(
+          (microversionId) => microversionId === checked.microversionId,
+          () => stopped("branch-changed"),
+        ),
+        Effect.as(true),
+        Effect.catchIf(isStopped, (stop) => settle(job, Effect.fail(stop)).pipe(Effect.as(false))),
+      );
+      if (!isAsChecked) return published(job.saved);
 
-    const mainNow = yield* job.onshape
-      .microversion(job.mainId)
-      .pipe(BatchOnshape.refusedMeansBlocked);
-    if (mainNow !== checkedAgainst || isLookOverdue(job.saved)) {
-      if (!isOfThisApp(job.saved)) return yield* requestError("batch-of-other-app");
-      // The lost merge may have landed only just now.
-      if (job.saved.mergeSentAt !== null) yield* rememberDoubt(job);
-      yield* dropModel(job);
-      const { agreed, ...again } = startedOver(job.saved);
-      return yield* startApply(job, {
-        ...again,
-        ...(agreed && { agreed: { ...agreed, rebuilds: agreed.rebuilds + 1 } }),
-      });
-    }
-    const begin = Effect.suspend(() =>
-      isTakenBack(job.saved)
-        ? Effect.fail(requestError("batch-changed"))
-        : startWork(
-            job,
-            {
-              ...withState(job.saved, { _tag: "merging" }),
-              mergeSentAt: job.saved.mergeSentAt ?? mainNow,
-            },
-            mergeInBackground(job, input, branchId, job.saved.mergeSentAt, mayBeOvertaken),
-          ),
-    );
-    // Reading both sides took a while, in which the user can have moved a part.
-    return yield* placed === undefined || places === undefined
-      ? begin
-      : placedSends.whileAsTaken(
-          { threadId: input.threadId, on: placed.on, parts: places.parts },
-          begin,
-        );
-  });
+      const mainNow = yield* job.onshape
+        .microversion(job.mainId)
+        .pipe(BatchOnshape.refusedMeansBlocked);
+      if (mainNow !== checkedAgainst || isLookOverdue(job.saved)) {
+        if (!isOfThisApp(job.saved)) return yield* requestError("batch-of-other-app");
+        // The lost merge may have landed only just now.
+        if (job.saved.mergeSentAt !== null) yield* rememberDoubt(job);
+        yield* dropModel(job);
+        const { agreed, ...again } = startedOver(job.saved);
+        return yield* startApply(job, {
+          ...again,
+          ...(agreed && { agreed: { ...agreed, rebuilds: agreed.rebuilds + 1 } }),
+        });
+      }
+      const begin = Effect.suspend(() =>
+        isTakenBack(job.saved)
+          ? Effect.fail(requestError("batch-changed"))
+          : startWork(
+              job,
+              {
+                ...withState(job.saved, { _tag: "merging" }),
+                mergeSentAt: job.saved.mergeSentAt ?? mainNow,
+              },
+              mergeInBackground(job, input, branchId, job.saved.mergeSentAt, mayBeOvertaken),
+            ),
+      );
+      // Reading both sides took a while, in which the user can have moved a part.
+      return yield* placed === undefined || places === undefined
+        ? begin
+        : placedSends.whileAsTaken(
+            { threadId: input.threadId, on: placed.on, parts: places.parts },
+            begin,
+          );
+    },
+    // Also while it looks at both sides, which are several calls.
+    (effect) => asSending(effect),
+  );
   const merge: CadBatches["Service"]["merge"] = (input) =>
     actions.withLock(input.threadId, mergeNow(input));
 
@@ -8277,7 +8495,7 @@ const make = Effect.gen(function* () {
         documentId,
         Effect.gen(function* () {
           const old = yield* readPreview(documentId);
-          if (old && matches(old)) yield* retirePreview(old);
+          if (old && matches(old)) yield* retirePreview(old, true);
         }),
       )
       .pipe(logOnly("Could not retire a refused preview"));
