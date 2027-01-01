@@ -4759,6 +4759,7 @@
   "11925256110b5a6d": "Se eliminó, pero aún se muestra aquí",
   "ecc9b4a06e1e096a": "Se deshizo, pero aún se muestra aquí",
   "69a495e3863355af": "Aplicado, pero sin comprobar",
+  "6b9432efb55c5358": "Sin dibujar ni comprobar",
   "df76a796389fba96": "Aún no se ha dibujado",
   "cafcd2d8b15a8ba8": "Aún no se puede dibujar aquí",
   "ea34f69e0f79daa2": "No se ve el cambio",
@@ -4790,7 +4791,16 @@
     " más se eliminaron, pero siguen visibles aquí."
   ],
   "709718f277476dd8": ["«", ["name"], "» se eliminó, pero sigue visible aquí."],
-  "3c2d10319eab6ea7": ["«", ["name"], "» está aplicado aquí, pero no se pudo comprobar."],
+  "a410378ba292c097": [
+    "La eliminación «",
+    ["name"],
+    "» no se pudo comprobar. Puede que falte la pieza equivocada."
+  ],
+  "33f988889ed492d3": [
+    "No se pudo comprobar la eliminación «",
+    ["name"],
+    "». Es posible que las piezas aún se vean aquí."
+  ],
   "30a2223e423dd390": [
     "«",
     ["missing"],

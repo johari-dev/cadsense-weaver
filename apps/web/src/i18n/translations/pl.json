@@ -5050,6 +5050,7 @@
   "11925256110b5a6d": "Usunięto, ale nadal widać tutaj",
   "ecc9b4a06e1e096a": "Cofnięto, ale nadal widać tutaj",
   "69a495e3863355af": "Zastosowano, ale nie sprawdzono",
+  "6b9432efb55c5358": "Nie narysowano ani nie sprawdzono",
   "df76a796389fba96": "Jeszcze nie narysowano",
   "cafcd2d8b15a8ba8": "Nie można tu jeszcze narysować",
   "ea34f69e0f79daa2": "Zmiana nie jest widoczna",
@@ -5082,7 +5083,16 @@
     "), ale nadal je tu widać."
   ],
   "709718f277476dd8": ["Usunięto „", ["name"], "”, ale nadal widać to tutaj."],
-  "3c2d10319eab6ea7": ["„", ["name"], "” zastosowano tutaj, ale nie udało się tego sprawdzić."],
+  "a410378ba292c097": [
+    "Usunięcia „",
+    ["name"],
+    "” nie udało się sprawdzić. Być może usunięto niewłaściwą część."
+  ],
+  "33f988889ed492d3": [
+    "Nie udało się sprawdzić operacji usunięcia „",
+    ["name"],
+    "”. Części mogą być tu nadal widoczne."
+  ],
   "30a2223e423dd390": [
     "Na części „",
     ["missing"],

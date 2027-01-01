@@ -1279,11 +1279,13 @@ function NoticeDetails({ names, actions, edits, pending }: UndrawnChanges) {
               ? gt`Undone but still shown here`
               : actions[index] === "unchecked"
                 ? gt`Applied but unchecked`
-                : size?.missingParts?.length || size?.uncertainParts?.length
-                  ? null
-                  : pending
-                    ? gt`Not drawn yet`
-                    : gt`Can’t be drawn here yet`;
+                : edit && "unchecked" in edit && edit.unchecked
+                  ? gt`Not drawn and unchecked`
+                  : size?.missingParts?.length || size?.uncertainParts?.length
+                    ? null
+                    : pending
+                      ? gt`Not drawn yet`
+                      : gt`Can’t be drawn here yet`;
         if (
           !status &&
           !parts?.missing.length &&
@@ -1439,21 +1441,23 @@ function DrawingNotice({
           ? gt`“${{ name }}” and ${{ count }} more are deleted but still shown here.`
           : gt`“${{ name }}” is deleted but still shown here.`
         : actions[0] === "unchecked"
-          ? gt`“${{ name }}” is applied here, but couldn’t be checked.`
-          : missing
-            ? count
-              ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
-              : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
-            : (thickness ??
-              (uncertain
-                ? gt`Some parts may not show “${{ name }}” yet.`
-                : pending && !quick
-                  ? count && !mixed
-                    ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
-                    : gt`“${{ name }}” isn’t drawn yet.`
-                  : count && !mixed
-                    ? gt`“${{ name }}” and ${{ count }} more can’t be drawn here yet.`
-                    : gt`“${{ name }}” can’t be drawn here yet.`));
+          ? gt`The deletion “${{ name }}” couldn’t be checked. The wrong part may be gone.`
+          : first && "unchecked" in first && first.unchecked
+            ? gt`The deletion “${{ name }}” couldn’t be checked. Its parts may still be shown.`
+            : missing
+              ? count
+                ? gt`“${{ missing }}” and ${{ count }} more don’t show “${{ name }}” yet.`
+                : gt`“${{ missing }}” doesn’t show “${{ name }}” yet.`
+              : (thickness ??
+                (uncertain
+                  ? gt`Some parts may not show “${{ name }}” yet.`
+                  : pending && !quick
+                    ? count && !mixed
+                      ? gt`“${{ name }}” and ${{ count }} more aren’t drawn yet.`
+                      : gt`“${{ name }}” isn’t drawn yet.`
+                    : count && !mixed
+                      ? gt`“${{ name }}” and ${{ count }} more can’t be drawn here yet.`
+                      : gt`“${{ name }}” can’t be drawn here yet.`));
   return (
     // Between the lines of a send there is room for one whole line in a low panel. The rest is in the list.
     <p className="flex h-14 items-center justify-center font-medium group-has-[[data-send-news]:not(:empty)]/status:[@container(max-height:33rem)]:h-4.5">
@@ -1478,7 +1482,11 @@ function DrawingNotice({
               {warning}
               {warning && text ? " " : null}
               {text}
-              {(missing || uncertain || mixed || thickness || actions[0] === "unchecked") &&
+              {(missing ||
+                uncertain ||
+                mixed ||
+                thickness ||
+                (first && "unchecked" in first && first.unchecked)) &&
               names.length > 1
                 ? ` +${names.length - 1}`
                 : null}

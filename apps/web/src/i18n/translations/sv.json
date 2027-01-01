@@ -4750,6 +4750,7 @@
   "11925256110b5a6d": "Borttaget men visas fortfarande här",
   "ecc9b4a06e1e096a": "Ångrat men visas fortfarande här",
   "69a495e3863355af": "Tillämpad men inte kontrollerad",
+  "6b9432efb55c5358": "Inte ritad eller kontrollerad",
   "df76a796389fba96": "Ännu inte ritat",
   "cafcd2d8b15a8ba8": "Kan inte ritas här ännu",
   "ea34f69e0f79daa2": "Ändringen syns inte",
@@ -4780,7 +4781,16 @@
     " till har tagits bort men visas fortfarande här."
   ],
   "709718f277476dd8": ["”", ["name"], "” har tagits bort men visas fortfarande här."],
-  "3c2d10319eab6ea7": ["”", ["name"], "” är tillämpad här, men kunde inte kontrolleras."],
+  "a410378ba292c097": [
+    "Borttagningen ”",
+    ["name"],
+    "” kunde inte kontrolleras. Fel del kan ha tagits bort."
+  ],
+  "33f988889ed492d3": [
+    "Det gick inte att kontrollera borttagningen ”",
+    ["name"],
+    "”. Delarna kan fortfarande visas här."
+  ],
   "30a2223e423dd390": [
     "”",
     ["missing"],

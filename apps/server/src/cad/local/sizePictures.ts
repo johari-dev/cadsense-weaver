@@ -31,7 +31,7 @@ import { inversePlan, type MirrorPair } from "./inverseBodies.ts";
 import { drawingLooks } from "../models/partLooks.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import { drawingCoverage, uncheckedDeletion } from "./drawingCoverage.ts";
-import { bodyEdits, literalLength } from "./previewBodies.ts";
+import { bodyEdits, deletionKind, literalLength } from "./previewBodies.ts";
 import type { BuildRequest } from "./workerMessages.ts";
 
 export interface EstimateInput {
@@ -199,9 +199,25 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
     if ((id && !ordered && drawn.has(id)) || (!id && unresolved && drawn.has(featureId)))
       uncertain.add(featureId);
     const old = ordered && id && before.features.find((f) => f.featureId === id);
+    const deletion =
+      op._tag !== "delete-feature" ? deletionKind(draft.baseFeatures, op.feature) : undefined;
     return old
-      ? { ...old, featureId, ...(name && { name }) }
-      : { featureId, ...(name && { name }), drawn: false };
+      ? {
+          ...old,
+          featureId,
+          ...(name && { name }),
+          ...(deletion === "handwritten" && { unchecked: true as const }),
+        }
+      : {
+          featureId,
+          ...(name && { name }),
+          drawn: false,
+          ...(deletion &&
+            deletion !== "generated" && {
+              unchecked: true as const,
+              reason: `The deletion “${name || featureId}” couldn't be checked. Its parts may still be shown.`,
+            }),
+        };
   });
   const sizes = current.sizes.map(({ elementId, name }, index) => {
     const unchanged = previous.edits.variableChanges.some((old) =>
@@ -266,7 +282,10 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
         return at === undefined || changed === undefined || changed < at;
       });
       if (missingSize || affects)
-        features[index] = { ...f, ...uncheckedDeletion(f.name || f.featureId) };
+        features[index] = {
+          ...f,
+          ...uncheckedDeletion(f.name || f.featureId, deletionKind(draft.baseFeatures, op.feature)),
+        };
     }
   }
   const coverage = { source: current.source, features, sizes, ...(looks.length && { looks }) };

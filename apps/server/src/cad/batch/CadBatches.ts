@@ -85,6 +85,7 @@ import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
 import { type DraftBody, NewId } from "../assembly/draftBodies.ts";
 import { readDefinition, readPieces } from "../assembly/readAssembly.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import { deletionKind } from "../local/previewBodies.ts";
 import { misleadingProblem, sameJson } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
@@ -4002,9 +4003,19 @@ const make = Effect.gen(function* () {
     const fewer = looksForFewer
       ? yield* lookForFewerParts(job.threadId, batch.plan, drawnHere, partLists)
       : undefined;
-    const ownPartsGone = looksForParts
+    const comparedParts = looksForParts
       ? yield* lookForOtherParts(job.threadId, drawnHere, partLists)
       : (fewer ?? undefined);
+    // Matching lists and shapes do not prove a handwritten query chose the intended part.
+    const ownPartsGone =
+      comparedParts ??
+      (batch.plan.operations.some(
+        (op) =>
+          op._tag !== "delete-feature" &&
+          deletionKind(saved.baseFeatures, op.feature) === "handwritten",
+      )
+        ? { names: [], uncheckedCount: null }
+        : undefined);
     // Placing and naming parts give the branch another version, and take no part away. Somebody else could.
     const hasSameParts = checkedVersion === microversionId || isAllProven(job.saved);
     // After the shape, because a refusal can stop every later read, and the shape matters more.

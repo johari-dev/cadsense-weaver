@@ -152,11 +152,14 @@ export const importParts = Effect.fn("importParts")(function* (
   );
   const real = Context.get(context, CadMirror.CadMirror);
   /** Imports the part at this place in `parts`. */
-  const importInto = (threadId: ThreadId, index: number) =>
-    real.importPartStudio({
-      threadId,
-      url: `https://cad.onshape.com/documents/${hexId(1)}/w/${hexId(2)}/e/${hexId(index)}`,
-    });
+  const importInto = (threadId: ThreadId, index: number, revision?: number) =>
+    real.importPartStudio(
+      {
+        threadId,
+        url: `https://cad.onshape.com/documents/${hexId(1)}/w/${hexId(2)}/e/${hexId(index)}`,
+      },
+      revision === undefined ? undefined : { revision, picked: true, during: (replace) => replace },
+    );
   for (const [index, threadId] of [...parts.keys()].entries()) yield* importInto(threadId, index);
 
   /** What the user does in the panel, on the draft as it is now. */

@@ -4698,6 +4698,7 @@
   "11925256110b5a6d": "Deleted but still shown here",
   "ecc9b4a06e1e096a": "Undone but still shown here",
   "69a495e3863355af": "Applied but unchecked",
+  "6b9432efb55c5358": "Not drawn and unchecked",
   "df76a796389fba96": "Not drawn yet",
   "cafcd2d8b15a8ba8": "Can’t be drawn here yet",
   "ea34f69e0f79daa2": "Doesn’t show the change",
@@ -4728,7 +4729,16 @@
     " more are deleted but still shown here."
   ],
   "709718f277476dd8": ["“", ["name"], "” is deleted but still shown here."],
-  "3c2d10319eab6ea7": ["“", ["name"], "” is applied here, but couldn’t be checked."],
+  "a410378ba292c097": [
+    "The deletion “",
+    ["name"],
+    "” couldn’t be checked. The wrong part may be gone."
+  ],
+  "33f988889ed492d3": [
+    "The deletion “",
+    ["name"],
+    "” couldn’t be checked. Its parts may still be shown."
+  ],
   "30a2223e423dd390": [
     "“",
     ["missing"],

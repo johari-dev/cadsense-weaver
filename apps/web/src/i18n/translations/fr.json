@@ -4795,6 +4795,7 @@
   "11925256110b5a6d": "Suppression effectuée, mais élément encore visible ici",
   "ecc9b4a06e1e096a": "Modification annulée, mais encore visible ici",
   "69a495e3863355af": "Appliqué, mais non vérifié",
+  "6b9432efb55c5358": "Non dessiné et non vérifié",
   "df76a796389fba96": "Pas encore dessiné",
   "cafcd2d8b15a8ba8": "Impossible à dessiner ici pour le moment",
   "ea34f69e0f79daa2": "Modification non visible",
@@ -4830,7 +4831,16 @@
     " autres éléments ont été supprimés mais restent visibles ici."
   ],
   "709718f277476dd8": ["« ", ["name"], " » a été supprimé mais reste visible ici."],
-  "3c2d10319eab6ea7": ["« ", ["name"], " » est appliqué ici, mais n’a pas pu être vérifié."],
+  "a410378ba292c097": [
+    "La suppression « ",
+    ["name"],
+    " » n’a pas pu être vérifiée. La mauvaise pièce a peut-être été supprimée."
+  ],
+  "33f988889ed492d3": [
+    "Impossible de vérifier la suppression « ",
+    ["name"],
+    " ». Les pièces concernées sont peut-être encore visibles ici."
+  ],
   "30a2223e423dd390": [
     "« ",
     ["missing"],

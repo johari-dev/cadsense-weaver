@@ -193,7 +193,7 @@ const connect = Effect.fn("connect")(function* (
   let rebuilding = false;
   let verdict: CadDraftVerdict | null = null;
   const finished = yield* Queue.unbounded<number>();
-  let build: Effect.Effect<void> = Effect.die("No local rebuild service.");
+  let build: Effect.Effect<CadLocalResult> = Effect.die("No local rebuild service.");
   let afterSave: Effect.Effect<void> = Effect.void;
   let clicked: CadDraft | undefined;
   /** Of the last shape that this computer made. */
@@ -270,7 +270,7 @@ const connect = Effect.fn("connect")(function* (
           Layer.tap((services) =>
             Effect.sync(() => {
               const local = Context.get(services, CadLocalRebuilds.CadLocalRebuilds);
-              build = local.rebuild({ threadId: mine }).pipe(Effect.asVoid, Effect.orDie);
+              build = local.rebuild({ threadId: mine }).pipe(Effect.orDie);
             }),
           ),
           Layer.provide(
@@ -8245,5 +8245,435 @@ live("tells what became of the last send, and where Onshape built something else
     // Of another part, whose branch is still open.
     send(ready(differs), OnshapeElementId.make("f".repeat(24)));
     expect(yield* sentLines).toBeUndefined();
+  }),
+);
+
+for (const action of ["add", "change query", "change type"]) {
+  live("handwritten deletion with a tied farthest pick stays unchecked on " + action, () =>
+    Effect.gen(function* () {
+      const agent = yield* resizedLugs("import");
+      const featureId = "customPick";
+      const farthest = (direction: string) =>
+        query(
+          "entities",
+          'query=qFarthestAlong(qCreatedBy(makeId("lugs"), EntityType.BODY),vector(' +
+            direction +
+            "));",
+        );
+      const deletion = {
+        featureId,
+        featureType: "deleteBodies",
+        name: "Clear end",
+        parameters: [farthest("0,0,1")],
+      };
+      if (action === "change query") {
+        const good = yield* agent.call("cad_edit", {
+          revision: 1,
+          edits: [{ action: "add", feature: { ...deletion, parameters: [farthest("1,0,0")] } }],
+        });
+        yield* agent.build;
+        expect(good.warning).toMatch(/couldn.t be checked/i);
+        expect(agent.drawnParts().map((p) => p.partId)).toEqual(["a", "c"]);
+      }
+      if (action === "change type") {
+        yield* agent.call("cad_edit", {
+          revision: 1,
+          edits: [
+            {
+              action: "add",
+              feature: { featureId, featureType: "importDerived", name: "Guide", parameters: [] },
+            },
+          ],
+        });
+      }
+      const revision = agent.drafts.get(mine)!.revision;
+      const saved = yield* agent.call("cad_edit", {
+        revision,
+        edits: [
+          action === "add"
+            ? { action: "add", feature: deletion }
+            : { action: "update", featureId, changes: deletion },
+        ],
+      });
+      expect(saved.revision).toBe(revision + 1);
+      yield* agent.build;
+      let picture: CadLocalResult | undefined;
+      agent.picture((r) => (picture = r));
+      const check = yield* agent.call("cad_check");
+      expect.soft(saved.warning).toMatch(/Clear end.*couldn.t be checked/i);
+      expect.soft(check.rebuilt.join(" ")).toMatch(/Clear end.*couldn.t be checked/i);
+      expect(picture?.coverage?.features).toMatchObject([
+        { featureId, drawn: false, unchecked: true },
+      ]);
+    }),
+  );
+}
+const rawRemoval = (pick: string) => ({
+  featureId: "removeEnd",
+  featureType: "deleteBodies",
+  name: "Remove end",
+  parameters: [query("entities", "query=" + pick + ";")],
+});
+const everyBody = "qAllSolidBodies()";
+const highPick = rawRemoval("qFarthestAlong(" + everyBody + ",vector(0,0,1))");
+live(
+  "handwritten deletion warns if a new size changes the farthest body in a complete rebuild",
+  () =>
+    Effect.gen(function* () {
+      const right = blocks("right", "Right", [0.1]).map((f) => ({
+        ...f,
+        parameters: f.parameters.map((p) =>
+          "parameterId" in p && p.parameterId === "depth" ? { ...p, expression: "40 mm" } : p,
+        ),
+      }));
+      const features = [...blocks("left", "Left", [0]), ...right, ...sizedPost()];
+      const seed = yield* importParts(new Map([[mine, features]]), [sizes]);
+      const path = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
+      const agent = yield* connect(
+        features,
+        [sizes],
+        undefined,
+        yield* (yield* FileSystem.FileSystem).readFile(path!),
+      );
+      const saved = yield* agent.call("cad_edit", {
+        revision: 1,
+        edits: [{ action: "add", feature: highPick }],
+      });
+      yield* agent.build;
+      expect(agent.drawnParts().map((p) => p.name)).toEqual(["Left", "Right"]);
+      expect.soft(saved.warning ?? "").toMatch(/later size change/i);
+      expect(saved.warning).toMatch(/couldn.t be checked/i);
+      const next = yield* agent.call("cad_edit", { revision: 2, edits: [setSpan("20 mm")] });
+      yield* agent.build;
+      let pic: CadLocalResult | undefined;
+      agent.picture((r) => (pic = r));
+      yield* agent.call("cad_check");
+      expect(pic?.stop).toBeNull();
+      expect(agent.drawnParts().map((p) => p.name)).toEqual(["Left", "Post"]);
+      expect.soft([next.warning, ...next.rebuilt].join(" ")).toMatch(/couldn.t be checked/i);
+      expect
+        .soft(pic?.coverage?.features)
+        .toMatchObject([{ featureId: "removeEnd", drawn: true, unchecked: true }]);
+      yield* agent.call("cad_edit", { revision: 3, edits: [setSpan("80 mm")] });
+      yield* agent.build;
+      yield* agent.call("cad_check");
+      expect(pic?.coverage?.features).toMatchObject([
+        { featureId: "removeEnd", drawn: true, unchecked: true },
+      ]);
+    }),
+);
+live("handwritten deletion of every solid succeeds with an empty drawing", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(blocks("left", "Left", [0]));
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "add", feature: rawRemoval(everyBody) }],
+    });
+    expect(saved.warning).toMatch(/couldn.t be checked/i);
+    expect(saved.rebuilt.join(" ")).not.toMatch(/isn.t drawn/i);
+    expect(saved.rebuilt.join(" ")).toMatch(/makes no solid/i);
+  }),
+);
+live("handwritten deletion on a slow rebuild is still pending", () =>
+  Effect.gen(function* () {
+    const agent = yield* resizedLugs("import");
+    agent.holdStart(Effect.sleep("10 seconds"));
+    const [saved] = yield* timed(
+      agent.call("cad_edit", { revision: 1, edits: [{ action: "add", feature: highPick }] }),
+    );
+    yield* TestClock.adjust("10 seconds");
+    expect(saved.warning).toMatch(/not checked yet/i);
+    expect(saved.warning).not.toMatch(/couldn.t be checked/i);
+  }),
+);
+live("handwritten deletion renamed from sync has no new warning", () =>
+  Effect.gen(function* () {
+    const agent = yield* resizedLugs("import", [highPick]);
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "update", featureId: "removeEnd", changes: { name: "New label" } }],
+    });
+    yield* agent.build;
+    let pic: CadLocalResult | undefined;
+    agent.picture((r) => (pic = r));
+    yield* agent.call("cad_check");
+    expect.soft(saved.warning ?? "").not.toMatch(/couldn.t be checked|later size change/i);
+    expect(pic?.coverage?.features[0]?.unchecked).toBeUndefined();
+  }),
+);
+live("handwritten deletion with an empty pick explains that it matched no parts", () =>
+  Effect.gen(function* () {
+    const agent = yield* resizedLugs("import");
+    const answer = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "add", feature: rawRemoval("qNothing()") }],
+    });
+    expect(answer.revision).toBe(2);
+    yield* agent.build;
+    const check = yield* agent.call("cad_check");
+    expect(check.rebuilt.join(" ")).toMatch(/no parts|no bodies|matches nothing/i);
+  }),
+);
+
+live("handwritten deletion on an unsynced part still uses the complete rebuild", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    yield* agent.copies.mirror.startPart({ threadId: mine }, "user");
+    const empty = yield* agent.call("cad_read");
+    const saved = yield* agent.call("cad_edit", {
+      revision: empty.revision,
+      edits: [
+        ...blocks("left", "Left", [0]).map((feature) => ({ action: "add", feature })),
+        { action: "add", feature: rawRemoval(everyBody) },
+      ],
+    });
+    expect(saved.revision).toBe(empty.revision + 1);
+    expect(saved.warning).toMatch(/couldn.t be checked/i);
+  }),
+);
+
+live("an edited custom feature warns that removing parts cannot be checked", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    const feature = {
+      featureId: "trim",
+      name: "Trim",
+      featureType: "trimPlate",
+      namespace: "parts::plates",
+      parameters: [quantity("depth", "1 mm")],
+    };
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "add", feature }],
+    });
+    expect(saved.warning).toMatch(/check whether .*removes parts/i);
+    const renamed = yield* agent.call("cad_edit", {
+      revision: saved.revision,
+      edits: [{ action: "update", featureId: "trim", changes: { name: "Trim plate" } }],
+    });
+    expect(renamed.warning ?? "").not.toMatch(/removes parts/i);
+    const resized = yield* agent.call("cad_edit", {
+      revision: renamed.revision,
+      edits: [update("trim", quantity("depth", "2 mm"))],
+    });
+    expect(resized.warning ?? "").not.toMatch(/removes parts/i);
+  }),
+);
+
+live("handwritten deletion within a radius can change the selected solids after a resize", () =>
+  Effect.gen(function* () {
+    const features = [
+      ...blocks("left", "Left", [0]),
+      ...sizedPost(),
+      ...blocks("far", "Far", [0.6]),
+    ];
+    const seed = yield* importParts(new Map([[mine, features]]), [sizes]);
+    const path = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
+    const agent = yield* connect(
+      features,
+      [sizes],
+      undefined,
+      yield* (yield* FileSystem.FileSystem).readFile(path!),
+    );
+    const feature = rawRemoval(
+      "qWithinRadius(qAllSolidBodies(), vector(150,0,80) * millimeter, 160 * millimeter)",
+    );
+    const saved = yield* agent.call("cad_edit", {
+      revision: 1,
+      edits: [{ action: "add", feature }],
+    });
+    yield* agent.build;
+    expect(agent.drawnParts().map((p) => p.name)).toEqual(["Far"]);
+    expect.soft(saved.warning ?? "").toMatch(/later size change/i);
+    const next = yield* agent.call("cad_edit", { revision: 2, edits: [setSpan("20 mm")] });
+    yield* agent.build;
+    expect(agent.drawnParts().map((p) => p.name)).toEqual(["Post", "Far"]);
+    expect([next.warning, ...next.rebuilt].join(" ")).toMatch(/couldn.t be checked/i);
+  }),
+);
+
+live("two verified deletions in a complete drawing survive a rename and a size round trip", () =>
+  Effect.gen(function* () {
+    const features = [
+      ...blocks("left", "Left", [0]),
+      ...blocks("right", "Right", [0.1]),
+      ...sizedPost(),
+    ];
+    const seed = yield* importParts(new Map([[mine, features]]), [sizes]);
+    const path = yield* (yield* makeOnshapeShape(seed.mirror))(mine);
+    const agent = yield* connect(
+      features,
+      [sizes],
+      undefined,
+      yield* (yield* FileSystem.FileSystem).readFile(path!),
+    );
+    const edit = Effect.fnUntraced(function* (change: object) {
+      yield* agent.call("cad_edit", {
+        revision: agent.drafts.get(mine)!.revision,
+        edits: [change],
+      });
+      yield* agent.build;
+    });
+    yield* edit({ action: "deletePart", part: "Left" });
+    yield* edit({ action: "deletePart", part: "Right" });
+    let result: CadLocalResult | undefined;
+    agent.picture((r) => (result = r));
+    const check = Effect.gen(function* () {
+      yield* agent.call("cad_check");
+      expect(result?.stop).toBeNull();
+      expect(result?.coverage?.features.filter((f) => f.unchecked)).toEqual([]);
+      expect(agent.drawnParts().map((p) => p.name)).toEqual(["Post"]);
+    });
+    yield* edit({ action: "update", featureId: "left", changes: { name: "First" } });
+    yield* check;
+    yield* edit(setSpan("120 mm"));
+    yield* check;
+    yield* edit(setSpan("80 mm"));
+    yield* check;
+  }),
+);
+
+for (const step of ["sync", "tab switch", "working file", "Undo"] as const)
+  live("direct deletion keeps an earlier verified pick after " + step, () =>
+    Effect.gen(function* () {
+      const agent = yield* resizedLugs("import");
+      const { copies } = agent;
+      const read = copies.mirror.readDraft({ threadId: mine });
+      yield* agent.call("cad_edit", { revision: 1, steps: "delete a" });
+      yield* agent.build;
+      const before = yield* read;
+      if (step === "sync") yield* copies.syncFeatures(mine, before.baseFeatures, "keep");
+      if (step === "tab switch") {
+        yield* copies.importInto(mine, 0, before.revision);
+        yield* copies.importInto(mine, 1, (yield* read).revision);
+      }
+      if (step === "working file") {
+        yield* copies.overwriteWorkingFile(
+          mine,
+          JSON.stringify({
+            revision: before.revision,
+            features: before.workingFeatures.map((f) =>
+              f.featureType === "deleteBodies" ? { ...f, name: "Remove first" } : f,
+            ),
+          }),
+        );
+      }
+      if (step === "Undo") {
+        yield* agent.call("cad_edit", {
+          revision: before.revision,
+          edits: [{ action: "delete", featureId: "deletePart1" }],
+        });
+        yield* copies.editAsUser(
+          mine,
+          diffFeatures((yield* read).workingFeatures, before.workingFeatures),
+        );
+      }
+      const current = yield* read;
+      yield* agent.build;
+      const next = yield* agent.call("cad_edit", { revision: current.revision, steps: "delete b" });
+      expect(next.revision).toBe(current.revision + 1);
+    }),
+  );
+
+live("handwritten deletion cannot impersonate or rewrite a generated pick", () =>
+  Effect.gen(function* () {
+    const agent = yield* resizedLugs("import");
+    yield* agent.call("cad_edit", { revision: 1, steps: "delete a" });
+    const before = agent.drafts.get(mine)!;
+    const feature = before.workingFeatures.at(-1)!;
+    for (const edit of [
+      { action: "add", feature: { ...feature, featureId: "deletePart2" } },
+      {
+        action: "update",
+        featureId: feature.featureId,
+        changes: { parameters: highPick.parameters },
+      },
+    ]) {
+      expect(yield* agent.refusal("cad_edit", { revision: 2, edits: [edit] })).toMatch(
+        /deletePart again/i,
+      );
+      expect(agent.drafts.get(mine)).toEqual(before);
+    }
+  }),
+);
+
+for (const step of ["sync", "tab", "Undo and Redo", "rename", "toggle"] as const)
+  live("handwritten deletion remains unchecked after " + step, () =>
+    Effect.gen(function* () {
+      const agent = yield* resizedLugs("import");
+      const { copies } = agent;
+      const read = copies.mirror.readDraft({ threadId: mine });
+      const feature = rawRemoval(
+        'qFarthestAlong(qCreatedBy(makeId("lugs"), EntityType.BODY),vector(1,0,0))',
+      );
+      yield* agent.call("cad_edit", { revision: 1, edits: [{ action: "add", feature }] });
+      yield* agent.build;
+      const before = yield* read;
+      if (step === "sync") yield* copies.syncFeatures(mine, before.baseFeatures, "keep");
+      if (step === "tab") {
+        yield* copies.importInto(mine, 0, before.revision);
+        yield* copies.importInto(mine, 1, (yield* read).revision);
+      }
+      if (step === "Undo and Redo") {
+        yield* copies.editAsUser(mine, diffFeatures(before.workingFeatures, before.baseFeatures));
+        yield* copies.editAsUser(mine, diffFeatures(before.baseFeatures, before.workingFeatures));
+      }
+      if (step === "rename" || step === "toggle") {
+        for (const changes of step === "rename"
+          ? [{ name: "Other" }]
+          : [{ suppressed: true }, { suppressed: false }])
+          yield* agent.call("cad_edit", {
+            revision: (yield* read).revision,
+            edits: [{ action: "update", featureId: feature.featureId, changes }],
+          });
+      }
+      // A restored panel picture is deliberately withheld from cad_check.
+      const pic = yield* agent.build;
+      const checked = yield* agent.call("cad_check");
+      expect(checked.rebuilt.join(" ")).toMatch(/couldn.t be checked/i);
+      expect(pic?.coverage?.features[0]?.unchecked).toBe(true);
+    }),
+  );
+
+const madeByLugs = 'qCreatedBy(makeId("lugs"), EntityType.BODY)';
+for (const [label, expression, unchecked] of [
+  ["creator", madeByLugs, false],
+  ["filtered union", "qUnion([qBodyType(" + madeByLugs + ", BodyType.SOLID)])", false],
+  ["nested position", "qUnion([qFarthestAlong(" + madeByLugs + ",vector(1,0,0))])", true],
+] as const)
+  live("handwritten deletion distinguishes " + label, () =>
+    Effect.gen(function* () {
+      const agent = yield* resizedLugs("import");
+      const saved = yield* agent.call("cad_edit", {
+        revision: 1,
+        edits: [{ action: "add", feature: rawRemoval(expression) }],
+      });
+      yield* agent.build;
+      let pic: CadLocalResult | undefined;
+      agent.picture((r) => (pic = r));
+      yield* agent.call("cad_check");
+      expect(!!pic?.coverage?.features[0]?.unchecked).toBe(unchecked);
+      expect(/couldn.t be checked/i.test(saved.warning ?? "")).toBe(unchecked);
+    }),
+  );
+
+live("handwritten deletion in a file loses the generated exemption when its query changes", () =>
+  Effect.gen(function* () {
+    const agent = yield* resizedLugs("import");
+    yield* agent.call("cad_edit", { revision: 1, steps: "delete a" });
+    const before = agent.drafts.get(mine)!;
+    yield* agent.copies.overwriteWorkingFile(
+      mine,
+      JSON.stringify({
+        revision: before.revision,
+        features: before.workingFeatures.map((f) =>
+          f.featureId === "deletePart1" ? { ...f, parameters: highPick.parameters } : f,
+        ),
+      }),
+    );
+    yield* agent.call("cad_read");
+    const picture = yield* agent.build;
+    expect(picture.coverage?.features[0]?.unchecked).toBe(true);
+    expect((yield* agent.call("cad_check")).rebuilt.join(" ")).toMatch(/couldn.t be checked/i);
   }),
 );

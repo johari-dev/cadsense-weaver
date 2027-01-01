@@ -855,6 +855,14 @@ const removeBodies = (text: string) =>
     name: "Delete",
     parameters: [bodyPick("entities", text)],
   });
+/** As deletePart writes it: the solid of the import that is nearest to a point, in millimeters. */
+const pickedDeletion = (x: number) =>
+  decodeFeature({
+    ...removeBodies(
+      `qClosestTo(qBodyType(qCreatedBy(makeId("tool"), EntityType.BODY), BodyType.SOLID), vector(${x.toFixed(5)}, 0.00000, 0.00000) * millimeter)`,
+    ),
+    featureId: "deletePart1",
+  });
 const exampleBodies = (createdBy?: Readonly<Record<string, readonly string[]>>) =>
   writeModelFile(
     ["one", "two"].map((id, i) => ({
@@ -1065,9 +1073,7 @@ it.live(
           parts().map((p) => p.name),
           ["Plate", "Outer"],
         );
-        const remove = removeBodies(
-          `qInFrontOfPlane(qBodyType(${madeBy("tool")},BodyType.SOLID),plane(vector(1.5,0,0)*meter,vector(-1,0,0)))`,
-        );
+        const remove = pickedDeletion(-3000);
         yield* world.edit(mine, [addLast(remove, tool.featureId)]);
         const changed = yield* set([
           { ...first!, name: "Gone" },
@@ -4691,9 +4697,7 @@ const deletionSequence = (color: boolean) =>
         ),
         bytes,
       );
-      const x = removeBodies(
-        `qInFrontOfPlane(qBodyType(${madeBy("tool")},BodyType.SOLID),plane(vector(1.5,0,0)*meter,vector(1,0,0)))`,
-      );
+      const x = pickedDeletion(5000);
       const y = decodeFeature({
         ...removeBodies(madeBy("tool")),
         featureId: "second",
