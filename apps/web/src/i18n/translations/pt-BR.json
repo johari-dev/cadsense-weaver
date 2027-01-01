@@ -4737,6 +4737,7 @@
   "033e93d4d9fd8bce": [["first"], " agora se sobrepõe a ", ["second"], "."],
   "44e86d221dc72010": [["name"], " seria dividido em dois sólidos."],
   "ae3bceb09eeaa559": [["name"], " seria dividido em ", ["count"], " sólidos."],
+  "598b7027464a93cd": [["name"], " (", ["index"], " de ", ["count"], ")"],
   "baf28328121ce132": ["O Onshape não conseguiu gerar “", ["name"], "”."],
   "91e670fba94cdf42": ["O Onshape gerou “", ["name"], "” de outra forma."],
   "18847854886b5c07": [
@@ -4764,6 +4765,17 @@
   "cafcd2d8b15a8ba8": "Ainda não é possível desenhar aqui",
   "ea34f69e0f79daa2": "A alteração não aparece",
   "952637bc59ca8aae": "Espessura exibida, mas não verificada",
+  "fa92aabb41276d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " peça pode não mostrar a alteração"],
+        "many": [["count"], " peças podem não mostrar a alteração"],
+        "other": [["count"], " peças podem não mostrar a alteração"]
+      }
+    ]
+  ],
   "c065fcf4f2c4ea5a": [
     "As alterações em “",
     ["name"],

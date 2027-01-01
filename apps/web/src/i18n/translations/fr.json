@@ -4747,6 +4747,7 @@
   "033e93d4d9fd8bce": [["first"], " chevauche maintenant ", ["second"], "."],
   "44e86d221dc72010": [["name"], " se diviserait en deux solides."],
   "ae3bceb09eeaa559": [["name"], " se diviserait en ", ["count"], " solides."],
+  "598b7027464a93cd": [["name"], " (", ["index"], " sur ", ["count"], ")"],
   "baf28328121ce132": ["Onshape n’a pas pu générer « ", ["name"], " »."],
   "91e670fba94cdf42": ["Onshape a généré « ", ["name"], " » différemment."],
   "18847854886b5c07": [
@@ -4774,6 +4775,17 @@
   "cafcd2d8b15a8ba8": "Impossible à dessiner ici pour le moment",
   "ea34f69e0f79daa2": "Modification non visible",
   "952637bc59ca8aae": "Épaisseur affichée mais non vérifiée",
+  "fa92aabb41276d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pièce ne montre peut-être pas la modification"],
+        "many": [["count"], " pièces ne montrent peut-être pas la modification"],
+        "other": [["count"], " pièces ne montrent peut-être pas la modification"]
+      }
+    ]
+  ],
   "c065fcf4f2c4ea5a": [
     "Les modifications de « ",
     ["name"],

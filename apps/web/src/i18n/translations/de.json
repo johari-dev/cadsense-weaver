@@ -4744,6 +4744,7 @@
   "033e93d4d9fd8bce": [["first"], " überschneidet sich jetzt mit ", ["second"], "."],
   "44e86d221dc72010": [["name"], " würde sich in zwei Volumenkörper teilen."],
   "ae3bceb09eeaa559": [["name"], " würde sich in ", ["count"], " Volumenkörper teilen."],
+  "598b7027464a93cd": [["name"], " (", ["index"], " von ", ["count"], ")"],
   "baf28328121ce132": ["Onshape konnte „", ["name"], "“ nicht erstellen."],
   "91e670fba94cdf42": ["Onshape hat „", ["name"], "“ anders erstellt."],
   "18847854886b5c07": [
@@ -4775,6 +4776,16 @@
   "cafcd2d8b15a8ba8": "Kann hier noch nicht gezeichnet werden",
   "ea34f69e0f79daa2": "Änderung nicht sichtbar",
   "952637bc59ca8aae": "Dicke angezeigt, aber nicht geprüft",
+  "fa92aabb41276d17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Teil zeigt die Änderung vielleicht nicht"],
+        "other": [["count"], " Teile zeigen die Änderung vielleicht nicht"]
+      }
+    ]
+  ],
   "c065fcf4f2c4ea5a": [
     "Die Änderungen an „",
     ["name"],

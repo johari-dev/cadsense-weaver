@@ -15,6 +15,21 @@ function partGroups(parts: readonly string[]) {
 }
 export type PartGroup = ReturnType<typeof partGroups>[number];
 
+/** How many parts may be off. One that several sizes name counts once, and its copies each. */
+export function doubtfulParts(sizes: readonly Pick<Size, "uncertainParts">[]) {
+  const copies = new Map<string, number>();
+  for (const { uncertainParts = [] } of sizes) {
+    const names = uncertainParts.map((name) =>
+      name.endsWith(uncheckedThickness) ? name.slice(0, -uncheckedThickness.length) : name,
+    );
+    for (const [name, same] of Map.groupBy(names, (one) => one))
+      copies.set(name, Math.max(copies.get(name) ?? 0, same.length));
+  }
+  let sum = 0;
+  for (const count of copies.values()) sum += count;
+  return sum;
+}
+
 /** Share an uncertainty only among sizes that name that exact part.
  * An unchecked thickness can give the same plate a different label for one size. */
 export function drawingNoticeGroups(sizes: readonly Size[]) {
