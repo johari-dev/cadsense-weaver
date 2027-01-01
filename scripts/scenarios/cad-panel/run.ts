@@ -1823,7 +1823,9 @@ const shows = async (page: Page, casters: ReadonlyArray<string>, top: number) =>
   }).catch(() => {}); // The checks say what it shows instead.
   const now = await cartHere(page);
   const notes = [check("Casters", now.casters, casters), check("Top in mm", now.top, top)];
-  await waitForDrawing(LOCAL_SHAPE);
+  // On a slow computer Onshape's own preview of the same draft can already have replaced the local drawing.
+  await waitForDrawing(/^(Local only|Onshape preview)$/);
+  await panel().getByText("Without your latest changes").first().waitFor({ state: "detached" });
   return notes;
 };
 /** A thread of its own with the cart as main has it. */
