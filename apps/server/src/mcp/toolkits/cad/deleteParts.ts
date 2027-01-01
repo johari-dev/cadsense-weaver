@@ -1,11 +1,13 @@
 import type { CadDraft, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import { deletionPicks } from "../../../cad/local/deleteParts.ts";
 import { drawingParts } from "../../../cad/local/drawingParts.ts";
 import { inversePlan, restoredBodies } from "../../../cad/local/inverseBodies.ts";
+import { isJsonObject } from "../../../cad/batch/sameFeatureJson.ts";
 import { sameJson } from "../../../cad/mirror/featureList.ts";
 import { variableChangesOn } from "../../../cad/mirror/variableChanges.ts";
 import { readShapeFile } from "../../../cad/models/joinParts.ts";
@@ -16,6 +18,27 @@ import { matchesDraft } from "./rebuilt.ts";
 import { partialSize } from "./sizeNotes.ts";
 import type { StepEdit } from "./steps.ts";
 
+const syncFirst = "Send and sync these edits first, then delete the part.";
+// A changed import can move a sibling under a saved pick. Even an
+// unchanged cut can split the group when its sketch or a size changes.
+function nextStep(draft: CadDraft) {
+  const affectsBodies = (f: CadDraft["workingFeatures"][number]) =>
+    f.namespace ||
+    f.suppressionConfigured ||
+    (f.featureType !== "newSketch" && f.featureType !== "cPlane");
+  const bodies = draft.baseFeatures.filter(affectsBodies);
+  return bodies.length > 0 &&
+    bodies.every(
+      (f) =>
+        f.featureType === "importDerived" &&
+        !f.namespace &&
+        !f.suppressionConfigured &&
+        !JSON.stringify(f.parameters ?? []).includes("#"),
+    ) &&
+    sameJson(bodies, draft.workingFeatures.filter(affectsBodies))
+    ? "Save a copy of the edits. Restore all changed features and sizes to their synced values. Use deletePart, then reapply all the edits even if the pick fails. The deletion can’t be checked then. Tell the user."
+    : syncFirst;
+}
 const refuse = (why: string) => invalid(`${why} Nothing was saved.`);
 
 // Only the no-assembly case gives `part` a second meaning. Never redirect
@@ -52,6 +75,7 @@ const drawing = Effect.fnUntraced(function* (
   threadId: ThreadId,
   draft: CadDraft,
   proposed = false,
+  allowReplay = false,
 ) {
   const local = yield* CadLocalRebuilds.CadLocalRebuilds;
   if (draft.workingFilesProblem || (draft.manifest && !draft.manifest.isRolledToEnd)) return null;
@@ -84,7 +108,64 @@ const drawing = Effect.fnUntraced(function* (
   const onlyPicks = () =>
     draft.operations.length === saved.length + (pair?.length ?? 0) &&
     sameJson([...prefix, ...saved], draft.workingFeatures);
+  const retry = nextStep(draft);
   const needsComplete = mixed && (saved.length > 50 || !onlyPicks());
+  // Keep the original order and every creator. Changes to the import
+  // itself, moves, copies and arbitrary removals need a complete drawing.
+  const canReplay = () => {
+    if (
+      !allowReplay ||
+      (!saved.length && !needsComplete) ||
+      !prefix.some((f) => f.featureType === "importDerived") ||
+      // Reject variable inputs even through another variable. A stale mesh
+      // cannot prove that a configurable import stayed in place.
+      prefix.some(
+        (f) =>
+          f.featureType === "importDerived" && JSON.stringify(f.parameters ?? []).includes("#"),
+      ) ||
+      // A skipped feature can read a size internally when it takes bodies.
+      // A plane must not make that group eligible for a new position pick.
+      (needsComplete &&
+        prefix.some(
+          (f) =>
+            f.namespace &&
+            !f.suppressed &&
+            Array.isArray(f.parameters) &&
+            f.parameters.some((p: Schema.Json) => isJsonObject(p) && "queries" in p),
+        )) ||
+      !mixed ||
+      saved.length > 50 ||
+      draft.partLooks?.length ||
+      draft.otherParts?.length
+    )
+      return false;
+    const originals = new Map(prefix.map((f) => [f.featureId, f]));
+    const kept = draft.workingFeatures.filter((f) => originals.has(f.featureId));
+    return (
+      kept.length === prefix.length &&
+      kept.every((f, i) => f.featureId === prefix[i]!.featureId) &&
+      (!saved.length || sameJson(draft.workingFeatures.slice(-saved.length), saved)) &&
+      draft.operations.every((op) => {
+        if (op._tag === "delete-feature") return pair?.some((f) => f.featureId === op.featureId);
+        const f = op.feature;
+        if (op._tag === "add-feature")
+          return (
+            earlier.has(f.featureId) ||
+            (f.featureType === "cPlane" &&
+              !f.namespace &&
+              !f.suppressionConfigured &&
+              !f.suppressed)
+          );
+        return (
+          ["cPlane", "newSketch", "extrude"].includes(f.featureType) &&
+          !f.namespace &&
+          !f.suppressionConfigured &&
+          !f.suppressed &&
+          originals.get(f.featureId)?.featureType === f.featureType
+        );
+      })
+    );
+  };
   // A new worker result can replace a picture without advancing the revision.
   const current = Effect.gen(function* () {
     const state = trial ? null : yield* local.current({ threadId }, "picture");
@@ -97,6 +178,40 @@ const drawing = Effect.fnUntraced(function* (
     if (!result) return undefined;
     const { partly, coverage } = result;
     // A complete rebuild already shows the current sizes and all edits.
+    // A skipped operation may leave the current drawing unverified. Only
+    // replay fixed imports, with every earlier pick still drawn. Never take
+    // coordinates from this picture or from a retained revision.
+    if (
+      partly &&
+      draft.manifest &&
+      coverage &&
+      !result.referencePending &&
+      (needsComplete || !CadLocalRebuilds.hasSizeComparison(partly)) &&
+      canReplay() &&
+      !local.isBlocked(partly) &&
+      [...(pair ?? []), ...saved].every((f) =>
+        coverage.features.some((e) => e.featureId === f.featureId && e.drawn && !e.removed),
+      ) &&
+      draft.variableChanges.every((v) =>
+        coverage.sizes.some(
+          (s) =>
+            s.elementId === v.elementId &&
+            s.name === v.name &&
+            !s.removed &&
+            (!needsComplete || s.drawn || partialSize(s)),
+        ),
+      )
+    ) {
+      if (saved.length && !CadLocalRebuilds.hasKnownDeletions(partly))
+        return yield* refuse("Cannot verify an earlier deletion after the edits. " + retry);
+      return {
+        partly,
+        sizes: coverage.sizes,
+        source: draft.manifest.source,
+        replayed: true as const,
+        checkSizes: needsComplete,
+      };
+    }
     if (partly && needsComplete) return null;
     const resized = partly && mixed;
     // Named size gaps can be checked against the entire pick group below.
@@ -130,12 +245,9 @@ const drawing = Effect.fnUntraced(function* (
         )
       )
         return null;
-      // Even if a skipped feature seems unrelated to the size, a second
-      // deletion needs a comparison. Only suggest resetting sizes when
-      // the drawing otherwise covers the edits.
       if (resized && !CadLocalRebuilds.hasSizeComparison(partly))
         return yield* refuse(
-          "Cannot verify which part this would delete after the size change. Save the requested expression for every size changed in this draft. If you know all their values in the synced design, restore all those sizes to their synced values, delete the part, then apply all the requested expressions again. Keep all other edits. If the pick fails, still restore every requested size. Tell the user if any size couldn’t be restored or the deletion couldn’t be checked.",
+          "Cannot verify which part this would delete after the size change. " + retry,
         );
       return { partly, sizes: coverage.sizes, source: draft.manifest.source };
     }
@@ -152,7 +264,8 @@ const drawing = Effect.fnUntraced(function* (
     return yield* refuse(
       saved.length > 50
         ? "Cannot verify more than 50 earlier part deletions after a size change."
-        : "Cannot verify the pick because this draft changes features as well as sizes. Those features may change which part is deleted. Delete the part before making those edits, or after syncing the edited design.",
+        : "Cannot verify the pick because this draft changes features as well as sizes. Those features may change which part is deleted. " +
+            retry,
     );
   if (!model) return null;
   if ("id" in model) {
@@ -250,7 +363,8 @@ const drawing = Effect.fnUntraced(function* (
   // Only a matching single-body deletion can explain a missing sibling.
   const unverified = () =>
     refuse(
-      "Cannot verify an earlier deletion after the size change. Its pick could not be reproduced with all the original parts present.",
+      "Cannot verify an earlier deletion after the size change. Its pick could not be reproduced with all the original parts present." +
+        (model.replayed ? " " + retry : ""),
     );
   for (const partId of absent) {
     const pick = yield* Effect.try({
@@ -260,7 +374,7 @@ const drawing = Effect.fnUntraced(function* (
     if (!saved.some((f) => sameJson(f, deletionFeature(f.featureId, pick))))
       return yield* unverified();
   }
-  return { file, afterSize };
+  return { file, afterSize, replayed: model.replayed, checkSizes: model.checkSizes };
 });
 
 export const resolveDeletions = Effect.fn("CadToolkit.resolveDeletions")(function* (
@@ -300,12 +414,15 @@ export const resolveDeletions = Effect.fn("CadToolkit.resolveDeletions")(functio
   const check = proposed && !sameJson(proposed, draft.variableChanges);
   const picture = check
     ? yield* drawing(threadId, { ...draft, variableChanges: proposed }, true)
-    : yield* drawing(threadId, draft);
+    : yield* drawing(threadId, draft, false, names.length === 1 && !sizes.length);
   if (!picture)
     return yield* refuse(
       check
         ? "Cannot verify the pick with the proposed sizes. Resize separately and check the resulting parts with cad_view before deleting."
-        : "Cannot verify a complete drawing of this revision. Use cad_view to check which parts are shown.",
+        : "Cannot verify a complete drawing of this revision. " +
+            (draft.variableChanges.length
+              ? nextStep(draft)
+              : "Use cad_view to check which parts are shown."),
     );
   if (picture.afterSize?.absent.size && names.length > 1)
     return yield* refuse("After a deletion and a size change, delete one more part at a time.");
@@ -318,6 +435,10 @@ export const resolveDeletions = Effect.fn("CadToolkit.resolveDeletions")(functio
         draft.partLooks,
         picture.afterSize,
       );
+      if (picture.replayed && !original.every((p) => p.imported))
+        throw new Error(
+          "Cannot verify the part before these edits. Only a fixed import can be picked here.",
+        );
       if (original.some(({ part }) => picture.afterSize?.absent.has(part.partId)))
         throw new Error("Choose a part still shown in cad_view.");
       if (!undo) return { picks: original };
@@ -343,11 +464,46 @@ export const resolveDeletions = Effect.fn("CadToolkit.resolveDeletions")(functio
     catch: (error) =>
       refuse(
         (error instanceof Error ? error.message : "Cannot verify the selected parts.") +
-          (check && !picture.afterSize?.made.length
-            ? " Resize separately and check the resulting parts with cad_view before deleting."
-            : ""),
+          (picture.afterSize && !check
+            ? " " + nextStep(draft)
+            : check && !picture.afterSize?.made.length
+              ? " Resize separately and check the resulting parts with cad_view before deleting."
+              : ""),
       ),
   });
+  // A body edit can credit a size from an unrelated rebuilt part. Check
+  // the sizes in isolation as well, with the same trial used by set_variable.
+  if (picture.checkSizes) {
+    const onlySizes = yield* drawing(
+      threadId,
+      {
+        ...draft,
+        workingFeatures: draft.baseFeatures,
+        operations: [],
+        partLooks: [],
+      },
+      true,
+    );
+    const why = "Cannot verify the same pick with just the size changes. " + nextStep(draft);
+    if (!onlySizes) return yield* refuse(why);
+    const [original] = yield* Effect.try({
+      try: () =>
+        deletionPicks(
+          onlySizes.file,
+          draft.baseFeatures,
+          [picks[0]!.part.partId],
+          undefined,
+          onlySizes.afterSize,
+        ),
+      catch: () => refuse(why),
+    });
+    if (
+      !original ||
+      original.part.partId !== picks[0]!.part.partId ||
+      original.query !== picks[0]!.query
+    )
+      return yield* refuse(why);
+  }
   if (check && draft.variableChanges.length) {
     const before = yield* drawing(threadId, draft);
     const previous =
@@ -383,14 +539,18 @@ export const resolveDeletions = Effect.fn("CadToolkit.resolveDeletions")(functio
       ...picks.map(
         ({ part, imported }) =>
           `Delete ${part.name} (${part.partId}).` +
-          (imported ? " Other parts of the same import stay unless selected too." : ""),
+          (imported && !picture.replayed
+            ? " Other parts of the same import stay unless selected too."
+            : ""),
       ),
       ...(mirrorNote ? [mirrorNote] : []),
     ],
     warning:
-      (picture.afterSize
-        ? `Picked by position on the synced model${picture.afterSize.mirror ? " with the mirror removed" : ""}. The size change already in this draft, or a later one, can change which part is deleted.`
-        : "Picked by position. A later size change can change which part is deleted.") +
+      (picture.replayed
+        ? `Picked on the synced model${picture.afterSize?.mirror ? " with the mirror removed" : ""} before the edits. The deletion couldn’t be checked after those edits.`
+        : picture.afterSize
+          ? `Picked by position on the synced model${picture.afterSize.mirror ? " with the mirror removed" : ""}. The size change already in this draft, or a later one, can change which part is deleted.`
+          : "Picked by position. A later size change can change which part is deleted.") +
       " A new or restored part at that position can be deleted too.",
   };
 });
