@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Runs one scenario with `e2e run` on a base and a head commit and says whether it fails on
-// base and passes on head.
+// base and passes on head. The CAD panel's scenario plays the built desktop app instead, so it needs
+// a display and the chapters to play:
+//
+//   xvfb-run -a node scripts/prove-scenario.ts scripts/scenarios/cad-panel/run.ts --only="serving cart" --base=<commit>
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -43,6 +46,24 @@ const E2EReport = Schema.Struct({
     ),
   }),
 });
+/** The parts of the CAD panel's report.json (scenarios/cad-panel/report.ts) a proof reads. */
+const CadPanelReport = Schema.Struct({
+  chapters: Schema.Array(
+    Schema.Struct({
+      title: Schema.String,
+      steps: Schema.Array(
+        Schema.Struct({
+          title: Schema.String,
+          image: Schema.NullOr(Schema.String),
+          error: Schema.NullOr(Schema.String),
+          isFinding: Schema.Boolean,
+        }),
+      ),
+    }),
+  ),
+});
+const decodeCadPanelReport = Schema.decodeUnknownEffect(Schema.fromJsonString(CadPanelReport));
+const CAD_PANEL = "scenarios/cad-panel/run.ts";
 type E2EReport = typeof E2EReport.Type;
 const decodeReport = Schema.decodeUnknownEffect(Schema.fromJsonString(E2EReport));
 const encodeProof = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
@@ -125,6 +146,37 @@ export function readSide(
     videos: files("video"),
   };
 }
+
+/** As `readSide`, for the CAD panel: only a check that saw something else shows the bug. */
+const readCadPanel = (
+  sha: string,
+  folder: string,
+  report: typeof CadPanelReport.Type | undefined,
+): SideResult => {
+  const steps = (report?.chapters ?? []).flatMap((chapter) =>
+    chapter.steps.map((step) => ({ ...step, name: `${chapter.title}: ${step.title}` })),
+  );
+  const failed = steps.filter(({ error }) => error !== null);
+  const stuck = failed.find(({ isFinding }) => !isFinding);
+  const shown = stuck ?? failed[0];
+  return {
+    sha,
+    status: steps.length === 0 || stuck ? "error" : failed.length > 0 ? "failed" : "passed",
+    ...(steps.length === 0
+      ? { stopped: "app", message: "the CAD panel wrote no report: the app did not start" }
+      : stuck
+        ? { stopped: "scenario" }
+        : {}),
+    ...(shown && { message: `${shown.name}: ${shown.error}` }),
+    title: `CAD panel > ${(report?.chapters ?? []).map(({ title }) => title).join(", ")}`,
+    steps: steps.map(({ name, error }) => ({
+      step: name,
+      status: error === null ? "passed" : "failed",
+    })),
+    captures: steps.flatMap(({ image }) => (image === null ? [] : [`${folder}/${image}`])),
+    videos: [],
+  };
+};
 
 const short = (sha: string) => sha.slice(0, 10);
 const captureLabel = (path: string) =>
@@ -227,18 +279,15 @@ const withCheckout = Effect.fn("prove.withCheckout")(function* <A, E, R>(
   );
 });
 
-/** Runs the scenario with `e2e run` against the app at `sha` and reads the report it wrote. */
-const runSide = Effect.fn("prove.runSide")(function* (
-  side: "base" | "head",
-  rev: string,
+/** Runs the scenario with `e2e run` against the app at `sha`. */
+const runE2E = Effect.fn("prove.runE2E")(function* (
+  sha: string,
+  outDir: string,
   scenarioPath: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { scripts } = yield* roots;
-  const sha = yield* git(["rev-parse", "--verify", `${rev}^{commit}`]);
-  const outDir = path.join(scripts, ".e2e/prove", side);
-  yield* fs.remove(outDir, { recursive: true, force: true });
   const environment = yield* HostProcess.Environment;
   yield* withCheckout(sha, (appDir) =>
     // The scenario and e2e come from this checkout; only the app comes from `appDir`.
@@ -258,7 +307,58 @@ const runSide = Effect.fn("prove.runSide")(function* (
     Effect.flatMap(decodeReport),
     Effect.orElseSucceed(() => undefined),
   );
-  const result = readSide(sha, path.join(outDir, "results"), report);
+  return readSide(sha, path.join(outDir, "results"), report);
+});
+
+/** Plays chapters of the CAD panel in the app built at `sha`. The scenario comes from this checkout. */
+const playCadPanel = Effect.fn("prove.playCadPanel")(function* (
+  sha: string,
+  outDir: string,
+  only: Option.Option<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { scripts, repo } = yield* roots;
+  if (Option.isNone(only))
+    return yield* new ScenarioError({ message: "Name the CAD panel's chapters with --only." });
+  const environment = yield* HostProcess.Environment;
+  yield* withCheckout(sha, (appDir) =>
+    run("vp", ["run", "build:desktop"], { cwd: appDir, echo: true }).pipe(
+      Effect.andThen(
+        run("node", [path.join(scripts, CAD_PANEL), `--only=${only.value}`, `--out=${outDir}`], {
+          cwd: repo,
+          env: { ...environment, T3_SCENARIO_APP_DIR: appDir },
+          // The report says which step failed.
+          allowExit: [0, 1],
+          echo: true,
+        }),
+      ),
+    ),
+  );
+  const report = yield* fs.readFileString(path.join(outDir, "report.json")).pipe(
+    Effect.flatMap(decodeCadPanelReport),
+    Effect.orElseSucceed(() => undefined),
+  );
+  return readCadPanel(sha, outDir, report);
+});
+
+/** Runs the scenario against the app at `rev` and reads the report it wrote. */
+const runSide = Effect.fn("prove.runSide")(function* (
+  side: "base" | "head",
+  rev: string,
+  scenarioPath: string,
+  only: Option.Option<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { scripts } = yield* roots;
+  const sha = yield* git(["rev-parse", "--verify", `${rev}^{commit}`]);
+  const outDir = path.join(scripts, ".e2e/prove", side);
+  yield* fs.remove(outDir, { recursive: true, force: true });
+  const result =
+    scenarioPath === path.join(scripts, CAD_PANEL)
+      ? yield* playCadPanel(sha, outDir, only)
+      : yield* runE2E(sha, outDir, scenarioPath);
   // Written as each side ends, so a proof whose second side is cut short still has its first.
   yield* fs
     .writeFileString(
@@ -295,6 +395,7 @@ const upload = Effect.fn("prove.upload")(function* (
 
 const prove = Effect.fn("prove")(function* (input: {
   readonly scenario: string;
+  readonly only: Option.Option<string>;
   readonly base: string;
   readonly head: string;
   readonly uploadCommand: Option.Option<string>;
@@ -307,8 +408,8 @@ const prove = Effect.fn("prove")(function* (input: {
   // A proof left by an earlier run must not be read as this one's.
   yield* fs.remove(proveDir, { recursive: true, force: true });
   yield* fs.makeDirectory(proveDir, { recursive: true });
-  const base = yield* runSide("base", input.base, scenarioPath);
-  const head = yield* runSide("head", input.head, scenarioPath);
+  const base = yield* runSide("base", input.base, scenarioPath, input.only);
+  const head = yield* runSide("head", input.head, scenarioPath, input.only);
   const links = Option.isSome(input.uploadCommand)
     ? yield* upload(input.uploadCommand.value, [...base.captures, ...head.captures])
     : new Map<string, string>();
@@ -337,6 +438,10 @@ const command = Command.make(
   {
     scenario: Argument.String("scenario").pipe(
       Argument.withDescription("Scenario file, such as scripts/scenarios/name.e2e.ts."),
+    ),
+    only: Flag.String("only").pipe(
+      Flag.withDescription("For the CAD panel: parts of the titles of the chapters to play."),
+      Flag.optional,
     ),
     base: Flag.String("base").pipe(Flag.withDescription("Commit the bug shows on.")),
     head: Flag.String("head").pipe(

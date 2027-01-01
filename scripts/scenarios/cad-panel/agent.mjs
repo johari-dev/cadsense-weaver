@@ -273,6 +273,20 @@ const runTurn = async (threadId, turnId, input) => {
       const result = await call("cad_read", { part: "Lost flange" });
       if (!result.isError) throw new Error("A missing part matched");
       await say(JSON.parse(result.content[0].text).message);
+    } else if (prompt === "Turn the cart back") {
+      // Takes the mirror out, and with it the deletion of the originals.
+      const { revision } = await use("cad_read", {});
+      const edits = ["turnAround", "removeOriginals"].map((featureId) => ({
+        action: "delete",
+        featureId,
+      }));
+      const { changes } = await use("cad_edit", { revision, edits });
+      await say(changes.join("\n"));
+    } else if (prompt.startsWith("Delete the caster ")) {
+      const { revision } = await use("cad_read", {});
+      const edits = [{ action: "deletePart", part: prompt.split(" ").at(-1) }];
+      const { changes, warning } = await use("cad_edit", { revision, edits });
+      await say([...changes, warning].filter(Boolean).join("\n"));
     } else if (isForHelper) {
       const helper = NodeCrypto.randomUUID();
       const tell = (tool, status) =>

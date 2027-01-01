@@ -32,6 +32,7 @@ import {
   sizes,
   type PreviewCase,
 } from "../robot-flow/fixture.ts";
+import { CART, cartFeatures, cartMakers, cartParts, cartShape } from "./cart.ts";
 import { makeRobot, ROBOT_TAB } from "./robot.ts";
 
 const { DID, EID, WID } = Site;
@@ -46,6 +47,8 @@ const SIZED_ROBOT = "6".repeat(24);
 export const SIZED_ROBOT_LINK = linkTo(SIZED_ROBOT, ROBOT_TAB.id);
 const SHARED = "3".repeat(24);
 export const SHARED_LINK = linkTo(SHARED);
+const SERVING_CART = "c".repeat(24);
+export const CART_LINK = linkTo(SERVING_CART);
 const ROBOT = "4".repeat(24);
 /** The assembly of a document whose first Part Studio is the bracket. */
 export const ROBOT_LINK = linkTo(ROBOT, ROBOT_TAB.id);
@@ -410,6 +413,18 @@ const sharedDocument = () => {
   return fake;
 };
 
+const cartSizes = [
+  { ...length(CART.mast, "90 mm"), description: "Height of the mast" },
+  { ...length(CART.tray, "6 mm"), description: "Thickness of the tray" },
+];
+const cartDocument = () => {
+  const fake = Fake.makeFakeOnshape(cartFeatures, (features) =>
+    cartParts(features, () => 1).map(({ id }) => id),
+  );
+  fake.editTable(fake.mainId, SIZES.tab, () => cartSizes);
+  return fake;
+};
+
 export const start = async (options: {
   readonly folder: string;
   readonly port: number;
@@ -429,6 +444,7 @@ export const start = async (options: {
 }) => {
   const documents = {
     [DID]: { name: "Bracket", fake: Fake.makeFakeOnshape(decodeFeatures(recordedFeatures)) },
+    [SERVING_CART]: { name: "Serving cart", fake: cartDocument() },
     [EMPTY.first]: { name: "First place", fake: Fake.makeFakeOnshape([]) },
     [EMPTY.second]: { name: "Second place", fake: Fake.makeFakeOnshape([]) },
     [SIZED_ROBOT]: { name: "Bracket", fake: sharedDocument() },
@@ -480,6 +496,9 @@ export const start = async (options: {
   };
   remember();
   let person: Site.User | undefined;
+  let keepsCasters = false;
+  const cartOf = (features: typeof cartFeatures, tables: Parameters<typeof sharedSize>[0]) =>
+    cartParts(features, (size) => sharedSize(tables, size), keepsCasters);
   let sealsHoles = false;
   let addsHole = false;
   let refusesScripts = false;
@@ -608,6 +627,9 @@ export const start = async (options: {
               elementType: "PARTSTUDIO",
               microversionId: versionOf([features, looks.get(`${documentId} ${pinned}`)]),
             },
+            ...(documentId === SERVING_CART
+              ? [{ id: SIZES.tab, name: SIZES.name, elementType: "VARIABLESTUDIO" }]
+              : []),
             ...(documentId === SHARED || documentId === SIZED_ROBOT
               ? [
                   { id: SIZES.tab, name: SIZES.name, elementType: "VARIABLESTUDIO" },
@@ -620,6 +642,32 @@ export const start = async (options: {
             ...(itsRobot?.tabs ?? []),
             ...fake.assemblyTabs(),
           ]);
+        }
+        if (documentId === SERVING_CART) {
+          const { tables } = fake.atVersion(pinned!)!;
+          const parts = cartOf(features, tables);
+          if (path.startsWith("/parts/"))
+            return answer(
+              parts.map(({ id, name }) => ({
+                partId: id,
+                name,
+                bodyType: "solid",
+                elementId: EID,
+                microversionId: pinned,
+                partIdentity: `identity of ${id}`,
+                configurationId: "",
+              })),
+            );
+          if (path.endsWith("/featurescript")) return answer(cartMakers(features, parts));
+          if (path.endsWith("/tessellatededges")) return answer(cartShape(parts).edges);
+          if (path.endsWith("/gltf")) {
+            response.writeHead(200, {
+              "content-type": "model/gltf-binary",
+              "x-api-version": "v17",
+              ...headers,
+            });
+            return void response.end(cartShape(parts).glb());
+          }
         }
         if (path.startsWith("/parts/")) {
           const [red, green, blue] = Buffer.from(bracket.color, "base64");
@@ -854,6 +902,25 @@ export const start = async (options: {
     withholdShape: (withholds: boolean) => void (withholdsShape = withholds),
     /** From now on Onshape does not say which feature made a face. */
     refuseScripts: (refuses: boolean) => void (refusesScripts = refuses),
+    cart: documents[SERVING_CART]!.fake,
+    /** From now on Onshape leaves the casters in the cart that a draft deletes, and says that all is fine. */
+    keepCasters: (keeps: boolean) => void (keepsCasters = keeps),
+    /** Main is as it was made, whatever an earlier chapter merged. */
+    resetCart: () => {
+      const { fake } = documents[SERVING_CART]!;
+      fake.edit(fake.mainId, "starts over", () => cartFeatures);
+      fake.editTable(fake.mainId, SIZES.tab, () => cartSizes);
+      keepsCasters = false;
+    },
+    /** The cart as someone looking at main in Onshape would see it. */
+    cartInMain: () => {
+      const { studio, tables } = documents[SERVING_CART]!.fake.main();
+      const parts = cartOf(studio.features, tables);
+      return {
+        casters: parts.filter(({ name }) => name === "Caster module").map(({ id }) => id),
+        top: Math.round(Math.max(...parts.map((one) => one.position[2] + one.size[2] / 2)) * 1_000),
+      };
+    },
     /** The size main has now, as someone looking at Onshape would see it. */
     mainSize: (name: keyof typeof FEATURES) => sizeOf(fake.main().studio.features, name),
     /** Someone else changes a size in main, in Onshape itself. */
