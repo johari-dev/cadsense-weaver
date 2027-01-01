@@ -1,10 +1,14 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { CadBatchId, OnshapeElementId, OnshapeFeatureId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import { createCadStills } from "../store/cadStills";
+import type { CadViewer } from "../viewer/cadViewerTypes";
+import { cadPanelSlots, type CadModelSlotProps } from "./slots";
 import { batchOf, CHANGES, draftOf, MOVED, rebuiltHere } from "../../../test/fakeCad";
-import { threadWithHistory } from "../../../test/fakeEnvironment";
-import { act } from "../../../test/render";
+import { ENVIRONMENT_ID, threadWithHistory } from "../../../test/fakeEnvironment";
+import { act, fakeTimers } from "../../../test/render";
 import {
   SLOW,
   button,
@@ -23,12 +27,28 @@ import {
 const lastView = page.getByText("Loading the model. This is your last view of it.");
 const open = (name: string, world: Parameters<typeof openPanel>[0]) =>
   openPanel(world, { on: threadWithHistory(name, 1), others: [stuckThread] });
-/** Leaves and comes back, when the server has forgotten its drawing and has a newer revision. */
+// Measure is enabled before the viewer hands back the picture. Read it as a fresh window would.
+const saved = async (name: string, revision: number | "synced" = draft.revision) => {
+  const thread = scopeThreadRef(ENVIRONMENT_ID, threadWithHistory(name, 1).id);
+  const key = scopedThreadKey(thread);
+  const stills = createCadStills();
+  if (revision === "synced") {
+    await expect.poll(() => stills.get(key + ":synced"), SLOW).not.toBeNull();
+    return;
+  }
+  await expect
+    .poll(async () => (await stills.get(key + ":local"))?.draft?.revision, SLOW)
+    .toBe(revision);
+};
+
+/** Leave and come back once the draft has a last view, unless the test needs to leave without one. */
 const reopen = async (
   app: Awaited<ReturnType<typeof open>>,
   name: string,
   world: Parameters<typeof app.cad.set>[0],
+  savedRevision: number | null = draft.revision,
 ) => {
+  if (savedRevision !== null) await saved(name, savedRevision);
   await app.goTo(stuckThread);
   await act(() => app.cad.set(world));
   await app.goTo(threadWithHistory(name, 1));
@@ -51,7 +71,7 @@ it("never shows another part studio's drawing, although its revision lies betwee
   });
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
-  await reopen(app, name, forgotten);
+  await reopen(app, name, forgotten, other.revision);
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
 });
@@ -71,7 +91,7 @@ it("does not take Onshape's shape of a temporary branch for the draft's last dra
   });
   await expect.poll(app.model, SLOW).toBe("batch");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
-  await reopen(app, name, forgotten);
+  await reopen(app, name, forgotten, null);
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
 });
@@ -130,10 +150,53 @@ it.each(["goes on", "has ended"])(
       ...(rebuild === "has ended" && rebuilt(withoutPreview(5))),
     });
     await expect.element(button("Stop"), SLOW).toBeVisible();
-    expect(app.model()).toBe("local");
-    await expect.element(rebuild === "goes on" ? lastView : endedView).toBeVisible();
+    await expect.element(rebuild === "goes on" ? lastView : endedView, SLOW).toBeVisible();
+    await expect.poll(app.model, SLOW).toBe("local");
   },
 );
+
+it("shows Main when capture takes too long and the last view on the next visit", async () => {
+  const name = "reopened-slow-capture";
+  const live = Promise.withResolvers<CadViewer>();
+  const { Model } = cadPanelSlots;
+  using _restore = { [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }) };
+  Object.assign(cadPanelSlots, {
+    Model: (props: CadModelSlotProps) => (
+      <Model {...props}>
+        {(...args) => {
+          if (args[1]) live.resolve(args[1]);
+          return props.children(...args);
+        }}
+      </Model>
+    ),
+  });
+  await using app = await open(name, { draft, ...rebuilt(null, 3) });
+  await expect.poll(app.model, SLOW).toBe("synced");
+  const viewer = await live.promise;
+  const capture = viewer.capture;
+  const reply = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => reply.resolve() };
+  using _held = vi.spyOn(viewer, "capture").mockImplementation(async () => {
+    const picture = await capture();
+    await reply.promise;
+    return picture;
+  });
+  await act(() => app.cad.set(drawn));
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await reopen(app, name, forgotten, null);
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await expect.element(lastView).not.toBeInTheDocument();
+  await expect.element(endedView).not.toBeInTheDocument();
+  reply.resolve();
+  await saved(name);
+  expect(app.model()).toBe("synced");
+  await expect.element(lastView).not.toBeInTheDocument();
+  await reopen(app, name, forgotten);
+  await expect.element(lastView, SLOW).toBeVisible();
+  expect(app.model()).toBe("local");
+});
 
 it("waits for the draft's history rather than show Main from memory before its last view", async () => {
   const name = "reopened-late-history";
@@ -143,22 +206,24 @@ it("waits for the draft's history rather than show Main from memory before its l
   await main.click();
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await saved(name, "synced");
   await now.click();
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await saved(name);
   await app.goTo(stuckThread);
   const history = Promise.withResolvers<void>();
   using _release = { [Symbol.dispose]: () => history.resolve() };
   app.cad.holdDrafts(history.promise);
   await act(() => app.cad.set(forgotten));
   const seen = new Set<ReturnType<typeof app.model>>();
+  // Keep the history deadline from expiring while a slow browser paints these frames.
+  using _timers = fakeTimers();
   await app.goTo(threadWithHistory(name, 1));
   // Every frame is looked at, because one frame with Main is the failure.
-  // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests
-  const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
   for (let frames = 0; frames < 30; frames += 1) {
     seen.add(app.model());
-    await act(frame);
+    await act(() => vi.advanceTimersToNextFrame());
   }
   await act(() => history.resolve());
   await expect.element(lastView, SLOW).toBeVisible();
@@ -365,7 +430,7 @@ it("keeps no last view of a part without a Main to go to instead", async () => {
   await using app = await open(name, { draft: own, ...rebuilt(rebuiltHere(3)) });
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
-  await reopen(app, name, { draft: { ...own, revision: 5 }, ...rebuilt(withoutPreview(5)) });
+  await reopen(app, name, { draft: { ...own, revision: 5 }, ...rebuilt(withoutPreview(5)) }, null);
   await expect.element(app.panel, SLOW).toBeVisible();
   await expect.poll(app.model).toBeNull();
   await expect.element(endedView).not.toBeInTheDocument();
