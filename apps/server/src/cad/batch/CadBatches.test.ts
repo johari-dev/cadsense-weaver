@@ -1,5 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- reads the saved batch inside a synchronous write hook and saves the report after the last test.
 /** Runs the real batch code against a stand-in Onshape. Every step it saw goes to `apps/server/.logs/cad-batches.md`. */
+import { deletionPicks } from "../local/deleteParts.ts";
+import { strip } from "../local/estimateFixture.ts";
+import { writeModelFile } from "../models/writeModelFile.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
@@ -400,6 +403,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     withdrawn: new Set<NonNullable<CadLocalResult["partly"]>>(),
     /** The parts in the drawing with that model id. */
     drawnParts: {} as Record<string, ReadonlyArray<string>>,
+    /** Onshape's shape of the last sync. */
+    synced: null as Uint8Array | null,
     missingBase: false,
     failedDrawing: null as Deferred.Deferred<void> | null,
     bodyReads: 0,
@@ -1065,7 +1070,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           }),
         headerForSend: () => Effect.die("unused"),
         checkSizesForPick: () => Effect.die("unused"),
-        drawingFile: () => Effect.die("unused"),
+        drawingFile: () => Effect.sync(() => comparing.synced),
         partsOfDrawing: (_, model) =>
           Effect.sync(
             () =>
@@ -17422,6 +17427,8 @@ const listed = (
   world: World,
   before: ReadonlyArray<string> | null,
   after: ReadonlyArray<string> | null,
+  /** Only the lists of this tab. */
+  tab = "",
 ) => {
   const isOfMain = ({ path }: OnshapeCall) => path.includes(world.onshape.main().microversion);
   for (const [isMain, ids] of [
@@ -17429,7 +17436,7 @@ const listed = (
     [false, after],
   ] as const)
     world.onshape.interfere({
-      on: (call) => listsParts(call) && isOfMain(call) === isMain,
+      on: (call) => listsParts(call) && call.path.includes(tab) && isOfMain(call) === isMain,
       answer: ({ path }) =>
         ids === null
           ? { status: 404, body: [] }
@@ -17474,6 +17481,192 @@ const drawsHere = Effect.fnUntraced(function* (
     ...(missesParts && { missesParts: true }),
   });
 });
+
+// S: a part is still in Onshape although the user deleted it. S1 nobody says so and it is merged, S2 a deletion that
+// worked is asked about, S3 it is said of the wrong one of two, S4 another Part Studio or a restart loses it, S5 an id
+// that only looks right, S6 another call to Onshape.
+const importedBlocks = [feature("Boss", "importDerived", "Blocks", [])];
+const withMirror = [
+  ...importedBlocks,
+  feature("mirror1", "mirror", "Mirror", []),
+  feature("cleanup1", "deleteBodies", "Cleanup", []),
+];
+const shapeOf = (copies: ReadonlyArray<string> = []) =>
+  writeModelFile(
+    [...THREE, ...copies].map((id, i) => ({
+      ...strip(id, [i / 5, i / 5 + 0.1]),
+      name: `Block ${id}`,
+    })),
+    new Map(),
+    {
+      partColors: {},
+      faceFeatureIds: {},
+      solidParts: Object.fromEntries([...THREE, ...copies].map((id) => [id, true])),
+      bodyQueries: { solids: [...THREE, ...copies], createdBy: { Boss: THREE, mirror1: copies } },
+    },
+  );
+/** The deletion that the agent's tool writes for this part. */
+const toolDeletes = (part: string, featureId = "deletePart1", file = shapeOf()) =>
+  addLast(
+    feature(featureId, "deleteBodies", `Delete Block ${part}`, [
+      {
+        btType: "BTMParameterQueryList-148",
+        parameterId: "entities",
+        queries: [
+          {
+            btType: "BTMIndividualQuery-138",
+            queryString: `query=${deletionPicks(file, importedBlocks, [part])[0]!.query};`,
+          },
+        ],
+      },
+    ]),
+  );
+for (const [title, change, drawn, after, left] of [
+  ["the only one", toolDeletes("middle"), ["left", "right"], THREE, "middle"],
+  [
+    "one of two",
+    all(toolDeletes("middle"), toolDeletes("right", "deletePart2")),
+    ["left"],
+    ["left", "right"],
+    "right",
+  ],
+] as const)
+  for (const isMirrored of [false, true])
+    scenario(
+      `one click: S1 S3 a deleted part that Onshape keeps, ${title}, is asked about (un-mirrored: ${isMirrored})`,
+      (world) =>
+        Effect.gen(function* () {
+          const copies = isMirrored ? ["copy0", "copy1"] : [];
+          world.comparing.synced = shapeOf(copies);
+          world.change(all(remove("mirror1"), remove("cleanup1"), change));
+          yield* drawsHere(world, drawn);
+          listed(world, [...THREE, ...copies], after);
+          yield* world.sendAll;
+          const { state, plan } = yield* waits(world, "ready-to-merge", "feature");
+          if (state._tag !== "ready-to-merge") return assert.fail(describeState(state));
+          const [problem, ...others] = state.problems;
+          assert.deepEqual(others, []);
+          assert.deepInclude(problem, {
+            name: `Delete Block ${left}`,
+            status: "WARNING",
+            reason: "The part is still there in Onshape.",
+            brokenBefore: false,
+            operationIndex: plan.operations.findIndex(
+              (one) => "feature" in one && one.feature.name === `Delete Block ${left}`,
+            ),
+          });
+          // S6
+          assert.lengthOf(world.onshape.calls.filter(listsParts), 2);
+          yield* world.restart;
+          assert.deepEqual((yield* world.rested).state, state);
+          yield* world.merge;
+          assert.strictEqual((yield* world.landed).state._tag, "merged");
+        }),
+      isMirrored ? withMirror : importedBlocks,
+    );
+
+for (const isMirrored of [false, true])
+  scenario(
+    `one click: S2 deletions that worked are merged without a question (un-mirrored: ${isMirrored})`,
+    (world) =>
+      Effect.gen(function* () {
+        const copies = isMirrored ? ["copy0", "copy1"] : [];
+        world.comparing.synced = shapeOf(copies);
+        world.change(
+          all(
+            remove("mirror1"),
+            remove("cleanup1"),
+            toolDeletes("middle"),
+            toolDeletes("right", "deletePart2"),
+          ),
+        );
+        yield* drawsHere(world, ["left"]);
+        listed(world, [...THREE, ...copies], ["left"]);
+        yield* world.sendAll;
+        const { state } = yield* world.rested;
+        assert.strictEqual(state._tag, "merged", describeState(state));
+      }),
+    isMirrored ? withMirror : importedBlocks,
+  );
+
+// S7: Onshape has already checked the draft when the user clicks, and the Send takes that over.
+for (const isMirrored of [false, true])
+  for (const [title, after, restarts] of [
+    ["stays", THREE, false],
+    ["stays, after a restart", THREE, true],
+    ["is gone", ["left", "right"], false],
+    ["is gone, after a restart", ["left", "right"], true],
+  ] as const)
+    scenario(
+      `one click: S7 checked before the click, the deleted part ${title} (un-mirrored: ${isMirrored})`,
+      (world) =>
+        Effect.gen(function* () {
+          const copies = isMirrored ? ["copy0", "copy1"] : [];
+          world.comparing.synced = shapeOf(copies);
+          world.change(all(remove("mirror1"), remove("cleanup1"), toolDeletes("middle")));
+          world.comparing.drawnParts.bodies = ["left", "right"];
+          world.comparing.check = NOT_HERE;
+          yield* world.built(false, {
+            modelId: "bodies",
+            features: [],
+            made: [],
+            doubtful: [],
+            leftOut: [],
+            bodyPreview: true,
+          });
+          listed(world, [...THREE, ...copies], after);
+          assert.strictEqual((yield* previewed(world))._tag, "ready");
+          if (restarts) yield* world.restart;
+          // Each list is only answered once.
+          listed(world, [...THREE, ...copies], after);
+          yield* world.sendAll;
+          const { state } = yield* world.rested;
+          if (!restarts) assert.lengthOf(world.onshape.calls.filter(isCreateBranch), 1);
+          const expected = after === THREE ? "ready-to-merge" : "merged";
+          assert.strictEqual(state._tag, expected, describeState(state));
+        }),
+      isMirrored ? withMirror : importedBlocks,
+    );
+
+// S5: then nobody knows for certain which part was meant.
+for (const [title, change, isShapeThere] of [
+  ["another feature changed as well", setValue("moved1", "distance", "9 mm"), true],
+  ["the shape of the last sync is gone", all(), false],
+] as const)
+  scenario(
+    `one click: S5 nothing is said about a deleted part when ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        world.comparing.synced = isShapeThere ? shapeOf() : null;
+        world.change(all(change, toolDeletes("middle")));
+        yield* drawsHere(world, ["left", "right"]);
+        listed(world, THREE, THREE);
+        yield* world.sendAll;
+        const { state } = yield* world.rested;
+        assert.strictEqual(state._tag, "merged", describeState(state));
+      }),
+    [...importedBlocks, feature("moved1", "transform", "Moved", [quantity("distance", "5 mm")])],
+  );
+
+scenario(
+  "document Send: S4 it is said of which Part Studio the part is that stays",
+  (world) =>
+    Effect.gen(function* () {
+      world.comparing.synced = shapeOf();
+      world.comparing.check = NOT_HERE;
+      world.change(addLast(feature("note1", "transform", "Note", [])));
+      world.editOther(SIDE, toolDeletes("middle"));
+      listed(world, THREE, THREE, SIDE);
+      yield* world.sendAll;
+      const { state } = yield* world.rested;
+      if (state._tag !== "ready-to-merge") return assert.fail(describeState(state));
+      assert.deepEqual(
+        state.problems.map(({ name, reason }) => [name, reason]),
+        [["Arm / Delete Block middle", "The part is still there in Onshape."]],
+      );
+    }),
+  importedBlocks,
+);
 
 for (const [title, after, gone] of [
   ["D1 a second part is gone", ["left"], ["Block right"]],
