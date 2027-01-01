@@ -486,7 +486,16 @@ const handlersWith = (
       const { early, lag } = yield* settled;
       const named = part === undefined ? null : yield* inspectPart(id, part);
       const remote = named && "features" in named ? named : null;
-      const draft = remote ? null : (named?.draft ?? (yield* readDraft));
+      const draft = remote
+        ? null
+        : (named?.draft ??
+          (yield* (yield* CadMirror.CadMirror)
+            .readDraft({ threadId: id, withRestore: true })
+            .pipe(Effect.mapError(toFailure))));
+      const undo =
+        draft && "restore" in draft && typeof draft.restore === "number"
+          ? { restore: draft.restore }
+          : {};
       const revision = named?.revision ?? draft!.revision;
       const workingFeatures = remote?.features ?? draft!.workingFeatures;
       const manifest = draft?.manifest;
@@ -504,6 +513,7 @@ const handlersWith = (
           return yield* invalid(`The draft has no feature ${featureId}. ${why}`.trim());
         return {
           revision,
+          ...undo,
           ...sent,
           ...featurePage(feature, cursor),
           usedBy: bounded(usersOf(workingFeatures, feature).map(nameOf)),
@@ -542,6 +552,7 @@ const handlersWith = (
       );
       return {
         revision,
+        ...undo,
         ...sent,
         partStudio: remote
           ? "Source tab, " +
@@ -561,13 +572,62 @@ const handlersWith = (
     }).pipe(withUserWords),
   ),
   cad_edit: McpToolAccess.actsAsCaller(
-    ({ revision: asked, part, edits: written, steps }) =>
+    ({ revision: asked, part, edits: written, steps, restore }) =>
       Effect.gen(function* () {
         const startedAt = yield* Clock.currentTimeMillis;
         const mirror = yield* CadMirror.CadMirror;
         const thread = yield* threadId;
         const left = (byMs: number) =>
           Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, byMs - (now - startedAt)));
+        if (restore !== undefined) {
+          if (written || steps !== undefined || part !== undefined || typeof asked !== "number")
+            return yield* invalid(
+              "Use restore alone with the answer’s final draft revision. Nothing was saved.",
+            );
+          const saved = yield* mirror
+            .updateDraft({ threadId: thread, revision: asked, operations: [] }, "agent", {
+              restoreAnswer: restore,
+            })
+            .pipe(
+              Effect.catch((error) => {
+                if (error._tag === "CadRequestError") {
+                  if (error.reason === "draft-changed")
+                    return Effect.fail(
+                      invalid(
+                        "The draft changed since that answer. Ask the user which edits to keep. Nothing was saved.",
+                      ),
+                    );
+                  if (error.reason === "nothing-to-apply")
+                    return Effect.fail(
+                      invalid(
+                        "This part already matches that revision. Ask the user which change to undo. Nothing was saved.",
+                      ),
+                    );
+                  if (error.reason === "draft-has-edits")
+                    return Effect.fail(
+                      invalid(
+                        "That revision cannot undo one answer here. It may include newer work, changes in another part or missing history. Ask the user what to undo. Nothing was saved.",
+                      ),
+                    );
+                  if (error.reason === "unknown-version")
+                    return Effect.fail(
+                      invalid(
+                        "That revision is outside the saved history of this part. Check the number with cad_read. After sync, Send or a long answer, ask the user before changing anything. Nothing was saved.",
+                      ),
+                    );
+                }
+                return refusal(error);
+              }),
+              Effect.tap(scheduleCheck(thread)),
+            );
+          return {
+            revision: saved.revision,
+            changes: [
+              `Restored the draft before that answer (revision ${restore}). Assembly placements, if any, stay in place.`,
+            ],
+            problems: [],
+          };
+        }
         if ((steps === undefined) === (written === undefined))
           return yield* invalid("Send either steps or edits. Nothing was saved.");
         const body = typeof asked === "number" && steps?.trim() === "delete" ? part : undefined;
@@ -905,6 +965,7 @@ const handlersWith = (
           ),
           Effect.map((answer) => ({
             ...answer,
+            ...(drawn.restore !== undefined && { restore: drawn.restore }),
             ...(notices.length && { preview: notices }),
             ...((ready.deletionWarning || pickWarning || customWarning || unverified.length) && {
               warning: [

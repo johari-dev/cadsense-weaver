@@ -2176,6 +2176,30 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       });
     };
 
+    it.effect("refuses to restore an answer across Send even with the new revision", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const first = yield* world.import();
+        world.request.now = MessageId.make("build");
+        const answer = yield* addFeature(world.mirror, "One");
+        expect(answer.restore).toBe(first);
+        const click = yield* world.draft;
+        world.onshape.edit(click.workingFeatures);
+        yield* refresh(world, click);
+        const after = yield* world.draft;
+        expect(
+          yield* Effect.flip(
+            world.mirror.updateDraft(
+              { threadId, revision: after.revision, operations: [] },
+              "agent",
+              { restoreAnswer: first },
+            ),
+          ),
+        ).toEqual(requestError("unknown-version"));
+        expect(yield* world.draft).toEqual(after);
+      }),
+    );
+
     it.effect.each(["append", "edit prefix", "after transform"] as const)(
       "preserves only the drawing before a checked body suffix (%s)",
       (mode) =>
@@ -5832,6 +5856,68 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     const { revision } = yield* mirror.readDraft({ threadId });
     yield* mirror.restoreMilestone({ threadId, milestoneId, revision });
   });
+
+  it.effect("refuses to restore only one tab of a multi-part answer", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* world.import();
+      world.request.now = MessageId.make("both");
+      const first = yield* addFeature(world.mirror, "One");
+      const before = yield* world.mirror.importPartStudio(
+        { threadId, url: URL.replace(ELEMENT, OTHER_TAB) },
+        { revision: first.revision, picked: true, during: (replace) => replace },
+      );
+      const second = yield* addFeature(world.mirror, "Two");
+      expect.soft(second.restore).toBeUndefined();
+      expect(
+        yield* Effect.flip(
+          world.mirror.updateDraft(
+            { threadId, revision: second.revision, operations: [] },
+            "agent",
+            { restoreAnswer: before },
+          ),
+        ),
+      ).toEqual(requestError("draft-has-edits"));
+    }),
+  );
+
+  it.effect("restores one answer after restart, including the names from a joined edit", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* world.import();
+      const { mirror, request } = world;
+      const before = yield* mirror.readDraft({ threadId });
+      request.now = MessageId.make("build");
+      const { revision } = yield* addFeature(mirror, "One");
+      const look = {
+        madeBy: id("One"),
+        nth: 0,
+        name: "Plate",
+        given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] },
+      } as const;
+      const named = yield* mirror.updateDraft(
+        { threadId, revision, operations: [], partLooks: [look] },
+        "agent",
+        { joinsLast: true },
+      );
+      expect((yield* world.draft).partLooks).toEqual([look]);
+      expect(named.restore).toBe(before.revision);
+      const restarted = yield* world.restart;
+      request.now = MessageId.make("undo");
+      const restored = yield* restarted.updateDraft(
+        { threadId, revision: named.revision, operations: [] },
+        "agent",
+        { restoreAnswer: before.revision },
+      );
+      expect(yield* restarted.readDraft({ threadId })).toEqual({
+        ...before,
+        revision: restored.revision,
+      });
+      const [head] = yield* restarted.readHistory({ threadId });
+      expect(head?.redoTo).toBe(named.revision);
+      expect(yield* requestsIn(restarted)).toEqual([["build", 2, false]]);
+    }),
+  );
 
   it.effect(
     "Q13 a step that joins the edit before it is the same version and the same message",

@@ -256,7 +256,9 @@ export class CadMirror extends Context.Service<
     readonly committedSizes: (input: CadThreadInput) => Stream.Stream<CommittedSizes>;
     /** Fast confirmation of a saved snapshot. Otherwise reopen the copy normally. */
     readonly isCurrentSize: (threadId: ThreadId, draft: CadDraft) => Effect.Effect<boolean>;
-    readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
+    readonly readDraft: (
+      input: CadThreadInput & { readonly withRestore?: true },
+    ) => Effect.Effect<CadDraft & { readonly restore?: number }, CadLocalError>;
     /**
      * With `joinsLast`, it belongs to the edit that made `revision`, and one undo takes back both. That one
      * has to be the caller's own.
@@ -264,8 +266,8 @@ export class CadMirror extends Context.Service<
     readonly updateDraft: (
       input: CadUpdateDraftInput,
       author: CadDraftAuthor,
-      about?: Pick<LocalCopies.About, "joinsLast">,
-    ) => Effect.Effect<CadUpdateDraftResult, CadLocalError>;
+      about?: Pick<LocalCopies.About, "joinsLast" | "restoreAnswer">,
+    ) => Effect.Effect<CadUpdateDraftResult & { readonly restore?: number }, CadLocalError>;
     /**
      * Runs an agent's edit that is saved in more than one step, and lets `settled` know of it from the first
      * moment. It keeps nobody from editing meanwhile: the revision tells one edit from another.
@@ -2453,8 +2455,11 @@ const make = Effect.gen(function* () {
 
   const readDraft: CadMirror["Service"]["readDraft"] = Effect.fn("CadMirror.readDraft")(function* ({
     threadId,
+    withRestore,
   }) {
-    return draftOf(yield* copyLock.withLock(threadId, openExisting(threadId)));
+    const copy = yield* copyLock.withLock(threadId, openExisting(threadId));
+    const restore = withRestore ? answerStart(copy)?.revision : undefined;
+    return { ...draftOf(copy), ...(restore !== undefined && { restore }) };
   });
 
   const readDocument: CadMirror["Service"]["readDocument"] = Effect.fn("CadMirror.readDocument")(
@@ -2493,6 +2498,28 @@ const make = Effect.gen(function* () {
       // One can begin while another is waited for.
     ).pipe(Effect.repeat({ while: () => running.has(threadId) }), Effect.asVoid);
 
+  // A message can take several saves. A newer user edit, another
+  // message, a tab projection or an untracked save breaks the chain.
+  const answerStart = (copy: LocalCopies.OpenCopy) => {
+    const before = copy.history[0]?.answerBefore;
+    if (before === undefined) return undefined;
+    const answer = copy.requests.find((r) => r.before === before);
+    if (
+      !answer ||
+      copy.document?.others.some((tab) =>
+        tab.requests.some((r) => r.messageId === answer.messageId),
+      )
+    )
+      return undefined;
+    const at = copy.history.findIndex((v) => v.revision === before);
+    return at > 0 &&
+      copy.history
+        .slice(0, at)
+        .every((v) => v.author === "agent" && !v.documentStep && v.answerBefore === before)
+      ? copy.history[at]
+      : undefined;
+  };
+
   const updateDraft: CadMirror["Service"]["updateDraft"] = Effect.fn("CadMirror.updateDraft")(
     function* (
       { threadId, revision, operations, variableChanges: wanted, partLooks, step },
@@ -2507,8 +2534,38 @@ const make = Effect.gen(function* () {
           : about?.joinsLast && last?.revision === revision
             ? last.messageId
             : yield* asked.current(threadId);
+      let restore: number | undefined;
       const saved = yield* Effect.gen(function* () {
         const copy = yield* openExisting(threadId);
+        let restored: CadDraft["workingFeatures"] | undefined;
+        if (about?.restoreAnswer !== undefined) {
+          if (copy.revision !== revision) return yield* refuse("draft-changed");
+          if (
+            author !== "agent" ||
+            step ||
+            operations.length ||
+            wanted ||
+            partLooks ||
+            about.joinsLast
+          )
+            return yield* refuse("invalid-edit");
+          const target = about.restoreAnswer;
+          const requested = copy.history.find((v) => v.revision === target);
+          if (!requested) return yield* refuse("unknown-version");
+          const before = answerStart(copy);
+          if (!before || before.revision !== target)
+            return yield* refuse(
+              requested.contentId === copy.history[0]?.contentId
+                ? "nothing-to-apply"
+                : "draft-has-edits",
+            );
+          const prior = yield* copies.readVersion(threadId, before.fileId ?? before.contentId);
+          // This is a whole saved list. A diff of the features alone
+          // cannot describe moving an addition past another one.
+          restored = regainIds(copy.baseFeatures, prior.features);
+          wanted = prior.variableChanges;
+          partLooks = prior.partLooks ?? [];
+        }
         const sent = sizesBeforeSend(threadId, copy.revision);
         let values = wanted;
         if (copy.revision !== revision) {
@@ -2526,12 +2583,13 @@ const make = Effect.gen(function* () {
           // Undo sends a whole version. A missing row there meant the old
           // base value. An agent names only the rows it is setting.
           const implicit = author === "user" ? sent.originals : copy.variableChanges;
+          const requested = wanted;
           if (author === "user" || sent.carried)
             values = [
-              ...wanted,
+              ...requested,
               ...implicit.filter(
                 ({ elementId, name }) =>
-                  !wanted.some((row) => row.elementId === elementId && row.name === name),
+                  !requested.some((row) => row.elementId === elementId && row.name === name),
               ),
             ];
         }
@@ -2540,7 +2598,9 @@ const make = Effect.gen(function* () {
             return yield* refuse("invalid-edit");
           return yield* copies.step(threadId, copy, step);
         }
-        const workingFeatures = applyOperations(copy.workingFeatures, operations);
+        const workingFeatures = restored
+          ? Result.succeed(restored)
+          : applyOperations(copy.workingFeatures, operations);
         if (Result.isFailure(workingFeatures)) return yield* refuse(workingFeatures.failure);
         if (workingListProblem(copy.baseFeatures, workingFeatures.success) !== null)
           return yield* refuse("invalid-edit");
@@ -2584,7 +2644,9 @@ const make = Effect.gen(function* () {
           partLooks: looksOn(workingFeatures.success, partLooks ?? inherited),
         };
         const request =
-          author === "agent" ? yield* noteRequest(threadId, copy, next, messageId) : null;
+          author === "agent" && about?.restoreAnswer === undefined
+            ? yield* noteRequest(threadId, copy, next, messageId)
+            : null;
         const committed = yield* copies.saveAndOpen(threadId, copy, next, {
           author,
           history: "continue",
@@ -2592,7 +2654,8 @@ const make = Effect.gen(function* () {
           ...about,
         });
         const now = committed.revision;
-        if (sent && wanted && !operations.length && !partLooks?.length) {
+        restore = answerStart(committed)?.revision;
+        if (sent && !restored && wanted && !operations.length && !partLooks?.length) {
           // Keep the drawing separately from the right to cross the merge.
           // An undo, a stale write, or a change to a carried draft consumes it.
           const crossed = copy.revision !== revision;
@@ -2625,7 +2688,7 @@ const make = Effect.gen(function* () {
         return now;
       }).pipe((edit) => copyLock.withLock(threadId, edit));
       yield* announce(threadId);
-      return { revision: saved };
+      return { revision: saved, ...(restore !== undefined && { restore }) };
     },
   );
 
@@ -2646,11 +2709,19 @@ const make = Effect.gen(function* () {
       const { history } = yield* copyLock.withLock(threadId, openExisting(threadId));
       const kept = new Set<number | null>(history.map(({ revision }) => revision));
       // Undo and redo end where the history does.
-      return history.map(({ requests: _own, fileId: _file, documentStep: _step, ...version }) => ({
-        ...version,
-        undoTo: kept.has(version.undoTo) ? version.undoTo : null,
-        redoTo: kept.has(version.redoTo) ? version.redoTo : null,
-      }));
+      return history.map(
+        ({
+          requests: _own,
+          fileId: _file,
+          documentStep: _step,
+          answerBefore: _answer,
+          ...version
+        }) => ({
+          ...version,
+          undoTo: kept.has(version.undoTo) ? version.undoTo : null,
+          redoTo: kept.has(version.redoTo) ? version.redoTo : null,
+        }),
+      );
     },
   );
 
@@ -2661,7 +2732,7 @@ const make = Effect.gen(function* () {
       const { history, baseFeatures } = yield* openExisting(threadId);
       const found = history.find((candidate) => candidate.revision === revision);
       if (found === undefined) return yield* refuse("unknown-version");
-      const { requests: _own, fileId, ...version } = found;
+      const { requests: _own, fileId, answerBefore: _answer, ...version } = found;
       const { features, ...others } = yield* copies.readVersion(
         threadId,
         fileId ?? version.contentId,
