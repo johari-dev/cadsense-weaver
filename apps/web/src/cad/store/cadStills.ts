@@ -2,6 +2,14 @@ import { LRUCache } from "../../lib/lruCache";
 import type { CadCamera, CadCapture } from "../viewer/cadViewerTypes";
 import type { EncodedStill, EncodeRequest } from "./encodeStill.worker";
 
+/** `key` tells the part, its version and the history of the draft apart. A thread can have had many. */
+export interface DraftOfStill {
+  readonly key: string;
+  /** The part and its version alone, for as long as nobody knows the history. */
+  readonly part: string;
+  readonly revision: number;
+}
+
 /** The last view of a thread's model, at full quality, with what it takes to show it live again. */
 export interface CadStill {
   readonly modelId: string;
@@ -10,6 +18,8 @@ export interface CadStill {
   readonly isClay: boolean;
   /** Whether all of the model was in it. */
   readonly isWhole: boolean;
+  /** Which edit of which draft it shows. Only for a drawing that this computer made of one. */
+  readonly draft?: DraftOfStill | undefined;
   /** Already painted, so putting it in the page shows it in that same frame. */
   readonly picture: HTMLCanvasElement;
 }
@@ -31,6 +41,8 @@ interface StoredStill {
   readonly isClay?: boolean;
   /** Missing in stills from before a part that grew was fitted. */
   readonly isWhole?: boolean;
+  /** Missing in stills of Main, and in those from before a draft was reopened on its own. */
+  readonly draft?: DraftOfStill | undefined;
   readonly savedAt: number;
 }
 
@@ -144,6 +156,7 @@ export function createCadStills() {
       camera: stored.camera,
       isClay: stored.isClay ?? false,
       isWhole: stored.isWhole ?? false,
+      draft: stored.draft,
       picture: paint(await createImageBitmap(stored.image)),
     };
     // A newer view may have been captured while this one was decoding.
@@ -189,9 +202,15 @@ export function createCadStills() {
       );
     },
 
-    put: async (key: string, modelId: string, { camera, isWhole, image, inColor }: CadCapture) => {
+    put: async (
+      key: string,
+      modelId: string,
+      { camera, isWhole, image, inColor }: CadCapture,
+      draft?: DraftOfStill,
+    ) => {
       const isClay = inColor !== null;
-      const still: CadStill = { modelId, camera, isClay, isWhole, picture: paint(image) };
+      const about = { modelId, camera, isClay, isWhole, draft };
+      const still: CadStill = { ...about, picture: paint(image) };
       memory.set(key, still, decodedBytes(still));
       const encoded = await attempt(encode(still.picture, inColor));
       // Newer views make this one pointless to keep.
@@ -199,7 +218,7 @@ export function createCadStills() {
       tiles.set(key, { modelId, tile: encoded.tile });
       for (const report of watchers.get(key) ?? []) report();
       const savedAt = Date.now();
-      await attempt(write({ key, modelId, camera, isClay, isWhole, ...encoded, savedAt }));
+      await attempt(write({ key, ...about, ...encoded, savedAt }));
     },
 
     /** Calls `report` after each new tile for this key, until the returned function is called. */

@@ -1,4 +1,4 @@
-import { CadBatchId, OnshapeElementId } from "@t3tools/contracts";
+import { CadBatchId, OnshapeElementId, OnshapeFeatureId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -34,6 +34,7 @@ import {
   sizeDraft,
   withoutPreview,
   isSeen,
+  socket,
 } from "../../../test/cadShapeTest";
 
 // An Undo and typing the old value both leave no rows on the old base. The
@@ -890,6 +891,172 @@ it.each([false, true])(
     await expect.poll(app.model, SLOW).toBe("synced");
   },
 );
+
+// The server forgets its drawing when the app closes. Until it has rebuilt the draft, Main is
+// neither what the user saw last nor what they are working on.
+it("reopens a draft on its own last drawing, not on Main", async () => {
+  const on = threadWithHistory("thread-reopened-draft", 1);
+  const lastView = page.getByText("Loading the model. This is your last view of it.");
+  await using app = await openPanel(
+    { draft, ...rebuilt(rebuiltHere(3)) },
+    { on, others: [stuckThread] },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  // Main has an older view of its own.
+  await main.click();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await app.goTo(stuckThread);
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(null) }));
+  const count = app.asked.length;
+  await app.goTo(on);
+  await expect.element(lastView, SLOW).toBeVisible();
+  expect(app.model()).toBe("local");
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  await expect.element(main).toHaveAttribute("aria-pressed", "false");
+  await act(() => app.cad.set(rebuilt(null, 5)));
+  await expect.element(lastView).toBeVisible();
+  // Naming changes as not drawn would be wrong of a picture that has most of them.
+  expect(page.getByText(/drawn yet/).elements()).toHaveLength(0);
+  expect(app.model()).toBe("local");
+  await act(() => app.cad.set(rebuilt(rebuiltHere(5))));
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  expect(app.model()).toBe("local");
+  expect(app.asked.slice(count).some(({ _tag }) => _tag === "synced")).toBe(false);
+  await expect.element(lastView).not.toBeInTheDocument();
+});
+
+// The panel must never go back to an older robot by itself. Only the user may choose Main.
+it.each(["hangs", "ends without a drawing", "names what is missing", "never starts"])(
+  "keeps a reopened draft on screen until the user chooses Main (rebuild %s)",
+  async (how) => {
+    const on = threadWithHistory("thread-reopened-" + how.replaceAll(" ", "-"), 1);
+    await using app = await openPanel(
+      { draft, ...rebuilt(rebuiltHere(3)) },
+      { on, others: [stuckThread] },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await app.goTo(stuckThread);
+    await act(() =>
+      app.cad.set({
+        draft: draftOf(CHANGES, 5),
+        ...rebuilt(null, how === "never starts" ? null : 5),
+      }),
+    );
+    const count = app.asked.length;
+    const isLoading = page.getByText("Loading the model. This is your last view of it.");
+    const text = () => app.panel.element().textContent;
+    {
+      using _clock = fakeTimers();
+      await app.goTo(on);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(isLoading.elements()).toHaveLength(1);
+      if (how === "ends without a drawing")
+        await act(() => app.cad.set(rebuilt(withoutPreview(5))));
+      if (how === "names what is missing") {
+        const { source } = draft.manifest!;
+        const features = [
+          { featureId: OnshapeFeatureId.make("plate"), name: "Plate", drawn: false },
+        ];
+        const coverage = { source, features, sizes: [] };
+        await act(() => app.cad.set(rebuilt(withoutPreview(5, { coverage }))));
+      }
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(app.model()).toBe("local");
+      expect(now.element()).toHaveAttribute("aria-pressed", "true");
+      expect(isLoading.elements()).toHaveLength(how === "hangs" ? 1 : 0);
+      if (how !== "hangs") {
+        expect(text()).toContain("This is your last view of the model.");
+        expect(text()).toContain(
+          how === "never starts" ? "Some changes may not be visible." : "No preview of changes",
+        );
+        expect(text()).not.toContain("Plate");
+      }
+      // What the picture shows is the draft, and not the part as it is in Onshape.
+      expect(text()).not.toContain("without your changes");
+      expect(app.asked.slice(count).some(({ _tag }) => _tag === "synced")).toBe(false);
+    }
+    await main.click();
+    await expect.poll(app.model, SLOW).toBe("synced");
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await expect.element(main).toHaveAttribute("aria-pressed", "true");
+  },
+);
+
+it.each(["while it rebuilds", "after an answer without one"])(
+  "replaces a reopened draft's last view with a drawing that comes minutes later, %s",
+  async (when) => {
+    const on = threadWithHistory("thread-late-" + when.split(" ")[0], 1);
+    await using app = await openPanel(
+      { draft, ...rebuilt(rebuiltHere(3)) },
+      { on, others: [stuckThread] },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    await app.goTo(stuckThread);
+    await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(null, 5) }));
+    const count = app.asked.length;
+    {
+      using _clock = fakeTimers();
+      await app.goTo(on);
+      if (when.startsWith("after")) await act(() => app.cad.set(rebuilt(withoutPreview(5))));
+      await act(() => vi.advanceTimersByTimeAsync(600_000));
+    }
+    expect(app.model()).toBe("local");
+    await expect.element(button("Measure")).not.toBeInTheDocument();
+    await act(() => app.cad.set(rebuilt(rebuiltHere(5))));
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
+    expect(app.model()).toBe("local");
+    expect(app.asked.slice(count)).toMatchObject([{ _tag: "local", draftRevision: 5 }]);
+  },
+);
+
+it("says that it reconnects over a reopened draft's last view, and not that it loads", async () => {
+  const on = threadWithHistory("thread-reopened-offline", 1);
+  await using app = await openPanel(
+    { draft, ...rebuilt(rebuiltHere(3)) },
+    { on, others: [stuckThread] },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await app.goTo(stuckThread);
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 5), ...rebuilt(null, 5) }));
+  await app.goTo(on);
+  const isLoading = page.getByText("Loading the model. This is your last view of it.");
+  await expect.element(isLoading, SLOW).toBeVisible();
+  const network = Promise.withResolvers<void>();
+  using _network = { [Symbol.dispose]: () => network.resolve() };
+  await act(() => socket.drop(network.promise));
+  const offline = app.panel.getByText("Reconnecting... This is your last view of the model.");
+  await expect.element(offline, SLOW).toBeVisible();
+  expect(isLoading.elements()).toHaveLength(0);
+  expect(app.model()).toBe("local");
+  // It connects again by itself, and then goes on where it was.
+  await act(() => network.resolve());
+  await expect.element(isLoading, SLOW).toBeVisible();
+  await main.click();
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+});
+
+it("does not call Main the last view of a draft that it stands in for", async () => {
+  const on = threadWithHistory("thread-reopened-on-main", 1);
+  await using app = await openPanel({ draft: draftOf([], 1) }, { on, others: [stuckThread] });
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await app.goTo(stuckThread);
+  const download = Promise.withResolvers<void>();
+  using _release = { [Symbol.dispose]: () => download.resolve() };
+  app.waiting.for = download.promise;
+  await act(() => app.cad.set({ draft, ...rebuilt(null, 3) }));
+  await app.goTo(on);
+  await expect.element(page.getByText("Loading the model", { exact: true }), SLOW).toBeVisible();
+  expect(page.getByText(/your last view/).elements()).toHaveLength(0);
+});
 
 // Resizing briefly adds an identical canvas over the interactive one.
 async function clickCanvas(viewer: CadViewer) {

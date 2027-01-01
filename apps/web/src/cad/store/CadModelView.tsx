@@ -197,6 +197,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
     props.source,
     revision,
     props.comparing,
+    props.earlier,
   ]);
   const estimateId = props.estimate?.modelId;
   const requested = useRef(request);
@@ -233,8 +234,8 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the model outside React for as long as the panel shows this thread
   useLayoutEffect(() => {
     if (!host.current) return;
-    const nameOf = ({ source, revision: asked, comparing }: CadModelRequest) =>
-      JSON.stringify([environmentId, threadId, source, asked, comparing]);
+    const nameOf = ({ source, revision: asked, comparing, earlier }: CadModelRequest) =>
+      JSON.stringify([environmentId, threadId, source, asked, comparing, earlier]);
     const model = cadModels.open({ environmentId, threadId }, host.current, (next) => {
       visible.current =
         next.phase === "live" || next.phase === "still"
@@ -262,6 +263,8 @@ export function CadModelView<Source extends CadShownSource, Facts>(
       comparing: props.comparing,
       isHeld: props.isHeld ?? false,
       keepView: props.keepView ?? false,
+      earlier: props.earlier,
+      drawnFrom: props.drawnFrom,
     }),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- before the effect below, so that they are known when the store tells what is on screen
@@ -278,6 +281,13 @@ export function CadModelView<Source extends CadShownSource, Facts>(
     show();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another attempt asks for the same again
   }, [request, estimateId, props.isHeld, attempt]);
+  const drawnFrom = props.drawnFrom && JSON.stringify(props.drawnFrom);
+  const label = useEffectEvent(() => opened.current?.label(props.drawnFrom));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- after the effect above, because the draft's history can come after its drawing, which must not be asked for again because of that
+  useLayoutEffect(() => {
+    label();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- what is known by now about the drawing that was asked for
+  }, [drawnFrom]);
 
   return (
     <div className="relative size-full">

@@ -22,7 +22,12 @@ import {
   type CadViewerFailure,
 } from "../viewer/cadViewerTypes";
 import type { CadShownSource } from "../panel/slots";
-import { type CadModelState, createCadModelStore, type OpenCadModel } from "./cadModelStore";
+import {
+  type CadModelRequest,
+  type CadModelState,
+  createCadModelStore,
+  type OpenCadModel,
+} from "./cadModelStore";
 import { createCadStills } from "./cadStills";
 import { CadServerLostError } from "./downloadModel";
 
@@ -287,6 +292,17 @@ async function setUp(options: { readonly limit?: number } = {}) {
   let holdReads: Promise<void> | undefined;
   let holdDownloads: Promise<void> = Promise.resolve();
   let answersAtOnce = false;
+  /** Pictures on the disk that are never found, nor said to be missing. */
+  let lostOnDisk: string | null = null;
+  const createStills = () => {
+    const stills = createCadStills();
+    const never = new Promise<never>(() => {});
+    return {
+      ...stills,
+      get: (key: string) =>
+        lostOnDisk !== null && key.endsWith(lostOnDisk) ? never : stills.get(key),
+    };
+  };
   const createStore = () =>
     createCadModelStore({
       createViewer: async () => {
@@ -314,7 +330,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
         if (revoked.delete(file.modelId)) throw new Error("The model download failed with 404.");
         return new TextEncoder().encode(file.modelId.padEnd(MODEL_BYTES)).buffer;
       },
-      stills: createCadStills(),
+      stills: createStills(),
       gpuLimitBytes: options.limit ?? MODEL_BYTES * 10,
     });
   let store = createStore();
@@ -336,12 +352,19 @@ async function setUp(options: { readonly limit?: number } = {}) {
         ? (state.onScreen?.revision ?? null)
         : null;
   };
-  const show = (source: CadShownSource, revision: string, isHeld = false) => {
+  const show = (
+    source: CadShownSource,
+    revision: string,
+    isHeld = false,
+    earlier?: CadModelRequest["earlier"],
+  ) => {
     told.asked = revision;
     opened!.show({
       source,
       revision,
       isHeld,
+      earlier,
+      drawnFrom: source._tag === "local" ? { key: "a", part: "p" } : undefined,
       modelId: source._tag === "local" ? source.modelId : undefined,
     });
   };
@@ -389,12 +412,17 @@ async function setUp(options: { readonly limit?: number } = {}) {
     prepare: (id: string, source = synced, revision = "1") =>
       store.prepare(thread(id), source, revision),
     /** Opens a thread the way the panel does, within one task. */
-    open: (id: string, source: CadShownSource = synced, revision = "1") => {
+    open: (
+      id: string,
+      source: CadShownSource = synced,
+      revision = "1",
+      earlier?: CadModelRequest["earlier"],
+    ) => {
       // As the panel does when its thread changes.
       opened?.close();
       states.length = 0;
       opened = store.open(thread(id), host, listen);
-      show(source, revision);
+      show(source, revision, false, earlier);
     },
     /** A second panel in the page, as a popped-out thread has. */
     openBeside: (id: string, page = document) => {
@@ -414,7 +442,8 @@ async function setUp(options: { readonly limit?: number } = {}) {
         },
       };
     },
-    show: (source: CadShownSource, revision = "1") => show(source, revision),
+    show: (source: CadShownSource, revision = "1", earlier?: CadModelRequest["earlier"]) =>
+      show(source, revision, false, earlier),
     confirm: (modelId: string, matches: string, pending = false) => {
       told.asked = modelId;
       opened!.show({
@@ -440,10 +469,17 @@ async function setUp(options: { readonly limit?: number } = {}) {
           );
         });
       }),
+    /** Another local drawing, of a draft with this name. */
+    ask: (source: CadShownSource, revision: string, draft: string) => {
+      opened!.show({ source, revision });
+      opened!.label({ key: draft, part: "p" });
+    },
     close: () => opened!.close(),
     atSend: (id: string) => store.viewAtSend(thread(id)),
     /** The server's answers no longer take a frame, so nothing has to wait for the page to paint. */
     answerAtOnce: () => void (answersAtOnce = true),
+    /** Of the pictures whose key ends like this. */
+    loseDisk: (ending: string) => void (lostOnDisk = ending),
     holdReads: () => {
       const held = Promise.withResolvers<void>();
       holdReads = held.promise;
@@ -714,6 +750,147 @@ it("shows a prepared still at once and then the live model at the same view", as
   expect(await app.until("live")).toEqual(["red"]);
   expect(app.states).toEqual(["loading", "still", "live"]);
   expect(app.fake.shows.at(-1)).toEqual({ modelId: "red", camera: view(2) });
+});
+
+// Main must not stand in for a draft whose last drawing is still here, not even for one frame.
+it("shows a draft's last drawing and view after a restart until its rebuild is drawn", async () => {
+  await using app = await setUp();
+  const local = (modelId: Color, draftRevision: number): CadModelSource => ({
+    _tag: "local",
+    draftRevision,
+    modelId,
+  });
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  app.models.set("a", "blue");
+  app.show(local("blue", 6), "blue");
+  await app.until("live");
+  app.fake.orbit(2);
+  await app.saved();
+
+  app.restart();
+  app.models.set("a", "red");
+  app.reads.length = 0;
+  app.open("a", synced, "1", { part: "p", draft: null, to: 9 });
+  await app.saved();
+  expect(app.seen()).toBeNull();
+  app.show(synced, "1", { part: "p", draft: "a", to: 9 });
+  expect(await app.until("earlier")).toEqual(["blue"]);
+  await app.saved();
+  expect([app.seen(), app.reads]).toEqual(["blue", []]);
+  app.models.set("a", "green");
+  app.show(local("green", 9), "green");
+  expect(await app.until("live")).toEqual(["blue", "green"]);
+  expect(app.fake.shows.at(-1)).toMatchObject({ modelId: "green", camera: view(2) });
+
+  // One from before the last sync, or of another part, is of another draft, so Main is all there is.
+  app.restart();
+  app.models.set("a", "red");
+  app.open("a", synced, "1", { part: "p", draft: "b", to: 11 });
+  const pictures = await app.until("live");
+  expect(pictures).not.toContain("green");
+  expect(pictures.at(-1)).toBe("red");
+});
+
+it("shows a prepared Main at once when there is no last drawing of the draft", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  app.restart();
+  await app.prepare("a");
+  const answer = app.holdReads();
+  app.open("a", synced, "1", { part: "p", draft: "a", to: 9 });
+  expect(await app.until("still")).toContain("red");
+  answer();
+  await app.until("live");
+});
+
+it.each(["the draft's", "Main's"])(
+  "draws Main when %s last view cannot be looked up",
+  async (whose) => {
+    await using app = await setUp();
+    app.models.set("a", "red");
+    app.loseDisk(whose === "Main's" ? ":synced" : ":local");
+    app.open("a", synced, "1", { part: "p", draft: "a", to: 9 });
+    await vi.waitFor(() => expect(app.states.at(-1)).toBe("live"), { timeout: 5000 });
+    expect(app.seen()).toBe("red");
+  },
+);
+
+/** A panel that shows the last drawing of draft "a", and then hears of an edit of an unknown draft. */
+const inDoubt = async (app: Awaited<ReturnType<typeof setUp>>, isAnew = false) => {
+  app.models.set("a", "blue").set("b", "green");
+  app.open("a", { _tag: "local", draftRevision: 6, modelId: "blue" } as CadModelSource, "blue");
+  await app.until("live");
+  await app.saved();
+  app.restart();
+  app.models.set("a", "red");
+  app.open("a", synced, "1", { part: "p", draft: "a", to: 9 });
+  await app.until("earlier");
+  app.show(synced, "1", { part: "p", draft: null, to: 10, isAnew });
+};
+
+it("takes a picture away while its panel is paused, once it may be of another draft for a second", async () => {
+  await using app = await setUp();
+  await inDoubt(app);
+  expect(app.seen()).toBe("blue");
+  const beside = app.openBeside("b");
+  await beside.until("live");
+  await vi.waitFor(() => expect(app.seen()).not.toBe("blue"), { timeout: 3000 });
+  beside.close();
+  await app.until("live");
+  expect(app.seen()).toBe("red");
+});
+
+it("does not give a doubtful picture another second with every edit", async () => {
+  await using app = await setUp();
+  await inDoubt(app);
+  // The edits come faster than the wait is long, so with a new wait for each it would never end.
+  let to = 11;
+  await vi.waitFor(
+    () => {
+      app.show(synced, "1", { part: "p", draft: null, to: (to += 1) });
+      expect(app.seen()).not.toBe("blue");
+    },
+    { timeout: 4000, interval: 100 },
+  );
+});
+
+it("takes a picture away at once when the draft began anew, and brings it back if it did not", async () => {
+  await using app = await setUp();
+  await inDoubt(app, true);
+  expect(app.seen()).toBeNull();
+  // Only a sync that changed nothing, before an edit of the same draft.
+  app.show(synced, "1", { part: "p", draft: "a", to: 10 });
+  await app.until("earlier");
+  expect(app.seen()).toBe("blue");
+});
+
+// The next drawing can be of another draft, and the one on screen until then is still of its own.
+it("never saves a drawing as one of the draft that is asked for next", async () => {
+  await using app = await setUp();
+  const local = (modelId: Color, draftRevision: number): CadModelSource => ({
+    _tag: "local",
+    draftRevision,
+    modelId,
+  });
+  app.models.set("a", "blue");
+  app.open("a", local("blue", 6), "blue");
+  await app.until("live");
+  await app.saved();
+  const answer = app.holdReads();
+  app.ask(local("green", 8), "green", "b");
+  await app.saved();
+  app.close();
+  answer();
+  app.models.set("a", "red");
+  app.open("a", synced, "1", { part: "p", draft: "b", to: 9 });
+  const pictures = await app.until("live");
+  expect(pictures).not.toContain("blue");
 });
 
 it("switches threads without a flash of color in the clay view, and keeps thumbnails in color", async () => {

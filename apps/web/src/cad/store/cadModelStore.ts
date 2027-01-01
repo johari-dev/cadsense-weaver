@@ -4,7 +4,7 @@ import type { CadViewDirection, ScopedThreadRef } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 
-import type { CadStill, CadStills } from "./cadStills";
+import type { CadStill, CadStills, DraftOfStill } from "./cadStills";
 import { CadServerLostError } from "./downloadModel";
 import { createGpuModels, type DownloadFile, type ModelFile } from "./gpuModels";
 import { observeResize } from "../../lib/observeResize";
@@ -17,6 +17,16 @@ import {
   type CadViewerFailure,
   isCadViewerError,
 } from "../viewer/cadViewerTypes";
+
+/** Whose last drawing may stand in. */
+export interface LastDrawing {
+  readonly part: string;
+  /** Null until it is known. */
+  readonly draft: string | null;
+  readonly to: number;
+  /** The part was synced since the draft that is known, so this one may have begun anew. */
+  readonly isAnew?: boolean;
+}
 
 /** One model that a panel asked for. */
 export interface CadModelRequest extends Pick<
@@ -36,6 +46,13 @@ export interface CadModelRequest extends Pick<
   readonly isHeld?: boolean;
   /** A version chosen explicitly keeps the camera even when the two sizes differ. */
   readonly keepView?: boolean;
+  /**
+   * The draft has no drawing yet, and `source` would only stand in for it. Shows the last view of a drawing
+   * of `draft` instead, up to edit `to`, if there is one. `draft` is null until it is known.
+   */
+  readonly earlier?: LastDrawing | undefined;
+  /** Of which draft a local `source` is a drawing. See `label`. */
+  readonly drawnFrom?: Omit<DraftOfStill, "revision"> | undefined;
 }
 
 export type CadModelState =
@@ -54,6 +71,8 @@ export type CadModelState =
     }
   /** The picture is this model, and cannot be turned yet. */
   | { readonly phase: "still"; readonly modelId: string }
+  /** The last view of the draft, from before the app or panel was opened again. See `earlier`. */
+  | { readonly phase: "earlier" }
   | { readonly phase: "live"; readonly viewer: CadViewer; readonly modelId: string }
   /** The server has no such model. */
   | { readonly phase: "empty" }
@@ -89,6 +108,8 @@ const NEEDS_NEW_VIEWER: ReadonlySet<CadViewerFailure> = new Set([
   "out-of-memory",
   "unexpected",
 ]);
+/** A last view that is not found, or not known to be of this very draft by then, gives way to Main. */
+const LAST_VIEW_WAIT_MS = 1000;
 /** Fade in the first model or fade away its saved picture. */
 const FADE_MS = 240;
 /** A panel being dragged wider settles before its new size is captured. */
@@ -114,6 +135,13 @@ const versionOf = (source: CadPictureSource | CadShownSource, revision: string) 
  */
 const isAheadOf = ({ source, revision }: CadModelRequest, file: { readonly modelId: string }) =>
   source._tag === "assembly" && file.modelId !== revision;
+
+/** Pictures from before only make things quicker, so a database that does not answer holds up nothing. */
+const soon = <T>(still: Promise<T>) =>
+  Promise.race([
+    still,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), LAST_VIEW_WAIT_MS)),
+  ]);
 
 /** Resolves once `view` has painted the page as it is now. A hidden window does not paint. */
 const painted = (view: Window) =>
@@ -145,6 +173,8 @@ export interface OpenCadModel {
    * `revision` must be what the server last pushed, because a still it matches is shown at once.
    */
   readonly show: (request: CadModelRequest) => void;
+  /** Says of which draft the drawing is that was asked for last, once that is known. It never changes after. */
+  readonly label: (draft: Omit<DraftOfStill, "revision"> | undefined) => void;
   readonly close: () => void;
 }
 
@@ -157,6 +187,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
   const { stills } = input;
   /** A panel can reopen before the viewer hands back its last picture. */
   const capturing = new Map<string, Promise<void>>();
+  /** Every drawing of a thread's draft has the same key, whichever edit it is of. */
+  const draftKey = (thread: ScopedThreadRef) => `${scopedThreadKey(thread)}:local`;
+  const isOneOf = ({ draft, to }: NonNullable<CadModelRequest["earlier"]>, still: CadStill) =>
+    still.draft !== undefined && still.draft.key === draft && still.draft.revision <= to;
   const lastStill = async (key: string) => {
     await capturing.get(key);
     return stills.get(key);
@@ -301,6 +335,25 @@ export function createCadModelStore(input: CadModelStoreInput) {
     let discardPending: (() => void) | undefined;
     let lostDownloads = 0;
     let still: CadStill | null = null;
+    /** The still of the draft that stays until any live model is drawn, whichever that turns out to be. */
+    let earlier: CadStill | null = null;
+    /**
+     * From when the draft is another edit than the one whose history is known, until that is. One time for
+     * all of it, which neither another edit nor another panel makes longer.
+     */
+    let doubt: { readonly timer: ReturnType<typeof setTimeout>; isOver: boolean } | null = null;
+    const isInDoubt = ({ part, draft, isAnew }: LastDrawing, still: CadStill) =>
+      draft === null && !isAnew && !doubt?.isOver && still.draft?.part === part;
+    /** By request, because the drawing on screen can be of another draft than the one that comes next. */
+    const labels = new WeakMap<CadModelRequest, Omit<DraftOfStill, "revision">>();
+    /** What a picture of this may stand in for later. Onshape's shape of a temporary branch is no drawing. */
+    const draftIn = (request: CadModelRequest): DraftOfStill | undefined => {
+      const { source } = request;
+      const label = labels.get(request) ?? request.drawnFrom;
+      return source._tag === "local" && !source.preview && label
+        ? { ...label, revision: source.draftRevision }
+        : undefined;
+    };
     // Only the two versions in this open part, and only as long as the GPU keeps them.
     const versions = new Map<"synced" | "local", { version: string; file: DownloadFile }>();
     const versionOfPart = ({ source, revision, modelId }: CadModelRequest) =>
@@ -329,6 +382,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       readonly viewer: CadViewer;
       readonly key: string;
       readonly file: DownloadFile;
+      readonly draft: DraftOfStill | undefined;
       readonly stopCapturing: () => void;
     } | null = null;
 
@@ -344,7 +398,11 @@ export function createCadModelStore(input: CadModelStoreInput) {
           host.append(next.picture);
         }
       }
-      if (next !== null) onState({ phase: "still", modelId: next.modelId });
+      if (next === null) earlier = null;
+      else
+        onState(
+          next === earlier ? { phase: "earlier" } : { phase: "still", modelId: next.modelId },
+        );
     };
     const forgetDrawn = () => {
       drawn?.stopCapturing();
@@ -374,14 +432,14 @@ export function createCadModelStore(input: CadModelStoreInput) {
 
     const capture = async () => {
       if (drawn === null) return;
-      const { viewer, key, file } = drawn;
+      const { viewer, key, file, draft } = drawn;
       // Take pictures at once, but put them in order even if the worker answers out of order.
       const previous = capturing.get(key);
       const ready = Promise.withResolvers<void>();
       capturing.set(key, ready.promise);
       const [, view] = await Promise.all([previous, viewer.capture().catch(() => null)]);
       // put adds the picture to memory at once. Reopening needn't wait for encoding or disk.
-      const saving = view && stills.put(key, file.modelId, view);
+      const saving = view && stills.put(key, file.modelId, view, draft);
       ready.resolve();
       if (capturing.get(key) === ready.promise) capturing.delete(key);
       await saving;
@@ -403,6 +461,21 @@ export function createCadModelStore(input: CadModelStoreInput) {
     const start = async (request: CadModelRequest, signal: AbortSignal) => {
       const { source, revision, estimate, replacesEstimate } = request;
       const key = stillKey(thread, source);
+      if (request.earlier && live === null) {
+        const drawing = await soon(lastStill(draftKey(thread)));
+        if (signal.aborted) return;
+        if (drawing && isOneOf(request.earlier, drawing)) {
+          earlier = drawing;
+          return setStill(drawing);
+        }
+        // The draft's history usually comes in a moment, and brings another request. So does the end of the wait.
+        if (drawing && request.earlier.draft === null && !doubt?.isOver) {
+          if (drawing.draft?.part === request.earlier.part) return;
+        }
+        view = earlier?.camera ?? view;
+        earlier = null;
+        showSaved(request);
+      }
       const part = source._tag === "local" || source._tag === "synced" ? source._tag : null;
       const previous = part && versions.get(part);
       // Undo can request the exact local version behind an estimate after
@@ -421,7 +494,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         ? ([estimate, null] as const)
         : reuse
           ? ([previous.file, null] as const)
-          : await Promise.all([ask(thread, source, revision, signal), lastStill(key)]);
+          : await Promise.all([ask(thread, source, revision, signal), soon(lastStill(key))]);
       if (signal.aborted) return;
       if (file === null) {
         hideLive();
@@ -434,7 +507,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (isAheadOf(request, file)) return runLater(signal);
       const hasStill = last?.modelId === file.modelId;
       if (live === null) {
-        const current = still?.modelId === file.modelId ? still : hasStill ? last : null;
+        const current =
+          earlier ?? (still?.modelId === file.modelId ? still : hasStill ? last : null);
         if (current !== still) setStill(current);
         if (current === null) waitForNext();
       }
@@ -545,6 +619,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         viewer,
         key,
         file,
+        draft: draftIn(request),
         stopCapturing: viewer.onCameraSettled(() => void capture()),
       };
       followSize();
@@ -557,8 +632,38 @@ export function createCadModelStore(input: CadModelStoreInput) {
     };
 
     /** Shows what the server has already said about this version, and nothing else. */
-    const showKnown = () => {
+    const showKnown = (isStarting = false) => {
       if (live !== null || asked === null) return waitForNext();
+      if (earlier) {
+        const { source, earlier: wanted, drawnFrom } = asked;
+        if (
+          wanted
+            ? isInDoubt(wanted, earlier) || isOneOf(wanted, earlier)
+            : source._tag === "local" &&
+              drawnFrom !== undefined &&
+              drawnFrom.key === earlier.draft?.key
+        )
+          return setStill(earlier);
+        // The draft, its part or the user's choice is another one now, whose model can take long.
+        view = earlier.camera;
+        setStill(null);
+      }
+      if (asked.earlier) {
+        const drawing = stills.peek(draftKey(thread));
+        if (drawing && isOneOf(asked.earlier, drawing)) {
+          earlier = drawing;
+          return setStill(drawing);
+        }
+        // One that is only on the disk is found in a moment, and Main must not come before it.
+        const mayFit = drawing?.draft && asked.earlier.draft === null && !doubt?.isOver;
+        if (drawing ? mayFit : isStarting) {
+          waitForNext();
+          return setStill(null);
+        }
+      }
+      showSaved(asked);
+    };
+    const showSaved = (asked: CadModelRequest) => {
       const key = stillKey(thread, asked.source);
       const answer = known.get(key);
       const isAnswered = answer?.version === versionOf(asked.source, asked.revision);
@@ -609,7 +714,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         drawn &&
         (live.modelId === asked.modelId || versionOfPart(live.request) === versionOfPart(asked));
       if (keepsLive && live) onState({ phase: "live", viewer: live.viewer, modelId: live.modelId });
-      else showKnown();
+      else showKnown(true);
       if (asked === null) return;
       start(asked, signal).catch((error: unknown) => {
         if (signal.aborted) return;
@@ -679,6 +784,14 @@ export function createCadModelStore(input: CadModelStoreInput) {
     panels.push(panel);
     const isCurrent = () => panels.at(-1) === panel;
     return {
+      label: (draft) => {
+        if (draft === undefined || asked === null || asked.drawnFrom || labels.has(asked)) return;
+        labels.set(asked, draft);
+        // Its picture was taken as soon as it was drawn, when this was not known yet.
+        if (drawn === null || live === null || live.request !== asked) return;
+        drawn = { ...drawn, draft: draftIn(live.request) };
+        if (drawn.draft) void capture();
+      },
       show: (request) => {
         if (!panels.includes(panel)) return;
         // Keep the GPU file only while live. Reopening or losing the device
@@ -746,12 +859,25 @@ export function createCadModelStore(input: CadModelStoreInput) {
             version: versionOf(request.source, request.revision),
             modelId: live.modelId,
           });
-          drawn = { ...drawn, key };
+          drawn = { ...drawn, key, draft: draftIn(request) };
           remember(request, drawn.file);
           onState({ phase: "live", viewer: live.viewer, modelId: live.modelId });
           return;
         }
         asked = request;
+        if (request.earlier?.draft !== null) {
+          clearTimeout(doubt?.timer);
+          doubt = null;
+        } else if (doubt === null) {
+          const timer = setTimeout(() => {
+            if (doubt?.timer !== timer) return;
+            doubt.isOver = true;
+            if (live !== null) return;
+            if (isCurrent()) run();
+            else showKnown();
+          }, LAST_VIEW_WAIT_MS);
+          doubt = { timer, isOver: false };
+        }
         lostDownloads = 0;
         if (isCurrent()) run();
         else pause();
@@ -763,9 +889,12 @@ export function createCadModelStore(input: CadModelStoreInput) {
         attempt.abort();
         stopObserving();
         clearTimeout(resizeTimer);
+        clearTimeout(doubt?.timer);
+        doubt = null;
         hideLive();
         still?.picture.remove();
         still = null;
+        earlier = null;
         if (wasCurrent) panels.at(-1)?.resume();
         // Another thread usually opens in this same tick.
         queueMicrotask(() => {

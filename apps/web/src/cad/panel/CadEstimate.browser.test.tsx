@@ -104,7 +104,7 @@ it("keeps Now and Send steady and picking off until the replacement frame", asyn
 });
 
 it("respects Main, resumes Now and sends the saved revision during an estimate", async () => {
-  await using app = await openPanel(world);
+  await using app = await openPanel(world, { on: threadWithHistory("estimate-main", 1) });
   await expect.element(measure, SLOW).toBeEnabled();
   const building = withEstimate(app);
   await act(() => app.cad.set({ rebuild: building }));
@@ -123,7 +123,7 @@ it("respects Main, resumes Now and sends the saved revision during an estimate",
 });
 
 it("rejects mismatched estimates and restores the normal notice when the build is withheld", async () => {
-  await using app = await openPanel(world);
+  await using app = await openPanel(world, { on: threadWithHistory("estimate-mismatched", 1) });
   await expect.element(measure, SLOW).toBeEnabled();
   const building = withEstimate(app);
   await act(() => app.cad.set({ rebuild: building }));
@@ -219,7 +219,10 @@ it.each([
     },
   });
   const prior = order.startsWith("local") ? rebuiltHere(2) : null;
-  await using app = await openPanel({ ...world, ...rebuilt(prior, 3) });
+  await using app = await openPanel(
+    { ...world, ...rebuilt(prior, 3) },
+    { on: threadWithHistory("estimate-typing-" + order.replaceAll(" ", "-"), 1) },
+  );
   await expect.element(measure, SLOW).toBeEnabled();
   await button(/^\d+ features$/).click();
   await button("Variables").click();
@@ -352,7 +355,7 @@ it.each([
 it.each(["automatic", "picked"])(
   "keeps Main available after an estimate download returns 404 (%s)",
   async (mode) => {
-    await using app = await openPanel(world);
+    await using app = await openPanel(world, { on: threadWithHistory("estimate-gone-" + mode, 1) });
     await expect.element(measure, SLOW).toBeEnabled();
     const building = withEstimate(app);
     const relativeUrl = building.estimate.relativeUrl;

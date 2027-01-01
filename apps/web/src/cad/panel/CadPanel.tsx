@@ -44,6 +44,7 @@ import {
 import { useQuietThreadShellSelector } from "../../state/entities";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
+import { useEnvironmentConnection } from "../../state/presentation";
 import { cn, randomUUID } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { endLink, type OpeningLink, stopLink, takeLink, useOpeningLink } from "../chatLinks";
@@ -94,7 +95,7 @@ import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNo
 import { CadRobot } from "./CadRobot";
 import { CadOpenAnother } from "./CadOpenAnother";
 import { CadRobotBar } from "./CadRobotPart";
-import { CadShapeLabel, CadShapeRow, useShapesFolded } from "./CadShapeRow";
+import { type LastView, CadShapeLabel, CadShapeRow, useShapesFolded } from "./CadShapeRow";
 import { canSendWith, needsLinkFor } from "./CadRobotSend";
 import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { useMarkedPlaces } from "./CadShapeCheck";
@@ -131,6 +132,9 @@ interface CadPanelProps {
 
 const NO_REQUESTS: ReadonlyArray<CadRequestState> = [];
 
+/** How long an idle server may take to begin rebuilding a draft before the panel says that nothing comes. */
+const REBUILD_START_MS = 2000;
+
 /** One thread's Part Studio: the model fills the panel and everything else floats over it. */
 export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const { environmentId, threadId } = threadRef;
@@ -159,8 +163,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const rebuildQuery = !visible && sameThread ? { ...active, data: last.data } : active;
   // They are only in the row of shapes, and each edit makes the server read them again.
   const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
-  const draft =
-    useEnvironmentQuery(localCopy.data?.copy ? cadEnvironment.draft(target) : null).data ?? null;
+  const draftQuery = useEnvironmentQuery(
+    localCopy.data?.copy ? cadEnvironment.draft(target) : null,
+  );
+  const draft = draftQuery.data ?? null;
   const historySince = draft?.historySince ?? null;
   const pieces = useEnvironmentQuery(
     assembly === null ? null : cadEnvironment.assemblyPieces(target),
@@ -311,6 +317,21 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     revision: number;
     picture: NonNullable<CadLocalRebuild["retained"]>;
   }>();
+  /** The thread whose draft is on screen as it was last seen, because its rebuild has just begun. */
+  const [earlierIn, setEarlierIn] = useState<string | null>(null);
+  // The server says that it is idle for a moment before it starts on a draft it has forgotten.
+  const [overdueIn, setOverdueIn] = useState<string | null>(null);
+  const { connection } = useEnvironmentConnection(environmentId);
+  const isRebuildKnown = rebuildQuery.data !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer that begins with the server's first answer about this thread
+  useEffect(() => {
+    if (!isRebuildKnown) return;
+    const timer = setTimeout(() => setOverdueIn(threadKey), REBUILD_START_MS);
+    return () => {
+      clearTimeout(timer);
+      setOverdueIn(null);
+    };
+  }, [isRebuildKnown, threadKey]);
   const shownId = (visible && onScreen?.facts.milestone?.milestoneId) || null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat says beside the message which one is on screen
   useEffect(() => {
@@ -808,7 +829,44 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               source.draftRevision === candidate.draftRevision))))
         ? candidate
         : undefined;
-    const offered = isWanted && picked.shape === "synced" ? undefined : estimate;
+    const choseMain = isWanted && picked.shape === "synced";
+    const offered = choseMain ? undefined : estimate;
+    // After a restart, Main is neither what the user saw last nor what they work on, so it never comes
+    // by itself while the draft is rebuilt or after that failed. Only where no rebuild can come, or
+    // where there is no Main to choose instead, the last view would be a dead end.
+    const part = JSON.stringify(partSource);
+    // The copy and the draft come one by one, and the history of one says nothing about the other.
+    const isHistoryKnown =
+      draft?.revision === copy.draftRevision && Equal.equals(draft.manifest?.source, partSource);
+    const earlier =
+      hasChanges &&
+      rebuild !== null &&
+      partSource !== undefined &&
+      source._tag === "synced" &&
+      !choseMain &&
+      !isHeld &&
+      !onScreen &&
+      draftQuery.error === null &&
+      !copy.workingFilesProblem
+        ? {
+            part,
+            draft: isHistoryKnown ? base : null,
+            to: copy.draftRevision,
+            isAnew: draft !== null && draft.manifest?.syncedAt !== copy.onshape?.syncedAt,
+          }
+        : undefined;
+    const hasEnded =
+      rebuild?.rebuilding === null &&
+      (overdueIn === threadKey ||
+        (rebuild.result?.draftRevision === copy.draftRevision && !rebuild.result.referencePending));
+    const lastView: LastView | null =
+      earlierIn !== threadKey || choseMain
+        ? null
+        : connection !== null && connection.phase !== "connected"
+          ? "disconnected"
+          : hasEnded && source._tag === "synced"
+            ? "ended"
+            : "rebuilding";
     const replacement =
       estimatingSize && source._tag === "local" && source.draftRevision === copy.draftRevision
         ? { source: partSource, draftRevision: copy.draftRevision, baseModelId: copy.shapeModelId }
@@ -975,7 +1033,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           shapes={original && liveSource ? [liveSource] : shapes}
           pickedVersion={pickedVersion}
           // What the user has chosen. The label over the model says what they see while they hold a button.
-          shown={!isFlipped ? source._tag : isMilestoneChosen ? "milestone" : wanted._tag}
+          shown={
+            lastView
+              ? "local"
+              : !isFlipped
+                ? source._tag
+                : isMilestoneChosen
+                  ? "milestone"
+                  : wanted._tag
+          }
+          lastView={lastView}
           seen={
             onScreen && {
               source: onScreen.facts.source,
@@ -1004,6 +1071,34 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       !failed &&
       !copy.workingFilesProblem &&
       (rebuild.result?.draftRevision !== copy.draftRevision || !!rebuild.result.referencePending);
+    const facts: CadShapeFacts =
+      (source === retained || (keepLocal && source === before)) && onScreen
+        ? onScreen.facts
+        : {
+            source,
+            base,
+            part: partSource,
+            sizes:
+              source._tag === "local" && source.draftRevision === draft?.revision
+                ? sizesOf(draft)
+                : source._tag === "synced"
+                  ? (restored ?? undefined)
+                  : undefined,
+            ...(source._tag === "synced" &&
+              batch &&
+              restored?.length && {
+                restored: {
+                  receipt: batch,
+                  draftRevision: copy.draftRevision,
+                  revision,
+                  modelId: copy.shapeModelId,
+                },
+              }),
+            studioPicture,
+            ...(source._tag === "batch" && batch && { checkedBranch: batch.checkedBranch }),
+            localResult: result,
+            milestone: isMilestoneShown ? milestone : null,
+          };
     const model = (
       <cadPanelSlots.Model
         threadRef={threadRef}
@@ -1013,6 +1108,12 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         estimate={offered}
         replacesEstimate={replacement}
         keepView={isMilestoneChosen || pickedVersion}
+        earlier={earlier}
+        drawnFrom={
+          source._tag === "local" && isHistoryKnown && facts.base === base
+            ? { key: base, part }
+            : undefined
+        }
         modelId={
           source._tag === "synced"
             ? source === retained && original
@@ -1022,35 +1123,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               ? batch?.checkedModelId
               : source.modelId
         }
-        facts={
-          (source === retained || (keepLocal && source === before)) && onScreen
-            ? onScreen.facts
-            : {
-                source,
-                base,
-                part: partSource,
-                sizes:
-                  source._tag === "local" && source.draftRevision === draft?.revision
-                    ? sizesOf(draft)
-                    : source._tag === "synced"
-                      ? (restored ?? undefined)
-                      : undefined,
-                ...(source._tag === "synced" &&
-                  batch &&
-                  restored?.length && {
-                    restored: {
-                      receipt: batch,
-                      draftRevision: copy.draftRevision,
-                      revision,
-                      modelId: copy.shapeModelId,
-                    },
-                  }),
-                studioPicture,
-                ...(source._tag === "batch" && batch && { checkedBranch: batch.checkedBranch }),
-                localResult: result,
-                milestone: isMilestoneShown ? milestone : null,
-              }
-        }
+        facts={facts}
         isHeld={isFlipped}
       >
         {(phase, viewer, visibleShape, failure, _select, estimating = false, paintedEstimate) => (
@@ -1072,6 +1145,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             pickedVersion={pickedVersion}
             heldByTool={!!isHeld && held.byTool}
             hasRow={row !== null}
+            lastView={lastView}
             restored={!!restored}
             setStatusLine={setStatusLine}
             onRevealWarning={closedWarning && row ? () => setClosedWarning(null) : null}
@@ -1120,6 +1194,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             savedSizePending={savedSizePending}
             provisional={provisional}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
+            onEarlier={(isShown) => setEarlierIn(isShown ? threadKey : null)}
             onCompare={hasBranch && row === null ? showShape : null}
             newOnRobot={
               assembly !== null && newOnRobot > 0 && canSendWith(copy, assembly) ? placing : null
@@ -1488,6 +1563,8 @@ function OpenedPartStudio(props: {
   readonly heldByTool: boolean;
   /** The row of shapes is there, so a label says which one is on screen. */
   readonly hasRow: boolean;
+  /** Of the draft, when that is on screen in place of `source`. */
+  readonly lastView: LastView | null;
   readonly restored: boolean;
   readonly nowPreviewId: CadBatchId | undefined;
   /** The rebuild that made this computer's shape, for when that is on screen. */
@@ -1511,6 +1588,8 @@ function OpenedPartStudio(props: {
   readonly onScreen: CadShapeFacts | null;
   /** Null when nothing is on screen. */
   readonly onSee: (shape: SeenShape | null) => void;
+  /** Whether the last view of the draft is on screen, in place of `source`. */
+  readonly onEarlier: (isShown: boolean) => void;
   /** Null while there is only one model to show, or the row of shapes to choose from. */
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (hold: boolean | "typing") => void;
@@ -1615,6 +1694,10 @@ function OpenedPartStudio(props: {
     return stop;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the facts are a new object in every render, and only their content says that something else is on screen
   }, [phase, shownVersion, onScreen?.localResult, onScreen?.milestone]);
+  const isEarlier = phase === "earlier";
+  const tellEarlier = useEffectEvent(props.onEarlier);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the store knows whether it has a last view of the draft, and the row of shapes has to name it
+  useLayoutEffect(() => tellEarlier(isEarlier), [isEarlier]);
   const forget = useEffectEvent(() => props.onSee(null));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- nothing of it is on screen when the thread opens again
   useLayoutEffect(() => () => forget(), []);
@@ -1822,7 +1905,7 @@ function OpenedPartStudio(props: {
     <>
       {(isPreview && (isGone || (phase === "loading" && !props.pickedVersion))) ||
       (showsSentSizes && source._tag === "synced" && phase === "loading") ||
-      (floatingSend && isLoading(phase)) ? null : (
+      (floatingSend && isLoading(phase) && phase !== "earlier") ? null : (
         <ModelNote
           threadRef={threadRef}
           phase={phase}
@@ -1832,6 +1915,8 @@ function OpenedPartStudio(props: {
           isUnbuilt={isUnbuilt}
           isBlank={isBlank}
           isInOnshape={props.syncedAt !== null}
+          hasChanges={!!copy?.operationCount}
+          lastView={props.lastView}
         />
       )}
       {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
@@ -2356,7 +2441,8 @@ function DraftControls(props: {
   );
 }
 
-const isLoading = (phase: CadModelPhase) => phase === "loading" || phase === "still";
+const isLoading = (phase: CadModelPhase) =>
+  phase === "loading" || phase === "still" || phase === "earlier";
 
 /** A send is under way, or was merged and not read into the part yet. Until then main is newer because of it. */
 const isSending = (batch: CadBatch | null, draft: CadDraft | null) => {
@@ -2390,9 +2476,27 @@ function ModelNote(props: {
   /** The panel says it in its middle then. */
   readonly isBlank: boolean;
   readonly isInOnshape: boolean;
+  readonly hasChanges: boolean;
+  readonly lastView: LastView | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  if (props.phase === "earlier") {
+    return (
+      <p role="status" className={CAD_NOTE_CLASS}>
+        {props.lastView === "disconnected" ? (
+          <>
+            {gt`Reconnecting...`} <T>This is your last view of the model.</T>
+          </>
+        ) : props.lastView === "ended" ? (
+          // Why nothing newer comes is said by the row of shapes.
+          <T>This is your last view of the model.</T>
+        ) : (
+          <T>Loading the model. This is your last view of it.</T>
+        )}
+      </p>
+    );
+  }
   if (props.source._tag === "local" && !props.source.preview && isLoading(props.phase)) return null;
   switch (props.phase) {
     case "loading":
@@ -2400,6 +2504,9 @@ function ModelNote(props: {
     case "switching":
       return null;
     case "still":
+      // The user may have last seen their draft, which Main only stands in for.
+      if (props.source._tag === "synced" && props.hasChanges)
+        return <LoadingModel key={JSON.stringify(props.source)} />;
       return (
         <p role="status" className={CAD_NOTE_CLASS}>
           <T>Loading the model. This is your last view of it.</T>

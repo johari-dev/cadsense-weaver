@@ -60,7 +60,7 @@ export const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
 export const plainThread = threadWithHistory("thread-without-shapes", 1);
 /** Its model never arrives. */
 export const stuckThread = threadWithHistory("thread-stuck", 1);
-installFakeSocket();
+export const socket = installFakeSocket();
 
 /** A block in one color, with the feature "Plate" named as the maker of every face. */
 async function blockIn(color: ReadonlyArray<number>) {
@@ -96,18 +96,27 @@ interface Opening {
   readonly theme: "dark" | "light";
   readonly localColor: readonly [number, number, number, number];
   readonly on: typeof thread;
+  /** To leave for and come back from. */
+  readonly others: ReadonlyArray<typeof thread>;
   readonly keybindings?: ResolvedKeybindingsConfig;
 }
 
 export async function openPanel(
   world: Partial<CadWorld>,
-  { width = 760, theme = "dark", on = thread, keybindings, localColor }: Partial<Opening> = {},
+  {
+    width = 760,
+    theme = "dark",
+    on = thread,
+    others = [],
+    keybindings,
+    localColor,
+  }: Partial<Opening> = {},
 ) {
   const ref = scopeThreadRef(ENVIRONMENT_ID, on.id);
   const stack = new AsyncDisposableStack();
   stack.use(
     installFakeEnvironment(
-      on === thread ? [thread, stuckThread] : [on],
+      on === thread ? [thread, stuckThread] : [on, ...others],
       keybindings && { keybindings },
     ),
   );

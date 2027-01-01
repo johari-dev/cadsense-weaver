@@ -77,6 +77,12 @@ import { cadPanelSlots, type CadPictureSlotProps } from "./slots";
 
 type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
+/**
+ * Why the draft is on screen as it was last seen, after the app or the panel was opened again: its rebuild
+ * goes on, or cannot be heard of, or has ended without a drawing.
+ */
+export type LastView = "rebuilding" | "disconnected" | "ended";
+
 /** What is on screen, and whether that is what was chosen last, or still loads. Null for nothing. */
 type Seen = {
   readonly repainted: boolean;
@@ -126,6 +132,8 @@ export function CadShapeRow(props: {
   readonly shown: CadShape;
   readonly pickedVersion: boolean;
   readonly seen: Seen;
+  /** Until its rebuild ends, nobody knows which edits the last view of the draft leaves out. */
+  readonly lastView: LastView | null;
   readonly onShow: (shape: CadShape) => void;
   readonly retryPreview: (() => void) | null;
 }) {
@@ -338,13 +346,31 @@ export function CadShapeRow(props: {
   const news: LocalNews | null =
     !copy.operationCount ||
     copy.workingFilesProblem ||
+    (props.lastView !== null && props.lastView !== "ended") ||
     ((pending || props.retained) && props.seen?.repainted)
       ? null
-      : issue
-        ? { title: issue, text: null, isProblem: !!cause }
-        : coverage || (model && preview)
-          ? null
-          : legacy;
+      : props.lastView
+        ? // What is known of any drawing is of another one than this picture. Only the reason counts.
+          cause?._tag === "failed" && headline
+          ? { title: headline, text: null, isProblem: true }
+          : (legacy ?? {
+              title: (
+                <CadPreviewNote
+                  preview={{
+                    _tag: "unavailable",
+                    reason: "unknown",
+                    draftRevision: copy.draftRevision,
+                  }}
+                />
+              ),
+              text: null,
+              isProblem: false,
+            })
+        : issue
+          ? { title: issue, text: null, isProblem: !!cause }
+          : coverage || (model && preview)
+            ? null
+            : legacy;
   const milestoneName = useMilestoneName();
   const [folded, setFolded] = useShapesFolded();
   /** Milestones whose saved previews leave features out. */
@@ -528,7 +554,8 @@ export function CadShapeRow(props: {
     !isDraftShown ||
     (estimated && !issue) ||
     (!issue && props.savedSizePending && !!partly && !preview) ||
-    isOnshapesTurn ||
+    // Nothing else says that the picture is an old one.
+    (isOnshapesTurn && props.lastView === null) ||
     (isOpen && !folded) ||
     (warningKey && warningKey === props.closedWarning)
       ? null
