@@ -81,24 +81,6 @@ export function ShapeDifference(props: {
   );
 }
 
-/** For a shape that is the same, or that nobody could compare. Never says the one for the other. */
-export function ShapeAgrees({ shape }: { readonly shape: CadShapeCheck | undefined }) {
-  switch (shape?._tag) {
-    case "same":
-      return <T>Onshape built the same shape as this computer did.</T>;
-    case "not-compared":
-      // The reason is only for looking into it: each has causes that no short text is true for.
-      return (
-        <T>
-          Weaver could not compare Onshape's shape with one from this computer. Look at the model
-          before you merge.
-        </T>
-      );
-    default:
-      return null;
-  }
-}
-
 /** Marks the places on Onshape's shape for as long as that is on screen. */
 export function useMarkedPlaces(viewer: CadViewer | null, shape: CadShapeCheck | undefined) {
   const found = differs(shape) ? shape : null;

@@ -2606,6 +2606,26 @@
   "bd01f6a77b886c34": ["New warnings in ", ["names"], "."],
   "b602abfc34b8c215": ["Not checked: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver did not check ", ["names"], " in detail."],
+  "e804869f0d945d66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " assembly not checked in detail"],
+        "other": [["count"], " assemblies not checked in detail"]
+      }
+    ]
+  ],
+  "b6105aa103e43736": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Also changes ", ["count"], " other tab"],
+        "other": ["Also changes ", ["count"], " other tabs"]
+      }
+    ]
+  ],
   "51ade2d1bd25d400": [
     "These changes also remove parts you did not delete: ",
     ["names"],
@@ -4273,7 +4293,6 @@
   "0d234fc2460e727b": "Every feature rebuilt on the temporary branch.",
   "f2e057a04a1ae042": "Some features have warnings. Look at them before you merge.",
   "3fb9aa59d0f30584": "Your changes caused no new errors in this Part Studio.",
-  "d05a73d5f14ec1e9": "Merging updates your main workspace.",
   "59238d414677a4b9": "Copies of this part are in an assembly of another document. A merge here would leave them behind.",
   "c6dfec830a803fac": "You can merge once the rebuilt model has loaded and been checked.",
   "11262850675e420b": "The new parts changed after this check. Merging sends them as they were, and only while those are still in their places. To send them as they are now, discard and send again.",
@@ -4282,6 +4301,7 @@
   "59029f69960f9d4b": "Look at the model before you merge, or discard this.",
   "83ceb96c5f367aa8": "Weaver could not check every assembly for lost parts.",
   "b7a81eacea8e3cb7": "They will get the shape that Onshape built, which differs from your preview.",
+  "79cc9926a4500b7c": "Weaver could not compare the shape. Look at the model.",
   "db2491c45e7d72ff": "This cannot be cancelled.",
   "cfac722716a6ec1f": "The merge reached your main workspace, but Weaver has not confirmed yet that the assembly there is the one that was checked. If it stays so, look in Onshape whether each new part is held, and nothing else moved.",
   "baa0adac5266265a": "The merge reached your main workspace, but Weaver has not seen every name and color of your parts there yet. Your draft still has them, and syncing drops them.",
@@ -4640,7 +4660,7 @@
   "f9ecd3da9a5eec18": "Orange shows where.",
   "b9051a0c8a181f6a": "Merging brings Onshape's shape into your main workspace. Look at it first, or let the agent fix the draft.",
   "c6382c9f960ca85f": "Onshape built the same shape as this computer did.",
-  "3a6493181d9b4b7d": "Weaver could not compare Onshape's shape with one from this computer. Look at the model before you merge.",
+  "d1a645e91a3ba601": "Check that only the parts you deleted are gone. Weaver could not check it.",
   "033e93d4d9fd8bce": [["first"], " now overlaps the ", ["second"], "."],
   "44e86d221dc72010": [["name"], " would split into two solids."],
   "ae3bceb09eeaa559": [["name"], " would split into ", ["count"], " solids."],

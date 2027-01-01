@@ -2148,7 +2148,7 @@ function OpenedPartStudio(props: {
           />
         ) : null}
       </InModelHeader>
-      <BatchAnnouncement batch={batch} />
+      <BatchAnnouncement threadRef={threadRef} batch={batch} />
       {asked === null ? null : (
         <CadSyncQuestion
           asked={asked.question}

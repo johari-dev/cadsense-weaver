@@ -150,6 +150,8 @@ const button = (name: string | RegExp, inside: Page | Locator = panel()) =>
   inside.getByRole("button", { name, ...(typeof name === "string" ? { exact: true } : {}) });
 const dialog = () => running.page.getByRole("alertdialog");
 const card = (title: string) => panel().getByRole("region", { name: title, exact: true });
+/** The card shows what needs a look. What went well is one click away. */
+const openChanges = () => card("Ready to merge").locator("summary").click();
 /** The model on screen is live once this gives it an answer for a click. */
 /** What the card is called when Onshape built something else than the preview. */
 const ANOTHER_SHAPE = "Onshape's shape is different";
@@ -977,6 +979,7 @@ chapter("Onshape builds something else", async () => {
     onshape.addHole(false);
     await sendDraft();
     await card("Ready to merge").waitFor();
+    await openChanges();
     await sees("Onshape built the same shape as this computer did.");
     return [check("It is marked", (await orangeOnModel(page, BRANCH_SHAPE)).count > 20, false)];
   });
@@ -2975,6 +2978,7 @@ chapter("New parts on the robot", async () => {
     const before = robot.placed();
     await sendDraft();
     await ready().waitFor();
+    await openChanges();
     await ready().getByText("The 2 new parts are where you placed them.").waitFor();
     await ready().getByText("The new parts are loose. Hold them with mates in Onshape.").waitFor();
     return [
@@ -3051,6 +3055,7 @@ chapter("New parts with no part open", async () => {
   await step("Send is there, and one click brings it to a temporary branch", async (page) => {
     await sendDraft();
     await card("Ready to merge").waitFor();
+    await openChanges();
     await sees("The new part is where you placed it.");
     await seesLiveModel(page);
     return [check("On the robot in main before the merge", robot.placed(), before)];
@@ -3143,6 +3148,7 @@ chapter("A new part for the robot", async () => {
   await step("The empty Part Studio of the robot's document takes both at once", async (page) => {
     await sendTo(Onshape.NEW_ROBOT_LINKS.emptyStudio);
     await card("Ready to merge").waitFor({ timeout: 30_000 });
+    await openChanges();
     await sees("The 2 new parts are where you placed them.");
     await seesLiveModel(page);
     return [
@@ -3203,6 +3209,8 @@ chapter("A new part for the robot", async () => {
   await step("The parts list stays closed on the way to the part and back", async () => {
     await parts().getByRole("button", { name: "Close", exact: true }).click();
     await button("Back to Gusset").click();
+    // An edit that is left here gets its automatic check in the middle of a later chapter.
+    await button(/^Undo/).click();
     await button("Back to Practice robot").click();
     await panel()
       .getByRole("button", { name: /^\d+ parts$/ })
@@ -3355,6 +3363,7 @@ chapter("A bought part on the robot", async () => {
   });
   await step("Both go into Onshape at that version with one merge", async (page) => {
     await sendDraft();
+    await openChanges();
     await ready().getByText("The 2 new parts are where you placed them.").waitFor();
     await button("Merge 2 new parts").click();
     await card("Merged").waitFor();

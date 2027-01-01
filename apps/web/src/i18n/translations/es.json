@@ -2625,6 +2625,28 @@
   "bd01f6a77b886c34": ["Hay nuevas advertencias en ", ["names"], "."],
   "b602abfc34b8c215": ["Sin comprobar: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver no revisó ", ["names"], " en detalle."],
+  "e804869f0d945d66": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ensamblaje sin comprobar en detalle"],
+        "many": [["count"], " ensamblajes sin comprobar en detalle"],
+        "other": [["count"], " ensamblajes sin comprobar en detalle"]
+      }
+    ]
+  ],
+  "b6105aa103e43736": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["También cambia ", ["count"], " pestaña más"],
+        "many": ["También cambia ", ["count"], " pestañas más"],
+        "other": ["También cambia ", ["count"], " pestañas más"]
+      }
+    ]
+  ],
   "51ade2d1bd25d400": [
     "Estos cambios también quitan piezas que no eliminaste: ",
     ["names"],
@@ -4329,7 +4351,6 @@
   "0d234fc2460e727b": "Todas las operaciones se reconstruyeron en la rama temporal.",
   "f2e057a04a1ae042": "Algunas operaciones tienen advertencias. Revísalas antes de fusionar.",
   "3fb9aa59d0f30584": "Tus cambios no causaron errores nuevos en este Part Studio.",
-  "d05a73d5f14ec1e9": "La fusión actualiza tu espacio de trabajo principal.",
   "59238d414677a4b9": "Hay copias de esta pieza en un ensamblaje de otro documento. Si fusionas aquí, se quedarían atrás.",
   "c6dfec830a803fac": "Podrás fusionar cuando el modelo reconstruido se haya cargado y comprobado.",
   "11262850675e420b": "Las piezas nuevas cambiaron después de esta comprobación. La fusión las envía como estaban, y solo mientras sigan en su sitio. Para enviarlas como están ahora, descarta y envía de nuevo.",
@@ -4338,6 +4359,7 @@
   "59029f69960f9d4b": "Revisa el modelo antes de fusionar, o descarta esto.",
   "83ceb96c5f367aa8": "Weaver no pudo comprobar si todos los ensamblajes conservan sus piezas.",
   "b7a81eacea8e3cb7": "Recibirán la forma que construyó Onshape, que difiere de tu vista previa.",
+  "79cc9926a4500b7c": "Weaver no pudo comparar la forma. Revisa el modelo.",
   "db2491c45e7d72ff": "Esto no se puede cancelar.",
   "cfac722716a6ec1f": "La fusión llegó a tu espacio de trabajo principal, pero Weaver aún no ha confirmado que el ensamblaje de allí sea el que se comprobó. Si sigue así, mira en Onshape si cada pieza nueva está sujeta y si no se movió nada más.",
   "baa0adac5266265a": "La fusión llegó a tu espacio de trabajo principal, pero Weaver aún no ha visto allí todos los nombres y colores de tus piezas. Tu borrador aún los tiene, y al sincronizar se pierden.",
@@ -4695,7 +4717,7 @@
   "f9ecd3da9a5eec18": "El naranja muestra dónde.",
   "b9051a0c8a181f6a": "La fusión lleva la forma de Onshape a tu espacio de trabajo principal. Mírala primero o deja que el agente corrija el borrador.",
   "c6382c9f960ca85f": "Onshape construyó la misma forma que este equipo.",
-  "3a6493181d9b4b7d": "Weaver no pudo comparar la forma de Onshape con una de este equipo. Mira el modelo antes de fusionar.",
+  "d1a645e91a3ba601": "Comprueba que solo falten las piezas que eliminaste. Weaver no pudo comprobarlo.",
   "033e93d4d9fd8bce": [["first"], " ahora se superpone con ", ["second"], "."],
   "44e86d221dc72010": [["name"], " se dividiría en dos sólidos."],
   "ae3bceb09eeaa559": [["name"], " se dividiría en ", ["count"], " sólidos."],

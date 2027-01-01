@@ -3673,13 +3673,17 @@ it("N13 N14 N15 sends the part and its new parts from the robot with one click, 
 
   await act(() => app.cad.set({ batch: sentBatch(world) }));
   const ready = page.getByRole("region", { name: "Ready to merge" });
-  await expect.element(ready.getByText("The 2 new parts are where you placed them.")).toBeVisible();
-  await expect.element(ready.getByText(/The other 9 parts are as in main\./)).toBeVisible();
-  await expect
-    .element(ready.getByText("The new parts are loose. Hold them with mates in Onshape."))
-    .toBeVisible();
-  await shot("robot-new-ready");
   await expect.element(ready.getByText("2 new parts go on Practice robot.")).toBeVisible();
+  // For the user to hold them, so it is said before any click.
+  const loose = ready.getByText("The new parts are loose. Hold them with mates in Onshape.");
+  await expect.element(loose).toBeVisible();
+  expect(loose.element().closest(".text-warning-foreground")).not.toBeNull();
+  await ready.getByText("Changes", { exact: true }).click();
+  await expect
+    .element(ready.getByText(/^The 2 new parts are where you placed them\./))
+    .toBeVisible();
+  await expect.element(ready.getByText(/The other 9 parts are as in main\./)).toBeVisible();
+  await shot("robot-new-ready");
   await button("Merge all").click();
   await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   await vi.waitFor(() => expect(sent(app, "merge")).toHaveLength(1));
@@ -3918,9 +3922,9 @@ it("names what a merge would do besides, and what looks different in Onshape", a
     alsoChanged: [{ pieceId: "arm p1", name: "Arm plate <1>", change: "moved" }],
   });
   await using app = await openRobot({ ...world, batch });
-  await expect
-    .element(page.getByText(/This also changes Arm plate <1> in the assembly\./))
-    .toBeVisible();
+  const moves = page.getByText(/This also changes Arm plate <1> in the assembly\./);
+  await expect.element(moves).toBeVisible();
+  expect(moves.element().closest(".text-warning-foreground")).not.toBeNull();
   await expect
     .element(
       page.getByText(/^Tower brace may look different in Onshape than in the assembly here\./),
@@ -4109,6 +4113,25 @@ it("P6 a send for another robot names it and leaves the open one visible", async
   await expect.element(button("Merge all")).toBeVisible();
   await expect.element(send).toBeDisabled();
   await expect.element(send).toHaveAccessibleDescription(/^Finish the last send first/);
+});
+
+it("shows no green check beside the warning that a send is for another robot", async () => {
+  const world = sendable(BRACES);
+  // All the rest is as it should be, so this alone has to make it a warning.
+  const checkedAgainst = world.draft.manifest.source.microversionId;
+  const clean = { ...sentBatch(world, { held: { count: 2, moved: [] } }), checkedAgainst };
+  const on = { ...world.placing.on, elementId: OnshapeElementId.make(id("6")) };
+  const plan = { ...clean.plan, placed: { ...clean.plan.placed!, on, assembly: "Old robot" } };
+  await using app = await openRobot({ ...world, batch: clean });
+  const icon = page
+    .getByRole("region", { name: "Ready to merge" })
+    .getByRole("heading", { name: "Ready to merge" });
+  const isWarning = () => icon.element().querySelector("svg.text-warning-foreground") !== null;
+  await expect.element(icon).toBeVisible();
+  expect(isWarning()).toBe(false);
+  await act(() => app.cad.set({ batch: { ...clean, plan } }));
+  await expect.element(page.getByText(/^This is for Old robot, not for/)).toBeVisible();
+  expect(isWarning()).toBe(true);
 });
 
 it("P6 names the earlier robot while the next one loads", async () => {

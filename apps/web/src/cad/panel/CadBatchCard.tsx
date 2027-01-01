@@ -53,12 +53,12 @@ import {
   problemName,
 } from "./cadStage";
 import { type OpenEdits, OpenEditNote } from "./openEdits";
-import { differs, ShapeAgrees, ShapeDifference, useLargestPlace } from "./CadShapeCheck";
+import { differs, ShapeDifference, useLargestPlace } from "./CadShapeCheck";
 import { CadSyncButton, type SyncQuestion } from "./CadSyncButton";
 import { OpenOnshapeButton, OpenTabInOnshape } from "./OpenOnshapeButton";
 import { OtherAccount, useWrongAccount } from "./OtherAccount";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
-import type { CadActions } from "./useCadActions";
+import { type CadActions, useIsMergeAsked } from "./useCadActions";
 
 interface BatchCardProps {
   readonly batch: CadBatch;
@@ -286,9 +286,17 @@ const MayBeInMain = () => (
   </T>
 );
 
+/** From the click on, because the server can wait for minutes before it says anything. */
+const asMerging = (batch: CadBatch): CadBatch => ({ ...batch, state: { _tag: "merging" } });
+
 /** For screen readers, how a batch stands whenever that changes. */
-export function BatchAnnouncement({ batch }: { readonly batch: CadBatch | null }) {
+export function BatchAnnouncement(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly batch: CadBatch | null;
+}) {
   const title = useBatchTitle();
+  const isAsked = useIsMergeAsked(props.threadRef, props.batch);
+  const batch = isAsked && props.batch ? asMerging(props.batch) : props.batch;
   return (
     <p role="status" className="sr-only">
       {batch === null ? null : title(batch)}
@@ -304,6 +312,8 @@ export function BatchAnnouncement({ batch }: { readonly batch: CadBatch | null }
 function Card(props: {
   readonly batch: CadBatch;
   readonly tone?: keyof typeof TONES;
+  /** Only the icon has the color of the tone. */
+  readonly isTitlePlain?: boolean;
   readonly children: ReactNode;
   readonly buttons?: ReactNode;
 }) {
@@ -322,8 +332,10 @@ function Card(props: {
         "flex max-h-[min(26rem,100%)] w-full flex-col gap-1.5 px-3 py-2 @2xl:w-75",
       )}
     >
-      <h3 className={cn("flex items-start gap-1.5 text-sm font-medium", color)}>
-        {Icon ? <Icon aria-hidden className="mt-0.5 size-4 shrink-0" /> : null}
+      <h3
+        className={cn("flex items-start gap-1.5 text-sm font-medium", !props.isTitlePlain && color)}
+      >
+        {Icon ? <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", color)} /> : null}
         <span className="min-w-0 wrap-anywhere">{title}</span>
       </h3>
       <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain text-muted-foreground">
@@ -733,9 +745,12 @@ const FailedOnNewerMain = ({ batch }: Pick<BatchCardProps, "batch">) =>
   ) : null;
 
 /** Also what the user sees when a merge starts the check over, because someone saved to main. */
-const BuiltOnNewerMain = ({ batch }: Pick<BatchCardProps, "batch">) =>
+const BuiltOnNewerMain = ({
+  batch,
+  className = "text-foreground",
+}: Pick<BatchCardProps, "batch"> & { readonly className?: string }) =>
   !isOnNewerMain(batch) ? null : (
-    <p className="text-foreground">
+    <p className={className}>
       <T>
         Onshape has changed since you last synced, so your changes were put on a newer version. Look
         it over before you merge.
@@ -750,6 +765,10 @@ const NewerLeftOut = () => <T>Your newer changes stay in the draft.</T>;
 /** Then the first line says already that others were in the document. */
 const isAboutOthers = ({ asks }: CadBatch) =>
   asks?.reason === "others-changed" || asks?.reason === "same-look";
+
+/** Then the first line says already that nobody could compare the shape. */
+const saysNotCompared = ({ asks }: CadBatch) =>
+  asks?.reason === "others-changed" && asks.names.length === 0;
 
 /** After a click that was to merge as well: the one reason why it did not, before anything else. */
 function WhyItWaits({
@@ -818,6 +837,17 @@ function WhyItWaits({
   );
 }
 
+const Merging = ({ batch, draft, notices }: BatchCardProps) => (
+  <Card batch={batch}>
+    <p>
+      <T>This cannot be cancelled.</T>
+    </p>
+    <NewerChanges batch={batch} draft={draft} />
+    {notices}
+  </Card>
+);
+
+/** What needs a look is in plain sight. What only went as it should is one click away. */
 function ReadyToMerge(
   props: BatchCardProps & {
     readonly problems: ReadonlyArray<CadFeatureProblem>;
@@ -829,19 +859,24 @@ function ReadyToMerge(
     readonly looks: CadLooksCheck | undefined;
   },
 ) {
-  const { batch, draft, problems, shape } = props;
+  const { batch, draft, problems, shape, alsoChanges } = props;
   const gt = useGT();
   const { finished, warning } = useBatchChecks(batch, props.rebuiltModel);
   const largest = useLargestPlace();
   const unit = lengthUnit(draft?.workingFeatures ?? []);
   const another = differs(shape) ? shape : null;
   const listed = useListed();
+  const [showsDetails, setShowsDetails] = useState(false);
+  // In here, so that the checks of the model and the open list are still there if the merge is refused.
+  if (useIsMergeAsked(props.actions.threadRef, batch))
+    return <Merging {...props} batch={asMerging(batch)} />;
   return (
     <Card
+      isTitlePlain
       tone={
         another ||
         batch.asks ||
-        hasNewerChanges(batch, draft) ||
+        (props.isOnOtherRobot && batch.plan.placed) ||
         hasNewerPlaces(props) ||
         warning !== null ||
         props.leavesCopies ||
@@ -849,11 +884,13 @@ function ReadyToMerge(
         props.otherPartsGone ||
         props.assemblies?.lostParts.length ||
         props.assemblies?.isComplete === false ||
-        props.alsoChanges?.notChecked.length ||
-        props.alsoChanges?.warnings?.length ||
+        alsoChanges?.notChecked.length ||
+        alsoChanges?.warnings?.length ||
         props.placed?.maybeDifferent.length ||
         props.placed?.changedSinceSync.length ||
         props.placed?.held?.moved.length ||
+        props.placed?.alsoChanged.length ||
+        (props.placed && (props.placed.held?.count ?? 0) < props.placed.count) ||
         shape?._tag === "not-compared" ||
         isOnNewerMain(batch) ||
         problems.length > 0 ||
@@ -921,22 +958,21 @@ function ReadyToMerge(
           />
         </>
       ) : null}
-      {another && problems.length === 0 ? null : (
-        <p>
-          {problems.length === 0 ? (
-            <T>Every feature rebuilt on the temporary branch.</T>
-          ) : problems.some(({ brokenBefore }) => !brokenBefore) ? (
+      {shape?._tag === "not-compared" && !saysNotCompared(batch) ? (
+        <p className="text-warning-foreground">
+          <T>Weaver could not compare the shape. Look at the model.</T>
+        </p>
+      ) : null}
+      {problems.length === 0 ? null : (
+        <p className="text-warning-foreground">
+          {problems.some(({ brokenBefore }) => !brokenBefore) ? (
             <T>Some features have warnings. Look at them before you merge.</T>
           ) : (
             <T>Your changes caused no new errors in this Part Studio.</T>
-          )}{" "}
-          {another ? null : (
-            <>
-              <ShapeAgrees shape={shape} /> <T>Merging updates your main workspace.</T>
-            </>
           )}
         </p>
       )}
+      <ProblemList problems={problems} />
       {props.leavesCopies ? (
         <p className="text-warning-foreground">
           <T>
@@ -945,18 +981,40 @@ function ReadyToMerge(
           </T>
         </p>
       ) : null}
-      {isAboutOthers(batch) ? null : <BuiltOnNewerMain batch={batch} />}
+      {isAboutOthers(batch) ? null : (
+        <BuiltOnNewerMain batch={batch} className="text-warning-foreground" />
+      )}
       {finished || props.leavesCopies ? null : (
         <p role="status">
           <T>You can merge once the rebuilt model has loaded and been checked.</T>
         </p>
       )}
       {warning}
-      {props.alsoChanges ? <AlsoChanges {...props.alsoChanges} /> : null}
       {props.otherPartsGone ? <OtherPartsWarning {...props.otherPartsGone} /> : null}
       {props.assemblies ? <AssemblyWarning {...props.assemblies} /> : null}
+      {alsoChanges?.warnings?.length ? (
+        <p className="text-warning-foreground">
+          {gt`New warnings in ${{ names: listed(alsoChanges.warnings) }}.`}
+        </p>
+      ) : null}
+      {alsoChanges?.notChecked.length ? (
+        <p className="text-warning-foreground">
+          {gt`Not checked: ${{ names: listed(alsoChanges.notChecked) }}.`}
+        </p>
+      ) : null}
+      {batch.plan.placed === undefined ? null : (
+        <p>
+          {gt`${plural(
+            { count: batch.plan.placed.count },
+            {
+              one: part`${{ count: batch.plan.placed.count }} new part goes on ${{ robot: batch.plan.placed.assembly }}.`,
+              other: part`${{ count: batch.plan.placed.count }} new parts go on ${{ robot: batch.plan.placed.assembly }}.`,
+            },
+          )}`}
+        </p>
+      )}
       {props.placed ? (
-        <PlacedCheck {...props.placed} showsChanges={props.robot?.showsChanges === true} />
+        <PlacedWarnings {...props.placed} showsChanges={props.robot?.showsChanges === true} />
       ) : null}
       {props.looks === undefined || props.looks.missing.length === 0 ? null : (
         <p className="text-warning-foreground">
@@ -971,24 +1029,16 @@ function ReadyToMerge(
           </T>
         </p>
       ) : null}
-      <ProblemList problems={problems} />
-      {hasNewerChanges(batch, draft) ? (
-        <p className="text-warning-foreground">
-          <NewerLeftOut />
-        </p>
-      ) : (
-        <LaterEdits batch={batch} draft={draft} />
-      )}
-      {props.leavesCopies ? null : <MergeChanges batch={batch} draft={draft} />}
+      <NewerChanges batch={batch} draft={draft} />
+      <CheckDetails {...props} isOpen={showsDetails} onOpenChange={setShowsDetails} />
       {props.notices}
     </Card>
   );
 }
 
-/** What a merge does to the robot. Each of the new parts was compared, and so was everything else on it. */
-function PlacedCheck({
+/** What a merge does to the robot besides putting the new parts where the user wants them. */
+function PlacedWarnings({
   count,
-  others,
   changedSinceSync,
   alsoChanged,
   maybeDifferent,
@@ -1003,28 +1053,11 @@ function PlacedCheck({
   const changed = changedSinceSync.filter(({ change }) => change !== "gone");
   return (
     <>
-      <p>
-        <span className="font-medium text-foreground">
-          {gt`${plural(
-            { count },
-            {
-              one: part`The new part is where you placed it.`,
-              other: part`The ${{ count }} new parts are where you placed them.`,
-            },
-          )}`}
-        </span>{" "}
-        {alsoChanged.length === 0 && moved.length > 0
-          ? null
-          : alsoChanged.length === 0
-            ? gt`${plural(
-                { count: others },
-                {
-                  one: part`The other part is as in main.`,
-                  other: part`The other ${{ count: others }} parts are as in main.`,
-                },
-              )}`
-            : gt`This also changes ${{ names: namesOf(alsoChanged) }} in the assembly.`}
-      </p>
+      {alsoChanged.length === 0 ? null : (
+        <p className="text-warning-foreground">
+          {gt`This also changes ${{ names: namesOf(alsoChanged) }} in the assembly.`}
+        </p>
+      )}
       {moved.length === 0 ? null : (
         <p className="text-warning-foreground">
           {gt`This also moves ${{ names: moved.map((one) => `${one.name} (${wordsOfMove(one)})`).join(", ") }}.`}
@@ -1051,9 +1084,43 @@ function PlacedCheck({
             .join(" ")}
         </p>
       )}
+      {(held?.count ?? 0) < count ? (
+        <p className="text-warning-foreground">
+          <HowHeld count={count} held={held?.count} />
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** Each of the new parts was compared, and so was everything else on the robot. */
+function PlacedFacts({ count, others, alsoChanged, held }: CadPlacedCheck) {
+  const gt = useGT();
+  return (
+    <>
       <p>
-        <HowHeld count={count} held={held?.count} />
+        {gt`${plural(
+          { count },
+          {
+            one: part`The new part is where you placed it.`,
+            other: part`The ${{ count }} new parts are where you placed them.`,
+          },
+        )}`}{" "}
+        {alsoChanged.length > 0 || held?.moved.length
+          ? null
+          : gt`${plural(
+              { count: others },
+              {
+                one: part`The other part is as in main.`,
+                other: part`The other ${{ count: others }} parts are as in main.`,
+              },
+            )}`}
       </p>
+      {(held?.count ?? 0) < count ? null : (
+        <p>
+          <HowHeld count={count} held={held?.count} />
+        </p>
+      )}
     </>
   );
 }
@@ -1117,24 +1184,100 @@ function useListed() {
 }
 
 /** The other Part Studios that change with the merge, because they use the same Variable Studio. */
-function AlsoChanges({ partStudios, notChecked, warnings = [], assemblies = [] }: CadOtherTabs) {
+function AlsoChanges({ partStudios, warnings, assemblies = [] }: CadOtherTabs) {
   const gt = useGT();
   const listed = useListed();
   return (
-    <p>
-      <span className="font-medium text-foreground">
-        {gt`Also changes ${{ names: listed(partStudios) }}.`}
-      </span>{" "}
-      {warnings.length ? (
-        <span className="text-warning-foreground">{gt`New warnings in ${{ names: listed(warnings) }}.`}</span>
-      ) : (
-        <T>That caused no new errors there, but Weaver does not show it.</T>
+    <>
+      {partStudios.length === 0 ? null : (
+        <p>
+          <span className="font-medium text-foreground">
+            {gt`Also changes ${{ names: listed(partStudios) }}.`}
+          </span>{" "}
+          {warnings?.length ? null : (
+            <T>That caused no new errors there, but Weaver does not show it.</T>
+          )}
+        </p>
       )}
-      {notChecked.length === 0 ? null : <> {gt`Not checked: ${{ names: listed(notChecked) }}.`}</>}
-      {assemblies.length ? (
-        <> {gt`Weaver did not check ${{ names: listed(assemblies) }} in detail.`}</>
-      ) : null}
-    </p>
+      {assemblies.length === 0 ? null : (
+        <p>{gt`Weaver did not check ${{ names: listed(assemblies) }} in detail.`}</p>
+      )}
+    </>
+  );
+}
+
+/** What went as it should, and all that is merged. */
+function CheckDetails(
+  props: Parameters<typeof ReadyToMerge>[0] & {
+    readonly isOpen: boolean;
+    readonly onOpenChange: (isOpen: boolean) => void;
+  },
+) {
+  const { batch, draft, alsoChanges } = props;
+  const gt = useGT();
+  const tabs = alsoChanges?.partStudios.length ?? 0;
+  const unchecked = alsoChanges?.assemblies?.length ?? 0;
+  // Nothing to decide, but the closed line must not sound as if all had been checked.
+  const limits =
+    unchecked === 0
+      ? null
+      : gt`${plural(
+          { count: unchecked },
+          {
+            one: part`${{ count: unchecked }} assembly not checked in detail`,
+            other: part`${{ count: unchecked }} assemblies not checked in detail`,
+          },
+        )}`;
+  const partLooks = mergedLooks(batch);
+  const { operations, variableChanges = [] } = batch.plan;
+  const hasChanges = changeCount({ ...batch.plan, partLooks }) > 0;
+  return (
+    <details open={props.isOpen} onToggle={(event) => props.onOpenChange(event.currentTarget.open)}>
+      <summary className="flex cursor-pointer list-none items-start gap-1.5 rounded-md px-1.5 py-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("mt-px size-3.5 shrink-0", !props.isOpen && "-rotate-90")}
+        />
+        <span className="min-w-0">
+          {tabs === 0 && limits}
+          {tabs > 0
+            ? gt`${plural(
+                { count: tabs },
+                {
+                  one: part`Also changes ${{ count: tabs }} other tab`,
+                  other: part`Also changes ${{ count: tabs }} other tabs`,
+                },
+              )}`
+            : limits
+              ? null
+              : hasChanges
+                ? gt`Changes`
+                : gt`Details`}
+          {tabs > 0 && limits ? `, ${limits}` : null}
+        </span>
+      </summary>
+      <div className="flex flex-col gap-1.5 pt-1.5 ps-6.5">
+        {alsoChanges ? <AlsoChanges {...alsoChanges} /> : null}
+        {props.placed ? <PlacedFacts {...props.placed} /> : null}
+        {props.problems.length > 0 ? null : (
+          <p>
+            <T>Every feature rebuilt on the temporary branch.</T>{" "}
+            {props.shape?._tag === "same" ? (
+              <T>Onshape built the same shape as this computer did.</T>
+            ) : null}
+          </p>
+        )}
+        {hasChanges ? (
+          <CadChangeList
+            otherParts={batch.plan.otherParts}
+            operations={operations}
+            baseFeatures={draft?.baseFeatures ?? []}
+            values={valueChanges(draft?.variableStudios ?? [], variableChanges)}
+            looks={partLooks}
+          />
+        ) : null}
+      </div>
+    </details>
   );
 }
 
@@ -1144,6 +1287,12 @@ function OtherPartsWarning({ names, uncheckedCount }: CadOtherPartsGone) {
   const listed = useListed();
   const shown = listed(names.slice(0, 3));
   const count = names.length - 3;
+  if (names.length === 0 && uncheckedCount === null)
+    return (
+      <p className="text-warning-foreground">
+        <T>Check that only the parts you deleted are gone. Weaver could not check it.</T>
+      </p>
+    );
   return (
     <div
       role="note"
@@ -1218,7 +1367,7 @@ function AssemblyWarning({ lostParts, isComplete }: CadAssemblyCheck) {
         </div>
       )}
       {isComplete ? null : (
-        <p>
+        <p className="text-warning-foreground">
           <T>Weaver could not check every assembly for lost parts.</T>
         </p>
       )}
@@ -1303,40 +1452,6 @@ function mergedLooks(batch: CadBatch) {
   // Those that reach no part are not merged either.
   return wanted.filter(
     ({ madeBy, nth }) => !missing.some((one) => one.madeBy === madeBy && one.nth === nth),
-  );
-}
-
-function MergeChanges({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) {
-  const gt = useGT();
-  const { operations, variableChanges = [] } = batch.plan;
-  const partLooks = mergedLooks(batch);
-  const placed = batch.plan.placed?.count ?? 0;
-  return (
-    <>
-      {batch.plan.placed === undefined ? null : (
-        <p>
-          {gt`${plural(
-            { count: placed },
-            {
-              one: part`${{ count: placed }} new part goes on ${{ robot: batch.plan.placed.assembly }}.`,
-              other: part`${{ count: placed }} new parts go on ${{ robot: batch.plan.placed.assembly }}.`,
-            },
-          )}`}
-        </p>
-      )}
-      {changeCount({ ...batch.plan, partLooks }) > 0 ? (
-        <details>
-          <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">{gt`Changes`}</summary>
-          <CadChangeList
-            otherParts={batch.plan.otherParts}
-            operations={operations}
-            baseFeatures={draft?.baseFeatures ?? []}
-            values={valueChanges(draft?.variableStudios ?? [], variableChanges)}
-            looks={partLooks}
-          />
-        </details>
-      ) : null}
-    </>
   );
 }
 
@@ -2332,15 +2447,7 @@ export function CadBatchCard(props: BatchCardProps) {
         />
       );
     case "merging":
-      return (
-        <Card batch={batch}>
-          <p>
-            <T>This cannot be cancelled.</T>
-          </p>
-          <NewerChanges batch={batch} draft={draft} />
-          {notices}
-        </Card>
-      );
+      return <Merging {...props} />;
     case "merged-unverified":
       return (
         <Card
