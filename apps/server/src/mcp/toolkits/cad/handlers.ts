@@ -21,6 +21,7 @@ import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
+import { deletionKind, reservedPickId } from "../../../cad/local/previewBodies.ts";
 import { BUILT_IN, sameJson } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -171,6 +172,7 @@ const decodeFeature = (json: unknown) =>
 const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
   draft: CadDraft,
   edits: ReadonlyArray<Exclude<StepEdit, { action: "deletePart" }>>,
+  generated: boolean,
 ) {
   const current = new Map<string, OnshapeFeature>(
     draft.workingFeatures.map((feature) => [feature.featureId, feature]),
@@ -187,6 +189,18 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
     );
   });
   const complete = Effect.fnUntraced(function* (next: OnshapeFeature, before?: OnshapeFeature) {
+    if (
+      !generated &&
+      reservedPickId.test(next.featureId) &&
+      (!before ||
+        before.featureId !== next.featureId ||
+        before.featureType !== next.featureType ||
+        before.namespace !== next.namespace ||
+        !sameJson(before.parameters, next.parameters))
+    )
+      return yield* invalid(
+        "That id belongs to a deletePart pick. Remove it and use deletePart again. Nothing was saved.",
+      );
     if (Object.values(next).some(hasNotShown))
       return yield* invalid(
         `"${shownName(next)}" has a value that cad_read left out for its length (${NOT_SHOWN}), and it cannot be copied. Nothing was saved.`,
@@ -279,7 +293,25 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
     const active = current.get(op.feature.featureId);
     return active?.featureType === "deleteBodies" && !active.suppressed;
   });
-  return { operations, held, sizes, earlierDeletion };
+  // Inspect the final definitions, including changes of type or query.
+  // A later edit in this call can suppress or remove the deletion.
+  const touched = new Set(
+    operations.flatMap((op) => (op._tag === "delete-feature" ? [] : [op.feature.featureId])),
+  );
+  const handwritten = [...current.values()].flatMap((feature) => {
+    if (generated || !touched.has(feature.featureId) || feature.featureType !== "deleteBodies")
+      return [];
+    const kind = deletionKind(draft.workingFeatures, feature);
+    return kind && kind !== "generated" ? [{ feature, kind }] : [];
+  });
+  const customEdit = [...current.values()].some((f) => {
+    if (!touched.has(f.featureId) || f.suppressed || !custom(f)) return false;
+    const old = draft.workingFeatures.find((before) => before.featureId === f.featureId);
+    return (
+      !old || old.suppressed || old.featureType !== f.featureType || old.namespace !== f.namespace
+    );
+  });
+  return { operations, held, sizes, earlierDeletion, handwritten, customEdit };
 });
 
 /** Only changing an assigned value gets the longer local window. Renaming,
@@ -587,10 +619,8 @@ const handlersWith = (
             tables ? requested.map((edit, i) => ({ ...edit, table: tables[i]! })) : requested,
           );
           const resolved = yield* resolveDeletions(thread, draft, read.success, variableChanges);
-          const { operations, held, sizes, earlierDeletion } = yield* operationsFor(
-            draft,
-            resolved.edits,
-          );
+          const { operations, held, sizes, earlierDeletion, handwritten, customEdit } =
+            yield* operationsFor(draft, resolved.edits, resolved.notes.length > 0);
           const edits = resolved.edits.flatMap((one) => (one.action === "replace" ? [] : [one]));
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
           const isOnlyNames = read.success.every(({ action }) => action === "set_part");
@@ -620,6 +650,8 @@ const handlersWith = (
           return {
             draft,
             deletionNotes: resolved.notes,
+            handwritten,
+            customEdit,
             deletionWarning:
               resolved.warning ??
               (earlierDeletion &&
@@ -690,6 +722,15 @@ const handlersWith = (
         );
         notices.push(...sketchNotice(caller, previous.result, ready.draft, true));
         let savedRevision = drawn.revision;
+        // Timeouts and interrupted builds have no evidence for a handwritten pick.
+        let unverified = ready.handwritten;
+        const customWarning = ready.customEdit
+          ? "Weaver can’t check whether this custom feature removes parts."
+          : undefined;
+        let pending = false;
+        const pickWarning = ready.handwritten.some(({ kind }) => kind === "handwritten")
+          ? "A later size change can change which part is deleted."
+          : undefined;
         return yield* Effect.gen(function* () {
           // The preceding build can finish during this save. Sample it again before
           // naming or rebuilding starts work on the new revision.
@@ -781,6 +822,17 @@ const handlersWith = (
             result,
             timedOut,
           } = yield* rebuildDraft(thread, after, yield* left(localBy));
+          pending = !!timedOut;
+          if (result)
+            unverified = unverified.filter(({ feature, kind }) => {
+              if (kind !== "maker") return true;
+              const { featureId } = feature;
+              const row = result.coverage?.features.find((f) => f.featureId === featureId);
+              return row
+                ? !row.drawn || row.unchecked
+                : !!result.stop ||
+                    !result.features.some((f) => f.featureId === featureId && f.status === "OK");
+            });
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
           const made =
             result &&
@@ -854,8 +906,21 @@ const handlersWith = (
           Effect.map((answer) => ({
             ...answer,
             ...(notices.length && { preview: notices }),
-            ...(ready.deletionWarning && {
-              warning: [ready.deletionWarning, answer.warning].filter(Boolean).join(" "),
+            ...((ready.deletionWarning || pickWarning || customWarning || unverified.length) && {
+              warning: [
+                ready.deletionWarning,
+                pickWarning,
+                customWarning,
+                unverified.length
+                  ? `Saved ${firstFew(
+                      unverified.map(({ feature: f }) => "“" + clip(shownName(f)) + "”"),
+                      3,
+                    )}. ${pending ? "Deletion not checked yet." : "The deletion couldn’t be checked. The wrong part may be gone. Tell the user."}`
+                  : undefined,
+                answer.warning,
+              ]
+                .filter(Boolean)
+                .join(" "),
             }),
           })),
         );

@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 
 import { positionPicks } from "./positionPicks.ts";
 import { isJsonObject } from "../batch/sameFeatureJson.ts";
-import { BUILT_IN } from "../mirror/featureList.ts";
+import { BUILT_IN, sameJson } from "../mirror/featureList.ts";
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
 
 export function actsOnBodies(f: OnshapeFeature) {
@@ -151,6 +151,64 @@ function creator(expr: Expression, type: "BODY" | "FACE" | "EDGE") {
   const args = call(expr, "qCreatedBy", 2);
   const id = args && call(args[0], "makeId", 1)?.[0];
   return args && id?.kind === "String" && member(args[1], "EntityType", type) ? id.value : null;
+}
+
+export const reservedPickId = /^deletePart[1-9]\d*$/;
+
+// Match only the query written by deletionPicks, including its point precision.
+// A rename or a suppression toggle leaves the pick itself alone.
+const generatedQuery =
+  /^query=qClosestTo\(qBodyType\((?:qCreatedBy\(makeId\("[\w+/=.-]+"\), EntityType\.BODY\)|qEverything\(EntityType\.BODY\)), BodyType\.SOLID\), vector\(-?\d+\.\d{5}, -?\d+\.\d{5}, -?\d+\.\d{5}\) \* millimeter\);$/;
+
+function byMaker(expr: Expression): boolean {
+  if (creator(expr, "BODY")?.trim()) return true;
+  const filter = call(expr, "qBodyType", 2);
+  if (filter?.[0] && member(filter[1], "BodyType", "SOLID")) return byMaker(filter[0]);
+  const union = call(expr, "qUnion", 1)?.[0];
+  const members = union?.kind === "Array" ? union.elements : call(expr, "qUnion", 2);
+  return !!members?.length && members.every(byMaker);
+}
+
+/** Only a new or changed active deletion needs a verdict. The drawing and
+ * Send must agree even when the local and branch shapes are identical. */
+export function deletionKind(base: readonly OnshapeFeature[], f: OnshapeFeature) {
+  if (f.featureType !== "deleteBodies" || f.suppressed) return;
+  const before = base.find((old) => old.featureId === f.featureId);
+  const samePick =
+    before?.featureType === f.featureType &&
+    before.namespace === f.namespace &&
+    before.suppressionConfigured === f.suppressionConfigured &&
+    sameJson(before.parameters, f.parameters);
+  if (samePick && !before.suppressed) return;
+  const decoded = standard(f);
+  if (Option.isNone(decoded) || decoded.value.btType !== "BTMFeature-134") return "handwritten";
+  const [entities, ...rest] = decoded.value.parameters;
+  const query = entities?.queries?.[0];
+  if (
+    rest.length ||
+    entities?.parameterId !== "entities" ||
+    !query ||
+    !pickText(entities) ||
+    Object.keys(entities).some(
+      (key) => !["btType", "parameterId", "queries", "namespace"].includes(key),
+    )
+  )
+    return "handwritten";
+  if (
+    (!before || samePick) &&
+    reservedPickId.test(f.featureId) &&
+    generatedQuery.test(query.queryString) &&
+    entities.namespace === undefined &&
+    query.deterministicIds === undefined
+  )
+    return "generated";
+  try {
+    const expr = pick(entities);
+    if (expr && byMaker(expr)) return "maker";
+  } catch {
+    // An unreadable query has no proof that it selects only by creator.
+  }
+  return "handwritten";
 }
 
 // Remember only a positional pick confined to a single maker. A ranking
@@ -832,7 +890,10 @@ export function previewBodies(
             records.push({ featureId, maker, query, id, group });
         }
       }
-      if (!picked.size) return null;
+      if (!picked.size) {
+        refusal = "This deletion matches no parts in the local drawing.";
+        return null;
+      }
       if (unchecked || (usedPosition && omitted.size)) uncheckedDeletions.push(featureId);
       deletions.push(...records);
       return { picked, operation: null };

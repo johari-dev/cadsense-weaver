@@ -139,13 +139,21 @@ it("shows newer changes and keeps every place in a low panel", async () => {
 });
 
 it.each([
-  ["applied but unchecked", belt, "“Bolt holes” is applied here, but couldn’t be checked."],
+  [
+    "applied but unchecked",
+    belt,
+    "The deletion “Bolt holes” couldn’t be checked. The wrong part may be gone.",
+  ],
   [
     "still shown",
     { featureId: belt.featureId, name: belt.name, drawn: false },
     /^“Bolt holes” is deleted/,
   ],
-  ["not drawn and unchecked", { ...plate, unchecked: true }, /^“Plate”/],
+  [
+    "not drawn and unchecked",
+    { ...plate, unchecked: true },
+    /^The deletion “Plate” couldn’t be checked\. Its parts may still be shown\./,
+  ],
 ] as const)(
   "keeps a deletion within reach while exactly this draft is sent (%s)",
   async (what, row, text) => {
@@ -180,7 +188,9 @@ it("keeps an unchecked deletion in the open list while another size is worked ou
     { on: threadWithHistory("notice-next-size", 1) },
   );
   await expect.poll(app.model, SLOW).toBe("local");
-  const notice = page.getByText("“Bolt holes” is applied here, but couldn’t be checked. +1");
+  const notice = page.getByText(
+    "The deletion “Bolt holes” couldn’t be checked. The wrong part may be gone. +1",
+  );
   await expect.element(notice, SLOW).toBeVisible();
   await notice.click();
   await expect.element(details, SLOW).toBeVisible();
@@ -329,7 +339,10 @@ it.each([
       uncertainParts: ["Lower plate (unchecked thickness)"],
     };
     for (const [world, text] of [
-      [showing(doubt, [belt]), /^“Bolt holes” is applied here, but couldn’t be checked\./],
+      [
+        showing(doubt, [belt]),
+        /^The deletion “Bolt holes” couldn’t be checked\. The wrong part may be gone\./,
+      ],
       [
         showing([{ ...doubt[0]!, missingParts: ["Rail"] }]),
         /^“Rail” doesn’t show “postHeight” yet\./,
@@ -376,7 +389,7 @@ it("tells two deletions with the same name apart by their order in the feature l
   await using app = await openPanel(showing(seen), { on: threadWithHistory("notice-twins", 1) });
   await expect.poll(app.model, SLOW).toBe("local");
   const notice = page.getByText(
-    "“Delete wheel (1 of 2)” is applied here, but couldn’t be checked. +1",
+    "The deletion “Delete wheel (1 of 2)” couldn’t be checked. The wrong part may be gone. +1",
   );
   await expect.element(notice, SLOW).toBeVisible();
   await notice.hover();
@@ -386,7 +399,11 @@ it("tells two deletions with the same name apart by their order in the feature l
   // On its own the second one still says which it is.
   await act(() => app.cad.set(showing([seen[1]!])));
   await expect
-    .element(page.getByText("“Delete wheel (2 of 2)” is applied here, but couldn’t be checked."))
+    .element(
+      page.getByText(
+        "The deletion “Delete wheel (2 of 2)” couldn’t be checked. The wrong part may be gone.",
+      ),
+    )
     .toBeVisible();
 });
 
@@ -586,4 +603,24 @@ it("does not let another edit of the same deletion hide that nobody could check 
   const plan = { source, draftRevision: 4, operations: draft.operations } as never;
   await act(() => app.cad.set({ batch: batchOf({ _tag: "checking" }, { plan, agreed: {} }) }));
   expect(status.getByText(/“Plate”/).elements()).toHaveLength(1);
+});
+it("keeps an undrawn deletion distinct from an applied deletion", async () => {
+  const setup = drawing(3, "24 in");
+  const features = [{ ...plate, unchecked: true as const }];
+  const sizes = setup.draft.variableChanges.map((s) => ({ ...s, drawn: false }));
+  const rebuild = {
+    ...setup.rebuild,
+    result: { ...setup.rebuild.result, coverage: { source, features, sizes } },
+  };
+  await using app = await openPanel(
+    { ...setup, rebuild },
+    { on: threadWithHistory("notice-undrawn", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const notice = page.getByText(
+    "The deletion “Plate” couldn’t be checked. Its parts may still be shown. +1",
+  );
+  await expect.element(notice, SLOW).toBeVisible();
+  await notice.hover();
+  await expect.element(details.getByText("Not drawn and unchecked").first(), SLOW).toBeVisible();
 });

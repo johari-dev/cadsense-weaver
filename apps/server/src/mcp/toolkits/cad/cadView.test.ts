@@ -909,10 +909,23 @@ for (const missing of [false, true]) {
         });
         const removeBody = decodeFeature({
           btType: "BTMFeature-134",
-          featureId: "remove",
+          // As deletePart writes it. A deletion written by hand always gets a note.
+          featureId: "deletePart1",
           featureType: "deleteBodies",
           name: "Remove belt",
-          parameters: [],
+          parameters: [
+            {
+              btType: "BTMParameterQueryList-148",
+              parameterId: "entities",
+              queries: [
+                {
+                  btType: "BTMIndividualQuery-138",
+                  queryString:
+                    'query=qClosestTo(qBodyType(qCreatedBy(makeId("copy"), EntityType.BODY), BodyType.SOLID), vector(0.00000, 0.00000, 0.00000) * millimeter);',
+                },
+              ],
+            },
+          ],
         });
         yield* edit(
           {

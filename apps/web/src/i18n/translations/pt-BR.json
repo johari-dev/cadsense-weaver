@@ -4785,6 +4785,7 @@
   "11925256110b5a6d": "Removido, mas ainda visível aqui",
   "ecc9b4a06e1e096a": "Desfeito, mas ainda visível aqui",
   "69a495e3863355af": "Aplicado, mas não verificado",
+  "6b9432efb55c5358": "Não desenhado nem verificado",
   "df76a796389fba96": "Ainda não foi desenhado",
   "cafcd2d8b15a8ba8": "Ainda não é possível desenhar aqui",
   "ea34f69e0f79daa2": "A alteração não aparece",
@@ -4816,7 +4817,16 @@
     " foram excluídos, mas ainda aparecem aqui."
   ],
   "709718f277476dd8": ["“", ["name"], "” foi excluído, mas ainda aparece aqui."],
-  "3c2d10319eab6ea7": ["“", ["name"], "” foi aplicado aqui, mas não pôde ser verificado."],
+  "a410378ba292c097": [
+    "A exclusão “",
+    ["name"],
+    "” não pôde ser verificada. A peça errada pode ter sido excluída."
+  ],
+  "33f988889ed492d3": [
+    "Não foi possível verificar a exclusão “",
+    ["name"],
+    "”. As peças ainda podem aparecer aqui."
+  ],
   "30a2223e423dd390": [
     "“",
     ["missing"],

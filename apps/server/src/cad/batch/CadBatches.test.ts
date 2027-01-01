@@ -17406,7 +17406,10 @@ const deleteBlock = (point: string) =>
       queries: [
         {
           btType: "BTMIndividualQuery-138",
-          queryString: `query=qClosestTo(qBodyType(qCreatedBy(makeId("Boss"), EntityType.BODY), BodyType.SOLID), vector(${point}) * millimeter);`,
+          queryString: `query=qClosestTo(qBodyType(qCreatedBy(makeId("Boss"), EntityType.BODY), BodyType.SOLID), vector(${point
+            .split(", ")
+            .map((n) => Number(n).toFixed(5))
+            .join(", ")}) * millimeter);`,
         },
       ],
     },
@@ -17493,6 +17496,24 @@ for (const [title, after, gone] of [
       yield* world.merge;
       assert.strictEqual((yield* world.landed).state._tag, "merged");
     }),
+  );
+
+for (const same of [false, true])
+  scenario(
+    "one click: handwritten deletion requires confirmation even when " +
+      (same ? "geometry matches" : "lists agree"),
+    (world) =>
+      Effect.gen(function* () {
+        world.change(
+          addLast({ ...deleteBlock("25, 5, 5"), featureId: OnshapeFeatureId.make("personalPick") }),
+        );
+        yield* drawsHere(world, ["left", "right"]);
+        if (same) world.comparing.check = { _tag: "same" };
+        listed(world, THREE, ["left", "right"]);
+        yield* world.sendAll;
+        const { state } = yield* waits(world, "ready-to-merge", "parts-gone");
+        assert.deepInclude(state, { otherPartsGone: { names: [], uncheckedCount: null } });
+      }),
   );
 
 const mirrored = [...range(8, "mirrored"), ...range(3, "own"), "curve"];

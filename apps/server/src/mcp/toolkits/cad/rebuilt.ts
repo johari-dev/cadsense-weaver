@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
+import { deletionKind } from "../../../cad/local/previewBodies.ts";
 import { sameJson } from "../../../cad/mirror/featureList.ts";
 import { undrawnReferences } from "./check.ts";
 import { inTime } from "./inTime.ts";
@@ -96,7 +97,17 @@ const describeRebuild = (
       ? [`Name or color not applied locally: "${missingLooks.join('", "')}".`]
       : []),
     ...(known ? undrawnReferences(draft, known) : []),
-    ...(known ? coverageLines(known) : []),
+    // A cached Undo picture is display-only. The feature still tells us
+    // that the intended part could not be checked.
+    ...(known
+      ? coverageLines(known)
+      : draft.operations.flatMap((op) => {
+          if (op._tag === "delete-feature") return [];
+          const f = op.feature;
+          return deletionKind(draft.baseFeatures, f) === "handwritten"
+            ? [`The deletion “${shownName(f)}” couldn't be checked. The wrong part may be gone.`]
+            : [];
+        })),
     ...(partly && !known
       ? [
           `${partly.made.length} part${partly.made.length === 1 ? "" : "s"} built locally.`,

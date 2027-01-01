@@ -6,11 +6,16 @@ import type {
   OnshapeFeature,
 } from "@t3tools/contracts";
 
+import { deletionKind } from "./previewBodies.ts";
 import type { BuiltPartly } from "./buildDraft.ts";
 
-export const uncheckedDeletion = (name: string) => ({
+/** A deletion that this drawing applies although nobody could check its pick. */
+export const uncheckedDeletion = (name: string, kind: ReturnType<typeof deletionKind>) => ({
   unchecked: true as const,
-  reason: `“${name}” is applied here, but couldn't be checked.`,
+  reason:
+    kind === "generated"
+      ? `“${name}” is applied here, but couldn't be checked.`
+      : `The deletion “${name}” couldn't be checked. The wrong part may be gone.`,
 });
 
 /** A claim about the file this revision actually delivered. The strict
@@ -58,21 +63,34 @@ export function drawingCoverage(
       part &&
       !worker?.removed?.has(featureId) &&
       (part.doubtful.length > 0 || part.missesParts || part.leftOut.length > 0);
+    const deletion =
+      op._tag !== "delete-feature" ? deletionKind(draft.baseFeatures, op.feature) : undefined;
+    // A complete rebuild can intentionally leave no solid to write.
+    const empty =
+      deletion &&
+      deletion !== "generated" &&
+      result?.stop === null &&
+      !part &&
+      status?.status === "OK";
     const drawn =
-      picture &&
+      (picture || !!empty) &&
       !uncertainRemoval &&
       !absent.has(featureId) &&
       (!estimated || estimated.has(featureId)) &&
       status?.status !== "ERROR" &&
       (status?.status !== "NOT_BUILT" ||
         !!(part && worker?.estimatedFeatures?.includes(featureId)));
-    if ((part || estimate) && drawn && worker?.uncheckedDeletions?.includes(featureId)) {
+    if (
+      drawn &&
+      (deletion === "handwritten" ||
+        ((part || estimate) && worker?.uncheckedDeletions?.includes(featureId)))
+    ) {
       const label = name || featureId;
       return {
         featureId,
         name: label,
         drawn,
-        ...uncheckedDeletion(label),
+        ...uncheckedDeletion(label, deletion),
       };
     }
     const reason =
@@ -84,6 +102,18 @@ export function drawingCoverage(
       (estimated ? "This feature needs the local rebuild." : undefined) ??
       result?.stop?.message ??
       "The local drawing does not include this feature.";
+    // Handwritten deletions go through the same worker and body-query
+    // evaluator as generated picks. An omitted pick has no checked result.
+    if (!drawn && deletion && deletion !== "generated") {
+      const label = name || featureId;
+      return {
+        featureId,
+        name: label,
+        drawn,
+        unchecked: true as const,
+        reason: `The deletion “${label}” couldn't be checked. Its parts may still be shown. ${reason}`,
+      };
+    }
     return { featureId, ...(name && { name }), drawn, ...(!drawn && reason && { reason }) };
   });
   const sizes = draft.variableChanges.map((change) => {

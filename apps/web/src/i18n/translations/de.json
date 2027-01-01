@@ -4792,6 +4792,7 @@
   "11925256110b5a6d": "Gelöscht, aber hier noch sichtbar",
   "ecc9b4a06e1e096a": "Rückgängig gemacht, aber hier noch sichtbar",
   "69a495e3863355af": "Umgesetzt, aber ungeprüft",
+  "6b9432efb55c5358": "Nicht gezeichnet und ungeprüft",
   "df76a796389fba96": "Noch nicht gezeichnet",
   "cafcd2d8b15a8ba8": "Kann hier noch nicht gezeichnet werden",
   "ea34f69e0f79daa2": "Änderung nicht sichtbar",
@@ -4826,7 +4827,16 @@
     " weitere wurden gelöscht, sind hier aber noch zu sehen."
   ],
   "709718f277476dd8": ["„", ["name"], "“ wurde gelöscht, ist hier aber noch zu sehen."],
-  "3c2d10319eab6ea7": ["„", ["name"], "“ ist hier umgesetzt, konnte aber nicht geprüft werden."],
+  "a410378ba292c097": [
+    "Die Löschung „",
+    ["name"],
+    "“ konnte nicht geprüft werden. Möglicherweise fehlt das falsche Teil."
+  ],
+  "33f988889ed492d3": [
+    "Die Löschung „",
+    ["name"],
+    "“ konnte nicht geprüft werden. Die betroffenen Teile sind hier möglicherweise noch zu sehen."
+  ],
   "30a2223e423dd390": [
     "„",
     ["missing"],

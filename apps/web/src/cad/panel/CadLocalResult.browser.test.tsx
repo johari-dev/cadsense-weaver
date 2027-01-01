@@ -1653,7 +1653,9 @@ it("names an applied but unchecked deletion after what is missing and before wha
   };
   await using app = await openPanel(state(3, false), { on: threadWithHistory("unchecked", 1) });
   await expect.poll(app.model, SLOW).toBe("local");
-  const notice = page.getByText("“Bolt holes” is applied here, but couldn’t be checked. +1");
+  const notice = page.getByText(
+    "The deletion “Bolt holes” couldn’t be checked. The wrong part may be gone. +1",
+  );
   await expect.element(notice, SLOW).toBeVisible();
   await notice.hover();
   await expect.element(noticeDetails, SLOW).toBeVisible();
