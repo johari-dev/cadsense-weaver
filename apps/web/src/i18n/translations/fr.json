@@ -2628,6 +2628,11 @@
   "bd01f6a77b886c34": ["Nouveaux avertissements dans ", ["names"], "."],
   "b602abfc34b8c215": ["Non vérifié : ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver n’a pas vérifié ", ["names"], " en détail."],
+  "a6d278c89adb2983": [
+    "Onshape a moins de pièces après ces modifications. Disparues : ",
+    ["names"],
+    "."
+  ],
   "e804869f0d945d66": [
     [
       "count",
@@ -2661,6 +2666,24 @@
     "Ces modifications retirent aussi des pièces que vous n'avez pas supprimées : ",
     ["names"],
     "."
+  ],
+  "340de45e1f149f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Onshape a ",
+          ["count"],
+          " pièce de moins après ces modifications. Weaver ne peut pas dire laquelle a disparu."
+        ],
+        "other": [
+          "Onshape a ",
+          ["count"],
+          " pièces de moins après ces modifications. Weaver ne peut pas dire lesquelles ont disparu."
+        ]
+      }
+    ]
   ],
   "c73a4d577156ab93": [
     [
@@ -4365,6 +4388,7 @@
   "0be6b2546df12f66": "Arrêter",
   "2006b2e85991d03b": "Ouvrir dans Onshape",
   "29ca254c71153479": "Onshape a tout reconstruit sans nouvelle erreur. Weaver n’a pas pu comparer les formes.",
+  "2f8e796d41680c97": "Personne n’a pu vérifier s’il manque des pièces.",
   "f092e436bd913f2d": "Annuler cet envoi",
   "65518192aa178982": "Terminez vos modifications en cours avant de rétablir les dimensions.",
   "ebdad1f4c4b54fc9": "Vous pourrez abandonner ces modifications une fois l'opération terminée.",

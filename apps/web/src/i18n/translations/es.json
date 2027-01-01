@@ -2625,6 +2625,11 @@
   "bd01f6a77b886c34": ["Hay nuevas advertencias en ", ["names"], "."],
   "b602abfc34b8c215": ["Sin comprobar: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver no revisó ", ["names"], " en detalle."],
+  "a6d278c89adb2983": [
+    "Onshape tiene menos piezas después de estos cambios. Ya no están: ",
+    ["names"],
+    "."
+  ],
   "e804869f0d945d66": [
     [
       "count",
@@ -2655,6 +2660,24 @@
     " más."
   ],
   "be3792d9c88275be": ["Estos cambios también quitan piezas que no eliminaste: ", ["names"], "."],
+  "340de45e1f149f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Onshape tiene ",
+          ["count"],
+          " pieza menos después de estos cambios. Weaver no puede saber cuál falta."
+        ],
+        "other": [
+          "Onshape tiene ",
+          ["count"],
+          " piezas menos después de estos cambios. Weaver no puede saber cuáles faltan."
+        ]
+      }
+    ]
+  ],
   "c73a4d577156ab93": [
     [
       "count",
@@ -4343,6 +4366,7 @@
   "0be6b2546df12f66": "Detener",
   "2006b2e85991d03b": "Abrir en Onshape",
   "29ca254c71153479": "Onshape lo ha reconstruido todo sin errores nuevos. Weaver no pudo comparar las formas.",
+  "2f8e796d41680c97": "Nadie pudo comprobar si faltan piezas.",
   "f092e436bd913f2d": "Deshacer este envío",
   "65518192aa178982": "Termina tus cambios actuales antes de restablecer las medidas.",
   "ebdad1f4c4b54fc9": "Puedes descartar estos cambios cuando esto termine.",

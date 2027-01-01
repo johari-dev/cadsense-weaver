@@ -2644,6 +2644,11 @@
   "bd01f6a77b886c34": ["Novos avisos em ", ["names"], "."],
   "b602abfc34b8c215": ["Não verificado: ", ["names"], "."],
   "48f0b657fe0af4e5": ["O Weaver não verificou ", ["names"], " em detalhes."],
+  "a6d278c89adb2983": [
+    "O Onshape tem menos peças depois destas alterações. Sumiram: ",
+    ["names"],
+    "."
+  ],
   "e804869f0d945d66": [
     [
       "count",
@@ -2677,6 +2682,24 @@
     "Estas alterações também removem peças que você não excluiu: ",
     ["names"],
     "."
+  ],
+  "340de45e1f149f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "O Onshape tem ",
+          ["count"],
+          " peça a menos depois destas alterações. O Weaver não sabe dizer qual sumiu."
+        ],
+        "other": [
+          "O Onshape tem ",
+          ["count"],
+          " peças a menos depois destas alterações. O Weaver não sabe dizer quais sumiram."
+        ]
+      }
+    ]
   ],
   "c73a4d577156ab93": [
     [
@@ -4366,6 +4389,7 @@
   "0be6b2546df12f66": "Parar",
   "2006b2e85991d03b": "Abrir no Onshape",
   "29ca254c71153479": "O Onshape reconstruiu tudo sem novos erros. O Weaver não conseguiu comparar as formas.",
+  "2f8e796d41680c97": "Ninguém conseguiu verificar se faltam peças.",
   "f092e436bd913f2d": "Desfazer este envio",
   "65518192aa178982": "Conclua as edições atuais antes de restaurar as dimensões.",
   "ebdad1f4c4b54fc9": "Você poderá descartar estas alterações quando isto terminar.",

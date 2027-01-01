@@ -413,14 +413,19 @@ export const CadAssemblyCheck = Schema.Struct({
 export type CadAssemblyCheck = typeof CadAssemblyCheck.Type;
 
 /**
- * What a send with a deletion takes away in Onshape although the draft still shows it here. Only when nobody could
- * compare the whole shape.
+ * What a send takes away in Onshape although the draft still shows it here. Only when nobody could compare the whole
+ * shape.
  */
 export const CadOtherPartsGone = Schema.Struct({
   /** The ones that are gone for certain, as they are called here. */
   names: Schema.Array(Schema.String),
   /** How many more are missing that nobody can name. Null when Onshape's parts or the draft's are not known. */
   uncheckedCount: Schema.NullOr(NonNegativeInt),
+  /**
+   * The send has no deletion, and Onshape simply has fewer solids than before. That can be on purpose, as when two are
+   * joined.
+   */
+  fewer: Schema.optionalKey(Schema.Literal(true)),
 });
 export type CadOtherPartsGone = typeof CadOtherPartsGone.Type;
 
@@ -595,6 +600,8 @@ export const CadBatch = Schema.Struct({
     Schema.Struct({
       /** What was no reason to ask, and is said beside the result: nobody compared the shape with the preview. */
       isShapeUnsure: Schema.optionalKey(Schema.Literal(true)),
+      /** Nobody knows whether a part is missing either, as when Onshape did not list them. */
+      arePartsUnchecked: Schema.optionalKey(Schema.Literal(true)),
       /** How many features the send did not touch have the same problem as before it. */
       stillFailing: Schema.optionalKey(NonNegativeInt),
       alsoChanges: Schema.optionalKey(CadOtherTabs),

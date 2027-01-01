@@ -73,6 +73,7 @@ const ListedPart = Schema.Struct({
   microversionId: Schema.String,
   configurationId: Schema.NullOr(Schema.Literal("")),
   partId: NonBlankString,
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   partIdentity: Schema.NullOr(NonBlankString),
   bodyType: Schema.Literals(["solid", "sheet", "wire"]),
 });

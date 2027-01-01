@@ -60,3 +60,38 @@ export const partsGone = (
   const uncheckedCount = Math.max(0, replaced - added - others) + (isNamed ? 0 : unnamed);
   return names.length + uncheckedCount > 0 ? { names, uncheckedCount } : undefined;
 };
+
+type Listed = ReadonlyMap<string, { readonly bodyType: string; readonly name?: string | null }>;
+
+/**
+ * The same for a send without a deletion, such as one with a custom feature that takes a part away. Only when Onshape
+ * has fewer solids than before, because an edit can give every part a new id. So a part that goes while another one
+ * comes is not noticed. `drawn` is what the draft shows here, null when that is not known.
+ */
+export const fewerParts = (
+  lists: { readonly inMain: Listed; readonly onBranch: Listed },
+  drawn: { readonly draft: DrawnDraft; readonly shown: Parameters<typeof partsGone>[1] } | null,
+): CadOtherPartsGone | undefined => {
+  const idsOf = (parts: Listed, is: (bodyType: string) => boolean) =>
+    new Set([...parts].flatMap(([id, { bodyType }]) => (is(bodyType) ? [id] : [])));
+  const isSolid = (bodyType: string) => bodyType === "solid";
+  const [inMain, onBranch] = [idsOf(lists.inMain, isSolid), idsOf(lists.onBranch, isSolid)];
+  const count = inMain.size - onBranch.size;
+  if (count <= 0) return undefined;
+  if (drawn) {
+    // The user has seen a part go that the drawing here lacks as well.
+    // It also shows surfaces, and never curves.
+    const isDrawn = (bodyType: string) => bodyType !== "wire";
+    const gone = partsGone(drawn.draft, drawn.shown, {
+      inMain: idsOf(lists.inMain, isDrawn),
+      onBranch: idsOf(lists.onBranch, isDrawn),
+    });
+    return gone && { ...gone, fewer: true };
+  }
+  const isNamed = [...onBranch].every((id) => inMain.has(id));
+  if (!isNamed) return { names: [], uncheckedCount: count, fewer: true };
+  const names = [...inMain]
+    .filter((id) => !onBranch.has(id))
+    .map((id) => lists.inMain.get(id)?.name?.trim() || id);
+  return { names, uncheckedCount: 0, fewer: true };
+};

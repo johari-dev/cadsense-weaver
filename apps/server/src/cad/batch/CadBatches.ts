@@ -102,7 +102,7 @@ import {
 } from "../mates/checkHolds.ts";
 import { CanHold } from "../enabled.ts";
 import { checkAssemblies } from "./assemblies.ts";
-import { DrawnDraft, drawnDraft, partsGone } from "./partsGone.ts";
+import { DrawnDraft, drawnDraft, fewerParts, partsGone } from "./partsGone.ts";
 import * as SizeChecks from "./SizeChecks.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { isAsAnswered, isEdited, isJsonObject } from "./sameFeatureJson.ts";
@@ -455,6 +455,8 @@ const Single = Schema.Struct({
       problems: Schema.Array(CadFeatureProblem),
       assemblies: Schema.optionalKey(CadAssemblyCheck),
       otherPartsGone: Schema.optionalKey(CadOtherPartsGone),
+      /** Nobody could compare the shape, nor tell whether a part is missing. */
+      arePartsUnchecked: Schema.optionalKey(Schema.Literal(true)),
       alsoChanges: Schema.optionalKey(CadOtherTabs),
       placed: Schema.optionalKey(CadPlacedCheck),
       /** Of the whole robot, when a part of it is held. Onshape could say something else of that version later. */
@@ -1000,6 +1002,13 @@ const deletesParts = ({ operations }: CadBatch["plan"]) =>
       one.feature.featureType === "deleteBodies" &&
       one.feature.suppressed !== true,
   );
+/** Whether the user takes a feature out, and with it maybe the part that it made. */
+const takesOutFeatures = ({ operations }: CadBatch["plan"]) =>
+  operations.some(
+    (one) =>
+      one._tag === "delete-feature" ||
+      (one._tag === "update-feature" && one.feature.suppressed === true),
+  );
 /** What others made of `start` and main does not have like that after the merge. */
 const overwrittenIn = (
   main: Features,
@@ -1023,6 +1032,9 @@ const saidOf = (
     ...((checked?.shape?._tag === "not-compared" ||
       siblings?.some((tab) => tab.checked?.shape?._tag === "not-compared")) && {
       isShapeUnsure: true,
+    }),
+    ...((checked?.arePartsUnchecked || siblings?.some((tab) => tab.checked?.arePartsUnchecked)) && {
+      arePartsUnchecked: true,
     }),
     ...(stillFailing > 0 && { stillFailing }),
     ...(checked?.alsoChanges && { alsoChanges: checked.alsoChanges }),
@@ -2630,6 +2642,21 @@ const make = Effect.gen(function* () {
       new Set([...parts.values()].flatMap((p) => (p.bodyType === "wire" ? [] : [p.partId])));
     return partsGone(drawn, shown, { inMain: bodiesOf(inMain), onBranch: bodiesOf(onBranch) });
   });
+  /**
+   * The same without a deletion. Null when nobody can tell, which is no reason to ask: Onshape did not list the parts,
+   * or the user took out a feature and no drawing here shows what goes with it.
+   */
+  const lookForFewerParts = Effect.fn("CadBatches.lookForFewerParts")(function* (
+    threadId: ThreadId,
+    plan: CadBatch["plan"],
+    draft: DrawnDraft | null,
+    { inMain, onBranch }: Record<"inMain" | "onBranch", PartsList["identities"]>,
+  ): Effect.fn.Return<CadOtherPartsGone | null | undefined> {
+    if (!inMain || !onBranch) return null;
+    const shown = draft && (yield* rebuilds.partsOfDrawing(threadId, draft.modelId));
+    const fewer = fewerParts({ inMain, onBranch }, draft && shown ? { draft, shown } : null);
+    return fewer && !shown && takesOutFeatures(plan) ? null : fewer;
+  });
 
   /**
    * What `compareShape` is going to say whatever Onshape has built, null when that depends on it. Null as well when
@@ -3950,30 +3977,34 @@ const make = Effect.gen(function* () {
     const checkedVersion = inserted?.microversionId ?? namedVersion;
     // An equal shape has all the parts already. Otherwise a deletion by position could have taken another part.
     const looksForParts = shape?._tag !== "same" && deletesParts(batch.plan);
+    // Any other feature can take a part away as well, such as a custom one that this computer can't run.
+    const looksForFewer = shape?._tag === "not-compared" && !looksForParts;
+    const needsLists = looksForParts || looksForFewer;
     // The assemblies need main's list as well, so it is read once for both.
     const inMain =
-      lists === null && looksForParts && checkedAgainst !== null
+      lists === null && needsLists && checkedAgainst !== null
         ? yield* readParts(job, checkedAgainst, "10 seconds")
         : (lists?.inMain ?? null);
     // Only the selected tab is drawn here.
     const drawnHere =
-      looksForParts && !sibling
+      needsLists && !sibling
         ? (job.saved.drawn ?? (yield* drawnFor(job.threadId, batch.plan)))
         : null;
     // The list can be there without a shape. Mostly it is by now, and otherwise it gets no second long wait.
     const listed =
-      model?.identities || !drawnHere
+      model?.identities || !(drawnHere || looksForFewer)
         ? null
         : yield* parts.pipe(
             Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(null) }),
           );
     const branchParts = model?.identities ?? listed?.identities ?? null;
-    const ownPartsGone = looksForParts
-      ? yield* lookForOtherParts(job.threadId, drawnHere, {
-          inMain: inMain?.identities ?? null,
-          onBranch: branchParts,
-        })
+    const partLists = { inMain: inMain?.identities ?? null, onBranch: branchParts };
+    const fewer = looksForFewer
+      ? yield* lookForFewerParts(job.threadId, batch.plan, drawnHere, partLists)
       : undefined;
+    const ownPartsGone = looksForParts
+      ? yield* lookForOtherParts(job.threadId, drawnHere, partLists)
+      : (fewer ?? undefined);
     // Placing and naming parts give the branch another version, and take no part away. Somebody else could.
     const hasSameParts = checkedVersion === microversionId || isAllProven(job.saved);
     // After the shape, because a refusal can stop every later read, and the shape matters more.
@@ -3983,7 +4014,7 @@ const make = Effect.gen(function* () {
         : (alreadyLooked ??
           (yield* lookForLostParts(checkedVersion, {
             branchParts: hasSameParts ? branchParts : null,
-            ...((lists || looksForParts) && { mainParts: inMain?.identities ?? null }),
+            ...((lists || needsLists) && { mainParts: inMain?.identities ?? null }),
           })));
     // The user can look at it before they merge.
     const drawn = yield* Fiber.join(readingShape);
@@ -4024,6 +4055,7 @@ const make = Effect.gen(function* () {
               sum === null || uncheckedCount === null ? null : sum + uncheckedCount,
             0,
           ),
+          ...(gone.every((one) => one.fewer) && { fewer: true as const }),
         },
       }),
       ...(alsoChanges && { alsoChanges }),
@@ -4037,6 +4069,7 @@ const make = Effect.gen(function* () {
         features: now.features,
         ...(checkedVersion === now.microversionId && copy),
         ...found,
+        ...(fewer === null && { arePartsUnchecked: true as const }),
         ...(inserted?.fingerprint && { fingerprint: inserted.fingerprint }),
         ...(!sibling && shownModel !== null && { modelId: shownModel }),
         ...(!sibling &&

@@ -2606,6 +2606,7 @@
   "bd01f6a77b886c34": ["New warnings in ", ["names"], "."],
   "b602abfc34b8c215": ["Not checked: ", ["names"], "."],
   "48f0b657fe0af4e5": ["Weaver did not check ", ["names"], " in detail."],
+  "a6d278c89adb2983": ["Onshape has fewer parts after these changes. Gone: ", ["names"], "."],
   "e804869f0d945d66": [
     [
       "count",
@@ -2634,6 +2635,24 @@
     " more."
   ],
   "be3792d9c88275be": ["These changes also remove parts you did not delete: ", ["names"], "."],
+  "340de45e1f149f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Onshape has ",
+          ["count"],
+          " fewer part after these changes. Weaver cannot tell which one is gone."
+        ],
+        "other": [
+          "Onshape has ",
+          ["count"],
+          " fewer parts after these changes. Weaver cannot tell which ones are gone."
+        ]
+      }
+    ]
+  ],
   "c73a4d577156ab93": [
     [
       "count",
@@ -4285,6 +4304,7 @@
   "0be6b2546df12f66": "Stop",
   "2006b2e85991d03b": "Open in Onshape",
   "29ca254c71153479": "Onshape rebuilt everything without new errors. Weaver could not compare the shapes.",
+  "2f8e796d41680c97": "Nobody could check whether parts are missing.",
   "f092e436bd913f2d": "Take back this Send",
   "65518192aa178982": "Finish your current edits before taking back the sizes.",
   "ebdad1f4c4b54fc9": "You can discard these changes when this finishes.",
