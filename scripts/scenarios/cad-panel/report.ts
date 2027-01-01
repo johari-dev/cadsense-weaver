@@ -11,12 +11,19 @@ interface Step {
   readonly notes: ReadonlyArray<string>;
   readonly seconds: number;
   readonly error: string | null;
+  /** The error is a check that saw something else. Any other one only says that the scenario got stuck. */
+  readonly isFinding: boolean;
 }
 interface Chapter {
   readonly title: string;
   readonly steps: Array<Step>;
 }
 
+const slug = (text: string) =>
+  text
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-|-$/g, "");
 const escape = (text: string) =>
   text.replace(/[&<>"]/g, (character) => `&#${character.charCodeAt(0)};`);
 
@@ -34,9 +41,11 @@ export const make = (folder: string) => {
     folder,
     failures,
     startChapter: (title: string) => void chapters.push({ title, steps: [] }),
-    nextImage: () => {
+    /** Named after the step, so that `prove-scenario.ts` finds the same one of another run. */
+    nextImage: (title: string) => {
       const steps = chapters.reduce((count, chapter) => count + chapter.steps.length, 0);
-      return `${String(steps + 1).padStart(2, "0")}.png`;
+      const number = String(steps + 1).padStart(2, "0");
+      return `${number}-${slug(`${chapters.at(-1)!.title} ${title}`)}.png`;
     },
     add: (step: Step) => {
       chapters.at(-1)!.steps.push(step);
@@ -59,6 +68,7 @@ ${step.image === null ? "" : `<a href="${step.image}"><img loading="lazy" src="$
 ${step.onshape.length === 0 ? "" : `<details><summary>Onshape, ${step.onshape.length} events</summary>${list(step.onshape)}</details>`}
 </section>`;
       const failed = failures();
+      NodeFS.writeFileSync(NodePath.join(folder, "report.json"), JSON.stringify({ chapters }));
       NodeFS.writeFileSync(
         NodePath.join(folder, "index.html"),
         `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>CAD panel run</title>

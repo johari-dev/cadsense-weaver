@@ -18,7 +18,12 @@ import { ensureElectronRuntime } from "../../../apps/desktop/scripts/ensure-elec
 
 import { environmentId, rpcClient, runPromise } from "../app.ts";
 
-const DESKTOP = NodePath.resolve(import.meta.dirname, "../../../apps/desktop");
+/** The checkout whose built app runs. `prove-scenario.ts` names it for its web scenarios in the same way. */
+const DESKTOP = NodePath.resolve(
+  import.meta.dirname,
+  process.env.T3_SCENARIO_APP_DIR ?? "../../..",
+  "apps/desktop",
+);
 
 // Node runs no exit handlers when one of these ends it, and the handlers below are the only cleanup.
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {

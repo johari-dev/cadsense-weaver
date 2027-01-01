@@ -7,6 +7,7 @@
  *
  *   xvfb-run -a node scripts/scenarios/cad-panel/run.ts [--out=<folder>] [--only=<parts of titles>] [--part=1/2] [--gpu]
  */
+import * as NodeAssert from "node:assert";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
@@ -97,6 +98,9 @@ const STARTUP_MS = 40_000;
 let running: RunningApp;
 let projectId: ProjectId;
 
+/** A check says it all itself, and its class is only for `prove-scenario.ts`. */
+const errorText = (error: unknown) =>
+  error instanceof NodeAssert.AssertionError ? error.message : String(error);
 /** One thing the user does and what they then see. A failed step ends its chapter, not the run. */
 const step = async (title: string, play: (page: Page) => Promise<ReadonlyArray<string> | void>) => {
   const from = onshape.logs.map(({ events }) => events.length);
@@ -108,7 +112,7 @@ const step = async (title: string, play: (page: Page) => Promise<ReadonlyArray<s
   } catch (cause) {
     error = cause;
   }
-  const image = report.nextImage();
+  const image = report.nextImage(title);
   const hasImage = await running.page
     .screenshot({ path: NodePath.join(report.folder, image), timeout: 5_000 })
     .then(() => true)
@@ -121,7 +125,8 @@ const step = async (title: string, play: (page: Page) => Promise<ReadonlyArray<s
       events.slice(from[at]).map((event) => (at === 0 ? event : `${name}: ${event}`)),
     ),
     seconds: (Date.now() - began) / 1000,
-    error: error === undefined ? null : String(error),
+    error: error === undefined ? null : errorText(error),
+    isFinding: error instanceof NodeAssert.AssertionError,
   });
   if (error !== undefined) throw error;
 };
@@ -134,7 +139,9 @@ const chapter = (title: string, play: () => Promise<void>) => void chapters.push
 
 const check = (what: string, seen: unknown, expected: unknown) => {
   if (!NodeUtil.isDeepStrictEqual(seen, expected)) {
-    throw new Error(`${what}: expected ${JSON.stringify(expected)}, saw ${JSON.stringify(seen)}.`);
+    throw new NodeAssert.AssertionError({
+      message: `${what}: expected ${JSON.stringify(expected)}, saw ${JSON.stringify(seen)}.`,
+    });
   }
   return `${what}: ${JSON.stringify(seen)}`;
 };
@@ -380,6 +387,36 @@ const watchPictures = async (page: Page) => {
       const { cadSeen } = globalThis as unknown as { cadSeen: { times: number; isOver: boolean } };
       cadSeen.isOver = true;
       return cadSeen.times;
+    });
+};
+/** Which drawings the panel shows one after the other, by their labels, and the longest time without any. */
+const watchDrawings = async (page: Page) => {
+  await page.evaluate(() => {
+    const seen = { labels: Array<string>(), longest: 0, last: performance.now(), isOver: false };
+    Object.assign(globalThis, { cadDrawings: seen });
+    const look = () => {
+      const now = performance.now();
+      const view = document.querySelector('section[aria-label^="CAD"]');
+      const isThere = [...(view?.querySelectorAll("canvas") ?? [])].some(
+        (canvas) =>
+          canvas.closest('[role="group"]') === null &&
+          getComputedStyle(canvas).visibility !== "hidden",
+      );
+      if (isThere) seen.last = now;
+      seen.longest = Math.max(seen.longest, now - seen.last);
+      const label = isThere && view?.querySelector('[role="img"][aria-label]')?.ariaLabel;
+      if (label && label !== seen.labels.at(-1)) seen.labels.push(label);
+      if (!seen.isOver) requestAnimationFrame(look);
+    };
+    look();
+  });
+  return () =>
+    page.evaluate(() => {
+      const { cadDrawings } = globalThis as unknown as {
+        cadDrawings: { labels: Array<string>; longest: number; isOver: boolean };
+      };
+      cadDrawings.isOver = true;
+      return { labels: cadDrawings.labels, longest: cadDrawings.longest };
     });
 };
 const LOCAL_SHAPE = "Local only";
@@ -1755,6 +1792,195 @@ const milestones = () =>
   panel()
     .getByRole("button", { name: /, a milestone$/ })
     .evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute("aria-label")));
+
+/** What this computer draws of the newest draft: the casters by their ids, and how high it reaches in millimeters. */
+const cartHere = async (page: Page) => {
+  const threadId = await currentThread(page);
+  const modelId = await ask(page, (client) =>
+    client["cad.subscribeLocalRebuild"]({ threadId }).pipe(
+      Stream.filter(({ rebuilding }) => rebuilding === null),
+      Stream.map(({ result }) => result?.modelId ?? result?.partly?.modelId),
+      Stream.filter((id) => id !== undefined),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    ),
+  );
+  const file = NodeFS.readFileSync(
+    NodePath.join(home.data, "userdata/cad-models", `${modelId}.cadm`),
+  );
+  const { parts, bounds } = decodeModelHeader(file.toString("utf8", 8, 8 + file.readUInt32LE(4)));
+  const casters = parts.filter(({ name }) => name === "Caster module").map(({ partId }) => partId);
+  return { casters: casters.toSorted(), top: Math.round(bounds.max[2] * 1_000) };
+};
+
+const CASTERS = ["CA0D", "CA1D", "CA2D", "CA3D"];
+const without = (...gone: ReadonlyArray<string>) => CASTERS.filter((id) => !gone.includes(id));
+/** Everything drawn here, once the newest edit is. */
+const shows = async (page: Page, casters: ReadonlyArray<string>, top: number) => {
+  await until("the newest drawing", async () => {
+    const now = await cartHere(page);
+    return now.top === top && now.casters.length === casters.length;
+  }).catch(() => {}); // The checks say what it shows instead.
+  const now = await cartHere(page);
+  const notes = [check("Casters", now.casters, casters), check("Top in mm", now.top, top)];
+  // On a slow computer Onshape's own preview of the same draft can already have replaced the local drawing.
+  await waitForDrawing(/^(Local only|Onshape preview)$/);
+  await panel().getByText("Without your latest changes").first().waitFor({ state: "detached" });
+  return notes;
+};
+/** A thread of its own with the cart as main has it. */
+const openCart = (title: string) =>
+  step("Open the cart", async (page) => {
+    onshape.sitDown("ada");
+    removeBranches(onshape.cart);
+    onshape.resetCart();
+    onshape.cart.calls.length = 0;
+    await openThread(title);
+    await openCadPanel();
+    await panel().getByLabel("Onshape link").fill(Onshape.CART_LINK);
+    await button("Open").click();
+    await button(/^\d+ features$/).waitFor();
+    await seesLiveModel(page);
+  });
+
+// The other order: nothing tells the second deletion which parts are which but the features that made them.
+chapter("Two casters, then a size", async () => {
+  await openCart("Two casters, then a size");
+  await step("The mirror comes out", async (page) => {
+    await sendMessage("Turn the cart back");
+    await button("8 features").waitFor();
+    return shows(page, CASTERS, 90);
+  });
+  await step("Two casters go, one after the other", async (page) => {
+    await sendMessage("Delete the caster CA0D");
+    await button("9 features").waitFor();
+    await shows(page, without("CA0D"), 90);
+    await sendMessage("Delete the caster CA1D");
+    await button("10 features").waitFor();
+    return shows(page, without("CA0D", "CA1D"), 90);
+  });
+  await step("Both stay gone when the mast gets higher", async (page) => {
+    await sendMessage("Set #mastHeight to 120 mm");
+    return shows(page, without("CA0D", "CA1D"), 120);
+  });
+});
+
+// Onshape reports no error for a deletion that does nothing. Only its parts list says that the caster is still there.
+chapter("Onshape keeps a deleted caster", async () => {
+  const { cart } = onshape;
+  const sent = () => cart.calls.filter(isMerge).length;
+  await openCart("Onshape keeps a deleted caster");
+  await step("The mirror comes out, and a caster goes", async (page) => {
+    await sendMessage("Turn the cart back");
+    await button("8 features").waitFor();
+    await sendMessage("Delete the caster CA0D");
+    await button("9 features").waitFor();
+    return shows(page, without("CA0D"), 90);
+  });
+  await step("One click on Send stops, and the card names the deletion", async () => {
+    onshape.keepCasters(true);
+    await sendAndMerge();
+    const ready = card("Ready to merge");
+    await until("the card or a merge", async () => sent() > 0 || (await ready.isVisible()));
+    const merges = check("Merges", sent(), 0);
+    await ready.getByText("The part is still there in Onshape.").waitFor({ timeout: 10_000 });
+    return [merges, (await ready.innerText()).replaceAll(/\s*\n\s*/g, " | ")];
+  });
+  await step("Once Onshape deletes it too, one click merges without a question", async () => {
+    await button("Discard", card("Ready to merge")).click();
+    await confirm("Delete branch");
+    await until("the branch to be deleted", () => cart.branches().length === 0);
+    onshape.keepCasters(false);
+    await sendAndMerge();
+    const ready = card("Ready to merge");
+    await until("a merge or the card", async () => sent() > 0 || (await ready.isVisible()));
+    return [
+      check("Merges", sent(), 1),
+      check("Casters in main", onshape.cartInMain().casters, without("CA0D")),
+    ];
+  });
+});
+
+// One long chat as it happens with a real design: sizes and deletions in turn, Undo, a restart, and a Send
+// with a change while it runs. A deleted part must stay gone through all of it, and nothing may get lost.
+chapter("The serving cart", async () => {
+  const { cart } = onshape;
+  await openCart("The serving cart");
+  await step("The mast gets higher", async (page) => {
+    await sendMessage("Set #mastHeight to 120 mm");
+    return shows(page, CASTERS, 120);
+  });
+  await step("The mirror comes out", async (page) => {
+    await sendMessage("Turn the cart back");
+    await button("8 features").waitFor();
+    return shows(page, CASTERS, 120);
+  });
+  await step("One of four equal casters goes", async (page) => {
+    await sendMessage("Delete the caster CA0D");
+    await button("9 features").waitFor();
+    return shows(page, without("CA0D"), 120);
+  });
+  await step("It stays gone when the mast gets lower", async (page) => {
+    await sendMessage("Set #mastHeight to 100 mm");
+    return shows(page, without("CA0D"), 100);
+  });
+  await step("A second caster goes", async (page) => {
+    await sendMessage("Delete the caster CA3D");
+    await button("10 features").waitFor();
+    return shows(page, without("CA0D", "CA3D"), 100);
+  });
+  await step("Undo brings back only the second one", async (page) => {
+    await button(/^Undo/).click();
+    await button("9 features").waitFor();
+    return shows(page, without("CA0D"), 100);
+  });
+  await step("Redo takes it away again", async (page) => {
+    await button(/^Redo/).click();
+    await button("10 features").waitFor();
+    return shows(page, without("CA0D", "CA3D"), 100);
+  });
+  await step("Both are gone after a restart", async () => {
+    await restartInPlace("quit");
+    await signInAgain(running.page);
+    return shows(running.page, without("CA0D", "CA3D"), 100);
+  });
+  // After the pictures, so that a part that comes back is told apart from a missing sentence.
+  await step("The panel says that it could not check the deletions", () =>
+    sees(/couldn.t be checked/),
+  );
+  await step("Send stops, because nobody could check the deletions", async () => {
+    await sendAndMerge();
+    await card("Ready to merge").waitFor({ timeout: 60_000 });
+    return [
+      check("Merges", cart.calls.filter(isMerge).length, 0),
+      (await card("Ready to merge").innerText()).replaceAll(/\s*\n\s*/g, " | "),
+    ];
+  });
+  await step("A size changes while the card is open", async (page) => {
+    await sendMessage("Set #mastHeight to 110 mm");
+    await agentSaid(page, "I set #mastHeight to 110 mm in the draft.");
+  });
+  await step(
+    "After the merge, main has what was sent, and the draft the newer size",
+    async (page) => {
+      const drawings = await watchDrawings(page);
+      await button(/^Merge/, card("Ready to merge")).click();
+      await until("the merge", () => cart.calls.some(isMerge));
+      await waitForResultToClear();
+      const sent = onshape.cartInMain();
+      const draft = await shows(page, without("CA0D", "CA3D"), 110);
+      const { labels, longest } = await drawings();
+      return [
+        `Drawings: ${labels.join(", then ")}. Longest without one: ${Math.round(longest)} ms`,
+        check("No drawing comes back after another", new Set(labels).size, labels.length),
+        check("Never 10 s without a drawing", longest < 10_000, true),
+        check("Casters in main", sent.casters, without("CA0D", "CA3D")),
+        check("Top in main", sent.top, 100),
+        ...draft,
+      ];
+    },
+  );
+});
 
 chapter("Milestones", async () => {
   const { first } = onshape.empty;
@@ -3741,9 +3967,10 @@ try {
     await play().catch((cause: unknown) => {
       // Usually a step recorded this already.
       if (report.failures().length > failed) return;
-      const error = String(cause);
+      const error = errorText(cause);
       const title = "Between two steps";
-      report.add({ title, image: null, notes: [], onshape: [], seconds: 0, error });
+      const isFinding = cause instanceof NodeAssert.AssertionError;
+      report.add({ title, image: null, notes: [], onshape: [], seconds: 0, error, isFinding });
     });
     // After every chapter, so that a run that is stopped leaves what it has seen.
     save();
