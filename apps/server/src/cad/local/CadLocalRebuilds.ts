@@ -107,6 +107,11 @@ export const isIncompleteDrawing = ({ partly, stop }: CadLocalResult) =>
 // Body previews deliberately hide the size comparison level. Keep its
 // evidence for picks on this exact picture only, never for display or Send.
 const comparedSizes = new WeakSet<NonNullable<CadLocalResult["partly"]>>();
+// A partial rebuild without a level can still account for every saved
+// deletion. Keep this positive evidence on the original worker result only.
+const knownDeletions = new WeakSet<NonNullable<CadLocalResult["partly"]>>();
+export const hasKnownDeletions = (partly: NonNullable<CadLocalResult["partly"]>) =>
+  knownDeletions.has(partly);
 export const hasSizeComparison = (partly: NonNullable<CadLocalResult["partly"]>) =>
   !!partly.level || comparedSizes.has(partly);
 
@@ -1623,6 +1628,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // cannot establish which part a subsequent position pick would delete.
     if (candidate && !removal && builtParts?.level && !builtParts.deletedDoubtful)
       comparedSizes.add(candidate);
+    if (candidate && !removal && builtParts && !builtParts.deletedDoubtful)
+      knownDeletions.add(candidate);
     const blocked =
       candidate?.bodyPreview &&
       !checks.assess(

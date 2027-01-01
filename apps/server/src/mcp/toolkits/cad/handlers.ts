@@ -274,7 +274,12 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
     operations[at] = { ...last, feature };
     held.add(featureId);
   }
-  return { operations, held, sizes };
+  const earlierDeletion = draft.operations.some((op) => {
+    if (op._tag === "delete-feature" || op.feature.featureType !== "deleteBodies") return false;
+    const active = current.get(op.feature.featureId);
+    return active?.featureType === "deleteBodies" && !active.suppressed;
+  });
+  return { operations, held, sizes, earlierDeletion };
 });
 
 /** Only changing an assigned value gets the longer local window. Renaming,
@@ -582,7 +587,10 @@ const handlersWith = (
             tables ? requested.map((edit, i) => ({ ...edit, table: tables[i]! })) : requested,
           );
           const resolved = yield* resolveDeletions(thread, draft, read.success, variableChanges);
-          const { operations, held, sizes } = yield* operationsFor(draft, resolved.edits);
+          const { operations, held, sizes, earlierDeletion } = yield* operationsFor(
+            draft,
+            resolved.edits,
+          );
           const edits = resolved.edits.flatMap((one) => (one.action === "replace" ? [] : [one]));
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
           const isOnlyNames = read.success.every(({ action }) => action === "set_part");
@@ -612,7 +620,15 @@ const handlersWith = (
           return {
             draft,
             deletionNotes: resolved.notes,
-            deletionWarning: resolved.warning,
+            deletionWarning:
+              resolved.warning ??
+              (earlierDeletion &&
+              (shared.length ||
+                operations.some(
+                  (op) => op._tag === "delete-feature" || op.feature.featureType !== "deleteBodies",
+                ))
+                ? "These edits can change an earlier deletion. The wrong part may be gone. Tell the user."
+                : undefined),
             operations,
             held,
             sizeOnly,
