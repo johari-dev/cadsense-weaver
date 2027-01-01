@@ -51,7 +51,6 @@ export function bodyEdits(draft: CadDraft, mode: "worker" | "estimate" = "worker
     draft.manifest?.isRolledToEnd !== true ||
     draft.workingFilesProblem ||
     draft.otherParts?.length ||
-    draft.partLooks?.length ||
     workingFeatures.length <= baseFeatures.length
   )
     return null;

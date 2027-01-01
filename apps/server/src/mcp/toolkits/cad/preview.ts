@@ -148,7 +148,8 @@ const drawingOf = (
       partly?.missesParts ||
       partly?.leftOut.length ||
       coverage?.features.some((f) => !f.drawn) ||
-      coverage?.sizes.some((s) => !s.drawn)
+      coverage?.sizes.some((s) => !s.drawn) ||
+      coverage?.looks?.some((l) => !l.drawn)
     ),
   };
 };

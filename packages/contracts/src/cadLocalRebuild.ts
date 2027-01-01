@@ -87,6 +87,17 @@ const drawnEdit = {
  * Only the viewer knows whether that drawing is already on screen. */
 export const CadDrawingCoverage = Schema.Struct({
   source: CadPartStudioRef,
+  /** Names and colors are separate edits, even when their maker was also changed. */
+  looks: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        madeBy: CadPartLook.fields.madeBy,
+        nth: CadPartLook.fields.nth,
+        name: Schema.String,
+        ...drawnEdit,
+      }),
+    ),
+  ),
   features: Schema.Array(
     Schema.Struct({
       featureId: OnshapeFeatureId,

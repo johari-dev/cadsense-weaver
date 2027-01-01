@@ -809,7 +809,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       !!draft &&
       (draft.revision < copy.draftRevision ||
         (draft.variableChanges.length > 0 &&
-          !draft.partLooks?.length &&
           !draft.otherParts?.length &&
           !draft.workingFilesProblem &&
           (draft.revision === copy.draftRevision ||

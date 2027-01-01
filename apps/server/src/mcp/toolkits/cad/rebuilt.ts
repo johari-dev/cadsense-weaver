@@ -42,7 +42,10 @@ const describeRebuild = (
   { features, stop, originalStop, leftOut, modelId, partly, coverage }: CadLocalResult,
 ): ReadonlyArray<string> => {
   const known =
-    coverage && (coverage.features.length || coverage.sizes.length) ? coverage : undefined;
+    coverage && (coverage.features.length || coverage.sizes.length || coverage.looks?.length)
+      ? coverage
+      : undefined;
+  const missingLooks = known?.looks?.filter((l) => !l.drawn).map((l) => l.name);
   const names = new Map(draft.workingFeatures.map((one) => [one.featureId, shownName(one)]));
   const nameOf = (featureId: CadLocalResult["features"][number]["featureId"]) =>
     `"${names.get(featureId) ?? "?"}" (${featureId})`;
@@ -77,8 +80,21 @@ const describeRebuild = (
     ({ featureId, status }) =>
       (status === "WARNING" || status === "ERROR") && featureId !== stop?.featureId,
   );
+  const summary = outcome();
+  if (
+    !summary.length &&
+    !troubled.length &&
+    known?.looks?.length &&
+    !known.features.length &&
+    !known.sizes.length &&
+    !missingLooks?.length
+  )
+    return [`Name or color applied locally: "${known.looks.map((l) => l.name).join('", "')}".`];
   return [
-    ...outcome(),
+    ...summary,
+    ...(missingLooks?.length
+      ? [`Name or color not applied locally: "${missingLooks.join('", "')}".`]
+      : []),
     ...(known ? undrawnReferences(draft, known) : []),
     ...(known ? coverageLines(known) : []),
     ...(partly && !known

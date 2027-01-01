@@ -184,6 +184,73 @@ it("retains a local size with no proven omissions until the comparison is known"
   await expect.poll(app.model, SLOW).toBe("batch");
 });
 
+it("names only the unapplied appearance on an otherwise drawn draft", async () => {
+  const madeBy = feature.featureId;
+  const looks = [
+    { madeBy, nth: 0, name: "Left plate", drawn: true },
+    { madeBy, nth: 1, name: "Right plate", drawn: false },
+  ];
+  const partLooks = looks.map(({ madeBy, nth, name }) => ({
+    madeBy,
+    nth,
+    name,
+    given: { count: 2, min: [0, 0, 0] as const, max: [1, 1, 1] as const },
+  }));
+  await using app = await openPanel(
+    {
+      draft: { ...draft, partLooks },
+      rebuild: { ...rebuild, result: { ...result, coverage: { ...coverage, looks } } },
+    },
+    { on: threadWithHistory("missing-name", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect
+    .element(page.getByText("“Right plate” can’t be drawn here yet."), SLOW)
+    .toBeVisible();
+  expect(app.panel.element().textContent).not.toContain("“Left plate”");
+  await act(() =>
+    app.cad.set({
+      rebuild: { ...rebuild, result: { ...result, coverage: { ...coverage, looks } }, preview },
+    }),
+  );
+  expect(app.asked.map((s) => s._tag)).toEqual(["local"]);
+  expect(app.model()).toBe("local");
+});
+
+it("shows the size estimate after a part was renamed", async () => {
+  const changed = sizeDraft(3, "60 mm");
+  const look = { madeBy: changed.workingFeatures[0]!.featureId, nth: 0, name: "Mount" };
+  const partLooks = [
+    { ...look, given: { count: 1, min: [0, 0, 0] as const, max: [1, 1, 1] as const } },
+  ];
+  const building = { rebuilding: 3, result: null };
+  await using app = await openPanel(
+    {
+      draft: { ...changed, partLooks },
+      shapeModelId: "synced",
+      rebuild: building,
+    },
+    { on: threadWithHistory("named-estimate", 1) },
+  );
+  await expect.poll(app.model, SLOW).toBe("synced");
+  const estimate = {
+    source: changed.manifest!.source,
+    draftRevision: 3,
+    baseModelId: "synced",
+    modelId: "quick",
+    ...app.temporaryFile,
+    coverage: {
+      source: changed.manifest!.source,
+      features: [],
+      sizes: [{ ...changed.variableChanges[0]!, drawn: true }],
+      looks: [{ ...look, drawn: true }],
+    },
+  };
+  await act(() => app.cad.set({ rebuild: { ...building, estimate } }));
+  await expect.poll(app.model, SLOW).toBe("batch");
+  expect(button("Measure").element()).toBeDisabled();
+});
+
 it.each(["feature", "size"] as const)(
   "names the undrawn %s immediately and keeps the notice up until it paints",
   async (kind) => {

@@ -1040,8 +1040,17 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
 
 type Omissions = ReturnType<typeof studioCheck>["missing"];
 
-const editKey = (edit: { featureId: string } | { elementId: string; name: string }) =>
-  "featureId" in edit ? edit.featureId : JSON.stringify([edit.elementId, edit.name]);
+const editKey = (
+  edit:
+    | { featureId: string }
+    | { elementId: string; name: string }
+    | { madeBy: string; nth: number },
+) =>
+  "featureId" in edit
+    ? edit.featureId
+    : "madeBy" in edit
+      ? JSON.stringify(["look", edit.madeBy, edit.nth])
+      : JSON.stringify([edit.elementId, edit.name]);
 
 type NamedFeature = Pick<CadDraft["workingFeatures"][number], "featureId" | "name">;
 
@@ -1158,6 +1167,10 @@ function previousOmissions(
 function appliesTo(edit: Omissions[number], draft: CadDraft | null, ahead?: CadLocalResult) {
   if (!draft) return false;
   const removed = "removed" in edit && edit.removed;
+  if ("madeBy" in edit) {
+    const present = draft.partLooks?.some((look) => editKey(look) === editKey(edit)) ?? false;
+    return removed ? !present : present;
+  }
   if (!("featureId" in edit)) {
     const present = draft.variableChanges.some((size) => editKey(size) === editKey(edit));
     return removed ? !present : present;
@@ -1493,6 +1506,7 @@ function DrawingNotice({
 }
 
 function omittedName(edit: Omissions[number], draft: CadDraft | null) {
+  if ("madeBy" in edit) return edit.name;
   if (edit.name?.trim()) return edit.name;
   if (!("featureId" in edit)) return edit.elementId;
   const feature =

@@ -8,6 +8,11 @@ import type {
 
 import type { BuiltPartly } from "./buildDraft.ts";
 
+export const uncheckedDeletion = (name: string) => ({
+  unchecked: true as const,
+  reason: `“${name}” is applied here, but couldn't be checked.`,
+});
+
 /** A claim about the file this revision actually delivered. The strict
  * rebuild can stop before features that a body drawing still represents. */
 export function drawingCoverage(
@@ -22,12 +27,17 @@ export function drawingCoverage(
     | "estimatedParts"
     | "estimatedFeatures"
   > & {
+    appliedLooks?: readonly number[];
     removed?: ReadonlySet<OnshapeFeatureId>;
     uncertainParts?: readonly string[];
   },
   estimate?: { change: CadVariableChange; edits: readonly OnshapeFeature[] },
 ) {
-  if (!draft.manifest || (!draft.operations.length && !draft.variableChanges.length)) return {};
+  if (
+    !draft.manifest ||
+    (!draft.operations.length && !draft.variableChanges.length && !draft.partLooks?.length)
+  )
+    return {};
   const part = result?.partly;
   // Estimates name only the size and trailing operations used for the picture.
   const picture = !result || !!part || !!result.modelId;
@@ -62,8 +72,7 @@ export function drawingCoverage(
         featureId,
         name: label,
         drawn,
-        unchecked: true as const,
-        reason: `“${label}” is applied here, but couldn't be checked.`,
+        ...uncheckedDeletion(label),
       };
     }
     const reason =
@@ -120,5 +129,19 @@ export function drawingCoverage(
       }),
     };
   });
-  return { coverage: { source: draft.manifest.source, features, sizes } };
+  const looks = draft.partLooks?.map(({ madeBy, nth, name, color }, index) => {
+    const drawn = picture && !!worker?.appliedLooks?.includes(index);
+    const maker = draft.workingFeatures.find((f) => f.featureId === madeBy)?.name || madeBy;
+    const rgb = color?.map((c) => c.toString(16).padStart(2, "0")).join("");
+    return {
+      madeBy,
+      nth,
+      name: name ?? `${maker} (${nth + 1}) #${rgb}`,
+      drawn,
+      ...(!drawn && { reason: "This drawing could not identify the part for this name or color." }),
+    };
+  });
+  return {
+    coverage: { source: draft.manifest.source, features, sizes, ...(looks?.length && { looks }) },
+  };
 }

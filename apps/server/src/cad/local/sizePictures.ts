@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/contracts";
 import { sourceFile, tokenize } from "@t3tools/featurescript";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import type * as Schema from "effect/Schema";
 import type * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
@@ -27,7 +28,9 @@ import { insertedVariables } from "../mirror/variableChanges.ts";
 import type { CadModels } from "../models/CadModels.ts";
 import { compareEstimate, type Boxes } from "./estimateFile.ts";
 import { inversePlan, type MirrorPair } from "./inverseBodies.ts";
-import { drawingCoverage } from "./drawingCoverage.ts";
+import { drawingLooks } from "../models/partLooks.ts";
+import { readModelHeader } from "../models/readModelHeader.ts";
+import { drawingCoverage, uncheckedDeletion } from "./drawingCoverage.ts";
 import { bodyEdits, literalLength } from "./previewBodies.ts";
 import type { BuildRequest } from "./workerMessages.ts";
 
@@ -50,6 +53,7 @@ export interface EstimateInput {
 export interface EstimateResult {
   readonly file: Uint8Array;
   readonly boxes: Boxes;
+  readonly made?: readonly { partId: string; syncedPartId?: string }[];
   readonly omitted?: readonly string[];
   readonly uncheckedDeletions?: readonly OnshapeFeatureId[];
 }
@@ -84,7 +88,10 @@ type Previous = {
   base: string;
   estimate: boolean;
   partly: CadLocalResult["partly"];
-  edits: Pick<CadDraft, "operations" | "workingFeatures" | "variableChanges" | "variableTables">;
+  edits: Pick<
+    CadDraft,
+    "operations" | "workingFeatures" | "variableChanges" | "variableTables" | "partLooks"
+  >;
 };
 
 // A sketch edge can have the same name as the feature. In query text only
@@ -224,7 +231,45 @@ function retainedCoverage(previous: Previous, draft: CadDraft) {
       !sizes.some((s) => s.elementId === elementId && s.name === name)
     )
       sizes.push({ elementId, name, drawn: false, removed: true });
-  const coverage = { source: current.source, features, sizes };
+  // The older pixels contain exactly the looks applied then, even when
+  // only the color changed or Undo removed a name.
+  const looks: Array<NonNullable<CadDrawingCoverage["looks"]>[number]> = (current.looks ?? []).map(
+    (look, index) => {
+      const old = previous.edits.partLooks?.findIndex((l) => sameJson(l, draft.partLooks?.[index]));
+      return (old !== undefined && before.looks?.[old]) || look;
+    },
+  );
+  for (const old of before.looks ?? []) {
+    if (old.drawn && !looks.some((l) => l.madeBy === old.madeBy && l.nth === old.nth))
+      looks.push({ ...old, drawn: false, removed: true });
+  }
+  // A later feature cannot affect an earlier pick. Check removed edits
+  // in the old order, and keep the warning when either position is unknown.
+  const missingSize = sizes.some((s) => !s.drawn);
+  const missing = features.filter((f) => !f.drawn);
+  if (missingSize || missing.length) {
+    const prior = new Map(previous.edits.workingFeatures.map((f, i) => [f.featureId, i]));
+    for (const [index, op] of draft.operations.entries()) {
+      const f = features[index]!;
+      if (
+        !f.drawn ||
+        op._tag === "delete-feature" ||
+        op.feature.featureType !== "deleteBodies" ||
+        op.feature.suppressed
+      )
+        continue;
+      const affects = missing.some((edit) => {
+        const order = edit.removed ? prior : positions;
+        const deletion = edit.removed ? (original.get(f.featureId) ?? f.featureId) : f.featureId;
+        const at = order.get(deletion);
+        const changed = order.get(edit.featureId);
+        return at === undefined || changed === undefined || changed < at;
+      });
+      if (missingSize || affects)
+        features[index] = { ...f, ...uncheckedDeletion(f.name || f.featureId) };
+    }
+  }
+  const coverage = { source: current.source, features, sizes, ...(looks.length && { looks }) };
   return {
     coverage,
     loses: (next?: CadDrawingCoverage) =>
@@ -247,9 +292,8 @@ export function workerPicture(
     !base ||
     !draft.manifest ||
     draftRevision !== draft.revision ||
-    (!draft.operations.length && !draft.variableChanges.length) ||
+    (!draft.operations.length && !draft.variableChanges.length && !draft.partLooks?.length) ||
     draft.workingFilesProblem ||
-    draft.partLooks?.length ||
     draft.otherParts?.length ||
     (coverage && !sameJson(coverage.source, draft.manifest.source))
   )
@@ -273,7 +317,13 @@ export function workerPicture(
     base,
     partly,
     estimate: false,
-    edits: { operations, workingFeatures, variableChanges, variableTables },
+    edits: {
+      operations,
+      workingFeatures,
+      variableChanges,
+      variableTables,
+      ...(draft.partLooks && { partLooks: draft.partLooks }),
+    },
   };
 }
 
@@ -291,6 +341,7 @@ export const sizePictures = Effect.fnUntraced(function* (
   select: (threadId: ThreadId, result: CadLocalResult, choice: Previous | undefined) => void,
   scope: Scope.Scope,
 ) {
+  const fs = yield* FileSystem.FileSystem;
   // Saving stops new estimates. A picture already shown stays until the
   // same update that delivers its replacement, unless the drawing was rejected.
   type Done = { source: CadPartStudioRef; revision: number };
@@ -405,7 +456,6 @@ export const sizePictures = Effect.fnUntraced(function* (
           function* ({ draft, before }: CommittedSizes) {
             if (
               !draft.manifest ||
-              draft.partLooks?.length ||
               draft.workingFilesProblem ||
               draft.otherParts?.length ||
               draft.documentHistory ||
@@ -477,6 +527,7 @@ export const sizePictures = Effect.fnUntraced(function* (
               earlier.length &&
               extra.length === 1 &&
               earlier.length + 1 === draft.variableChanges.length &&
+              sameJson(last.edits.partLooks ?? [], draft.partLooks ?? []) &&
               sameJson(last.edits.variableTables, draft.variableTables) &&
               sameJson(last.picture.coverage.source, source) &&
               last.edits.workingFeatures.length === draft.workingFeatures.length &&
@@ -531,7 +582,18 @@ export const sizePictures = Effect.fnUntraced(function* (
               });
               if (!drawn || disabled.has(key) || checking.has(key)) continue;
               if (required.some((f) => drawn.omitted?.includes(f.featureId))) continue;
-              const { file, boxes } = drawn;
+              const { boxes } = drawn;
+              const { file, appliedLooks } = drawingLooks(
+                drawn.file,
+                draft,
+                draft.partLooks?.length
+                  ? yield* readModelHeader(base.onshapePath).pipe(
+                      Effect.provideService(FileSystem.FileSystem, fs),
+                    )
+                  : undefined,
+                drawn.made,
+              );
+
               const now = yield* mirror.readDraft(input);
               if (
                 now.revision !== draft.revision ||
@@ -557,13 +619,20 @@ export const sizePictures = Effect.fnUntraced(function* (
                       }),
                     ...(held
                       ? { coverage: held }
-                      : drawingCoverage(draft, undefined, undefined, drawn, {
-                          change,
-                          edits: [
-                            ...(plan?.tail ?? []),
-                            ...(edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ?? []),
-                          ],
-                        })),
+                      : drawingCoverage(
+                          draft,
+                          undefined,
+                          undefined,
+                          { ...drawn, appliedLooks },
+                          {
+                            change,
+                            edits: [
+                              ...(plan?.tail ?? []),
+                              ...(edits?.filter((f) => !drawn.omitted?.includes(f.featureId)) ??
+                                []),
+                            ],
+                          },
+                        )),
                   };
                   if (
                     (held && (prior !== last || !last?.partly || blocked(last.partly))) ||
@@ -674,9 +743,10 @@ export const sizePictures = Effect.fnUntraced(function* (
             if (!repeat) return state;
             if (
               !draft?.manifest ||
-              (!draft.operations.length && !draft.variableChanges.length) ||
+              (!draft.operations.length &&
+                !draft.variableChanges.length &&
+                !draft.partLooks?.length) ||
               draft.workingFilesProblem ||
-              draft.partLooks?.length ||
               draft.otherParts?.length ||
               !sameJson(draft.manifest.source, prior?.picture.coverage.source)
             )
@@ -687,7 +757,10 @@ export const sizePictures = Effect.fnUntraced(function* (
           }
           const coverage = picture?.coverage ?? result?.coverage;
           const source = draft.manifest?.source;
-          if (!source || (!draft.operations.length && !draft.variableChanges.length)) {
+          if (
+            !source ||
+            (!draft.operations.length && !draft.variableChanges.length && !draft.partLooks?.length)
+          ) {
             prior = undefined;
             return state;
           }
@@ -701,7 +774,6 @@ export const sizePictures = Effect.fnUntraced(function* (
             base?.synced !== "same" ||
             !base.shapeModelId ||
             draft.workingFilesProblem ||
-            draft.partLooks?.length ||
             draft.otherParts?.length
           )
             return state;
@@ -726,6 +798,7 @@ export const sizePictures = Effect.fnUntraced(function* (
               estimate: true,
               edits: {
                 operations: draft.operations,
+                ...(draft.partLooks && { partLooks: draft.partLooks }),
                 workingFeatures: draft.workingFeatures,
                 variableChanges: draft.variableChanges,
                 variableTables: draft.variableTables,
